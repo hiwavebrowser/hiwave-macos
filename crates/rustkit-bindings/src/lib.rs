@@ -636,7 +636,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pageAudible", "pageHidden", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "now", "observersTick", "pageAudible", "pageFocus", "pageHidden", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
@@ -2216,8 +2216,43 @@ pub struct FrameRequest {
 /// prototype has (`localStorage.getItem = ...`) makes an own expando, as in
 /// Chrome, not an item.
 const WEB_STORAGE_JS: &str = r#"(function (g) {
-    var host = g.__rustkit_storage;
+    var raw = g.__rustkit_storage;
     delete g.__rustkit_storage;
+    // Rust strings cannot hold a lone surrogate, so one crosses as MARK + 4 hex digits (and MARK
+    // itself, U+10FFFF, as MARK MARK); answers are decoded on the way back.
+    var MARK = '\uDBFF\uDFFF', SURROGATE = /[\uD800-\uDFFF]/;
+    function enc(s) {
+        if (typeof s !== 'string' || !SURROGATE.test(s)) return s;
+        var out = '';
+        for (var i = 0; i < s.length; i++) {
+            var c = s.charCodeAt(i), d = s.charCodeAt(i + 1);
+            if (c >= 0xD800 && c <= 0xDBFF && d >= 0xDC00 && d <= 0xDFFF) {
+                var pair = s.charAt(i) + s.charAt(i + 1);
+                out += pair === MARK ? MARK + MARK : pair;
+                i++;
+            } else if (c >= 0xD800 && c <= 0xDFFF) {
+                out += MARK + c.toString(16);
+            } else {
+                out += s.charAt(i);
+            }
+        }
+        return out;
+    }
+    function dec(s) {
+        if (typeof s !== 'string' || s.indexOf(MARK) < 0) return s;
+        var out = '';
+        for (var i = 0; i < s.length; i++) {
+            if (s.substr(i, 2) !== MARK) { out += s.charAt(i); continue; }
+            if (s.substr(i + 2, 2) === MARK) { out += MARK; i += 3; continue; }
+            out += String.fromCharCode(parseInt(s.substr(i + 2, 4), 16));
+            i += 5;
+        }
+        return out;
+    }
+    function host(area, op, key, value) {
+        var answer = raw(area, op, enc(key), enc(value));
+        return op === 'get' || op === 'key' ? dec(answer) : answer;
+    }
     var Storage = g.Storage;
     var proto = Storage ? Storage.prototype : Object.prototype;
     var areas = [];
@@ -2262,7 +2297,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     function make(area) {
         var expando = Object.create(null);
         var target = Object.create(proto);
-        function keys() { try { return JSON.parse(host(area, 'keys')); } catch (e) { return []; } }
+        function keys() { try { return JSON.parse(host(area, 'keys')).map(dec); } catch (e) { return []; } }
         function item(p) {
             if (typeof p !== 'string' || p in expando || p in proto) return null;
             var v = host(area, 'get', p);
@@ -2317,6 +2352,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     // The engine's hand-off for another tab's write: on the host object,
     // which page script cannot reach (internal_names_tests).
     __rk.storageEvent = function (key, oldValue, newValue, url) {
+        key = dec(key); oldValue = dec(oldValue); newValue = dec(newValue);
         var ev;
         try {
             ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: local });
@@ -4910,6 +4946,14 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .evaluate_with_host(&format!("__rk.viewFocused = {focused};"))?;
+        Ok(())
+    }
+
+    /// The focused element hears its tab hidden or shown again (`__rk.pageFocus`).
+    pub fn fire_page_focus(&self, shown: bool) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("__rk.pageFocus && __rk.pageFocus({shown});"))?;
         Ok(())
     }
 

@@ -607,6 +607,42 @@ fn a_page_resized_while_hidden_shows_at_its_new_size() {
     assert_eq!(rk(&page_a).published_size_for_test(), Some((1000, 700)), "the first shown frame is at the new size");
 }
 
+/// A field focused when its tab is hidden keeps the focus. It hears `blur`
+/// and `focusout` before the window's `blur`, and when shown again `focus`
+/// and `focusin` after the window's `focus` (Blink,
+/// `DispatchEventsOnWindowAndFocusedElement`). A click in it after the
+/// switch then hears no second `focus` (real-window m1d).
+#[test]
+fn a_focused_field_keeps_the_focus_across_a_switch() {
+    const FIELD: &str = "<title>A</title><body style='margin:0'><input id=f><script>\
+         window.log = [];\
+         var f = document.getElementById('f');\
+         ['focus', 'blur', 'focusin', 'focusout'].forEach(function (t) {\
+           f.addEventListener(t, function () { log.push(t + ':f'); });\
+           window.addEventListener(t, function (e) { if (e.target === window) log.push(t + ':window'); });\
+         });\
+         f.focus(); log.length = 0;\
+         </script></body>";
+    for mode in MODES {
+        let (a, b) = (TabId(9171), TabId(9172));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), FIELD);
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        assert_eq!(read(&page_a, "document.activeElement.id"), "f", "{mode:?}");
+
+        assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("blur:window"));
+        assert_eq!(log, "blur:f focusout:f blur:window", "{mode:?}: hidden tab A");
+        assert_eq!(read(&page_a, "document.activeElement.id"), "f", "{mode:?}: the field keeps the focus");
+
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("focusin:f"));
+        assert_eq!(log, "blur:f focusout:f blur:window focus:window focus:f focusin:f", "{mode:?}: shown again");
+        assert_eq!(read(&page_a, "document.activeElement.id"), "f", "{mode:?}");
+    }
+}
+
 fn page_a_compose(page_a: &UnifiedContentWebView) {
     let view = rk(page_a);
     view.read_for_test("document.getElementById('f').focus()");

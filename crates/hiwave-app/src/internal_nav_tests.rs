@@ -29,7 +29,7 @@ impl ContentWebViewOps for RecordingContent {
         Ok(())
     }
     fn load_html(&self, html: &str) -> Result<(), String> {
-        let page = if html == crate::ABOUT_HTML { "about" } else { "report" };
+        let page = if html == crate::about_html() { "about" } else { "report" };
         self.loads.borrow_mut().push(format!("html {page}"));
         Ok(())
     }
@@ -183,4 +183,22 @@ fn open_page_tab_makes_an_active_tab_for_web_urls_only() {
         assert!(crate::open_page_tab(&state, refused).is_none(), "{refused} became a tab");
     }
     assert_eq!(count(&state), before + 2);
+}
+
+/// OPEN-URL: a link from another app becomes a new, active tab with that URL, the current tab
+/// kept; anything `external_urls::accepted` refuses makes no tab. Run by
+/// `cargo test -p hiwave-app --features rustkit --bin hiwave external_url`.
+#[test]
+fn open_external_url_makes_an_active_tab_for_web_urls_only() {
+    let (state, _dir) = state_with_tab(PAGE);
+    let count = |s: &Arc<Mutex<AppState>>| s.lock().unwrap().shell.list_tabs(None).len();
+    let before = count(&state);
+    let made = crate::open_external_url(&state, "https://example.com/from-mail").expect("a tab");
+    assert_eq!(count(&state), before + 1, "a tab was added, the current one kept");
+    assert_eq!(active_tab_url(&state), "https://example.com/from-mail");
+    assert_eq!(state.lock().unwrap().shell.get_active_tab().map(|t| t.id), Some(made));
+    for refused in ["about:blank", "hiwave://settings", "javascript:alert(1)", "file:///etc/hosts", "data:text/html,x"] {
+        assert!(crate::open_external_url(&state, refused).is_none(), "{refused} became a tab");
+    }
+    assert_eq!(count(&state), before + 1);
 }

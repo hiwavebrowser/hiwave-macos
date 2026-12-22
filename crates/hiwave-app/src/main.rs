@@ -76,6 +76,7 @@ mod chrome_state;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
+mod external_urls;
 
 use content_webview_trait::{ContentWebViewOps, Rect};
 #[cfg(target_os = "macos")]
@@ -90,8 +91,9 @@ const CHROME_HTML: &str = include_str!("ui/chrome.html");
 const SHELF_HTML: &str = include_str!("ui/shelf.html");
 /// The HTML content for the new tab landing page (now shows about page)
 const NEW_TAB_URL: &str = "hiwave://newtab";
-/// The HTML content for the about page
-const ABOUT_HTML: &str = include_str!("ui/about.html");
+/// The about page (also the new tab page), its version badge filled in.
+mod about_version;
+use about_version::about_html;
 const ABOUT_URL: &str = "hiwave://about";
 /// The HTML content for the settings window
 const SETTINGS_HTML: &str = include_str!("ui/settings.html");
@@ -194,6 +196,9 @@ enum NavOutcome {
 #[allow(dead_code)]
 enum UserEvent {
     Navigate(String, NavInitiator),
+    /// OPEN-URL: links from other apps, checked by `external_urls::accepted`. One opens per
+    /// event, its navigation queued before the next, so each tab gets its own URL.
+    OpenExternalUrls(std::collections::VecDeque<String>),
     ShowSelectedTab(u64),
     PersistTabSelection(u64),
     GoBack,
@@ -2180,8 +2185,13 @@ pub(crate) fn show_selected_tab_view(
         return;
     };
     let new_tab_page = url == NEW_TAB_URL;
-    if !live(&url) && navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
-        return;
+    if live(&url) {
+        info!("Activated tab: TabId({id}) (live)");
+    } else {
+        info!("Activated tab: TabId({id}) (loading {})", crate::page_url_for_log(&url));
+        if navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+            return;
+        }
     }
     if new_tab_page {
         let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
@@ -2202,11 +2212,11 @@ pub(crate) fn tab_storage_closed(tab: u64) {
 }
 
 fn load_new_tab(content: &impl ContentWebViewOps) {
-    let _ = content.load_html(ABOUT_HTML);
+    let _ = content.load_html(about_html());
 }
 
 fn load_about_page(content: &impl ContentWebViewOps) {
-    let _ = content.load_html(ABOUT_HTML);
+    let _ = content.load_html(about_html());
 }
 
 fn load_report_page(content: &impl ContentWebViewOps) {
@@ -2842,6 +2852,13 @@ fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core:
             .map(hiwave_core::types::TabId),
         _ => None,
     }
+}
+
+/// OPEN-URL: a link from another app as a new, active tab, the way `open_page_tab` opens a page's
+/// `window.open`; only what `external_urls::accepted` keeps (no `about:blank`). The tab made, if one was.
+fn open_external_url(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core::types::TabId> {
+    let url = external_urls::accepted([url]).pop_front()?;
+    open_page_tab(state, &url)
 }
 
 fn is_new_tab_url(url: &str) -> bool {
@@ -3551,7 +3568,7 @@ fn main() {
         // restore is the first command; a late default document carries an
         // older id and is dropped.
         if is_new_tab_url(&initial_url) {
-            rustkit_view.load_html_internal(ABOUT_HTML)
+            rustkit_view.load_html_internal(about_html())
                 .expect("Failed to load initial HTML");
         }
         
@@ -4494,6 +4511,19 @@ fn main() {
             }
             Event::UserEvent(user_event) => {
                 match user_event {
+                    UserEvent::OpenExternalUrls(mut urls) => {
+                        if let Some(url) = urls.pop_front() {
+                            if open_external_url(&state_for_events, &url).is_some() {
+                                info!(url = %crate::page_url_for_log(&url), "Opening a link from another app");
+                                let _ = click_proxy.send_event(UserEvent::SyncTabs);
+                                let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
+                                let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                            }
+                        }
+                        if !urls.is_empty() {
+                            let _ = click_proxy.send_event(UserEvent::OpenExternalUrls(urls));
+                        }
+                    }
                     UserEvent::Navigate(url, initiator) => {
                         #[cfg(target_os = "macos")]
                         on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
@@ -5351,10 +5381,11 @@ fn main() {
                         }
                     }
                     UserEvent::SaveSettings(settings_value) => {
-                        let result_json = {
+                        #[allow(unused_mut)]
+                        let mut reply = {
                             let mut state = state_for_events.lock().unwrap();
                             save_settings_reply(&mut state, settings_value)
-                        }.to_string();
+                        };
                         // The shield switch may have changed: the toolbar's
                         // shield state follows it (SHIELD-SETTING-UNWIRED).
                         sync_shield_to_chrome(&state_for_events, &chrome_for_events);
@@ -5367,8 +5398,12 @@ fn main() {
                                 let s = state_for_events.lock().unwrap();
                                 (s.config.data_dir.clone(), s.get_settings().persist_cookies)
                             };
-                            webview_rustkit::set_cookie_persistence_enabled(&data_dir, persist_cookies);
+                            // A delete put off, or storage kept in memory: Settings says so.
+                            if let Some(notice) = webview_rustkit::set_cookie_persistence_enabled(&data_dir, persist_cookies) {
+                                reply["notice"] = notice.into();
+                            }
                         }
+                        let result_json = reply.to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -5529,23 +5564,34 @@ fn main() {
                     }
                     UserEvent::ClearBrowsingData { history, downloads, shelf, cookies } => {
                         let mut state = state_for_events.lock().unwrap();
-                        let mut cleared = Vec::new();
+                        // Each item is reported cleared only once it is gone from disk too.
+                        let mut cleared: Vec<String> = Vec::new();
+                        let mut failed: Vec<String> = Vec::new();
 
                         if history {
-                            if state.clear_visit_history().is_ok() {
-                                cleared.push("history");
+                            match state.clear_visit_history() {
+                                Ok(()) => cleared.push("history".into()),
+                                Err(error) => {
+                                    warn!(%error, "clear data: history not saved");
+                                    failed.push("history".into());
+                                }
                             }
                         }
                         if downloads {
                             state.clear_download_history();
-                            cleared.push("downloads");
                         }
                         if shelf {
                             state.clear_shelf();
-                            cleared.push("shelf");
                         }
-
-                        let _ = state.save_workspace_state();
+                        let saved = state.save_workspace_state();
+                        if let Err(error) = &saved {
+                            warn!(%error, "clear data: downloads and shelf not saved");
+                        }
+                        for (asked, name) in [(downloads, "downloads"), (shelf, "shelf")] {
+                            if asked {
+                                if saved.is_ok() { cleared.push(name.into()) } else { failed.push(name.into()) }
+                            }
+                        }
                         drop(state);
 
                         // CLEAR-DATA-COOKIES: the content engine's jar (every
@@ -5554,15 +5600,30 @@ fn main() {
                             #[cfg(target_os = "macos")]
                             {
                                 let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
-                                if view.clear_cookies() {
-                                    cleared.push("cookies");
+                                view.clear_cookies();
+                                let data_dir = state_for_events.lock().unwrap().config.data_dir.clone();
+                                match webview_rustkit::clear_saved_cookies(&data_dir) {
+                                    Ok(()) => cleared.push("cookies".into()),
+                                    Err(error) => {
+                                        warn!(%error, "clear data: cookies");
+                                        failed.push("cookies".into());
+                                    }
+                                }
+                            }
+                            // SITE-STORAGE: "cookies and site data", as in Chrome.
+                            match rustkit_engine::clear_site_data() {
+                                Ok(()) => cleared.push("site data".into()),
+                                Err(error) => {
+                                    warn!(%error, "site storage: clearing site data failed");
+                                    failed.push(format!("site data ({error})"));
                                 }
                             }
                         }
 
                         let result_json = serde_json::json!({
                             "type": "clear_data_result",
-                            "cleared": cleared
+                            "cleared": cleared,
+                            "failed": failed
                         }).to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
@@ -5638,12 +5699,16 @@ fn main() {
                     UserEvent::ClearCellar => {
                         let mut state = state_for_events.lock().unwrap();
                         state.clear_cellar();
-                        let _ = state.save_workspace_state();
+                        let saved = state.save_workspace_state();
                         drop(state);
-
-                        let result_json = serde_json::json!({
-                            "type": "cellar_cleared"
-                        }).to_string();
+                        // The cellar is cleared only once the saved session no longer has it.
+                        let result_json = match saved {
+                            Ok(()) => serde_json::json!({ "type": "cellar_cleared", "success": true }),
+                            Err(e) => {
+                                warn!(error = %e, "clear cellar: not saved");
+                                serde_json::json!({ "type": "cellar_cleared", "success": false, "error": e.to_string() })
+                            }
+                        }.to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -6552,6 +6617,15 @@ fn main() {
             // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
             // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
             // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
+            Event::Opened { urls } => {
+                // OPEN-URL: queued, not opened here. On a cold launch this can come before the
+                // restored tab's queued navigation, which must reach the restored tab first.
+                let accepted = external_urls::accepted(urls.iter().map(|u| u.as_str()));
+                info!(given = urls.len(), opened = accepted.len(), "Links opened from another app");
+                if !accepted.is_empty() {
+                    let _ = click_proxy.send_event(UserEvent::OpenExternalUrls(accepted));
+                }
+            }
             Event::LoopDestroyed => {
                 rustkit_engine::flush_frame_log_on_exit();
                 #[cfg(target_os = "macos")]

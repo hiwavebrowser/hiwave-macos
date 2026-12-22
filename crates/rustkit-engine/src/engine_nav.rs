@@ -1013,11 +1013,10 @@ impl Engine {
             }
             // WEB-STORAGE-ORIGIN: `localStorage` is the origin's, process-wide,
             // and `sessionStorage` this tab's for the origin. A document with
-            // an opaque origin keeps its own Maps.
+            // an opaque origin keeps its own Maps. SITE-STORAGE: keyed by
+            // (top-level site, origin); this is a top-level document.
             if let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) {
-                let origin = url.origin();
-                if origin.is_tuple() {
-                    let origin = origin.ascii_serialization();
+                if let Some(origin) = rustkit_storage::Partition::top_level(&url) {
                     web_storage::show(tab, &origin);
                     let page_url = url.to_string();
                     bindings
