@@ -716,6 +716,12 @@ pub(crate) fn ordinary_has_property(
     if obj.__get_own_property__(key, context)?.is_some() {
         Ok(true)
     } else {
+        // HIWAVE PATCH (private-symbols): own or not at all.
+        if key.is_private() {
+            context.set_not_cacheable();
+            return Ok(false);
+        }
+
         // 4. Let parent be ? O.[[GetPrototypeOf]]().
         let parent = obj.__get_prototype_of__(context)?;
 
@@ -747,6 +753,11 @@ pub(crate) fn ordinary_get(
     match obj.__get_own_property__(key, context)? {
         // If desc is undefined, then
         None => {
+            // HIWAVE PATCH (private-symbols): own or not at all.
+            if key.is_private() {
+                context.set_not_cacheable();
+                return Ok(JsValue::undefined());
+            }
             // a. Let parent be ? O.[[GetPrototypeOf]]().
             if let Some(parent) = obj.__get_prototype_of__(context)? {
                 context.slot().set_not_cacheable_if_already_prototype();
@@ -802,6 +813,11 @@ pub(crate) fn ordinary_try_get(
     match obj.__get_own_property__(key, context)? {
         // If desc is undefined, then
         None => {
+            // HIWAVE PATCH (private-symbols): own or not at all.
+            if key.is_private() {
+                context.set_not_cacheable();
+                return Ok(None);
+            }
             // a. Let parent be ? O.[[GetPrototypeOf]]().
             if let Some(parent) = obj.__get_prototype_of__(context)? {
                 context.slot().set_not_cacheable_if_already_prototype();
@@ -866,7 +882,8 @@ pub(crate) fn ordinary_set(
     // 2. If ownDesc is undefined, then
     // a. Let parent be ? O.[[GetPrototypeOf]]().
     // b. If parent is not null, then
-    else if let Some(parent) = obj.__get_prototype_of__(context)? {
+    // HIWAVE PATCH (private-symbols): a private property is the receiver's own, whatever it inherits from.
+    else if let Some(parent) = (if key.is_private() { None } else { obj.__get_prototype_of__(context)? }) {
         context.slot().set_not_cacheable_if_already_prototype();
         context.slot().attributes |= SlotAttributes::PROTOTYPE;
 

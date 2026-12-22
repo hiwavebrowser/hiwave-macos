@@ -77,3 +77,63 @@ fn a_frozen_node_still_works() {
          [document.querySelector('.k') === p, Object.isFrozen(p)].join(' ')");
     assert_eq!(got, "true true");
 }
+
+/// The sweep of detached trees reads the record natively: it gives the wrappers of a tree only script
+/// holds to the tree's token, and they come back as the same objects, with records that work.
+#[test]
+fn a_detached_tree_survives_the_sweep() {
+    let b = page();
+    let turn = || {
+        b.sweep_nodes();
+        boa_gc::force_collect();
+        boa_gc::force_collect();
+        b.evaluate("1").unwrap();
+    };
+    b.evaluate(
+        "var held = document.createElement('div'); held.innerHTML = '<b title=t>x<i>y</i></b>'; \
+         held.firstChild.mark = 1; held.firstChild.lastChild.mark = 2; document.body.appendChild(held); held.remove(); 1",
+    )
+    .unwrap();
+    // Twice: put back by the write in between, and swept again.
+    for round in 0..2 {
+        turn();
+        let got = text(&b, "var b = held.firstChild, i = b.lastChild; \
+             [b.mark, i.mark, b.title, i.parentNode === b, b.parentNode === held, held.isConnected, held.textContent].join(' ')");
+        assert_eq!(got, "1 2 t true true false xy", "round {round}");
+        b.evaluate("held.appendChild(document.createElement('u')); b = i = null; 1").unwrap();
+    }
+    turn();
+    let got = text(&b, "document.body.appendChild(held); \
+         [held.isConnected, held.firstChild.mark, held.children.length, held.outerHTML].join(' ')");
+    assert_eq!(got, "true 1 3 <div><b title=\"t\">x<i>y</i></b><u></u><u></u></div>");
+}
+
+/// An object that only inherits from a node is no node (Chrome: "Illegal invocation").
+#[test]
+fn an_object_that_inherits_from_a_node_is_not_one() {
+    let b = page();
+    let got = text(&b, &format!(
+        "{NODES} var L = []; function t(g) {{ try {{ g(); L.push('ok'); }} catch (e) {{ L.push(e.name); }} }} \
+         nodes.forEach(function (n) {{ var o = Object.create(n); \
+           t(function () {{ Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get.call(o); }}); \
+           t(function () {{ document.body.appendChild(o); }}); }}); L.join(' ')"
+    ));
+    assert_eq!(got, ["TypeError"; 8].join(" "));
+}
+
+#[test]
+fn copies_of_a_node_carry_no_record() {
+    let b = page();
+    let got = text(&b, "var p = document.getElementById('p'), c = { ...p }, r; try { structuredClone(p); r = 'cloned'; } catch (e) { r = e.name; } \
+         try { document.body.appendChild(c); r += ' appended'; } catch (e) { r += ' ' + e.name; } r");
+    assert_eq!(got, "DataCloneError TypeError");
+}
+
+/// A page that closed `document` to new properties: the next document still binds.
+#[test]
+fn a_document_closed_to_extension_can_be_bound_again() {
+    let b = page();
+    b.evaluate("Object.preventExtensions(document); 1").unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body><p id=q>next</p></body></html>").unwrap())).unwrap();
+    assert_eq!(text(&b, "document.getElementById('q').textContent"), "next");
+}
