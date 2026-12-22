@@ -3083,4 +3083,71 @@ mod tests {
         wait_until(|| s.closed() == 1).await;
         assert_eq!(s.closed(), 1);
     }
+
+    /// Names for the address tests; `localhost` moves to another private address after its first answer.
+    struct StreamNames(AtomicUsize);
+    impl rustkit_http::Resolve for StreamNames {
+        fn resolve<'a>(&'a self, host: &'a str, port: u16) -> rustkit_http::ResolveFuture<'a> {
+            let ips: &[&str] = match host {
+                "private.test" => &["127.0.0.1"],
+                "mixed.test" => &["93.184.216.34", "127.0.0.1"],
+                "mapped.test" => &["::ffff:127.0.0.1"],
+                "localhost" if self.0.fetch_add(1, Ordering::SeqCst) == 0 => &["127.0.0.1"],
+                "localhost" => &["10.0.0.1"],
+                _ => &[],
+            };
+            let out = ips.iter().map(|ip| std::net::SocketAddr::new(ip.parse().unwrap(), port)).collect();
+            Box::pin(async move { Ok(out) })
+        }
+    }
+
+    /// An event stream passes the address check every other script request does.
+    #[tokio::test]
+    async fn an_event_stream_reaches_no_other_private_address() {
+        let s = serve(|_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"data: x\n\n")).await;
+        let l = loader().with_resolver(Arc::new(StreamNames(AtomicUsize::new(1))));
+        let hosts = [
+            "127.0.0.1", "127.1", "2130706433", "0x7f000001", "0177.0.0.1", "127.0.0.2", "0.0.0.0", "localhost", "LOCALHOST.",
+            "a.localhost", "[::1]", "[::]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "10.0.0.1", "192.168.1.1", "169.254.169.254",
+            "private.test", "mixed.test", "mapped.test",
+        ];
+        for from in ["http://a.test/", "http://127.0.0.1:1/", "http://localhost:1/"] {
+            let p = page(from);
+            for host in hosts {
+                let url = Url::parse(&format!("http://{host}:{}/s", s.port)).unwrap();
+                let denied = p.open_event_stream(&l, stream_get(&url)).await.err();
+                assert!(matches!(denied, Some(Denial::PrivateNetwork(_))), "{from}: {host}: {denied:?}");
+            }
+        }
+        assert_eq!(s.hits(), 0, "the server saw a connection");
+        // The control: its own page reaches it.
+        let own = page(s.url("/").as_str());
+        assert_eq!(all_of(own.open_event_stream(&l, stream_get(&s.url("/s"))).await.unwrap()).await, b"data: x\n\n");
+        assert_eq!(s.hits(), 1);
+    }
+
+    /// Each redirect hop is checked, and so is each reconnection, which resolves the name again.
+    #[tokio::test]
+    async fn an_event_streams_redirects_and_reconnections_are_checked_too() {
+        let target = serve(|_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"data: x\n\n")).await;
+        let to = target.url("/s").to_string();
+        let first = serve(move |r| match r.path.as_str() {
+            "/hop" => resp(302, &[("Location", to.as_str()), ("Access-Control-Allow-Origin", "*")], b""),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "*")], b"data: x\n\n"),
+        })
+        .await;
+        for p in [page(first.url("/").as_str()), allow_ports(page("http://a.test/"), &[first.port])] {
+            let denied = p.open_event_stream(&loader(), stream_get(&first.url("/hop"))).await.err();
+            assert!(matches!(denied, Some(Denial::PrivateNetwork(_))), "{denied:?}");
+        }
+        assert_eq!((first.hits(), target.hits()), (2, 0), "the redirect was asked for and its target was not");
+
+        let l = loader().with_resolver(Arc::new(StreamNames(AtomicUsize::new(0))));
+        let url = Url::parse(&format!("http://localhost:{}/s", first.port)).unwrap();
+        let p = page(url.as_str());
+        assert_eq!(all_of(p.open_event_stream(&l, stream_get(&url)).await.unwrap()).await, b"data: x\n\n");
+        let denied = p.open_event_stream(&l, stream_get(&url)).await.err();
+        assert!(matches!(denied, Some(Denial::PrivateNetwork(_))), "{denied:?}");
+        assert_eq!(first.hits(), 3);
+    }
 }
