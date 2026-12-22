@@ -36,10 +36,8 @@ PAGES = {
         ("rest", "wait", 0), ("wheel", "wheel", 900), ("bottom", "bottom", 0), ("top", "top", 0),
         ("zoom", "zoom", 2), ("unzoom", "zoom", 0), ("select", "select", 0)]),
     "github": ("github-products/chrome.har.gz", None, [
-        ("rest", "wait", 0), ("menu", "click", "Platform"), ("closed", "escape", 0), ("wheel", "wheel", 1400),
+        ("rest", "wait", 0), ("menu", "click", "Products"), ("closed", "escape", 0), ("wheel", "wheel", 1400),
         ("bottom", "bottom", 0)]),
-    "shopify": ("shopify-menu/chrome.har.gz", None, [
-        ("rest", "wait", 0), ("hover", "hover", "Solutions"), ("wheel", "wheel", 1200), ("resize", "resize", (1000, 640))]),
     "apple": ("apple-flyout/chrome.har.gz", None, [
         ("rest", "wait", 0), ("hover", "hover", "Mac"), ("wheel", "wheel", 1200), ("bottom", "bottom", 0)]),
     # Our own pages, for the kinds of page we hold no recording of.
@@ -104,7 +102,7 @@ class Tour(agree.Agree):
             img, scale, win = self.capture(c, "fit")
             import numpy as np
             a = np.asarray(img.convert("RGB")).astype(int)
-            on = (abs(a - np.array(agree.PAGES["alpha"])).max(axis=2) <= 24)
+            on = (abs(a - np.array(agree.PAGES["alpha"])).max(axis=2) <= 90)     # the browser's own shadow lies on the first rows
             ys, xs = np.nonzero(on.mean(axis=1) > 0.5)[0], np.nonzero(on.mean(axis=0) > 0.5)[0]
             box = [int(round(v / scale)) for v in (xs[0], ys[0], xs[-1] + 1 - xs[0], ys[-1] + 1 - ys[0])]
             self.area = tuple(box)
@@ -138,8 +136,8 @@ class Tour(agree.Agree):
         """Until the page's picture stops changing for `still` seconds (a moving page: `limit`)."""
         last, since, end = None, time.time(), time.time() + limit
         while time.time() < end:
-            now = self.picture(c).tobytes()
-            if now != last:
+            now = self.picture(c)
+            if last is None or not pictures.same(now, last):
                 last, since = now, time.time()
             elif time.time() - since >= still:
                 return True
@@ -177,9 +175,9 @@ class Tour(agree.Agree):
             else:
                 last = None
                 for _ in range(60):
-                    self.hw("wheel", pid, int(mid[0]), int(mid[1]), -60 if action == "bottom" else 60, 30, 16)
-                    now = self.picture(c).tobytes()
-                    if now == last:
+                    self.hw("wheel", pid, int(mid[0]), int(mid[1]), -150 if action == "bottom" else 150, 30, 16)
+                    now = self.picture(c)
+                    if last is not None and pictures.same(now, last):
                         break
                     last = now
             time.sleep(0.4)

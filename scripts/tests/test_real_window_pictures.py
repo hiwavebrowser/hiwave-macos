@@ -106,6 +106,13 @@ class Compare(unittest.TestCase):
             self.assertIn(kind, kinds, damage)
             self.assertIn(kind, r["says"], damage)
 
+    def test_a_caret_is_standing_still_and_a_scroll_is_not(self):
+        a, _ = self.page()
+        caret, _ = self.page()
+        ImageDraw.Draw(caret).rectangle((300, 300, 302, 316), fill=(0, 0, 0))
+        self.assertTrue(pictures.same(a, caret))
+        self.assertFalse(pictures.same(a, self.page(dy=20)[0]))
+
     def test_only_worse_than_accepted_fails(self):
         _, r = self.found(photo=False)
         self.assertEqual(pictures.worse(r, {k: r[k] for k in pictures.MARGIN}), [])

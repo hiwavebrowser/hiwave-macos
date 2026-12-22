@@ -162,6 +162,13 @@ def diff_picture(ours, chrome, marks: list, path):
     out.save(path)
 
 
+def same(a, b, share=0.004) -> bool:
+    """The page stands still: all but a sliver (a blinking caret, a hover) of the two pictures is equal."""
+    import numpy as np
+    x, y = (np.asarray(i.convert("RGB")).astype(int) for i in (a, b))
+    return x.shape == y.shape and float((np.abs(x - y).max(axis=2) > 12).mean()) <= share
+
+
 def flat_share(img) -> float:
     """The share of the page's 40 px squares with nothing drawn: near 1 is a blank page."""
     _, dev = tiles(img)
