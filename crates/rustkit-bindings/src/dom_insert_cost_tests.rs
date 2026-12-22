@@ -172,3 +172,26 @@ fn without_a_selector_matcher_a_fragment_s_frames_are_still_found_through_the_pa
     assert_eq!(frames_asked(put, true), 1);
     assert_eq!(frames_asked(put, false), 1);
 }
+
+/// A bare name nobody defined (`typeof Foo`, a feature test) is looked up among the frames' names last, on
+/// every read: what it costs must not grow with the frames. It sorted them and read each one's name.
+#[test]
+fn a_missing_global_costs_the_same_with_many_frames() {
+    if std::env::var_os("RK_FRAME_NAMES_CHILD").is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "dom_insert_cost_tests::a_missing_global_costs_the_same_with_many_frames", "--nocapture"])
+            .env("RK_FRAME_NAMES_CHILD", "1")
+            .env("RUSTKIT_WORK_COUNTERS", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let frames = |n: u32| {
+        let setup = format!("for (var k = 0; k < {n}; k++) {{ var i = document.createElement('iframe'); i.name = 'n' + k; document.body.appendChild(i); }}");
+        per_call("x = typeof NobodyDefinedThis", &setup).0
+    };
+    let (one, many) = (frames(1), frames(40));
+    println!("ops per missing global: {one} with 1 frame, {many} with 40");
+    assert!(many < one + 20.0, "{one} ops with 1 frame, {many} with 40");
+}
