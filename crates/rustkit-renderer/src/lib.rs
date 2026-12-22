@@ -3314,6 +3314,7 @@ impl Renderer {
                 kind,
                 selection,
                 spacing,
+                line_height,
             } => {
                 self.draw_text_input(
                     *rect,
@@ -3333,6 +3334,7 @@ impl Renderer {
                     *kind,
                     *selection,
                     *spacing,
+                    *line_height,
                 );
             }
 
@@ -3367,6 +3369,11 @@ impl Renderer {
             DisplayCommand::Button {
                 rect,
                 label,
+                content,
+                align,
+                line_height,
+                clip,
+                spacing,
                 font_size,
                 text_color,
                 background_color,
@@ -3377,11 +3384,12 @@ impl Renderer {
                 focused,
                 font_family,
                 font_weight,
-                padding,
+                padding: _,
             } => {
                 self.draw_button(
                     *rect,
                     label,
+                    (*content, *align, *line_height, *clip, *spacing),
                     *font_size,
                     *text_color,
                     *background_color,
@@ -3392,7 +3400,6 @@ impl Renderer {
                     *focused,
                     font_family,
                     *font_weight,
-                    *padding,
                 );
             }
 
@@ -5487,6 +5494,7 @@ impl Renderer {
         kind: rustkit_layout::TextControlKind,
         selection: Option<(usize, usize)>,
         spacing: rustkit_layout::forms::TextInputSpacing,
+        line_height: f32,
     ) {
         let menu_list = kind == rustkit_layout::TextControlKind::MenuList;
 
@@ -5555,6 +5563,58 @@ impl Renderer {
         // in the run's weight and face, and the caret drifted from the last
         // letter with every character typed.
         let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len());
+
+        if kind == rustkit_layout::TextControlKind::TextArea {
+            let caret = caret_position.filter(|_| focused).map(drawn);
+            let area = text_area_view(
+                rect, border_width, padding, line_height, font_family, font_size, display_text, display_advances, caret,
+            );
+            // The text scrolls inside the padding edge.
+            self.push_clip(Rect::new(
+                rect.x + border_width,
+                rect.y + border_width,
+                (rect.width - 2.0 * border_width).max(0.0),
+                (rect.height - 2.0 * border_width).max(0.0),
+            ));
+            let chars: Vec<char> = display_text.chars().collect();
+            let selected = selection.filter(|_| focused && !value.is_empty()).map(|(a, b)| (drawn(a), drawn(b)));
+            for (i, line) in area.lines.iter().enumerate() {
+                let top = area.top + i as f32 * area.pitch;
+                let seat = top + (area.pitch - (ascent + descent)) / 2.0;
+                let x_of = |at: usize| text_x + display_advances.iter().take(at).skip(line.start).sum::<f32>();
+                if let Some((from, to)) = selected {
+                    let (a, b) = (from.max(line.start), to.min(line.end));
+                    if a < b {
+                        let r = Rect::new(x_of(a), seat, x_of(b) - x_of(a), ascent + descent);
+                        #[cfg(test)]
+                        self.selection_probe.push(r);
+                        self.draw_solid_rect(r, rustkit_layout::SELECTION_COLOR);
+                    }
+                }
+                if line.start < line.end {
+                    let text: String = chars[line.start..line.end].iter().collect();
+                    self.draw_text_with_metrics(
+                        &text,
+                        text_x,
+                        seat,
+                        display_color,
+                        font_size,
+                        font_family,
+                        font_weight,
+                        0,
+                        display_advances.get(line.start..line.end),
+                        Some(ascent),
+                        None,
+                        false,
+                    );
+                }
+                if caret.is_some_and(|c| rustkit_layout::forms::text_area_line_of(&area.lines, c) == i) {
+                    self.draw_caret(x_of(caret.unwrap_or(0)), seat, ascent + descent, text_color);
+                }
+            }
+            self.pop_clip();
+            return;
+        }
 
         // The selected part of the value, behind the text, measured as the
         // caret is so the highlight ends at it.
@@ -5697,6 +5757,7 @@ impl Renderer {
         &mut self,
         rect: Rect,
         label: &str,
+        (content, align, line_height, clip, spacing): (Rect, f32, f32, bool, rustkit_layout::forms::TextInputSpacing),
         font_size: f32,
         text_color: Color,
         background_color: Color,
@@ -5707,7 +5768,6 @@ impl Renderer {
         _focused: bool,
         font_family: &str,
         font_weight: u16,
-        padding: [f32; 4],
     ) {
         // Adjust colors for pressed state
         let bg = if pressed {
@@ -5742,34 +5802,49 @@ impl Renderer {
             border_color,
         );
         
-        // Draw label: measured width centred in the content box, line box
-        // centred vertically (form_text_seat — the old seat painted ~0.8em
-        // low and centred a `bytes * 0.5em` guess of the width).
+        // The label's lines, centred down the content box as one block and placed across it by
+        // `text-align`. A line wider than the box starts at its start (Chrome 148).
         if !label.is_empty() {
-            let (_left, text_top, ascent, _descent) =
-                Self::form_text_seat(rect, border_width, padding, font_family, font_size);
-            let label_width = Self::measure_run_width(label, font_family, font_size);
-            let inner_x = rect.x + border_width + padding[3];
-            let inner_w = (rect.width - 2.0 * border_width - padding[1] - padding[3]).max(0.0);
-            let text_x = inner_x + (inner_w - label_width) / 2.0;
-            self.draw_text_with_metrics(
-                label,
-                text_x,
-                text_top,
-                text_color,
-                font_size,
-                font_family,
-                font_weight,
-                0,
-                None,
-                Some(ascent),
-                None,
-                false,
-            );
+            let (ascent, descent) = Self::fallback_run_metrics(font_family, font_size);
+            let centre = content.y + content.height / 2.0;
+            let last = label.split('\n').count() as f32 - 1.0;
+            if clip {
+                self.push_clip(Rect::new(
+                    rect.x + border_width,
+                    rect.y + border_width,
+                    (rect.width - 2.0 * border_width).max(0.0),
+                    (rect.height - 2.0 * border_width).max(0.0),
+                ));
+            }
+            let spaced = spacing.letter_spacing != 0.0 || spacing.word_spacing != 0.0;
+            for (i, line) in label.split('\n').enumerate() {
+                let advances = spaced
+                    .then(|| text_control_run(line, spacing, content.x, text_color, font_size, font_family, font_weight).2);
+                let width = match &advances {
+                    Some(a) => a.iter().sum(),
+                    None => Self::measure_run_width(line, font_family, font_size),
+                };
+                self.draw_text_with_metrics(
+                    line,
+                    content.x + (content.width - width).max(0.0) * align,
+                    centre + (i as f32 - last / 2.0) * line_height - (ascent + descent) / 2.0,
+                    text_color,
+                    font_size,
+                    font_family,
+                    font_weight,
+                    0,
+                    advances.as_deref(),
+                    Some(ascent),
+                    None,
+                    false,
+                );
+            }
+            if clip {
+                self.pop_clip();
+            }
         }
-        
     }
-    
+
     /// Draw a focus ring around an element.
     fn draw_focus_ring(&mut self, rect: Rect, color: Color, width: f32, offset: f32) {
         let outer = Rect::new(
@@ -7938,6 +8013,45 @@ pub fn text_control_advances(
             })
             .collect()
     }
+}
+
+/// Where a text area's lines are: `lines` index the drawn text, the first line's box starts at
+/// `top` and each is `pitch` tall.
+pub struct TextAreaView {
+    pub lines: Vec<rustkit_layout::forms::ControlLine>,
+    pub top: f32,
+    pub pitch: f32,
+}
+
+/// The lines of a text area's drawn text, in its content box from the top. Paint draws them and
+/// the engine maps a click back through the same view. With a caret (a drawn index) past the
+/// bottom edge the text is scrolled just far enough to show the caret's line.
+#[allow(clippy::too_many_arguments)]
+pub fn text_area_view(
+    rect: Rect,
+    border_width: f32,
+    padding: [f32; 4],
+    line_height: f32,
+    font_family: &str,
+    font_size: f32,
+    shown: &str,
+    advances: &[f32],
+    caret: Option<usize>,
+) -> TextAreaView {
+    let width = (rect.width - 2.0 * border_width - padding[1] - padding[3]).max(0.0);
+    let height = (rect.height - 2.0 * border_width - padding[0] - padding[2]).max(0.0);
+    let pitch = if line_height > 0.0 {
+        line_height
+    } else {
+        let (ascent, descent) = Renderer::fallback_run_metrics(font_family, font_size);
+        ascent + descent
+    };
+    let lines = rustkit_layout::forms::text_area_lines(shown, advances, width);
+    let below = caret.map_or(0.0, |c| {
+        let line = rustkit_layout::forms::text_area_line_of(&lines, c);
+        ((line as f32 + 1.0) * pitch - height).max(0.0).min(line as f32 * pitch)
+    });
+    TextAreaView { lines, top: rect.y + border_width + padding[0] - below, pitch }
 }
 
 /// A text control's text as drawn (TEXTINPUT-SPACING): the value

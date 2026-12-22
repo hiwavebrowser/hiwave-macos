@@ -59,6 +59,16 @@ pub const UA_BUTTON_BORDER_V: f32 = 4.0;
 pub const UA_BUTTON_PADDING_H: f32 = 12.0;
 pub const UA_BUTTON_BORDER_H: f32 = 4.0;
 
+/// The line of a button or a text area: its own `line-height`, else the font's `normal`. The
+/// inherited one is reset by the UA's `font` (`ComputedStyle::line_height_declared`).
+pub(crate) fn control_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
+    match style.line_height {
+        rustkit_css::LineHeight::Number(n) if style.line_height_declared => n * font_size,
+        rustkit_css::LineHeight::Px(px) if style.line_height_declared => px,
+        _ => normal_line_height(style, font_size),
+    }
+}
+
 /// A button's padding and border per side (top, right, bottom, left): the author's on a side the
 /// cascade flagged ([`ComputedStyle::padding_declared`], [`ComputedStyle::border_declared`], zero
 /// and `none` included) and the UA's on a side nobody declared, so `padding-left: 0` alone leaves
@@ -1204,7 +1214,7 @@ impl LayoutBox {
             FormControlType::Button { label, .. } if matches!(self.style.height, Length::Auto | Length::Zero) => {
                 let (pad_sides, border_sides) = button_box_sides(&self.style, font_size);
                 let inner = (width - pad_sides[1] - pad_sides[3] - border_sides[1] - border_sides[3]).max(0.0);
-                let lines = crate::grid::wrapped_line_count(label, &self.style, inner);
+                let lines = crate::grid::wrapped_lines(label, &self.style, inner).len();
                 let line = (intrinsic_height - pad_sides[0] - pad_sides[2] - border_sides[0] - border_sides[2]).max(0.0);
                 height.max(intrinsic_height + (lines.saturating_sub(1)) as f32 * line)
             }

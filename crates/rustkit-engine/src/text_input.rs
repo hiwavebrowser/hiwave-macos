@@ -176,10 +176,13 @@ impl Engine {
                     padding,
                     text_color,
                     spacing,
+                    kind,
+                    line_height,
                     ..
                 } => Some(control_caret(
                     *rect, value, *pos, *font_size, *border_width, *padding, font_family, *font_weight, *text_color,
                     *spacing,
+                    (*kind == rustkit_layout::TextControlKind::TextArea).then_some(*line_height),
                 )),
                 _ => None,
             })
@@ -315,15 +318,29 @@ fn control_caret(
     font_weight: u16,
     color: rustkit_css::Color,
     spacing: rustkit_layout::forms::TextInputSpacing,
+    text_area_line_height: Option<f32>,
 ) -> TextInputCaret {
     // IME-CARET-ONE-RUN: the run paint draws (`text_control_run`: spacing,
     // transform, paint's faces), from the x paint starts at, summed from
     // the caret's line start to the caret, so the candidate window opens
     // at the drawn caret.
     let text_x = rustkit_renderer::text_control_origin_x(rect, border_width, padding);
-    let (_, starts, advances) =
+    let (shown, starts, advances) =
         rustkit_renderer::text_control_run(value, spacing, text_x, color, font_size, font_family, font_weight);
     let pos = pos.min(starts.len() - 1);
+    if let Some(line_height) = text_area_line_height {
+        let at = starts[pos].min(advances.len());
+        let area = rustkit_renderer::text_area_view(
+            rect, border_width, padding, line_height, font_family, font_size, &shown, &advances, Some(at),
+        );
+        let line = rustkit_layout::forms::text_area_line_of(&area.lines, at);
+        let start = area.lines[line].start;
+        return TextInputCaret {
+            x: text_x + advances[start..at.max(start)].iter().sum::<f32>(),
+            y: area.top + line as f32 * area.pitch,
+            height: area.pitch,
+        };
+    }
     let line_start = value.chars().take(pos).collect::<Vec<_>>().iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1);
     let line = value.chars().take(pos).filter(|&c| c == '\n').count() as f32;
     let drawn = |i: usize| starts[i].min(advances.len());

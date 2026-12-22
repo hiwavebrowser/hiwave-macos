@@ -5106,13 +5106,16 @@ fn text_min_content_width(text: &str, style: &ComputedStyle) -> f32 {
     text.split_whitespace().map(measure).fold(0.0f32, f32::max)
 }
 
-/// How many lines `text` takes in a box `avail` px wide: greedy word wrap, one line when the
-/// white-space value forbids wrapping, and a word wider than the box keeps its own line (it overflows).
-pub(crate) fn wrapped_line_count(text: &str, style: &ComputedStyle, avail: f32) -> usize {
-    if matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
-        return 1;
+/// The lines `text` takes in a box `avail` px wide: greedy word wrap, breaks alone when the
+/// white-space value forbids wrapping, and a word wider than the box keeps its own line (it
+/// overflows). Never empty.
+pub(crate) fn wrapped_lines(text: &str, style: &ComputedStyle, avail: f32) -> Vec<String> {
+    match style.white_space {
+        WhiteSpace::Nowrap => return vec![text.to_string()],
+        WhiteSpace::Pre => return text.split('\n').map(str::to_string).collect(),
+        _ => {}
     }
-    let mut lines = 1;
+    let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
         if line.is_empty() {
@@ -5120,14 +5123,31 @@ pub(crate) fn wrapped_line_count(text: &str, style: &ComputedStyle, avail: f32) 
             continue;
         }
         let candidate = format!("{line} {word}");
-        if spaced_text_width(&candidate, style) <= avail {
+        // A box sized to this very text may come back a rounding error narrower.
+        if spaced_text_width(&candidate, style) <= avail + 0.01 {
             line = candidate;
         } else {
-            lines += 1;
-            line = word.to_string();
+            lines.push(std::mem::replace(&mut line, word.to_string()));
         }
     }
+    lines.push(line);
     lines
+}
+
+/// `line` cut so that it and an ellipsis fit in `avail` px, or as it is when it fits.
+pub(crate) fn ellipsized(line: &str, style: &ComputedStyle, avail: f32) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    if spaced_text_width(line, style) <= avail + 0.01 {
+        return line.to_string();
+    }
+    let mut cuts: Vec<usize> = line.grapheme_indices(true).map(|(at, _)| at).collect();
+    while let Some(at) = cuts.pop() {
+        let cut = format!("{}\u{2026}", &line[..at]);
+        if at == 0 || spaced_text_width(&cut, style) <= avail {
+            return cut;
+        }
+    }
+    line.to_string()
 }
 
 /// Max-content width of a text run: the full single-line measure.

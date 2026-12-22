@@ -1,6 +1,11 @@
 use super::{BorderRadius, DisplayCommand, DisplayList, ObjectFit};
 use crate::{
-    list_box_row_height, text_input_spacing, BoxType, FormControlType, LayoutBox, Rect,
+    grid::{ellipsized, wrapped_lines},
+    list_box_row_height,
+    replaced_forms::{button_box_sides, control_line_height},
+    text_input_spacing,
+    text_measure::style_spacing_px,
+    BoxType, FormControlType, LayoutBox, Rect,
     TextControlKind, PASSWORD_MASK,
 };
 use rustkit_css::{Color, Length};
@@ -226,6 +231,7 @@ impl DisplayList {
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
                     spacing: text_input_spacing(&layout_box.style, font_size),
+                    line_height: 0.0,
                 });
             }
             FormControlType::TextArea {
@@ -239,7 +245,8 @@ impl DisplayList {
                     font_size,
                     font_family: font_family.clone(),
                     font_weight,
-                    padding,
+                    // The UA's 2px on a side the author left alone.
+                    padding: std::array::from_fn(|i| if layout_box.style.padding_declared[i] { padding[i] } else { 2.0 }),
                     text_color,
                     placeholder_color: Color::new(160, 160, 160, 1.0),
                     // The UA layer supplies the default background for form
@@ -258,12 +265,37 @@ impl DisplayList {
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
                     spacing: text_input_spacing(&layout_box.style, font_size),
+                    line_height: control_line_height(&layout_box.style, font_size),
                 });
             }
             FormControlType::Button { label, .. } => {
+                let (pad, border) = button_box_sides(&layout_box.style, font_size);
+                let content = Rect {
+                    x: rect.x + border[3] + pad[3],
+                    y: rect.y + border[0] + pad[0],
+                    width: (rect.width - border[1] - border[3] - pad[1] - pad[3]).max(0.0),
+                    height: (rect.height - border[0] - border[2] - pad[0] - pad[2]).max(0.0),
+                };
+                let clip = layout_box.style.overflow_x != rustkit_css::Overflow::Visible;
+                let mut lines = wrapped_lines(label, &layout_box.style, content.width);
+                if clip && layout_box.style.text_overflow == rustkit_css::TextOverflow::Ellipsis {
+                    for line in &mut lines {
+                        *line = ellipsized(line, &layout_box.style, content.width);
+                    }
+                }
+                let (letter_spacing, word_spacing) = style_spacing_px(&layout_box.style, font_size);
                 self.commands.push(DisplayCommand::Button {
                     rect,
-                    label: label.clone(),
+                    label: lines.join("\n"),
+                    content,
+                    align: match layout_box.style.text_align {
+                        rustkit_css::TextAlign::Left | rustkit_css::TextAlign::Justify => 0.0,
+                        rustkit_css::TextAlign::Center => 0.5,
+                        rustkit_css::TextAlign::Right => 1.0,
+                    },
+                    line_height: control_line_height(&layout_box.style, font_size),
+                    clip,
+                    spacing: crate::forms::TextInputSpacing { letter_spacing, word_spacing, ..Default::default() },
                     font_size,
                     font_family: font_family.clone(),
                     font_weight,
@@ -425,6 +457,7 @@ impl DisplayList {
                     caret_position: None,
                     selection: None,
                     spacing: crate::forms::TextInputSpacing::default(),
+                    line_height: 0.0,
                 });
             }
         }

@@ -1,0 +1,97 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "cases": [
+  {
+   "name": "auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "w80",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "w80-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;text-align:left}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "w80-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;text-align:right}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "w200-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:200px;text-align:left}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "w200",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:200px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "w200-pad",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:200px;text-align:left;padding:4px 20px;border:2px solid}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "parent-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{text-align:right}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "inherit-align",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{text-align:right}#b{width:200px;text-align:inherit}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "nowrap-over",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;white-space:nowrap}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "nowrap-hidden",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;white-space:nowrap;overflow:hidden}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "maxw-hidden",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{max-width:90px;overflow:hidden;white-space:nowrap}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "tall",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;height:100px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "short",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;height:24px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "lh",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;line-height:30px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "long-word",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:40px}</style></head><body><div id=c><button id=b>Unbreakable</button></div></body></html>"
+  },
+  {
+   "name": "flex-stretch",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;width:90px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "flex-shrunk",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;width:120px}#b{min-width:0}#d{flex:none;width:60px}</style></head><body><div id=c><button id=b>A label which wraps</button><div id=d></div></div></body></html>"
+  },
+  {
+   "name": "block-w100",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{display:block;width:100%}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "input-button",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px}</style></head><body><div id=c><input type=button id=b value='A label which wraps'></div></body></html>"
+  },
+  {
+   "name": "letter-spacing-parent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{letter-spacing:3px;text-transform:uppercase}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  },
+  {
+   "name": "grid",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:grid;width:80px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>"
+  }
+ ],
+ "expr": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var f = function (r) { return [r.left, r.top, r.width, r.height].map(Math.round).join(':'); }; var out = e.id + ':' + f(e.getBoundingClientRect()); for (var n = e.firstChild; n && e.tagName === 'BUTTON'; n = n.nextSibling) { if (n.nodeType !== 3) continue; var g = document.createRange(); g.selectNodeContents(n); out += Array.prototype.map.call(g.getClientRects(), function (r) { return '[' + r.left.toFixed(1) + ':' + r.top.toFixed(1) + ':' + r.width.toFixed(1) + ']'; }).join(''); } return out; }).join(' ')"
+}

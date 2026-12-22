@@ -71,6 +71,7 @@ fn field(value: &str, family: &str, weight: u16, size: f32, caret: usize) -> Dis
         kind: rustkit_layout::TextControlKind::Text,
         selection: None,
         spacing: Default::default(),
+        line_height: 0.0,
     }
 }
 

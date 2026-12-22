@@ -365,23 +365,34 @@ impl Engine {
         let frame = control.dimensions.border_box();
         let command = view.display_list.as_ref()?.commands.iter().find_map(|c| match c {
             rustkit_layout::DisplayCommand::TextInput {
-                rect, value: drawn, font_size, text_color, border_width, font_family, font_weight, padding, kind, spacing, ..
+                rect, value: drawn, font_size, text_color, border_width, font_family, font_weight, padding, kind, spacing,
+                line_height, focused, caret_position, ..
             } if *kind != rustkit_layout::TextControlKind::MenuList
                 && (rect.x - frame.x).abs() < 0.5
                 && (rect.y - frame.y).abs() < 0.5 =>
             {
-                Some((*rect, drawn, *font_size, *text_color, *border_width, font_family, *font_weight, *padding, *spacing))
+                let area = (*kind == rustkit_layout::TextControlKind::TextArea)
+                    .then_some((*line_height, caret_position.filter(|_| *focused)));
+                Some((*rect, drawn, *font_size, *text_color, *border_width, font_family, *font_weight, *padding, *spacing, area))
             }
             _ => None,
         })?;
-        let (rect, drawn, font_size, color, border_width, family, weight, padding, spacing) = command;
+        let (rect, drawn, font_size, color, border_width, family, weight, padding, spacing, area) = command;
         if drawn.chars().count() != value.chars().count() {
             return None;
         }
         let text_x = rustkit_renderer::text_control_origin_x(rect, border_width, padding);
-        let (_, starts, advances) =
+        let (shown, starts, advances) =
             rustkit_renderer::text_control_run(drawn, spacing, text_x, color, font_size, family, weight);
         let (x, y) = (viewport_x + view.scroll_offset.0, viewport_y + view.scroll_offset.1);
+        if let Some((line_height, caret)) = area {
+            let caret = caret.map(|c| starts.get(c).copied().unwrap_or(advances.len()));
+            let area = rustkit_renderer::text_area_view(
+                rect, border_width, padding, line_height, family, font_size, &shown, &advances, caret,
+            );
+            let line = (((y - area.top) / area.pitch).floor().max(0.0) as usize).min(area.lines.len() - 1);
+            return Some(rustkit_layout::forms::value_index_in_line(drawn, &starts, &advances, &area.lines[line], x - text_x));
+        }
         let lines = drawn.split('\n').count();
         let line = if lines > 1 {
             let content = control.dimensions.content;
