@@ -54,6 +54,7 @@ class Agreement(unittest.TestCase):
         line = {"t": "127.0.0.1:5000/bravo.html?to=http://127.0.0.1:5000/alpha.html", "x": 1, "y": 90, "w": 300, "h": 12}
         big = {"t": "alpha.html", "x": 1, "y": 10, "w": 300, "h": 80}
         self.assertEqual(agree.address_in([big, line]), "bravo")
+        self.assertEqual(agree.address_in([{"t": "127.0.0.1:5/a|pha.html|", "x": 1, "y": 9, "w": 9, "h": 12}]), "alpha")
 
 
 class NeverLive(unittest.TestCase):

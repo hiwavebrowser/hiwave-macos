@@ -202,7 +202,7 @@ def which_page(img) -> tuple[str, float]:
 def address_in(words: list) -> str:
     """The page named by the small text of the address bar ("127.0.0.1:51234/bravo.html"), or ""."""
     for w in sorted(words, key=lambda w: w["y"]):
-        m = re.search(r"\b(%s)\s*\.\s*h" % "|".join(PAGES), w["t"].lower())
+        m = re.search(r"\b(%s)\s*\.\s*h" % "|".join(PAGES), w["t"].lower().replace("|", "l"))     # "a|pha": how a thin l is read
         if m and w["h"] < 40:
             return m.group(1)
     return ""
@@ -431,12 +431,26 @@ class Agree(driver.Driver):
                 prev = key
                 page, share = which_page(driver.open_srgb(p).convert("RGB"))
             rows.append({"t": t, "file": p.name, "same_as": todo[-1].name, "page": page})
-        words = {}
-        for i in range(0, len(todo), 40):
-            r = subprocess.run([str(self.ocr), *map(str, todo[i:i + 40])], capture_output=True, text=True)
+        # Only the strip with the address bar is read, enlarged: a small line beside a caret or a border was missed
+        # in a third of the pictures. The same strip is read once.
+        words, strips = {}, {}
+        for p in todo:
+            strip = Image.open(p).convert("RGB")
+            strip = strip.crop((0, 0, strip.width, int(strip.width * 0.105)))
+            key = strip.tobytes()
+            if key not in strips:
+                strips[key] = p.with_name("bar-" + p.name)
+                strip.resize((strip.width * 3, strip.height * 3), Image.LANCZOS).save(strips[key])
+            words[p.name] = strips[key].name
+        bars, files = {}, sorted(set(strips.values()))
+        for i in range(0, len(files), 40):
+            r = subprocess.run([str(self.ocr), *map(str, files[i:i + 40])], capture_output=True, text=True)
             for line in r.stdout.splitlines():
                 d = json.loads(line)
-                words[pathlib.Path(d["file"]).name] = d["words"]
+                bars[pathlib.Path(d["file"]).name] = [dict(w, h=w["h"] / 3) for w in d["words"]]
+        words = {k: bars.get(v, []) for k, v in words.items()}
+        for f in files:
+            f.unlink()
         for r in rows:
             r["addr"] = address_in(words.get(r["same_as"], []))
         # While an address is being typed the bar holds half an address: judged from Return on.
