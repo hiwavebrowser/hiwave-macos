@@ -102,13 +102,22 @@ pub enum Token {
     },
     /// A run of text, never empty. One run of the source may come as several.
     Characters(String),
-    Comment(String),
-    /// `<?target data>` (Chrome 148).
-    ProcessingInstruction {
-        target: String,
-        data: String,
-    },
+    Comment(Comment),
     Eof,
+}
+
+/// A comment or, with a `target`, a processing instruction (`<?target data>`
+/// in Chrome 148), which goes wherever a comment would.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Comment {
+    pub target: Option<String>,
+    pub data: String,
+}
+
+impl Comment {
+    fn token(data: &str) -> Token {
+        Token::Comment(Comment { target: None, data: no_nulls(data).into_owned() })
+    }
 }
 
 /// What the text the tokenizer is in may hold (the content states of
@@ -479,7 +488,7 @@ impl Tokenizer {
         let Some(len) = after.find('>') else { return (0, Read::Partial) };
         let data = trim_space(&after[..len]);
         let data = no_nulls(data.strip_suffix('?').unwrap_or(data)).into_owned();
-        (2 + name_len + len + 1, Read::Token(Token::ProcessingInstruction { target: name.to_ascii_lowercase(), data }))
+        (2 + name_len + len + 1, Read::Token(Token::Comment(Comment { target: Some(name.to_ascii_lowercase()), data })))
     }
 
     /// Everything up to the first `>` or the end of the file.
@@ -489,13 +498,13 @@ impl Tokenizer {
             None if self.ended => (&rest[from..], rest.len()),
             None => return (0, Read::Partial),
         };
-        (used, Read::Token(Token::Comment(no_nulls(data).into_owned())))
+        (used, Read::Token(Comment::token(data)))
     }
 
     /// `<!--` at the start of `rest`.
     fn comment(&self, rest: &str) -> (usize, Read) {
         let body = &rest[4..];
-        let comment = |data: &str, used: usize| (used, Read::Token(Token::Comment(no_nulls(data).into_owned())));
+        let comment = |data: &str, used: usize| (used, Read::Token(Comment::token(data)));
         for abrupt in [">", "->"] {
             if body.starts_with(abrupt) {
                 return comment("", 4 + abrupt.len());
@@ -757,7 +766,7 @@ mod tests {
     #[test]
     fn test_comment() {
         let tokens = tokenize("<!-- comment -->");
-        assert!(matches!(tokens[0], Token::Comment(ref s) if s == " comment "));
+        assert!(matches!(tokens[0], Token::Comment(ref c) if c.data == " comment "));
     }
 
     /// `<?` is a bogus comment. The `?` is part of the data (HTML tokenizer:
@@ -766,7 +775,7 @@ mod tests {
     #[test]
     fn test_question_mark_bogus_comment_keeps_the_question_mark() {
         let tokens = tokenize("<?lit$1$><slot name=\"title\"></slot>");
-        assert!(matches!(tokens[0], Token::Comment(ref s) if s == "?lit$1$"), "{tokens:?}");
+        assert!(matches!(tokens[0], Token::Comment(ref c) if c.data == "?lit$1$" && c.target.is_none()), "{tokens:?}");
         assert!(matches!(tokens[1], Token::StartTag { ref name, .. } if name == "slot"));
     }
 
