@@ -33,7 +33,11 @@ The notice is off under `HIWAVE_TEST_HOOKS`, where a harness drives the chrome b
 
 The handler covers SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE and SIGABRT (an uncaught Objective-C exception ends in SIGABRT). It runs on Rust's alternate signal stack, so it works for a stack overflow. It takes no lock and does not allocate: it copies text prepared at start, walks the frame pointers within the thread's own stack, and writes a `.raw` file. The next start turns the addresses into names and renames it to `.txt`. Names need the same build (compared by build id); system frames also need the same boot.
 
-It then restores the handler that was there and lets the crash happen again, so Rust's stack overflow message and macOS's own crash report are unchanged. An abort right after a panic adds a line to the panic's report instead of making a second one.
+It then calls the handler that was there, so Rust still prints its stack overflow message, and ends the process with the signal's default action. macOS's own crash report keeps the kind of crash, the address and the frames (checked with a bad memory access and a stack overflow). An abort right after a panic adds a line to the panic's report instead of making a second one.
+
+macOS may also show its own window right after a crash ("quit unexpectedly", with Reopen). HiWave leaves it alone: it comes at once, while our notice comes at the next start; it is the system's, it follows the person's own system settings, and what it sends goes to Apple only if they choose so. To suppress it HiWave would have to end without the signal, which would also take away the system's crash report.
+
+A real-window check must not leave that window on a screen that others use. In a `test-hooks` build with `HIWAVE_TEST_CRASH_EXIT` set, a crash writes its report and ends with exit code 86. The real signal is tested in `hiwave-crash`'s own child processes.
 
 Not covered: SIGKILL (including the system ending the app for memory), a hang, and a crash before `crash_reports::start` in `main`.
 

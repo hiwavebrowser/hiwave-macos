@@ -63,6 +63,15 @@ pub(crate) fn full() -> bool {
     *FULL.get_or_init(|| std::env::var("HIWAVE_CRASH_REPORT_FULL").is_ok_and(|v| v == "1"))
 }
 
+/// For checks on a screen that others use: a native crash ends the process with exit code `code`
+/// after its report, not with the signal, so the system shows no crash window of its own.
+pub fn end_crashes_with_exit(code: i32) {
+    #[cfg(target_os = "macos")]
+    native::exit_with(code);
+    #[cfg(not(target_os = "macos"))]
+    let _ = code;
+}
+
 /// Write reports to `dir` from here on. Call once, early in `main`, after [`Reports::open`] has
 /// finished the last run's. The panic hook that was there still runs, first.
 pub fn install(dir: &Path, build: Build) {

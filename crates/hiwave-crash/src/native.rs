@@ -13,7 +13,7 @@ use std::ffi::CString;
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicUsize, Ordering};
 
 use libc::{c_int, c_void};
 
@@ -41,6 +41,13 @@ struct Previous(UnsafeCell<[MaybeUninit<libc::sigaction>; SIGNALS.len()]>);
 // SAFETY: written once by `install` before `READY` is set, only read after.
 unsafe impl Sync for Previous {}
 static PREVIOUS: Previous = Previous(UnsafeCell::new([const { MaybeUninit::uninit() }; SIGNALS.len()]));
+
+/// The exit code that ends a crashed process in place of its signal; 0, the default, for none.
+static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+
+pub(crate) fn exit_with(code: i32) {
+    EXIT_CODE.store(code, Ordering::Release);
+}
 
 /// The thread writing a report, 0 for none, and whether it has finished.
 static WRITING: AtomicUsize = AtomicUsize::new(0);
@@ -190,6 +197,11 @@ extern "C" fn on_signal(signal: c_int, info: *mut libc::siginfo_t, context: *mut
             }
         }
         Err(_) => {}
+    }
+    let code = EXIT_CODE.load(Ordering::Acquire);
+    if code != 0 {
+        // SAFETY: async-signal-safe, and it does not return.
+        unsafe { libc::_exit(code) };
     }
     let Some(at) = SIGNALS.iter().position(|(s, _)| *s == signal) else { return };
     // SAFETY: `install` stored every previous action before this handler was set, and an action that

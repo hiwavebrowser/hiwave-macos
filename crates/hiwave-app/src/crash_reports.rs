@@ -7,6 +7,10 @@ use hiwave_crash::{Build, Reports};
 
 use crate::ChromeUi;
 
+/// How a crash ends the app in a real-window check.
+#[cfg(feature = "test-hooks")]
+const TEST_CRASH_EXIT: i32 = 86;
+
 /// `<data dir>/profile/crash-reports`.
 pub(crate) fn dir(data_dir: &Path) -> PathBuf {
     data_dir.join("profile").join("crash-reports")
@@ -21,6 +25,11 @@ pub(crate) fn start() -> Reports {
         &dir,
         Build { version: env!("CARGO_PKG_VERSION"), commit: crate::about_version::build_commit() },
     );
+    // The real-window checks: no crash window of the system's over the screen they share.
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("HIWAVE_TEST_CRASH_EXIT").is_some() {
+        hiwave_crash::end_crashes_with_exit(TEST_CRASH_EXIT);
+    }
     reports
 }
 

@@ -74,6 +74,14 @@ fn a_signal_sent_from_outside_still_kills_the_process() {
 }
 
 #[test]
+fn a_crash_can_end_in_an_exit_code_with_its_report_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let (status, _) = crash("segv_exit", dir.path());
+    assert_eq!((status.code(), status.signal()), (Some(86), None));
+    assert!(report(dir.path()).contains("bad_access"));
+}
+
+#[test]
 fn a_panic_leaves_a_report_without_the_message_and_the_process_goes_on() {
     let dir = tempfile::tempdir().unwrap();
     let (status, _) = crash("panic", dir.path());
@@ -135,6 +143,10 @@ fn crash_child() {
     log::warn!("Loading {secret} again");
     match how.as_str() {
         "segv" => bad_access(),
+        "segv_exit" => {
+            hiwave_crash::end_crashes_with_exit(86);
+            bad_access();
+        }
         "overflow" => {
             std::hint::black_box(recurse(1));
         }
