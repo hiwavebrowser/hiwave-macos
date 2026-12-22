@@ -7,7 +7,8 @@ read the value from the wrong environment: the new one had the same Rust name (`
 read found the `var` itself, uninitialised. It then stored `undefined` over the result (`// TODO: What?`).
 
 **What.** `src/bytecompiler/declarations.rs`, `function_declaration_instantiation`: the body's scope has its own name,
-so the read is from the parameters' environment, and the extra store is gone.
+so the read is from the parameters' environment, and the extra store is gone. The `arguments` object is also made when
+only such a body `var arguments` reads it.
 
 **Tests.** `crates/rustkit-js/tests/param_default_var.rs` (21 programs). No test262 case was found that reads such a
 `var` before assigning it.

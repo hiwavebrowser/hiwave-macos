@@ -994,7 +994,12 @@ impl ByteCompiler<'_> {
         }
 
         if arguments_object_needed {
-            arguments_object_needed = scopes.arguments_object_accessed();
+            // HIWAVE PATCH (param-default-var): a body `var arguments` beside a parameter expression is
+            // another binding, which starts with the object, so reads of it do not mark the parameters' one.
+            arguments_object_needed = scopes.arguments_object_accessed()
+                || (scopes.parameters_scope().is_some()
+                    && var_names.contains(&arguments)
+                    && !function_names.contains(&arguments));
         }
 
         // 19-20
