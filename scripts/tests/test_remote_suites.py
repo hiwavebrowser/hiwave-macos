@@ -21,12 +21,12 @@ HEAD, RED, OTHER = "a" * 40, "b" * 40, "c" * 40
 RUN = "777"
 
 
-def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux"):
+def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux", filters="", ran=("t",)):
     """A job's log; each commit is (sha, failing test names)."""
-    out = ["##RS run %s job %s" % (run, job), "##RS os %s crate %s" % (system, crate)]
+    out = ["##RS run %s job %s" % (run, job), "##RS os %s crate %s" % (system, crate), "##RS filter " + filters]
     for sha, failing in commits:
         out += ["##RS commit %s seed none" % sha, "##RS build rc=0 s=1"]
-        out += ["test %s ... FAILED" % n for n in failing]
+        out += ["test %s ... FAILED" % n for n in failing] + ["test %s ... ok" % n for n in ran if n not in failing]
         out += ["", "failures:", ""] + ["---- %s stdout ----\nboom\n" % n for n in failing] + ["failures:"] if failing else []
         out += ["test result: x. %d passed; %d failed; 0 ignored; 0 measured" % (3, len(failing)),
                 "##RS test rc=%d s=1" % (101 if failing else 0)]
@@ -34,8 +34,11 @@ def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux
 
 
 class RemoteSuites(unittest.TestCase):
-    def run_main(self, argv, logs, conclusion="success", jobs=("rustkit-css",)):
-        title = []
+    def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), queued=(0,), titles=(), started=0):
+        title, queued = [], list(queued)
+        self.dispatched, self.cancelled, self.slept = [], [], []
+        if "--attach" not in argv and "--mac-reason" not in argv:
+            argv = [*argv, "--mac-reason", "test"]
 
         def gh(*a, **_):
             text = " ".join(a)
@@ -43,10 +46,23 @@ class RemoteSuites(unittest.TestCase):
                 return download(a)
             if a[:2] == ("workflow", "run"):
                 f = dict(x.split("=", 1) for x in a if "=" in x)
+                self.dispatched.append(f)
                 title.append("remote-suites %s sha=%s red=%s" % (f["tag"], f["sha"], f["red"]))
                 return ""
+            if a[:2] == ("run", "cancel"):
+                self.cancelled.append(a[2])
+                return ""
+            if a[:2] == ("run", "list") and "-s" in a:
+                now = titles(len(self.slept)) if callable(titles) else titles
+                return "\n".join(json.dumps(t) for t in now)
             if a[:2] == ("run", "list"):
                 return RUN
+            if "status=queued" in text:
+                return str(queued.pop(0) if len(queued) > 1 else queued[0])
+            if "branches-where-head" in text:
+                return "b\n"
+            if "/jobs" in text and "|length" in text:
+                return str(started)
             if "/jobs" in text:
                 return "\n".join(json.dumps([j, "completed", conclusion]) for j in jobs)
             if "/caches" in text:
@@ -59,13 +75,17 @@ class RemoteSuites(unittest.TestCase):
 
         def download(cmd):
             for job, body in logs.items():
-                d = Path(cmd[cmd.index("-D") + 1]) / ("log-" + job)
+                d = Path(cmd[cmd.index("-D") + 1]) / "log-linux-0"
                 d.mkdir(parents=True, exist_ok=True)
-                (d / "log.txt").write_text(body)
+                (d / (job + ".txt")).write_text(body)
             return ""
 
         out = io.StringIO()
-        with mock.patch.object(rs, "gh", gh), mock.patch.object(rs.time, "sleep", lambda s: None), \
+        folder = tempfile.TemporaryDirectory()  # the logs would otherwise stay in the system's temp folder
+        self.addCleanup(folder.cleanup)
+        if "--out" not in argv:
+            argv = [*argv, "--out", folder.name]
+        with mock.patch.object(rs, "gh", gh), mock.patch.object(rs.time, "sleep", self.slept.append), \
                 mock.patch.object(sys, "argv", ["remote_suites.py", *argv]), contextlib.redirect_stdout(out):
             code = rs.main()
         return code, out.getvalue()
@@ -130,15 +150,72 @@ class RemoteSuites(unittest.TestCase):
         argv, job = ["b", "--red", "red-rev", "rustkit-css:t"], "rustkit-css-t"
         for commits, want in (([(RED, ["t"]), (HEAD, [])], 0), ([(RED, []), (HEAD, [])], 1),
                               ([(RED, ["t"]), (HEAD, ["t"])], 1), ([(HEAD, [])], 2), ([(OTHER, ["t"]), (HEAD, [])], 2)):
-            code, text = self.run_main(argv, {job: log(*commits, job=job)}, jobs=(job,))
+            code, text = self.run_main(argv, {job: log(*commits, job=job, filters="t")})
             self.assertEqual(code, want, text)
+
+    def test_every_filter_of_a_suite_must_run_and_with_red_must_fail(self):
+        argv, job = ["b", "rustkit-css:t", "rustkit-css:u"], "rustkit-css-t+u"
+        for ran, want in ((("t", "u"), 0), (("t",), 2)):
+            code, text = self.run_main(argv, {job: log((HEAD, []), job=job, filters="t u", ran=ran)})
+            self.assertEqual(code, want, text)
+        for red, want in ((["t", "u"], 0), (["t"], 1)):
+            body = log((RED, red), (HEAD, []), job=job, filters="t u", ran=("t", "u"))
+            code, text = self.run_main([*argv, "--red", "red-rev"], {job: body})
+            self.assertEqual(code, want, text)
+
+    def test_a_requests_suites_share_one_job_a_system_and_a_full_engine_suite_has_its_own(self):
+        p = rs.plan(["rustkit-css", "rustkit-net", "rustkit-engine:a", "rustkit-engine:b::c", "rustkit-css",
+                     "rustkit-engine", "hiwave-app"])
+        self.assertEqual([[s["id"] for s in j["suites"]] for j in p["linux"]],
+                         [["rustkit-css", "rustkit-net", "rustkit-engine-a+b-c"], ["rustkit-engine"]])
+        self.assertEqual(p["linux"][0]["suites"][2]["filter"], "a b::c")
+        self.assertEqual([j["draws"] for j in p["linux"]], [True, True])
+        self.assertEqual([[s["id"] for s in j["suites"]] for j in p["mac"]], [["hiwave-app"]])
+        self.assertFalse(rs.plan(["rustkit-css"])["linux"][0]["draws"])
+
+    def test_a_suite_whose_log_is_missing_is_no_result(self):
+        code, text = self.run_main(["b", "rustkit-css", "rustkit-net"], {"rustkit-css": log((HEAD, []))})
+        self.assertEqual(code, 2, text)
+        self.assertIn("rustkit-net", text)
+        code, text = self.run_main(["--attach", RUN], {"rustkit-css": log((HEAD, []))}, jobs=("linux-0", "linux-1"))
+        self.assertEqual(code, 2, text)
+
+    def test_nothing_starts_while_the_runners_are_behind(self):
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, queued=(60, 26, 25))
+        self.assertEqual((code, len(self.dispatched)), (0, 1), text)
+        self.assertIn("waiting to start: 60 runs are queued", text)
+        self.assertGreaterEqual(sum(s >= rs.POLL_S for s in self.slept), 2)
+
+    def test_a_branch_has_at_most_two_queued_runs(self):
+        other = [[n, "remote-suites b 0123456%d k=ffffffff sha=%s red=" % (n, HEAD)] for n in (1, 2)]
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))},
+                                   titles=lambda waits: other if not waits else other[:1])
+        self.assertEqual((code, self.cancelled), (0, []), text)
+        self.assertIn("b has 2 runs queued", text)
+
+    def test_a_new_run_cancels_only_the_branchs_own_older_queued_run_of_the_same_suites(self):
+        self.run_main(["b", "rustkit-css", "--no-wait"], {})
+        key = self.dispatched[0]["tag"].split(" k=")[1]
+        t = "remote-suites %s 01234567 k=%s sha=" + OTHER + " red=%s"
+        titles = [[1, t % ("b", key, "")], [2, t % ("b", "ffffffff", "")], [3, t % ("c", key, "")],
+                  [4, t % ("b", key, RED)], [int(RUN), t % ("b", key, "")], [5, "remote-suites b 01234567"]]
+        for argv, started, want in ((["b"], 0, ["1"]), (["b"], 1, []), ([HEAD], 0, ["1"]),
+                                    (["develop"], 0, [])):
+            code, _ = self.run_main([*argv, "rustkit-css", "--no-wait"], {}, titles=titles, started=started)
+            self.assertEqual((code, self.cancelled), (3, want), (argv, started))
+
+    def test_a_suite_on_macos_needs_a_reason(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as e:
+            with mock.patch.object(sys, "argv", ["remote_suites.py", "b", "rustkit-css@mac"]):
+                rs.main()
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("--mac-reason", err.getvalue())
 
     def test_only_the_named_ubuntu_font_tests_are_set_aside(self):
         known = sorted(rs.UBUNTU_CANNOT_JUDGE["rustkit-layout"])[:2]
         job = "rustkit-layout"
         for failing, system, want in ((known, "Linux", 0), (known + ["mine"], "Linux", 1), (known, "macOS", 1)):
-            code, text = self.run_main(["b", job], {job: log((HEAD, failing), job=job, crate=job, system=system)},
-                                       jobs=(job,))
+            code, text = self.run_main(["b", job], {job: log((HEAD, failing), job=job, crate=job, system=system)})
             self.assertEqual(code, want, text)
 
 

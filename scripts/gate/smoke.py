@@ -21,13 +21,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import limits  # noqa: E402
 import paths  # noqa: E402
 
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
 CONTEXT = "aftermath-smoke"
 STARTUP_CHECK = "a2_chrome_boots"
 HID_IDLE_S = 180
-DISK_FLOOR_GB = int(os.environ.get("SMOKE_DISK_FLOOR_GB", "150"))
 LANE_DEADLINE_S = int(os.environ.get("SMOKE_LANE_DEADLINE_S", "5400"))     # the whole lane phase
 WINDOW_WAIT_S = int(os.environ.get("SMOKE_WINDOW_WAIT_S", "5400"))         # every wait in the window phase, together
 SHARED_LOAD_MAX = float(os.environ.get("SMOKE_SHARED_LOAD_MAX", 40))   # an app check beside other jobs (18 cores)
@@ -148,8 +148,9 @@ def lane(a) -> int:
         post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
     free = shutil.disk_usage(wt).free // (1 << 30)
-    if free < DISK_FLOOR_GB:
-        post(sha, "failure", "not run: %d GB free < %d" % (free, DISK_FLOOR_GB), a.post)
+    floor = limits.get("DISK_BUILD_MIN_GB")
+    if free < floor:
+        post(sha, "failure", "not run: %d GB free < %d" % (free, floor), a.post)
         return 2
     window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]

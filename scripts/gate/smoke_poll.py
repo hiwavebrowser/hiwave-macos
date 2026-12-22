@@ -25,10 +25,11 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import limits  # noqa: E402
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
 CONTEXT = "aftermath-smoke"
 CAP = int(os.environ.get("SMOKE_POLL_CAP", "2"))              # smoke lane jobs queued or running at once
-DISK_FLOOR_GB = int(os.environ.get("SMOKE_POLL_DISK_GB", "170"))   # a smoke grows its target by ~7 GB; floor 150
 PREFIX = "smk-pr"
 JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only; other smk-* jobs are not ours
 WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
@@ -266,8 +267,9 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
     sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh)
     prs = [p for p in mine if not (p["draft"] or "no-check" in p["labels"])]
     free = shutil.disk_usage(q).free // (1 << 30)
-    if free < DISK_FLOOR_GB:
-        say("disk %d GB free < %d: nothing queued" % (free, DISK_FLOOR_GB))
+    floor = limits.get("DISK_SMOKE_MIN_GB")   # above the build floor: a smoke grows its target by ~7 GB
+    if free < floor:
+        say("disk %d GB free < %d: nothing queued" % (free, floor))
         return 0
     develop = develop or gh("repos/%s/commits/develop" % REPO_SLUG)["sha"]
     last = last_smokes(q)
