@@ -106,3 +106,24 @@ fn a_generic_familys_stand_ins_supply_no_single_characters() {
     let chain = FontFamilyChain::from_css_value("sans-serif");
     assert_eq!(chain.listed_families().map(|(_, f)| f).collect::<Vec<_>>(), ["Helvetica"]);
 }
+
+/// U+FE0F after a character asks for the emoji face though a listed family has it; U+FE0E, or no
+/// selector, does not (Chrome 148: Apple Color Emoji, 22px at 20px, for the first).
+#[test]
+fn the_emoji_selector_outranks_the_list() {
+    let faces = [face("Digits", AHEM, &[(0x30, 0x39)]), face("Body", AHEM, &[])];
+    let plain = shape("list-no-selector", &faces, "Digits, Body", "X1");
+    assert!(matches!(plain.glyphs[1].face, GlyphFace::Listed(_)), "{:?}", plain.glyphs[1].face);
+    let emoji = shape("list-selector", &faces, "Digits, Body", "X1\u{FE0F}");
+    assert_eq!(emoji.glyphs[1].face, GlyphFace::Fallback { emoji: true });
+}
+
+/// Two rules with the same descriptors: the later one is the family's face, and what it lacks, the
+/// space included, comes from the earlier one.
+#[test]
+fn an_earlier_rule_supplies_what_the_later_one_lacks() {
+    let faces = [face("Dup", AHEM, &[]), face("Dup", CJK, &[])];
+    let run = shape("list-dup", &faces, "Dup, serif", "X \u{6F22}");
+    assert_eq!(advances(&run), [20.0, 20.0, 30.0]);
+    assert_eq!(run.glyphs[2].face, GlyphFace::Primary);
+}

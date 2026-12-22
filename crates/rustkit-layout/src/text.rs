@@ -3045,7 +3045,7 @@ impl TextShaper {
                 for (i, &c) in text_chars.iter().enumerate() {
                     let has_glyph = glyph_ids[unit] != 0;
                     unit += c.len_utf16();
-                    let found = Self::listed_glyph(&mut lists, c, has_glyph);
+                    let found = Self::listed_glyph(&mut lists, c, text_chars.get(i + 1).copied(), has_glyph);
                     if found.is_some() && listed.is_empty() {
                         listed.resize(text_chars.len(), None);
                     }
@@ -3124,7 +3124,7 @@ impl TextShaper {
                 let next = text_chars.get(char_idx + 1).copied();
                 let face = if let Some(glyph) = from_list {
                     glyph.face
-                } else if c.is_whitespace() || c.is_control() {
+                } else if (c.is_whitespace() && (primary_has_glyph || c != '\u{3000}')) || c.is_control() {
                     GlyphFace::Primary
                 } else {
                     rustkit_text::macos::select_face(
@@ -3284,8 +3284,16 @@ impl TextShaper {
 
     /// The face of the family list, other than the run's own, that `c` is drawn from.
     #[cfg(target_os = "macos")]
-    fn listed_glyph(lists: &mut ListFaces, c: char, has_glyph: bool) -> Option<ListedGlyph> {
-        if (c.is_whitespace() && c != '\u{3000}') || c.is_control() || rustkit_text::is_default_ignorable(c) {
+    fn listed_glyph(lists: &mut ListFaces, c: char, next: Option<char>, has_glyph: bool) -> Option<ListedGlyph> {
+        // Spaces are the run's own face's whatever its range says (Chrome 148 keeps a NBSP outside
+        // it there), as long as it has the glyph.
+        if c.is_control() || (c.is_whitespace() && has_glyph) || rustkit_text::is_default_ignorable(c) {
+            return None;
+        }
+        // U+FE0F asks for the emoji face, before any listed family that has the character.
+        if rustkit_text::Variation::after(next) == rustkit_text::Variation::Emoji
+            && rustkit_text::macos::has_emoji_property(c)
+        {
             return None;
         }
         if let Some(found) = lists.before(c) {
