@@ -2037,6 +2037,19 @@ pub(crate) fn prop_indices(name: &str) -> Vec<usize> {
         .collect()
 }
 
+const _: () = assert!(PROPS.len() <= 64, "ComputedStyle::explicit_inherits has a bit for each");
+
+/// The animatable properties `name` sets, as bits by index.
+pub(crate) fn prop_mask(name: &str) -> u64 {
+    let bits = |name: &str| prop_indices(name).into_iter().fold(0, |mask, i| mask | 1u64 << i);
+    match name {
+        "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            bits(&format!("{name}-color")) | bits(&format!("{name}-width"))
+        }
+        _ => bits(name),
+    }
+}
+
 /// The value of animatable property `index` in `style`.
 pub(crate) fn prop_value(style: &ComputedStyle, index: usize) -> AnimValue {
     (PROPS[index].get)(style)

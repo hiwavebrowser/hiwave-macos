@@ -156,6 +156,7 @@ fn values(style: &ComputedStyle) -> ComputedStyle {
     style.padding_declared = [false; 4];
     style.border_declared = [false; 4];
     style.size_declared = [false; 2];
+    style.explicit_inherits = 0;
     // A `none` side keeps its width until the cascade ends.
     zero_width_of_borderless_sides(&mut style);
     style
@@ -255,4 +256,44 @@ fn revert_undeclares_a_buttons_padding_and_border() {
     };
     assert_eq!(declared("u"), ([true; 4], [true; 4]));
     assert_eq!(declared("t"), ([false; 4], [false; 4]));
+}
+
+fn cascade(css: &str, parent: Option<&ComputedStyle>, tag: &str) -> ComputedStyle {
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let sheet = Stylesheet::parse(css).expect("css");
+    engine.lctx.compute_style_for_element(
+        tag, &rustkit_dom::AttrMap::new(), &[sheet], &HashMap::new(), &[], &[], SiblingContext::SOLE, parent,
+    )
+}
+
+/// `all` covers `writing-mode` and leaves `direction` alone, also for the side
+/// a flow-relative property lands on.
+#[test]
+fn all_and_initial_reset_the_flow_that_logical_sides_follow() {
+    let px = rustkit_css::Length::Px;
+    let vertical = cascade("div{writing-mode:vertical-rl}", None, "div");
+    let kept = cascade("p{padding-inline-start:5px}", Some(&vertical), "p");
+    assert_eq!((kept.padding_top, kept.padding_left), (px(5.0), rustkit_css::Length::Zero));
+    let reset = cascade("p{all:initial;padding-inline-start:5px}", Some(&vertical), "p");
+    assert_eq!(reset.padding_left, px(5.0));
+
+    let rtl = cascade("div{direction:rtl}", None, "div");
+    let all = cascade("p{all:initial;padding-inline-start:5px}", Some(&rtl), "p");
+    assert_eq!(all.padding_right, px(5.0), "all leaves direction");
+    let ltr = cascade("p{direction:initial;padding-inline-start:5px}", Some(&rtl), "p");
+    assert_eq!(ltr.padding_left, px(5.0));
+}
+
+#[test]
+fn important_keywords_win_over_later_normal_rules() {
+    let parent = cascade("div{color:#123456;opacity:.5}", None, "div");
+    let p = cascade(
+        "p{color:inherit!important;opacity:inherit!important;margin:revert!important} p{color:red;opacity:1;margin:0}",
+        Some(&parent),
+        "p",
+    );
+    assert_eq!((p.color, p.opacity), (parent.color, 0.5));
+    assert_eq!(p.margin_top, rustkit_css::Length::Em(1.0), "the UA's margin");
+    let all = cascade("p{all:revert!important} p{display:inline;color:red}", Some(&parent), "p");
+    assert_eq!((all.display, all.color), (rustkit_css::Display::Block, parent.color));
 }
