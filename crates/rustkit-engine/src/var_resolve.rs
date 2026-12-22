@@ -486,6 +486,11 @@ pub(crate) fn substitute_css_vars<'v>(
         };
         top.rest = tail;
         if call.as_bytes().first().is_some_and(|b| b.eq_ignore_ascii_case(&b'e')) {
+            // The same bound on work as a raw `var()`: one that comes to nothing spends no bytes.
+            let Some(left) = raw_steps.checked_sub(1) else {
+                break;
+            };
+            raw_steps = left;
             // The name may be followed by indices, which no variable here has.
             match env_value(name) {
                 Some(value) => splice(top, value, &mut budget, true),
