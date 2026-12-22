@@ -2185,8 +2185,13 @@ pub(crate) fn show_selected_tab_view(
         return;
     };
     let new_tab_page = url == NEW_TAB_URL;
-    if !live(&url) && navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
-        return;
+    if live(&url) {
+        info!("Activated tab: TabId({id}) (live)");
+    } else {
+        info!("Activated tab: TabId({id}) (loading {})", crate::page_url_for_log(&url));
+        if navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+            return;
+        }
     }
     if new_tab_page {
         let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
