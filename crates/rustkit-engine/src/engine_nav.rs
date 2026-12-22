@@ -702,6 +702,7 @@ impl Engine {
             .begin_request(&url, method, ResourceType::Document, Some("navigation"))
             .map(|g| g.dropped_as(FailureStage::Cancelled, "navigation superseded"));
         let doc_fetch = wgate::bucket(wgate::HoldBucket::DocFetch);
+        let asked = url.clone();
         let large = Arc::new(downloads::LargeFile::default());
         // Only a GET can be asked for again.
         let again = (request.method == http::Method::GET).then(|| request.clone());
@@ -721,7 +722,7 @@ impl Engine {
                 drop(guard);
                 if let Some(request) = again.filter(|_| !self.nav_superseded(id, generation)) {
                     let source = rustkit_net::DownloadSource::Fetch(Box::new(request));
-                    self.save_navigation(id, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers: Default::default(), source });
+                    self.save_navigation(id, asked, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers: Default::default(), source });
                 }
                 return Ok(());
             }
@@ -802,7 +803,7 @@ impl Engine {
                 received.read(body.len());
             }
             let source = rustkit_net::DownloadSource::Bytes(body);
-            self.save_navigation(id, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source });
+            self.save_navigation(id, asked, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source });
             return Ok(());
         }
 

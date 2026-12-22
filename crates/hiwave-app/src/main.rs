@@ -4406,7 +4406,11 @@ fn main() {
                                 post = open.post.is_some(),
                                 "Open tab requested"
                             );
+                            let opener = state_for_events.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
                             let tab = open_page_tab(&state_for_events, &open.url);
+                            if let Ok(mut s) = state_for_events.lock() {
+                                s.tab_opened_by_page = opener.zip(tab).map(|(opener, tab)| (opener, tab, open.url.clone()));
+                            }
                             tab_views.borrow_mut().note_open_request(view, &open, tab);
                             if tab.is_some() {
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
@@ -6617,6 +6621,9 @@ fn main() {
             // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::LoopDestroyed => {
                 rustkit_engine::flush_frame_log_on_exit();
+                // A file half arrived is not left behind.
+                #[cfg(target_os = "macos")]
+                rustkit_engine::download::stop_all();
                 #[cfg(target_os = "macos")]
                 webview_rustkit::flush_cookie_profile_on_exit();
             }

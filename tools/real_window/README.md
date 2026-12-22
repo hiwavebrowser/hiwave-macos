@@ -138,6 +138,8 @@ of a run (about a minute for all checks).
 | `h1` | H1 late content | `h1_late.html`: a tick a second for 8 s, a fetch and an image started after the load | no |
 | `h1_slow` | H1 | `h1_slow.html`: a 200 ms tick, then one request held for 3 s | no |
 | `dl1_links` | downloads | `dl1_links.html`: a `download` link and a link answered with an attachment, saved into the throwaway profile's Downloads folder | yes |
+| `dl2_files` | downloads | `dl2_link.html`: a revoked `blob:` URL, a hostile name, a 200 MB file, a file in a new tab | yes |
+| `dl2_ends` | downloads | `dl2_link.html`: Cancel, a lost connection, quitting while one runs | yes |
 | `h2` | H2 resize | `h2_resize.html`: a 200x100 px box and a 50% box | resize |
 | `h3` | H3 hover and press | `h3_hover.html`: one viewport-sized target with `:hover` and `:active` | yes |
 | `h4` | H4 images | `h4_images.html`: five flat-colour images | no |

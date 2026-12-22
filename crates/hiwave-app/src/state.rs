@@ -725,6 +725,10 @@ pub struct AppState {
     /// This run's unfinished downloads: their number in this process, and their `id` in the list.
     running_downloads: HashMap<u64, u64>,
 
+    /// The last tab a page opened: the tab the page is in, the new one, and its URL. If the URL turns
+    /// out to be a file, the new tab has nothing to show and closes.
+    pub tab_opened_by_page: Option<(TabId, TabId, String)>,
+
     /// Monotonic visit identifier generator
     pub next_visit_id: u64,
 
@@ -840,6 +844,7 @@ impl AppState {
             visit_history: Vec::new(),
             next_download_id: 1,
             running_downloads: HashMap::new(),
+            tab_opened_by_page: None,
             next_visit_id: 1,
             user_blocklist,
             recent_popups: Vec::new(),
@@ -1458,6 +1463,22 @@ impl AppState {
     /// The running download listed as `id`: its number in this process.
     pub fn running_download(&self, id: u64) -> Option<u64> {
         self.running_downloads.iter().find(|(_, listed)| **listed == id).map(|(run, _)| *run)
+    }
+
+    /// Where listed download `id` was saved, once it is whole.
+    pub fn saved_download(&self, id: u64) -> Option<PathBuf> {
+        let item = self.downloads.iter().find(|item| item.id == id && item.status == DownloadStatus::Completed)?;
+        item.path.as_ref().map(|path| path.as_ref().to_path_buf())
+    }
+
+    /// `asked` was answered with a file: if the shown tab was opened by a page for it, that page's tab
+    /// and the empty one to close.
+    pub fn take_emptied_tab(&mut self, asked: &Url) -> Option<(TabId, TabId)> {
+        let shown = self.shell.get_active_tab()?.id;
+        let (opener, tab, _) = self
+            .tab_opened_by_page
+            .take_if(|(_, tab, url)| *tab == shown && Url::parse(url).is_ok_and(|url| url == *asked))?;
+        Some((opener, tab))
     }
 
     fn running_download_item(&mut self, run: u64) -> Option<&mut DownloadItem> {

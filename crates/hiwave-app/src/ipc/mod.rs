@@ -177,11 +177,12 @@ pub enum IpcMessage {
     // Downloads
     GetDownloads,
     ClearDownloads,
+    /// By the list's `id`: the app opens only files it saved itself.
     OpenDownload {
-        path: String,
+        id: u64,
     },
     ShowDownloadInFolder {
-        path: String,
+        id: u64,
     },
     CancelDownload {
         id: u64,
@@ -525,8 +526,8 @@ pub const JS_BRIDGE: &str = r#"
         log: (level, message) => window.ipc.postMessage(JSON.stringify({ cmd: 'log', level, message })),
         getDownloads: () => window.ipc.postMessage(JSON.stringify({ cmd: 'get_downloads' })),
         clearDownloads: () => window.ipc.postMessage(JSON.stringify({ cmd: 'clear_downloads' })),
-        openDownload: (path) => window.ipc.postMessage(JSON.stringify({ cmd: 'open_download', path })),
-        showDownloadInFolder: (path) => window.ipc.postMessage(JSON.stringify({ cmd: 'show_download_in_folder', path })),
+        openDownload: (id) => window.ipc.postMessage(JSON.stringify({ cmd: 'open_download', id })),
+        showDownloadInFolder: (id) => window.ipc.postMessage(JSON.stringify({ cmd: 'show_download_in_folder', id })),
 
         // Response handlers
         _handlers: {},

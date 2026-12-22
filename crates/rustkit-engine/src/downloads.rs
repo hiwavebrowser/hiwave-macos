@@ -20,6 +20,8 @@ const IN_HAND_MAX: u64 = 8 * 1024 * 1024;
 pub struct PageDownload {
     job: DownloadJob,
     loader: Arc<ResourceLoader>,
+    /// The URL whose navigation this answered; `None` for a `download` link.
+    navigation: Option<Url>,
 }
 
 impl std::fmt::Debug for PageDownload {
@@ -29,8 +31,10 @@ impl std::fmt::Debug for PageDownload {
 }
 
 impl PageDownload {
-    pub fn url(&self) -> &Url {
-        &self.job.url
+    /// The URL the page was asked to go to when it was answered with this file. A tab opened for it has
+    /// nothing to show.
+    pub fn navigation(&self) -> Option<&Url> {
+        self.navigation.as_ref()
     }
 
     /// Save it into `dir`, on a thread of its own that calls `on_event`.
@@ -79,20 +83,20 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return Vec::new();
         };
-        let mut jobs = view.downloads.take();
+        let mut jobs: Vec<_> = view.downloads.take().into_iter().map(|(asked, job)| (Some(asked), job)).collect();
         let asked = view.live_bindings().map(|b| b.take_download_requests()).unwrap_or_default();
         if !asked.is_empty() {
             let from = self.subresource_referrer(id);
-            jobs.extend(asked.into_iter().filter_map(|request| link_job(request, &from)));
+            jobs.extend(asked.into_iter().filter_map(|request| Some((None, link_job(request, &from)?))));
         }
-        jobs.into_iter().map(|job| PageDownload { job, loader: Arc::clone(&self.loader) }).collect()
+        jobs.into_iter().map(|(navigation, job)| PageDownload { job, loader: Arc::clone(&self.loader), navigation }).collect()
     }
 
     /// Save what a navigation was answered with. The page stays (as for a 204).
-    pub(crate) fn save_navigation(&mut self, id: EngineViewId, job: DownloadJob) {
+    pub(crate) fn save_navigation(&mut self, id: EngineViewId, asked: Url, job: DownloadJob) {
         info!(?id, url = %url_for_log(&job.url), "Navigation answered with a file to save; the page stays");
         if let Some(view) = self.views.get_mut(&id) {
-            view.downloads.borrow_mut().push(job);
+            view.downloads.borrow_mut().push((asked, job));
             let _ = view.navigation.fail_navigation("a download".into());
         }
     }

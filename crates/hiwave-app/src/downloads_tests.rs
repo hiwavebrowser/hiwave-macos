@@ -104,3 +104,33 @@ fn a_download_cut_off_by_the_last_exit_failed() {
     assert!(list[0].path.is_none() && list[0].error.is_some());
     assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 0, "its partial file is gone");
 }
+
+/// Open and Show in Finder take a listed download, never a path, and only one that is whole.
+#[test]
+fn only_a_file_the_app_saved_can_be_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = state_in(dir.path());
+    let path = dir.path().join("files/a.zip");
+    state.download_started(71, "https://site.test/a", &path);
+    let id = state.downloads_snapshot()[0].id;
+    assert_eq!(state.saved_download(id), None, "not while it arrives");
+    state.download_ended(71, crate::state::DownloadEnd::Completed(path.clone()));
+    assert_eq!(state.saved_download(id), Some(path));
+    assert_eq!(state.saved_download(id + 1), None);
+    assert!(serde_json::from_str::<crate::ipc::IpcMessage>(r#"{"cmd":"open_download","path":"/etc/passwd"}"#).is_err());
+}
+
+/// A `target=_blank` link to a file leaves no empty tab: the page's tab is shown again.
+#[test]
+fn a_tab_opened_for_a_file_is_the_one_to_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(Mutex::new(state_in(dir.path())));
+    let url = url::Url::parse("https://site.test/a.zip").unwrap();
+    let page = crate::open_page_tab(&state, "https://site.test/").unwrap();
+    let opened = crate::open_page_tab(&state, url.as_str()).unwrap();
+    let mut state = state.lock().unwrap();
+    state.tab_opened_by_page = Some((page, opened, url.to_string()));
+    assert_eq!(state.take_emptied_tab(&url.join("/other").unwrap()), None, "another file, in a tab with a page");
+    assert_eq!(state.take_emptied_tab(&url), Some((page, opened)));
+    assert_eq!(state.take_emptied_tab(&url), None, "once");
+}

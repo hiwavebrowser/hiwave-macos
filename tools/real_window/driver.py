@@ -165,8 +165,28 @@ class Fixture:
                 if url.path == "/beacon":
                     return self.send(200, "text/plain", fixture.reply)
                 if url.path == "/dl1_file":
-                    how = {"Content_Disposition": 'attachment; filename="dl1 by header.txt"'} if url.query == "attached" else {}
+                    how = {"attached": 'attachment; filename="dl1 by header.txt"',
+                           "hostile": 'attachment; filename="../../.dl1\u202etxt.command"'.encode().decode("latin-1")}.get(url.query)
+                    how = {"Content_Disposition": how} if how else {}
                     return self.send(200, "text/plain", ("dl1 " + url.query).encode(), **how)
+                if url.path == "/dl1_big.zip":
+                    # `size` bytes, `rate` a second, and the connection dropped after `cut` of them.
+                    ask = {k: int(v[0]) for k, v in urllib.parse.parse_qs(url.query).items() if v[0].isdigit()}
+                    size, rate, cut = ask["size"], ask.get("rate"), ask.get("cut", ask["size"])
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(size))
+                    self.end_headers()
+                    sent, block = 0, b"z" * 65536
+                    try:
+                        while sent < cut:
+                            sent += self.wfile.write(block[:cut - sent])
+                            if rate:
+                                time.sleep(len(block) / rate)
+                    except OSError:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/dl1-closed-by-app"))
+                    self.close_connection = True
+                    return
                 if url.path == "/e9_start":
                     # CH2.E9: the tab is restored here and lands on e9_final.
                     self.send_response(302)
@@ -1599,6 +1619,97 @@ class Driver:
         self.expect(c, "the tab is still on the page", any("dl1_links.html" in u for u in tab_urls(state)) and
                     not any("dl1_file" in u for u in tab_urls(state.get("shell"))), str(tab_urls(state.get("shell"))))
         self.capture(c, "after")
+
+    def dl2_open(self, c, link, chrome_js=None):
+        """A fresh app on dl2_link.html, whose whole page is the one link `link` (JSON: href, download, target, blob)."""
+        page = "dl2_link.html?" + urllib.parse.quote(json.dumps(link))
+        env = {"HIWAVE_RUSTKIT_CHROME_EVAL": chrome_js} if chrome_js else None
+        if not self.open_page(c, page, env=env):
+            return None
+        self.fixture.wait("beacon?dl2-ready", 10, self.since)
+        if not self.can_input:
+            self.not_run(c, "a click saves a file", self.why_not("Accessibility"))
+            return None
+        time.sleep(1.5)
+        self.hw("click", self.app.proc.pid, *self.centre())
+        return self.app.profile / "Downloads"
+
+    @staticmethod
+    def names(folder):
+        return sorted(p.name for p in folder.glob("*")) + sorted(p.name for p in folder.glob(".*")) if folder.is_dir() else []
+
+    def dl2_items(self):
+        try:
+            return json.loads(self.app.state_file.read_text()).get("downloads", [])
+        except (FileNotFoundError, ValueError):
+            return []
+
+    def dl2_wait(self, status, timeout=15):
+        """The list's newest item once it has `status`."""
+        end = time.time() + timeout
+        while time.time() < end:
+            items = self.dl2_items()
+            if items and items[-1].get("status") == status:
+                return items[-1]
+            time.sleep(0.2)
+        return None
+
+    def dl2_files(self):
+        """Downloads that end well: a blob: URL revoked at once, a hostile name, a 200 MB file, and a file in a new tab, which leaves no empty tab."""
+        c = "dl2_files"
+        big = 200 * 1024 * 1024
+        for what, link, name, size in [
+                ("a blob: URL revoked right after the click", {"blob": "a,b", "download": "export.csv"}, "export.csv", 3),
+                ("a hostile name", {"href": "/dl1_file?hostile"}, "_.._.dl1_txt.command", 11),
+                ("a large file", {"href": "/dl1_big.zip?size=%d" % big}, "dl1_big.zip", big),
+                ("a file in a new tab", {"href": "/dl1_file?attached", "target": "_blank"}, "dl1 by header.txt", 12)]:
+            folder = self.dl2_open(c, link)
+            if folder is None:
+                return
+            done = self.dl2_wait("completed", 60)
+            self.expect(c, "%s is saved whole, alone in the folder" % what,
+                        bool(done) and self.names(folder) == [name] and (folder / name).stat().st_size == size,
+                        "%s %s" % (self.names(folder), json.dumps(self.dl2_items())[:200]))
+            mode = (folder / name).stat().st_mode & 0o777 if (folder / name).is_file() else 0
+            self.expect(c, "%s: it is not executable, and is quarantined" % what, mode == 0o644 and "HiWave" in subprocess.run(
+                ["/usr/bin/xattr", "-p", "com.apple.quarantine", str(folder / name)], capture_output=True, text=True).stdout, oct(mode))
+            if link.get("target"):
+                time.sleep(2)
+                urls = tab_urls(json.loads(self.app.state_file.read_text())["shell"])
+                self.expect(c, "no tab is left for the file", not any("dl1_file" in u for u in urls), str(urls))
+                self.capture(c, "new-tab")
+
+    def dl2_ends(self):
+        """Downloads that end early: Cancel in the list, a connection lost half way, and quitting. None leaves a file."""
+        c = "dl2_ends"
+        slow = {"href": "/dl1_big.zip?size=50000000&rate=2000000"}
+        # Cancel by the list's own button, as the person presses it.
+        js = ("setInterval(function () { var b = document.querySelector('#rightDownloadsList [data-action=cancel]'); "
+              "if (b && !window.__pressed) { window.__pressed = setTimeout(function () { b.click(); }, 2500); } }, 200);")
+        folder = self.dl2_open(c, slow, js)
+        if folder is None:
+            return
+        self.expect(c, "while it arrives the name is held and the bytes are beside it",
+                    bool(self.dl2_wait("in_progress")) and self.names(folder) == ["dl1_big.zip", "dl1_big.zip.hwdownload"], str(self.names(folder)))
+        self.capture(c, "running")
+        self.expect(c, "Cancel ends it and removes both", bool(self.dl2_wait("cancelled")) and self.names(folder) == [], str(self.names(folder)))
+        self.expect(c, "Cancel closes the connection", self.fixture.wait("/dl1-closed-by-app", 5, self.since))
+
+        folder = self.dl2_open(c, {"href": "/dl1_big.zip?size=50000000&cut=20000000"})
+        failed = self.dl2_wait("failed")
+        self.expect(c, "a lost connection fails it, with a reason and no file", bool(failed) and bool(failed.get("error"))
+                    and self.names(folder) == [], "%s %s" % (json.dumps(failed), self.names(folder)))
+
+        folder = self.dl2_open(c, slow)
+        self.dl2_wait("in_progress")
+        proc = self.app.proc
+        self.hw("menu", proc.pid, "HiWave", "Quit HiWave")
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        self.expect(c, "quitting ends the app and leaves no part of the file", proc.poll() is not None and self.names(folder) == [],
+                    "exit %s, %s" % (proc.poll(), self.names(folder)))
 
     def a2_chrome_typed_url(self):
         """CH3.A2 granted gate: RustKit chrome (the default), the tab strip and toolbar are painted, and a URL typed in the address bar navigates."""
@@ -3777,7 +3888,7 @@ class Driver:
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
-              "a2_chrome_navigate", "a2_chrome_typed_url", "dl1_links", "a3_passthrough_click", "a3_dropdown_over_page",
+              "a2_chrome_navigate", "a2_chrome_typed_url", "dl1_links", "dl2_files", "dl2_ends", "a3_passthrough_click", "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",

@@ -132,8 +132,8 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::OpenExternal { url } => handle_open_external(&url),
         IpcMessage::GetDownloads => handle_get_downloads(state),
         IpcMessage::ClearDownloads => handle_clear_downloads(state),
-        IpcMessage::OpenDownload { path } => handle_open_download(state, &path),
-        IpcMessage::ShowDownloadInFolder { path } => handle_show_download_in_folder(state, &path),
+        IpcMessage::OpenDownload { id } => handle_open_download(state, id),
+        IpcMessage::ShowDownloadInFolder { id } => handle_show_download_in_folder(state, id),
         IpcMessage::CancelDownload { id } => handle_cancel_download(state, id),
         IpcMessage::GetVisitHistory => handle_get_visit_history(state),
         IpcMessage::ClearVisitHistory => handle_clear_visit_history(state),
@@ -1362,16 +1362,18 @@ fn handle_clear_downloads(state: &Arc<Mutex<AppState>>) -> IpcResponse {
     IpcResponse::success(serde_json::json!({ "cleared": true }))
 }
 
-fn handle_open_download(_state: &Arc<Mutex<AppState>>, path: &str) -> IpcResponse {
-    match open_path(Path::new(path)) {
-        Ok(_) => IpcResponse::success(serde_json::json!({ "opened": true })),
-        Err(e) => IpcResponse::error(e),
-    }
+fn handle_open_download(state: &Arc<Mutex<AppState>>, id: u64) -> IpcResponse {
+    with_saved_download(state, id, open_path)
 }
 
-fn handle_show_download_in_folder(_state: &Arc<Mutex<AppState>>, path: &str) -> IpcResponse {
-    match show_path_in_folder(Path::new(path)) {
-        Ok(_) => IpcResponse::success(serde_json::json!({ "opened": true })),
+fn handle_show_download_in_folder(state: &Arc<Mutex<AppState>>, id: u64) -> IpcResponse {
+    with_saved_download(state, id, show_path_in_folder)
+}
+
+fn with_saved_download(state: &Arc<Mutex<AppState>>, id: u64, act: fn(&Path) -> Result<(), String>) -> IpcResponse {
+    let path = state.lock().unwrap().saved_download(id);
+    match path.ok_or_else(|| "That file was not saved".to_string()).and_then(|path| act(&path)) {
+        Ok(()) => IpcResponse::success(serde_json::json!({ "opened": true })),
         Err(e) => IpcResponse::error(e),
     }
 }

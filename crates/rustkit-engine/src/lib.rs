@@ -2234,8 +2234,8 @@ struct DocState {
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
-    /// Files navigations of this view were answered with, until [`Engine::take_downloads`].
-    downloads: std::cell::RefCell<Vec<rustkit_net::DownloadJob>>,
+    /// Files navigations of this view were answered with, by the URL asked for, until [`Engine::take_downloads`].
+    downloads: std::cell::RefCell<Vec<(Url, rustkit_net::DownloadJob)>>,
     /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
     navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).

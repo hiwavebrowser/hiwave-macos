@@ -5437,17 +5437,17 @@
             const button = event.currentTarget;
             if (!button) return;
             const action = button.dataset.action;
-            const path = button.dataset.path;
-            if (action === 'cancel') {
-                sendIpc('cancel_download', { id: Number(button.dataset.id) });
-                return;
-            }
-            if (!path) return;
-            if (action === 'show') {
-                sendIpc('show_download_in_folder', { path });
-            } else if (action === 'open') {
-                sendIpc('open_download', { path });
-            }
+            const command = { show: 'show_download_in_folder', open: 'open_download', cancel: 'cancel_download' }[action];
+            if (command) sendIpc(command, { id: Number(button.dataset.id) });
+        }
+
+        // Open and Show once the file is whole, Cancel until then; nothing for one that failed.
+        function downloadActions(download) {
+            const button = (action, label) =>
+                `<button type="button" class="download-action" data-action="${action}" data-id="${Number(download.id)}">${label}</button>`;
+            if (download.status === 'in_progress') return button('cancel', 'Cancel');
+            if (download.status !== 'completed') return '';
+            return button('show', 'Show in Finder') + button('open', 'Open');
         }
 
         function renderDownloadsList(downloads) {
@@ -5467,11 +5467,6 @@
                 .map((download) => {
                     const fileName = download.file_name || 'Download';
                     const url = download.url || '';
-                    const path = download.path || '';
-                    const safePath = escapeHtml(path);
-                    // Until it is whole there is no file to show or open.
-                    const running = download.status === 'in_progress';
-                    const hasPath = Boolean(path) && !running;
                     const statusText = formatDownloadStatus(download);
                     return `
                         <div class="download-item">
@@ -5481,9 +5476,7 @@
                             </div>
                             <div class="download-url-line">${escapeHtml(url)}</div>
                             <div class="download-actions">
-                                <button class="download-action" data-action="show" data-path="${safePath}" ${hasPath ? '' : 'disabled'}>Show in folder</button>
-                                <button class="download-action" data-action="open" data-path="${safePath}" ${hasPath ? '' : 'disabled'}>Open file</button>
-                                ${running ? `<button class="download-action" data-action="cancel" data-id="${Number(download.id)}">Cancel</button>` : ''}
+                                ${downloadActions(download)}
                             </div>
                         </div>
                     `;
@@ -6993,16 +6986,29 @@
                 rightDownloadsList.innerHTML = '<div class="right-panel-empty">No downloads yet</div>';
                 return;
             }
-            rightDownloadsList.innerHTML = currentDownloads.slice(0, 10).map(dl => {
+            const shown = currentDownloads.slice(0, 10);
+            const metaText = (dl) => formatDownloadStatus(dl) + (dl.error ? ': ' + dl.error : '');
+            // Progress alone changes the text in place: a rebuilt Cancel button loses the click on it.
+            const key = JSON.stringify(shown.map(dl => [dl.id, dl.status]));
+            const metas = rightDownloadsList.querySelectorAll('.right-panel-item-meta');
+            if (rightDownloadsList.dataset.key === key && metas.length === shown.length) {
+                shown.forEach((dl, i) => { metas[i].textContent = metaText(dl); });
+                return;
+            }
+            rightDownloadsList.dataset.key = key;
+            rightDownloadsList.innerHTML = shown.map(dl => {
                 const fileName = dl.file_name || dl.filename || 'Download';
-                const statusText = formatDownloadStatus(dl);
                 return `
                     <div class="right-panel-item" title="${escapeHtml(dl.error || dl.path || dl.url || '')}">
                         <div class="right-panel-item-title">${escapeHtml(fileName)}</div>
-                        <div class="right-panel-item-meta">${escapeHtml(statusText)}</div>
+                        <div class="right-panel-item-meta">${escapeHtml(metaText(dl))}</div>
+                        <div class="download-actions">${downloadActions(dl)}</div>
                     </div>
                 `;
             }).join('');
+            rightDownloadsList.querySelectorAll('.download-action').forEach((btn) => {
+                btn.addEventListener('click', handleDownloadAction);
+            });
         }
 
         function renderRightHistoryList() {

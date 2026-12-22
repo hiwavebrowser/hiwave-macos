@@ -12,6 +12,14 @@ use crate::{NavInitiator, UserEvent};
 
 /// Save `file` in the download directory. What becomes of it comes back as [`UserEvent::Download`].
 pub(crate) fn save(file: PageDownload, state: &Arc<Mutex<AppState>>, proxy: &EventLoopProxy<UserEvent>) {
+    if let Some(asked) = file.navigation() {
+        let emptied = state.lock().unwrap_or_else(|e| e.into_inner()).take_emptied_tab(asked);
+        if let Some((opener, tab)) = emptied {
+            // As Chrome does: back to the page with the link, and the tab opened for the file goes.
+            let script = format!("sendIpc('activate_tab', {{ id: '{}' }}); sendIpc('close_tab', {{ id: '{}' }});", opener.0, tab.0);
+            let _ = proxy.send_event(UserEvent::EvaluateScript(script));
+        }
+    }
     let shown = |state: &Mutex<AppState>| {
         let state = state.lock().unwrap_or_else(|e| e.into_inner());
         (state.config.download_dir.clone(), state.shell.get_active_tab().map(|tab| tab.id))

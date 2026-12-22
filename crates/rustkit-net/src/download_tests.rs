@@ -163,6 +163,24 @@ fn bytes_in_hand_are_saved_and_nothing_is_a_failure() {
     assert!(matches!(run_job(job, dir.path()).as_slice(), [DownloadEvent::Failed { error, .. }] if error.contains("gone")));
 }
 
+/// A file put under the held name while the download ran is not replaced.
+#[test]
+fn a_file_that_takes_the_name_meanwhile_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut partial = Partial::create(dir.path(), "a.txt", None).unwrap();
+    partial.write(b"new").unwrap();
+    std::fs::write(dir.path().join("a.txt"), "theirs").unwrap();
+    let path = partial.finish().unwrap();
+    assert_eq!(path.file_name().unwrap(), "a (1).txt");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "new");
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "theirs");
+
+    let partial = Partial::create(dir.path(), "b.txt", None).unwrap();
+    std::fs::write(dir.path().join("b.txt"), "theirs").unwrap();
+    drop(partial);
+    assert_eq!(listing(dir.path()), ["a (1).txt", "a.txt", "b.txt"], "nor removed by a failed one");
+}
+
 #[test]
 fn what_an_interrupted_download_left_is_removed_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();

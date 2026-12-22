@@ -99,6 +99,18 @@ pub fn cancel(id: u64) -> bool {
     stop.inspect(|stop| stop.notify_one()).is_some()
 }
 
+/// The app is closing: stop every running download, which removes what each had written. Waits for that
+/// at most a second; what is left then is removed at the next start ([`remove_partial`]).
+pub fn stop_all() {
+    for stop in running().values() {
+        stop.notify_one();
+    }
+    let end = Instant::now() + Duration::from_secs(1);
+    while !running().is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Save `job` into `dir` on a thread of its own, so it outlives the page and the tab that asked.
 /// `on_event` is called on that thread.
 pub fn start(loader: Arc<ResourceLoader>, job: DownloadJob, dir: PathBuf, on_event: OnDownloadEvent) -> DownloadId {
@@ -321,15 +333,22 @@ impl Partial {
         partial.push(PARTIAL_SUFFIX);
         let partial = PathBuf::from(partial);
         // Never a file or a link that is there already: `create_new` follows none.
-        let file = match OpenOptions::new().write(true).create_new(true).open(&partial) {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Until it is whole, for this user only.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = match options.open(&partial) {
             Ok(file) => file,
             Err(e) => {
                 let _ = std::fs::remove_file(&path);
                 return Err(e);
             }
         };
-        quarantine(&partial);
-        Ok(Self { path, partial, file, received: 0, total, reported: Instant::now(), finished: false })
+        let made = Self { path, partial, file, received: 0, total, reported: Instant::now(), finished: false };
+        // A file that cannot be marked is not saved.
+        quarantine(&made.partial)?;
+        Ok(made)
     }
 
     /// The new count and the total, when it is time to report them.
@@ -345,7 +364,17 @@ impl Partial {
 
     fn finish(mut self) -> std::io::Result<PathBuf> {
         self.file.flush()?;
-        // Over the empty file this download made to hold the name.
+        // The name is held by an empty file this download made. If something else is there now, it
+        // stays, and this file takes the next name.
+        let held = std::fs::symlink_metadata(&self.path);
+        if !held.as_ref().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let (Some(dir), Some(name)) = (self.path.parent(), self.path.file_name().and_then(|n| n.to_str())) else {
+                return Err(std::io::Error::other("the download folder is gone"));
+            };
+            self.path = download_name::claim(dir, name)?;
+        }
+        // The permissions the held name was made with: this user's usual ones.
+        self.file.set_permissions(std::fs::metadata(&self.path)?.permissions())?;
         std::fs::rename(&self.partial, &self.path)?;
         self.finished = true;
         Ok(self.path.clone())
@@ -366,7 +395,9 @@ impl Drop for Partial {
     fn drop(&mut self) {
         if !self.finished {
             let _ = std::fs::remove_file(&self.partial);
-            let _ = std::fs::remove_file(&self.path);
+            if std::fs::symlink_metadata(&self.path).is_ok_and(|m| m.is_file() && m.len() == 0) {
+                let _ = std::fs::remove_file(&self.path);
+            }
         }
     }
 }
@@ -374,13 +405,13 @@ impl Drop for Partial {
 /// Mark a file as come from the web, as browsers on macOS do: Gatekeeper checks an app or a script
 /// that carries the mark before it runs. The mark names HiWave and not the URL.
 #[cfg(target_os = "macos")]
-fn quarantine(path: &Path) {
+fn quarantine(path: &Path) -> std::io::Result<()> {
     use std::ffi::{c_char, c_int, c_void, CString};
     use std::os::unix::ffi::OsStrExt;
     extern "C" {
         fn setxattr(path: *const c_char, name: *const c_char, value: *const c_void, size: usize, position: u32, options: c_int) -> c_int;
     }
-    let Ok(file) = CString::new(path.as_os_str().as_bytes()) else { return };
+    let file = CString::new(path.as_os_str().as_bytes())?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let value = format!("0081;{now:08x};HiWave;");
     // SAFETY: both strings are NUL-terminated and live across the call; `value` is `value.len()` readable bytes.
@@ -388,12 +419,15 @@ fn quarantine(path: &Path) {
         setxattr(file.as_ptr(), c"com.apple.quarantine".as_ptr(), value.as_ptr().cast(), value.len(), 0, 0) != 0
     };
     if failed {
-        warn!(error = %std::io::Error::last_os_error(), "The download could not be marked as quarantined");
+        return Err(std::io::Error::last_os_error());
     }
+    Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn quarantine(_: &Path) {}
+fn quarantine(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
 
 #[cfg(test)]
 #[path = "download_tests.rs"]
