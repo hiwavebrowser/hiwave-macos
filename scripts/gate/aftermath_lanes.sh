@@ -37,6 +37,10 @@
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
 #
+# When a job ends the runner cleans up after it: *.o files and old test binaries go from the target it used, and a target
+# no queued, running or parked job names is deleted. To keep one longer: echo "2026-12-22T09:00 why" > <target>/KEEP
+# (12 h at most). AFTERMATH_LANES_CLEANUP=0 turns it off.
+#
 # Start it on Aftermath with: nohup bash scripts/gate/aftermath_lanes.sh >/dev/null 2>&1 &
 # Stop it with: kill <pid> (from lanes.log); running jobs finish on their own. Each running job has
 # running/<name>.pid ("<slot> <pid>"): a restarted runner keeps that slot busy while the job lives, then
@@ -138,9 +142,13 @@ ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit 
 
 finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
   local s=$1 rc=$2 n=${NAME_OF[$1]}
+  local began; began=$(date -r "$R/$n.pid" +%s 2>/dev/null || date +%s)
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
   mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
   log "done $n slot $s rc=$rc"
+  # Whatever its result: trim the build folder it used, or delete it when no other job names it (cleanup.py, its log is
+  # $GATE_STATE_DIR/cleanup.log). In the background: the slot is free for the next job at once.
+  [ "${AFTERMATH_LANES_CLEANUP:-1}" = 1 ] && nice -n 10 python3 "$HERE/cleanup.py" job "$n" "$began" >/dev/null 2>>"$L" &
   unset "PID_OF[$s]" "NAME_OF[$s]" "ADOPTED[$s]"
 }
 
