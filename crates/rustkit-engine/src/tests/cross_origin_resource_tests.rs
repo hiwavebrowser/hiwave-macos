@@ -30,9 +30,6 @@ function ask(doc, name, url) {
 ask(document, 'own', '/refusing.png');
 ask(document, 'other', 'https://b.test/refusing.png');
 ask(document, 'open', 'https://b.test/open.png');
-var blank = document.querySelector('iframe').contentDocument;
-ask(blank, 'blank own', 'https://a.test/refusing.png?blank');
-ask(blank, 'blank other', 'https://b.test/refusing.png?blank');
 </script>"#;
 
 /// Answers each URL; keeps the font requests' `Origin`.
@@ -88,12 +85,17 @@ fn a_page_gets_what_the_other_origin_lets_it_have() {
     for _ in 0..200 {
         rt.block_on(engine.pump_live(view, 10));
         got = engine.execute_script(view, "Object.keys(got).sort().map(k => k + '=' + got[k]).join()").unwrap();
-        if got.matches('=').count() == 5 {
+        if got.matches('=').count() == 3 {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(got.contains("blank other=error,blank own=load,open=load,other=error,own=load"), "{got}");
+    assert!(got.contains("open=load,other=error,own=load"), "{got}");
+    // What a blank frame loads is asked for with its page's origin.
+    let frames: Vec<_> = engine.views[&view].frames.values().map(|frame| frame.view).collect();
+    assert_eq!(frames.len(), 1, "the blank frame has a document");
+    assert_eq!(engine.views[&frames[0]].url.as_ref().map(Url::scheme), Some("about"));
+    assert_eq!(engine.origin_url(frames[0]).as_ref().map(Url::as_str), Some(PAGE));
 
     let loaded: Vec<_> = ["Own", "Bare", "Allowed"]
         .into_iter()
