@@ -8,7 +8,9 @@
 //! cleared, a drag ended without a drop), each key still held hears its
 //! `keyup`, an open composition is committed as it stands, and the window
 //! hears `blur` with `document.hasFocus()` false. Shown again: `focus`,
-//! and `hasFocus()` true. A tab that was never hidden hears neither.
+//! and `hasFocus()` true. The focused element keeps the focus and hears
+//! `blur`/`focusout`, then `focus`/`focusin`, with its tab, as in Chrome.
+//! A tab that was never hidden hears neither.
 
 use crate::{
     arm_live_turn, end_live_turn, inspector_glue, Engine, EngineViewId, ScriptOutcome,
@@ -37,7 +39,7 @@ impl Engine {
         if let Some(bindings) = view.doc.bindings.as_ref() {
             let _ = bindings.set_view_focused(focused);
         }
-        self.fire_window_focus_event(id, if focused { "focus" } else { "blur" });
+        self.fire_tab_focus_events(id, focused);
     }
 
     /// End the gesture view `id` was in: its release is never coming.
@@ -95,8 +97,10 @@ impl Engine {
         }
     }
 
-    /// `focus` or `blur` at the window, in a live turn as `resize` is.
-    fn fire_window_focus_event(&mut self, id: EngineViewId, event_type: &str) {
+    /// `focus` or `blur` at the window, in a live turn as `resize` is, and
+    /// at the focused element, which keeps the focus: hidden, the element's
+    /// `blur`/`focusout` come first; shown, the window's `focus` does.
+    fn fire_tab_focus_events(&mut self, id: EngineViewId, focused: bool) {
         let config = &self.config;
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -107,10 +111,16 @@ impl Engine {
         let Some(bindings) = view.doc.bindings.as_ref() else {
             return;
         };
+        let event_type = if focused { "focus" } else { "blur" };
         let source = format!("event:{event_type}");
         let _turn = rustkit_js::DiagTurn::enter("live");
         let armed = arm_live_turn(config, bindings);
-        let fired = bindings.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, event_type);
+        let window = || bindings.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, event_type);
+        let fired = if focused {
+            window().and_then(|()| bindings.fire_page_focus(true))
+        } else {
+            bindings.fire_page_focus(false).and_then(|()| window())
+        };
         let stopped = end_live_turn(config, armed, bindings, &source);
         let fired = if stopped.is_some() { Ok(()) } else { fired };
         view.doc.script_log.extend(stopped);

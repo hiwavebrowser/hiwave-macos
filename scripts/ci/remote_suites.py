@@ -11,6 +11,7 @@ Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure
 import argparse
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -46,17 +47,28 @@ UBUNTU_CANNOT_JUDGE = {"rustkit-layout": {
     "word_shape_cache_tests::a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts",
     "word_shape_cache_tests::a_web_font_under_a_family_name_has_its_own_words",
 }}
-POLL_S = 30  # every worker shares one API quota
+POLL_S = 120  # every worker shares one API quota (5,000 calls an hour)
 
 
-def gh(*args, tries=5):
-    for n in range(tries):
+def gh(*args, tries=5, fatal=True):
+    n = 0
+    while n < tries:
         r = subprocess.run(["gh", *args], capture_output=True, text=True)
         if r.returncode == 0:
             return r.stdout
-        if re.search(r"HTTP 4(0[0-9]|2)", r.stderr) and "rate limit" not in r.stderr:
+        if "rate limit" in r.stderr:  # shared by every worker: wait for it, however long, and do not all return at once
+            left = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core.reset"], capture_output=True, text=True)
+            wait = int(left.stdout) - time.time() if left.stdout.strip().isdigit() else 0
+            wait = max(60, wait) + random.uniform(5, 60)
+            print("GitHub's API quota is used up; waiting %d s" % wait, file=sys.stderr, flush=True)
+            time.sleep(wait)
+            continue
+        if re.search(r"HTTP 4(0[0-9]|2)", r.stderr):
             break
-        time.sleep(5 * (n + 1))
+        n += 1
+        time.sleep(5 * n)
+    if not fatal:
+        return ""
     die("gh %s: %s" % (" ".join(args)[:200], r.stderr.strip()[:500]))
 
 
@@ -214,16 +226,16 @@ def main():
                 for j in [json.loads(line)] if not j[0].startswith("seed") and j[2] != "skipped"]
         if jobs and expected <= {j[0] for j in jobs} and all(j[1] == "completed" for j in jobs):
             break
-        if gh("api", "repos/%s/actions/runs/%s" % (REPO, run), "--jq", ".status").strip() == "completed":
-            missing = sorted(expected - {j[0] for j in jobs})
-            if missing or not jobs:
+        missing = sorted(expected - {j[0] for j in jobs})
+        if missing or not jobs:
+            if gh("api", "repos/%s/actions/runs/%s" % (REPO, run), "--jq", ".status").strip() == "completed":
                 print("DID NOT RUN: %s" % (", ".join(missing) or "no suite job in this run"))
                 return 2
         time.sleep(POLL_S)
     if a.out:
         Path(a.out).mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="remote-suites-%s-" % run, dir=a.out))  # always new: never an older run's log
-    subprocess.run(["gh", "run", "download", run, "-R", REPO, "-D", str(out)], capture_output=True)
+    gh("run", "download", run, "-R", REPO, "-D", str(out), fatal=False)  # a log that is missing is reported below
     worst = 0
     for name, _, conclusion in sorted(jobs):
         log = out / ("log-" + name) / "log.txt"

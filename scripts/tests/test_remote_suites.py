@@ -39,6 +39,8 @@ class RemoteSuites(unittest.TestCase):
 
         def gh(*a, **_):
             text = " ".join(a)
+            if a[:2] == ("run", "download"):
+                return download(a)
             if a[:2] == ("workflow", "run"):
                 f = dict(x.split("=", 1) for x in a if "=" in x)
                 title.append("remote-suites %s sha=%s red=%s" % (f["tag"], f["sha"], f["red"]))
@@ -55,20 +57,19 @@ class RemoteSuites(unittest.TestCase):
                 return RED if text.endswith("red-rev --jq .sha") else HEAD
             return "completed"
 
-        def download(cmd, **_):
+        def download(cmd):
             for job, body in logs.items():
                 d = Path(cmd[cmd.index("-D") + 1]) / ("log-" + job)
                 d.mkdir(parents=True, exist_ok=True)
                 (d / "log.txt").write_text(body)
-            return subprocess.CompletedProcess(cmd, 0, "", "")
+            return ""
 
         out = io.StringIO()
         folder = tempfile.TemporaryDirectory()  # the logs would otherwise stay in the system's temp folder
         self.addCleanup(folder.cleanup)
         if "--out" not in argv:
             argv = [*argv, "--out", folder.name]
-        with mock.patch.object(rs, "gh", gh), mock.patch.object(rs.subprocess, "run", download), \
-                mock.patch.object(rs.time, "sleep", lambda s: None), \
+        with mock.patch.object(rs, "gh", gh), mock.patch.object(rs.time, "sleep", lambda s: None), \
                 mock.patch.object(sys, "argv", ["remote_suites.py", *argv]), contextlib.redirect_stdout(out):
             code = rs.main()
         return code, out.getvalue()
@@ -99,6 +100,35 @@ class RemoteSuites(unittest.TestCase):
     def test_not_waiting_is_not_a_pass(self):
         code, _ = self.run_main(["b", "rustkit-css", "--no-wait"], {})
         self.assertEqual(code, 3)
+
+    def test_a_used_up_api_quota_is_waited_out(self):
+        slept, calls = [], []
+
+        def run(cmd, **_):
+            calls.append(cmd)
+            if cmd[2] == "rate_limit":
+                return subprocess.CompletedProcess(cmd, 0, "1000\n", "")
+            limited = sum(c[2] != "rate_limit" for c in calls) <= 8  # more often than any retry count
+            return subprocess.CompletedProcess(cmd, int(limited), "" if limited else "ok",
+                                               "gh: API rate limit exceeded for user (HTTP 403)" if limited else "")
+
+        with mock.patch.object(rs.subprocess, "run", run), mock.patch.object(rs.time, "sleep", slept.append), \
+                mock.patch.object(rs.time, "time", lambda: 400.0), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(rs.gh("api", "x"), "ok")
+        self.assertEqual(len(slept), 8)
+        self.assertTrue(all(600 < s <= 1000 for s in slept), slept)
+
+    def test_other_errors_still_end_the_call(self):
+        def run(cmd, **_):
+            return subprocess.CompletedProcess(cmd, 1, "", "gh: Not Found (HTTP 404)")
+
+        with mock.patch.object(rs.subprocess, "run", run), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as e:
+                rs.gh("api", "x")
+        self.assertEqual(e.exception.code, 2)
+
+    def test_waiting_costs_one_call_per_poll_and_few_an_hour(self):
+        self.assertLessEqual(3600 / rs.POLL_S, 40)
 
     def test_red_then_green(self):
         argv, job = ["b", "--red", "red-rev", "rustkit-css:t"], "rustkit-css-t"
