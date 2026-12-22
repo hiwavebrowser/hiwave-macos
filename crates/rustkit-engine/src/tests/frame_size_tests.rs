@@ -107,6 +107,63 @@ fn a_frames_commits_and_title_do_not_reach_the_window() {
     assert!(!titles.iter().any(|t| t == "frame"), "a frame's title went to the tab: {titles:?}");
 }
 
+/// A frame hidden after it was shown has a 0x0 viewport and goes on: its script runs and measures, and it is
+/// itself again when shown.
+#[test]
+fn a_hidden_frame_is_0x0_and_goes_on() {
+    let cases = cases();
+    let mut case = cases["cases"][0].clone();
+    case["page"] = "<!doctype html><body><iframe id=f src=/c.html style='width:300px;height:200px;border:0'></iframe></body>".into();
+    let (mut engine, view, rt, _server) = open_case(&cases, &case, |config| {
+        let mut engine = Engine::new(config).expect("engine");
+        let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+        (engine, view)
+    });
+    let mut step = |script: &str| {
+        let got = engine.execute_script(view, &format!("var f = document.getElementById('f'), w = f.contentWindow; {script}")).unwrap_or_else(|e| format!("threw {e}"));
+        for _ in 0..6 {
+            rt.block_on(engine.pump_live(view, 20));
+        }
+        got
+    };
+    step("1");
+    step("var d = w.document; d.body.innerHTML = '<div id=e style=\"width:50%;height:50vh;animation:a 1s infinite\">x</div><canvas id=c width=0 height=0></canvas><style>@keyframes a{to{opacity:0}}</style>'; 1");
+    step("f.style.display = 'none'; 1");
+    let size = "String([w.innerWidth, w.innerHeight, w.sizes.length, w.document.getElementById('e').offsetWidth])";
+    let hidden = step(size);
+    assert!(hidden.starts_with("String(\"0,0,2,0"), "{hidden}");
+    step("w.setTimeout(function () { w.late = w.document.getElementById('e').getBoundingClientRect().height; }, 0); 1");
+    assert_eq!(step("String(w.late)"), "String(\"0\")");
+    step("f.style.display = ''; 1");
+    let shown = step(size);
+    assert!(shown.starts_with("String(\"300,200,3,"), "{shown}");
+}
+
+/// A frame taller than any texture the GPU makes (8192 px) is a frame like another: it has none of its own.
+#[test]
+fn a_frame_larger_than_a_texture_has_none() {
+    let cases = cases();
+    let mut case = cases["cases"][0].clone();
+    case["page"] = "<!doctype html><body style='margin:0'><iframe id=f src=/c.html style='width:300px;height:200px;border:0'></iframe></body>".into();
+    let (mut engine, view, rt, _server) = open_case(&cases, &case, |config| {
+        let mut engine = Engine::new(config).expect("engine");
+        let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+        (engine, view)
+    });
+    for script in ["1", "document.getElementById('f').style.height = '10000px'; 1"] {
+        engine.execute_script(view, script).unwrap();
+        for _ in 0..6 {
+            rt.block_on(engine.pump_live(view, 20));
+        }
+    }
+    let size = engine.execute_script(view, "var w = document.getElementById('f').contentWindow; w.innerWidth + 'x' + w.innerHeight").unwrap();
+    assert_eq!(size, "String(\"300x10000\")");
+    let frame = engine.views[&view].frames.values().next().expect("the frame").view;
+    let host = engine.views[&frame].viewhost_id;
+    let texture = engine.presenter.as_ref().expect("a presenter").surface_size(host);
+    assert!(texture.is_err(), "the frame has a texture of its own: {texture:?}");
+}
+
 /// Reading the frames' boxes is one walk of the page's tree, however many frames it has.
 #[test]
 fn many_frames_are_sized_in_one_walk() {
@@ -199,36 +256,4 @@ fn no_event_of_a_frame_reaches_the_window() {
         }
         assert!(seen > 0, "the page itself said nothing");
     }
-}
-
-/// A frame hidden after it was shown has a 0x0 viewport and goes on: its script runs and measures, and it is
-/// itself again when shown.
-#[test]
-fn a_hidden_frame_is_0x0_and_goes_on() {
-    let cases = cases();
-    let mut case = cases["cases"][0].clone();
-    case["page"] = "<!doctype html><body><iframe id=f src=/c.html style='width:300px;height:200px;border:0'></iframe></body>".into();
-    let (mut engine, view, rt, _server) = open_case(&cases, &case, |config| {
-        let mut engine = Engine::new(config).expect("engine");
-        let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
-        (engine, view)
-    });
-    let mut step = |script: &str| {
-        let got = engine.execute_script(view, &format!("var f = document.getElementById('f'), w = f.contentWindow; {script}")).unwrap_or_else(|e| format!("threw {e}"));
-        for _ in 0..6 {
-            rt.block_on(engine.pump_live(view, 20));
-        }
-        got
-    };
-    step("1");
-    step("var d = w.document; d.body.innerHTML = '<div id=e style=\"width:50%;height:50vh;animation:a 1s infinite\">x</div><canvas id=c width=0 height=0></canvas><style>@keyframes a{to{opacity:0}}</style>'; 1");
-    step("f.style.display = 'none'; 1");
-    let size = "String([w.innerWidth, w.innerHeight, w.sizes.length, w.document.getElementById('e').offsetWidth])";
-    let hidden = step(size);
-    assert!(hidden.starts_with("String(\"0,0,2,0"), "{hidden}");
-    step("w.setTimeout(function () { w.late = w.document.getElementById('e').getBoundingClientRect().height; }, 0); 1");
-    assert_eq!(step("String(w.late)"), "String(\"0\")");
-    step("f.style.display = ''; 1");
-    let shown = step(size);
-    assert!(shown.starts_with("String(\"300,200,3,"), "{shown}");
 }
