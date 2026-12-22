@@ -670,6 +670,11 @@ impl Client {
         self
     }
 
+    /// The largest body this client takes.
+    pub fn body_limit(&self) -> usize {
+        body_cap(self.max_body)
+    }
+
     /// Whether this client connects to any address ([`AddressPolicy::Any`]).
     pub fn reaches_any_address(&self) -> bool {
         matches!(self.address_policy, AddressPolicy::Any)

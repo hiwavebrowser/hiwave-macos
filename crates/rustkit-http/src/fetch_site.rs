@@ -29,6 +29,12 @@ fn site_host(url: &Url) -> Option<String> {
     }
 }
 
+/// The schemeful site of `url` (`https://example.com` for `https://www.example.com:8443/`), what caches are divided
+/// by; `None` for an opaque origin. The same division as site storage's (`rustkit_storage::site`).
+pub fn site(url: &Url) -> Option<String> {
+    url.origin().is_tuple().then(|| site_host(url).map(|host| format!("{}://{host}", url.scheme())))?
+}
+
 /// Whether two URLs are the same (schemeful) site.
 pub fn same_site(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme() && site_host(a).is_some() && site_host(a) == site_host(b)

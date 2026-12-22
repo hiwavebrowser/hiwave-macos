@@ -81,13 +81,19 @@ pub struct CacheKey {
     pub url: String,
     /// Request method (only GET is cacheable).
     pub method: String,
+    /// The top-level page's site ([`rustkit_http::fetch_site::site`]): what one site loaded is not another's.
+    pub site: String,
+    /// Whether the request carried the site's cookies.
+    pub cookies: bool,
 }
 
 impl CacheKey {
-    pub fn new(url: &Url) -> Self {
+    pub fn new(url: &Url, site: &str, cookies: bool) -> Self {
         Self {
             url: url.to_string(),
             method: "GET".to_string(),
+            site: site.to_string(),
+            cookies,
         }
     }
 }
@@ -330,6 +336,17 @@ impl MemoryCache {
         false
     }
     
+    /// Remove `url`'s entries, every site's.
+    pub fn remove_url(&self, url: &Url) {
+        let keys: Vec<CacheKey> = match self.entries.read() {
+            Ok(entries) => entries.keys().filter(|key| key.url == url.as_str()).cloned().collect(),
+            Err(_) => return,
+        };
+        for key in keys {
+            self.remove(&key);
+        }
+    }
+
     /// Clear all cached entries.
     pub fn clear(&self) {
         if let Ok(mut entries) = self.entries.write() {
@@ -484,7 +501,7 @@ mod tests {
     #[test]
     fn test_cache_put_get() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/test.css").unwrap());
+        let key = CacheKey::new(&Url::parse("https://example.com/test.css").unwrap(), "https://example.com", true);
         
         let response = CachedResponse {
             status: StatusCode::OK,
@@ -509,7 +526,7 @@ mod tests {
     #[test]
     fn test_cache_expiration() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/expired.css").unwrap());
+        let key = CacheKey::new(&Url::parse("https://example.com/expired.css").unwrap(), "https://example.com", true);
         
         let response = CachedResponse {
             status: StatusCode::OK,
@@ -665,7 +682,7 @@ mod tests {
     #[test]
     fn test_cache_stats() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/stats.css").unwrap());
+        let key = CacheKey::new(&Url::parse("https://example.com/stats.css").unwrap(), "https://example.com", true);
         
         // Miss
         let _ = cache.get(&key);

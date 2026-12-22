@@ -1895,6 +1895,8 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// The top-level page's site ([`Request::cache_site`]).
+    site: Option<String>,
 }
 
 impl SubresourceReferrer {
@@ -1904,6 +1906,7 @@ impl SubresourceReferrer {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
             .destination(destination);
+        request.cache_site = self.site.clone();
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,
@@ -2305,6 +2308,8 @@ struct ViewState {
     /// (`EngineConfig::nested_contexts`), and the navigation they belong to.
     frames: HashMap<usize, FrameState>,
     frames_nav: u64,
+    /// For a frame's view: the site of the top-level page it is in, from before the frame loads anything.
+    framed_in: Option<Option<String>>,
     /// What the last wheel moved, while a run of wheels holds to it.
     wheel_gesture: Option<WheelGesture>,
     /// CH2.E7: a styled scrollbar's thumb being dragged, from the press to
@@ -4297,6 +4302,7 @@ impl Engine {
         ViewState {
             frames: HashMap::new(),
             frames_nav: 0,
+            framed_in: None,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),

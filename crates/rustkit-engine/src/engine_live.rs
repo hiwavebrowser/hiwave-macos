@@ -789,7 +789,9 @@ impl Engine {
                 child.set_view_control(Some(control));
             }
             self.attach_editing(fid, &child);
+            let page_site = self.top_site(id);
             if let Some(frame) = self.views.get_mut(&fid) {
+                frame.framed_in = Some(page_site);
                 frame.canvases = Some(child.canvas_source());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());

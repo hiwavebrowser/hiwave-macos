@@ -657,7 +657,7 @@ impl Engine {
                     i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
                 })
             });
-        let request = match armed {
+        let mut request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
                 if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
@@ -684,6 +684,7 @@ impl Engine {
             },
         }
         .destination(RequestDestination::Document);
+        request.cache_site = rustkit_http::fetch_site::site(&url);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let guard = view
             .inspector
