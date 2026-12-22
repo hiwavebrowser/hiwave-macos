@@ -60,7 +60,7 @@ enum Shown {
 
 impl Page {
     fn open() -> Page {
-        let mut engine = Engine::new(EngineConfig { nested_contexts: true, ..EngineConfig::default() }).expect("engine");
+        let mut engine = Engine::new(EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() }).expect("engine");
         let id = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let mut page = Page { engine, id, rt, server: serve(site) };
@@ -177,7 +177,16 @@ fn a_data_url_is_shown_by_its_type() {
 fn an_iframe_follows_the_same_rules() {
     let mut page = Page::open();
     page.go("/frames");
-    for _ in 0..40 {
+    // Every frame that gets a document has it; the attachment's keeps its blank one.
+    let loaded = "['page', 'text', 'json', 'xml', 'untyped', 'untyped-nosniff'].every(function (f) { \
+        var d = document.getElementById(f).contentDocument; return d && (d.getElementById('m') || d.querySelector('pre')); })";
+    let started = std::time::Instant::now();
+    while page.read(loaded) != r#"String("true")"# {
+        assert!(started.elapsed().as_secs() < 10, "the frames did not load");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        page.rt.block_on(page.engine.pump_live(page.id, 20));
+    }
+    for _ in 0..10 {
         std::thread::sleep(std::time::Duration::from_millis(20));
         page.rt.block_on(page.engine.pump_live(page.id, 20));
     }
@@ -191,6 +200,6 @@ fn an_iframe_follows_the_same_rules() {
     ] {
         assert_eq!(page.shown_in(&format!("document.getElementById('{frame}').contentDocument")), want, "{frame}");
     }
-    let attached = page.read("document.getElementById('attached').contentDocument.body.childNodes.length");
-    assert_eq!(attached, r#"String("0")"#, "an attachment is no document");
+    let attached = page.read("(function (d) { return !d || d.body.childNodes.length === 0; })(document.getElementById('attached').contentDocument)");
+    assert_eq!(attached, r#"String("true")"#, "an attachment is no document");
 }
