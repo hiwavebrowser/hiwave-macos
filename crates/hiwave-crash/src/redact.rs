@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(shown(format_args!("Navigating content to: {url}")), "Navigating content to: \u{2026}");
         let debug = shown(format_args!("Title is {:?} now", Some(&title)));
         assert!(!debug.contains("secret") && debug.starts_with("Title is Some"), "{debug}");
-        assert_eq!(shown(format_args!("took {} of it", 1234)), "took \u{2026} of it");
+        assert_eq!(shown(format_args!("took {} of it", std::hint::black_box(1234))), "took \u{2026} of it");
         for c in ["\u{202e}", "x"] {
             assert!(!shown(format_args!("char {:?} here", c.to_string())).contains(c));
         }
