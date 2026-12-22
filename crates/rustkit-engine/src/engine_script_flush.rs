@@ -282,6 +282,10 @@ impl Engine {
             return;
         }
         view.title = title.clone();
+        // A frame's title is not the tab's.
+        if view.framed {
+            return;
+        }
         let _ = self.event_tx.send(EngineEvent::TitleChanged {
             view_id: id,
             title: title.unwrap_or_default(),

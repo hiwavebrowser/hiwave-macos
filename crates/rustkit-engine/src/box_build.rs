@@ -334,22 +334,12 @@ impl layout_ctx::LayoutCtx {
                 // script draws on its 2D context replaces the image command
                 // in the display list (canvas_paint).
                 // <iframe> (nested browsing contexts, Stage 3): a replaced
-                // element, 300x150 without width/height (which are
-                // presentational hints here), whose paint is its frame's
-                // display list (`frame_key`).
+                // element, 300x150 with no ratio, whose paint is its frame's
+                // display list (`frame_key`). Its width/height attributes are
+                // hints in the cascade (`frame_presentational_hints`).
                 if tag_lower == "iframe" && self.nested_contexts.get() {
-                    let attr = |name: &str| {
-                        attributes
-                            .get(name)
-                            .and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok())
-                            .filter(|v| *v >= 0.0)
-                    };
                     let mut b = LayoutBox::new(
-                        BoxType::Image {
-                            url: frame_key(node.id.raw()),
-                            natural_width: attr("width").unwrap_or(300.0),
-                            natural_height: attr("height").unwrap_or(150.0),
-                        },
+                        BoxType::Image { url: frame_key(node.id.raw()), natural_width: 300.0, natural_height: 150.0 },
                         style.clone(),
                     );
                     Engine::transfer_positioning(&mut b, &style);

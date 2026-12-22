@@ -918,7 +918,10 @@ impl layout_ctx::LayoutCtx {
 
         // HTML presentational hints for tables (HTML §15.3.8): declarations
         // that sit above the UA defaults and below every author rule.
-        let hints = table_presentational_hints(&lower_tag(tag_name), attributes);
+        let mut hints = table_presentational_hints(&lower_tag(tag_name), attributes);
+        if self.nested_contexts.get() {
+            hints.extend(frame_presentational_hints(&lower_tag(tag_name), attributes));
+        }
         for (property, value) in &hints {
             self.apply_style_property(&mut style, property, value);
         }
