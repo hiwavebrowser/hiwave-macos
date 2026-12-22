@@ -77,3 +77,33 @@ fn a_frozen_node_still_works() {
          [document.querySelector('.k') === p, Object.isFrozen(p)].join(' ')");
     assert_eq!(got, "true true");
 }
+
+/// The sweep of detached trees reads the record natively: it gives the wrappers of a tree only script
+/// holds to the tree's token, and they come back as the same objects, with records that work.
+#[test]
+fn a_detached_tree_survives_the_sweep() {
+    let b = page();
+    let turn = || {
+        b.sweep_nodes();
+        boa_gc::force_collect();
+        boa_gc::force_collect();
+        b.evaluate("1").unwrap();
+    };
+    b.evaluate(
+        "var held = document.createElement('div'); held.innerHTML = '<b title=t>x<i>y</i></b>'; \
+         held.firstChild.mark = 1; held.firstChild.lastChild.mark = 2; document.body.appendChild(held); held.remove(); 1",
+    )
+    .unwrap();
+    // Twice: put back by the write in between, and swept again.
+    for round in 0..2 {
+        turn();
+        let got = text(&b, "var b = held.firstChild, i = b.lastChild; \
+             [b.mark, i.mark, b.title, i.parentNode === b, b.parentNode === held, held.isConnected, held.textContent].join(' ')");
+        assert_eq!(got, "1 2 t true true false xy", "round {round}");
+        b.evaluate("held.appendChild(document.createElement('u')); b = i = null; 1").unwrap();
+    }
+    turn();
+    let got = text(&b, "document.body.appendChild(held); \
+         [held.isConnected, held.firstChild.mark, held.children.length, held.outerHTML].join(' ')");
+    assert_eq!(got, "true 1 3 <div><b title=\"t\">x<i>y</i></b><u></u><u></u></div>");
+}
