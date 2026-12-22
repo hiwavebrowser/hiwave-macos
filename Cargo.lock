@@ -6015,6 +6015,11 @@ version = "0.1.0"
 [[package]]
 name = "sg-bytecode"
 version = "0.1.0"
+dependencies = [
+ "boa_ast",
+ "boa_interner",
+ "boa_parser",
+]
 
 [[package]]
 name = "sg-engine"
@@ -6022,7 +6027,9 @@ version = "0.1.0"
 dependencies = [
  "rustkit-js",
  "serde_json",
+ "sg-bytecode",
  "sg-engine-api",
+ "sg-vm",
 ]
 
 [[package]]
@@ -6044,6 +6051,9 @@ version = "0.1.0"
 [[package]]
 name = "sg-vm"
 version = "0.1.0"
+dependencies = [
+ "sg-bytecode",
+]
 
 [[package]]
 name = "sha2"

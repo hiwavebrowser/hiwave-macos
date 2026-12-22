@@ -1,0 +1,1411 @@
+//! From the parser's tree to bytecode.
+//!
+//! The parser's scope analysis says which bindings an inner function captures. Those live in heap environments, one
+//! per scope that has any; every other binding is a register. Anything not built yet is `Unsupported`, never wrong code.
+use crate::asm::{AsmError, Assembler, Label};
+use crate::func::{Flags, Function};
+use crate::op::{Imm, Op};
+use crate::NEAR;
+use boa_ast::declaration::{Binding, LexicalDeclaration, Variable};
+use boa_ast::expression::literal::{LiteralKind, TemplateElement};
+use boa_ast::expression::operator::assign::{AssignOp, AssignTarget};
+use boa_ast::expression::operator::binary::{ArithmeticOp, BinaryOp, BitwiseOp, LogicalOp, RelationalOp};
+use boa_ast::expression::operator::unary::UnaryOp;
+use boa_ast::expression::operator::update::{UpdateOp, UpdateTarget};
+use boa_ast::expression::operator::{Assign, Binary, Update};
+use boa_ast::expression::{Call, Identifier};
+use boa_ast::function::{FormalParameterList, FunctionBody, FunctionDeclaration};
+use boa_ast::operations::{bound_names, lexically_declared_names, var_declared_names, var_scoped_declarations, VarScopedDeclaration};
+use boa_ast::scope::{FunctionScopes, Scope};
+use boa_ast::statement::iteration::ForLoopInitializer;
+use boa_ast::statement::{Block, ForLoop, LabelledItem, Switch, Try};
+use boa_ast::{Declaration, Expression, Spanned, Statement, StatementList, StatementListItem};
+use boa_interner::{Interner, Sym};
+use boa_parser::{Parser, Source};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompileError {
+    /// The program is not JavaScript: a `SyntaxError` with this message.
+    Syntax(String),
+    /// The program uses something the compiler does not have yet.
+    Unsupported(&'static str),
+    /// One function needs more registers, constants or feedback slots than the format has.
+    TooLarge,
+}
+
+type R<T = ()> = Result<T, CompileError>;
+
+fn unsupported<T>(what: &'static str) -> R<T> {
+    Err(CompileError::Unsupported(what))
+}
+
+/// Compiles `source` as an indirect `eval` would run it: `var` and functions are global, `let` and `const` are the
+/// program's own.
+pub fn compile(source: &str) -> R<Rc<Function>> {
+    let syntax = |e: String| CompileError::Syntax(e);
+    let mut interner = Interner::new();
+    let (mut script, _) = Parser::new(Source::from_bytes(source))
+        .parse_script_unanalyzed(&mut interner)
+        .map_err(|e| syntax(e.to_string()))?;
+    let global = Scope::new_global();
+    let lexical = Scope::new(global.clone(), script.strict());
+    let strict = script.strict();
+    let vars = if strict { &lexical } else { &global };
+    script.analyze_scope_eval(strict, vars, &lexical, &[], &interner).map_err(syntax)?;
+    let unit = Unit { interner: &interner };
+    let mut chain = Vec::new();
+    unit.function(&mut chain, String::new(), Flags { strict, arrow: false }, 0, 0, |f| {
+        if !strict {
+            for name in var_declared_names(&script) {
+                let name = f.name(name)?;
+                f.asm.emit(Op::DeclareVar { name });
+            }
+        }
+        f.enter(&[&lexical], |f, s| {
+            if strict {
+                s.extend(var_declared_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
+            }
+            f.lexical_decls(script.statements(), s);
+        })?;
+        for d in last_functions(var_scoped_declarations(&script))? {
+            let r = f.temp()?;
+            f.closure_of(&d, r)?;
+            if strict {
+                f.initialise(d.name().sym(), r)?;
+            } else {
+                let name = f.name(d.name().sym())?;
+                f.asm.emit(Op::DeclareFunction { name, a: r });
+            }
+            f.free(r);
+        }
+        f.statements(script.statements())
+    })
+}
+
+/// The functions to create on entry: for each name, the last declaration.
+fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<FunctionDeclaration>> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for d in declarations.into_iter().rev() {
+        match d {
+            VarScopedDeclaration::VariableDeclaration(_) => {}
+            VarScopedDeclaration::FunctionDeclaration(f) => {
+                if seen.insert(f.name().sym()) {
+                    out.push(f);
+                }
+            }
+            VarScopedDeclaration::GeneratorDeclaration(_) => return unsupported("generator"),
+            _ => return unsupported("async function"),
+        }
+    }
+    out.reverse();
+    Ok(out)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// Parameters, `var`s and functions: never uninitialised.
+    Var,
+    Let,
+    Const,
+    /// A function expression's own name: writing to it does nothing, or throws in strict code.
+    SelfName,
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    Near(u8),
+    Far(u16),
+    /// A slot in the scope's environment.
+    Slot(u16),
+}
+
+#[derive(Clone, Copy)]
+struct Bound {
+    kind: Kind,
+    place: Place,
+    /// Compilation has passed the declaration, so code after it in this function need not check for the hole.
+    ready: bool,
+}
+
+/// A binding a scope is about to get. `value` is a register that already holds it.
+struct Decl {
+    name: Sym,
+    kind: Kind,
+    value: Option<u8>,
+}
+
+struct ScopeRec {
+    function: usize,
+    /// The register with this scope's environment, if any binding is captured.
+    env: Option<u8>,
+    names: HashMap<Sym, Bound>,
+    id: usize,
+}
+
+struct Target {
+    labels: Vec<Sym>,
+    /// A loop or `switch`: `break` without a label stops here.
+    plain: bool,
+    on_break: Label,
+    on_continue: Option<Label>,
+}
+
+struct Unit<'a> {
+    interner: &'a Interner,
+}
+
+/// What one attempt at a function learned for the next.
+struct Attempt {
+    /// Bindings something reads before their declaration, by scope number and name: they start as the hole.
+    holes: HashSet<(usize, Sym)>,
+    /// Use compare-and-branch.
+    fuse: bool,
+    /// Nested functions, in order. They do not depend on what changes between attempts.
+    nested: Vec<Rc<Function>>,
+}
+
+struct Body<'a, 'b> {
+    unit: &'a Unit<'a>,
+    asm: Assembler,
+    chain: &'b mut Vec<ScopeRec>,
+    depth: usize,
+    flags: Flags,
+    try_: Attempt,
+    retry: bool,
+    next_nested: usize,
+    next_scope: usize,
+    /// Registers in use are `0..top`.
+    top: usize,
+    near: usize,
+    far: u16,
+    targets: Vec<Target>,
+    /// Labels waiting for the statement they are on.
+    labels: Vec<Sym>,
+    /// Parameters whose defaults have not run yet.
+    pending: HashSet<Sym>,
+    /// Inside a `switch`, where compiling past a declaration does not mean running it.
+    jumped_over: bool,
+}
+
+/// Locals past this many registers go to far registers, so expressions keep room.
+const LOCAL_LIMIT: usize = 192;
+
+impl From<AsmError> for CompileError {
+    fn from(_: AsmError) -> Self {
+        CompileError::TooLarge
+    }
+}
+
+impl<'a> Unit<'a> {
+    fn function(
+        &'a self, chain: &mut Vec<ScopeRec>, name: String, flags: Flags, params: u8, length: u32,
+        body: impl for<'b> Fn(&mut Body<'a, 'b>) -> R,
+    ) -> R<Rc<Function>> {
+        let mut attempt = Attempt { holes: HashSet::new(), fuse: true, nested: Vec::new() };
+        let (scopes, depth) = (chain.len(), chain.last().map_or(0, |s| s.function + 1));
+        loop {
+            let mut f = Body {
+                unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
+                top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
+                pending: HashSet::new(), jumped_over: false,
+            };
+            let done = body(&mut f);
+            f.asm.emit(Op::ReturnUndefined {});
+            let Body { asm, near, far, try_, retry, .. } = f;
+            chain.truncate(scopes);
+            attempt = try_;
+            done?;
+            if retry {
+                continue;
+            }
+            match asm.finish() {
+                Err(AsmError::JumpTooFar) if attempt.fuse => attempt.fuse = false,
+                Err(e) => return Err(e.into()),
+                Ok(f) => {
+                    let length = u16::try_from(length).unwrap_or(u16::MAX);
+                    return Ok(Rc::new(Function { name, params, length, flags, near: near as u16, far, ..f }));
+                }
+            }
+        }
+    }
+
+    fn text(&self, name: Sym) -> String {
+        String::from_utf16_lossy(self.interner.resolve_expect(name).utf16())
+    }
+}
+
+/// Whether evaluating `e` can assign to a local. Calls cannot reach a register, so only syntax counts.
+fn may_assign(e: &Expression) -> bool {
+    match e {
+        Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => false,
+        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) => false,
+        Expression::Parenthesized(p) => may_assign(p.expression()),
+        Expression::Unary(u) => may_assign(u.target()),
+        Expression::Binary(b) => may_assign(b.lhs()) || may_assign(b.rhs()),
+        Expression::Call(c) => may_assign(c.function()) || c.args().iter().any(may_assign),
+        _ => true,
+    }
+}
+
+/// Whether [`Body::expr_to`] writes the destination only once, last: then it may be a variable the expression reads.
+fn writes_last(e: &Expression) -> bool {
+    match e {
+        Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::Unary(_) => true,
+        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) => true,
+        Expression::Parenthesized(p) => writes_last(p.expression()),
+        Expression::Binary(b) => !matches!(b.op(), BinaryOp::Logical(_) | BinaryOp::Comma),
+        _ => false,
+    }
+}
+
+fn small_int(e: &Expression) -> Option<i8> {
+    match e {
+        Expression::Literal(l) => match l.kind() {
+            LiteralKind::Int(i) => i8::try_from(*i).ok(),
+            _ => None,
+        },
+        Expression::Parenthesized(p) => small_int(p.expression()),
+        _ => None,
+    }
+}
+
+impl<'a> Body<'a, '_> {
+    // ---- registers ----
+
+    fn temp(&mut self) -> R<u8> {
+        let r = u8::try_from(self.top).map_err(|_| CompileError::TooLarge)?;
+        self.top += 1;
+        self.near = self.near.max(self.top);
+        debug_assert!(self.near <= NEAR);
+        Ok(r)
+    }
+
+    /// Frees `r` and every register taken after it.
+    fn free(&mut self, r: u8) {
+        self.top = self.top.min(usize::from(r));
+    }
+
+    fn name(&mut self, name: Sym) -> R<u16> {
+        Ok(self.asm.string(self.unit.interner.resolve_expect(name).utf16())?)
+    }
+
+    fn undefined(&mut self, d: u8) {
+        self.asm.emit(Op::LoadImm { d, v: Imm::Undefined });
+    }
+
+    // ---- scopes ----
+
+    /// The register whose environment a new closure or environment is inside.
+    fn env(&self) -> u8 {
+        let own = self.chain.iter().rev().take_while(|s| s.function == self.depth);
+        own.filter_map(|s| s.env).next().unwrap_or(0)
+    }
+
+    /// Opens a scope. `analysed` are the parser's scopes for it: a name is captured if the first that has it says so.
+    fn enter(&mut self, analysed: &[&Scope], declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
+        let mut decls = Vec::new();
+        declare(self, &mut decls);
+        let interner = self.unit.interner;
+        let captured = |name: Sym| {
+            let name = interner.resolve_expect(name).utf16().into();
+            analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
+        };
+        let mut names: HashMap<Sym, Bound> = HashMap::new();
+        let mut slots = 0u16;
+        let mut start: Vec<(&Decl, bool)> = Vec::new();
+        for d in &decls {
+            // A later declaration of a name wins (`function (a, a)`), but `var a` for a parameter is the parameter.
+            if d.value.is_none() && names.contains_key(&d.name) {
+                continue;
+            }
+            // A register nothing has used yet is `undefined`: the frame starts that way.
+            let mut clean = false;
+            let place = if captured(d.name) {
+                if let Some(Bound { place: Place::Slot(slot), .. }) = names.get(&d.name) {
+                    Place::Slot(*slot)
+                } else {
+                    slots = slots.checked_add(1).ok_or(CompileError::TooLarge)?;
+                    Place::Slot(slots - 1)
+                }
+            } else if let Some(r) = d.value {
+                Place::Near(r)
+            } else if self.top < LOCAL_LIMIT {
+                clean = self.top >= self.near;
+                Place::Near(self.temp()?)
+            } else {
+                clean = true;
+                self.far = self.far.checked_add(1).ok_or(CompileError::TooLarge)?;
+                Place::Far(self.far - 1)
+            };
+            names.insert(d.name, Bound { kind: d.kind, place, ready: false });
+            start.push((d, clean));
+        }
+        let id = self.next_scope;
+        self.next_scope += 1;
+        let env = if slots > 0 {
+            let outer = self.env();
+            let d = self.temp()?;
+            self.asm.emit(Op::NewEnv { d, outer, n: slots });
+            Some(d)
+        } else {
+            None
+        };
+        for (d, clean) in start {
+            let b = names[&d.name];
+            if let Some(value) = d.value {
+                if matches!(b.place, Place::Slot(_)) {
+                    self.put(env, b.place, value);
+                }
+                continue;
+            }
+            // A new environment's slots start as the hole. Registers do only for a binding that needs it.
+            let slot = matches!(b.place, Place::Slot(_));
+            let v = if b.kind == Kind::Var { Imm::Undefined } else { Imm::Hole };
+            let wanted = if b.kind == Kind::Var { slot || !clean } else { !slot && self.try_.holes.contains(&(id, d.name)) };
+            if let (true, Place::Near(d)) = (wanted, b.place) {
+                self.asm.emit(Op::LoadImm { d, v });
+            } else if wanted {
+                let r = self.temp()?;
+                self.asm.emit(Op::LoadImm { d: r, v });
+                self.put(env, b.place, r);
+                self.free(r);
+            }
+        }
+        self.chain.push(ScopeRec { function: self.depth, env, names, id });
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.chain.pop();
+    }
+
+    fn put(&mut self, env: Option<u8>, place: Place, a: u8) {
+        match place {
+            Place::Near(d) if d == a => {}
+            Place::Near(d) => self.asm.emit(Op::Move { d, a }),
+            Place::Far(r) => self.asm.emit(Op::StoreFar { r, a }),
+            Place::Slot(slot) => self.asm.emit(Op::StoreEnv { env: env.unwrap_or(0), depth: 0, slot, a }),
+        }
+    }
+
+    /// The scope index and binding of `name`; `None` for a global.
+    fn find(&self, name: Sym) -> Option<(usize, Bound)> {
+        self.chain.iter().enumerate().rev().find_map(|(i, s)| s.names.get(&name).map(|b| (i, *b)))
+    }
+
+    /// The register and depth that reach scope `i`'s environment from here.
+    fn reach(&self, i: usize) -> R<(u8, u8)> {
+        let s = &self.chain[i];
+        if s.function == self.depth {
+            return Ok((s.env.unwrap_or(0), 0));
+        }
+        let between = self.chain[i + 1..].iter().filter(|s| s.function != self.depth && s.env.is_some()).count();
+        Ok((0, u8::try_from(between).map_err(|_| CompileError::TooLarge)?))
+    }
+
+    /// Whether an access to this binding here can find it uninitialised.
+    fn may_be_hole(&mut self, i: usize, name: Sym, b: Bound) -> R<bool> {
+        if !matches!(b.kind, Kind::Let | Kind::Const) {
+            let early = b.kind == Kind::Var && self.chain[i].function == self.depth && self.pending.contains(&name);
+            return if early { unsupported("a parameter used before it is initialised") } else { Ok(false) };
+        }
+        let s = &self.chain[i];
+        if s.function == self.depth && b.ready {
+            return Ok(false);
+        }
+        if !matches!(b.place, Place::Slot(_)) && self.try_.holes.insert((s.id, name)) {
+            self.retry = true;
+        }
+        Ok(true)
+    }
+
+    /// The binding's value: its own register, or loaded into a temporary.
+    fn read(&mut self, name: Sym, d: Option<u8>) -> R<u8> {
+        let Some((i, b)) = self.find(name) else {
+            let d = self.or_temp(d)?;
+            if self.unit.text(name) == "undefined" {
+                self.undefined(d);
+            } else {
+                let (name, fb) = (self.name(name)?, self.asm.feedback()?);
+                self.asm.emit(Op::LoadGlobal { d, name, fb });
+            }
+            return Ok(d);
+        };
+        let check = self.may_be_hole(i, name, b)?;
+        // A hole is checked before it can reach a variable.
+        let r = match b.place {
+            Place::Near(r) => r,
+            place => {
+                let d = if check { self.temp()? } else { self.or_temp(d)? };
+                self.get(i, place, d)?;
+                d
+            }
+        };
+        if check {
+            let name = self.name(name)?;
+            self.asm.emit(Op::CheckHole { a: r, name });
+        }
+        match d {
+            Some(d) if d != r => {
+                self.asm.emit(Op::Move { d, a: r });
+                if !matches!(b.place, Place::Near(_)) {
+                    self.free(r);
+                }
+                Ok(d)
+            }
+            _ => Ok(r),
+        }
+    }
+
+    fn get(&mut self, i: usize, place: Place, d: u8) -> R {
+        match place {
+            Place::Near(a) => self.asm.emit(Op::Move { d, a }),
+            Place::Far(r) => self.asm.emit(Op::LoadFar { d, r }),
+            Place::Slot(slot) => {
+                let (env, depth) = self.reach(i)?;
+                self.asm.emit(Op::LoadEnv { d, env, depth, slot });
+            }
+        }
+        Ok(())
+    }
+
+    fn or_temp(&mut self, d: Option<u8>) -> R<u8> {
+        d.map_or_else(|| self.temp(), Ok)
+    }
+
+    /// Assigns register `a` to `name`.
+    fn write(&mut self, name: Sym, a: u8) -> R {
+        let Some((i, b)) = self.find(name) else {
+            let (name, fb) = (self.name(name)?, self.asm.feedback()?);
+            self.asm.emit(if self.flags.strict { Op::StoreGlobalStrict { name, a, fb } } else { Op::StoreGlobal { name, a, fb } });
+            return Ok(());
+        };
+        if self.may_be_hole(i, name, b)? {
+            let r = self.temp()?;
+            self.get(i, b.place, r)?;
+            let name = self.name(name)?;
+            self.asm.emit(Op::CheckHole { a: r, name });
+            self.free(r);
+        }
+        match b.kind {
+            Kind::SelfName if !self.flags.strict => return Ok(()),
+            Kind::SelfName | Kind::Const => {
+                let name = self.name(name)?;
+                self.asm.emit(Op::ThrowConst { name });
+                return Ok(());
+            }
+            Kind::Var | Kind::Let => {}
+        }
+        match b.place {
+            Place::Slot(slot) => {
+                let (env, depth) = self.reach(i)?;
+                self.asm.emit(Op::StoreEnv { env, depth, slot, a });
+            }
+            place => self.put(None, place, a),
+        }
+        Ok(())
+    }
+
+    /// Runs `name`'s declaration: stores `a` without a check, and code from here on may skip its own.
+    fn initialise(&mut self, name: Sym, a: u8) -> R {
+        let Some((i, b)) = self.find(name) else { return self.write(name, a) };
+        let env = self.chain[i].env;
+        self.put(env, b.place, a);
+        self.ready(name);
+        Ok(())
+    }
+
+    fn ready(&mut self, name: Sym) {
+        if let Some(b) = self.chain.iter_mut().rev().find_map(|s| s.names.get_mut(&name)) {
+            b.ready = !self.jumped_over;
+        }
+    }
+
+    /// The names a statement list declares with `let`, `const` or, in a block, as functions.
+    fn lexical_decls(&mut self, list: &StatementList, out: &mut Vec<Decl>) {
+        for item in list.statements() {
+            let StatementListItem::Declaration(d) = item else { continue };
+            if let Declaration::Lexical(d) = &**d {
+                let kind = if d.is_const() { Kind::Const } else { Kind::Let };
+                out.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None }));
+            }
+        }
+    }
+
+    // ---- functions ----
+
+    fn closure_of(&mut self, d: &FunctionDeclaration, r: u8) -> R {
+        if d.contains_direct_eval() {
+            return unsupported("direct eval");
+        }
+        self.closure(Some(d.name().sym()), false, false, d.parameters(), d.body(), d.scopes(), None, r)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn closure(
+        &mut self, name: Option<Sym>, named: bool, arrow: bool, params: &FormalParameterList, body: &FunctionBody,
+        scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
+    ) -> R {
+        let index = self.next_nested;
+        self.next_nested += 1;
+        if index == self.try_.nested.len() {
+            let text = name.map(|n| self.unit.text(n)).unwrap_or_default();
+            let strict = self.flags.strict || body.strict();
+            let self_name = name.filter(|_| named);
+            let f = nested(self.unit, self.chain, text, Flags { strict, arrow }, self_name, params, body, scopes, name_scope)?;
+            self.try_.nested.push(f);
+        }
+        let f = self.asm.function(self.try_.nested[index].clone())?;
+        let env = self.env();
+        self.asm.emit(Op::Closure { d, f, env });
+        Ok(())
+    }
+
+    fn body(
+        &mut self, self_name: Option<Sym>, params: &FormalParameterList, body: &FunctionBody, scopes: &FunctionScopes,
+        name_scope: Option<&Scope>,
+    ) -> R {
+        if scopes.arguments_object_accessed() {
+            return unsupported("arguments");
+        }
+        let mut analysed: Vec<&Scope> = [scopes.lexical_scope(), scopes.parameters_scope(), scopes.parameters_eval_scope(), Some(scopes.function_scope())]
+            .into_iter()
+            .flatten()
+            .collect();
+        let split = params.has_expressions();
+        let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
+        let mut param_names = Vec::new();
+        for (i, p) in params.as_ref().iter().enumerate() {
+            if p.is_rest_param() {
+                return unsupported("rest parameter");
+            }
+            let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
+            param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) });
+        }
+        let vars = var_declared_names(body);
+        let functions = last_functions(var_scoped_declarations(body))?;
+        let locals = |f: &mut Self, s: &mut Vec<Decl>| {
+            s.extend(vars.iter().map(|&name| Decl { name, kind: Kind::Var, value: None }));
+            f.lexical_decls(body.statement_list(), s);
+        };
+        // A function expression's name is outside everything else, so any other binding of the name hides it.
+        let hides = |n: Sym| param_names.iter().any(|d| d.name == n) || (!split && (vars.contains(&n) || lexically_declared_names(body).contains(&n)));
+        let own = self_name.filter(|n| !hides(*n)).map(|name| Decl { name, kind: Kind::SelfName, value: Some(0) });
+        let mut scopes_for_params = if split { outer } else { analysed.clone() };
+        scopes_for_params.extend(name_scope);
+        self.pending = params.as_ref().iter().flat_map(|p| bound_names(p.variable())).filter(|_| split).collect();
+        self.enter(&scopes_for_params, |f, s| {
+            s.extend(own);
+            s.extend(param_names);
+            if !split {
+                locals(f, s);
+            }
+        })?;
+        if split {
+            for (i, p) in params.as_ref().iter().enumerate() {
+                let r = 2 + i as u8;
+                let name = bound_names(p.variable())[0];
+                if let Some(init) = p.init() {
+                    let given = self.asm.label();
+                    self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
+                    let t = self.temp()?;
+                    self.expr_to(init, t)?;
+                    self.initialise(name, t)?;
+                    self.free(t);
+                    self.asm.bind(given);
+                }
+                self.pending.remove(&name);
+            }
+            // The body's `var`s are new bindings; one named as a parameter starts with its value.
+            let copies: Vec<(Sym, usize, Bound)> = vars.iter().filter_map(|&n| self.find(n).filter(|(i, _)| self.chain[*i].function == self.depth).map(|(i, b)| (n, i, b))).collect();
+            self.enter(&analysed, locals)?;
+            for (name, i, b) in copies.into_iter().filter(|(_, _, b)| b.kind == Kind::Var) {
+                let t = self.temp()?;
+                self.get(i, b.place, t)?;
+                self.initialise(name, t)?;
+                self.free(t);
+            }
+        }
+        for d in functions {
+            let t = self.temp()?;
+            self.closure_of(&d, t)?;
+            self.initialise(d.name().sym(), t)?;
+            self.free(t);
+        }
+        self.statements(body.statement_list())
+    }
+
+    // ---- statements ----
+
+    fn statements(&mut self, list: &StatementList) -> R {
+        list.statements().iter().try_for_each(|item| match item {
+            StatementListItem::Statement(s) => self.statement(s),
+            StatementListItem::Declaration(d) => match &**d {
+                // Created on entry to the function or block.
+                Declaration::FunctionDeclaration(_) => Ok(()),
+                Declaration::Lexical(d) => self.lexical(d),
+                Declaration::ClassDeclaration(_) => unsupported("class"),
+                Declaration::GeneratorDeclaration(_) => unsupported("generator"),
+                _ => unsupported("async function"),
+            },
+        })
+    }
+
+    fn lexical(&mut self, d: &LexicalDeclaration) -> R {
+        if matches!(d, LexicalDeclaration::Using(_) | LexicalDeclaration::AwaitUsing(_)) {
+            return unsupported("using");
+        }
+        self.variables(d.variable_list().as_ref(), true)
+    }
+
+    fn variables(&mut self, list: &[Variable], lexical: bool) -> R {
+        for v in list {
+            let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
+            let name = id.sym();
+            match v.init() {
+                None if !lexical => {}
+                None => {
+                    let t = self.temp()?;
+                    self.undefined(t);
+                    self.initialise(name, t)?;
+                    self.free(t);
+                }
+                Some(e) => {
+                    // Straight into the register, unless the value reads the variable it is for.
+                    let direct = match self.find(name) {
+                        Some((i, Bound { place: Place::Near(r), .. })) if writes_last(e) && !(lexical && self.try_.holes.contains(&(self.chain[i].id, name))) => Some(r),
+                        _ => None,
+                    };
+                    if let Some(r) = direct {
+                        self.expr_to(e, r)?;
+                        self.ready(name);
+                    } else {
+                        let t = self.temp()?;
+                        self.expr_to(e, t)?;
+                        if lexical { self.initialise(name, t)? } else { self.write(name, t)? }
+                        self.free(t);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, b: &Block) -> R {
+        self.scoped(b.statement_list(), b.scope())
+    }
+
+    fn scoped(&mut self, list: &StatementList, scope: Option<&Scope>) -> R {
+        let top = self.top;
+        let functions: Vec<&FunctionDeclaration> = list
+            .statements()
+            .iter()
+            .filter_map(|i| match i {
+                StatementListItem::Declaration(d) => match &**d {
+                    Declaration::FunctionDeclaration(f) => Some(f),
+                    _ => None,
+                },
+                StatementListItem::Statement(_) => None,
+            })
+            .collect();
+        if !functions.is_empty() && !self.flags.strict {
+            return unsupported("a function in a block of sloppy code");
+        }
+        let analysed: Vec<&Scope> = scope.into_iter().collect();
+        self.enter(&analysed, |f, s| {
+            s.extend(functions.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
+            f.lexical_decls(list, s);
+        })?;
+        for d in functions {
+            let t = self.temp()?;
+            self.closure_of(d, t)?;
+            self.initialise(d.name().sym(), t)?;
+            self.free(t);
+        }
+        self.statements(list)?;
+        self.leave();
+        self.top = top;
+        Ok(())
+    }
+
+    fn statement(&mut self, s: &Statement) -> R {
+        let labels = std::mem::take(&mut self.labels);
+        let top = self.top;
+        match s {
+            Statement::Empty => Ok(()),
+            Statement::Debugger => {
+                self.asm.emit(Op::Debugger {});
+                Ok(())
+            }
+            Statement::Expression(e) => self.effect(e),
+            Statement::Var(v) => self.variables(v.0.as_ref(), false),
+            Statement::Block(b) => self.labelled(labels, |f| f.block(b)),
+            Statement::If(s) => self.labelled(labels, |f| {
+                let (no, end) = (f.asm.label(), f.asm.label());
+                f.branch(s.cond(), no, false)?;
+                f.statement(s.body())?;
+                if let Some(other) = s.else_node() {
+                    f.asm.jump(Op::Jump { to: 0 }, end);
+                    f.asm.bind(no);
+                    f.statement(other)?;
+                } else {
+                    f.asm.bind(no);
+                }
+                f.asm.bind(end);
+                Ok(())
+            }),
+            Statement::WhileLoop(s) => self.looped(labels, |f, top, end, next| {
+                f.asm.bind(top);
+                f.branch(s.condition(), end, false)?;
+                f.statement(s.body())?;
+                f.asm.bind(next);
+                Ok(())
+            }),
+            Statement::DoWhileLoop(s) => self.looped(labels, |f, top, end, next| {
+                f.asm.bind(top);
+                f.statement(s.body())?;
+                f.asm.bind(next);
+                f.branch(s.cond(), end, false)
+            }),
+            Statement::ForLoop(s) => self.for_loop(labels, s),
+            Statement::Switch(s) => self.switch(labels, s),
+            Statement::Break(b) => {
+                let found = self.targets.iter().rev().find(|t| b.label().map_or(t.plain, |l| t.labels.contains(&l)));
+                let Some(to) = found.map(|t| t.on_break) else { return unsupported("break target") };
+                self.asm.jump(Op::Jump { to: 0 }, to);
+                Ok(())
+            }
+            Statement::Continue(c) => {
+                let found = self.targets.iter().rev().filter(|t| c.label().is_none_or(|l| t.labels.contains(&l)));
+                let Some(to) = found.filter_map(|t| t.on_continue).next() else { return unsupported("continue target") };
+                self.asm.jump(Op::Jump { to: 0 }, to);
+                Ok(())
+            }
+            Statement::Return(r) => {
+                match r.target() {
+                    None => self.asm.emit(Op::ReturnUndefined {}),
+                    Some(e) => {
+                        let a = self.expr(e)?;
+                        self.asm.emit(Op::Return { a });
+                    }
+                }
+                Ok(())
+            }
+            Statement::Labelled(l) => {
+                self.labels = labels;
+                self.labels.push(l.label());
+                match l.item() {
+                    LabelledItem::Statement(s) => self.statement(s),
+                    LabelledItem::FunctionDeclaration(_) => unsupported("a labelled function"),
+                }
+            }
+            Statement::Throw(t) => {
+                let a = self.expr(t.target())?;
+                self.asm.emit(Op::Throw { a });
+                Ok(())
+            }
+            Statement::Try(t) => self.labelled(labels, |f| f.try_catch(t)),
+            Statement::ForInLoop(_) => unsupported("for-in"),
+            Statement::ForOfLoop(_) => unsupported("for-of"),
+            Statement::With(_) => unsupported("with"),
+        }?;
+        self.top = top;
+        Ok(())
+    }
+
+    /// A statement that only `break label` can leave early.
+    fn labelled(&mut self, labels: Vec<Sym>, body: impl FnOnce(&mut Self) -> R) -> R {
+        if labels.is_empty() {
+            return body(self);
+        }
+        let end = self.asm.label();
+        self.targets.push(Target { labels, plain: false, on_break: end, on_continue: None });
+        body(self)?;
+        self.targets.pop();
+        self.asm.bind(end);
+        Ok(())
+    }
+
+    /// `body` is given the labels for the top (which it binds), the way out, and `continue` (which it binds).
+    fn looped(&mut self, labels: Vec<Sym>, body: impl FnOnce(&mut Self, Label, Label, Label) -> R) -> R {
+        let (top, end, next) = (self.asm.label(), self.asm.label(), self.asm.label());
+        self.targets.push(Target { labels, plain: true, on_break: end, on_continue: Some(next) });
+        body(self, top, end, next)?;
+        self.targets.pop();
+        self.asm.jump(Op::Loop { to: 0 }, top);
+        self.asm.bind(end);
+        Ok(())
+    }
+
+    fn for_loop(&mut self, labels: Vec<Sym>, s: &ForLoop) -> R {
+        let mut fresh = None;
+        let mut scoped = false;
+        match s.init() {
+            None => {}
+            Some(ForLoopInitializer::Expression(e)) => self.effect(e)?,
+            Some(ForLoopInitializer::Var(v)) => self.variables(v.0.as_ref(), false)?,
+            Some(ForLoopInitializer::Lexical(l)) => {
+                let d = l.declaration();
+                let kind = if d.is_const() { Kind::Const } else { Kind::Let };
+                self.enter(&[l.scope()], |_, s| s.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None })))?;
+                scoped = true;
+                self.lexical(d)?;
+                // Each turn has its own bindings, which matters only when something captured them.
+                fresh = self.chain.last().and_then(|s| s.env).filter(|_| kind == Kind::Let);
+            }
+        }
+        if let Some(env) = fresh {
+            self.asm.emit(Op::CopyEnv { d: env, a: env });
+        }
+        self.looped(labels, |f, top, end, next| {
+            f.asm.bind(top);
+            if let Some(e) = s.condition() {
+                f.branch(e, end, false)?;
+            }
+            f.statement(s.body())?;
+            f.asm.bind(next);
+            if let Some(env) = fresh {
+                f.asm.emit(Op::CopyEnv { d: env, a: env });
+            }
+            s.final_expr().map_or(Ok(()), |e| f.effect(e))
+        })?;
+        if scoped {
+            self.leave();
+        }
+        Ok(())
+    }
+
+    fn switch(&mut self, labels: Vec<Sym>, s: &Switch) -> R {
+        let v = self.temp()?;
+        self.expr_to(s.val(), v)?;
+        let analysed: Vec<&Scope> = s.scope().into_iter().collect();
+        self.enter(&analysed, |f, d| s.cases().iter().for_each(|c| f.lexical_decls(c.body(), d)))?;
+        if s.cases().iter().flat_map(|c| c.body().statements()).any(|i| matches!(i, StatementListItem::Declaration(d) if !matches!(**d, Declaration::Lexical(_)))) {
+            return unsupported("a function or class in a switch");
+        }
+        // A case can be reached without passing the declarations in the cases above it.
+        let outer = std::mem::replace(&mut self.jumped_over, true);
+        let end = self.asm.label();
+        let starts: Vec<Label> = s.cases().iter().map(|_| self.asm.label()).collect();
+        for (case, &start) in s.cases().iter().zip(&starts) {
+            if let Some(e) = case.condition() {
+                let top = self.top;
+                let b = self.expr(e)?;
+                self.compare_branch(RelationalOp::StrictEqual, v, b, start, true)?;
+                self.top = top;
+            }
+        }
+        let default = s.cases().iter().position(|c| c.is_default()).map_or(end, |i| starts[i]);
+        self.asm.jump(Op::Jump { to: 0 }, default);
+        self.targets.push(Target { labels, plain: true, on_break: end, on_continue: None });
+        for (case, &start) in s.cases().iter().zip(&starts) {
+            self.asm.bind(start);
+            self.statements(case.body())?;
+        }
+        self.targets.pop();
+        self.asm.bind(end);
+        self.jumped_over = outer;
+        self.leave();
+        Ok(())
+    }
+
+    fn try_catch(&mut self, t: &Try) -> R {
+        let (Some(catch), None) = (t.catch(), t.finally()) else { return unsupported("finally") };
+        let (start, stop, handler, end) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        let value = self.temp()?;
+        self.asm.bind(start);
+        self.block(t.block())?;
+        self.asm.bind(stop);
+        self.asm.jump(Op::Jump { to: 0 }, end);
+        self.asm.bind(handler);
+        // Inner `try` statements were added while the block was compiled, so they come first.
+        self.asm.handler(start, stop, handler, value);
+        let parameter = match catch.parameter() {
+            None => None,
+            Some(Binding::Identifier(id)) => Some(id.sym()),
+            Some(Binding::Pattern(_)) => return unsupported("destructuring"),
+        };
+        self.enter(&[catch.scope()], |_, s| s.extend(parameter.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+        self.block(catch.block())?;
+        self.leave();
+        self.asm.bind(end);
+        Ok(())
+    }
+
+    // ---- expressions ----
+
+    /// The value of `e`: a variable's own register, or a new temporary.
+    fn expr(&mut self, e: &Expression) -> R<u8> {
+        match e {
+            Expression::Parenthesized(p) => self.expr(p.expression()),
+            Expression::Identifier(id) => self.read(id.sym(), None),
+            _ => {
+                let d = self.temp()?;
+                self.expr_to(e, d)?;
+                Ok(d)
+            }
+        }
+    }
+
+    /// As `expr`, for an operand that must keep its value while `later` is evaluated.
+    fn operand(&mut self, e: &Expression, later: &Expression) -> R<u8> {
+        let mut inner = e;
+        while let Expression::Parenthesized(p) = inner {
+            inner = p.expression();
+        }
+        if matches!(inner, Expression::Identifier(_)) && may_assign(later) {
+            let d = self.temp()?;
+            self.expr_to(e, d)?;
+            return Ok(d);
+        }
+        self.expr(e)
+    }
+
+    /// Evaluates `e` and drops the value.
+    fn effect(&mut self, e: &Expression) -> R {
+        let top = self.top;
+        match e {
+            Expression::Parenthesized(p) => self.effect(p.expression())?,
+            Expression::Update(u) => {
+                self.update(u, None)?;
+            }
+            Expression::Assign(a) => self.assign(a, None)?,
+            Expression::Binary(b) if b.op() == BinaryOp::Comma => {
+                self.effect(b.lhs())?;
+                self.effect(b.rhs())?;
+            }
+            _ => {
+                self.expr(e)?;
+            }
+        }
+        self.top = top;
+        Ok(())
+    }
+
+    /// Evaluates `e` into `d`. Unless `writes_last(e)`, `d` may be written early and must not be a variable `e` reads.
+    fn expr_to(&mut self, e: &Expression, d: u8) -> R {
+        let top = self.top;
+        match e {
+            Expression::Parenthesized(p) => self.expr_to(p.expression(), d)?,
+            Expression::Identifier(id) => {
+                self.read(id.sym(), Some(d))?;
+            }
+            Expression::This(_) => {
+                if !self.flags.strict {
+                    return unsupported("this in sloppy code");
+                }
+                self.asm.emit(Op::Move { d, a: 1 });
+            }
+            Expression::Literal(l) => self.literal(l.kind(), d)?,
+            Expression::FunctionExpression(f) => {
+                if f.contains_direct_eval() {
+                    return unsupported("direct eval");
+                }
+                self.closure(f.name().map(Identifier::sym), f.has_binding_identifier(), false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)?;
+            }
+            Expression::ArrowFunction(f) => {
+                if f.contains_direct_eval() {
+                    return unsupported("direct eval");
+                }
+                self.closure(f.name().map(Identifier::sym), false, true, f.parameters(), f.body(), f.scopes(), None, d)?;
+            }
+            Expression::TemplateLiteral(t) => self.template(t.elements(), d)?,
+            Expression::Unary(u) => self.unary(u.op(), u.target(), d)?,
+            Expression::Update(u) => {
+                self.update(u, Some(d))?;
+            }
+            Expression::Binary(b) => self.binary(b, d)?,
+            Expression::Assign(a) => self.assign(a, Some(d))?,
+            Expression::Conditional(c) => {
+                let (no, end) = (self.asm.label(), self.asm.label());
+                self.branch(c.condition(), no, false)?;
+                self.expr_to(c.if_true(), d)?;
+                self.asm.jump(Op::Jump { to: 0 }, end);
+                self.asm.bind(no);
+                self.expr_to(c.if_false(), d)?;
+                self.asm.bind(end);
+            }
+            Expression::Call(c) => self.call(c, d)?,
+            Expression::PropertyAccess(_) | Expression::Optional(_) => return unsupported("property"),
+            Expression::ArrayLiteral(_) => return unsupported("array literal"),
+            Expression::ObjectLiteral(_) => return unsupported("object literal"),
+            Expression::RegExpLiteral(_) => return unsupported("regular expression"),
+            Expression::ClassExpression(_) => return unsupported("class"),
+            Expression::New(_) | Expression::NewTarget(_) => return unsupported("new"),
+            Expression::GeneratorExpression(_) | Expression::Yield(_) => return unsupported("generator"),
+            _ => return unsupported("expression"),
+        }
+        self.top = top;
+        Ok(())
+    }
+
+    fn literal(&mut self, l: &LiteralKind, d: u8) -> R {
+        let op = match l {
+            LiteralKind::Int(i) => Op::LoadInt { d, i: *i },
+            LiteralKind::Num(n) => return self.number(*n, d),
+            LiteralKind::String(s) => Op::LoadConst { d, k: self.name(*s)? },
+            LiteralKind::Bool(b) => Op::LoadImm { d, v: if *b { Imm::True } else { Imm::False } },
+            LiteralKind::Null => Op::LoadImm { d, v: Imm::Null },
+            LiteralKind::Undefined => Op::LoadImm { d, v: Imm::Undefined },
+            LiteralKind::BigInt(_) => return unsupported("bigint"),
+        };
+        self.asm.emit(op);
+        Ok(())
+    }
+
+    fn number(&mut self, n: f64, d: u8) -> R {
+        let i = n as i32;
+        let op = if f64::from(i) == n && !(i == 0 && n.is_sign_negative()) { Op::LoadInt { d, i } } else { Op::LoadConst { d, k: self.asm.double(n)? } };
+        self.asm.emit(op);
+        Ok(())
+    }
+
+    fn template(&mut self, elements: &[TemplateElement], d: u8) -> R {
+        let first = matches!(elements.first(), Some(TemplateElement::String(_)));
+        if !first {
+            let k = self.asm.string(&[])?;
+            self.asm.emit(Op::LoadConst { d, k });
+        }
+        for (i, element) in elements.iter().enumerate() {
+            let t = if i == 0 && first { d } else { self.temp()? };
+            match element {
+                TemplateElement::String(s) => {
+                    let k = self.name(*s)?;
+                    self.asm.emit(Op::LoadConst { d: t, k });
+                }
+                TemplateElement::Expr(e) => {
+                    self.expr_to(e, t)?;
+                    self.asm.emit(Op::ToStr { d: t, a: t });
+                }
+            }
+            if t != d {
+                let fb = self.asm.feedback()?;
+                self.asm.emit(Op::Add { d, a: d, b: t, fb });
+                self.free(t);
+            }
+        }
+        Ok(())
+    }
+
+    fn unary(&mut self, op: UnaryOp, e: &Expression, d: u8) -> R {
+        match op {
+            UnaryOp::Void => {
+                self.effect(e)?;
+                self.undefined(d);
+                return Ok(());
+            }
+            UnaryOp::Delete => return unsupported("delete"),
+            UnaryOp::TypeOf => {
+                let mut inner = e;
+                while let Expression::Parenthesized(p) = inner {
+                    inner = p.expression();
+                }
+                if let Expression::Identifier(id) = inner {
+                    if self.find(id.sym()).is_none() {
+                        let (t, name, fb) = (self.temp()?, self.name(id.sym())?, self.asm.feedback()?);
+                        self.asm.emit(Op::LoadGlobalOrUndefined { d: t, name, fb });
+                        self.asm.emit(Op::TypeOf { d, a: t });
+                        return Ok(());
+                    }
+                }
+            }
+            UnaryOp::Minus => {
+                if let Expression::Literal(l) = e {
+                    match l.kind() {
+                        LiteralKind::Int(i) => return self.number(-f64::from(*i), d),
+                        LiteralKind::Num(n) => return self.number(-n, d),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        let a = self.expr(e)?;
+        let op = match op {
+            UnaryOp::Minus => Op::Neg { d, a, fb: self.asm.feedback()? },
+            UnaryOp::Tilde => Op::BitNot { d, a, fb: self.asm.feedback()? },
+            UnaryOp::Plus => Op::ToNumber { d, a },
+            UnaryOp::Not => Op::Not { d, a },
+            UnaryOp::TypeOf => Op::TypeOf { d, a },
+            UnaryOp::Void | UnaryOp::Delete => return unsupported("unary operator"),
+        };
+        self.asm.emit(op);
+        Ok(())
+    }
+
+    fn update(&mut self, u: &Update, d: Option<u8>) -> R {
+        let UpdateTarget::Identifier(id) = u.target() else { return unsupported("property") };
+        let up = matches!(u.op(), UpdateOp::IncrementPost | UpdateOp::IncrementPre);
+        let post = matches!(u.op(), UpdateOp::IncrementPost | UpdateOp::DecrementPost);
+        let step = |d, a, fb| if up { Op::Inc { d, a, fb } } else { Op::Dec { d, a, fb } };
+        let name = id.sym();
+        let mut a = self.read(name, None)?;
+        let fb = self.asm.feedback()?;
+        if let (true, Some(d)) = (post, d) {
+            self.asm.emit(Op::ToNumeric { d, a });
+            a = d;
+        }
+        // In place when the variable is a register and nothing can stop the write.
+        if let Some((_, Bound { place: Place::Near(r), kind: Kind::Var | Kind::Let, .. })) = self.find(name) {
+            self.asm.emit(step(r, a, fb));
+            if let (false, Some(d)) = (post, d) {
+                self.asm.emit(Op::Move { d, a: r });
+            }
+            return Ok(());
+        }
+        let t = if let (false, Some(d)) = (post, d) { d } else { self.temp()? };
+        self.asm.emit(step(t, a, fb));
+        self.write(name, t)
+    }
+
+    fn arithmetic(&mut self, op: BinaryOp, d: u8, a: u8, b: u8) -> R {
+        let fb = self.asm.feedback()?;
+        self.asm.emit(match op {
+            BinaryOp::Arithmetic(op) => match op {
+                ArithmeticOp::Add => Op::Add { d, a, b, fb },
+                ArithmeticOp::Sub => Op::Sub { d, a, b, fb },
+                ArithmeticOp::Mul => Op::Mul { d, a, b, fb },
+                ArithmeticOp::Div => Op::Div { d, a, b, fb },
+                ArithmeticOp::Mod => Op::Mod { d, a, b, fb },
+                ArithmeticOp::Exp => Op::Exp { d, a, b, fb },
+            },
+            BinaryOp::Bitwise(op) => match op {
+                BitwiseOp::And => Op::BitAnd { d, a, b, fb },
+                BitwiseOp::Or => Op::BitOr { d, a, b, fb },
+                BitwiseOp::Xor => Op::BitXor { d, a, b, fb },
+                BitwiseOp::Shl => Op::Shl { d, a, b, fb },
+                BitwiseOp::Shr => Op::Shr { d, a, b, fb },
+                BitwiseOp::UShr => Op::Ushr { d, a, b, fb },
+            },
+            BinaryOp::Relational(op) => match op {
+                RelationalOp::Equal => Op::Eq { d, a, b, fb },
+                RelationalOp::NotEqual => Op::Ne { d, a, b, fb },
+                RelationalOp::StrictEqual => Op::StrictEq { d, a, b, fb },
+                RelationalOp::StrictNotEqual => Op::StrictNe { d, a, b, fb },
+                RelationalOp::LessThan => Op::Lt { d, a, b, fb },
+                RelationalOp::LessThanOrEqual => Op::Le { d, a, b, fb },
+                RelationalOp::GreaterThan => Op::Gt { d, a, b, fb },
+                RelationalOp::GreaterThanOrEqual => Op::Ge { d, a, b, fb },
+                RelationalOp::In => return unsupported("in"),
+                RelationalOp::InstanceOf => return unsupported("instanceof"),
+            },
+            BinaryOp::Logical(_) | BinaryOp::Comma => return unsupported("operator"),
+        });
+        Ok(())
+    }
+
+    /// `d = a op rhs`, with a small constant in the instruction when it can be.
+    fn arithmetic_with(&mut self, op: BinaryOp, d: u8, a: u8, rhs: &Expression) -> R {
+        if let (BinaryOp::Arithmetic(op @ (ArithmeticOp::Add | ArithmeticOp::Sub)), Some(i)) = (op, small_int(rhs)) {
+            let fb = self.asm.feedback()?;
+            self.asm.emit(if op == ArithmeticOp::Add { Op::AddInt { d, a, i, fb } } else { Op::SubInt { d, a, i, fb } });
+            return Ok(());
+        }
+        let b = self.expr(rhs)?;
+        self.arithmetic(op, d, a, b)
+    }
+
+    fn binary(&mut self, b: &Binary, d: u8) -> R {
+        match b.op() {
+            BinaryOp::Comma => {
+                self.effect(b.lhs())?;
+                self.expr_to(b.rhs(), d)
+            }
+            BinaryOp::Logical(op) => {
+                let end = self.asm.label();
+                self.expr_to(b.lhs(), d)?;
+                self.short_circuit(op, d, end);
+                self.expr_to(b.rhs(), d)?;
+                self.asm.bind(end);
+                Ok(())
+            }
+            op => {
+                let a = self.operand(b.lhs(), b.rhs())?;
+                self.arithmetic_with(op, d, a, b.rhs())
+            }
+        }
+    }
+
+    /// Jumps to `end` when `a` is already the result.
+    fn short_circuit(&mut self, op: LogicalOp, a: u8, end: Label) {
+        let op = match op {
+            LogicalOp::And => Op::JumpFalse { a, to: 0 },
+            LogicalOp::Or => Op::JumpTrue { a, to: 0 },
+            LogicalOp::Coalesce => Op::JumpNotNullish { a, to: 0 },
+        };
+        self.asm.jump(op, end);
+    }
+
+    fn assign(&mut self, a: &Assign, d: Option<u8>) -> R {
+        let name = match a.lhs() {
+            AssignTarget::Identifier(id) => id.sym(),
+            AssignTarget::Access(_) => return unsupported("property"),
+            AssignTarget::Pattern(_) => return unsupported("destructuring"),
+        };
+        let op = match a.op() {
+            AssignOp::Assign => {
+                // Straight into the variable when nothing can stop or see the write.
+                if let (None, Some((_, b @ Bound { place: Place::Near(r), .. }))) = (d, self.find(name)) {
+                    let plain = b.kind == Kind::Var || b.kind == Kind::Let && b.ready;
+                    if plain && writes_last(a.rhs()) {
+                        return self.expr_to(a.rhs(), r);
+                    }
+                }
+                let t = self.or_temp(d)?;
+                self.expr_to(a.rhs(), t)?;
+                return self.write(name, t);
+            }
+            AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => {
+                let t = self.or_temp(d)?;
+                let end = self.asm.label();
+                self.read(name, Some(t))?;
+                let op = match a.op() {
+                    AssignOp::BoolAnd => LogicalOp::And,
+                    AssignOp::BoolOr => LogicalOp::Or,
+                    _ => LogicalOp::Coalesce,
+                };
+                self.short_circuit(op, t, end);
+                self.expr_to(a.rhs(), t)?;
+                self.write(name, t)?;
+                self.asm.bind(end);
+                return Ok(());
+            }
+            AssignOp::Add => BinaryOp::Arithmetic(ArithmeticOp::Add),
+            AssignOp::Sub => BinaryOp::Arithmetic(ArithmeticOp::Sub),
+            AssignOp::Mul => BinaryOp::Arithmetic(ArithmeticOp::Mul),
+            AssignOp::Div => BinaryOp::Arithmetic(ArithmeticOp::Div),
+            AssignOp::Mod => BinaryOp::Arithmetic(ArithmeticOp::Mod),
+            AssignOp::Exp => BinaryOp::Arithmetic(ArithmeticOp::Exp),
+            AssignOp::And => BinaryOp::Bitwise(BitwiseOp::And),
+            AssignOp::Or => BinaryOp::Bitwise(BitwiseOp::Or),
+            AssignOp::Xor => BinaryOp::Bitwise(BitwiseOp::Xor),
+            AssignOp::Shl => BinaryOp::Bitwise(BitwiseOp::Shl),
+            AssignOp::Shr => BinaryOp::Bitwise(BitwiseOp::Shr),
+            AssignOp::Ushr => BinaryOp::Bitwise(BitwiseOp::UShr),
+        };
+        let mut old = self.read(name, None)?;
+        if may_assign(a.rhs()) && matches!(self.find(name), Some((_, Bound { place: Place::Near(_), .. }))) {
+            let t = self.temp()?;
+            self.asm.emit(Op::Move { d: t, a: old });
+            old = t;
+        }
+        if let (None, Some((_, Bound { place: Place::Near(r), kind: Kind::Var | Kind::Let, .. }))) = (d, self.find(name)) {
+            return self.arithmetic_with(op, r, old, a.rhs());
+        }
+        let t = self.or_temp(d)?;
+        self.arithmetic_with(op, t, old, a.rhs())?;
+        self.write(name, t)
+    }
+
+    fn call(&mut self, c: &Call, d: u8) -> R {
+        match c.function() {
+            Expression::Identifier(id) if self.unit.text(id.sym()) == "eval" => return unsupported("direct eval"),
+            Expression::PropertyAccess(_) | Expression::Optional(_) => return unsupported("property"),
+            _ => {}
+        }
+        let w = self.temp()?;
+        self.expr_to(c.function(), w)?;
+        let this = self.temp()?;
+        self.undefined(this);
+        for e in c.args() {
+            if matches!(e, Expression::Spread(_)) {
+                return unsupported("spread");
+            }
+            let r = self.temp()?;
+            self.expr_to(e, r)?;
+        }
+        let at = c.span().start();
+        self.asm.position(at.line_number(), at.column_number());
+        let (argc, fb) = (c.args().len() as u8, self.asm.feedback()?);
+        self.asm.emit(Op::Call { d, w, argc, fb });
+        Ok(())
+    }
+
+    // ---- conditions ----
+
+    /// Jumps to `to` when the truth of `e` is `when`, and goes on otherwise.
+    fn branch(&mut self, e: &Expression, to: Label, when: bool) -> R {
+        let top = self.top;
+        match e {
+            Expression::Parenthesized(p) => self.branch(p.expression(), to, when)?,
+            Expression::Unary(u) if u.op() == UnaryOp::Not => self.branch(u.target(), to, !when)?,
+            Expression::Literal(l) if matches!(l.kind(), LiteralKind::Bool(_)) => {
+                if *l.kind() == LiteralKind::Bool(when) {
+                    self.asm.jump(Op::Jump { to: 0 }, to);
+                }
+            }
+            Expression::Binary(b) => match b.op() {
+                // `a && b` is false when either is; `a || b` is true when either is.
+                BinaryOp::Logical(op @ (LogicalOp::And | LogicalOp::Or)) => {
+                    let decides = op == LogicalOp::Or;
+                    if decides == when {
+                        self.branch(b.lhs(), to, when)?;
+                        self.branch(b.rhs(), to, when)?;
+                    } else {
+                        let on = self.asm.label();
+                        self.branch(b.lhs(), on, decides)?;
+                        self.branch(b.rhs(), to, when)?;
+                        self.asm.bind(on);
+                    }
+                }
+                BinaryOp::Relational(op) if !matches!(op, RelationalOp::In | RelationalOp::InstanceOf) => {
+                    let x = self.operand(b.lhs(), b.rhs())?;
+                    let y = self.expr(b.rhs())?;
+                    self.compare_branch(op, x, y, to, when)?;
+                }
+                _ => self.branch_on_value(e, to, when)?,
+            },
+            _ => self.branch_on_value(e, to, when)?,
+        }
+        self.top = top;
+        Ok(())
+    }
+
+    fn branch_on_value(&mut self, e: &Expression, to: Label, when: bool) -> R {
+        let a = self.expr(e)?;
+        self.asm.jump(if when { Op::JumpTrue { a, to: 0 } } else { Op::JumpFalse { a, to: 0 } }, to);
+        Ok(())
+    }
+
+    fn compare_branch(&mut self, op: RelationalOp, a: u8, b: u8, target: Label, when: bool) -> R {
+        if !self.try_.fuse {
+            let t = self.temp()?;
+            self.arithmetic(BinaryOp::Relational(op), t, a, b)?;
+            self.asm.jump(if when { Op::JumpTrue { a: t, to: 0 } } else { Op::JumpFalse { a: t, to: 0 } }, target);
+            self.free(t);
+            return Ok(());
+        }
+        let (to, fb) = (0, self.asm.feedback()?);
+        let op = match (op, when) {
+            (RelationalOp::Equal, true) | (RelationalOp::NotEqual, false) => Op::JumpEq { a, b, to, fb },
+            (RelationalOp::Equal, false) | (RelationalOp::NotEqual, true) => Op::JumpNe { a, b, to, fb },
+            (RelationalOp::StrictEqual, true) | (RelationalOp::StrictNotEqual, false) => Op::JumpStrictEq { a, b, to, fb },
+            (RelationalOp::StrictEqual, false) | (RelationalOp::StrictNotEqual, true) => Op::JumpStrictNe { a, b, to, fb },
+            (RelationalOp::LessThan, true) => Op::JumpLt { a, b, to, fb },
+            (RelationalOp::LessThan, false) => Op::JumpNotLt { a, b, to, fb },
+            (RelationalOp::LessThanOrEqual, true) => Op::JumpLe { a, b, to, fb },
+            (RelationalOp::LessThanOrEqual, false) => Op::JumpNotLe { a, b, to, fb },
+            (RelationalOp::GreaterThan, true) => Op::JumpGt { a, b, to, fb },
+            (RelationalOp::GreaterThan, false) => Op::JumpNotGt { a, b, to, fb },
+            (RelationalOp::GreaterThanOrEqual, true) => Op::JumpGe { a, b, to, fb },
+            (RelationalOp::GreaterThanOrEqual, false) => Op::JumpNotGe { a, b, to, fb },
+            (RelationalOp::In | RelationalOp::InstanceOf, _) => return unsupported("in"),
+        };
+        self.asm.jump(op, target);
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn nested<'a>(
+    unit: &'a Unit<'a>, chain: &mut Vec<ScopeRec>, name: String, flags: Flags, self_name: Option<Sym>, params: &FormalParameterList,
+    body: &FunctionBody, scopes: &FunctionScopes, name_scope: Option<&Scope>,
+) -> R<Rc<Function>> {
+    if params.as_ref().len() > LOCAL_LIMIT - 2 {
+        return Err(CompileError::TooLarge);
+    }
+    unit.function(chain, name, flags, params.as_ref().len() as u8, params.length(), |f| f.body(self_name, params, body, scopes, name_scope))
+}

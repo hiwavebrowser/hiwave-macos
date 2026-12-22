@@ -1,0 +1,255 @@
+//! The in-tree engine against the Boa fork: written programs, then generated ones. Every program must run on both.
+//! Run by `cargo test -p sg-engine --test sg_against_boa`.
+use sg_engine::{BoaEngine, Engine, SgEngine};
+
+fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    rustkit_js::spawn_script_thread("sg-against-boa", f).expect("thread").join().expect("engine panicked")
+}
+
+/// Every engine's answer must be the fork's, with the heap moving never and at every allocation.
+fn same(programs: Vec<String>) {
+    let bad = on_script_thread(move || {
+        let mut bad = Vec::new();
+        for source in programs {
+            let want = BoaEngine::new().expect("engine").run(&source).render();
+            for stress in [0, 1] {
+                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
+                if got.as_deref() != Ok(&want) {
+                    bad.push(format!("--- stress {stress}\n{source}\n--- boa\n{want}--- sg\n{got:?}\n"));
+                }
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{} differ; the first:\n{}", bad.len(), bad[0]);
+}
+
+const PROGRAMS: &[&str] = &[
+    // Numbers: int32 edges, zeros, conversions.
+    "print(2147483647 + 1, -2147483648 - 1, 65536 * 65536, 0 * -1 === 0, 1 / (0 * -1), 1 / -0, -0 + 0, 1 / (-1 % 1));",
+    "print(7 / 2, 6 / 2, -7 % 3, 7 % -3, 5 % 0, 0 / 0, 1 / 0, -1 / 0, 2 ** 10, 2 ** -1, (-2) ** 3, 1 ** Infinity, NaN ** 0);",
+    "print(-2147483648 / -1, -2147483648 % -1, -(-2147483648), ~2147483647, 1 << 31, 1 << 32, -1 >>> 0, -1 >>> 31, -9 >> 1);",
+    "print(4294967296.5 | 0, 1e20 | 0, -1e20 | 0, NaN | 0, '0x10' | 0, ' 12 ' * 1, '' * 1, '1x' * 1, '0b101' - 0, '.5' - 0, '-' - 0);",
+    "print(0.1 + 0.2, 1e21, 1e-7, 123456789012345680000, 1.5e300 * 1e10, 5e-324, 1e-6, 100, 1.7976931348623157e308, -1e-7, 0.000001234);",
+    "print(1 + null, 1 + undefined, 1 + true, '1' + 1, 1 + '1', '3' - 1, '3' * '4', +'', +'a', +true, +null, -'5', ~'5', !'', !'0');",
+    "print('inf' - 0, 'Infinity' - 0, '-Infinity' - 0, 'nan' - 0, '1_0' - 0, '1e3' - 0, '0x' - 0, '\\u00a07\\ufeff' - 0, '0xffffffffffffffffffff' - 0);",
+    // Comparison.
+    "print(null == undefined, null == 0, undefined == 0, '1' == 1, true == 1, 'true' == true, NaN == NaN, NaN != NaN, 0 === -0, '' == 0);",
+    "print('a' < 'b', 'a' < 'B', '10' < '9', '10' < 9, null < 1, undefined < 1, NaN >= NaN, !(NaN < 1), 'a' >= 'a', 2 > 1, 1.5 <= 1.5, 1 < 1.5);",
+    "var n = 0; if (!(NaN < 1)) n += 1; if (!(NaN >= 1)) n += 2; if (NaN != NaN) n += 4; if (!('a' < 'b')) n += 8; while (!(n >= 10)) n++; print(n);",
+    "print('\\ud800' < '\\uffff', '\\ud83d\\ude00' < '\\uffff', '\\ud800' === '\\ud800', '\\ud800');",
+    // Order of evaluation and register aliasing.
+    "function f() { var a = 1; return a + (a = 5) + a; } print(f()); function g() { var a = 1; a += (a = 10, 2); return a; } print(g());",
+    "function f(a) { var b = a++ + a++; a = a++; return a + ',' + b; } print(f(1), f('3'), f(undefined));",
+    "function f() { var x = 1; x = x && x + 1; var y = 0; y = y || (y = 3, y + 1); var z = null; z = z ?? z === null; return x + ' ' + y + ' ' + z; } print(f());",
+    "function f(x) { x = x > 1 ? x - 1 : x + 1; x = `${x}${x = 7}${x}`; return x; } print(f(1), f(9));",
+    "function f(a, b) { return (a < b) + (a > b) * 2 + (a == b) * 4; } print(f(1, 2), f(2, 1), f(2, 2), f('2', 2), f(1), f());",
+    "function f() { var a = 1, b = 2; a = b + (b = a); b = a = 9; return a * 100 + b; } print(f());",
+    "function f(a) { a ||= 5; a &&= a + 1; var b; b ??= a; b ??= 1; return a + ':' + b; } print(f(0), f(2));",
+    // Scopes and closures.
+    "function counter() { let n = 0; return () => ++n; } var c = counter(), d = counter(); c(); c(); print(c(), d());",
+    "let fs = 0; function g(f) { fs = f; } for (let i = 0; i < 3; i++) { if (i == 1) g(() => i * 10); } print(fs());",
+    "function f() { var a, b; for (let i = 0; i < 3; i++) { if (i == 0) a = () => i++; else if (i == 2) b = () => i; } return a() + a() * 10 + b() * 100; } print(f());",
+    "function f() { let get; for (let i = 0, g = () => i; i < 2; i++) get = g; return get(); } print(f());",
+    "function f() { let x = 1; { let x = 2; { let x = 3; print(x); } print(x); } print(x); } f();",
+    "function f() { let t = 0; for (let i = 0; i < 3; i++) { let x; if (i == 0) x = 5; t += x === undefined ? 1 : x; } return t; } print(f());",
+    "function outer(a) { let b = 2; function mid(c) { let d = 4; return function inner(e) { return a + b + c + d + e + (a = 100); }; } var i = mid(3); return i(5) + ' ' + i(5); } print(outer(1));",
+    "function f(x) { { let x = 1; var g = () => x; } return g() + x; } print(f(10));",
+    "function f(a) { return () => { a++; return a; }; } var g = f(1); g(); print(g()); print(f('x')());",
+    "print(typeof missing, typeof print, typeof null, typeof 'a', typeof 1, typeof undefined, typeof true, typeof (() => 1)); missing;",
+    "x = 5; print(x); function f() { y = x + 1; } f(); print(y); var x; print(x);",
+    "'use strict'; var a = 1; function f() { a = 2; } f(); print(a); undeclared = 1;",
+    "undefined = 1; NaN = 2; print(undefined, NaN); (function () { 'use strict'; Infinity = 1; })();",
+    "print(f()); function f() { return 1; } function f() { return 2; } var f; print(typeof f); f = 3; print(f);",
+    "var v = 1; { let v = 2; } print(v); function h(v) { var v; return v; } print(h(4)); function k(v) { var v = 5; return v; } print(k(4));",
+    // The temporal dead zone and constants.
+    "try { print(a); let a = 1; } catch (e) { print('tdz'); } function f() { try { x = 1; } catch (e) { return 'w'; } let x; } print(f());",
+    "function f() { let n = 0; for (let i = 0; i < 2; i++) { try { n += q; } catch (e) { n += 10; } let q = 1; n += q; } return n; } print(f());",
+    "function f() { const g = () => z; let r; try { r = g(); } catch (e) { r = 'early'; } const z = 3; return r + g(); } print(f());",
+    "function f(n) { switch (n) { case 0: let z = 1; return z; case 1: try { return z; } catch (e) { return 'hole'; } case 2: z = 4; return z; } } print(f(0), f(1)); f(2);",
+    "function f() { let x = 1; { try { x; } catch (e) { return 'inner'; } let x = 2; } return 'none'; } print(f()); let y = y;",
+    "const c = 1; try { c = 2; } catch (e) { print('const'); } print(c); (function () { const k = 0; k++; })();",
+    "const c = 1; c += print('rhs runs');",
+    "var f = function g(n) { g = 5; return typeof g + (n ? g(n - 1) : ''); }; print(f(2)); var s = function t() { 'use strict'; t = 1; }; s();",
+    "var f = function g() { var g = 3; return g; }; print(f()); f = function g(g) { return g; }; print(f(8)); f = function g() { return () => typeof g; }; print(f()());",
+    // Parameters.
+    "function f(a, b = a + 1, c = () => a + b) { return a + b + c(); } print(f(1), f(1, 5), f(1, undefined), f(1, null));",
+    "function f(a = 1) { var a; var g = () => a; a = 5; return g(); } print(f(), f(3)); function h(a, g = () => a) { var a = 9; return g() + ',' + a; } print(h(2));",
+    "function f(a, a) { return a; } print(f(1, 2), f(1)); function g(a, b, c) { var d; return a + ' ' + b + ' ' + c + ' ' + d; } print(g(1), g(1, 2, 3, 4, 5));",
+    // Control flow.
+    "outer: for (var i = 0; i < 4; i++) { for (var j = 0; j < 4; j++) { if (j == 2) continue outer; if (i == 2) break outer; print(i, j); } } print(i, j);",
+    "a: { print(1); if (true) break a; print(2); } b: if (true) { break b; } var n = 0; do { n++; if (n == 2) continue; } while (n < 5); print(n);",
+    "function f(x) { switch (x) { default: return 'd'; case 1: case 2: x += 10; case 3: return x; case '3': return 's'; case NaN: return 'nan'; } } print(f(1), f(2), f(3), f('3'), f(NaN), f());",
+    "function f(n) { var r = ''; switch (n) { case 0: r += 'a'; case 1: r += 'b'; break; default: r += 'c'; case 2: r += 'd'; } return r; } print(f(0), f(1), f(2), f(3));",
+    "for (;;) { break; } while (false) print('no'); var k = 3; while (k--) { if (k == 1) continue; print(k); } print(k);",
+    "function f(a, b, c) { if (a && b || c) return 1; if (!(a || b) && !c) return 2; if (!a != !b) return 3; return 4; } print(f(1, 1, 0), f(0, 0, 0), f(0, 1, 0), f(1, 0, 1), f(0, 0, 1));",
+    "function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } print(fib(18)); var even = n => n == 0 ? true : odd(n - 1), odd = n => n == 0 ? false : even(n - 1); print(even(101));",
+    // Exceptions.
+    "function t(x) { throw x; } try { t('a'); } catch (e) { print(e); } try { try { t(1); } catch (e) { t(e + 1); } } catch (e) { print(e); } t(3);",
+    "function f() { try { return g(); } catch { return 'caught'; } } function g() { return missing + 1; } print(f()); function h(e) { try { throw 1; } catch (e) { var e = 2; } return e; } print(h('p'));",
+    "function f() { for (var i = 0; i < 3; i++) { try { if (i == 1) continue; if (i == 2) break; throw i; } catch (e) { print('c', e); } } return i; } print(f()); try { undefined(); } catch (e) { print('call'); } null();",
+    "function f() { let g; try { throw 5; } catch (e) { g = () => e++; } g(); return g(); } print(f()); 1();",
+    "function r(n) { return n ? r(n - 1) + 1 : 0; } print(r(500));",
+    // Strings and templates.
+    "var s = ''; for (var i = 0; i < 40; i++) s += i; print(s); print(`a${1}b${`c${2}`}${''}`, `${null} ${undefined} ${-0} ${1e21}`, `x\\ny`);",
+    "function f(a) { return a + a; } print(f(1), f(1.5), f('ab'), f(null), f(undefined), f(true)); print((1, 2), void 0, void print('v'));",
+    "print('a\\u0000b', '\\u2028', 'é', '\\ud83d\\ude00' + '\\ud800'); var = ;",
+    "let a = 1; let a = 2;",
+    "",
+];
+
+#[test]
+fn written_programs_answer_as_the_fork_does() {
+    same(PROGRAMS.iter().map(|p| (*p).to_owned()).collect());
+}
+
+#[test]
+fn many_locals_spill_and_long_branches_are_compiled_apart() {
+    let many: String = (0..400).map(|i| format!("var v{i} = {i}; ")).collect();
+    let sum: String = (0..400).map(|i| format!("t += v{i}; v{i}++; ")).collect();
+    let spill = format!("function f() {{ {many} var t = 0; {sum} {sum} return t + v399; }} print(f(), f());");
+    let long: String = (0..12_000).map(|i| format!("x = x + {i} | 0; ")).collect();
+    let far = format!("function f(x, n) {{ for (var i = 0; i < n; i++) {{ if (x < 0) {{ {long} }} else x = -x; }} return x; }} print(f(5, 3));");
+    let captured: String = (0..300).map(|i| format!("let c{i} = () => c{} + 1; ", (i + 1) % 300)).collect();
+    let slots = format!("function f() {{ {captured} return typeof c299; }} print(f());");
+    same(vec![spill, far, slots]);
+}
+
+/// Generates programs that end: loops are bounded and functions call only earlier ones.
+struct Gen {
+    state: u64,
+    names: Vec<String>,
+    functions: usize,
+    next: usize,
+    /// Inside a loop or function, where a string must not be able to double each time.
+    numeric: bool,
+}
+
+impl Gen {
+    fn below(&mut self, n: usize) -> usize {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        (self.state >> 11) as usize % n
+    }
+
+    fn pick(&mut self, list: &[&str]) -> String {
+        list[self.below(list.len())].to_owned()
+    }
+
+    fn name(&mut self) -> String {
+        let i = self.below(self.names.len());
+        self.names[i].clone()
+    }
+
+    fn expr(&mut self, depth: usize) -> String {
+        if depth == 0 || self.below(5) == 0 {
+            return match self.below(3) {
+                0 => self.pick(&["0", "1", "-1", "2", "7", "2147483647", "-2147483648", "0.5", "-0", "1e10", "NaN", "null", "undefined", "true", "false", "'3'", "'a'", "''", "'0x1f'"]),
+                _ => self.name(),
+            };
+        }
+        let d = depth - 1;
+        match self.below(12) {
+            0..=4 => {
+                let op = self.pick(&["+", "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>", "<", "<=", ">", ">=", "==", "!=", "===", "!=="]);
+                format!("({} {op} {})", self.expr(d), self.expr(d))
+            }
+            5 => format!("({} {} {})", self.expr(d), self.pick(&["&&", "||", ","]), self.expr(d)),
+            6 => format!("({} ? {} : {})", self.expr(d), self.expr(d), self.expr(d)),
+            7 => format!("{}({})", self.pick(&["-", "+", "~", "!", "typeof ", "void "]), self.expr(d)),
+            8 => format!("({} = {})", self.name(), self.value(d)),
+            9 => {
+                let name = self.name();
+                self.pick(&["(N++)", "(N--)", "(++N)", "(--N)"]).replace('N', &name)
+            }
+            10 if self.functions > 0 => format!("f{}({}, {})", self.below(self.functions), self.value(d), self.value(d)),
+            _ => format!("`${{{}}}|${{{}}}`", self.expr(d), self.expr(d)),
+        }
+    }
+
+    /// An expression for storing or passing on.
+    fn value(&mut self, depth: usize) -> String {
+        let e = self.expr(depth);
+        if self.numeric { format!("({e}) {}", self.pick(&["| 0", "* 0.5", "- 1", "% 1000"])) } else { e }
+    }
+
+    fn statements(&mut self, depth: usize, in_function: bool) -> String {
+        let scope = self.names.len();
+        let mut out = String::new();
+        for _ in 0..1 + self.below(4) {
+            out += &self.statement(depth, in_function);
+        }
+        self.names.truncate(scope);
+        out
+    }
+
+    fn declare(&mut self, keyword: &str) -> String {
+        let name = format!("v{}", self.next);
+        self.next += 1;
+        // Now and then the initialiser names the binding itself.
+        let early = self.below(20) == 0;
+        if early {
+            self.names.push(name.clone());
+        }
+        let text = format!("{keyword} {name} = {};\n", self.value(2));
+        if !early {
+            self.names.push(name);
+        }
+        text
+    }
+
+    fn statement(&mut self, depth: usize, in_function: bool) -> String {
+        if depth == 0 {
+            return format!("print({}, {});\n", self.expr(2), self.name());
+        }
+        let d = depth - 1;
+        match self.below(13) {
+            0 | 1 => format!("{} {} {};\n", self.name(), self.pick(&["=", "-=", "*=", "|=", "&&=", "??="]), self.value(3)),
+            2 => self.declare("let"),
+            3 => self.declare("const"),
+            4 => format!("if ({}) {{\n{}}} else {{\n{}}}\n", self.expr(3), self.statements(d, in_function), self.statements(d, in_function)),
+            5 | 6 => {
+                let outer = std::mem::replace(&mut self.numeric, true);
+                let (i, n) = (format!("i{}", self.next), 1 + self.below(4));
+                self.next += 1;
+                let exit = if self.below(3) == 0 { format!("if ({}) {};\n", self.expr(2), self.pick(&["break", "continue"])) } else { String::new() };
+                let body = self.statements(d, in_function);
+                // The closure sees each turn's own variable.
+                let text = format!("let g{i} = () => 0; for (let {i} = 0; {i} < {n}; {i}++) {{ if ({i} == 1) g{i} = () => {i}++;\n{exit}{body}}} print(g{i}(), g{i}());\n");
+                self.numeric = outer;
+                text
+            }
+            7 => format!("try {{\n{}}} catch (e) {{ print('caught', typeof e);\n{}}}\n", self.statements(d, in_function), self.statements(d, in_function)),
+            8 => format!("if ({}) throw {};\n", self.expr(2), self.expr(1)),
+            9 => {
+                let cases: String = (0..3).map(|_| format!("case {}: {}{}", self.expr(1), self.statements(d, in_function), self.pick(&["break;\n", ""]))).collect();
+                format!("switch ({}) {{ {cases} default: {} }}\n", self.expr(2), self.statements(d, in_function))
+            }
+            10 if in_function => format!("if ({}) return {};\n", self.expr(2), self.value(2)),
+            11 => format!("(() => {{ {} }})();\n", self.statements(d, false)),
+            _ => format!("print({}, {});\n", self.expr(3), self.expr(2)),
+        }
+    }
+
+    fn program(seed: u64) -> String {
+        let mut g = Gen { state: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, names: vec!["a".into(), "b".into()], functions: 0, next: 0, numeric: false };
+        let mut out = String::from("var a = 1, b = 'x';\n");
+        for i in 0..1 + g.below(3) {
+            let names = std::mem::replace(&mut g.names, vec!["a".into(), "p".into(), "q".into()]);
+            g.numeric = true;
+            let default = if g.below(3) == 0 { " = p" } else { "" };
+            let body = g.statements(2, true);
+            out += &format!("function f{i}(p, q{default}) {{\n{body}return {};\n}}\n", { g.names = vec!["p".into(), "q".into()]; g.value(2) });
+            (g.numeric, g.names, g.functions) = (false, names, i + 1);
+        }
+        out + &g.statements(3, false) + &g.statements(3, false)
+    }
+}
+
+#[test]
+fn generated_programs_answer_as_the_fork_does() {
+    let count = std::env::var("SG_GENERATE").ok().and_then(|n| n.parse().ok()).unwrap_or(300);
+    let seed = std::env::var("SG_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+    same((seed..seed + count).map(Gen::program).collect());
+}

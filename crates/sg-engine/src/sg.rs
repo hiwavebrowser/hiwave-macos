@@ -1,0 +1,47 @@
+//! The in-tree engine, as far as it goes: numbers, strings, functions and control flow.
+use sg_bytecode::{compile, CompileError};
+use sg_engine_api::{End, Outcome};
+use sg_vm::model::Model;
+use sg_vm::{Halt, Program, Store, Vm};
+
+/// It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
+pub struct SgEngine {
+    vm: Vm<Model>,
+}
+
+const REGISTERS: usize = 1 << 17;
+
+impl Default for SgEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SgEngine {
+    pub fn new() -> Self {
+        Self::with_stress(0)
+    }
+
+    /// Moves every object before each `stress`th allocation.
+    pub fn with_stress(stress: u32) -> Self {
+        SgEngine { vm: Vm::new(Model::new(REGISTERS, stress)).expect("an empty heap has room") }
+    }
+
+    /// As `Engine::run`, or what the program needs that is not built yet.
+    pub fn try_run(mut self, source: &str) -> Result<Outcome, String> {
+        let main = match compile(source) {
+            Ok(main) => main,
+            Err(CompileError::Syntax(_)) => return Ok(Outcome { lines: Vec::new(), end: End::Threw("SyntaxError".to_owned()) }),
+            Err(CompileError::Unsupported(what)) => return Err(what.to_owned()),
+            Err(CompileError::TooLarge) => return Err("a function this large".to_owned()),
+        };
+        let program = Program::load(&self.vm.store, &main).map_err(|e| format!("bad bytecode: {e:?}"))?;
+        let end = match self.vm.run(&program) {
+            Ok(_) => End::Normal,
+            Err(Halt::Throw) => End::Threw(self.vm.store.error_name(self.vm.store.take_pending()).unwrap_or_else(|| "Uncaught".to_owned())),
+            Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
+            Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
+        };
+        Ok(Outcome { lines: self.vm.output, end })
+    }
+}

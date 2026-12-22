@@ -94,6 +94,14 @@ macro_rules! ops {
             /// Every mnemonic, in opcode order.
             pub const NAMES: &'static [&'static str] = &[$(stringify!($name)),*];
 
+            /// The position of this mnemonic in `NAMES`.
+            pub fn index(self) -> usize {
+                enum Index { $($name),* }
+                match self {
+                    $(Op::$name { .. } => Index::$name as usize,)*
+                }
+            }
+
             pub fn name(self) -> &'static str {
                 match self {
                     $(Op::$name { .. } => stringify!($name),)*
@@ -195,7 +203,9 @@ ops! {
     JumpNotGt { a: R, b: R, to: Rel, fb: Fb }
     JumpNotGe { a: R, b: R, to: Rel, fb: Fb }
 
-    /// A function object from nested function `f`, closing over the environment in `env`.
+    // `env` below is a register that holds an environment, or a function (register 0), which stands for the one it
+    // closed over.
+    /// A function object from nested function `f`. An arrow function also keeps this frame's `this`.
     Closure { d: W, f: Fun, env: R }
     /// Calls the function at `w` with `this` at `w + 1` and `argc` arguments after it.
     Call { d: W, w: Window, argc: Argc, fb: Fb }
