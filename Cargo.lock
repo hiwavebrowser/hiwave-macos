@@ -6032,6 +6032,9 @@ version = "0.1.0"
 [[package]]
 name = "sg-heap"
 version = "0.1.0"
+dependencies = [
+ "sg-bench",
+]
 
 [[package]]
 name = "sg-object"
