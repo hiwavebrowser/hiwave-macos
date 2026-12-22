@@ -196,18 +196,27 @@ macro_rules! radius_prop {
         }
     };
 }
-/// A colour property with a `ComputedStyle::current_color` bit: a moving value
-/// is a colour of its own.
+/// A colour property with a `ComputedStyle::current_color` bit. As with the
+/// `None` of [`current_color_prop`], `currentcolor` before and after is no
+/// change, whatever `color` does.
 macro_rules! flagged_color_prop {
     ($name:literal, $field:ident, $bit:ident) => {
         Prop {
             name: $name,
-            get: |s| AnimValue::Color(s.$field),
-            set: |s, v| {
-                if let AnimValue::Color(c) = v {
+            get: |s| match s.current_color & rustkit_css::$bit {
+                0 => AnimValue::Color(s.$field),
+                _ => AnimValue::CurrentColor(s.color),
+            },
+            set: |s, v| match v {
+                AnimValue::Color(c) => {
                     s.$field = *c;
                     s.current_color &= !rustkit_css::$bit;
                 }
+                AnimValue::CurrentColor(_) => {
+                    s.current_color |= rustkit_css::$bit;
+                    s.resolve_current_color();
+                }
+                _ => {}
             },
         }
     };

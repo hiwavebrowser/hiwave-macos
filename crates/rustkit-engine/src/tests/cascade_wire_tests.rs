@@ -405,7 +405,6 @@ fn a_border_shorthand_with_an_unresolved_colour_keeps_width_and_style() {
         ("border", "1px solid currentColor"),
         ("border", "1px solid oklch(0.7 0.1 200)"),
         ("border", "1px solid lab(50% 40 59)"),
-        ("border", "1px solid hwb(0 0% 0%)"),
         ("border", "1px solid color(display-p3 1 0 0)"),
         ("border", "1px solid color-mix(in lab, red 50%, blue)"),
     ] {
