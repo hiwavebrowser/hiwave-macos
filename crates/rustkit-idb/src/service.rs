@@ -1,0 +1,978 @@
+//! The process-wide IndexedDB host the page bindings call (`DomBindings::set_indexed_db`).
+//!
+//! One SQLite file per database, under `<dir>/<n>.sqlite`; `catalog.sqlite` maps
+//! (partition, name) to `n`, so a file name says nothing about the site. With no directory (a
+//! private window, or another instance holds the profile) every database lives in memory.
+//!
+//! Each call is one JSON request and one JSON answer; `{"e": name, "m": message}` is an error
+//! the page sees as a `DOMException`. Keys cross as tagged arrays (`["n", "1.5"]`, `["d", ms]`,
+//! `["s", hex UTF-16 units]`, `["b", hex bytes]`, `["a", [..]]`); values are the bindings'
+//! structured-clone text, opaque here.
+//!
+//! At most [`MAX_OPEN_FILES`] database files are open at once: an idle one (no running
+//! transaction) is closed to make room, and a transaction that finds none idle waits. So one
+//! origin opening many databases cannot exhaust file handles.
+
+use crate::backend::{self, Database, Direction, IdbError, Range};
+use crate::key::Key;
+use crate::schedule::{Mode, Scheduler};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+/// Database files open at once, process-wide.
+pub const MAX_OPEN_FILES: usize = 32;
+
+type DbKey = (String, String);
+
+struct Db {
+    /// `None`: in memory, never closed (closing would lose it).
+    path: Option<PathBuf>,
+    db: Option<Database>,
+    sched: Scheduler,
+    conns: BTreeSet<u64>,
+    last_used: u64,
+    /// An upgrade from version 0 aborted: the database goes once its last connection closes.
+    doomed: bool,
+}
+
+struct Conn {
+    db: DbKey,
+    realm: u64,
+}
+
+struct Txn {
+    db: DbKey,
+    conn: u64,
+    mode: Mode,
+    started: bool,
+}
+
+#[derive(Default)]
+struct Host {
+    dir: Option<PathBuf>,
+    catalog: Option<Connection>,
+    dbs: HashMap<DbKey, Db>,
+    conns: HashMap<u64, Conn>,
+    txns: HashMap<u64, Txn>,
+    next: u64,
+    tick: u64,
+}
+
+fn host() -> MutexGuard<'static, Host> {
+    static HOST: OnceLock<Mutex<Host>> = OnceLock::new();
+    HOST.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn err(name: &str, message: &str) -> Value {
+    json!({ "e": name, "m": message })
+}
+
+fn storage_err(e: IdbError) -> Value {
+    match e {
+        IdbError::Constraint(m) => err("ConstraintError", &m),
+        IdbError::GeneratorExhausted => err("ConstraintError", "the key generator is exhausted"),
+        IdbError::Storage(m) => err("UnknownError", &m),
+    }
+}
+
+/// A page's realm: its connections close when it goes (the document was unloaded).
+pub struct Realm(u64);
+
+impl Realm {
+    pub fn new() -> Realm {
+        let mut h = host();
+        h.next += 1;
+        Realm(h.next)
+    }
+
+    /// One request from this realm's page, in `partition`.
+    pub fn call(&self, partition: &str, op: &str, args: &str) -> String {
+        // serde_json stops at 128 levels: a deeper key is refused here, before any recursion.
+        let Ok(args) = serde_json::from_str::<Value>(args) else {
+            return err("DataError", "The request nests too deeply.").to_string();
+        };
+        let answer = host().call(self.0, partition, op, &args);
+        answer.to_string()
+    }
+}
+
+impl Default for Realm {
+    fn default() -> Self {
+        Realm::new()
+    }
+}
+
+impl Drop for Realm {
+    fn drop(&mut self) {
+        let mut h = host();
+        let conns: Vec<u64> = h.conns.iter().filter(|(_, c)| c.realm == self.0).map(|(id, _)| *id).collect();
+        for conn in conns {
+            h.close_conn(conn);
+        }
+    }
+}
+
+/// Keep databases in `dir` from now on (`None`: in memory). Every open database is closed and
+/// its transactions abort, as Chrome does when storage goes away.
+pub fn set_dir(dir: Option<&Path>) -> Result<(), String> {
+    let mut h = host();
+    if h.dir.as_deref() == dir {
+        return Ok(());
+    }
+    h.close_all();
+    h.dir = None;
+    h.catalog = None;
+    let Some(dir) = dir else { return Ok(()) };
+    let catalog = open_catalog(dir).map_err(|e| e.to_string())?;
+    h.dir = Some(dir.to_path_buf());
+    h.catalog = Some(catalog);
+    Ok(())
+}
+
+/// Where databases are kept now; `None` while they live in memory.
+pub fn disk_dir() -> Option<PathBuf> {
+    host().dir.clone()
+}
+
+/// Clear browsing data: every database, in memory and on disk. `Ok` only once every file is gone.
+pub fn clear_all() -> Result<(), String> {
+    let mut h = host();
+    h.close_all();
+    let Some(dir) = h.dir.clone() else { return Ok(()) };
+    let files = h.catalog_files()?;
+    let mut failed = None;
+    for (_, path) in &files {
+        if let Err(e) = backend::delete_database(path) {
+            failed = Some(e.to_string());
+        }
+    }
+    if let Some(why) = failed {
+        return Err(why);
+    }
+    if let Some(catalog) = &h.catalog {
+        catalog.execute("DELETE FROM dbs", []).map_err(|e| e.to_string())?;
+        let _ = catalog.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0));
+    }
+    let _ = dir;
+    Ok(())
+}
+
+/// Delete the files in `dir` (keeping site data was turned off; call after `set_dir(None)`).
+pub fn delete_files(dir: &Path) -> Result<(), String> {
+    if host().dir.as_deref() == Some(dir) {
+        return Err("the IndexedDB files are open".into());
+    }
+    if !dir.exists() {
+        return Ok(());
+    }
+    let catalog = open_catalog(dir).map_err(|e| e.to_string())?;
+    let numbers: Vec<i64> = {
+        let mut stmt = catalog.prepare("SELECT n FROM dbs").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?;
+        rows.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())?
+    };
+    drop(catalog);
+    for n in numbers {
+        backend::delete_database(&dir.join(format!("{n}.sqlite"))).map_err(|e| e.to_string())?;
+    }
+    backend::delete_database(&dir.join(CATALOG)).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir(dir);
+    Ok(())
+}
+
+const CATALOG: &str = "catalog.sqlite";
+
+fn open_catalog(dir: &Path) -> rusqlite::Result<Connection> {
+    let io = |e: std::io::Error| rusqlite::Error::ToSqlConversionFailure(Box::new(e));
+    rustkit_storage::private_dir(dir).map_err(io)?;
+    let path = dir.join(CATALOG);
+    rustkit_storage::private_file(&path).map_err(io)?;
+    let conn = Connection::open(&path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(2))?;
+    conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+    conn.pragma_update(None, "secure_delete", "ON")?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS dbs (n INTEGER PRIMARY KEY, partition TEXT NOT NULL, name TEXT NOT NULL,
+             UNIQUE (partition, name));",
+    )?;
+    Ok(conn)
+}
+
+fn num(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => match s.as_str() {
+            "Infinity" => Some(f64::INFINITY),
+            "-Infinity" => Some(f64::NEG_INFINITY),
+            s => s.parse().ok(),
+        },
+        _ => None,
+    }
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A key from its wire form; `None` when invalid or nested deeper than [`crate::key::MAX_DEPTH`].
+pub fn key_from_json(v: &Value) -> Option<Key> {
+    key_at_depth(v, 0)
+}
+
+fn key_at_depth(v: &Value, depth: usize) -> Option<Key> {
+    let a = v.as_array()?;
+    let payload = a.get(1)?;
+    match a.first()?.as_str()? {
+        "n" => Key::number(num(payload)?),
+        "d" => Key::date(num(payload)?),
+        "s" => {
+            let bytes = unhex(payload.as_str()?)?;
+            if bytes.len() % 2 != 0 {
+                return None;
+            }
+            Some(Key::String(bytes.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect()))
+        }
+        "b" => Some(Key::Binary(unhex(payload.as_str()?)?)),
+        "a" if depth < crate::key::MAX_DEPTH => {
+            Some(Key::Array(payload.as_array()?.iter().map(|item| key_at_depth(item, depth + 1)).collect::<Option<_>>()?))
+        }
+        _ => None,
+    }
+}
+
+fn number_text(n: f64) -> String {
+    if n == f64::INFINITY {
+        "Infinity".into()
+    } else if n == f64::NEG_INFINITY {
+        "-Infinity".into()
+    } else {
+        format!("{n}")
+    }
+}
+
+pub fn key_to_json(k: &Key) -> Value {
+    match k {
+        Key::Number(n) => json!(["n", number_text(*n)]),
+        Key::Date(n) => json!(["d", number_text(*n)]),
+        Key::String(units) => {
+            let bytes: Vec<u8> = units.iter().flat_map(|u| u.to_be_bytes()).collect();
+            json!(["s", hex(&bytes)])
+        }
+        Key::Binary(b) => json!(["b", hex(b)]),
+        Key::Array(items) => json!(["a", items.iter().map(key_to_json).collect::<Vec<_>>()]),
+    }
+}
+
+fn encoded(v: &Value) -> Option<Vec<u8>> {
+    key_from_json(v).map(|k| k.encode())
+}
+
+fn decoded(bytes: &[u8]) -> Value {
+    Key::decode(bytes).map_or(Value::Null, |k| key_to_json(&k))
+}
+
+fn range_from(v: &Value) -> Option<Range> {
+    if v.is_null() {
+        return Some(Range::default());
+    }
+    let bound = |key: &str, open: &str| -> Option<Option<(Vec<u8>, bool)>> {
+        match v.get(key) {
+            None | Some(Value::Null) => Some(None),
+            Some(k) => Some(Some((encoded(k)?, v.get(open).and_then(Value::as_bool).unwrap_or(false)))),
+        }
+    };
+    Some(Range { lower: bound("l", "lo")?, upper: bound("u", "uo")? })
+}
+
+fn direction(v: &Value) -> Direction {
+    match v.as_str() {
+        Some("nextunique") => Direction::NextUnique,
+        Some("prev") => Direction::Prev,
+        Some("prevunique") => Direction::PrevUnique,
+        _ => Direction::Next,
+    }
+}
+
+fn int(args: &Value, name: &str) -> i64 {
+    args.get(name).and_then(Value::as_i64).unwrap_or(-1)
+}
+
+fn id(args: &Value, name: &str) -> u64 {
+    args.get(name).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn text<'a>(args: &'a Value, name: &str) -> &'a str {
+    args.get(name).and_then(Value::as_str).unwrap_or("")
+}
+
+impl Host {
+    fn call(&mut self, realm: u64, partition: &str, op: &str, args: &Value) -> Value {
+        match op {
+            "open" => self.open(realm, partition, args),
+            "deleteDatabase" => self.delete_database(partition, args),
+            "databases" => self.databases(partition),
+            "close" => {
+                self.close_conn(id(args, "conn"));
+                json!({})
+            }
+            "schema" => self.schema(id(args, "conn")),
+            "txn" => self.new_txn(args),
+            "start" => self.start(id(args, "txn")),
+            "commit" => self.finish(id(args, "txn"), true),
+            "abort" => self.finish(id(args, "txn"), false),
+            _ => self.data(op, args),
+        }
+    }
+
+    fn next_id(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    fn catalog_files(&self) -> Result<Vec<(DbKey, PathBuf)>, String> {
+        let (Some(dir), Some(catalog)) = (&self.dir, &self.catalog) else { return Ok(Vec::new()) };
+        let mut stmt = catalog.prepare("SELECT n, partition, name FROM dbs").map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (n, partition, name) = row.map_err(|e| e.to_string())?;
+            out.push(((partition, name), dir.join(format!("{n}.sqlite"))));
+        }
+        Ok(out)
+    }
+
+    /// The file of (partition, name), if it has one; `create` adds it to the catalog.
+    fn file_of(&self, key: &DbKey, create: bool) -> Result<Option<PathBuf>, String> {
+        let (Some(dir), Some(catalog)) = (&self.dir, &self.catalog) else { return Ok(None) };
+        let found: Option<i64> = catalog
+            .query_row("SELECT n FROM dbs WHERE partition = ?1 AND name = ?2", params![key.0, key.1], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let n = match found {
+            Some(n) => n,
+            None if create => {
+                catalog
+                    .execute("INSERT INTO dbs (partition, name) VALUES (?1, ?2)", params![key.0, key.1])
+                    .map_err(|e| e.to_string())?;
+                catalog.last_insert_rowid()
+            }
+            None => return Ok(None),
+        };
+        Ok(Some(dir.join(format!("{n}.sqlite"))))
+    }
+
+    /// Make sure the database's file is open, closing an idle one if [`MAX_OPEN_FILES`] are.
+    /// `false`: none is idle; try again later.
+    fn ensure_open(&mut self, key: &DbKey) -> Result<bool, String> {
+        self.tick += 1;
+        let tick = self.tick;
+        let Some(entry) = self.dbs.get_mut(key) else { return Err("no such database".into()) };
+        entry.last_used = tick;
+        if entry.db.is_some() {
+            return Ok(true);
+        }
+        let Some(path) = entry.path.clone() else { return Err("the in-memory database is gone".into()) };
+        let open_files = self.dbs.values().filter(|d| d.path.is_some() && d.db.is_some()).count();
+        if open_files >= MAX_OPEN_FILES {
+            let busy: BTreeSet<&DbKey> = self.txns.values().filter(|t| t.started).map(|t| &t.db).collect();
+            let victim = self
+                .dbs
+                .iter()
+                .filter(|(k, d)| d.path.is_some() && d.db.is_some() && !busy.contains(k))
+                .min_by_key(|(_, d)| d.last_used)
+                .map(|(k, _)| k.clone());
+            let Some(victim) = victim else { return Ok(false) };
+            if let Some(d) = self.dbs.get_mut(&victim).and_then(|d| d.db.take()) {
+                d.checkpoint();
+            }
+        }
+        // A damaged file, or one from a newer build: this database lives in memory for this run
+        // and the file is left as it is (as SITE-STORAGE does for localStorage).
+        let (db, path) = match Database::open(&path) {
+            Ok(db) => (db, Some(path)),
+            Err(e) => {
+                tracing::warn!(error = %e, "IndexedDB file could not be opened; using memory for it");
+                (Database::open_in_memory().map_err(|e| e.to_string())?, None)
+            }
+        };
+        if let Some(entry) = self.dbs.get_mut(key) {
+            entry.db = Some(db);
+            entry.path = path;
+        }
+        Ok(true)
+    }
+
+    fn entry(&mut self, key: &DbKey) -> Result<(), String> {
+        if self.dbs.contains_key(key) {
+            return Ok(());
+        }
+        let path = self.file_of(key, true)?;
+        let db = match path {
+            Some(_) => None,
+            None => Some(Database::open_in_memory().map_err(|e| e.to_string())?),
+        };
+        self.dbs.insert(key.clone(), Db { path, db, sched: Scheduler::default(), conns: BTreeSet::new(), last_used: 0, doomed: false });
+        Ok(())
+    }
+
+    fn db(&self, key: &DbKey) -> Option<&Database> {
+        self.dbs.get(key).and_then(|d| d.db.as_ref())
+    }
+
+    fn open(&mut self, realm: u64, partition: &str, args: &Value) -> Value {
+        let key: DbKey = (partition.to_string(), text(args, "name").to_string());
+        let requested = args.get("version").and_then(Value::as_f64);
+        if let Err(e) = self.entry(&key) {
+            return err("UnknownError", &e);
+        }
+        match self.ensure_open(&key) {
+            Ok(true) => {}
+            Ok(false) => return json!({ "wait": true }),
+            Err(e) => return err("UnknownError", &e),
+        }
+        let Some(db) = self.db(&key) else { return err("UnknownError", "the database is not open") };
+        let current = match db.version() {
+            Ok(v) => v,
+            Err(e) => return storage_err(e),
+        };
+        if let Some(v) = requested {
+            if (v as u64) < current {
+                return err("VersionError", "The requested version is less than the existing version.");
+            }
+        }
+        let target = requested.map_or(current.max(1), |v| v as u64);
+        if target == current {
+            let conn = self.next_id();
+            self.conns.insert(conn, Conn { db: key.clone(), realm });
+            if let Some(d) = self.dbs.get_mut(&key) {
+                d.conns.insert(conn);
+            }
+            let mut answer = self.schema(conn);
+            answer["conn"] = json!(conn);
+            return answer;
+        }
+        // An upgrade: every other connection must close first, and nothing may be running.
+        let entry = &self.dbs[&key];
+        if !entry.conns.is_empty() {
+            return json!({ "blocked": entry.conns.iter().collect::<Vec<_>>(), "old": current, "version": target });
+        }
+        if self.txns.values().any(|t| t.db == key) {
+            return json!({ "wait": true });
+        }
+        let conn = self.next_id();
+        let txn = self.next_id();
+        self.conns.insert(conn, Conn { db: key.clone(), realm });
+        self.txns.insert(txn, Txn { db: key.clone(), conn, mode: Mode::VersionChange, started: true });
+        let begun = {
+            let d = self.dbs.get_mut(&key).expect("entry");
+            d.conns.insert(conn);
+            d.sched.add(txn, Mode::VersionChange, std::iter::empty());
+            d.sched.start_ready();
+            let db = d.db.as_ref().expect("open");
+            db.begin().and_then(|_| db.set_version(target))
+        };
+        if let Err(e) = begun {
+            self.finish(txn, false);
+            self.close_conn(conn);
+            return storage_err(e);
+        }
+        let mut answer = self.schema(conn);
+        answer["conn"] = json!(conn);
+        answer["txn"] = json!(txn);
+        answer["old"] = json!(current);
+        answer
+    }
+
+    fn schema(&mut self, conn: u64) -> Value {
+        let Some(key) = self.conns.get(&conn).map(|c| c.db.clone()) else { return err("InvalidStateError", "closed") };
+        match self.ensure_open(&key) {
+            Ok(true) => {}
+            Ok(false) => return json!({ "wait": true }),
+            Err(e) => return err("UnknownError", &e),
+        }
+        let Some(db) = self.db(&key) else { return err("UnknownError", "closed") };
+        let read = || -> backend::Result<Value> {
+            let mut stores = Vec::new();
+            for s in db.stores()? {
+                let indexes: Vec<Value> = db
+                    .indexes(s.id)?
+                    .into_iter()
+                    .map(|i| json!({ "id": i.id, "name": i.name, "keyPath": i.key_path, "unique": i.unique, "multiEntry": i.multi_entry }))
+                    .collect();
+                stores.push(json!({ "id": s.id, "name": s.name, "keyPath": s.key_path, "autoIncrement": s.auto_increment, "indexes": indexes }));
+            }
+            Ok(json!({ "version": db.version()?, "stores": stores }))
+        };
+        read().unwrap_or_else(storage_err)
+    }
+
+    fn close_conn(&mut self, conn: u64) {
+        let Some(c) = self.conns.remove(&conn) else { return };
+        let txns: Vec<u64> = self.txns.iter().filter(|(_, t)| t.conn == conn).map(|(id, _)| *id).collect();
+        for txn in txns {
+            self.finish(txn, false);
+        }
+        let idle = match self.dbs.get_mut(&c.db) {
+            Some(d) => {
+                d.conns.remove(&conn);
+                d.conns.is_empty() && (d.path.is_some() || d.doomed)
+            }
+            None => false,
+        };
+        // The last connection went: close the file (dropping it empties the WAL).
+        if idle && !self.txns.values().any(|t| t.db == c.db) {
+            if let Some(d) = self.dbs.remove(&c.db) {
+                // A database that fell back to memory leaves its (damaged) file alone.
+                let doomed = d.doomed && d.path.is_some();
+                drop(d);
+                if doomed {
+                    self.forget(&c.db);
+                }
+            }
+        }
+    }
+
+    /// Delete a closed database's file and its catalog entry.
+    fn forget(&mut self, key: &DbKey) {
+        if let Ok(Some(path)) = self.file_of(key, false) {
+            if let Err(e) = backend::delete_database(&path) {
+                tracing::warn!(error = %e, "IndexedDB file could not be deleted");
+                return;
+            }
+            if let Some(catalog) = &self.catalog {
+                let _ = catalog.execute("DELETE FROM dbs WHERE partition = ?1 AND name = ?2", params![key.0, key.1]);
+            }
+        }
+    }
+
+    fn close_all(&mut self) {
+        let conns: Vec<u64> = self.conns.keys().copied().collect();
+        for conn in conns {
+            self.close_conn(conn);
+        }
+        for (_, d) in self.dbs.drain() {
+            if let Some(db) = d.db {
+                db.checkpoint();
+            }
+        }
+    }
+
+    fn delete_database(&mut self, partition: &str, args: &Value) -> Value {
+        let key: DbKey = (partition.to_string(), text(args, "name").to_string());
+        if let Some(d) = self.dbs.get(&key) {
+            if !d.conns.is_empty() {
+                return json!({ "blocked": d.conns.iter().collect::<Vec<_>>() });
+            }
+            if self.txns.values().any(|t| t.db == key) {
+                return json!({ "wait": true });
+            }
+        }
+        let held = self.dbs.remove(&key);
+        let old = match held.as_ref().and_then(|d| d.db.as_ref()) {
+            Some(db) => db.version().unwrap_or(0),
+            None => 0,
+        };
+        drop(held);
+        let path = match self.file_of(&key, false) {
+            Ok(path) => path,
+            Err(e) => return err("UnknownError", &e),
+        };
+        let Some(path) = path else { return json!({ "old": old }) };
+        let old = if old > 0 {
+            old
+        } else {
+            Database::open(&path).and_then(|db| db.version()).unwrap_or(0)
+        };
+        if let Err(e) = backend::delete_database(&path) {
+            return err("UnknownError", &e.to_string());
+        }
+        if let Some(catalog) = &self.catalog {
+            let _ = catalog.execute("DELETE FROM dbs WHERE partition = ?1 AND name = ?2", params![key.0, key.1]);
+        }
+        json!({ "old": old })
+    }
+
+    fn databases(&mut self, partition: &str) -> Value {
+        let mut out = Vec::new();
+        let files = self.catalog_files().unwrap_or_default();
+        for ((p, name), path) in files {
+            if p != partition {
+                continue;
+            }
+            let version = match self.dbs.get(&(p.clone(), name.clone())).and_then(|d| d.db.as_ref()) {
+                Some(db) => db.version().unwrap_or(0),
+                None => Database::open(&path).and_then(|db| db.version()).unwrap_or(0),
+            };
+            if version > 0 {
+                out.push(json!({ "name": name, "version": version }));
+            }
+        }
+        if self.dir.is_none() {
+            for ((p, name), d) in &self.dbs {
+                let version = d.db.as_ref().and_then(|db| db.version().ok()).unwrap_or(0);
+                if p == partition && version > 0 {
+                    out.push(json!({ "name": name, "version": version }));
+                }
+            }
+        }
+        json!({ "list": out })
+    }
+
+    fn new_txn(&mut self, args: &Value) -> Value {
+        let conn = id(args, "conn");
+        let Some(key) = self.conns.get(&conn).map(|c| c.db.clone()) else { return err("InvalidStateError", "closed") };
+        let mode = if text(args, "mode") == "readwrite" { Mode::ReadWrite } else { Mode::ReadOnly };
+        let scope: Vec<String> = args
+            .get("scope")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let txn = self.next_id();
+        self.txns.insert(txn, Txn { db: key.clone(), conn, mode, started: false });
+        if let Some(d) = self.dbs.get_mut(&key) {
+            d.sched.add(txn, mode, scope);
+        }
+        json!({ "txn": txn })
+    }
+
+    /// Whether `txn` runs now. Starts every transaction of its database that may.
+    fn start(&mut self, txn: u64) -> Value {
+        let Some(key) = self.txns.get(&txn).map(|t| t.db.clone()) else { return err("InvalidStateError", "finished") };
+        if self.txns[&txn].started {
+            return json!({ "running": true });
+        }
+        match self.ensure_open(&key) {
+            Ok(true) => {}
+            Ok(false) => return json!({ "running": false }),
+            Err(e) => return err("UnknownError", &e),
+        }
+        let ready = match self.dbs.get_mut(&key) {
+            Some(d) => d.sched.start_ready(),
+            None => return err("UnknownError", "closed"),
+        };
+        for id in ready {
+            let write = matches!(self.txns.get(&id).map(|t| t.mode), Some(Mode::ReadWrite));
+            if write {
+                if let Some(Err(e)) = self.db(&key).map(|db| db.begin()) {
+                    tracing::warn!(error = %e, "IndexedDB transaction could not start");
+                }
+            }
+            if let Some(t) = self.txns.get_mut(&id) {
+                t.started = true;
+            }
+        }
+        json!({ "running": self.txns.get(&txn).is_some_and(|t| t.started) })
+    }
+
+    fn finish(&mut self, txn: u64, commit: bool) -> Value {
+        let Some(t) = self.txns.remove(&txn) else { return json!({}) };
+        let mut answer = json!({});
+        let mut doomed = false;
+        if t.started && t.mode != Mode::ReadOnly {
+            if let Some(db) = self.db(&t.db) {
+                let done = if commit { db.commit() } else { db.rollback() };
+                if let Err(e) = done {
+                    if commit {
+                        let _ = db.rollback();
+                    }
+                    answer = storage_err(e);
+                }
+                // The spec: an aborted upgrade of a new database deletes it.
+                doomed = t.mode == Mode::VersionChange && !commit && db.version().unwrap_or(0) == 0;
+            }
+        }
+        if doomed {
+            if let Some(d) = self.dbs.get_mut(&t.db) {
+                d.doomed = true;
+            }
+        }
+        if let Some(d) = self.dbs.get_mut(&t.db) {
+            d.sched.finish(txn);
+        }
+        answer
+    }
+
+    fn data(&mut self, op: &str, args: &Value) -> Value {
+        let txn = id(args, "txn");
+        let Some(t) = self.txns.get(&txn) else { return err("TransactionInactiveError", "The transaction has finished.") };
+        if !t.started {
+            return err("TransactionInactiveError", "The transaction has not started.");
+        }
+        let key = t.db.clone();
+        let Some(db) = self.db(&key) else { return err("UnknownError", "the database is not open") };
+        let store = int(args, "store");
+        let index = int(args, "index");
+        let Some(range) = range_from(args.get("range").unwrap_or(&Value::Null)) else {
+            return err("DataError", "bad range");
+        };
+        let count = args.get("count").and_then(Value::as_u64).map(|c| c.min(u32::MAX as u64) as u32);
+        let dir = direction(args.get("dir").unwrap_or(&Value::Null));
+        let run = || -> backend::Result<Value> {
+            Ok(match op {
+                "createStore" => {
+                    let kp = args.get("keyPath").and_then(Value::as_str);
+                    let auto = args.get("autoIncrement").and_then(Value::as_bool).unwrap_or(false);
+                    json!({ "id": db.create_store(text(args, "name"), kp, auto)? })
+                }
+                "deleteStore" => {
+                    db.delete_store(store)?;
+                    json!({})
+                }
+                "renameStore" => {
+                    db.rename_store(store, text(args, "name"))?;
+                    json!({})
+                }
+                "createIndex" => {
+                    let unique = args.get("unique").and_then(Value::as_bool).unwrap_or(false);
+                    let multi = args.get("multiEntry").and_then(Value::as_bool).unwrap_or(false);
+                    json!({ "id": db.create_index(store, text(args, "name"), text(args, "keyPath"), unique, multi)? })
+                }
+                "addIndexEntries" => {
+                    let entries: Vec<(Vec<u8>, Vec<u8>)> = args
+                        .get("entries")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(|e| Some((encoded(e.get(0)?)?, encoded(e.get(1)?)?))).collect())
+                        .unwrap_or_default();
+                    db.add_index_entries(index, &entries)?;
+                    json!({})
+                }
+                "deleteIndex" => {
+                    db.delete_index(index)?;
+                    json!({})
+                }
+                "renameIndex" => {
+                    db.rename_index(index, text(args, "name"))?;
+                    json!({})
+                }
+                "nextKey" => json!({ "key": db.generate_key(store)? }),
+                "put" => {
+                    let Some(k) = args.get("key").and_then(key_from_json) else {
+                        return Err(IdbError::Storage("bad key".into()));
+                    };
+                    let index_keys: Vec<(i64, Vec<Vec<u8>>)> = args
+                        .get("indexKeys")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|e| {
+                                    let id = e.get(0)?.as_i64()?;
+                                    let keys = e.get(1)?.as_array()?.iter().filter_map(encoded).collect();
+                                    Some((id, keys))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let no_overwrite = args.get("noOverwrite").and_then(Value::as_bool).unwrap_or(false);
+                    db.put(store, &k.encode(), text(args, "value"), &index_keys, no_overwrite)?;
+                    if args.get("bump").and_then(Value::as_bool).unwrap_or(false) {
+                        if let Key::Number(n) = k {
+                            db.note_explicit_key(store, n)?;
+                        }
+                    }
+                    json!({})
+                }
+                "get" => match db.get(store, &range)? {
+                    Some((k, v)) => json!({ "k": decoded(&k), "v": v }),
+                    None => json!({}),
+                },
+                "getAll" => {
+                    let rows = db.get_all(store, &range, count, dir)?;
+                    json!({ "r": rows.iter().map(|(k, v)| json!([decoded(k), v])).collect::<Vec<_>>() })
+                }
+                "count" => json!({ "n": db.count(store, &range)? }),
+                "delete" => {
+                    db.delete(store, &range)?;
+                    json!({})
+                }
+                "clear" => {
+                    db.clear(store)?;
+                    json!({})
+                }
+                "iget" => match db.index_get_all(index, &range, Some(1), Direction::Next)?.into_iter().next() {
+                    Some((k, p, v)) => json!({ "k": decoded(&k), "p": decoded(&p), "v": v }),
+                    None => json!({}),
+                },
+                "igetAll" => {
+                    let rows = db.index_get_all(index, &range, count, dir)?;
+                    json!({ "r": rows.iter().map(|(k, p, v)| json!([decoded(k), decoded(p), v])).collect::<Vec<_>>() })
+                }
+                "icount" => json!({ "n": db.index_count(index, &range)? }),
+                "step" => {
+                    let mut after = args.get("after").and_then(encoded);
+                    let mut found = None;
+                    for _ in 0..count.unwrap_or(1).max(1) {
+                        found = db.store_step(store, &range, dir, after.as_deref())?;
+                        match &found {
+                            Some((k, _)) => after = Some(k.clone()),
+                            None => break,
+                        }
+                    }
+                    match found {
+                        Some((k, v)) => json!({ "k": decoded(&k), "p": decoded(&k), "v": v }),
+                        None => json!({}),
+                    }
+                }
+                "istep" => {
+                    let mut after: Option<(Vec<u8>, Vec<u8>)> = match (args.get("after").and_then(encoded), args.get("afterP").and_then(encoded)) {
+                        (Some(k), Some(p)) => Some((k, p)),
+                        _ => None,
+                    };
+                    let mut found = None;
+                    for _ in 0..count.unwrap_or(1).max(1) {
+                        found = db.index_step(index, &range, dir, after.as_ref().map(|(k, p)| (k.as_slice(), p.as_slice())))?;
+                        match &found {
+                            Some((k, p, _)) => after = Some((k.clone(), p.clone())),
+                            None => break,
+                        }
+                    }
+                    match found {
+                        Some((k, p, v)) => json!({ "k": decoded(&k), "p": decoded(&p), "v": v }),
+                        None => json!({}),
+                    }
+                }
+                _ => return Err(IdbError::Storage(format!("unknown operation {op}"))),
+            })
+        };
+        run().unwrap_or_else(storage_err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(realm: &Realm, op: &str, args: Value) -> Value {
+        serde_json::from_str(&realm.call("p", op, &args.to_string())).unwrap()
+    }
+
+    #[test]
+    fn keys_cross_as_tagged_json_both_ways() {
+        for k in [
+            Key::Number(-1.5),
+            Key::Number(f64::NEG_INFINITY),
+            Key::Date(5.0),
+            Key::String(vec![0xD800, 0x41]),
+            Key::Binary(vec![0, 255]),
+            Key::Array(vec![Key::Number(1.0), Key::Array(vec![])]),
+        ] {
+            let back = key_from_json(&key_to_json(&k)).unwrap();
+            assert_eq!(back, k);
+        }
+        assert!(key_from_json(&json!(["n", "NaN"])).is_none());
+        let mut deep = json!(["n", "1"]);
+        for _ in 0..crate::key::MAX_DEPTH {
+            deep = json!(["a", [deep]]);
+        }
+        assert!(key_from_json(&deep).is_some());
+        assert!(key_from_json(&json!(["a", [deep]])).is_none(), "one level past the cap");
+    }
+
+    /// One test drives the shared host (it is process-wide): memory mode, then disk with the cap.
+    #[test]
+    fn open_upgrade_put_get_and_the_file_cap() {
+        set_dir(None).unwrap();
+        let realm = Realm::new();
+        let opened = call(&realm, "open", json!({ "name": "a", "version": 1 }));
+        let (conn, txn) = (opened["conn"].as_u64().unwrap(), opened["txn"].as_u64().unwrap());
+        assert_eq!(opened["old"], json!(0));
+        let store = call(&realm, "createStore", json!({ "txn": txn, "name": "s" }))["id"].as_i64().unwrap();
+        call(&realm, "put", json!({ "txn": txn, "store": store, "key": ["n", "1"], "value": "v" }));
+        assert_eq!(call(&realm, "commit", json!({ "txn": txn })), json!({}));
+        let t = call(&realm, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["txn"].as_u64().unwrap();
+        assert_eq!(call(&realm, "start", json!({ "txn": t }))["running"], json!(true));
+        assert_eq!(call(&realm, "get", json!({ "txn": t, "store": store, "range": { "l": ["n", "1"], "u": ["n", "1"] } }))["v"], json!("v"));
+        call(&realm, "commit", json!({ "txn": t }));
+        // A second open at a higher version is blocked by the open connection.
+        assert!(call(&realm, "open", json!({ "name": "a", "version": 2 }))["blocked"].is_array());
+        assert_eq!(call(&realm, "open", json!({ "name": "a", "version": 0.5 }))["e"], json!("VersionError"));
+        drop(realm);
+
+        let dir = tempfile::tempdir().unwrap();
+        set_dir(Some(dir.path())).unwrap();
+        let realm = Realm::new();
+        let mut conns = Vec::new();
+        for i in 0..(MAX_OPEN_FILES + 4) {
+            let opened = call(&realm, "open", json!({ "name": format!("db{i}"), "version": 1 }));
+            let txn = opened["txn"].as_u64().expect("upgrade txn");
+            call(&realm, "commit", json!({ "txn": txn }));
+            conns.push(opened["conn"].as_u64().unwrap());
+        }
+        let open_files = host().dbs.values().filter(|d| d.db.is_some()).count();
+        assert!(open_files <= MAX_OPEN_FILES, "{open_files} files open");
+        // An evicted database opens again for its next transaction.
+        let t = call(&realm, "txn", json!({ "conn": conns[0], "mode": "readonly", "scope": [] }))["txn"].as_u64().unwrap();
+        assert_eq!(call(&realm, "start", json!({ "txn": t }))["running"], json!(true));
+        call(&realm, "commit", json!({ "txn": t }));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.path().join("1.sqlite")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert_eq!(call(&realm, "databases", json!({}))["list"].as_array().unwrap().len(), MAX_OPEN_FILES + 4);
+
+        // Every file busy: the next transaction waits, then runs once one finishes.
+        let busy: Vec<u64> = conns[..MAX_OPEN_FILES]
+            .iter()
+            .map(|c| {
+                let t = call(&realm, "txn", json!({ "conn": c, "mode": "readwrite", "scope": [] }))["txn"].as_u64().unwrap();
+                assert_eq!(call(&realm, "start", json!({ "txn": t }))["running"], json!(true));
+                t
+            })
+            .collect();
+        let late = call(&realm, "txn", json!({ "conn": conns[MAX_OPEN_FILES + 1], "mode": "readonly", "scope": [] }))["txn"].as_u64().unwrap();
+        assert_eq!(call(&realm, "start", json!({ "txn": late }))["running"], json!(false));
+        call(&realm, "commit", json!({ "txn": busy[0] }));
+        assert_eq!(call(&realm, "start", json!({ "txn": late }))["running"], json!(true));
+        for t in busy.iter().skip(1).chain([&late]) {
+            call(&realm, "commit", json!({ "txn": t }));
+        }
+
+        // An aborted upgrade of a new database deletes it (spec), once its connection closes.
+        let file = |name: &str| host().file_of(&("p".to_string(), name.to_string()), false).unwrap();
+        let opened = call(&realm, "open", json!({ "name": "gone", "version": 1 }));
+        let path = file("gone").unwrap();
+        assert!(path.exists());
+        call(&realm, "abort", json!({ "txn": opened["txn"] }));
+        call(&realm, "close", json!({ "conn": opened["conn"] }));
+        assert!(!path.exists());
+        assert!(file("gone").is_none());
+
+        // A damaged file: that database lives in memory this run, and the file is left as it is.
+        let opened = call(&realm, "open", json!({ "name": "bad", "version": 1 }));
+        call(&realm, "commit", json!({ "txn": opened["txn"] }));
+        call(&realm, "close", json!({ "conn": opened["conn"] }));
+        let path = file("bad").unwrap();
+        std::fs::write(&path, b"not a database").unwrap();
+        let opened = call(&realm, "open", json!({ "name": "bad", "version": 1 }));
+        assert!(opened["txn"].is_u64(), "opened in memory, as new: {opened}");
+        call(&realm, "commit", json!({ "txn": opened["txn"] }));
+        call(&realm, "close", json!({ "conn": opened["conn"] }));
+        assert_eq!(std::fs::read(&path).unwrap(), b"not a database");
+        drop(realm);
+        clear_all().unwrap();
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with(CATALOG))
+            .collect();
+        assert!(left.is_empty(), "left: {left:?}");
+        set_dir(None).unwrap();
+        delete_files(dir.path()).unwrap();
+        assert!(!dir.path().join(CATALOG).exists());
+    }
+}
