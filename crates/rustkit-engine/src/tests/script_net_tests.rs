@@ -127,7 +127,11 @@ pub(crate) fn serve_byte_routes(routes: Vec<(&'static str, &'static str, Vec<u8>
                         Ok(n) => request.extend_from_slice(&buf[..n]),
                     }
                 }
-                let fixed = routes.iter().find(|(p, _, _)| *p == path);
+                // A /missing-once/ route starts with a 404. The next request
+                // for that exact URL can retrieve its configured response.
+                let missing_once = path.starts_with("/missing-once/")
+                    && !logged.lock().unwrap()[..entry].iter().any(|r| r.path == path);
+                let fixed = routes.iter().find(|(p, _, _)| !missing_once && *p == path);
                 // A fixed route can be slow too: `/held...`.
                 if path.starts_with("/held") {
                     std::thread::sleep(Duration::from_millis(300));

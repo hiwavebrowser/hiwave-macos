@@ -162,6 +162,8 @@ mod legacy_tests;
 #[cfg(test)]
 mod reflect_tests;
 #[cfg(test)]
+mod image_decode_tests;
+#[cfg(test)]
 mod editing_tests;
 #[cfg(test)]
 mod traversal_tests;
@@ -4740,6 +4742,12 @@ impl DomBindings {
         let mut writes: Vec<usize> = host.image_writes.borrow_mut().drain().collect();
         writes.sort_unstable();
         writes
+    }
+
+    /// Whether a listener has superseded this element's queued result since
+    /// the last batch of image writes was taken, even for an A → B → A swap.
+    pub fn image_request_changed(&self, node: usize) -> bool {
+        self.dom_host.borrow().image_request_changed(node)
     }
 
     /// Fire the user's mouse input at an element (by node id) as a trusted,

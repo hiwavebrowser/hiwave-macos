@@ -1275,6 +1275,11 @@ impl Engine {
             // have arrived; what is new now came after it, and the live loop
             // fetches it while no turn waits.
             let post_load_live = self.config.post_load_requests_live;
+            if !leaving {
+                // Start a fresh batch after window.load. Only writes made
+                // during delivery can supersede the results we collect next.
+                self.note_image_writes(id);
+            }
             if post_load_live && !leaving {
                 match self.plan_image_loads(id, true) {
                     Ok(Some(plan)) if !plan.is_empty() => {

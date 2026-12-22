@@ -79,7 +79,13 @@ fn load(body: &str, routes: Vec<(&'static str, &'static str, Vec<u8>)>, mode: Mo
     load_with(body, routes, config)
 }
 
-fn load_with(body: &str, mut routes: Vec<(&'static str, &'static str, Vec<u8>)>, config: EngineConfig) -> Page {
+fn load_with(body: &str, routes: Vec<(&'static str, &'static str, Vec<u8>)>, config: EngineConfig) -> Page {
+    let mut page = load_without_live_turns(body, routes, config);
+    page.settle();
+    page
+}
+
+fn load_without_live_turns(body: &str, mut routes: Vec<(&'static str, &'static str, Vec<u8>)>, config: EngineConfig) -> Page {
     let page = format!("<html><head>{HARNESS}</head><body>{body}</body></html>");
     routes.insert(0, ("/", "text/html", page.into_bytes()));
     let server = serve_byte_routes(routes);
@@ -91,9 +97,7 @@ fn load_with(body: &str, mut routes: Vec<(&'static str, &'static str, Vec<u8>)>,
     let started = std::time::Instant::now();
     runtime().block_on(engine.load_url(view, url)).expect("load_url");
     let took = started.elapsed();
-    let mut page = Page { engine, view, server, took };
-    page.settle();
-    page
+    Page { engine, view, server, took }
 }
 
 impl Page {
@@ -506,6 +510,95 @@ fn decode_settles_with_the_image() {
     assert!(at("a.load") < at("winload"), "{log}");
 }
 
+#[test]
+fn capture_publishes_the_image_requested_in_window_load_before_returning() {
+    let body = r#"<img id=a><script>window.onload=function(){watch($('a'),'a').src='/a.png'}</script>"#;
+    let config = EngineConfig { post_load_requests_live: false, subresource_budget_ms: 5_000, ..EngineConfig::default() };
+    let mut page = load_without_live_turns(body, vec![a("/a.png")], config);
+    let log = page.log();
+    assert!(log.contains("a.load{true,40,30,/a.png}"), "{log}");
+}
+
+#[test]
+fn deferred_image_error_survives_a_peers_successful_retry() {
+    let mut page = load("<img id=a><img id=b>", vec![a("/missing-once/a.png")], Mode::App, 5_000);
+    page.run("var a=watch($('a'),'a'), b=watch($('b'),'b');a.onerror=function(){a.src='/missing-once/a.png'};a.src=b.src='/missing-once/a.png';0");
+    let id = page.view;
+    let engine = &mut page.engine;
+    engine.note_image_writes(id);
+    runtime().block_on(engine.load_images_added_by_scripts(id)).unwrap();
+    let (_, events) = engine.image_events_due(id, false);
+    assert_eq!(events.len(), 2);
+    // Split at a precise budget boundary. The second element's result is
+    // already known, but the first element retries before it is delivered.
+    Engine::fire_image_events(engine.views[&id].live_bindings().unwrap(), &events[..1]);
+    engine.owe_image_events(id, &events[1..]);
+    engine.note_image_writes(id);
+    runtime().block_on(engine.load_images_added_by_scripts(id)).unwrap();
+    page.settle();
+    let log = page.log();
+    assert_eq!(log.matches("a.load").count(), 1, "{log}");
+    assert_eq!(log.matches("b.error").count(), 1, "{log}");
+    assert!(!log.contains("b.load"), "{log}");
+}
+
+#[test]
+fn a_listener_swapping_to_a_cached_image_schedules_the_next_turn() {
+    let mut page = load("<img src=/a.png><img src=/b.png><img id=t>", vec![a("/a.png"), b("/b.png")], Mode::App, 5_000);
+    page.run("var t=watch($('t'),'t');t.onload=function(){t.onload=null;t.src='/b.png'};t.src='/a.png';0");
+    let turn = runtime().block_on(page.engine.pump_live(page.view, 16));
+    assert_eq!(turn.next_timer_ms, Some(0), "{}", page.log());
+    runtime().block_on(page.engine.pump_live(page.view, 16));
+    let log = page.log();
+    assert_eq!(log.matches("t.load").count(), 2, "{log}");
+}
+
+#[test]
+fn a_detached_image_can_retry_after_unrelated_image_events() {
+    let mut page = load("<img id=b>", vec![a("/missing-once/a.png"), b("/b.png")], Mode::App, 5_000);
+    page.run("var p=watch(new Image(),'p');p.src='/missing-once/a.png';0");
+    page.settle();
+    page.run("$('b').src='/b.png';0");
+    page.settle();
+    page.run("p.src='/missing-once/a.png';0");
+    page.settle();
+    let log = page.log();
+    assert_eq!(page.server.served("/missing-once/a.png").len(), 2, "{log}");
+    assert_eq!(log.matches("p.error").count(), 1, "{log}");
+    assert_eq!(log.matches("p.load").count(), 1, "{log}");
+}
+
+#[test]
+fn a_listener_cannot_publish_another_images_superseded_result() {
+    let body = r#"<img id=first src=/first.png><img id=target src=/a.png><img id=broken src=/missing.png>
+        <script>
+        var t=watch($('target'),'t'), x=watch($('broken'),'x');
+        $('first').onload=function(){
+            t.src='/missing-b.png';
+            t.decode().then(function(){ev('stale')}, function(e){ev(e.name,t)});
+            x.src='/b.png';
+        };
+        </script>"#;
+    for mode in BOTH {
+        let mut page = load(body, vec![a("/first.png"), a("/a.png"), b("/b.png")], mode, 5_000);
+        let log = page.log();
+        assert!(!log.contains("t.load") && !log.contains("x.error") && !log.contains("stale"), "{mode:?} {log}");
+        for expected in ["t.error{true,0,0,/missing-b.png}", "EncodingError{true,0,0,/missing-b.png}", "x.load{true,60,20,/b.png}"] {
+            assert_eq!(log.matches(expected).count(), 1, "{mode:?} {log}");
+        }
+    }
+}
+
+#[test]
+fn a_listener_can_remove_another_images_queued_source() {
+    let body = r#"<img id=first src=/first.png><img id=target src=/a.png>
+        <script>var t=watch($('target'),'t');$('first').onload=function(){t.removeAttribute('src')};</script>"#;
+    let mut page = load(body, vec![a("/first.png"), a("/a.png")], Mode::App, 5_000);
+    let log = page.log();
+    assert!(!log.contains("t.load"), "{log}");
+    assert_eq!(page.run("st(t)"), "{true,0,0,}");
+}
+
 /// R1 nit 1: an image the engine gave up on (its budget spent) hears no
 /// event, so a `decode()` waiting on it would wait for good and content
 /// revealed after `await img.decode()` would stay hidden. Its pending
@@ -548,6 +641,51 @@ fn a_same_src_rewrite_after_a_failure_reads_as_in_flight() {
     let log = page.log();
     assert!(log.contains("set{false,0,0,}"), "in flight after the write: {log}");
     assert_eq!(log.matches("a.error{true,0,0,/missing.png?delay=200}").count(), 2, "{log}");
+    assert_eq!(page.server.served("/missing.png?delay=200").len(), 2, "the retry reached the server");
+}
+
+#[test]
+fn a_retry_in_an_error_handler_can_recover_without_loading_its_sibling() {
+    let body = r#"<img id=a src=/missing-once/a.png><img id=b src=/missing-once/a.png>
+        <script>
+        var a=watch($('a'),'a'), b=watch($('b'),'b');
+        a.onerror=function(){
+            a.onerror=null;
+            a.src='/missing-once/a.png';
+            a.decode().then(function(){ev('decoded',a)},function(){ev('rejected')});
+        };
+        </script>"#;
+    for mode in BOTH {
+        let mut page = load(body, vec![a("/missing-once/a.png")], mode, 5_000);
+        let log = page.log();
+        assert_eq!(page.server.served("/missing-once/a.png").len(), 2, "{mode:?} {log}");
+        for expected in ["a.error", "b.error", "a.load", "decoded{true,40,30,/missing-once/a.png}"] {
+            assert_eq!(log.matches(expected).count(), 1, "{mode:?} {log}");
+        }
+        assert!(!log.contains("b.load") && !log.contains("rejected"), "{mode:?} {log}");
+        assert_eq!(page.run("b.naturalWidth+''"), "0");
+        assert_eq!(page.painted().iter().filter(|url| url.ends_with("/missing-once/a.png")).count(), 1);
+        // An explicit write on the other element may now use the cached result.
+        page.run("b.src='/missing-once/a.png';0");
+        page.settle();
+        assert_eq!(page.log().matches("b.load").count(), 1, "{mode:?}");
+        assert_eq!(page.painted().iter().filter(|url| url.ends_with("/missing-once/a.png")).count(), 2);
+        assert_eq!(page.server.served("/missing-once/a.png").len(), 2);
+    }
+}
+
+#[test]
+fn an_explicit_image_retry_does_not_restart_its_failed_sibling() {
+    let body = r#"<img id=a src=/missing.png><img id=b src=/missing.png>
+        <script>watch($('a'),'a');watch($('b'),'b');</script>"#;
+    let mut page = load(body, vec![], Mode::App, 5_000);
+    assert_eq!(page.server.served("/missing.png").len(), 1);
+    page.run("$('a').src='/missing.png';$('a').src='/missing.png';0");
+    page.settle();
+    let log = page.log();
+    assert_eq!(page.server.served("/missing.png").len(), 2, "{log}");
+    assert_eq!(log.matches("a.error").count(), 2, "{log}");
+    assert_eq!(log.matches("b.error").count(), 1, "{log}");
 }
 
 /// R1 nit 3: an `<img>` in a template's contents is in an inert document;

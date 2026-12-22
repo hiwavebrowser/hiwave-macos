@@ -2201,6 +2201,12 @@ impl layout_ctx::LayoutCtx {
         }
         entry.wanted_density = density;
         if ready(src) {
+            // Another element may have retried this URL successfully. A
+            // broken element stays broken until its own source changes.
+            if lay.failed_images.borrow().heard.get(&node).is_some_and(|failed| failed == src) {
+                entry.shown = None;
+                return (String::new(), density);
+            }
             if entry.shown.as_deref() != Some(src) {
                 entry.shown = Some(src.to_string());
             }

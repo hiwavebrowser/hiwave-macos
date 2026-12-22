@@ -1951,14 +1951,16 @@ impl Engine {
         // in hears `load`; for one that failed, the old image of a swapped
         // `src` goes and the element hears `error`. What a listener wrote
         // may name images of its own (the real `src`, a fallback).
-        let (image_layout, more_image_events) = self.settle_image_events(id);
-        if more_image_events {
+        let delivery = self.settle_image_events(id);
+        if delivery.more {
             // The rest are due at once, after the frame this turn made.
             out.yielded_for_frame = true;
             out.next_timer_ms = Some(0);
         }
-        if image_layout {
-            out.relaid_out = true;
+        // A same-URL rewrite can start a new request without dirtying layout.
+        let rewritten = delivery.dispatched && self.note_image_writes(id);
+        out.relaid_out |= delivery.relaid_out;
+        if delivery.relaid_out || rewritten {
             if let Some(view) = self.views.get_mut(&id) {
                 view.images_planned_for = view.frame_generation;
             }
@@ -1967,6 +1969,10 @@ impl Engine {
                     if let Some(view) = self.views.get_mut(&id) {
                         view.live_images.extend(Self::start_planned_images(plan));
                     }
+                }
+                Ok(_) if rewritten => {
+                    // Cached or empty source. No network wake-up will arrive.
+                    out.next_timer_ms = Some(0);
                 }
                 Ok(_) => {}
                 Err(e) => debug!(?id, error = %e, "Failed to look for images an image listener added"),

@@ -1001,6 +1001,14 @@ pub(crate) struct FailedImages {
     /// The failed URL each `<img>` (raw NodeId) has heard `error` for. An
     /// element whose `src` moves on is dropped, so it hears the next one.
     pub(crate) heard: HashMap<usize, String>,
+    /// Known failures whose events ran past the turn budget. Keep the
+    /// result across another element's retry, until delivery or a rewrite.
+    pub(crate) deferred: std::collections::HashSet<usize>,
+    /// Explicit writes to check against failed URLs at discovery. Detached
+    /// images may no longer have an entry in `heard`.
+    pub(crate) retries: std::collections::HashSet<usize>,
+    /// A previously broken element explicitly selected a peer's cached image.
+    pub(crate) reveal_cached: bool,
     /// IMG-EMPTY-SRC: the `<img>` elements (raw NodeIds) that have heard
     /// `error` for a `src` naming nothing (empty, only spaces, or no URL).
     /// A `src` or `srcset` write drops one, so it hears the next.

@@ -344,7 +344,9 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
             };
             // An `<img>` in a template's contents is in an inert document:
             // Chrome does not fetch it, so the engine is not told of it.
-            if op == "setAttr" && tag_name == "img" && matches!(name.as_str(), "src" | "srcset") {
+            if tag_name == "img" && matches!(name.as_str(), "src" | "srcset")
+                && (op == "setAttr" || attributes.contains_key(&name))
+            {
                 let mut top = node.clone();
                 while let Some(parent) = top.parent() {
                     top = parent;
@@ -352,7 +354,14 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 let in_template = host.templates.borrow().values().any(|content| Rc::ptr_eq(content, &top));
                 if !in_template {
                     host.image_writes.borrow_mut().insert(node.id.raw());
-                    host.image_loading.borrow_mut().insert(node.id.raw());
+                    // Removing the last candidate invalidates a queued event
+                    // but leaves no request for window.stop() to cancel.
+                    let other = if name == "src" { "srcset" } else { "src" };
+                    if op == "removeAttr" && !attributes.contains_key(other) {
+                        host.image_loading.borrow_mut().remove(&node.id.raw());
+                    } else {
+                        host.image_loading.borrow_mut().insert(node.id.raw());
+                    }
                 }
             }
             let mut attributes = attributes.clone();

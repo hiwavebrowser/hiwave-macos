@@ -176,6 +176,15 @@ pub(crate) struct FetchedImages {
     pub(crate) offscreen: usize,
 }
 
+/// Whether a live turn needs to present a frame, resume delivery or
+/// collect writes made by image listeners. A retry can need only the last.
+#[derive(Default)]
+pub(crate) struct ImageSettlement {
+    pub(crate) relaid_out: bool,
+    pub(crate) more: bool,
+    pub(crate) dispatched: bool,
+}
+
 /// An event the engine owes an `<img>` (raw NodeId) about its image (E54).
 pub(crate) enum ImageEvent {
     /// The image is in: its own size, and the URL it came from (empty for
@@ -1110,6 +1119,7 @@ impl Engine {
                 loaded.due = elements.iter().any(|(node, _, url)| {
                     loaded.heard.get(node) != Some(&layout_ctx::LoadedImages::key(url.as_str()))
                         && !failed.urls.contains(url.as_str())
+                        && failed.heard.get(node).map(String::as_str) != Some(url.as_str())
                         && (self.lctx.image_manager.is_cached(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
                 });
             }
@@ -1137,6 +1147,28 @@ impl Engine {
                     .collect(),
             }
         };
+        // Check explicit source writes against failed URLs just once. Ordinary
+        // discovery still respects images_attempted, even on a busy page.
+        let mut retry_urls = std::collections::HashSet::new();
+        {
+            let mut failed = view.lay.failed_images.borrow_mut();
+            if !failed.retries.is_empty() {
+                for (node, _, url) in &elements {
+                    if !failed.retries.contains(node) {
+                        continue;
+                    }
+                    if failed.urls.contains(url.as_str()) {
+                        retry_urls.insert(url.clone());
+                    } else if view.lay.shown_images.borrow().get(node)
+                        .is_some_and(|image| image.shown.is_none() && image.wanted == url.as_str())
+                        && (self.lctx.image_manager.is_cached(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
+                    {
+                        failed.reveal_cached = true;
+                    }
+                }
+                failed.retries.clear();
+            }
+        }
         let mut images: Vec<(String, Url)> = elements
             .into_iter()
             .map(|(_, src, url)| {
@@ -1156,7 +1188,7 @@ impl Engine {
         images.extend(backgrounds);
         images.extend(Self::video_posters(document.as_ref(), base_url));
         if only_new {
-            images.retain(|(_, url)| !view.images_attempted.contains(url));
+            images.retain(|(_, url)| !view.images_attempted.contains(url) || retry_urls.contains(url));
         }
         let discovered: Vec<Url> = images.iter().map(|(_, url)| url.clone()).collect();
         if let Some(view) = self.views.get_mut(&id) {
@@ -1215,7 +1247,7 @@ impl Engine {
                 for url in pending.iter().chain(&svg_urls) {
                     again |= failed.urls.remove(url.as_str());
                 }
-                if again {
+                if again && !only_new {
                     let layout_ctx::FailedImages { urls, heard, .. } = &mut *failed;
                     heard.retain(|_, url| urls.contains(url));
                 }
@@ -1227,7 +1259,8 @@ impl Engine {
                     .iter()
                     .filter(|(_, url)| failed.urls.contains(url))
                     .collect::<Vec<_>>();
-                if owed.len() != failed.heard.len() || owed.iter().any(|(node, url)| failed.heard.get(node) != Some(url)) {
+                let heard = failed.heard.values().filter(|url| failed.urls.contains(*url)).count();
+                if owed.len() != heard || owed.iter().any(|(node, url)| failed.heard.get(node) != Some(url)) {
                     failed.due = true;
                 }
             }
@@ -1925,7 +1958,10 @@ impl Engine {
         for raw in writes {
             loaded.heard.remove(&raw);
             loaded.gave_up_heard.remove(&raw);
-            failed.heard.remove(&raw);
+            failed.deferred.remove(&raw);
+            if failed.heard.remove(&raw).is_some() || !failed.urls.is_empty() {
+                failed.retries.insert(raw);
+            }
             failed.nothing_heard.remove(&raw);
             let outside = document
                 .get_node(rustkit_dom::NodeId::new(raw))
@@ -1983,8 +2019,8 @@ impl Engine {
             loaded.due = false;
         }
         let stale = relayout && {
-            let failed = view.lay.failed_images.borrow();
-            view.lay.shown_images.borrow().values().any(|image| {
+            let mut failed = view.lay.failed_images.borrow_mut();
+            std::mem::take(&mut failed.reveal_cached) || view.lay.shown_images.borrow().values().any(|image| {
                 image.shown.as_ref().is_some_and(|shown| *shown != image.wanted) && failed.urls.contains(&image.wanted)
             })
         };
@@ -2021,6 +2057,19 @@ impl Engine {
         let mut still_gave_up = std::collections::HashSet::new();
         for (node, _, url) in elements {
             let name = url.to_string();
+            // A different element retrying a shared URL must not revive
+            // this element's broken request. A source write clears its mark.
+            if failed.heard.get(&node) == Some(&name) {
+                still_failed.insert(node);
+                if failed.deferred.remove(&node) {
+                    events.push(ImageEvent::Error { node });
+                }
+                continue;
+            }
+            if failed.retries.contains(&node) && failed.urls.contains(&name) {
+                // Capture and yielded loads can deliver before discovery.
+                continue;
+            }
             if loaded.gave_up.contains(&name) {
                 still_gave_up.insert(node);
                 let key = layout_ctx::LoadedImages::key(&name);
@@ -2032,10 +2081,8 @@ impl Engine {
             }
             if failed.urls.contains(&name) {
                 still_failed.insert(node);
-                if failed.heard.get(&node) != Some(&name) {
-                    failed.heard.insert(node, name);
-                    events.push(ImageEvent::Error { node });
-                }
+                failed.heard.insert(node, name);
+                events.push(ImageEvent::Error { node });
             } else if loaded.heard.get(&node) == Some(&layout_ctx::LoadedImages::key(&name)) {
                 still_loaded.insert(node);
             } else if let Some((width, height)) = self.loaded_image_size(&url) {
@@ -2073,6 +2120,7 @@ impl Engine {
             }
         }
         failed.heard.retain(|node, _| still_failed.contains(node));
+        failed.deferred.clear();
         loaded.heard.retain(|node, _| still_loaded.contains(node));
         loaded.gave_up_heard.retain(|node, _| still_gave_up.contains(node));
         // An image outside the document that has heard, or that the engine
@@ -2093,6 +2141,16 @@ impl Engine {
         #[cfg(test)]
         timer_turn_tests_hook::at("image");
         for event in events {
+            // All three dispatch paths drain source writes before collecting
+            // the batch. A write during delivery belongs to the next batch,
+            // even when the URL ends up identical. Do not publish old pixels,
+            // clear the new loading flag or notify its decode waiters.
+            let node = match event {
+                ImageEvent::Load { node, .. } | ImageEvent::Error { node } | ImageEvent::GaveUp { node } => *node,
+            };
+            if bindings.image_request_changed(node) {
+                continue;
+            }
             let _ = match event {
                 ImageEvent::Load { node, width, height, url } => bindings.fire_image_load(*node, *width, *height, url),
                 ImageEvent::Error { node } => bindings.fire_image_error(*node),
@@ -2103,7 +2161,7 @@ impl Engine {
 
     /// [`Self::image_events_due`], fired at the view's own bindings on a
     /// live turn, and what the listeners wrote laid out. Returns whether it
-    /// laid out, and whether events are left for the next turn.
+    /// laid out, whether events are left and whether any were dispatched.
     ///
     /// The handlers are the turn's script like its timers: each is charged
     /// to the turn's budget of JavaScript time (`live_turn_budget_ms`) and
@@ -2113,13 +2171,13 @@ impl Engine {
     /// handlers wrote a style and read a rect, a forced layout each (0.7 s
     /// there), and a turn per handler paid for a second layout between
     /// every two.
-    pub(crate) fn settle_image_events(&mut self, id: EngineViewId) -> (bool, bool) {
+    pub(crate) fn settle_image_events(&mut self, id: EngineViewId) -> ImageSettlement {
         let (mut relaid_out, events) = self.image_events_due(id, true);
         if events.is_empty() {
-            return (relaid_out, false);
+            return ImageSettlement { relaid_out, ..Default::default() };
         }
         let Some(bindings) = self.views.get(&id).and_then(|view| view.live_bindings()) else {
-            return (relaid_out, false);
+            return ImageSettlement { relaid_out, ..Default::default() };
         };
         let mut fired = 0;
         let mut panicked = false;
@@ -2145,7 +2203,7 @@ impl Engine {
         if panicked {
             // The context may be left mid-call: no more script in it, so nothing is owed to a later turn.
             self.retire_script(id);
-            return (relaid_out, false);
+            return ImageSettlement { relaid_out, ..Default::default() };
         }
         info!(count = fired, left = events.len() - fired, "Images settled: firing load/error");
         let more = fired < events.len();
@@ -2156,7 +2214,7 @@ impl Engine {
             Ok(wrote) => relaid_out |= wrote,
             Err(e) => debug!(?id, error = %e, "relayout after image listeners failed"),
         }
-        (relaid_out, more)
+        ImageSettlement { relaid_out, more, dispatched: fired != 0 }
     }
 
     /// Events [`Self::image_events_due`] listed that were not fired: their
@@ -2177,7 +2235,9 @@ impl Engine {
                     *node
                 }
                 ImageEvent::Error { node } => {
-                    failed.heard.remove(node);
+                    if failed.heard.contains_key(node) {
+                        failed.deferred.insert(*node);
+                    }
                     failed.nothing_heard.remove(node);
                     *node
                 }

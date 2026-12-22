@@ -393,6 +393,10 @@ impl DomHost {
         self.stopped_writes.extend(writes);
     }
 
+    pub(crate) fn image_request_changed(&self, node: usize) -> bool {
+        self.image_writes.borrow().contains(&node) || self.stopped_writes.contains(&node)
+    }
+
     pub(crate) fn take_stopped_writes(&mut self) -> Vec<usize> {
         std::mem::take(&mut self.stopped_writes)
     }

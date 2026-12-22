@@ -156,8 +156,9 @@
         failedImages.set(target, [target.getAttribute('src'), target.getAttribute('srcset')]);
         var ev = make('Event', 'error');
         trust(ev);
+        var waiting = takeDecodes(target);
         dispatchTo(target, ev);
-        settleDecodes(target, false);
+        settleDecodes(waiting, false);
     };
     // The engine reports that an `<img>`'s image is in (E54): the element
     // is marked with the `src`/`srcset` that loaded, the image's own size
@@ -234,11 +235,13 @@
         if (!target) return;
         failedImages.delete(target);
         // No URL: a `data:` image, which is its own `src`.
-        loadedImages.set(target, [target.getAttribute('src'), target.getAttribute('srcset'), width, height, url || target.getAttribute('src') || '']);
+        var mark = [target.getAttribute('src'), target.getAttribute('srcset'), width, height, url || target.getAttribute('src') || ''];
+        loadedImages.set(target, mark);
         var ev = make('Event', 'load');
         trust(ev);
+        var waiting = takeDecodes(target);
         dispatchTo(target, ev);
-        settleDecodes(target, true);
+        if (waiting) settleDecodes(waiting, sameSource(target, mark));
     };
     // `decode()` promises waiting on an `<img>` (web_reflect.js): each with
     // the `src`/`srcset` it waits for. They settle with the image's event,
@@ -254,10 +257,15 @@
     function sameSource(img, mark) {
         return !!mark && mark[0] === img.getAttribute('src') && mark[1] === img.getAttribute('srcset');
     }
-    function settleDecodes(img, ok) {
+    // Take ownership before dispatch. A listener may restart even the
+    // exact same URL and register decode() waiters for a different request.
+    function takeDecodes(img) {
         var list = pendingDecodes.get(img);
+        if (list) pendingDecodes.delete(img);
+        return list;
+    }
+    function settleDecodes(list, ok) {
         if (!list) return;
-        pendingDecodes.delete(img);
         list.forEach(function (p) { if (ok) p[2](); else p[3](decodeError()); });
     }
     __rk.decodeWait = function (img, resolve, reject) {
@@ -270,7 +278,7 @@
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
         gaveUpImages.set(target, [target.getAttribute('src'), target.getAttribute('srcset')]);
-        settleDecodes(target, true);
+        settleDecodes(takeDecodes(target), true);
     };
     __rk.imageWritten = function (img) {
         // A failure is not held against the restarted load, nor is a
