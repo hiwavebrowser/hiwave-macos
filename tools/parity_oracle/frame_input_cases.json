@@ -1,0 +1,715 @@
+{
+ "routes": {
+  "/": "<!doctype html><body style='margin:0;height:2000px'><script>window.log=[];\nwindow.hear = function (w, who) {\n  var nm = function (n) { return !n ? 'null' : n === w ? 'window' : n === w.document ? 'document' : (n.id || n.nodeName); };\n  ['pointerover','pointerout','mouseover','mouseout','pointermove','mousemove','pointerdown','mousedown','pointerup','mouseup','click','contextmenu',\n   'focus','blur','focusin','focusout','change','keydown','keypress','input','keyup'].forEach(function (t) {\n    w.addEventListener(t, function (e) {\n      var at = /^(pointer|mouse|click|context)/.test(t) ? '@' + e.clientX + ',' + e.clientY : e.key ? '@' + e.key : '';\n      log.push(who + ':' + t + ':' + nm(e.target) + at);\n    }, true);\n  });\n};\nhear(window, 'P');\nwindow.state = function () {\n  var f = document.getElementById('f'), c = f && f.contentDocument, a = document.activeElement, b = c && c.activeElement;\n  return [a && (a.id || a.nodeName), document.hasFocus(), b && (b.id || b.nodeName), c && c.hasFocus(), c && c.getElementById('ci') && c.getElementById('ci').value,\n          scrollY, c && f.contentWindow.scrollY].join(' ');\n};</script>\n<input id=pi style='position:absolute;left:10px;top:10px;width:100px;height:20px'>\n<iframe id=f src='/child.html' style='position:absolute;left:50px;top:100px;width:300px;height:200px'></iframe>\n<input id=pl style='position:absolute;left:10px;top:400px;width:100px;height:20px'>\n</body>",
+  "/child.html": "<!doctype html><body style='margin:0;height:900px'><script>parent.hear(window, 'C');</script>\n<input id=ci style='position:absolute;left:10px;top:10px;width:120px;height:20px'>\n<button id=cb style='position:absolute;left:10px;top:50px;width:100px;height:30px'>go</button>\n<div id=cd style='position:absolute;left:10px;top:100px;width:200px;height:40px'></div></body>"
+ },
+ "cases": [
+  {
+   "name": "pointer",
+   "path": "/",
+   "steps": [
+    {
+     "do": [
+      "move",
+      20,
+      350
+     ],
+     "log": [
+      "P:pointerover:BODY@20,350",
+      "P:mouseover:BODY@20,350",
+      "P:pointermove:BODY@20,350",
+      "P:mousemove:BODY@20,350"
+     ],
+     "state": "BODY true BODY false  0 0"
+    },
+    {
+     "do": [
+      "move",
+      100,
+      220
+     ],
+     "log": [
+      "P:pointerout:BODY@100,220",
+      "P:pointerover:f@100,220",
+      "P:mouseout:BODY@100,220",
+      "P:mouseover:f@100,220",
+      "C:pointerover:cd@48,118",
+      "C:mouseover:cd@48,118",
+      "C:pointermove:cd@48,118",
+      "C:mousemove:cd@48,118"
+     ],
+     "state": "BODY true BODY false  0 0"
+    },
+    {
+     "do": [
+      "move",
+      105,
+      221
+     ],
+     "log": [
+      "C:pointermove:cd@53,119",
+      "C:mousemove:cd@53,119"
+     ],
+     "state": "BODY true BODY false  0 0"
+    },
+    {
+     "do": [
+      "move",
+      100,
+      120
+     ],
+     "log": [
+      "C:pointerout:cd@48,18",
+      "C:pointerover:ci@48,18",
+      "C:mouseout:cd@48,18",
+      "C:mouseover:ci@48,18",
+      "C:pointermove:ci@48,18",
+      "C:mousemove:ci@48,18"
+     ],
+     "state": "BODY true BODY false  0 0"
+    },
+    {
+     "do": [
+      "move",
+      20,
+      350
+     ],
+     "log": [
+      "C:pointerout:ci@-32,248",
+      "C:mouseout:ci@-32,248",
+      "P:pointerout:f@20,350",
+      "P:pointerover:BODY@20,350",
+      "P:mouseout:f@20,350",
+      "P:mouseover:BODY@20,350",
+      "P:pointermove:BODY@20,350",
+      "P:mousemove:BODY@20,350"
+     ],
+     "state": "BODY true BODY false  0 0"
+    }
+   ]
+  },
+  {
+   "name": "press and keys",
+   "path": "/",
+   "steps": [
+    {
+     "do": [
+      "move",
+      20,
+      350
+     ],
+     "log": [
+      "P:pointerover:BODY@20,350",
+      "P:mouseover:BODY@20,350",
+      "P:pointermove:BODY@20,350",
+      "P:mousemove:BODY@20,350"
+     ],
+     "state": "BODY true BODY false  0 0"
+    },
+    {
+     "do": [
+      "down",
+      20,
+      20
+     ],
+     "log": [
+      "P:pointerdown:pi@20,20",
+      "P:mousedown:pi@20,20",
+      "P:focus:pi",
+      "P:focusin:pi"
+     ],
+     "state": "pi true BODY false  0 0"
+    },
+    {
+     "do": [
+      "up"
+     ],
+     "log": [
+      "P:pointerup:pi@20,20",
+      "P:mouseup:pi@20,20",
+      "P:click:pi@20,20"
+     ],
+     "state": "pi true BODY false  0 0"
+    },
+    {
+     "do": [
+      "down",
+      80,
+      122
+     ],
+     "log": [
+      "C:pointerdown:ci@28,20",
+      "C:mousedown:ci@28,20",
+      "P:blur:pi",
+      "P:focusout:pi",
+      "P:blur:window",
+      "C:focus:window",
+      "C:focus:ci",
+      "C:focusin:ci"
+     ],
+     "state": "f true ci true  0 0"
+    },
+    {
+     "do": [
+      "up"
+     ],
+     "log": [
+      "C:pointerup:ci@28,20",
+      "C:mouseup:ci@28,20",
+      "C:click:ci@28,20"
+     ],
+     "state": "f true ci true  0 0"
+    },
+    {
+     "do": [
+      "key",
+      "a"
+     ],
+     "log": [
+      "C:keydown:ci@a",
+      "C:keypress:ci@a",
+      "C:input:ci",
+      "C:keyup:ci@a"
+     ],
+     "state": "f true ci true a 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "b"
+     ],
+     "log": [
+      "C:keydown:ci@b",
+      "C:keypress:ci@b",
+      "C:input:ci",
+      "C:keyup:ci@b"
+     ],
+     "state": "f true ci true ab 0 0"
+    },
+    {
+     "do": [
+      "down",
+      80,
+      167
+     ],
+     "log": [
+      "C:pointerdown:cb@28,65",
+      "C:mousedown:cb@28,65",
+      "C:change:ci",
+      "C:blur:ci",
+      "C:focusout:ci",
+      "C:focus:cb",
+      "C:focusin:cb"
+     ],
+     "state": "f true cb true ab 0 0"
+    },
+    {
+     "do": [
+      "up"
+     ],
+     "log": [
+      "C:pointerup:cb@28,65",
+      "C:mouseup:cb@28,65",
+      "C:click:cb@28,65"
+     ],
+     "state": "f true cb true ab 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "Enter"
+     ],
+     "log": [
+      "C:keydown:cb@Enter",
+      "C:keypress:cb@Enter",
+      "C:click:cb@0,0",
+      "C:keyup:cb@Enter"
+     ],
+     "state": "f true cb true ab 0 0"
+    },
+    {
+     "do": [
+      "down",
+      20,
+      20
+     ],
+     "log": [
+      "P:pointerdown:pi@20,20",
+      "P:mousedown:pi@20,20",
+      "C:blur:cb",
+      "C:focusout:cb",
+      "C:blur:window",
+      "P:focus:window",
+      "P:focus:pi",
+      "P:focusin:pi"
+     ],
+     "state": "pi true BODY false ab 0 0"
+    },
+    {
+     "do": [
+      "up"
+     ],
+     "log": [
+      "P:pointerup:pi@20,20",
+      "P:mouseup:pi@20,20",
+      "P:click:pi@20,20"
+     ],
+     "state": "pi true BODY false ab 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "z"
+     ],
+     "log": [
+      "P:keydown:pi@z",
+      "P:keypress:pi@z",
+      "P:input:pi",
+      "P:keyup:pi@z"
+     ],
+     "state": "pi true BODY false ab 0 0"
+    },
+    {
+     "do": [
+      "down",
+      400,
+      350
+     ],
+     "log": [
+      "P:pointerdown:BODY@400,350",
+      "P:mousedown:BODY@400,350",
+      "P:change:pi",
+      "P:blur:pi",
+      "P:focusout:pi"
+     ],
+     "state": "BODY true BODY false ab 0 0"
+    },
+    {
+     "do": [
+      "up"
+     ],
+     "log": [
+      "P:pointerup:BODY@400,350",
+      "P:mouseup:BODY@400,350",
+      "P:click:BODY@400,350"
+     ],
+     "state": "BODY true BODY false ab 0 0"
+    }
+   ]
+  },
+  {
+   "name": "capture",
+   "path": "/",
+   "steps": [
+    {
+     "do": [
+      "down",
+      100,
+      220
+     ],
+     "log": [
+      "C:pointerdown:cd@48,118",
+      "C:mousedown:cd@48,118",
+      "P:blur:window",
+      "C:focus:window"
+     ],
+     "state": "f true BODY true  0 0"
+    },
+    {
+     "do": [
+      "move",
+      500,
+      400
+     ],
+     "log": [
+      "C:pointerout:cd@448,298",
+      "C:pointerover:HTML@448,298",
+      "C:mouseout:cd@448,298",
+      "C:mouseover:HTML@448,298",
+      "C:pointermove:HTML@448,298",
+      "C:mousemove:HTML@448,298"
+     ],
+     "state": "f true BODY true  0 595"
+    },
+    {
+     "do": [
+      "up"
+     ],
+     "log": [
+      "C:pointerup:HTML@448,298",
+      "C:mouseup:HTML@448,298",
+      "C:click:HTML@448,298"
+     ],
+     "state": "f true BODY true  0 595"
+    },
+    {
+     "do": [
+      "move",
+      501,
+      400
+     ],
+     "log": [
+      "C:pointerout:HTML@449,298",
+      "C:mouseout:HTML@449,298",
+      "P:pointerout:f@501,400",
+      "P:pointerover:BODY@501,400",
+      "P:mouseout:f@501,400",
+      "P:mouseover:BODY@501,400",
+      "P:pointermove:BODY@501,400",
+      "P:mousemove:BODY@501,400"
+     ],
+     "state": "f true BODY true  0 595"
+    }
+   ]
+  },
+  {
+   "name": "tab",
+   "path": "/",
+   "steps": [
+    {
+     "do": [
+      "down",
+      20,
+      20
+     ],
+     "log": [
+      "P:pointerdown:pi@20,20",
+      "P:mousedown:pi@20,20",
+      "P:focus:pi",
+      "P:focusin:pi"
+     ],
+     "state": "pi true BODY false  0 0"
+    },
+    {
+     "do": [
+      "up"
+     ],
+     "log": [
+      "P:pointerup:pi@20,20",
+      "P:mouseup:pi@20,20",
+      "P:click:pi@20,20"
+     ],
+     "state": "pi true BODY false  0 0"
+    },
+    {
+     "do": [
+      "key",
+      "Tab"
+     ],
+     "log": [
+      "P:keydown:pi@Tab",
+      "P:blur:pi",
+      "P:focusout:pi",
+      "P:blur:window",
+      "C:focus:window",
+      "C:focus:ci",
+      "C:focusin:ci",
+      "C:keyup:ci@Tab"
+     ],
+     "state": "f true ci true  0 0"
+    },
+    {
+     "do": [
+      "key",
+      "x"
+     ],
+     "log": [
+      "C:keydown:ci@x",
+      "C:keypress:ci@x",
+      "C:input:ci",
+      "C:keyup:ci@x"
+     ],
+     "state": "f true ci true x 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "Tab"
+     ],
+     "log": [
+      "C:keydown:ci@Tab",
+      "C:change:ci",
+      "C:blur:ci",
+      "C:focusout:ci",
+      "C:focus:cb",
+      "C:focusin:cb",
+      "C:keyup:cb@Tab"
+     ],
+     "state": "f true cb true x 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "Tab"
+     ],
+     "log": [
+      "C:keydown:cb@Tab",
+      "C:blur:cb",
+      "C:focusout:cb",
+      "C:blur:window",
+      "P:focus:window",
+      "P:focus:pl",
+      "P:focusin:pl",
+      "P:keyup:pl@Tab"
+     ],
+     "state": "pl true BODY false x 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "Shift+Tab"
+     ],
+     "log": [
+      "P:keydown:pl@Shift",
+      "P:keydown:pl@Tab",
+      "P:blur:pl",
+      "P:focusout:pl",
+      "P:blur:window",
+      "C:focus:window",
+      "C:focus:cb",
+      "C:focusin:cb",
+      "C:keyup:cb@Tab",
+      "C:keyup:cb@Shift"
+     ],
+     "state": "f true cb true x 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "Shift+Tab"
+     ],
+     "log": [
+      "C:keydown:cb@Shift",
+      "C:keydown:cb@Tab",
+      "C:blur:cb",
+      "C:focusout:cb",
+      "C:focus:ci",
+      "C:focusin:ci",
+      "C:keyup:ci@Tab",
+      "C:keyup:ci@Shift"
+     ],
+     "state": "f true ci true x 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "Shift+Tab"
+     ],
+     "log": [
+      "C:keydown:ci@Shift",
+      "C:keydown:ci@Tab",
+      "C:blur:ci",
+      "C:focusout:ci",
+      "C:blur:window",
+      "P:focus:window",
+      "P:focus:pi",
+      "P:focusin:pi",
+      "P:keyup:pi@Tab",
+      "P:keyup:pi@Shift"
+     ],
+     "state": "pi true BODY false x 0 0"
+    }
+   ]
+  },
+  {
+   "name": "wheel",
+   "path": "/",
+   "steps": [
+    {
+     "do": [
+      "wheel",
+      100,
+      220,
+      0
+     ],
+     "log": [],
+     "state": "BODY true BODY false  0 0"
+    },
+    {
+     "do": [
+      "wheel",
+      100,
+      220,
+      100
+     ],
+     "log": [
+      "C:pointerout:cd@48,118",
+      "C:pointerover:BODY@48,118",
+      "C:mouseout:cd@48,118",
+      "C:mouseover:BODY@48,118"
+     ],
+     "state": "BODY true BODY false  0 100"
+    },
+    {
+     "do": [
+      "wheel",
+      100,
+      220,
+      2000
+     ],
+     "log": [],
+     "state": "BODY true BODY false  0 700"
+    },
+    {
+     "do": [
+      "wheel",
+      100,
+      220,
+      100
+     ],
+     "log": [
+      "C:pointerout:BODY@48,218",
+      "C:mouseout:BODY@48,218",
+      "P:pointerout:f@100,220",
+      "P:pointerover:BODY@100,220",
+      "P:mouseout:f@100,220",
+      "P:mouseover:BODY@100,220"
+     ],
+     "state": "BODY true BODY false  100 700"
+    }
+   ]
+  },
+  {
+   "name": "script focus",
+   "path": "/",
+   "steps": [
+    {
+     "do": [
+      "js",
+      "document.getElementById('pi').focus()"
+     ],
+     "log": [
+      "P:focus:pi",
+      "P:focusin:pi"
+     ],
+     "state": "pi true BODY false  0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('f').contentDocument.getElementById('ci').focus()"
+     ],
+     "log": [
+      "P:blur:pi",
+      "P:focusout:pi",
+      "P:blur:window",
+      "C:focus:window",
+      "C:focus:ci",
+      "C:focusin:ci"
+     ],
+     "state": "f true ci true  0 0"
+    },
+    {
+     "do": [
+      "key",
+      "q"
+     ],
+     "log": [
+      "C:keydown:ci@q",
+      "C:keypress:ci@q",
+      "C:input:ci",
+      "C:keyup:ci@q"
+     ],
+     "state": "f true ci true q 0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('f').blur()"
+     ],
+     "log": [
+      "C:change:ci",
+      "C:blur:ci",
+      "C:focusout:ci",
+      "C:blur:window",
+      "P:focus:window"
+     ],
+     "state": "BODY true BODY false q 0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('f').focus()"
+     ],
+     "log": [
+      "P:blur:window",
+      "C:focus:window",
+      "P:focus:f",
+      "P:focusin:f"
+     ],
+     "state": "f true BODY true q 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "w"
+     ],
+     "log": [
+      "C:keydown:BODY@w",
+      "C:keypress:BODY@w",
+      "C:keyup:BODY@w"
+     ],
+     "state": "f true BODY true q 0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('f').contentWindow.focus()"
+     ],
+     "log": [],
+     "state": "f true BODY true q 0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('pi').focus()"
+     ],
+     "log": [
+      "C:blur:window",
+      "P:focus:window",
+      "P:blur:f",
+      "P:focusout:f",
+      "P:focus:pi",
+      "P:focusin:pi"
+     ],
+     "state": "pi true BODY false q 0 0"
+    },
+    {
+     "do": [
+      "key",
+      "e"
+     ],
+     "log": [
+      "P:keydown:pi@e",
+      "P:keypress:pi@e",
+      "P:input:pi",
+      "P:keyup:pi@e"
+     ],
+     "state": "pi true BODY false q 0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('f').remove()"
+     ],
+     "log": [],
+     "state": "pi true    0 "
+    },
+    {
+     "do": [
+      "key",
+      "r"
+     ],
+     "log": [
+      "P:keydown:pi@r",
+      "P:keypress:pi@r",
+      "P:input:pi",
+      "P:keyup:pi@r"
+     ],
+     "state": "pi true    0 "
+    }
+   ]
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

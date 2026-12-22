@@ -355,11 +355,87 @@
         var f = __rk.finishComposing;
         if (typeof f === 'function') f(el);
     }
+    // The frame tree has one focus (FRAME-INPUT; Chrome 148, frame_input_cases.json): the document whose
+    // host object is `SHARED.focusHost`, the page's own when unset. Each document above it has its iframe
+    // as the active element; one that got it that way (`quiet`) told nobody, and tells nobody when it goes.
+    var SHARED = __rk.shared, quiet = false;
+    function topHost() {
+        var h = __rk;
+        while (h.frameUp) h = h.frameUp;
+        return h;
+    }
+    function focusHost() {
+        var h = SHARED.focusHost || topHost();
+        // A frame that left the page (or a new document's not in yet) gives it to the document it was in.
+        for (var at = h; at.frameUp; at = at.frameUp) {
+            if (!at.frameUp.frames || !at.frameUp.frames.shows(at.frameEl, at.frameWin)) h = at.frameUp;
+        }
+        return h;
+    }
+    function fireWindow(type) { fire(g, type, null); }
+    // This document loses the tree's focus: its element, then its window.
+    __rk.dropFocus = function () {
+        var old = current(), told = !quiet;
+        focused = null;
+        quiet = false;
+        moved = true;
+        if (old && told) { finishComposing(old); commit(old); fire(old, 'blur', null); fire(old, 'focusout', null); }
+        fireWindow('blur');
+    };
+    // A document below has it: `el`, its iframe here, is the active element.
+    __rk.holdFrame = function (el) {
+        if (focused === el) return;
+        focused = el;
+        quiet = true;
+        moved = true;
+    };
+    // This document takes the tree's focus.
+    __rk.claimFocus = function () {
+        var old = focusHost();
+        if (old === __rk) {
+            if (SHARED.focusHost) SHARED.focusHost = __rk;
+            if (quiet) { focused = null; quiet = false; moved = true; }
+            return;
+        }
+        old.dropFocus();
+        SHARED.focusHost = __rk;
+        if (quiet) { focused = null; quiet = false; moved = true; }
+        for (var h = __rk; h.frameUp; h = h.frameUp) h.frameUp.holdFrame(h.frameEl);
+        fireWindow('focus');
+    };
+    // `document.hasFocus()`: the document with the focus and those above it.
+    __rk.documentFocused = function () {
+        if (topHost().viewFocused === false) return false;
+        for (var h = focusHost(); h; h = h.frameUp) if (h === __rk) return true;
+        return false;
+    };
+    // The iframe here (node id) whose document, or one below it, has the focus; -1 for none.
+    __rk.focusedFrame = function () {
+        for (var h = focusHost(); h !== __rk && h.frameUp; h = h.frameUp) {
+            if (h.frameUp !== __rk) continue;
+            var s = I.slotOf(h.frameEl);
+            return s && s.gen === I.gen() ? s.id : -1;
+        }
+        return -1;
+    };
     // The focus update steps: change, then blur/focusout on the old
     // element (with nothing focused), then focus/focusin on the new one.
     function focus() {
+        if (!isFocusable(this)) return;
+        var kid = this.localName === 'iframe' && __rk.frames ? __rk.frames.hostOf(this) : null;
+        if (kid) {
+            var was = current();
+            if (was === this && !quiet) return;
+            kid.claimFocus();
+            if (current() !== this) return;
+            quiet = false;
+            fire(this, 'focus', was === this ? null : was);
+            fire(this, 'focusin', was === this ? null : was);
+            return;
+        }
+        __rk.claimFocus();
         var old = current();
-        if (old === this || !isFocusable(this)) return;
+        if (old === this) return;
         focused = null;
         moved = true;
         if (old) { finishComposing(old); commit(old); fire(old, 'blur', this); fire(old, 'focusout', this); }
@@ -368,6 +444,9 @@
         fire(this, 'focusin', old);
     }
     function blur() {
+        if (current() !== this) return;
+        // An iframe whose document has the focus gives it back to this one.
+        __rk.claimFocus();
         if (current() !== this) return;
         focused = null;
         moved = true;
@@ -380,6 +459,7 @@
     // nothing focusable (null): the same steps script's focus() runs.
     __rk.setFocus = function (id) {
         var el = typeof id === 'number' ? I.wrap(id) : null;
+        __rk.claimFocus();
         var old = current();
         if (el) focus.call(el);
         if (old && current() === old && old !== el) blur.call(old);

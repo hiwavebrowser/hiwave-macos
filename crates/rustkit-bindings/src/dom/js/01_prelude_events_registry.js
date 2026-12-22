@@ -148,7 +148,13 @@
     // This window becomes a frame's (`DomBindings::attach_frame`): its
     // `parent`, the frame tree's `top` and its `frameElement`, defined with
     // the built-ins of install whatever the frame's page has done since.
-    __rk.becomeFrame = function (up, top, el) {
+    // `host`: the parent document's host object, for what the documents of
+    // the tree share (the focus). A new document of a focused frame has it.
+    __rk.becomeFrame = function (up, top, el, host) {
+        __rk.frameUp = host;
+        __rk.frameEl = el;
+        __rk.frameWin = g;
+        if (SHARED.focusHost && SHARED.focusHost.frameEl === el) SHARED.focusHost = __rk;
         function own(name, value, writable) {
             var d = objCreate(null);
             d.value = value; d.writable = writable; d.enumerable = true; d.configurable = true;

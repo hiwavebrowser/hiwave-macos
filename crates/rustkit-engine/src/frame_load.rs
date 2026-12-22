@@ -254,7 +254,7 @@ impl Engine {
             frame.frame_load = Some(FrameLoad { feed, until, initial: request.initial, quiet: request.quiet });
         }
         if let Some(view) = self.views.get_mut(&id) {
-            view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
+            view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default(), painted: None });
             view.frames_sized_at = None;
         }
         self.advance_frame_load(id, request.node, fid).await;

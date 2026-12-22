@@ -248,6 +248,7 @@ pub fn storage_tab_session_areas(app_tab: u64) -> usize {
     web_storage::session_areas_of_app_tab(app_tab)
 }
 mod frame_load;
+mod frame_input;
 mod frame_log;
 pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
 mod frame_stages;
@@ -314,6 +315,7 @@ pub use devtools_service::{
 #[cfg(test)]
 #[path = "tests/consent_click_tests.rs"]
 mod consent_click_tests;
+use frame_input::TabFrom;
 use presenter::Presenter;
 use relayout_cause::{time_stage, PendingCauses, Stage};
 mod shadow_tree;
@@ -347,6 +349,9 @@ mod frame_size_tests;
 #[cfg(test)]
 #[path = "tests/frame_env_tests.rs"]
 mod frame_env_tests;
+#[cfg(test)]
+#[path = "tests/frame_input_tests.rs"]
+mod frame_input_tests;
 #[cfg(test)]
 #[path = "tests/frames_stage2_tests.rs"]
 mod frames_stage2_tests;
@@ -2259,6 +2264,8 @@ struct FrameState {
     /// the parent's at the iframe's content box.
     view: EngineViewId,
     scroll_index: rustkit_renderer::ScrollIndex,
+    /// The frame of it (generation, scroll) the parent's display list has.
+    painted: Option<(u64, (f32, f32))>,
     #[allow(dead_code)]
     url: Url,
 }
@@ -2320,6 +2327,13 @@ struct ViewState {
     frame_docs: Vec<(usize, rustkit_bindings::FrameRequest, script_net::LiveFuture<Option<frame_load::FrameAnswer>>)>,
     /// This view is a frame's document that has not fired its `load`: what it waits for (`frame_load.rs`).
     frame_load: Option<frame_load::FrameLoad>,
+    /// The frame that has the pointer from a press in it to the release: its iframe and what to take off
+    /// a point of this view for one in it (`frame_input.rs`).
+    pointer_capture: Option<(usize, f32, f32)>,
+    /// The frame the pointer is in, likewise.
+    pointer_frame: Option<(usize, f32, f32)>,
+    /// A listener cancelled the wheel being routed.
+    wheel_cancelled: bool,
     /// What the last wheel moved, while a run of wheels holds to it.
     wheel_gesture: Option<WheelGesture>,
     /// CH2.E7: a styled scrollbar's thumb being dragged, from the press to
@@ -4316,6 +4330,9 @@ impl Engine {
             frames_sized_at: None,
             frame_docs: Vec::new(),
             frame_load: None,
+            pointer_capture: None,
+            pointer_frame: None,
+            wheel_cancelled: false,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),

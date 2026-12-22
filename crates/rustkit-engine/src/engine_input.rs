@@ -199,6 +199,13 @@ impl Engine {
             }
             return Ok(changed);
         }
+        // Over a frame its document hears the wheel and scrolls; what it cannot take scrolls the page,
+        // which hears no wheel.
+        match self.frame_wheel(id, (x, y), (delta_x, delta_y), gesture, began)? {
+            Some(true) => return Ok(true),
+            Some(false) => return self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture, step, publish),
+            None => {}
+        }
         if !listening {
             return self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture, step, publish);
         }
@@ -217,6 +224,9 @@ impl Engine {
                 self.run_listeners(id, target, "wheel", false, |bindings| bindings.wheel_blocks(target))
             });
         if cancelable && !self.fire_wheel(id, x, y, delta_x, delta_y, true) {
+            if let Some(view) = self.views.get_mut(&id) {
+                view.wheel_cancelled = true;
+            }
             return Ok(false);
         }
         let changed = self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture, step, publish)?;
@@ -569,6 +579,9 @@ impl Engine {
         viewport_x: f32,
         viewport_y: f32,
     ) -> Option<String> {
+        if let Some((_, frame, x, y)) = self.frame_at(id, viewport_x, viewport_y) {
+            return self.link_at_point(frame, x, y);
+        }
         let view = self.views.get(&id)?;
         let hit = Self::hit_at(view, viewport_x, viewport_y)?;
         let href = hit.link_href?;
@@ -596,6 +609,11 @@ impl Engine {
         viewport_y: f32,
     ) -> Option<String> {
         let _hold = wgate::hold("focus");
+        if let Some((_, frame, x, y)) = self.frame_at(id, viewport_x, viewport_y) {
+            let tag = self.focus_at_point(frame, x, y);
+            self.after_frame_input(id);
+            return tag;
+        }
         self.focus_point(id, viewport_x, viewport_y, PointFocus::Click)
     }
 
@@ -844,6 +862,11 @@ impl Engine {
         shift: bool,
     ) -> bool {
         let _hold = wgate::hold("press");
+        if let Some((frame, x, y)) = self.press_frame(id, viewport_x, viewport_y) {
+            let not_cancelled = self.mouse_down_with(frame, x, y, clicks, shift);
+            self.after_frame_input(id);
+            return not_cancelled;
+        }
         // An open `<select>` drop-down takes the press.
         if let Some(took) = self.select_popup_press(id, viewport_x, viewport_y) {
             return took;
@@ -917,6 +940,9 @@ impl Engine {
     /// listeners wrote to the DOM is laid out before this returns.
     pub fn mouse_move_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) {
         let _hold = wgate::hold("move");
+        if self.frame_pointer_moved(id, viewport_x, viewport_y) {
+            return;
+        }
         // A drag's moves are drag events only (drag_drop.rs).
         if self.drag_move(id, viewport_x, viewport_y) {
             return;
@@ -936,6 +962,7 @@ impl Engine {
     /// was last seen.
     pub fn mouse_leave(&mut self, id: EngineViewId) {
         let _hold = wgate::hold("leave");
+        self.leave_pointer_frame(id, None);
         self.drag_left_view(id);
         let last = self.views.get(&id).and_then(|view| view.pointer_at);
         if let Some((x, y)) = last {
@@ -959,6 +986,11 @@ impl Engine {
         let _hold = wgate::hold("press");
         if !self.views.contains_key(&id) {
             return false;
+        }
+        if let Some((_, frame, x, y)) = self.frame_at(id, viewport_x, viewport_y) {
+            let shown = self.context_menu_at_point(frame, x, y);
+            self.after_frame_input(id);
+            return shown;
         }
         if let Some(view) = self.views.get_mut(&id) {
             view.event_clicks = 1;
@@ -986,6 +1018,11 @@ impl Engine {
     /// `auxclick`, `button` 2 (Chromium 143).
     pub fn context_menu_release(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) {
         let _hold = wgate::hold("click");
+        if let Some((_, frame, x, y)) = self.frame_at(id, viewport_x, viewport_y) {
+            self.context_menu_release(frame, x, y);
+            self.after_frame_input(id);
+            return;
+        }
         if let Some(view) = self.views.get_mut(&id) {
             view.event_clicks = 1;
         }
@@ -1019,6 +1056,9 @@ impl Engine {
     /// not over the view.
     pub fn hover_feedback(&self, id: EngineViewId) -> Option<HoverFeedback> {
         let view = self.views.get(&id)?;
+        if let Some(frame) = view.pointer_frame.and_then(|(node, ..)| self.frame_view(id, node)) {
+            return self.hover_feedback(frame);
+        }
         let (x, y) = view.pointer_at?;
         let hit = Self::hit_at(view, x, y)?;
         let cursor = match hit.cursor {
@@ -1483,6 +1523,14 @@ impl Engine {
     /// returns.
     pub fn click_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> ClickOutcome {
         let _hold = wgate::hold("click");
+        if let Some((node, frame, x, y)) = self.release_frame(id, viewport_x, viewport_y) {
+            let mut outcome = self.click_at_point(frame, x, y);
+            if let Some(url) = outcome.navigate.take() {
+                self.navigate_frame(id, node, &url);
+            }
+            self.after_frame_input(id);
+            return outcome;
+        }
         // The release of a drag ends it: `drop` and `dragend`, and no
         // `pointerup`, `mouseup` or `click` (drag_drop.rs).
         if let Some(outcome) = self.drag_release(id, viewport_x, viewport_y) {
@@ -1840,6 +1888,11 @@ impl Engine {
         alt: bool,
     ) -> bool {
         let _hold = wgate::hold("key");
+        if let Some(to) = self.key_frame(id) {
+            let taken = self.handle_text_key(to, key_code, key, ctrl, shift, alt);
+            self.after_frame_key(id, to);
+            return taken;
+        }
 
         // An open `<select>` drop-down takes the keys; the page hears none.
         if let Some(changed) = self.select_popup_key(id, key_code, key, ctrl, alt) {
@@ -2044,7 +2097,18 @@ impl Engine {
         alt: bool,
     ) {
         let _hold = wgate::hold("key_up");
-        self.note_key_released(id, key_code, key);
+        if let Some(to) = self.key_frame(id) {
+            // The key may have moved the focus here: it is up for the document it left too.
+            for view in self.frame_tree(id) {
+                self.note_key_released(view, key_code, key);
+            }
+            self.handle_key_up(to, key_code, key, ctrl, shift, alt);
+            self.after_frame_key(id, to);
+            return;
+        }
+        for view in self.frame_tree(id) {
+            self.note_key_released(view, key_code, key);
+        }
         let focused = self.views.get(&id).and_then(|v| v.lay.focused_node.get()).map(|n| n.raw());
         let not_cancelled = self.fire_key(id, focused, "keyup", key_code, key, ctrl, shift, alt);
         // The Space a focused button took at its keydown clicks it now

@@ -27,7 +27,9 @@ impl Engine {
             return;
         }
         if !focused {
-            self.release_held_input(id);
+            for at in self.frame_tree(id) {
+                self.release_held_input(at);
+            }
         }
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -37,7 +39,9 @@ impl Engine {
         if let Some(bindings) = view.doc.bindings.as_ref() {
             let _ = bindings.set_view_focused(focused);
         }
-        self.fire_window_focus_event(id, if focused { "focus" } else { "blur" });
+        // The document with the focus hears it, a frame's too.
+        let heard = self.focused_view(id);
+        self.fire_window_focus_event(heard, if focused { "focus" } else { "blur" });
     }
 
     /// End the gesture view `id` was in: its release is never coming.
@@ -56,6 +60,7 @@ impl Engine {
         view.select_drag = None;
         view.scrollbar_drag = None;
         view.scrollbar_pressed = None;
+        view.pointer_capture = None;
         // A Space a focused button took clicks nothing: its keyup below is
         // not the user's.
         view.space_armed = None;
