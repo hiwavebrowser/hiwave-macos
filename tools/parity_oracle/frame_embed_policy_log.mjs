@@ -8,6 +8,9 @@
 // served with the case's headers. The leaf is "loaded" when its own document is
 // in the frame; a refused one is Chrome's error document.
 //
+// A chain entry is a host, `sandbox:<host>` (framed with a sandbox attribute) or
+// `data:` (a data: document); the last two have an opaque origin.
+//
 // Header values are written with PORT for the server's port, so the file does
 // not depend on the port of one run. Writes frame_embed_policy_cases.json.
 //
@@ -121,11 +124,33 @@ const cases = [
   ['fa-nested-both', ['a.test', 'b.test', 'c.test'], [[CSP, 'frame-ancestors http://a.test:PORT http://b.test:PORT']]],
   ['fa-nested-self-a-b-a', ['a.test', 'b.test', 'a.test'], [[CSP, "frame-ancestors 'self'"]]],
   ['fa-nested-self-a-a-a', ['a.test', 'a.test', 'a.test'], [[CSP, "frame-ancestors 'self'"]]],
+  // an ancestor with an opaque origin: a sandboxed document, a data: document
+  ['opaque-sandbox-no-headers', ['a.test', 'sandbox:b.test', 'c.test'], []],
+  ['opaque-sandbox-fa-star', ['a.test', 'sandbox:b.test', 'c.test'], [[CSP, 'frame-ancestors *']]],
+  ['opaque-sandbox-fa-scheme', ['a.test', 'sandbox:b.test', 'c.test'], [[CSP, 'frame-ancestors http:']]],
+  ['opaque-sandbox-fa-hosts', ['a.test', 'sandbox:b.test', 'c.test'], [[CSP, 'frame-ancestors http://a.test:PORT http://b.test:PORT']]],
+  ['opaque-sandbox-fa-self', ['a.test', 'sandbox:a.test', 'a.test'], [[CSP, "frame-ancestors 'self'"]]],
+  ['opaque-sandbox-xfo-sameorigin', ['a.test', 'sandbox:a.test', 'a.test'], [[XFO, 'SAMEORIGIN']]],
+  ['opaque-data-no-headers', ['a.test', 'data:', 'c.test'], []],
+  ['opaque-data-fa-star', ['a.test', 'data:', 'c.test'], [[CSP, 'frame-ancestors *']]],
+  ['opaque-data-fa-star-and-data', ['a.test', 'data:', 'c.test'], [[CSP, 'frame-ancestors * data:']]],
+  ['opaque-data-xfo-sameorigin', ['a.test', 'data:', 'a.test'], [[XFO, 'SAMEORIGIN']]],
+  // a sandboxed leaf: its own document is opaque, its response is not
+  ['sandboxed-leaf-fa-self', ['a.test', 'sandbox:a.test'], [[CSP, "frame-ancestors 'self'"]]],
+  ['sandboxed-leaf-xfo-sameorigin', ['a.test', 'sandbox:a.test'], [[XFO, 'SAMEORIGIN']]],
+
   ['fa-nested-self-and-parent', ['a.test', 'b.test', 'a.test'], [[CSP, "frame-ancestors 'self' http://b.test:PORT"]]],
 ];
 
 const byName = new Map(cases.map(c => [c[0], c]));
 let PORT = 0;
+// The iframe for the document at `depth`: `sandbox:host` is sandboxed, `data:` is a data: URL that frames the one below it.
+function frameFor(name, chain, depth) {
+  if (chain[depth] === 'data:') return '<iframe src="data:text/html,' + encodeURIComponent('<!doctype html><body>' + frameFor(name, chain, depth + 1)) + '"></iframe>';
+  const sandboxed = chain[depth].startsWith('sandbox:');
+  const url = 'http://' + chain[depth].replace('sandbox:', '') + ':' + PORT + '/chain?case=' + encodeURIComponent(name) + '&depth=' + depth;
+  return '<iframe' + (sandboxed ? ' sandbox="allow-scripts"' : '') + ' src="' + url + '"></iframe>';
+}
 const server = createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const c = byName.get(u.searchParams.get('case'));
@@ -139,9 +164,8 @@ const server = createServer((req, res) => {
     res.end('<!doctype html><body data-leaf="1">leaf</body>');
     return;
   }
-  const next = 'http://' + chain[depth + 1] + ':' + PORT + '/chain?case=' + encodeURIComponent(c[0]) + '&depth=' + (depth + 1);
   res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-  res.end('<!doctype html><body><iframe id=f src="' + next + '"></iframe></body>');
+  res.end('<!doctype html><body>' + frameFor(c[0], chain, depth + 1) + '</body>');
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 PORT = server.address().port;

@@ -10,7 +10,14 @@ const CASES: &str = include_str!("../../../tools/parity_oracle/frame_embed_polic
 /// The cases write PORT for the oracle server's port.
 const PORT: &str = "8123";
 
-fn origin(host: &str) -> Origin {
+/// The origin of the document a chain entry names.
+fn document_origin(entry: &str) -> Origin {
+    if entry == "data:" || entry.starts_with("sandbox:") { Origin::Opaque(entry.into()) } else { origin(entry) }
+}
+
+/// The origin a response came from, which a sandboxed frame does not change.
+fn origin(entry: &str) -> Origin {
+    let host = entry.trim_start_matches("sandbox:");
     Origin::from_url(&Url::parse(&format!("http://{host}:{PORT}/")).expect("url"))
 }
 
@@ -29,7 +36,7 @@ fn every_header_case_is_shown_or_refused_as_in_chrome() {
         let chain: Vec<&str> = case["chain"].as_array().expect("chain").iter().map(|h| h.as_str().expect("host")).collect();
         let (leaf, above) = chain.split_last().expect("a chain has a leaf");
         // Parent first, top-level document last.
-        let ancestors: Vec<Origin> = above.iter().rev().map(|h| origin(h)).collect();
+        let ancestors: Vec<Origin> = above.iter().rev().map(|h| document_origin(h)).collect();
         let headers: Vec<(String, String)> = case["headers"]
             .as_array()
             .expect("headers")
