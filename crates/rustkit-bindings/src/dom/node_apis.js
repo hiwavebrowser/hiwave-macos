@@ -346,12 +346,14 @@
     }
     // For an element without a box, which the engine also has for some that are rendered (an empty inline, a table
     // column, an SVG shape, a canvas's fallback content): the styles at and above it say.
-    var NEVER_RENDERED = 'defs, symbol, clipPath, mask, marker, pattern, linearGradient, radialGradient, ' +
-                         'select, datalist, video, audio, iframe, object';
+    var NEVER_RENDERED = 'defs, symbol, clipPath, mask, marker, pattern, linearGradient, radialGradient, datalist';
+    var CONTENTS_NOT_RENDERED = 'select, video, audio, iframe, object';
     function isRendered(el) {
         // Before the first layout nothing has a box, so nothing is ruled out.
         if (!rectsOf.call(g.document.documentElement).length) return true;
         if (el.localName === 'area') return isMapShown(el.closest('map'));
+        var above = el.parentElement;
+        if (above && above.closest(CONTENTS_NOT_RENDERED)) return false;
         if (el.closest(NEVER_RENDERED) || styleOf.call(g, el).display === 'contents') return false;
         for (var n = el, p; n && n.nodeType !== 9; n = p) {
             p = parentOf(n);
