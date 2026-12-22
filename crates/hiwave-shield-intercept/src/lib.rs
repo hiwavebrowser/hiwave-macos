@@ -24,7 +24,7 @@ use tracing::{debug, trace};
 pub struct ShieldInterceptHandler {
     /// Whether blocking is enabled.
     enabled: Arc<AtomicBool>,
-    /// Counter for blocked requests.
+    /// Requests blocked on this view's current page: a committed top-level page starts it again.
     blocked_count: Arc<AtomicU64>,
     /// Per-destination attempted/blocked census.
     census: Arc<ShieldCensus>,

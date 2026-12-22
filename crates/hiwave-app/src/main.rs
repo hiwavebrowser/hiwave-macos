@@ -654,7 +654,7 @@ fn last_content_rect() -> Option<Rect> {
 fn build_tab_view(
     window: &tao::window::Window,
     chrome: &ChromeView,
-    shield: &(Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicBool>),
+    shield: &Arc<std::sync::atomic::AtomicBool>,
 ) -> Option<Arc<UnifiedContentWebView>> {
     let rect = last_content_rect()?;
     let at = rect.position.to_logical::<f64>(1.0);
@@ -689,6 +689,7 @@ fn show_live_tab(url: &str, state: &Arc<Mutex<AppState>>, content: &UnifiedConte
     let UnifiedContentWebView::RustKit(ref view) = *content;
     chrome_nav_state(chrome, view.can_go_back(), view.can_go_forward());
     chrome_loading(chrome, view.page_loading());
+    note_page_blocks(view, state, chrome);
     sync_shield_to_chrome(state, chrome);
 }
 
@@ -2042,13 +2043,20 @@ fn sync_workspaces_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeU
     }
 }
 
+/// The shown view's blocked-request count, to the shield badge when it changed.
+#[cfg(target_os = "macos")]
+fn note_page_blocks(view: &webview_rustkit::RustKitView, state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
+    let changed = state.lock().is_ok_and(|mut s| s.set_page_blocked(view.blocked_on_page()));
+    if changed {
+        sync_shield_to_chrome(state, chrome);
+    }
+}
+
 fn sync_shield_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
     if let Ok(s) = state.lock() {
-        let stats = s.shield.get_stats();
         let payload = serde_json::json!({
             "enabled": s.shield.is_enabled(),
-            "requests_blocked": stats.requests_blocked,
-            "trackers_blocked": stats.trackers_blocked
+            "requests_blocked": s.page_blocked()
         });
         let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
         chrome.send_state("shield", json);
@@ -3511,14 +3519,10 @@ fn main() {
             .map(|tab| tab.url.to_string())
             .unwrap_or_else(|| NEW_TAB_URL.to_string())
     };
-    // The shield's blocked-request counter and the Settings "shield" switch
-    // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
-    // with MULTI-VIEW-TABS).
+    // The Settings "shield" switch (SHIELD-SETTING-UNWIRED), shared by every
+    // content view (one per tab with MULTI-VIEW-TABS).
     #[cfg(target_os = "macos")]
-    let content_shield = (
-        Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        state.lock().unwrap().shield_switch(),
-    );
+    let content_shield = state.lock().unwrap().shield_switch();
     // RustKit content webview (macOS with rustkit feature, default)
     #[cfg(target_os = "macos")]
     let content_webview = {
@@ -4453,6 +4457,7 @@ fn main() {
                                 let _ = click_proxy.send_event(UserEvent::RecordVisit { url });
                             }
                         }
+                        note_page_blocks(view, &state_for_events, &chrome_for_events);
                         // The page's console lines, and a new tree after it
                         // changed. No clock: the devtools thread wakes the
                         // window when the open panel's view records (T6b).

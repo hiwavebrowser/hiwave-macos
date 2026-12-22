@@ -640,8 +640,8 @@ impl RustKitView {
     /// reading the Settings "shield" switch on every request, so turning it
     /// off reaches this view while it is open (SHIELD-SETTING-UNWIRED), and
     /// the cookie jar every tab shares.
-    pub fn content(window: &Window, bounds: Bounds, shield: (Arc<AtomicU64>, Arc<AtomicBool>)) -> HiWaveResult<Self> {
-        Self::build(window, bounds, content_view_builder(), Some(shield))
+    pub fn content(window: &Window, bounds: Bounds, shield_switch: Arc<AtomicBool>) -> HiWaveResult<Self> {
+        Self::build(window, bounds, content_view_builder(), Some((Arc::new(AtomicU64::new(0)), shield_switch)))
     }
 
     fn build(
@@ -1181,6 +1181,22 @@ impl RustKitView {
             self.harvest();
         }
         std::mem::take(&mut *self.chrome_updates.borrow_mut())
+    }
+
+    /// How many requests the shield has blocked on the page this view shows
+    /// (the shield badge). 0 on a view with no shield.
+    pub fn blocked_on_page(&self) -> u64 {
+        self.blocked_counter.as_ref().map_or(0, |n| n.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// A headless content view with the shield a real one has (tests).
+    #[cfg(test)]
+    pub(crate) fn headless_shielded(bounds: Bounds) -> Self {
+        let counter = Arc::new(AtomicU64::new(0));
+        let interceptor = create_shield_interceptor_with_switch(counter.clone(), Arc::new(AtomicBool::new(true)));
+        let mut view = Self::headless_content_with(content_view_builder().request_interceptor(interceptor), bounds);
+        view.blocked_counter = Some(counter);
+        view
     }
 
     /// The viewhost id the input of this view's NSView is tagged with.

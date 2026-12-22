@@ -978,11 +978,9 @@ fn handle_open_settings(_state: &Arc<Mutex<AppState>>) -> IpcResponse {
 
 fn handle_get_shield_stats(state: &Arc<Mutex<AppState>>) -> IpcResponse {
     let state = state.lock().unwrap();
-    let stats = state.shield.get_stats();
     IpcResponse::success(ShieldStats {
         enabled: state.shield.is_enabled(),
-        requests_blocked: stats.requests_blocked,
-        trackers_blocked: stats.trackers_blocked,
+        requests_blocked: state.page_blocked(),
     })
 }
 

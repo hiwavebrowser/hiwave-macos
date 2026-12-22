@@ -4070,7 +4070,7 @@
         const helpMenuBtn = document.getElementById('helpMenuBtn');
         const helpPanel = document.getElementById('helpPanel');
         let activeDownloadCount = 0;
-        let shieldStats = { requests_blocked: 0, trackers_blocked: 0 };
+        let shieldStats = { requests_blocked: 0 };
         let draggingTabId = null;
         let draggingShelfId = null;
 
@@ -5377,14 +5377,14 @@
             const sidebarBadge = document.getElementById('sidebarShieldBadge');
             const sidebarStatus = document.getElementById('sidebarShieldStatus');
 
-            const count = (shieldStats.requests_blocked || 0) + (shieldStats.trackers_blocked || 0);
+            const count = shieldStats.requests_blocked;
             setText(shieldCount, count);
             setText(sidebarBadge, count);
 
             if (shieldBtn) {
                 setClass(shieldBtn, 'disabled', !shieldEnabled);
                 setTitleAttr(shieldBtn, shieldEnabled
-                    ? `Shield Active\n${shieldStats.requests_blocked} requests blocked\n${shieldStats.trackers_blocked} trackers blocked`
+                    ? `Shield Active\n${count} ${count === 1 ? 'request' : 'requests'} blocked on this page`
                     : 'Shield Disabled - Click to enable');
             }
 
@@ -6150,8 +6150,7 @@
                 if (!stats) return;
                 shieldEnabled = stats.enabled !== false;
                 shieldStats = {
-                    requests_blocked: Number(stats.requests_blocked || 0),
-                    trackers_blocked: Number(stats.trackers_blocked || 0)
+                    requests_blocked: Number(stats.requests_blocked || 0)
                 };
                 updateShieldDisplay();
             },
