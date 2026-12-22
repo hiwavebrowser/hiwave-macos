@@ -1041,8 +1041,11 @@ def rw_pass(ctx, k: int) -> str:
     bad = rw_invalid(b, d)
     if bad:
         return "red: INVALID pass (seat %s; %s)" % (seat, bad)
-    for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
+    fails = rw_fail_notes(k, d)
+    for line in fails:  # only a valid pass's FAILs are worth a judgement
         ctx.log(line)
+    if fails and any(getattr(m, "tip", False) for m in b.members):   # nobody reads a tip run before it lands
+        return "red: %d check(s) failed" % len(fails)
     return "ok"
 
 

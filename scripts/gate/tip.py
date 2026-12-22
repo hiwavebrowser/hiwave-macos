@@ -2,17 +2,23 @@
 """The gate on develop's tip: PRs land one by one, so nothing else runs the full gate over what landed together.
 
     tip.py poll              launchd (tip.plist): queue what this hour calls for (SLOTS); --slot NAME forces one
-    tip.py run [--day]       the job: gate the tip against the last tip (or batch) whose gate was green, every stage,
-                             a red one included; write the report; bank the outputs when green
+    tip.py run [--day]       the job: gate the tip against the last accepted base, every stage, a red one included;
+                             write the report and post the `tip-gate` status
+    tip.py accept N --by URL a person has judged run N's findings (URL: the GitHub comment that says so): bank it as the base
+    tip.py window SLOT       after the 02:00 nightly: post its full real-window result as the `nightly-window` status
+    tip.py accept-window SLOT --by URL   take that night's smaller set of checks as the new floor
     tip.py report RUN_DIR    print a run's report again
 
-One state file, <store>/tip.json: {"good": bank number, "good_sha": develop commit it banked, "last_sha": last gated}.
-A run is skipped when develop has not moved since the last one. Its number is yymmddhh, so its config, run dir and
+Results: GREEN (nothing moved: banked, the next base), NEEDS JUDGING (a finding a person must read: never `success`, never
+banked until `accept`), RED, NOT FINISHED (a stage did not run or the real window was in use: tried again next slot).
+<store>/tip.json: {"good": bank number, "good_sha": the develop commit it banked, "last": {"night": sha, "day": sha}}, the
+last commit each set finished on: the night set covers the day's, never the other way round. A run's number is yymmddhh, so its config, run dir and
 bank sit beside the batches'. The checkout is $GATE_ARTIFACT_DIR/tipgate-wt with its own target (docs/GATES.md).
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -24,15 +30,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import config  # noqa: E402
 import parse  # noqa: E402
 import stages  # noqa: E402
 from store import Store  # noqa: E402
 
 REPO_SLUG = "hiwavebrowser/hiwave-macos"
-SLOTS = {22: "night", 20: "night", 13: "day", 2: "periodic"}   # periodic: the stress nightly and the full real window x2
+SLOTS = {22: "night", 13: "day", 1: "periodic"}   # periodic: the stress nightly and the full real window x2
 DISK_FLOOR_GB = 120        # a run grows its target by up to 40 GB
 TARGET_MAX_GB = 60         # past this the target is dropped and built again
-MIN_GAP_H = 8              # a gate holds the lane jobs: none is queued or run this soon after the last one ended
+MIN_GAP_H = 8              # a gate holds the lane jobs: no gate this soon after a night one, no day gate after any
 KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
 FIRST_TIP = 20000000       # numbers from here up are tip runs, below are batches
 DAY_SKIP = ("campaign", "board")   # they caught nothing in four weeks: once a night is enough
@@ -41,6 +48,15 @@ JOB = """#!/bin/bash
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:$PATH
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false CARGO_INCREMENTAL=0
 exec python "%s" run%s
+"""
+PERIODIC = """#!/bin/bash
+# the 02:00 nightly in clones of its own, then its real-window result to GitHub (queued by scripts/gate/tip.py)
+A=${GATE_ARTIFACT_DIR:-$HOME/repos/gate-state/artifacts}
+[ -d "$A/periodic-repo" ] && export PER_REPO="$A/periodic-repo" PER_W="$A/periodic-wt"
+$HOME/periodic.sh nightly %s; rc=$?
+export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:$PATH
+python "%s" window %s
+exit $rc
 """
 
 
@@ -80,20 +96,22 @@ def queue_job(name: str, body: str) -> bool:
     return True
 
 
-def hours_since_gate(store) -> float | None:
-    """Hours since the last tip gate that got past its merge ended (its run dir's tip.json), or None."""
+def hours_since_gate(store, night_only: bool) -> float | None:
+    """Hours since the last tip gate that ran every stage ended (its run dir's tip.json), or None."""
     ends = []
     for p in (store.root / "runs").glob("batch*/tip.json"):
         try:
-            if "merge" in json.loads((p.parent / "state.json").read_text()).get("done", []):
+            d = json.loads(p.read_text())
+            if not d.get("not_run") and not (night_only and d.get("day")):
                 ends.append(p.stat().st_mtime)
         except (OSError, ValueError):
             continue
     return (time.time() - max(ends)) / 3600 if ends else None
 
 
-def too_soon(store) -> str | None:
-    h = hours_since_gate(store)
+def too_soon(store, slot: str) -> str | None:
+    """The night set is owed every night: only another night gate holds it back, never a day one."""
+    h = hours_since_gate(store, night_only=slot == "night")
     return "a tip gate ended %.1f h ago (under %d h)" % (h, MIN_GAP_H) if h is not None and h < MIN_GAP_H else None
 
 
@@ -104,12 +122,12 @@ def poll(slot: str | None) -> int:
         return 0
     if slot == "periodic":   # same job name as the laptop's trigger, which skips when it is queued: never twice
         name = time.strftime("%Y-%m-%d-02")
-        queue_job("periodic-" + name, "#!/bin/bash\n$HOME/periodic.sh nightly %s\n" % name)
+        queue_job("periodic-" + name, PERIODIC % (name, Path(__file__).resolve(), name))
         return 0
     skip = state_dir() / ("tip-skip-%s-%s" % (time.strftime("%Y%m%d"), slot))   # one slot, by hand; its text says why
-    waiting = sorted(p.name for p in queue_dir().glob("a-gate-tip-*.cmd"))
+    waiting = sorted(p.name for p in queue_dir().glob("a-gate-tip-*.cmd") if slot == "day" or p.name.endswith("-night.cmd"))
     why = "skipped by hand: " + skip.read_text().strip() if skip.exists() else \
-        "%s is still queued or running" % waiting[0] if waiting else too_soon(Store())
+        "%s is still queued or running" % waiting[0] if waiting else too_soon(Store(), slot)
     if why:
         say("no %s gate: %s" % (slot, why))
         return 0
@@ -164,23 +182,45 @@ def alone(wt, run: Path, suite: str, tests: list[str], store) -> dict:
     for t in tests[:20]:
         log = run / "logs" / ("alone-%s-%s.log" % (suite, re.sub(r"\W+", "_", t)[-80:]))
         with open(log, "w") as f:
-            rc = subprocess.run([str(store.cargo), *flaky.flags_only(args).split(), "--", "--exact", t], cwd=str(wt), env=env,
-                                stdout=f, stderr=subprocess.STDOUT, timeout=1800).returncode
+            try:
+                rc = subprocess.run([str(store.cargo), *flaky.flags_only(args).split(), "--", "--exact", t], cwd=str(wt), env=env,
+                                    stdout=f, stderr=subprocess.STDOUT, timeout=600).returncode
+            except subprocess.TimeoutExpired:
+                rc = 1
         out[t] = rc == 0 and parse.named_ok(log.read_text(errors="replace"), t)
     return out
 
 
+def judge_lines(times: str) -> list[str]:
+    """What a batch leaves for a person to read before it lands. Nobody lands a tip, so any of these means no GREEN."""
+    return [l.strip()[:300] for l in times.splitlines() if "NOTE-JUDGE" in l or "RULING IGNORED" in l]
+
+
+def verdict(rc: int, times: str, red: list[str], not_run: list[str]) -> tuple[str, list[str], list[str]]:
+    """(result, red stages, stages that did not run). A real window nobody could use did not run; it did not fail."""
+    if "RED merge" in times and "STOP" in times:   # the tip does not build
+        red = ["merge", *red]
+    if re.search(r"HELD rw\d", times) and "realwindow" in red:
+        red, not_run = [r for r in red if r != "realwindow"], [*not_run, "realwindow"]
+    if red:
+        return "RED", red, not_run
+    if not_run or rc:
+        return "NOT FINISHED", red, not_run
+    return ("NEEDS JUDGING" if judge_lines(times) else "GREEN"), red, not_run
+
+
 def report(run: Path, wt, info: dict, solo: dict) -> str:
     times = last_run_text((run / "times.txt").read_text())
-    red = json.loads((run / "state.json").read_text()).get("red", []) if (run / "state.json").exists() else []
-    done = "GATE DONE" in times
-    lines = ["# Tip gate %d: %s" % (info["number"], "GREEN" if done else "RED"), "",
+    red, not_run, done = info["red"], info["not_run"], info["result"] in ("GREEN", "NEEDS JUDGING")
+    lines = ["# Tip gate %d: %s%s" % (info["number"], info["result"], " (report-only)" if info.get("report_only") else ""), "",
              "develop %s against %s (bank %d), %d landings, %s set, %d min" % (
                  info["head"][:9], info["base"][:9], info["good"], len(info["landings"]), "day" if info["day"] else "night",
                  info["wall_s"] // 60), ""]
     if not done and not red:
         lines += ["The gate stopped before its stages ran:", ""] + \
                  ["- " + l.strip()[:300] for l in times.splitlines() if re.search(r"STOP|PREFLIGHT:", l)] + [""]
+    if not_run:
+        lines += ["**Did not run: %s.**" % ", ".join(not_run), ""]
     crates = suite_crates()
     for name in red:
         lines.append("## RED %s" % name)
@@ -196,18 +236,21 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
             got = landings(wt, info["base"], info["head"], ["crates/" + crates[name]])
             lines.append("- landings that touch crates/%s: %s" % (crates[name], "; ".join(got) or "none"))
         lines.append("")
-    judge = [l.strip()[:300] for l in times.splitlines() if "NOTE-JUDGE" in l]
+    judge = judge_lines(times)
     if judge:
-        lines += ["## To judge by hand", ""] + ["- " + l for l in judge] + [""]
+        lines += ["## To judge by hand", "", "Then `tip.py accept %d --by <the comment's URL>` makes this run the next base." % info["number"], ""]
+        lines += ["- " + l for l in judge] + [""]
     lines += ["## Landings", ""] + ["- " + l for l in info["landings"]] + ["", "Run dir: %s" % run.name, ""]
     return "\n".join(lines)
 
 
-def post_status(sha: str, ok: bool, desc: str) -> None:
-    r = subprocess.run(["gh", "api", "-X", "POST", "repos/%s/statuses/%s" % (REPO_SLUG, sha), "-f", "context=tip-gate",
-                        "-f", "state=" + ("success" if ok else "failure"), "-f", "description=" + desc[:140]],
-                       capture_output=True, text=True, timeout=60)
-    say("status tip-gate on %s: %s%s" % (sha[:9], desc[:140], "" if r.returncode == 0 else " (NOT POSTED: %s)" % r.stderr.strip()[:120]))
+STATES = {"GREEN": "success", "NEEDS JUDGING": "pending", "NOT FINISHED": "error", "RED": "failure"}
+
+
+def post_status(sha: str, state: str, desc: str, context: str = "tip-gate") -> None:
+    r = subprocess.run(["gh", "api", "-X", "POST", "repos/%s/statuses/%s" % (REPO_SLUG, sha), "-f", "context=" + context,
+                        "-f", "state=" + state, "-f", "description=" + desc[:140]], capture_output=True, text=True, timeout=60)
+    say("status %s on %s: %s %s%s" % (context, sha[:9], state, desc[:140], "" if r.returncode == 0 else " (NOT POSTED: %s)" % r.stderr.strip()[:120]))
 
 
 def dir_gb(p: Path) -> int:
@@ -215,13 +258,46 @@ def dir_gb(p: Path) -> int:
     return int(out[0]) >> 20 if out else 0
 
 
+def bank(store, st: dict, number: int, head: str) -> bool:
+    if subprocess.run([sys.executable, str(HERE / "gate.py"), "bank", str(number), "--offline"]).returncode:
+        return False
+    st.update(good=number, good_sha=head)
+    return True
+
+
+def owed(st: dict, head: str, day: bool) -> bool:
+    """Whether this set still has to run on `head`: a night run covers the day set, a day run does not cover the night's."""
+    last = st.get("last") or {}
+    return head not in ((last.get("night"), last.get("day")) if day else (last.get("night"),))
+
+
 def run(day: bool, post: bool) -> int:
+    """One run at a time; whatever goes wrong still leaves a report and an `error` status."""
+    with open(state_dir() / "tip.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say("NOT RUN: another tip run holds the checkout")
+            return 1
+        at = {}
+        try:
+            return run_locked(day, post, at)
+        except Exception as e:  # noqa: BLE001
+            text = "# Tip gate: NOT FINISHED\n\n%s: %s\n" % (type(e).__name__, str(e)[:400])
+            print(text)
+            (state_dir() / "tip-latest.md").write_text(text)
+            if post and at.get("head"):
+                post_status(at["head"], "error", "NOT FINISHED: %s in the gate tool" % type(e).__name__)
+            return 1
+
+
+def run_locked(day: bool, post: bool, at: dict) -> int:
     store, wt = Store(), checkout()
     sp = store.root / "tip.json"
-    st = json.loads(sp.read_text())
     git(wt, "fetch", "-q", "origin", "develop")
-    head = git(wt, "rev-parse", "FETCH_HEAD")
-    if head == st.get("last_sha"):
+    head = at["head"] = git(wt, "rev-parse", "FETCH_HEAD")
+    st = json.loads(sp.read_text())
+    if not owed(st, head, day):
         say("skipped: develop has not moved since %s was gated" % head[:9])
         return 0
     target = wt / "target"
@@ -230,28 +306,32 @@ def run(day: bool, post: bool) -> int:
         shutil.rmtree(target)
     free = shutil.disk_usage(wt).free >> 30
     if free < DISK_FLOOR_GB:
-        say("NOT RUN: %d GB free, needs %d" % (free, DISK_FLOOR_GB))
-        return 1
+        raise RuntimeError("%d GB free, needs %d" % (free, DISK_FLOOR_GB))
     number = int(time.strftime("%y%m%d%H"))
     good, base = st["good"], st["good_sha"]
     rd = store.run_dir(number)
     if rd.exists():
-        say("NOT RUN: %s exists" % rd.name)
-        return 1
+        raise RuntimeError("%s exists" % rd.name)
+    floors = counts((store.run_dir(good) / "times.txt").read_text())
+    if not floors:   # without them the counts stage has nothing to check and passes
+        raise RuntimeError("no test counts in the base run %d" % good)
     git(wt, "checkout", "-q", "--detach", base)
-    prev = store.run_dir(good) / "times.txt"
     cfg = store.config(number)
-    cfg.write_text(config_text(number, good, base, git(wt, "rev-parse", base + "^{tree}"), head, wt,
-                               counts(prev.read_text()) if prev.exists() else {}, day))
-    info = {"number": number, "good": good, "base": base, "head": head, "day": day, "landings": landings(wt, base, head)}
+    cfg.write_text(config_text(number, good, base, git(wt, "rev-parse", base + "^{tree}"), head, wt, floors, day))
+    hold = state_dir() / ("tip-report-only-" + time.strftime("%Y%m%d"))   # by hand: this day's runs set no base
+    info = {"number": number, "good": good, "base": base, "head": head, "day": day, "landings": landings(wt, base, head),
+            "report_only": hold.exists()}
     say("tip %s against %s (bank %d): %d landings" % (head[:9], base[:9], good, len(info["landings"])))
     t0 = time.time()
-    gate = [sys.executable, str(HERE / "gate.py")]
-    rc = subprocess.run(gate + ["run", str(number), "--offline", "--lanes", "--keep-going"]).returncode
+    rc = subprocess.run([sys.executable, str(HERE / "gate.py"), "run", str(number), "--offline", "--lanes", "--keep-going"]).returncode
     info["wall_s"] = int(time.time() - t0)
-    red = json.loads((rd / "state.json").read_text()).get("red", []) if (rd / "state.json").exists() else []
+    times = last_run_text((rd / "times.txt").read_text())
+    state = json.loads((rd / "state.json").read_text()) if (rd / "state.json").exists() else {}
+    red = state.get("red", [])
+    not_run = [n for n, _, _ in stages.stages(config.load(cfg)) if n not in state.get("done", []) and n not in red]
+    info["result"], info["red"], info["not_run"] = verdict(rc, times, red, not_run)
     solo = {}
-    for name in red:
+    for name in info["red"]:
         log = rd / "logs" / (name + ".log")
         failed = parse.failed_tests(log.read_text(errors="replace")) if name in suite_crates() and log.exists() else []
         if failed:
@@ -259,19 +339,89 @@ def run(day: bool, post: bool) -> int:
     (rd / "tip.json").write_text(json.dumps({**info, "solo": solo}, indent=1))
     text = report(rd, wt, info, solo)
     (rd / "report.md").write_text(text)
-    latest = state_dir() / "tip-latest.md"
-    latest.write_text(text)
+    (state_dir() / "tip-latest.md").write_text(text)
     print(text)
-    if rc == 0 and subprocess.run(gate + ["bank", str(number), "--offline"]).returncode == 0:
-        st.update(good=number, good_sha=head)
-    ran = rc == 0 or bool(red)
-    if ran:   # a run that stopped before its stages (a build error, a dirty checkout) is tried again next time
-        st["last_sha"] = head
+    if info["result"] == "GREEN" and not info["report_only"]:
+        bank(store, st, number, head)
+    if not info["not_run"]:   # an unfinished run is owed again
+        st.setdefault("last", {})["day" if day else "night"] = head
     sp.write_text(json.dumps(st, indent=1))
     if post:
-        post_status(head, rc == 0, "GREEN against %s" % base[:9] if rc == 0 else "RED: %s" % (", ".join(red) or "stopped before the stages"))
+        n = len(judge_lines(times))
+        desc = {"RED": "RED: " + ", ".join(info["red"]), "GREEN": "GREEN against " + base[:9], "NEEDS JUDGING": "NEEDS JUDGING: %d finding(s) for a person" % n,
+                "NOT FINISHED": "NOT FINISHED: " + ", ".join(info["not_run"] or ["stopped"])}[info["result"]]
+        state_ = STATES[info["result"]] if not (info["report_only"] and info["result"] == "GREEN") else "pending"
+        post_status(head, state_, ("report-only, " if info["report_only"] else "") + desc)
     prune_runs(store, keep=(number, st["good"]))
-    return rc
+    return 0 if info["result"] == "GREEN" else 1
+
+
+APPROVAL = re.compile(r"^https://github\.com/%s/(pull|issues|commit)/\S+#\S+$" % REPO_SLUG)
+
+
+def accept(number: int, by: str) -> int:
+    """A person judged a run that only had findings to judge: bank it. RED or unfinished runs are never accepted."""
+    store = Store()
+    sp, rd = store.root / "tip.json", store.run_dir(number)
+    st, info = json.loads(sp.read_text()), json.loads((rd / "tip.json").read_text())
+    if not APPROVAL.match(by):
+        say("--by must be the GitHub comment that judges the findings")
+        return 2
+    if info["result"] not in ("NEEDS JUDGING", "GREEN") or number <= st["good"]:
+        say("not accepted: run %d is %s, the base is %d" % (number, info["result"], st["good"]))
+        return 1
+    if not bank(store, st, number, info["head"]):
+        return 1
+    st["accepted"] = {"number": number, "by": by}
+    sp.write_text(json.dumps(st, indent=1))
+    post_status(info["head"], "success", "judged and accepted: " + by)
+    return 0
+
+
+def window_result(slot_dir: Path, floor: list[str] | None) -> tuple[str, str, list[str]]:
+    """(GitHub state, description, check names) of the 02:00 nightly's two full real-window passes. A pass counts when its
+    seat was awake and everything ran; every FAIL with no known blocker is a failure; checks gone since the last accepted
+    night need a person (605 assertions became 596 on 2026-12-21 when #2102 removed the WebKit window's)."""
+    names, fails, notes = set(), [], []
+    for k in (1, 2):
+        try:
+            d = json.loads((slot_dir / ("rw%d" % k) / "result.json").read_text())
+        except (OSError, ValueError):
+            return "error", "pass %d left no result" % k, []
+        seat, tally = d.get("seat") or {}, d.get("tally") or {}
+        if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False or tally.get("NOT RUN"):
+            return "error", "pass %d is not valid (display asleep, locked, or %s checks not run)" % (k, tally.get("NOT RUN")), []
+        rows = d.get("assertions") or []
+        names |= {"%s: %s" % (a.get("check"), a.get("name")) for a in rows if a.get("status") in ("PASS", "FAIL")}
+        fails += ["%s: %s" % (a.get("check"), a.get("name")) for a in rows if a.get("status") == "FAIL" and not a.get("blocked_by")]
+        notes.append("%s/%s" % (tally.get("PASS"), sum(tally.get(t) or 0 for t in ("PASS", "FAIL"))))
+    head = "full real window x2: %s" % ", ".join(notes)
+    if fails:
+        return "failure", "%s; FAIL %s" % (head, "; ".join(sorted(set(fails)))), sorted(names)
+    gone = sorted(set(floor or []) - names)
+    if gone:
+        return "pending", "%s; NEEDS JUDGING: %d checks gone: %s" % (head, len(gone), "; ".join(gone)), sorted(names)
+    return "success", head, sorted(names)
+
+
+def window(slot: str, by: str | None = None) -> int:
+    store, d = Store(), Path(os.environ.get("PER_HOME", Path.home())) / "periodic" / slot
+    fp = store.root / "window-floor.json"
+    try:
+        sha = json.loads((d / "summary.json").read_text())["develop"]
+    except (OSError, ValueError, KeyError):
+        sha = json.loads((d.parent / "last.json").read_text())["sha"]
+    state, desc, names = window_result(d, json.loads(fp.read_text())["names"] if fp.exists() else None)
+    if by and state == "pending":
+        if not APPROVAL.match(by):
+            say("--by must be the GitHub comment that says why the checks went")
+            return 2
+        state, desc = "success", "accepted: " + by
+    if state == "success":
+        fp.write_text(json.dumps({"slot": slot, "by": by, "names": names}, indent=1))
+    (state_dir() / "window-latest.md").write_text("# Full real window, nightly %s: %s\n\n%s\n" % (slot, state, desc))
+    post_status(sha, state, desc, "nightly-window")
+    return 0 if state == "success" else 1
 
 
 def prune_runs(store, keep) -> None:
@@ -290,10 +440,21 @@ def main(argv=None) -> int:
     r = sub.add_parser("run")
     r.add_argument("--day", action="store_true", help="without the campaign and the UI board")
     r.add_argument("--no-post", action="store_true")
+    c = sub.add_parser("accept")
+    c.add_argument("number", type=int)
+    c.add_argument("--by", required=True)
+    sub.add_parser("window").add_argument("slot")
+    w = sub.add_parser("accept-window")
+    w.add_argument("slot")
+    w.add_argument("--by", required=True)
     sub.add_parser("report").add_argument("run_dir")
     a = ap.parse_args(argv)
     if a.cmd == "poll":
         return poll(a.slot)
+    if a.cmd == "accept":
+        return accept(a.number, a.by)
+    if a.cmd in ("window", "accept-window"):
+        return window(a.slot, getattr(a, "by", None))
     if a.cmd == "report":
         rd = Path(a.run_dir)
         d = json.loads((rd / "tip.json").read_text())

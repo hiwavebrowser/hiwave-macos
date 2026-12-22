@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The full gate on develop's tip (scripts/gate/tip.py): 22:30 every stage, 13:00 without the campaign and UI board.
-     None is queued while one waits or runs, or within 8 h of the last one's end; $GATE_STATE_DIR/tip-skip-<yyyymmdd>-<slot> skips one.
-     02:10 queues the stress nightly with the full real window x2 ($HOME/periodic.sh), which a laptop used to trigger.
+     The night set is owed every night; a day gate is not queued within 8 h of any gate. By hand, in $GATE_STATE_DIR:
+     tip-skip-<yyyymmdd>-<night|day> skips one, tip-report-only-<yyyymmdd> lets that day's runs set no base.
+     01:50 queues the stress nightly with the full real window x2 ($HOME/periodic.sh), which a laptop used to trigger.
      A tip gate is skipped when develop has not moved since the last one. Jobs go in the serial queue, behind what is there.
      Install on the gate machine (launchd does not expand $HOME), from a clone kept on develop:
        sed "s|__HOME__|$HOME|g; s|__REPO__|<that clone>|g" scripts/gate/tip.plist > ~/Library/LaunchAgents/com.hiwave.tip-gate.plist
@@ -21,7 +22,7 @@
   <array>
     <dict><key>Hour</key><integer>22</integer><key>Minute</key><integer>30</integer></dict>
     <dict><key>Hour</key><integer>13</integer><key>Minute</key><integer>0</integer></dict>
-    <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>10</integer></dict>
+    <dict><key>Hour</key><integer>1</integer><key>Minute</key><integer>50</integer></dict>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

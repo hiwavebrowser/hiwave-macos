@@ -150,11 +150,13 @@ class Report(unittest.TestCase):
             (run / "state.json").write_text(json.dumps({"red": ["net"]}))
             (run / "logs/net.log").write_text("test a::b ... FAILED\n\nfailures:\n    a::b\n\ntest result: FAILED. 1 passed; 1 failed;\n")
             info = {"number": 1, "good": 2, "base": base, "head": git(wt, "rev-parse", "HEAD"), "day": False,
-                    "landings": tip.landings(wt, base, "HEAD"), "wall_s": 60}
+                    "landings": tip.landings(wt, base, "HEAD"), "wall_s": 60,
+                    "result": "RED", "red": ["net"], "not_run": ["wpt"]}
             text = tip.report(run, wt, info, {"net": {"a::b": False}})
             self.assertIn("a::b (fails alone too)", text)
             self.assertIn("touch crates/rustkit-net: #11 title 11\n", text)
             self.assertNotIn("RED js", text)
+            self.assertIn("Did not run: wpt", text)
 
     def test_the_floors_are_the_last_green_runs_counts(self):
         self.assertEqual(tip.counts("  count engine: 3801 (floor 3786)\n  count js: 401 (floor 401)\n"), {"engine": 3801, "js": 401})
@@ -164,36 +166,51 @@ class Queue(unittest.TestCase):
     def env(self, d):
         return mock.patch.dict(os.environ, {"GATE_QUEUE_DIR": d, "GATE_STATE_DIR": d, "HIWAVE_GATE_STORE": d + "/store"})
 
-    def test_no_gate_is_queued_within_8_hours_of_the_last_beside_a_waiting_one_or_when_skipped(self):
+    def gate_ended(self, d, hours_ago, day=False, **info):
+        import time
+        run = Path(d) / "store/runs/batch26122120"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "tip.json").write_text(json.dumps({"day": day, "not_run": [], **info}))
+        at = time.time() - hours_ago * 3600
+        os.utime(run / "tip.json", (at, at))
+
+    def queued(self, d, slot):
+        for j in Path(d).glob("a-gate-tip-*.cmd"):
+            j.unlink()
+        tip.poll(slot)
+        return [j.name for j in Path(d).glob("a-gate-tip-*.cmd")]
+
+    def test_a_day_gate_waits_8_hours_after_any_gate_and_the_night_set_is_owed_every_night(self):
+        with tempfile.TemporaryDirectory() as d, self.env(d):
+            (Path(d) / "done").mkdir()
+            self.gate_ended(d, 1, day=True)
+            self.assertEqual(self.queued(d, "day"), [])
+            self.assertEqual(len(self.queued(d, "night")), 1)      # a day gate never stands in for the night's
+            self.gate_ended(d, 1)
+            self.assertEqual(self.queued(d, "night"), [])
+            self.gate_ended(d, 9)
+            self.assertEqual(len(self.queued(d, "day")), 1)
+            self.gate_ended(d, 1, not_run=["wpt"])
+            self.assertEqual(len(self.queued(d, "night")), 1)      # an unfinished run is no gate
+
+    def test_a_waiting_day_gate_does_not_hold_the_night_one_and_a_parked_or_skipped_one_is_ignored(self):
         import time
         with tempfile.TemporaryDirectory() as d, self.env(d):
             (Path(d) / "done").mkdir()
-            run = Path(d) / "store/runs/batch26122120"
-            run.mkdir(parents=True)
-            (run / "tip.json").write_text("{}")
-            (run / "state.json").write_text('{"done": ["merge"], "red": ["js"]}')
-            jobs = lambda: list(Path(d).glob("a-gate-tip-*.cmd"))  # noqa: E731
-            tip.poll("night")
-            self.assertEqual(jobs(), [])   # a RED gate counts: it answered
-            old = time.time() - 9 * 3600
-            os.utime(run / "tip.json", (old, old))
-            skip = Path(d) / ("tip-skip-%s-night" % time.strftime("%Y%m%d"))
-            skip.write_text("lanes needed")
-            tip.poll("night")
-            self.assertEqual(jobs(), [])
-            skip.unlink()
-            tip.poll("night")
-            self.assertEqual(len(jobs()), 1)
             tip.poll("day")
-            self.assertEqual(len(jobs()), 1)
+            tip.poll("night")
+            self.assertEqual(len(list(Path(d).glob("a-gate-tip-*.cmd"))), 2)
+            for j in Path(d).glob("a-gate-tip-*.cmd"):
+                j.rename(str(j) + ".parked")
+            self.assertEqual(len(self.queued(d, "day")), 1)
+            (Path(d) / ("tip-skip-%s-night" % time.strftime("%Y%m%d"))).write_text("lanes needed")
+            self.assertEqual(self.queued(d, "night"), [])
 
-    def test_a_run_that_stopped_before_its_merge_does_not_hold_the_next(self):
-        with tempfile.TemporaryDirectory() as d, self.env(d):
-            run = Path(d) / "store/runs/batch26122120"
-            run.mkdir(parents=True)
-            (run / "tip.json").write_text("{}")
-            (run / "state.json").write_text('{"done": []}')
-            self.assertIsNone(tip.too_soon(Store()))
+    def test_a_day_run_does_not_cover_the_night_set_on_the_same_commit(self):
+        self.assertTrue(tip.owed({"last": {"day": A}}, A, day=False))
+        self.assertFalse(tip.owed({"last": {"night": A}}, A, day=True))
+        self.assertFalse(tip.owed({"last": {"night": A}}, A, day=False))
+        self.assertTrue(tip.owed({}, A, day=True))
 
     def test_a_slot_queues_one_gate_job_once(self):
         with tempfile.TemporaryDirectory() as d, self.env(d):
@@ -215,6 +232,116 @@ class Queue(unittest.TestCase):
             job = next(Path(d).glob("*.cmd"))
             self.assertRegex(job.name, r"^periodic-\d{4}-\d\d-\d\d-02\.cmd$")
             self.assertIn("periodic.sh nightly", job.read_text())
+            self.assertRegex(job.read_text(), r"tip\.py\" window \d{4}-")
+
+
+class Verdict(unittest.TestCase):
+    def test_findings_for_a_person_are_never_green(self):
+        for line in ("NOTE-JUDGE A/B google: MOVER", "NOTE-JUDGE board mover x changes at ['0']", "RULING IGNORED (correctness: x) y"):
+            v = tip.verdict(0, "[1] GATE START\n[2] %s\n[3] GATE DONE\n" % line, [], [])[0]
+            self.assertEqual(v, "NEEDS JUDGING", line)
+        self.assertEqual(tip.verdict(0, "GATE DONE", [], [])[0], "GREEN")
+        self.assertEqual([r for r, s in tip.STATES.items() if s == "success"], ["GREEN"])
+
+    def test_red_wins_and_a_run_with_stages_missing_is_not_finished(self):
+        self.assertEqual(tip.verdict(1, "NOTE-JUDGE x", ["js"], [])[0], "RED")
+        self.assertEqual(tip.verdict(1, "", [], ["wpt"])[0], "NOT FINISHED")
+        self.assertEqual(tip.verdict(1, "RED merge; GATE STOP", [], ["merge", "js"])[:2], ("RED", ["merge"]))
+
+    def test_a_window_nobody_could_use_did_not_run_and_did_not_fail(self):
+        self.assertEqual(tip.verdict(1, "HELD rw1: held: the machine was in use", ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+
+    def test_a_failed_check_in_a_tip_runs_real_window_is_red(self):
+        body = Path(stages.__file__).read_text()
+        body = body[body.index("def rw_pass"):body.index("def rw_fail_notes")]
+        self.assertIn('if fails and any(getattr(m, "tip", False)', body)
+
+
+class Run(unittest.TestCase):
+    """run() with git, the gate and GitHub replaced: what is banked, remembered and posted."""
+
+    def go(self, d, result_line="", done_all=True, report_only=False, boom=False, floors="  count js: 5 (floor 5)\n"):
+        import time
+        root = Path(d) / "store"
+        (root / "runs/batch265").mkdir(parents=True, exist_ok=True)
+        (root / "batches").mkdir(exist_ok=True)
+        (root / "runs/batch265/times.txt").write_text(floors)
+        (root / "tip.json").write_text(json.dumps({"good": 265, "good_sha": A}))
+        wt = Path(d) / "artifacts/tipgate-wt"
+        wt.mkdir(parents=True, exist_ok=True)
+        if report_only:
+            (Path(d) / ("tip-report-only-" + time.strftime("%Y%m%d"))).write_text("x")
+        posts, banked = [], []
+
+        def fake_run(cmd, **k):
+            if "bank" in cmd:
+                banked.append(cmd[3])
+            elif "run" in cmd:
+                if boom:
+                    raise OSError("disk went away")
+                n = cmd[3]
+                rd = root / "runs" / ("batch" + n)
+                rd.mkdir(parents=True)
+                names = [s[0] for s in stages.stages(config.load(root / "batches" / ("batch%s.toml" % n)))]
+                (rd / "state.json").write_text(json.dumps({"done": names if done_all else names[:3], "red": []}))
+                (rd / "times.txt").write_text("[1] GATE START\n%s\n[2] GATE DONE\n" % result_line)
+            return mock.Mock(returncode=0)
+        env = {"GATE_STATE_DIR": d, "GATE_ARTIFACT_DIR": d + "/artifacts", "HIWAVE_GATE_STORE": str(root)}
+        with mock.patch.dict(os.environ, env), mock.patch.object(tip, "git", lambda wt, *a: C if a[0] == "rev-parse" else ""), \
+                mock.patch.object(tip.subprocess, "run", fake_run), mock.patch.object(tip, "DISK_FLOOR_GB", 0), \
+                mock.patch.object(tip, "post_status", lambda sha, state, desc, context="tip-gate": posts.append((state, desc))):
+            tip.run(False, True)
+        return posts, banked, json.loads((root / "tip.json").read_text())
+
+    def test_a_clean_run_is_banked_and_posted_as_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            posts, banked, st = self.go(d)
+            self.assertEqual((posts[0][0], len(banked), st["good_sha"], st["last"]), ("success", 1, C, {"night": C}))
+
+    def test_a_run_with_a_finding_to_judge_is_neither_success_nor_the_next_base(self):
+        with tempfile.TemporaryDirectory() as d:
+            posts, banked, st = self.go(d, "NOTE-JUDGE A/B google: MOVER")
+            self.assertEqual((posts[0][0], banked, st["good_sha"]), ("pending", [], A))
+            self.assertIn("NEEDS JUDGING: 1", posts[0][1])
+
+    def test_a_report_only_day_sets_no_base_and_posts_no_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            posts, banked, st = self.go(d, report_only=True)
+            self.assertEqual((posts[0][0], banked, st["good"]), ("pending", [], 265))
+
+    def test_an_unfinished_run_is_an_error_and_is_owed_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            posts, banked, st = self.go(d, done_all=False)
+            self.assertEqual((posts[0][0], banked, st.get("last")), ("error", [], None))
+
+    def test_a_crash_in_the_tool_and_missing_floors_say_so(self):
+        for kw in ({"boom": True}, {"floors": "nothing\n"}):
+            with tempfile.TemporaryDirectory() as d:
+                posts, banked, _ = self.go(d, **kw)
+                self.assertEqual((posts[0][0], banked), ("error", []))
+                self.assertIn("NOT FINISHED", (Path(d) / "tip-latest.md").read_text())
+
+
+class Window(unittest.TestCase):
+    def result(self, d, names, fail=None, seat=(False, False), not_run=0):
+        for k in (1, 2):
+            (Path(d) / ("rw%d" % k)).mkdir(exist_ok=True)
+            rows = [{"check": n, "name": "x", "status": "FAIL" if n == fail else "PASS"} for n in names]
+            (Path(d) / ("rw%d" % k) / "result.json").write_text(json.dumps({"seat": {"display_asleep": seat[0], "screen_locked": seat[1]},
+                "tally": {"PASS": len(names) - bool(fail), "FAIL": int(bool(fail)), "NOT RUN": not_run}, "assertions": rows}))
+        return Path(d)
+
+    def test_the_full_set_passes_fails_shrinks_or_did_not_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = lambda *a, floor=None, **k: tip.window_result(self.result(d, *a, **k), floor)  # noqa: E731
+            state, desc, names = w(["a", "b"])
+            self.assertEqual((state, desc), ("success", "full real window x2: 2/2, 2/2"))
+            self.assertEqual(w(["a", "b"], fail="b")[0], "failure")
+            state, desc, _ = w(["a"], floor=names)
+            self.assertEqual(state, "pending")
+            self.assertIn("1 checks gone: b: x", desc)
+            self.assertEqual(w(["a"], seat=(True, False))[0], "error")
+            self.assertEqual(w(["a"], not_run=3)[0], "error")
 
 
 if __name__ == "__main__":
