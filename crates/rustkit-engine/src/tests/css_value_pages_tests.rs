@@ -34,6 +34,13 @@ fn css_calc_numbers_match_chromium() {
     assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_calc_number_cases.json"));
 }
 
+/// The math functions, in properties that take a length, a number, a number or
+/// a percentage, and a colour channel; and what happens where types meet.
+#[test]
+fn css_math_functions_match_chromium() {
+    assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_math_function_cases.json"));
+}
+
 /// `unset` after `font` takes the parent's line height, not `font`'s `normal`,
 /// and a viewport unit with no viewport is no value at all.
 #[test]

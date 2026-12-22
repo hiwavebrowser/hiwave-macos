@@ -1,0 +1,618 @@
+{
+ "oracle": "",
+ "source": "The math functions of css-values-4 section 10 and how their types mix. Pages are synthetic; chrome is written by declaration_list_log.mjs --write.",
+ "cases": [
+  {
+   "name": "width: round(23px,5px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(23px,5px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: round(up,23px,5px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(up,23px,5px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: round(down,-23px,5px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(down,-23px,5px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: round(to-zero,-23px,-5px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(to-zero,-23px,-5px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: mod(23px,5px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:mod(23px,5px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: mod(-23px,5px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:mod(-23px,5px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: rem(-23px,5px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:rem(-23px,5px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: round(23px,0px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(23px,0px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: round(20px,3)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(20px,3)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: round(20px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(20px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*sin(90deg))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*sin(90deg))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*sin(1))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*sin(1))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*cos(0))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*cos(0))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px + 10px*cos(90deg))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px + 10px*cos(90deg))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*tan(45deg))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*tan(45deg))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(1px*tan(90deg))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(1px*tan(90deg))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*pow(2,3))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*pow(2,3))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*sqrt(16))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*sqrt(16))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*log(8,2))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*log(8,2))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*log(e))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*log(e))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*exp(0))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*exp(0))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*sign(5px))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*sign(5px))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*sign(2em - 50px) + 50px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*sign(2em - 50px) + 50px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(1px*atan2(1,1)/1rad)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(1px*atan2(1,1)/1rad)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(100px*asin(1)/1rad)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(100px*asin(1)/1rad)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(100px*acos(0)/90deg)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(100px*acos(0)/90deg)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(100px*atan2(1px,1px)/1rad)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(100px*atan2(1px,1px)/1rad)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(100px*atan2(1em,1px)/1rad)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(100px*atan2(1em,1px)/1rad)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: hypot(30px,40px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:hypot(30px,40px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: hypot(3em,4em)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:hypot(3em,4em)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: hypot(1em,3px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:hypot(1em,3px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: hypot(30%,40%)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:hypot(30%,40%)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: abs(-20px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:abs(-20px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: abs(-2em)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:abs(-2em)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: abs(2em - 50px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:abs(2em - 50px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: abs(-10%)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:abs(-10%)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*pi)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*pi)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*e)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*e)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: -webkit-calc(10px + 20px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:-webkit-calc(10px + 20px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: CALC(1PX + 2Px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:CALC(1PX + 2Px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(6px/* by */*2)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(6px/* by */*2)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(1px + 1)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(1px + 1)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(0 + 10px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(0 + 10px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: max(0,10px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:max(0,10px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: max(0px,10px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:max(0px,10px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: clamp(0,5px,10px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:clamp(0,5px,10px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(5)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(5)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(1px + 1deg)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(1px + 1deg)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*2px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*2px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*2px/1px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*2px/1px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*(10px/2px))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*(10px/2px))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*(3em/1em))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*(3em/1em))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*(3em/1px))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*(3em/1px))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*(100%/50%))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*(100%/50%))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*(100%/50px))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*(100%/50px))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px/0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px/0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(-10px/0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(-10px/0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10%/0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10%/0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(0px/0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(0px/0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(infinity*1px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(infinity*1px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(infinity*1em)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(infinity*1em)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(infinity*1rem)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(infinity*1rem)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(infinity*1vw)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(infinity*1vw)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(infinity*1%)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(infinity*1%)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(nan*1px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(nan*1px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: max(5px,nan*1px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:max(5px,nan*1px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: clamp(none,30px,20px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:clamp(none,30px,20px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: clamp(10px,5px,none)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:clamp(10px,5px,none)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(-pi*-1px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(-pi*-1px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(10px*-pi)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(10px*-pi)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc(1px + 2px",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(1px + 2px}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "font-size: calc(10px*pow(2,2))",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;font-size:11px;font-size:calc(10px*pow(2,2))}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-size')",
+   "chrome": ""
+  },
+  {
+   "name": "font-size: round(23px,5px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;font-size:11px;font-size:round(23px,5px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-size')",
+   "chrome": ""
+  },
+  {
+   "name": "font-size: hypot(3em,4em)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;font-size:11px;font-size:hypot(3em,4em)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-size')",
+   "chrome": ""
+  },
+  {
+   "name": "font-size: abs(-2em)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;font-size:11px;font-size:abs(-2em)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-size')",
+   "chrome": ""
+  },
+  {
+   "name": "font-size: calc(infinity*1em)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;font-size:11px;font-size:calc(infinity*1em)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-size')",
+   "chrome": ""
+  },
+  {
+   "name": "font-size: max(0,20px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;font-size:11px;font-size:max(0,20px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-size')",
+   "chrome": ""
+  },
+  {
+   "name": "line-height: round(1.23,.5)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;line-height:33px;line-height:round(1.23,.5)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('line-height')",
+   "chrome": ""
+  },
+  {
+   "name": "line-height: sqrt(4)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;line-height:33px;line-height:sqrt(4)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('line-height')",
+   "chrome": ""
+  },
+  {
+   "name": "line-height: calc(1px + 1)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;line-height:33px;line-height:calc(1px + 1)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('line-height')",
+   "chrome": ""
+  },
+  {
+   "name": "line-height: hypot(3,4)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;line-height:33px;line-height:hypot(3,4)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('line-height')",
+   "chrome": ""
+  },
+  {
+   "name": "line-height: mod(7,4)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;line-height:33px;line-height:mod(7,4)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('line-height')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: sin(30deg)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:sin(30deg)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: min(.5,1)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:min(.5,1)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: clamp(0,.3,1)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:clamp(0,.3,1)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: max(20%,30%)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:max(20%,30%)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: abs(-.5)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:abs(-.5)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: mod(1.75,1)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:mod(1.75,1)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: calc(20% + .1)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:calc(20% + .1)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: calc(1/0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:calc(1/0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: calc(0/0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:calc(0/0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "opacity: pow(.5,2)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;opacity:.77;opacity:pow(.5,2)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('opacity')",
+   "chrome": ""
+  },
+  {
+   "name": "color: rgb(calc(255*sin(90deg)) 0 0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:rgb(calc(255*sin(90deg)) 0 0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  },
+  {
+   "name": "color: rgb(mod(260,250) 0 0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:rgb(mod(260,250) 0 0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  },
+  {
+   "name": "color: rgb(round(up,10.2) 0 0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:rgb(round(up,10.2) 0 0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  },
+  {
+   "name": "color: rgb(hypot(30,40) 0 0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:rgb(hypot(30,40) 0 0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  },
+  {
+   "name": "color: rgb(round(50.4%,1%) 0 0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:rgb(round(50.4%,1%) 0 0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  },
+  {
+   "name": "color: rgb(round(50.4%) 0 0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:rgb(round(50.4%) 0 0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  },
+  {
+   "name": "color: hsl(atan2(1,0) 100% 50%)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:hsl(atan2(1,0) 100% 50%)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  },
+  {
+   "name": "color: rgb(calc(1px/1px*9) 0 0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:rgb(calc(1px/1px*9) 0 0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  },
+  {
+   "name": "color: rgb(pow(2,3) 0 0)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;color:rgb(7, 7, 7);color:rgb(pow(2,3) 0 0)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('color')",
+   "chrome": ""
+  }
+ ]
+}

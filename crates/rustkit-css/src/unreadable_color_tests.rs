@@ -13,8 +13,8 @@ fn relative_colour_and_unread_math_are_unreadable_not_junk() {
         "rgb(from red r g b)",
         "rgb(from red r g b / 50%)",
         "hsl(from red h s l)",
-        "rgb(mod(5, 3) 0 0)",
-        "rgb(sin(1) 0 0)",
+        "rgb(calc(20 * sibling-index()) 0 0)",
+        "rgb(calc(progress(5, 0, 10) * 9) 0 0)",
         "rgba(from blue r g b / alpha)",
     ] {
         assert!(
@@ -48,6 +48,8 @@ fn a_colour_this_parser_reads_is_not_unreadable() {
         "rgb(1, 2, 3)",
         "hsl(210 40% 50%)",
         "rgb(calc(1 + 2) 0 0)",
+        "rgb(mod(5, 3) 0 0)",
+        "rgb(sin(1) 0 0)",
     ] {
         assert!(
             !is_unreadable_color_function(value),

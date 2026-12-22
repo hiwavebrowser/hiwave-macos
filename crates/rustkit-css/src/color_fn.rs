@@ -9,17 +9,17 @@
 //! As in Chromium 143, the first separator that is a comma makes the whole
 //! function legacy (`rgb(1 2, 3)` is legacy; `rgb(1, 2 3)` is invalid).
 //! Channels clamp to 0..=255 and round; alpha clamps to 0..=1; numbers out
-//! of range clamp rather than refuse. `calc()`, `min()`, `max()`, `clamp()`,
-//! `abs()`, `sign()`, `round()` and the constants `pi`, `e`, `infinity`,
-//! `nan` work in any slot. Comments are skipped.
+//! of range clamp rather than refuse. The math functions (`math.rs`) work in
+//! any slot. Comments are skipped.
 //!
 //! A refusal is either a grammar error this parser is sure of, or something
-//! valid CSS it does not read yet (relative colour `rgb(from …)`, `mod()`,
-//! trig, ...). [`is_unreadable_color_function`] tells the two apart, so a
+//! valid CSS it does not read yet (relative colour `rgb(from …)`,
+//! `sibling-index()`, ...). [`is_unreadable_color_function`] tells the two apart, so a
 //! shorthand is dropped only for the first.
 //! The checked answers are Chromium 143's (see `color_syntax_tests.rs`).
 
-use crate::Color;
+use crate::math::Value;
+use crate::{Color, Length};
 
 /// One argument slot's value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,7 +50,7 @@ fn split_function(value: &str) -> Option<(bool, &str)> {
 
 /// Whether a lowercase `rgb()`/`hsl()` this parser refuses may still be a
 /// valid colour it does not read yet: relative colour (`rgb(from red r g
-/// b)`) or a nested function it does not evaluate (`mod()`, `sin()`, ...).
+/// b)`) or a nested function it does not evaluate (`sibling-index()`, ...).
 /// Such a value must not drop a shorthand; a plain grammar error must.
 pub fn is_unreadable_color_function(value: &str) -> bool {
     let Some((_, inner)) = split_function(value) else {
@@ -300,12 +300,12 @@ fn parse_arg(s: &str) -> Option<Arg> {
         return Some(Arg::None);
     }
     if s.contains('(') {
-        // calc(), min(), clamp(), ...: nested at most as deep as math functions anywhere (Chrome
-        // 148 counts a channel's calc() as it counts a length's).
-        if crate::nesting_depth(s) > crate::MATH_MAX_NESTING {
-            return None;
-        }
-        return calc::eval(s);
+        return Some(match crate::math::evaluate(s)? {
+            Value::Number(n) => Arg::Number(n as f32),
+            Value::Length(Length::Percent(p)) => Arg::Percent(p),
+            Value::Angle(a) => Arg::Degrees(a as f32),
+            _ => return None,
+        });
     }
     dimension(s)
 }
@@ -378,230 +378,10 @@ pub fn parse_number_value(value: &str) -> Option<f32> {
     if let Some(n) = number(&value) {
         return Some(n);
     }
-    if !value.ends_with(')') || crate::nesting_depth(&value) > crate::MATH_MAX_NESTING {
-        return None;
-    }
-    match calc::eval(&value)? {
+    match crate::math::evaluate(&value)? {
         // NaN is 0 at the top level of a calculation (css-values-4 §10.9.1).
-        Arg::Number(n) if n.is_nan() => Some(0.0),
-        Arg::Number(n) => Some(n.clamp(-f32::MAX, f32::MAX)),
+        Value::Number(n) if n.is_nan() => Some(0.0),
+        Value::Number(n) => Some((n as f32).clamp(-f32::MAX, f32::MAX)),
         _ => None,
-    }
-}
-
-/// `calc()` and the math functions Chromium takes in a colour channel:
-/// `+ - * /`, parentheses, `calc() min() max() clamp() abs() sign()
-/// round(x[, step])` and `pi e infinity nan`. Sums need one kind; products
-/// need a plain number on one side; division needs a number on the right.
-/// Anything else (`mod()`, trig, `round(up, …)`) is refused.
-mod calc {
-    use super::{dimension, Arg};
-
-    pub(super) fn eval(expr: &str) -> Option<Arg> {
-        let toks = lex(expr)?;
-        let mut pos = 0;
-        let v = sum(&toks, &mut pos)?;
-        (pos == toks.len()).then_some(v)
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum F {
-        Calc,
-        Min,
-        Max,
-        Clamp,
-        Abs,
-        Sign,
-        Round,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum T {
-        V(Arg),
-        Op(u8),
-        Open,
-        Func(F),
-        Comma,
-        Close,
-    }
-
-    fn lex(s: &str) -> Option<Vec<T>> {
-        let b = s.as_bytes();
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i < b.len() {
-            let c = b[i];
-            let operand_expected = matches!(
-                out.last(),
-                None | Some(T::Op(_)) | Some(T::Open) | Some(T::Func(_)) | Some(T::Comma)
-            );
-            if c.is_ascii_whitespace() {
-                i += 1;
-            } else if c == b'(' {
-                out.push(T::Open);
-                i += 1;
-            } else if c == b')' {
-                out.push(T::Close);
-                i += 1;
-            } else if c == b',' {
-                out.push(T::Comma);
-                i += 1;
-            } else if c.is_ascii_alphabetic()
-                || (operand_expected
-                    && c == b'-'
-                    && b.get(i + 1).is_some_and(u8::is_ascii_alphabetic))
-            {
-                let start = i;
-                i += 1;
-                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'-') {
-                    i += 1;
-                }
-                let word = &s[start..i];
-                if b.get(i) == Some(&b'(') {
-                    i += 1;
-                    out.push(T::Func(match word {
-                        "calc" => F::Calc,
-                        "min" => F::Min,
-                        "max" => F::Max,
-                        "clamp" => F::Clamp,
-                        "abs" => F::Abs,
-                        "sign" => F::Sign,
-                        "round" => F::Round,
-                        _ => return None,
-                    }));
-                } else {
-                    out.push(T::V(Arg::Number(match word {
-                        "pi" => std::f32::consts::PI,
-                        "e" => std::f32::consts::E,
-                        "infinity" => f32::INFINITY,
-                        "-infinity" => f32::NEG_INFINITY,
-                        "nan" => f32::NAN,
-                        _ => return None,
-                    })));
-                }
-            } else if c.is_ascii_digit()
-                || c == b'.'
-                || (operand_expected && matches!(c, b'+' | b'-'))
-            {
-                let start = i;
-                i += 1;
-                while i < b.len() {
-                    let d = b[i];
-                    let exp_sign = matches!(d, b'+' | b'-') && matches!(b[i - 1], b'e' | b'E');
-                    if d.is_ascii_alphanumeric() || d == b'.' || d == b'%' || exp_sign {
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
-                out.push(T::V(dimension(&s[start..i])?));
-            } else if matches!(c, b'+' | b'-' | b'*' | b'/') {
-                out.push(T::Op(c));
-                i += 1;
-            } else {
-                return None;
-            }
-        }
-        Some(out)
-    }
-
-    fn same_kind(a: Arg, b: Arg) -> bool {
-        std::mem::discriminant(&a) == std::mem::discriminant(&b)
-    }
-
-    fn value(a: Arg) -> f32 {
-        match a {
-            Arg::Number(n) | Arg::Percent(n) | Arg::Degrees(n) => n,
-            Arg::None => 0.0,
-        }
-    }
-
-    fn with(a: Arg, n: f32) -> Arg {
-        match a {
-            Arg::Number(_) => Arg::Number(n),
-            Arg::Percent(_) => Arg::Percent(n),
-            Arg::Degrees(_) => Arg::Degrees(n),
-            Arg::None => Arg::None,
-        }
-    }
-
-    fn sum(t: &[T], pos: &mut usize) -> Option<Arg> {
-        let mut acc = product(t, pos)?;
-        while let Some(T::Op(op @ (b'+' | b'-'))) = t.get(*pos).copied() {
-            *pos += 1;
-            let rhs = product(t, pos)?;
-            if !same_kind(acc, rhs) {
-                return None;
-            }
-            let sign = if op == b'+' { 1.0 } else { -1.0 };
-            acc = with(acc, value(acc) + sign * value(rhs));
-        }
-        Some(acc)
-    }
-
-    fn product(t: &[T], pos: &mut usize) -> Option<Arg> {
-        let mut acc = atom(t, pos)?;
-        while let Some(T::Op(op @ (b'*' | b'/'))) = t.get(*pos).copied() {
-            *pos += 1;
-            let rhs = atom(t, pos)?;
-            acc = match (op, acc, rhs) {
-                (b'*', a, Arg::Number(k)) | (b'*', Arg::Number(k), a) => with(a, value(a) * k),
-                (b'/', a, Arg::Number(k)) => with(a, value(a) / k),
-                _ => return None,
-            };
-        }
-        Some(acc)
-    }
-
-    fn atom(t: &[T], pos: &mut usize) -> Option<Arg> {
-        match *t.get(*pos)? {
-            T::V(v) => {
-                *pos += 1;
-                Some(v)
-            }
-            T::Open => {
-                *pos += 1;
-                let v = sum(t, pos)?;
-                if t.get(*pos) != Some(&T::Close) {
-                    return None;
-                }
-                *pos += 1;
-                Some(v)
-            }
-            T::Func(f) => {
-                *pos += 1;
-                let mut args = vec![sum(t, pos)?];
-                while t.get(*pos) == Some(&T::Comma) {
-                    *pos += 1;
-                    args.push(sum(t, pos)?);
-                }
-                if t.get(*pos) != Some(&T::Close) {
-                    return None;
-                }
-                *pos += 1;
-                apply(f, &args)
-            }
-            _ => None,
-        }
-    }
-
-    fn apply(f: F, args: &[Arg]) -> Option<Arg> {
-        let first = *args.first()?;
-        if !args.iter().all(|a| same_kind(*a, first)) {
-            return None;
-        }
-        let v: Vec<f32> = args.iter().map(|a| value(*a)).collect();
-        Some(match (f, v.as_slice()) {
-            (F::Calc, [_]) => first,
-            (F::Min, _) => with(first, v.iter().copied().fold(f32::INFINITY, f32::min)),
-            (F::Max, _) => with(first, v.iter().copied().fold(f32::NEG_INFINITY, f32::max)),
-            (F::Clamp, [lo, x, hi]) => with(first, x.min(*hi).max(*lo)),
-            (F::Abs, [x]) => with(first, x.abs()),
-            (F::Sign, [x]) => Arg::Number(if *x == 0.0 { 0.0 } else { x.signum() }),
-            // Nearest, a half rounding up (towards +infinity).
-            (F::Round, [x]) => with(first, (x + 0.5).floor()),
-            (F::Round, [x, step]) if *step != 0.0 => with(first, ((x / step) + 0.5).floor() * step),
-            _ => return None,
-        })
     }
 }

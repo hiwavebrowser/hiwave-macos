@@ -382,6 +382,19 @@ impl CalcSum {
         ]
     }
 
+    fn terms_mut(&mut self) -> [&mut f32; 8] {
+        [
+            &mut self.px,
+            &mut self.percent,
+            &mut self.em,
+            &mut self.rem,
+            &mut self.vw,
+            &mut self.vh,
+            &mut self.vmin,
+            &mut self.vmax,
+        ]
+    }
+
     /// Collapse to a plain `Length` where the sum uses at most one unit.
     ///
     /// This is what keeps the blast radius of `Length::Calc` to the values
@@ -4287,6 +4300,9 @@ pub mod media;
 pub use media::{media_query_list_matches, media_query_list_serialize};
 
 mod color_fn;
+pub mod math;
+#[cfg(test)]
+mod math_tests;
 pub use color_fn::{is_unreadable_color_function, parse_number_value};
 #[cfg(test)]
 mod color_syntax_tests;
@@ -4625,15 +4641,35 @@ pub const MAX_LENGTH_PX: f32 = 33_554_432.0;
 
 /// Parse a length value.
 pub fn parse_length(value: &str) -> Option<Length> {
-    let hold = |v: f32| v.clamp(-MAX_LENGTH_PX, MAX_LENGTH_PX);
-    Some(match parse_length_unheld(value)? {
-        Length::Px(px) => Length::Px(hold(px)),
-        Length::Calc(mut sum) if sum.px.abs() > MAX_LENGTH_PX => {
-            sum.px = hold(sum.px);
-            Length::Calc(sum)
+    parse_length_unheld(value).map(held)
+}
+
+/// `l` with every term within [`MAX_LENGTH_PX`], and 0 for a NaN one: a font
+/// size or a percentage of an infinity is no more use to layout than the
+/// infinity is.
+fn held(l: Length) -> Length {
+    let hold = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(-MAX_LENGTH_PX, MAX_LENGTH_PX) };
+    match l {
+        Length::Px(v) => Length::Px(hold(v)),
+        Length::Em(v) => Length::Em(hold(v)),
+        Length::Rem(v) => Length::Rem(hold(v)),
+        Length::Percent(v) => Length::Percent(hold(v)),
+        Length::Vw(v) => Length::Vw(hold(v)),
+        Length::Vh(v) => Length::Vh(hold(v)),
+        Length::Vmin(v) => Length::Vmin(hold(v)),
+        Length::Vmax(v) => Length::Vmax(hold(v)),
+        Length::Calc(sum) => {
+            let mut sum = *sum;
+            for term in sum.terms_mut() {
+                *term = hold(*term);
+            }
+            sum.into_length()
         }
-        length => length,
-    })
+        Length::Min(p) => Length::Min(Box::new((held(p.0), held(p.1)))),
+        Length::Max(p) => Length::Max(Box::new((held(p.0), held(p.1)))),
+        Length::Clamp(t) => Length::Clamp(Box::new((held(t.0), held(t.1), held(t.2)))),
+        Length::Auto | Length::FitContent | Length::Zero => l,
+    }
 }
 
 fn parse_length_unheld(value: &str) -> Option<Length> {
@@ -4654,39 +4690,14 @@ fn parse_length_unheld(value: &str) -> Option<Length> {
         return Some(Length::Px(0.0));
     }
 
-    // Math functions nest at most MATH_MAX_NESTING deep, counting their parentheses too, as in
-    // Chrome 148 (100 nested calc() parse, 101 do not; min/max/clamp alike).
-    if value.contains('(') && nesting_depth(value) > MATH_MAX_NESTING {
-        return None;
-    }
-
-    // min(), max(), clamp() and calc(). Each argument of min(), max() and
-    // clamp() is a calc-sum (css-values-4 §10.1), so bare arithmetic needs no
-    // calc() around it: Tailwind's minified `clamp(10rem,60vh - 10rem,40vh)`.
-    if let Some(inner) = function_body(value, "min") {
-        return parse_min_max(inner, true);
-    }
-    if let Some(inner) = function_body(value, "max") {
-        return parse_min_max(inner, false);
-    }
-    if let Some(inner) = function_body(value, "clamp") {
-        let args = math_function_args(inner)?;
-        let [min, preferred, max] = <[&str; 3]>::try_from(args).ok()?;
-        return bounded_math(Length::Clamp(Box::new((
-            parse_math_arg(min)?,
-            parse_math_arg(preferred)?,
-            parse_math_arg(max)?,
-        ))));
-    }
-
-    if let Some(inner) = function_body(value, "calc") {
-        // One pass over the body, math functions among its terms included
-        // (`calc(min(100px, 50%) + 10px)`). A single value collapses to its
-        // own `Length` variant (`CalcSum::into_length`), as it always has.
-        // Each nested function is read once: trying one reading and then
-        // another at every level made an invalid nested value take time
-        // exponential in its depth.
-        return parse_math_sum(inner);
+    // A math function (`math.rs`). One that comes to a number is no length:
+    // `calc(5)` and `max(0, 10px)` are refused, and a property that takes
+    // numbers asks for one itself.
+    if value.contains('(') {
+        return match math::evaluate(value)? {
+            math::Value::Length(l) => Some(l),
+            _ => None,
+        };
     }
 
     // css-values-4 §6.1.2: the small / large / dynamic viewport units. The
@@ -4754,9 +4765,9 @@ fn parse_length_unheld(value: &str) -> Option<Length> {
     None
 }
 
-/// An `opacity` value, clamped to 0..1: `<number> | <percentage>`, or a `calc()`
-/// of either but not of both (Chromium 143, `opacity_pct_probe.mjs` on the hub).
-/// `min()`, `max()` and `clamp()` are not read.
+/// An `opacity` value, clamped to 0..1: `<number> | <percentage>`, or a math
+/// function of either but not of both (Chromium 143, `opacity_pct_probe.mjs` on
+/// the hub).
 /// `clip: rect(<top>, <right>, <bottom>, <left>)`: each side a length or
 /// `auto`; `right` and `bottom` are measured from the box's left and top
 /// border edges, as `top` and `left` are (CSS 2.1 §11.1.2).
@@ -4808,24 +4819,12 @@ pub fn parse_clip(value: &str) -> Option<Option<ClipRect>> {
 
 pub fn parse_opacity(value: &str) -> Option<f32> {
     let value = value.trim().to_ascii_lowercase();
-    let opacity = if value.starts_with("calc(") && value.ends_with(')') {
-        // CSS has four more whitespace characters than the splitters below look for.
-        let inner = value[5..value.len() - 1].replace(['\t', '\n', '\r', '\u{c}'], " ");
-        // `parse_calc_sum` files a bare number under `px`: no unit may reach it.
-        let bare = inner.replace("calc", "");
-        // `%` belongs to its number; the unit splitter would trim a space away.
-        if !bare.chars().all(|c| c.is_ascii_digit() || " .+-*/()%e".contains(c))
-            || nesting_depth(&value) > MATH_MAX_NESTING
-            || inner.contains(" %")
-            || calc_mixes_percent(&inner)
-        {
-            return None;
-        }
-        let sum = parse_calc_sum(&hold_at_float_max(&inner))?;
-        // Read only the field in use: scaling by an overflowed `1 / 1e-40` turns
-        // an unused zero field into NaN. In the used field only overflow makes a
-        // NaN, and `calc((1e40 + 1e40) * 0)` is 0 in Chromium.
-        let opacity = if inner.contains('%') { sum.percent / 100.0 } else { sum.px };
+    let opacity = if value.contains('(') {
+        let opacity = match math::evaluate(&value)? {
+            math::Value::Number(n) => n as f32,
+            math::Value::Length(Length::Percent(p)) => p / 100.0,
+            _ => return None,
+        };
         if opacity.is_nan() { 0.0 } else { opacity }
     } else {
         let (number, percent) = match value.strip_suffix('%') {
@@ -4842,100 +4841,14 @@ pub fn parse_opacity(value: &str) -> Option<f32> {
     Some(opacity.clamp(0.0, 1.0))
 }
 
-/// A `calc()` whose terms are all plain numbers (`calc(10 - 3 + 1)`), as its
-/// number. `None` for anything else, including a unit or a percentage. Callers
-/// that need an `<integer>` round the result (css-values-4 §10.9).
+/// A math function that comes to a number (`calc(10 - 3 + 1)`). `None` for
+/// anything else, including a unit or a percentage. Callers that need an
+/// `<integer>` round the result (css-values-4 §10.9).
 pub fn parse_calc_number(value: &str) -> Option<f32> {
-    let value = value.trim().to_ascii_lowercase();
-    let inner = value.strip_prefix("calc(")?.strip_suffix(')')?;
-    let inner = inner.replace(['\t', '\n', '\r', '\u{c}'], " ");
-    // `parse_calc_sum` files a bare number under `px`: no unit may reach it.
-    let bare = inner.replace("calc", "");
-    if !bare.chars().all(|c| c.is_ascii_digit() || " .+-*/()e".contains(c))
-        || nesting_depth(&value) > MATH_MAX_NESTING
-    {
-        return None;
+    match math::evaluate(value)? {
+        math::Value::Number(n) => Some(n as f32).filter(|n| n.is_finite()),
+        _ => None,
     }
-    let sum = parse_calc_sum(&hold_at_float_max(&inner))?;
-    sum.px.is_finite().then_some(sum.px)
-}
-
-/// Rewrites each number past `f32`'s range as `f32::MAX`, where Chromium holds it
-/// (`calc(1e40 * 1e-40)` is 0.034), because the calc parser refuses an infinity
-/// for every property.
-fn hold_at_float_max(inner: &str) -> String {
-    let bytes = inner.as_bytes();
-    let mut held = String::with_capacity(inner.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let start = i;
-        if !(bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-            i += 1;
-            held.push_str(&inner[start..i]);
-            continue;
-        }
-        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-            i += 1;
-        }
-        if bytes.get(i) == Some(&b'e') {
-            let sign = usize::from(matches!(bytes.get(i + 1), Some(b'+' | b'-')));
-            if bytes.get(i + 1 + sign).is_some_and(u8::is_ascii_digit) {
-                i += 1 + sign;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    i += 1;
-                }
-            }
-        }
-        let number = &inner[start..i];
-        // Only a CSS number is held: `1.e40` is not one, and stays an infinity
-        // the calc parser refuses.
-        if is_css_number(number) && number.parse::<f32>().is_ok_and(f32::is_infinite) {
-            held.push_str(&format!("{:e}", f32::MAX));
-        } else {
-            held.push_str(number);
-        }
-    }
-    held
-}
-
-/// Whether one sum in this `calc()` adds a percentage to a number. Their values
-/// cannot tell: `calc(0 + 50%)` has a number that is zero, and is still invalid.
-fn calc_mixes_percent(inner: &str) -> bool {
-    let bytes = inner.as_bytes();
-    let (mut depth, mut start) = (0i32, 0);
-    let mut terms = Vec::new();
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b'+' | b'-' if depth == 0 && i > 0 && bytes[i - 1] == b' ' && bytes.get(i + 1) == Some(&b' ') => {
-                terms.push(&inner[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    terms.push(&inner[start..]);
-    let with_percent = terms.iter().filter(|term| term.contains('%')).count();
-    if with_percent != 0 && with_percent != terms.len() {
-        return true;
-    }
-    // Each bracket holds a sum of its own.
-    let mut open = Vec::new();
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'(' => open.push(i),
-            b')' => {
-                if let Some(from) = open.pop() {
-                    if open.is_empty() && calc_mixes_percent(&inner[from + 1..i]) {
-                        return true;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 /// css-syntax-3 §4.3.3's number, which Rust's float parser is wider than: it
@@ -4954,88 +4867,14 @@ fn is_css_number(value: &str) -> bool {
     mantissa_ok && exponent.is_none_or(|e| digits(e.strip_prefix(['+', '-']).unwrap_or(e)))
 }
 
-/// Parse the inside of a `calc()` into css-values-3 §8.1 normal form.
-///
-/// Grammar, exactly the spec's:
-/// ```text
-///   sum     := product ( S ('+' | '-') S product )*
-///   product := unit ( ('*' number) | ('/' number) )*   |   number '*' unit
-///   unit    := <length> | <percentage> | <number> | '(' sum ')'
-/// ```
-/// `+` and `-` REQUIRE surrounding whitespace (css-values-3 §8.1: without it
-/// `10px -5px` is one token, a signed length, not a subtraction) — this is why
-/// the sum splitter looks at the neighbouring characters rather than at `-`
-/// alone. `*` and `/` do not.
-///
-/// Returns `None` for anything outside that grammar, including a `*` or `/`
-/// whose operand is not a plain number, which the spec makes invalid rather
-/// than approximate.
-fn parse_calc_sum(input: &str) -> Option<CalcSum> {
-    let s = input.trim();
-    if s.is_empty() {
-        return None;
-    }
-    // Split on top-level ' + ' / ' - ': the first product, then each sign and the product after
-    // it, folded left to right (((p0 ± p1) ± p2) ...). A loop, not a recursion per term: a sum is
-    // as long as its author makes it (Chrome 148 parses 100000 terms).
-    let cuts = calc_sum_cuts(s);
-    let first_end = cuts.first().map_or(s.len(), |&(i, _)| i);
-    let mut sum = parse_calc_product(&s[..first_end])?;
-    for (k, &(i, sign)) in cuts.iter().enumerate() {
-        let end = cuts.get(k + 1).map_or(s.len(), |&(j, _)| j);
-        sum = sum.add(parse_calc_product(&s[i + 1..end])?, sign);
-    }
-    Some(sum)
-}
-
-/// The inside of `name(...)` when `value` is that one function call whole:
-/// the parenthesis after `name` closes at the last character. `None` for
-/// `min(1px, 2px) + max(3px, 4px)`, which starts and ends like one call.
-fn function_body<'a>(value: &'a str, name: &str) -> Option<&'a str> {
-    let rest = value.strip_prefix(name)?.strip_prefix('(')?;
-    let inner = rest.strip_suffix(')')?;
-    let mut depth = 0i32;
-    for b in inner.bytes() {
-        match b {
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth < 0 {
-                    return None;
-                }
-            }
-            _ => {}
-        }
-    }
-    (depth == 0).then_some(inner)
-}
-
-/// The comma-separated arguments of a math function; `None` when one is
-/// empty (`min(10px,)`, `min(,10px)`).
-fn math_function_args(inner: &str) -> Option<Vec<&str>> {
-    if inner.trim().is_empty() || inner.trim_end().ends_with(',') {
-        return None;
-    }
-    let args = split_css_function_args(inner);
-    args.iter().all(|a| !a.is_empty()).then_some(args)
-}
-
 /// How many arguments one `min()` or `max()` takes; past it the declaration
 /// is refused. Far above anything authored (Tailwind and friends write two
 /// or three), and it keeps the balanced tree below at depth 10.
 const MATH_MAX_ARGS: usize = 1000;
 
-/// `min()` (`is_min`) or `max()` of one or more calc-sum arguments, folded
-/// into a balanced tree of pairs (depth log2 of the argument count).
-fn parse_min_max(inner: &str, is_min: bool) -> Option<Length> {
-    let args = math_function_args(inner)?;
-    if args.len() > MATH_MAX_ARGS {
-        return None;
-    }
-    let mut level = args
-        .into_iter()
-        .map(parse_math_arg)
-        .collect::<Option<Vec<_>>>()?;
+/// `min()` (`is_min`) or `max()` of one or more lengths, folded into a
+/// balanced tree of pairs (depth log2 of the argument count).
+fn fold_min_max(mut level: Vec<Length>, is_min: bool) -> Option<Length> {
     while level.len() > 1 {
         let mut next = Vec::with_capacity(level.len().div_ceil(2));
         let mut items = level.into_iter();
@@ -5072,13 +4911,6 @@ fn math_depth(l: &Length) -> usize {
 /// [`MATH_MAX_NODES`]; `None` (the declaration refused) past either.
 fn bounded_math(l: Length) -> Option<Length> {
     (math_depth(&l) <= MATH_MAX_TREE_DEPTH && math_nodes(&l) <= MATH_MAX_NODES).then_some(l)
-}
-
-/// One argument of `min()`, `max()` or `clamp()`: a calc-sum, written as a
-/// plain value or as bare arithmetic. Read in one pass (see the `calc()`
-/// branch of [`parse_length`]).
-fn parse_math_arg(arg: &str) -> Option<Length> {
-    parse_math_sum(arg)
 }
 
 /// How many nodes a math tree may hold. A nested function distributed over a
@@ -5156,290 +4988,6 @@ fn math_scale(a: Length, k: f32) -> Option<Length> {
         }
         _ => return None,
     })
-}
-
-/// A calc-sum whose terms may be math functions, as a `Length`: the calc
-/// grammar of [`parse_calc_sum`] with `min()`, `max()`, `clamp()` and
-/// `calc()` allowed wherever a value is, the functions distributed over the
-/// sum (see [`math_add`]).
-fn parse_math_sum(input: &str) -> Option<Length> {
-    let s = input.trim();
-    if s.is_empty() {
-        return None;
-    }
-    let cuts = calc_sum_cuts(s);
-    let first_end = cuts.first().map_or(s.len(), |&(i, _)| i);
-    let mut sum = parse_math_product(&s[..first_end])?;
-    for (k, &(i, sign)) in cuts.iter().enumerate() {
-        let end = cuts.get(k + 1).map_or(s.len(), |&(j, _)| j);
-        sum = math_add(sum, parse_math_product(&s[i + 1..end])?, sign)?;
-    }
-    Some(sum)
-}
-
-fn parse_math_product(input: &str) -> Option<Length> {
-    let (unit, scales) = split_calc_product(input)?;
-    let mut product = parse_math_unit(unit)?;
-    for k in scales.into_iter().rev() {
-        product = math_scale(product, k)?;
-    }
-    Some(product)
-}
-
-fn parse_math_unit(input: &str) -> Option<Length> {
-    let s = input.trim();
-    if let Some(inner) = s.strip_prefix('(') {
-        return parse_math_sum(inner.strip_suffix(')')?);
-    }
-    if ["min(", "max(", "clamp(", "calc("].iter().any(|f| s.starts_with(f)) {
-        return parse_length(s);
-    }
-    parse_calc_unit(s).map(CalcSum::into_length)
-}
-
-/// The top-level ` + ` / ` - ` of a calc sum: each operator's byte index
-/// and sign. `+` and `-` need whitespace on both sides (css-values-3 §8.1).
-fn calc_sum_cuts(s: &str) -> Vec<(usize, f32)> {
-    let bytes = s.as_bytes();
-    let mut depth = 0i32;
-    let mut cuts: Vec<(usize, f32)> = Vec::new();
-    for i in 0..bytes.len() {
-        match bytes[i] {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b'+' | b'-' if depth == 0 => {
-                let prev = bytes.get(i.wrapping_sub(1)).copied();
-                let next = bytes.get(i + 1).copied();
-                // css-syntax-3 whitespace: space, tab, newline (CR and FF
-                // preprocess to newline).
-                let ws = |b: Option<u8>| matches!(b, Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0c));
-                let spaced = ws(prev) && ws(next);
-                if !spaced || i == 0 {
-                    continue;
-                }
-                cuts.push((i, if bytes[i] == b'+' { 1.0 } else { -1.0 }));
-            }
-            _ => {}
-        }
-    }
-    cuts
-}
-
-/// One `product` of the calc grammar: a unit scaled by plain numbers.
-fn parse_calc_product(input: &str) -> Option<CalcSum> {
-    let (unit, scales) = split_calc_product(input)?;
-    let mut product = parse_calc_unit(unit)?;
-    for k in scales.into_iter().rev() {
-        product = product.scaled(k);
-    }
-    Some(product)
-}
-
-/// A calc `product` split into its one non-number operand and the plain
-/// numbers that scale it, innermost scale last.
-fn split_calc_product(input: &str) -> Option<(&str, Vec<f32>)> {
-    let s = input.trim();
-    if s.is_empty() {
-        return None;
-    }
-    // The rightmost top-level `*` or `/` first, as the grammar reads it; each step takes a plain
-    // number off one side and goes on with the other. A loop, not a recursion per factor: a
-    // product is as long as its author makes it (Chrome 148 parses 100000 factors). The scales
-    // apply innermost first, as the recursion applied them.
-    let mut s = s;
-    let mut scales: Vec<f32> = Vec::new();
-    'outer: loop {
-        let bytes = s.as_bytes();
-        let mut depth = 0i32;
-        for i in (0..bytes.len()).rev() {
-            match bytes[i] {
-                b')' => depth += 1,
-                b'(' => depth -= 1,
-                b'*' | b'/' if depth == 0 => {
-                    let lhs = &s[..i];
-                    let rhs = &s[i + 1..];
-                    if bytes[i] == b'/' {
-                        // css-values-3 §8.1: the right side of `/` must be a number.
-                        let divisor = parse_plain_number(rhs)?;
-                        if divisor == 0.0 {
-                            return None;
-                        }
-                        scales.push(1.0 / divisor);
-                        s = lhs.trim();
-                        continue 'outer;
-                    }
-                    // `*` takes a number on exactly one side.
-                    if let Some(k) = parse_plain_number(rhs) {
-                        scales.push(k);
-                        s = lhs.trim();
-                        continue 'outer;
-                    }
-                    if let Some(k) = parse_plain_number(lhs) {
-                        scales.push(k);
-                        s = rhs.trim();
-                        continue 'outer;
-                    }
-                    return None;
-                }
-                _ => {}
-            }
-        }
-        break;
-    }
-    if s.is_empty() {
-        return None;
-    }
-    Some((s, scales))
-}
-
-/// One `unit`: a parenthesised sum, or a single length/percentage/number.
-fn parse_calc_unit(input: &str) -> Option<CalcSum> {
-    let s = input.trim();
-    if let Some(stripped) = s.strip_prefix('(') {
-        let inner = stripped.strip_suffix(')')?;
-        return parse_calc_sum(inner);
-    }
-    if s.starts_with("calc(") && s.ends_with(')') {
-        return parse_calc_sum(&s[5..s.len() - 1]);
-    }
-    let mut sum = CalcSum::default();
-    let (num, unit) = split_number_and_unit(s)?;
-    match viewport_unit_alias(unit) {
-        "px" | "" => sum.px = num,
-        "%" => sum.percent = num,
-        "em" => sum.em = num,
-        "rem" => sum.rem = num,
-        "vw" => sum.vw = num,
-        "vh" => sum.vh = num,
-        "vmin" => sum.vmin = num,
-        "vmax" => sum.vmax = num,
-        unit => return cq_unit_sum(num, unit),
-    }
-    Some(sum)
-}
-
-/// A bare number, with no unit. `None` for anything else — including a length,
-/// which is what makes `100px * 2px` invalid rather than silently 200px.
-fn parse_plain_number(input: &str) -> Option<f32> {
-    let s = input.trim();
-    // css-values-4 §10.7.1, the constants a length is scaled by. An infinity
-    // is held at `f32::MAX` (the parser takes no infinities).
-    for (name, value) in [
-        ("infinity", f32::MAX),
-        ("-infinity", -f32::MAX),
-        ("pi", std::f32::consts::PI),
-        ("e", std::f32::consts::E),
-    ] {
-        if s.eq_ignore_ascii_case(name) {
-            return Some(value);
-        }
-    }
-    match split_number_and_unit(s) {
-        Some((num, "")) => Some(num),
-        // A number-valued sub-expression: `(5 - 1)` in ebay's
-        // `calc((100cqw - (var(--n) - 1) * var(--gap)) / var(--n))` once
-        // its variables are in (css-values-4 §10.7: a product may scale by
-        // any calc expression that resolves to a <number>).
-        _ => parse_number_expression(s),
-    }
-}
-
-/// A calc expression of plain numbers only (`(5 - 1)`, `calc(2 * 3)`),
-/// evaluated; `None` when any term has a unit or the grammar fails. One
-/// left-to-right pass (recursive descent), so a long or deeply nested
-/// expression costs its length, never a retry per level.
-fn parse_number_expression(input: &str) -> Option<f32> {
-    let s = input.trim();
-    // Only digits, signs, operators, parentheses, `e` exponents and the
-    // word `calc` can make a number: anything else fails at once.
-    let stripped = s.replace("calc(", "(");
-    if !stripped
-        .bytes()
-        .all(|b| b.is_ascii_digit() || b" .+-*/()eE\t\n\r".contains(&b))
-    {
-        return None;
-    }
-    let mut tokens: Vec<NumTok> = Vec::new();
-    let b = stripped.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        let operand_next = matches!(tokens.last(), None | Some(NumTok::Op(_)) | Some(NumTok::Open));
-        if c.is_ascii_whitespace() {
-            i += 1;
-        } else if c == b'(' {
-            tokens.push(NumTok::Open);
-            i += 1;
-        } else if c == b')' {
-            tokens.push(NumTok::Close);
-            i += 1;
-        } else if c.is_ascii_digit() || c == b'.' || (operand_next && (c == b'-' || c == b'+')) {
-            let start = i;
-            i += 1;
-            while i < b.len()
-                && (b[i].is_ascii_digit()
-                    || b[i] == b'.'
-                    || matches!(b[i], b'e' | b'E')
-                    || (matches!(b[i], b'-' | b'+') && matches!(b[i - 1], b'e' | b'E')))
-            {
-                i += 1;
-            }
-            tokens.push(NumTok::Num(stripped[start..i].parse::<f32>().ok()?));
-        } else {
-            tokens.push(NumTok::Op(c));
-            i += 1;
-        }
-    }
-    let mut at = 0;
-    let value = num_sum(&tokens, &mut at)?;
-    (at == tokens.len() && value.is_finite()).then_some(value)
-}
-
-#[derive(Clone, Copy)]
-enum NumTok {
-    Num(f32),
-    Op(u8),
-    Open,
-    Close,
-}
-
-fn num_sum(t: &[NumTok], at: &mut usize) -> Option<f32> {
-    let mut v = num_product(t, at)?;
-    while let Some(NumTok::Op(op @ (b'+' | b'-'))) = t.get(*at).copied() {
-        *at += 1;
-        let r = num_product(t, at)?;
-        v = if op == b'+' { v + r } else { v - r };
-    }
-    Some(v)
-}
-
-fn num_product(t: &[NumTok], at: &mut usize) -> Option<f32> {
-    let mut v = num_unit(t, at)?;
-    while let Some(NumTok::Op(op @ (b'*' | b'/'))) = t.get(*at).copied() {
-        *at += 1;
-        let r = num_unit(t, at)?;
-        if op == b'/' && r == 0.0 {
-            return None;
-        }
-        v = if op == b'*' { v * r } else { v / r };
-    }
-    Some(v)
-}
-
-fn num_unit(t: &[NumTok], at: &mut usize) -> Option<f32> {
-    match t.get(*at).copied()? {
-        NumTok::Num(n) => {
-            *at += 1;
-            Some(n)
-        }
-        NumTok::Open => {
-            *at += 1;
-            let v = num_sum(t, at)?;
-            matches!(t.get(*at), Some(NumTok::Close)).then(|| *at += 1)?;
-            Some(v)
-        }
-        _ => None,
-    }
 }
 
 /// The `s`/`l`/`d` viewport units (`svh`, `lvh`, `dvh`, …) as their plain
