@@ -250,6 +250,41 @@
    "name": "parser: declarative, taken over by a component",
    "page": "<!doctype html><x-d><template shadowrootmode=open><slot></slot></template><p>x</p></x-d><script>window.out='';customElements.define('x-d',class extends HTMLElement{constructor(){super();var r=this.shadowRoot||this.attachShadow({mode:'open'});r.addEventListener('slotchange',function(){out+='slot '})}})</script>",
    "expect": ""
+  },
+  {
+   "name": "a promise before an observed write, no slot changed",
+   "js": "host('','<slot></slot>');await turn();var x=document.createElement('p'),y=document.createElement('p'),l=[];new MutationObserver(function(){l.push('mo')}).observe(y,{attributes:true});x.title='1';Promise.resolve().then(function(){l.push('promise')});y.title='2';await turn();return l.join()",
+   "expect": "promise,mo"
+  },
+  {
+   "name": "an observer that changes the slot again",
+   "js": "var o=host('','<slot></slot>'),l=[],again=true;await turn();o.r.addEventListener('slotchange',function(){l.push('slot')});new MutationObserver(function(){l.push('mo');if(again){again=false;o.h.append('u')}}).observe(o.h,{childList:true});o.h.append('t');await turn();return l.join()",
+   "expect": "mo,slot,mo,slot"
+  },
+  {
+   "name": "a slotchange handler that changes the slot again",
+   "js": "var o=host('','<slot></slot>'),l=[],n=0;await turn();o.r.addEventListener('slotchange',function(){l.push('slot'+o.h.childNodes.length);if(n++<2)o.h.append('u')});o.h.append('t');Promise.resolve().then(function(){l.push('promise')});await turn();return l.join()",
+   "expect": "slot1,promise,slot2,slot3"
+  },
+  {
+   "name": "manual: assign() of nodes that are not the host's children",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>'),e=document.createElement('u'),f=document.createElement('s');await turn();o.log.length=0;o.s1.assign(e);await turn();var x=o.log.length;o.s1.assign(e,f);await turn();var y=o.log.length;o.s1.assign();await turn();return [x,y,o.log.length].join()",
+   "expect": "1,2,3"
+  },
+  {
+   "name": "manual: a stray node beside an assigned one",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>'),e=document.createElement('u');o.s1.assign(o.a);await turn();o.log.length=0;o.s1.assign(o.a,e);await turn();return String(o.log.length)",
+   "expect": "1"
+  },
+  {
+   "name": "manual: a stray node taken by another slot",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>'),e=document.createElement('u');o.s1.assign(e);await turn();o.log.length=0;o.s2.assign(e);await turn();return String(o.log.length)",
+   "expect": "2"
+  },
+  {
+   "name": "manual: only an assigned node is drawn",
+   "js": "var o=man('<p id=a style=\"margin:0;height:40px\"></p><p id=b style=\"margin:0;height:30px\"></p>'),h=function(){return [o.a.offsetHeight,o.b.offsetHeight,o.h.offsetHeight].join()};var x=h();o.s1.assign(o.b);var y=h();o.s2.assign(o.a,o.b);var z=h();o.s2.assign();return [x,y,z,h()].join('|')",
+   "expect": "0,0,0|0,30,30|40,30,70|0,0,0"
   }
  ],
  "chrome": "148.0.7778.216"
