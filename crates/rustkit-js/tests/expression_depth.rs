@@ -1,12 +1,34 @@
 //! One bound for total expression depth: 8,192 links of left-nested chains (`1+1`, `a.a`, `f()()`) on one path of the tree,
-//! however the source groups them. At the bound a script runs; over it, it gets a catchable `RangeError`.
+//! however the source groups them, and fewer on a thread with a small stack budget (one link for each KiB). At the bound a
+//! script runs; over it, it gets a catchable `RangeError`.
 //!
-//! Each case runs in a child process, on a page's script thread.
+//! Each case runs in a child process, on a page's script thread unless it says otherwise.
 use rustkit_js::{JsRuntime, JsValue};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const LINKS: usize = 8192;
+const MIB: usize = 1 << 20;
+
+/// A thread to run script on: its stack in bytes, and the budget set for it if any.
+#[derive(Clone, Copy)]
+struct Stack(usize, Option<usize>);
+
+/// `spawn_script_thread`'s.
+const SCRIPT: Stack = Stack(16 * MIB, Some(8 * MIB));
+/// Script threads, small to large: one that sets no budget, the smallest a page may be given, a worker's, a page's.
+const STACKS: &[(&str, Stack)] = &[
+    ("2 MiB, no budget set", Stack(2 * MIB, None)),
+    ("8 MiB", Stack(8 * MIB, Some(4 * MIB))),
+    ("16 MiB", SCRIPT),
+    ("64 MiB", Stack(64 * MIB, Some(32 * MIB))),
+];
+
+impl Stack {
+    fn links(self) -> usize {
+        LINKS.min(self.1.unwrap_or(MIB) / 1024)
+    }
+}
 
 /// name, first operand, link
 const CHAINS: &[(&str, &str, &str)] = &[
@@ -18,7 +40,6 @@ const CHAINS: &[(&str, &str, &str)] = &[
     ("call", "f", "()"),
     ("template", "f", "``"),
     ("and", "1", "&&1"),
-    ("or", "0", "||0"),
     ("nullish", "null", "??null"),
     ("less", "1", "<1"),
     ("equal", "1", "==1"),
@@ -42,6 +63,8 @@ const NESTS: &[(&str, &str, &str, &str)] = &[
     ("unary", "- ", "", ""),
     ("assignment", "x=", "", ""),
     ("power", "1**", "", ""),
+    // Nests to the right, unlike the other binary operators.
+    ("or", "0||", "", ""),
     ("new", "new f(", "", ")"),
     ("optional", "o?.a(", "", ")"),
     ("class", "(class{a=", "", "})"),
@@ -68,8 +91,29 @@ function limit(make) {
 }
 "#;
 
+/// Chart.js, as the browser's own pages ship it: a minified bundle of 200 KB.
+const BUNDLE: &str = include_str!("../../hiwave-app/src/ui/chart.umd.min.js");
+
+/// Runs `js`. After `module:` it makes the source of a module instead, which has to parse.
 fn run(js: &str) -> String {
     let mut rt = JsRuntime::new().unwrap();
+    if let Some(js) = js.strip_prefix("module:") {
+        let source = match rt.evaluate_script(&format!("{PRELUDE}(function () {{ {js} }})()")) {
+            Ok(JsValue::String(s)) => s,
+            other => return format!("?{other:?}"),
+        };
+        return match rt.begin_module("https://expression-depth.test/case.mjs", &source) {
+            Ok(_) => "ok:1".into(),
+            Err(e) => format!("ERR:{}", e.split(':').next().unwrap_or("").trim()),
+        };
+    }
+    if js == "bundle" {
+        return run_in(&mut rt, &format!("new Function({}); return 1;", serde_json::to_string(BUNDLE).unwrap()));
+    }
+    run_in(&mut rt, js)
+}
+
+fn run_in(rt: &mut JsRuntime, js: &str) -> String {
     let source =
         format!("{PRELUDE}(function () {{ try {{ return 'ok:' + (function () {{ {js} }})(); }} catch (e) {{ return 'ERR:' + e.name; }} }})()");
     match rt.evaluate_script(&source) {
@@ -81,14 +125,23 @@ fn run(js: &str) -> String {
 #[test]
 fn child() {
     let Ok(js) = std::env::var("EXPRESSION_DEPTH_CASE") else { return };
-    let thread = rustkit_js::spawn_script_thread("expression-depth", move || run(&js)).unwrap();
-    println!("RESULT:{}", thread.join().unwrap());
+    let size = |name| std::env::var(name).unwrap().parse::<usize>().unwrap();
+    let (stack, budget) = (size("EXPRESSION_DEPTH_STACK"), size("EXPRESSION_DEPTH_BUDGET"));
+    let thread = std::thread::Builder::new().stack_size(stack).spawn(move || {
+        if budget > 0 {
+            rustkit_js::set_thread_native_stack_budget(Some(budget));
+        }
+        run(&js)
+    });
+    println!("RESULT:{}", thread.unwrap().join().unwrap());
 }
 
-fn isolated(js: &str) -> String {
+fn isolated(js: &str, Stack(stack, budget): Stack) -> String {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["child", "--exact", "--nocapture", "--test-threads=1"])
         .env("EXPRESSION_DEPTH_CASE", js)
+        .env("EXPRESSION_DEPTH_STACK", stack.to_string())
+        .env("EXPRESSION_DEPTH_BUDGET", budget.unwrap_or(0).to_string())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -110,15 +163,18 @@ fn isolated(js: &str) -> String {
     }
 }
 
+/// Name, script, the answers allowed, the thread.
+type Case = (String, String, &'static [&'static str], Stack);
+
 /// Runs the cases a few at a time and lists the ones whose answer is not among those allowed.
-fn check(cases: Vec<(String, String, &[&str])>) {
+fn check(cases: Vec<Case>) {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let wrong = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
-                while let Some((name, js, allowed)) = cases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    let got = isolated(js);
+                while let Some((name, js, allowed, stack)) = cases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let got = isolated(js, *stack);
                     if !allowed.contains(&got.as_str()) {
                         wrong.lock().unwrap().push(format!("{name}: {got}, not {allowed:?}"));
                     }
@@ -137,19 +193,19 @@ fn links_in(link: &str) -> usize {
 
 #[test]
 fn a_chain_has_one_bound_however_it_is_grouped() {
-    let mut cases: Vec<(String, String, &[&str])> = Vec::new();
+    let mut cases: Vec<Case> = Vec::new();
     for &(name, first, link) in CHAINS {
         let per = links_in(link);
         // The most whole links within the bound, and the first number over it.
         let (most, over) = (LINKS / per * per, LINKS / per * per + per);
         for groups in [1, 2, 4, 16] {
             let run = |links| format!("(0, eval)(chain({first:?}, {link:?}, {per}, {links}, {groups})); return 1;");
-            cases.push((format!("{name}, {groups} groups, at the bound"), run(most), &["ok:1"]));
-            cases.push((format!("{name}, {groups} groups, over it"), run(over), &["ERR:RangeError"]));
+            cases.push((format!("{name}, {groups} groups, at the bound"), run(most), &["ok:1"], SCRIPT));
+            cases.push((format!("{name}, {groups} groups, over it"), run(over), &["ERR:RangeError"], SCRIPT));
         }
         for groups in [64, 512] {
             let js = format!("(0, eval)(chain({first:?}, {link:?}, {per}, {}, {groups})); return 1;", groups * 8000 / per * per);
-            cases.push((format!("{name}, {groups} groups of 8,000"), js, &["ERR:RangeError"]));
+            cases.push((format!("{name}, {groups} groups of 8,000"), js, &["ERR:RangeError"], SCRIPT));
         }
     }
     check(cases);
@@ -157,25 +213,25 @@ fn a_chain_has_one_bound_however_it_is_grouped() {
 
 #[test]
 fn chains_side_by_side_do_not_add_up() {
-    let mut cases: Vec<(String, String, &[&str])> = Vec::new();
+    let mut cases: Vec<Case> = Vec::new();
     for &(name, first, link) in CHAINS {
         let per = links_in(link);
         let half = LINKS / 2 / per * per;
         let c = |links: usize| format!("chain({first:?}, {link:?}, {per}, {links}, 1)");
         let most = LINKS / per * per;
-        cases.push((format!("{name}, statements"), format!("(0, eval)(({} + ';').repeat(3)); return 1;", c(most)), &["ok:1"]));
-        cases.push((format!("{name}, array elements"), format!("(0, eval)('[' + ({} + ',').repeat(3) + ']'); return 1;", c(most)), &["ok:1"]));
-        cases.push((format!("{name}, arguments"), format!("(0, eval)('f(' + ({} + ',').repeat(3) + ')'); return 1;", c(half)), &["ok:1"]));
-        cases.push((format!("{name}, both operands"), format!("(0, eval)({0} + '-' + {0} + '-' + {0}); return 1;", c(half)), &["ok:1"]));
-        cases.push((format!("{name}, functions"), format!("(0, eval)('(' + ('function(){{return ' + {} + '}},').repeat(3) + '1)'); return 1;", c(half)), &["ok:1"]));
+        cases.push((format!("{name}, statements"), format!("(0, eval)(({} + ';').repeat(3)); return 1;", c(most)), &["ok:1"], SCRIPT));
+        cases.push((format!("{name}, array elements"), format!("(0, eval)('[' + ({} + ',').repeat(3) + ']'); return 1;", c(most)), &["ok:1"], SCRIPT));
+        cases.push((format!("{name}, arguments"), format!("(0, eval)('f(' + ({} + ',').repeat(3) + ')'); return 1;", c(half)), &["ok:1"], SCRIPT));
+        cases.push((format!("{name}, both operands"), format!("(0, eval)({0} + '-' + {0} + '-' + {0}); return 1;", c(half)), &["ok:1"], SCRIPT));
+        cases.push((format!("{name}, functions"), format!("(0, eval)('(' + ('function(){{return ' + {} + '}},').repeat(3) + '1)'); return 1;", c(half)), &["ok:1"], SCRIPT));
     }
     check(cases);
 }
 
 #[test]
 fn the_deepest_nesting_with_the_longest_chain_ends_with_an_answer() {
-    let either: &[&str] = &["ok:1", "ERR:RangeError"];
-    let mut cases: Vec<(String, String, &[&str])> = Vec::new();
+    let either: &'static [&'static str] = &["ok:1", "ERR:RangeError"];
+    let mut cases: Vec<Case> = Vec::new();
     for &(nest, open, middle, close) in NESTS {
         for &(name, first, link) in CHAINS {
             let per = links_in(link);
@@ -186,10 +242,108 @@ fn the_deepest_nesting_with_the_longest_chain_ends_with_an_answer() {
                      var c = chain({first:?}, {link:?}, {per}, {most}, 1), n = limit(function (n) {{ return nest(n, '1'); }}); {body} return 1;"
                 )
             };
-            cases.push((format!("{nest} around {name}"), js("(0, eval)('(function(){' + nest(n, c) + '})');"), either));
+            cases.push((format!("{nest} around {name}"), js("(0, eval)('(function(){' + nest(n, c) + '})');"), either, SCRIPT));
             let tail = format!("(0, eval)('(function(){{(' + nest(n, '1') + ')' + {link:?}.repeat({}) + '}})');", most / per);
-            cases.push((format!("{nest} under {name}"), js(&tail), either));
+            cases.push((format!("{nest} under {name}"), js(&tail), either, SCRIPT));
         }
+    }
+    check(cases);
+}
+
+/// Runs the chain as the last argument of `eval`, once.
+fn evaluate(name: &str, first: &str, link: &str, links: usize) -> (String, String) {
+    let per = links_in(link);
+    (name.to_owned(), format!("var c = chain({first:?}, {link:?}, {per}, {}, 1);", links / per * per))
+}
+
+#[test]
+fn every_script_thread_has_room_for_its_bound() {
+    let mut cases: Vec<Case> = Vec::new();
+    for &(thread, stack) in STACKS {
+        for &(name, first, link) in CHAINS {
+            let (name, c) = evaluate(name, first, link, stack.links());
+            cases.push((format!("{name}, {thread}"), format!("{c} (0, eval)(c); return 1;"), &["ok:1"], stack));
+            let over = format!("{c} (0, eval)(c + {0:?} + {0:?}); return 1;", link);
+            cases.push((format!("{name}, {thread}, over"), over, &["ERR:RangeError"], stack));
+            // Calls through a built-in, to near their limit of 1,024 or until the stack runs out. The innermost one that can
+            // still parse the chain runs it.
+            let deep = format!(
+                "{c} var done = 0; function run() {{ if (!done) {{ (0, eval)(c); done = 1; }} }} \
+                 (function f(n) {{ if (n > 1000) return run(); \
+                 try {{ [1].map(function () {{ f(n + 1); }}); }} catch (e) {{ if (!(e instanceof RangeError)) throw e; run(); }} }})(0); return done;"
+            );
+            cases.push((format!("{name}, {thread}, deep in calls"), deep, &["ok:1"], stack));
+        }
+    }
+    check(cases);
+}
+
+#[test]
+fn a_minified_bundle_runs_on_every_script_thread() {
+    check(STACKS.iter().map(|&(thread, stack)| (thread.into(), "bundle".into(), &["ok:1"][..], stack)).collect());
+}
+
+#[test]
+fn a_module_has_the_same_bound() {
+    let mut cases: Vec<Case> = Vec::new();
+    for &(name, first, link) in CHAINS {
+        let (name, c) = evaluate(name, first, link, LINKS);
+        cases.push((format!("{name} in a module"), format!("module:{c} return c + ';export {{}};';"), &["ok:1"], SCRIPT));
+        let over = format!("module:{c} return c + {0:?} + {0:?} + ';export {{}};';", link);
+        cases.push((format!("{name} in a module, over"), over, &["ERR:RangeError"], SCRIPT));
+    }
+    check(cases);
+}
+
+#[test]
+fn a_full_chain_needs_no_more_stack_than_the_budget() {
+    // The budget and a little for the test itself: nothing is left over for a link that costs more than its KiB.
+    let room = 256 * 1024;
+    let mut wrong = Vec::new();
+    for &(name, first, link) in CHAINS {
+        let (name, c) = evaluate(name, first, link, LINKS);
+        let js = format!("{c} (0, eval)(c); return 1;");
+        let fits = |stack| isolated(&js, Stack(stack, Some(8 * MIB))) == "ok:1";
+        if !fits(8 * MIB + room) {
+            let (mut no, mut yes) = (8 * MIB, 64 * MIB);
+            while yes - no > room {
+                let middle = (no + yes) / 2;
+                if fits(middle) { yes = middle } else { no = middle }
+            }
+            wrong.push(format!("{name}: {} bytes a link", yes / LINKS));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_chain_at_the_bound_runs_wherever_an_expression_stands() {
+    let places = [
+        ("a default parameter", "((a = {c}) => a)()"),
+        ("a default parameter of a function", "(function (a = {c}, b) { var d; return () => a; })()"),
+        ("a class field", "new (class { a = {c} })"),
+        ("a static field", "(class { static a = {c} })"),
+        ("a class's computed key", "(class { [{c}]() {} })"),
+        ("a computed key", "({ [{c}]: 1 })"),
+        ("a destructuring default", "var { q = {c} } = {}; q"),
+        ("a destructuring assignment", "var q; ({ q = {c} } = {}); q"),
+        ("a template", "`${{c}}`"),
+        ("a generator", "(function* () { yield {c}; })().next()"),
+        ("an async function", "(async function () { return {c}; })()"),
+        ("a loop", "for (var i = {c}, n = 0; n < 1; n++); 1"),
+        ("a switch", "switch (1) { case {c}: }"),
+    ];
+    let mut cases: Vec<Case> = Vec::new();
+    for &(name, first, link) in CHAINS {
+        // A few links are left for what stands around the chain; a symbol or a string would do as a key too.
+        let (name, c) = evaluate(name, first, link, LINKS - 8);
+        for (place, source) in places {
+            let (before, after) = source.split_once("{c}").unwrap();
+            let js = format!("{c} (0, eval)({before:?} + c + {after:?}); return 1;");
+            cases.push((format!("{name} in {place}"), js, &["ok:1"], SCRIPT));
+        }
+        cases.push((format!("{name} in new Function"), format!("{c} new Function('return ' + c)(); return 1;"), &["ok:1"], SCRIPT));
+        cases.push((format!("{name} in new Function's parameters"), format!("{c} new Function('a = ' + c, 'return a')(); return 1;"), &["ok:1"], SCRIPT));
     }
     check(cases);
 }
