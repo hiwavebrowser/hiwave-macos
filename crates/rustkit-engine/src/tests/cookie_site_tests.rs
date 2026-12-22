@@ -105,7 +105,9 @@ impl Probe {
     /// The navigation the page at `from` asks for, clicking its link or button when it has one.
     fn asked(&mut self, from: Url) -> Url {
         self.load(from);
-        let clicked = self.engine.click_at_point(self.view, 50.0, 50.0).navigate;
+        // Before the click, which drops a submission the page made already.
+        let asked = self.engine.take_script_navigation(self.view);
+        let clicked = asked.or_else(|| self.engine.click_at_point(self.view, 50.0, 50.0).navigate);
         for _ in 0..200 {
             let asked = clicked.clone().or_else(|| self.engine.take_script_navigation(self.view));
             if let Some(url) = asked {
@@ -125,12 +127,13 @@ impl Probe {
     }
     /// The cookies `/echo` was sent.
     fn sent(&mut self) -> String {
-        self.engine
-            .execute_script(self.view, "document.getElementById('r').textContent")
-            .expect("reads")
-            .trim_matches('"')
-            .to_string()
+        text(self.engine.execute_script(self.view, "document.getElementById('r').textContent").expect("reads"))
     }
+}
+
+/// The string a script's value prints as `String("...")`.
+fn text(value: String) -> String {
+    value.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&value).to_string()
 }
 
 #[test]
@@ -243,7 +246,7 @@ fn document_cookie_is_the_pages_own() {
     let from = p.other("/link", echo.as_str());
     p.follow(from);
     let read = p.engine.execute_script(p.view, "document.cookie = 'mine=1; SameSite=Strict; Path=/'; document.cookie.split('; ').map(function (c) { return c.split('=')[0]; }).sort().join(' ')").unwrap();
-    assert_eq!(read.trim_matches('"'), "lax mine none plain strict");
+    assert_eq!(text(read), "lax mine none plain strict");
 }
 
 /// Signing in through another site: our page goes to the provider, which answers with a GET or a form POST.
