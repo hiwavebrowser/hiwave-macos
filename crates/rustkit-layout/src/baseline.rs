@@ -5,6 +5,36 @@ use crate::{
 use rustkit_css::{BorderStyle, ComputedStyle, Float, Length};
 
 thread_local! {
+    /// Memo for [`x_height`], keyed as `NORMAL_LINE_HEIGHT_CACHE` is.
+    static X_HEIGHT_CACHE: std::cell::RefCell<crate::hashers::SeededMap<(String, u32), f32>> =
+        std::cell::RefCell::new(crate::hashers::SeededMap::default());
+}
+
+/// The x-height of a style's font, which `vertical-align: middle` centres on; half the font
+/// size where the face does not say.
+pub(crate) fn x_height(style: &ComputedStyle) -> f32 {
+    let font_size = match style.font_size {
+        Length::Px(px) => px,
+        _ => 16.0,
+    };
+    if font_size <= 0.0 {
+        return 0.0;
+    }
+    let key = (style.font_family.clone(), font_size.to_bits());
+    if let Some(px) = X_HEIGHT_CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return px;
+    }
+    #[cfg(target_os = "macos")]
+    let measured = rustkit_text::macos::TextShaper::new(&style.font_family, font_size as f64)
+        .map_or(0.0, |s| s.get_metrics().x_height);
+    #[cfg(not(target_os = "macos"))]
+    let measured = 0.0;
+    let px = if measured > 0.0 { measured } else { font_size * 0.5 };
+    X_HEIGHT_CACHE.with(|c| c.borrow_mut().insert(key, px));
+    px
+}
+
+thread_local! {
     /// Memo for [`normal_line_height`]: shaping a probe glyph per box per layout
     /// pass showed up as real time, and the answer only depends on the font.
     /// HASHER-SWAP: keyed by a font family string, so seeded.
@@ -721,12 +751,12 @@ impl LayoutBox {
     /// member sits in, or of the block (its strut). None for any other
     /// value or member. The one place every line pass reads the two values
     /// from: the sizing loops through line_member_baseline_extents, the
-    /// align pass (apply_vertical_align) and seat_atomics_in_inline.
+    /// align pass (apply_vertical_align) and seat_in_inline.
     /// Either extent may be negative (a box shorter than the ascent ends
     /// above the baseline); the strut floors the line box.
     /// The extents are relative to the parent's own baseline, so a parent
     /// span that is itself shifted (`vertical-align: super`, `sub`, a length)
-    /// carries its text-top edge with it: seat_atomics_in_inline seats the
+    /// carries its text-top edge with it: seat_in_inline seats the
     /// atomics on the span's baseline, as far as the align pass shifts spans.
     pub(crate) fn text_edge_extents(&self, parent: &ComputedStyle) -> Option<(f32, f32)> {
         if !self.is_atomic_line_member() {
@@ -741,18 +771,50 @@ impl LayoutBox {
         }
     }
 
+    /// How far this line member's baseline sits above its parent's (CSS 2.1 §10.8.1; negative
+    /// below): `sub`, `super`, a length or percentage, and for an inline box `middle`,
+    /// `text-top` and `text-bottom`, which an atomic inline takes from its own box instead
+    /// (`text_edge_extents`, the `middle` arms). `parent` as in `line_member_baseline_extents`.
+    /// Sub and super are Blink's: a fifth and a third of the parent's font size, plus one.
+    pub(crate) fn baseline_raise(&self, parent: &ComputedStyle) -> f32 {
+        use rustkit_css::VerticalAlign as V;
+        // A text box carries a copy of its parent's style; the shift is the parent's.
+        if matches!(self.box_type, BoxType::Text(_)) {
+            return 0.0;
+        }
+        let parent_font = match parent.font_size {
+            Length::Px(px) => px,
+            _ => 16.0,
+        };
+        let inline = matches!(self.box_type, BoxType::Inline);
+        match self.style.vertical_align {
+            V::Super => parent_font / 3.0 + 1.0,
+            V::Sub => -(parent_font / 5.0 + 1.0),
+            V::Length(px) => px,
+            V::Em(em) => em * self.font_size_px(),
+            V::Percent(p) => p / 100.0 * self.get_line_height(),
+            V::Middle | V::TextTop | V::TextBottom if inline => {
+                let (above, below) = Self::text_line_box_extents(&self.style);
+                let (ascent, descent) = Self::content_area_extents(parent);
+                match self.style.vertical_align {
+                    V::TextTop => ascent - above,
+                    V::TextBottom => below - descent,
+                    _ => (crate::x_height(parent) - (above - below)) / 2.0,
+                }
+            }
+            _ => 0.0,
+        }
+    }
+
     /// False for a member that does not hang its own baseline on the line's:
-    /// `vertical-align: top|bottom` (from the line box's edges) and
+    /// `vertical-align: top|bottom` (from the line box's edges),
     /// `text-top|text-bottom` (from the parent's content area,
-    /// text_edge_extents). The block loops extend the strut under a
+    /// text_edge_extents) and one raised or lowered (`baseline_raise`). The block loops extend the strut under a
     /// bottom-edge box only when this is true.
     pub(crate) fn aligns_own_baseline(&self) -> bool {
-        !matches!(
+        matches!(
             self.style.vertical_align,
-            rustkit_css::VerticalAlign::Top
-                | rustkit_css::VerticalAlign::Bottom
-                | rustkit_css::VerticalAlign::TextTop
-                | rustkit_css::VerticalAlign::TextBottom
+            rustkit_css::VerticalAlign::Baseline | rustkit_css::VerticalAlign::Middle
         )
     }
 
@@ -763,21 +825,19 @@ impl LayoutBox {
     /// placement arms. None for members the align pass leaves at the line
     /// top: `vertical-align: top|bottom` boxes,
     /// which hang from the line edge and swallow the strut instead of
-    /// stacking on its descent; `middle` keeps the loop's own accounting
-    /// (it centres on the container's x-height, not on this box's font).
+    /// stacking on its descent; `middle` on an atomic inline keeps the loop's
+    /// own accounting (it centres on the container's x-height, not on this box's font).
     /// An atomic `text-top|text-bottom` member's extents come from `parent`'s
     /// content area (text_edge_extents); `parent` is the style of the inline
     /// box or block the member sits in.
     /// Reads the member's current geometry.
     pub(crate) fn line_member_baseline_extents(&self, parent: &ComputedStyle) -> Option<(f32, f32)> {
-        if matches!(
-            self.style.vertical_align,
-            rustkit_css::VerticalAlign::Top
-                | rustkit_css::VerticalAlign::Bottom
-                | rustkit_css::VerticalAlign::Middle
-        ) {
-            return None;
+        match self.style.vertical_align {
+            rustkit_css::VerticalAlign::Top | rustkit_css::VerticalAlign::Bottom => return None,
+            rustkit_css::VerticalAlign::Middle if !matches!(self.box_type, BoxType::Inline) => return None,
+            _ => {}
         }
+        let raise = self.baseline_raise(parent);
         if let Some(extents) = self.text_edge_extents(parent) {
             return Some(extents);
         }
@@ -795,12 +855,6 @@ impl LayoutBox {
         // block was laid over the image (16 at the default size).
         if matches!(self.box_type, BoxType::Inline) {
             let (mut above, mut below) = Self::text_line_box_extents(&self.style);
-            self.for_each_atomic_in_inline(&mut |atomic, atomic_parent| {
-                if let Some((a, b)) = atomic.line_member_baseline_extents(atomic_parent) {
-                    above = above.max(a);
-                    below = below.max(b);
-                }
-            });
             // The inline boxes inside it are on the line too, each as a
             // line of text in its own font (CSS2 10.8.1 counts every
             // inline box on the line). Left out, `<span><b style="font-
@@ -812,7 +866,7 @@ impl LayoutBox {
                 if c.style.display == rustkit_css::Display::None
                     || c.float != Float::None
                     || matches!(c.position, Position::Absolute | Position::Fixed)
-                    || !matches!(c.box_type, BoxType::Inline)
+                    || !(c.is_atomic_line_member() || matches!(c.box_type, BoxType::Inline))
                 {
                     continue;
                 }
@@ -821,7 +875,7 @@ impl LayoutBox {
                     below = below.max(b);
                 }
             }
-            return Some((above, below));
+            return Some((above + raise, below - raise));
         }
         let h = self.dimensions.margin_box().height;
         let above = if matches!(self.box_type, BoxType::FormControl(_))
@@ -841,7 +895,7 @@ impl LayoutBox {
         } else {
             return None;
         };
-        Some((above, (h - above).max(0.0)))
+        Some((above + raise, (h - above).max(0.0) - raise))
     }
 
     /// Calls `f` with each atomic inline-level box (inline-block, image,
@@ -886,8 +940,10 @@ impl LayoutBox {
     /// bottom edge (or its last line) would hang below the line. One the
     /// align pass does not seat (`vertical-align: top|bottom|middle`) goes
     /// back to the line top, where it is left when it is the block's own
-    /// child.
-    pub(crate) fn seat_atomics_in_inline(&mut self, baseline_y: f32, line_top: f32) {
+    /// child. The inline boxes inside it are seated too, each on the baseline its own
+    /// `vertical-align` gives it. `leading` is the outermost inline's half-leading, which
+    /// every rect inside it carries (`shift_inline_content_area`).
+    pub(crate) fn seat_in_inline(&mut self, baseline_y: f32, line_top: f32, leading: f32) {
         for c in &mut self.children {
             if c.style.display == rustkit_css::Display::None
                 || c.float != Float::None
@@ -907,7 +963,20 @@ impl LayoutBox {
                     crate::flex::translate_subtree(c, 0.0, dy);
                 }
             } else if matches!(c.box_type, BoxType::Inline) {
-                c.seat_atomics_in_inline(baseline_y, line_top);
+                let baseline_y = baseline_y - c.baseline_raise(&self.style);
+                let on_baseline = !matches!(
+                    c.style.vertical_align,
+                    rustkit_css::VerticalAlign::Top | rustkit_css::VerticalAlign::Bottom
+                );
+                if on_baseline && Self::inline_wrapped_tail(c, 0.0).is_none() {
+                    let slot = c.dimensions.content.y - leading;
+                    let dy = baseline_y - Self::text_line_box_extents(&c.style).0 - slot;
+                    if dy.abs() > 0.01 {
+                        crate::flex::translate_subtree(c, 0.0, dy);
+                        Self::keep_inline_oof_at_line_top(c, dy);
+                    }
+                }
+                c.seat_in_inline(baseline_y, line_top, leading);
             }
         }
     }

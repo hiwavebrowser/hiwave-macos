@@ -1262,6 +1262,8 @@ fn style_record(
             })),
             "vertical-align" => Some(match s.vertical_align {
                 rustkit_css::VerticalAlign::Length(px) => css_px(px),
+                rustkit_css::VerticalAlign::Em(em) => css_px(em * font_px),
+                rustkit_css::VerticalAlign::Percent(p) => format!("{}%", num(p)),
                 v => kw(&v),
             }),
             "background-image" => Some(background_image(b)),

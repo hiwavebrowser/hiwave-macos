@@ -1,0 +1,353 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "cases": [
+  {
+   "name": "sub-sup",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>H<sub id=a>2</sub>O x<sup id=b>2</sup> <small id=d>small</small></div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "sup-lh1",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{line-height:1}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "sup-lh0",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{line-height:0}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "sup-lh24",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:24px}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "sup-link",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>text<sup id=a><a id=b href=x>[1]</a></sup> more</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "link-sup",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c><a id=b href=x>text<sup id=a>1</sup></a> more</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "sup-relative-reset",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{position:relative;top:-.5em;vertical-align:baseline;font-size:75%;line-height:0}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-middle",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:middle}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-middle",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-middle",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-middle",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-middle",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-text-top",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:text-top}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-text-top",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-text-top",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-text-top",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-text-top",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-text-bottom",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:text-bottom}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-text-bottom",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-text-bottom",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-text-bottom",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-text-bottom",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-super",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:super}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-super",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-super",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-super",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-super",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-sub",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:sub}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-sub",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-sub",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-sub",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-sub",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:4px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline--4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-4px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small--4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib--4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext--4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img--4px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-0.5em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0.5em}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-0.5em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-0.5em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-0.5em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-0.5em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline--0.25em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-0.25em}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small--0.25em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib--0.25em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext--0.25em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img--0.25em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-50%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:50%}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-50%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-50%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-50%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-50%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline--25%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-25%}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small--25%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib--25%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext--25%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img--25%",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-0.25rem",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0.25rem}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-0.25rem",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-0.25rem",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-0.25rem",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-0.25rem",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-0",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-0",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-0",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-0",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-0",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inline-baseline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:baseline}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "small-baseline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ib-baseline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "ibtext-baseline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "img-baseline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "invalid",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;vertical-align:bogus}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "inherit",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#p{vertical-align:super}#a{vertical-align:inherit}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "nested-raise",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#p{vertical-align:6px}#a{vertical-align:6px}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "nested-font",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{font-size:10px}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "price",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{font-size:12px;vertical-align:super}#p{font-size:28px}#d{font-size:12px;vertical-align:super}</style></head><body><div id=c><span id=p><b id=a>$</b>19<b id=d>99</b></span></div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "wrapped-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>several words that go over the line and then a note<sup id=a>1</sup></div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "wrapped-mid",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>a note<sup id=a>1</sup> and then several words that go over the end of the line and wrap</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{text-align:center}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+  },
+  {
+   "name": "nowrap",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{white-space:nowrap}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+  }
+ ],
+ "expr": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var out = e.id + ':'; var b = e.getBoundingClientRect(); if (e.id === 'c' || e.id === 'z' || !e.firstChild) out += b.top.toFixed(1) + ':' + b.height.toFixed(1); for (var n = e.firstChild; n; n = n.nextSibling) { if (n.nodeType !== 3 || !n.data.trim()) continue; var g = document.createRange(); g.selectNodeContents(n); out += Array.prototype.map.call(g.getClientRects(), function (r) { return '[' + r.top.toFixed(1) + ']'; }).join(''); } return out; }).join(' ')"
+}

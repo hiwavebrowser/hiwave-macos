@@ -914,10 +914,6 @@ impl LayoutBox {
             return;
         }
 
-        let font_px = |s: &ComputedStyle| match s.font_size {
-            Length::Px(px) => px,
-            _ => 16.0,
-        };
         // Above/below-baseline extents for a text-carrying style, matching
         // the paint emission: glyph top = content_y + half_leading,
         // baseline = glyph top + ascent.
@@ -957,16 +953,14 @@ impl LayoutBox {
         // An inline-block's inner baseline in whole pixels, exactly as
         // line_member_baseline_extents sizes the line from it.
         let atomic_above = |above: f32| (above + 0.01).floor();
-        // A non-atomic inline the pass can seat: baseline-aligned, all on one
-        // line. `top|bottom|middle` inlines and wrapped ones stay put
+        // A non-atomic inline the pass can seat: all on one line, on the baseline or
+        // `baseline_raise` off it. `top|bottom` inlines and wrapped ones stay put
         // (ledgered) but still count toward the line top.
         let seats_as_text = |c: &LayoutBox| -> bool {
             matches!(c.box_type, BoxType::Inline)
                 && !matches!(
                     c.style.vertical_align,
-                    rustkit_css::VerticalAlign::Top
-                        | rustkit_css::VerticalAlign::Bottom
-                        | rustkit_css::VerticalAlign::Middle
+                    rustkit_css::VerticalAlign::Top | rustkit_css::VerticalAlign::Bottom
                 )
                 && Self::inline_wrapped_tail(c, 0.0).is_none()
         };
@@ -979,16 +973,21 @@ impl LayoutBox {
         // the container strut.
         let (strut_above, _strut_below) = text_extents(container_font);
         let mut ascent = strut_above;
-        let fs = font_px(container_font);
-        // x-height ~= 0.5em (Slice C v1; the metrics type doesn't expose
-        // x-height — refine when middle-alignment precision matters).
-        let x_height = fs * 0.5;
+        // The ascent without what a raised box adds. A split run's last line cannot move down to
+        // a deeper baseline (below), so beside one the baseline stays where the run has it.
+        let mut level_ascent = strut_above;
+        let holds_split_run = members.iter().any(|&i| {
+            let c = &children[i];
+            c.text_flow_first_offset.is_some() && c.text_lines.as_ref().is_some_and(|t| t.len() > 1)
+        });
+        let x_height = crate::x_height(container_font);
         for &i in &members {
             let c = &children[i];
+            let raise = c.baseline_raise(container_font);
             let above = if seats_as_text(c) {
                 // With the atomic inlines inside it, which sit on the same
                 // baseline (line_member_baseline_extents).
-                c.line_member_baseline_extents(container_font).map_or(text_extents(&c.style).0, |e| e.0)
+                c.line_member_baseline_extents(container_font).map_or(text_extents(&c.style).0, |e| e.0 - raise)
             } else if matches!(c.box_type, BoxType::Text(_)) {
                 text_extents(&c.style).0
             } else if let Some((above, _)) = c.text_edge_extents(container_font) {
@@ -1017,14 +1016,16 @@ impl LayoutBox {
             } else {
                 continue;
             };
-            ascent = ascent.max(above);
+            ascent = ascent.max(above + raise);
+            level_ascent = level_ascent.max(above);
         }
-        let baseline_y = line_top + ascent;
+        let baseline_y = line_top + if holds_split_run { level_ascent } else { ascent };
 
         // Pass 2: shift members to the baseline. Zero-shift when a member's
         // own extent already defines the ascent.
         for &i in &members {
             let c = &mut children[i];
+            let baseline_y = baseline_y - c.baseline_raise(container_font);
             // A small-font `<span>` beside body text sat at the line top —
             // its baseline a few px above its neighbours' (n54 settings: no
             // on-row text at all). Its slot drops like a text run's; the
@@ -1067,7 +1068,8 @@ impl LayoutBox {
                 }
             }
             if seats_as_text(c) {
-                c.seat_atomics_in_inline(baseline_y, line_top);
+                let leading = c.inline_content_area().1;
+                c.seat_in_inline(baseline_y, line_top, leading);
             }
         }
     }

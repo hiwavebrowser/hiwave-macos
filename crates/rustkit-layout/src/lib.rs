@@ -46,7 +46,7 @@ pub use baseline::{half_leading, normal_line_height, resolve_line_height, run_li
 #[allow(unused_imports)]
 pub(crate) use baseline::{
     blink_baseline_offset, is_inline_level_oof, line_advance, open_line_advance, seat_metrics,
-    used_font_line_height,
+    used_font_line_height, x_height,
 };
 mod block_layout;
 pub(crate) use block_layout::FloatSides;
