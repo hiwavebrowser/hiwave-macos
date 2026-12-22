@@ -163,7 +163,7 @@ fn tokens_of(input: &str, state: &str, last_start_tag: Option<&str>) -> Value {
     }
     let mut output: Vec<Value> = Vec::new();
     while let Some(token) = tokenizer.next_token(cdata) {
-        output.push(match token {
+        let value = match token {
             Token::Eof => break,
             Token::Characters(text) => {
                 if let Some(last) = output.last_mut().filter(|t| t[0] == "Character") {
@@ -185,7 +185,8 @@ fn tokens_of(input: &str, state: &str, last_start_tag: Option<&str>) -> Value {
             Token::Doctype { name, public_id, system_id, force_quirks } => {
                 json!(["DOCTYPE", name, public_id, system_id, !force_quirks])
             }
-        });
+        };
+        output.push(value);
     }
     Value::Array(output)
 }

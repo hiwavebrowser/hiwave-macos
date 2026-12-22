@@ -1067,7 +1067,9 @@ impl rustkit_html::TreeSink for DocumentSink {
     fn insert_text_before(&mut self, sibling: &Rc<Node>, text: String) {
         if !self.joined(sibling.previous_sibling(), &text) {
             let node = self.create_node(NodeType::Text(text));
-            self.insert_before(sibling, node);
+            if let Some(parent) = sibling.parent() {
+                parent.insert_before(node, sibling.clone());
+            }
         }
     }
 

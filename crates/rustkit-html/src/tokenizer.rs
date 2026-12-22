@@ -488,7 +488,7 @@ impl Tokenizer {
         if !self.ended {
             return (0, Read::Partial);
         }
-        let data = ["--!", "--", "-"].iter().find_map(|end| body.strip_suffix(end)).unwrap_or(body);
+        let data = ["--!", "--", "-"].iter().find_map(|end| body.strip_suffix(*end)).unwrap_or(body);
         comment(data, rest.len())
     }
 
