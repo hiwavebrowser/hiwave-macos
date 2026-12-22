@@ -1321,6 +1321,9 @@ mod text_input_tests;
 #[path = "tests/text_control_select_tests.rs"]
 mod text_control_select_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/unload_tests.rs"]
+mod unload_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/leaving_input_tests.rs"]
 mod leaving_input_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -3627,11 +3630,15 @@ fn arm_live_turn(config: &EngineConfig, bindings: &DomBindings) -> Option<std::t
     if !config.interrupt_scripts_at_budget {
         return None;
     }
+    Some(arm_turn(bindings, std::time::Duration::from_millis(live_stop_ms(config))))
+}
+
+/// [`arm_live_turn`] with a budget of the caller's.
+fn arm_turn(bindings: &DomBindings, budget: std::time::Duration) -> std::time::Instant {
     let now = std::time::Instant::now();
-    let budget = std::time::Duration::from_millis(live_stop_ms(config));
     bindings.set_execution_deadline(Some(now + budget));
     begin_script_turn(bindings, budget);
-    Some(now)
+    now
 }
 
 /// Ends what [`arm_live_turn`] started: lifts the deadline, so the page's

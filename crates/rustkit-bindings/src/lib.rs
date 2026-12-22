@@ -5127,7 +5127,24 @@ impl DomBindings {
             "return __rk.fire({:?}, {:?});",
             target, event_type
         ), &[])?;
+        if target == "window" && event_type == "load" {
+            let _ = self.runtime.borrow_mut().evaluate_host_turn("return __rk.pageShown && __rk.pageShown();", &[])?;
+        }
         Ok(())
+    }
+
+    /// The document is being replaced or its view closed: `pagehide`, `visibilitychange` (it reads hidden from
+    /// then on) and `unload` (HTML §7.4.2.4). No dialog shows meanwhile. What the listeners asked of the network
+    /// is in [`Self::take_net_requests`].
+    pub fn fire_unload(&self) {
+        self.set_unloading(true);
+        for step in 0..3 {
+            let source = format!("return __rk.pageLeft && __rk.pageLeft({step});");
+            if let Err(e) = self.runtime.borrow_mut().evaluate_host_turn(&source, &[]) {
+                tracing::debug!(error = %e, step, "an unload listener was stopped");
+            }
+        }
+        self.set_unloading(false);
     }
 
     /// Report media query changes: every `MediaQueryList` with a `change`

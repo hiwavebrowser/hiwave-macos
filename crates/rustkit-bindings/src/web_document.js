@@ -35,10 +35,35 @@
     getter('defaultView', function () { return g; });
 
     // ---- state
-    getter('visibilityState', function () { return 'visible'; });
-    getter('hidden', function () { return false; });
-    getter('webkitVisibilityState', function () { return 'visible'; });
-    getter('webkitHidden', function () { return false; });
+    // Hidden once the document is being left (`pageLeft`).
+    var left = false;
+    function state() { return left ? 'hidden' : 'visible'; }
+    getter('visibilityState', state);
+    getter('hidden', function () { return state() === 'hidden'; });
+    getter('webkitVisibilityState', state);
+    getter('webkitHidden', function () { return state() === 'hidden'; });
+    // Page transitions (HTML §7.4.2.4 "unload a document"). At the Window, with the document as the target.
+    function pageEvent(iface, type, init) {
+        var e = __rk.make(iface, type, init);
+        __rk.trust(e);
+        Object.defineProperty(e, 'target', { value: document, configurable: true });
+        __rk.dispatchTo(g, e);
+    }
+    __rk.pageShown = function () {
+        pageEvent('PageTransitionEvent', 'pageshow', { bubbles: true, cancelable: true, persisted: false });
+    };
+    // One step for each event, so one that is stopped does not take the next with it.
+    __rk.pageLeft = function (step) {
+        if (step === 0) pageEvent('PageTransitionEvent', 'pagehide', { bubbles: true, cancelable: true, persisted: false });
+        else if (step === 1) {
+            var was = state();
+            left = true;
+            if (was === 'hidden') return;
+            var e = __rk.make('Event', 'visibilitychange', { bubbles: true });
+            __rk.trust(e);
+            __rk.dispatchTo(document, e);
+        } else pageEvent('Event', 'unload');
+    };
     getter('characterSet', function () { return 'UTF-8'; });
     getter('charset', function () { return 'UTF-8'; });
     getter('inputEncoding', function () { return 'UTF-8'; });

@@ -1,0 +1,345 @@
+{
+ "chrome": "148.0.7778.216",
+ "rows": {
+  "204": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  },
+  "no activation, navigates itself": {
+   "dialogs": [],
+   "closed": false,
+   "title": "two"
+  },
+  "no activation, reload": {
+   "dialogs": [],
+   "closed": false,
+   "title": "page"
+  },
+  "no activation, close": {
+   "dialogs": [],
+   "closed": true
+  },
+  "activation, close": {
+   "dialogs": [
+    "beforeunload"
+   ],
+   "closed": false,
+   "title": "page"
+  },
+  "a key is an activation": {
+   "dialogs": [
+    "beforeunload"
+   ],
+   "closed": false,
+   "title": "page"
+  },
+  "Escape is not": {
+   "dialogs": [],
+   "closed": true
+  },
+  "a pointer move is not": {
+   "dialogs": [],
+   "closed": true
+  },
+  "left while loading": {
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "load": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "frame load visible  true false false document Event",
+    "frame pageshow visible persisted=false true true true document PageTransitionEvent",
+    "page load visible  true false false document Event",
+    "page pageshow visible persisted=false true true true document PageTransitionEvent"
+   ]
+  },
+  "navigate": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "link": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "reload": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event",
+    "frame load visible  true false false document Event",
+    "frame pageshow visible persisted=false true true true document PageTransitionEvent",
+    "page load visible  true false false document Event",
+    "page pageshow visible persisted=false true true true document PageTransitionEvent"
+   ],
+   "title": "page"
+  },
+  "fragment": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    ""
+   ],
+   "title": "page"
+  },
+  "download": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  },
+  "ask, leave": {
+   "dialogs": [
+    "beforeunload \"\""
+   ],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "ask, stay": {
+   "dialogs": [
+    "beforeunload \"\""
+   ],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  },
+  "ask on reload, stay": {
+   "dialogs": [
+    "beforeunload \"\""
+   ],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  },
+  "ask by returnValue": {
+   "dialogs": [
+    "beforeunload \"\""
+   ],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  },
+  "ask by empty returnValue": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "ask by onbeforeunload string": {
+   "dialogs": [
+    "beforeunload \"\""
+   ],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  },
+  "ask by onbeforeunload empty string": {
+   "dialogs": [
+    "beforeunload \"\""
+   ],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  },
+  "onbeforeunload undefined": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "listener returns a string": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "frame asks": {
+   "dialogs": [
+    "beforeunload \"\""
+   ],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  },
+  "sends in pagehide": {
+   "dialogs": [],
+   "hits": [
+    "GET /plain",
+    "POST /beacon",
+    "POST /kept"
+   ],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "sends in unload": {
+   "dialogs": [],
+   "hits": [
+    "POST /beacon"
+   ],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "alert in handlers": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "alert undefined",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "alert undefined",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "alert undefined",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "navigates in pagehide": {
+   "dialogs": [],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent",
+    "frame beforeunload visible  true false true document BeforeUnloadEvent",
+    "page pagehide visible persisted=false true true true document PageTransitionEvent",
+    "page visibilitychange hidden  true true false document Event",
+    "page unload hidden  true false false document Event",
+    "frame pagehide visible persisted=false true true true document PageTransitionEvent",
+    "frame visibilitychange hidden  true true false document Event",
+    "frame unload hidden  true false false document Event"
+   ],
+   "title": "two"
+  },
+  "close": {
+   "dialogs": [],
+   "hits": [
+    "POST /beacon?pagehide",
+    "POST /beacon?hidden",
+    "POST /beacon?unload"
+   ]
+  },
+  "close, asks, stay": {
+   "dialogs": [
+    "beforeunload \"\""
+   ],
+   "hits": [],
+   "log": [
+    "page beforeunload visible  true false true document BeforeUnloadEvent"
+   ],
+   "title": "page"
+  }
+ }
+}

@@ -410,15 +410,15 @@ window.addEventListener('unload', function () {{ fetch('/beacon?unload'); }});
 }
 
 /// The page that asked to leave fires what a page left by a served click
-/// fires (LAT15 row 13): no DOMContentLoaded, no `load`, and (no
-/// pagehide/unload in RustKit yet) nothing else. Its pending script never
+/// fires (LAT15 row 13): `pagehide` and `unload`, no DOMContentLoaded, no `load`, as in Chrome 148
+/// (docs/diagnostics/2026-12-21/unload_cft148.json, "left while loading"). Its pending script never
 /// runs, and the window navigates once.
 #[test]
 fn a_page_left_by_its_script_fires_what_a_page_left_by_a_click_fires() {
     let (by_script, next_script) = leave_during_slow_fetch("script");
     let (by_click, next_click) = leave_during_slow_fetch("click");
     assert_eq!(by_script, by_click, "the two ways out differ");
-    assert!(by_script.is_empty(), "the page that was left sent {by_script:?}");
+    assert_eq!(by_script, ["/beacon?pagehide", "/beacon?unload"]);
     assert_eq!(next_script.len(), 1, "navigated once (script)");
     assert_eq!(next_click.len(), 1, "navigated once (click)");
 }

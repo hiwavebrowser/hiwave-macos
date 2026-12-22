@@ -1,6 +1,50 @@
 use super::*;
 
+/// What the listeners of a document being left may take together: a page that hangs there does not hold the next
+/// one, or its tab, back.
+const UNLOAD_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl Engine {
+    /// The view's document is about to go (a commit, or the view closes): it and its frames hear `pagehide`,
+    /// `visibilitychange` and `unload`, and what they send then goes out, unanswered.
+    pub fn unload_document(&mut self, id: EngineViewId) {
+        // At a commit `nav_id` is the next document's already; the frames are the committed one's.
+        let current = |v: &ViewState| v.frames_nav == v.nav_id || v.control.nav_committed(v.frames_nav);
+        let mut documents = vec![id];
+        let mut at = 0;
+        while at < documents.len() {
+            if let Some(view) = self.views.get(&documents[at]).filter(|v| current(v)) {
+                documents.extend(view.frames.values().map(|f| f.view));
+            }
+            at += 1;
+        }
+        let started = std::time::Instant::now();
+        let _turn = rustkit_js::DiagTurn::enter("unload");
+        // The window's stop ended the document's script; its last listeners still run.
+        if let Some(view) = self.views.get(&id) {
+            view.control.clear_all();
+        }
+        for document in documents {
+            let Some(view) = self.views.get(&document) else { continue };
+            let Some(bindings) = view.live_bindings() else { continue };
+            let left = UNLOAD_BUDGET.saturating_sub(started.elapsed());
+            if !left.is_zero() {
+                let armed = arm_turn(bindings, left);
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.fire_unload()));
+                let _ = end_live_turn(&self.config, Some(armed), bindings, "event:unload");
+                if ran.is_err() {
+                    warn!(?id, "An unload listener's turn panicked");
+                    return;
+                }
+            }
+            let queued = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests()));
+            if let (Ok(queued), Some(policy)) = (queued, view.doc.script_policy.as_ref()) {
+                let deadline = tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT;
+                script_net::send_for_leaving_page(policy, &self.loader, queued, deadline, &view.inspector);
+            }
+        }
+    }
+
     /// The default action of a click on a link: the URL to load, or `None`
     /// when there is nothing to load because the link was handled here. A
     /// URL that differs from the document's only in its fragment scrolls
@@ -881,6 +925,7 @@ impl Engine {
         // Get title
         let title = document.title();
 
+        self.unload_document(id);
         // Store in view
         let view = self
             .views
@@ -1453,6 +1498,7 @@ impl Engine {
         // Get title
         let title = document.title();
 
+        self.unload_document(id);
         // Store in view
         let view = self
             .views

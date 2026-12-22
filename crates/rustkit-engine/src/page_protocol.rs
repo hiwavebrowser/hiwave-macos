@@ -791,6 +791,7 @@ impl EndpointSide {
                 engine.set_storage_tab(self.view, tab);
             }
             PageCmd::Close => {
+                engine.unload_document(self.view);
                 if let Err(e) = engine.destroy_view(self.view) {
                     tracing::warn!(error = %e, "Failed to destroy RustKit view");
                 }
