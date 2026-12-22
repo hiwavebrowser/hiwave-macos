@@ -60,7 +60,10 @@ HANGS = {
 }
 
 
-HANG_CASES = ["hang_%s_%s" % (k, h) for k in HANGS for h in ("typed", "back", "tab")]
+# How the stuck page is left; `_site`: the next page is another site (localhost, not 127.0.0.1), which Chrome runs in
+# another process.
+HANG_WAYS = ("typed", "back", "tab", "typed_site", "back_site")
+HANG_CASES = ["hang_%s_%s" % (k, h) for k in HANGS for h in HANG_WAYS]
 
 
 def page_html(name: str, q: dict) -> str:
@@ -484,7 +487,8 @@ class Agree(driver.Driver):
         """An old page proven stuck, then left by the address bar, Back or a tab switch (a link would have to be handled
         by the stuck page itself)."""
         c, u = "hang_%s_%s" % (kind, how), self.pages.url
-        next_, old = u("bravo"), u("alpha", hang=kind)
+        next_, old = u("bravo", host="localhost" if how.endswith("_site") else "127.0.0.1"), u("alpha", hang=kind)
+        how = how.removesuffix("_site")
         if not self.open_url(c, old if how == "typed" else next_):
             return
         if how != "typed":
@@ -737,7 +741,7 @@ class Agree(driver.Driver):
 
 
 for _k in HANGS:
-    for _h in ("typed", "back", "tab"):
+    for _h in HANG_WAYS:
         setattr(Agree, "hang_%s_%s" % (_k, _h), hang_check(_k, _h))
 
 
