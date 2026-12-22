@@ -128,12 +128,12 @@ pub fn start(loader: Arc<ResourceLoader>, job: DownloadJob, dir: PathBuf, on_eve
         on_event(match outcome {
             Ok(Outcome::Elsewhere(url)) => DownloadEvent::Elsewhere { id, url },
             Ok(Outcome::Saved(path)) => {
-                info!(id = id.raw(), url = %crate::url_for_log(&job.url), "Download completed");
+                info!(id = id.raw(), url = %crate::origin_for_log(&job.url), "Download completed");
                 DownloadEvent::Completed { id, path }
             }
             Err(NetError::Cancelled) => DownloadEvent::Cancelled { id },
             Err(e) => {
-                warn!(id = id.raw(), url = %crate::url_for_log(&job.url), error = %e, "Download failed");
+                warn!(id = id.raw(), url = %crate::origin_for_log(&job.url), error = %e, "Download failed");
                 DownloadEvent::Failed { id, name: name_of(&job, &job.url, &job.headers), url: job.url, error: e.to_string() }
             }
         });
@@ -168,7 +168,7 @@ async fn run(
     stop: &Notify,
     on_event: &OnDownloadEvent,
 ) -> Result<Outcome, NetError> {
-    info!(id = id.raw(), url = %crate::url_for_log(&job.url), "Download started");
+    info!(id = id.raw(), url = %crate::origin_for_log(&job.url), "Download started");
     let mut job = job.clone();
     if loader.replay_proxy_address_policy().is_some() {
         // Every request goes to the replay proxy: its origin says nothing.

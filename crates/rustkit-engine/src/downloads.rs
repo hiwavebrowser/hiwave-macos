@@ -26,7 +26,7 @@ pub struct PageDownload {
 
 impl std::fmt::Debug for PageDownload {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "PageDownload({})", url_for_log(&self.job.url))
+        write!(f, "PageDownload({})", rustkit_net::origin_for_log(&self.job.url))
     }
 }
 
@@ -94,7 +94,7 @@ impl Engine {
 
     /// Save what a navigation was answered with. The page stays (as for a 204).
     pub(crate) fn save_navigation(&mut self, id: EngineViewId, asked: Url, job: DownloadJob) {
-        info!(?id, url = %url_for_log(&job.url), "Navigation answered with a file to save; the page stays");
+        info!(?id, url = %rustkit_net::origin_for_log(&job.url), "Navigation answered with a file to save; the page stays");
         if let Some(view) = self.views.get_mut(&id) {
             view.downloads.borrow_mut().push((asked, job));
             let _ = view.navigation.fail_navigation("a download".into());
