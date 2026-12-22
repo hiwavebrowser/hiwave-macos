@@ -20,6 +20,7 @@ pub(crate) fn write(f: &Function, out: &mut fmt::Formatter<'_>) -> fmt::Result {
     out.write_str(if f.flags.arrow { " arrow" } else { "" })?;
     out.write_str(if f.flags.this { " this" } else { "" })?;
     out.write_str(if f.flags.method { " method" } else { "" })?;
+    out.write_str(if f.flags.class { " class" } else { "" })?;
     out.write_str(if f.flags.new_target { " newtarget" } else { "" })?;
     out.write_str(if f.flags.arguments { " arguments" } else { "" })?;
     out.write_str(if f.flags.mapped { " mapped\n" } else { "\n" })?;
@@ -100,6 +101,7 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
                 "arrow" => f.flags.arrow = true,
                 "this" => f.flags.this = true,
                 "method" => f.flags.method = true,
+                "class" => f.flags.class = true,
                 "newtarget" => f.flags.new_target = true,
                 "arguments" => f.flags.arguments = true,
                 "mapped" => f.flags.mapped = true,

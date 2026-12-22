@@ -44,6 +44,8 @@ pub struct Flags {
     /// That object shares its elements with the parameters ([`crate::Op::MapArgument`]) and its `callee` is the
     /// function: sloppy code whose parameters are plain names. Otherwise `callee` throws.
     pub mapped: bool,
+    /// A class's constructor: it cannot be called, only constructed, and its `prototype` is the class's.
+    pub class: bool,
     /// Reads `new.target`, itself or in an arrow function inside it: the frame starts with it (or `undefined` for a
     /// call) in the register after the parameters and the arguments object.
     pub new_target: bool,

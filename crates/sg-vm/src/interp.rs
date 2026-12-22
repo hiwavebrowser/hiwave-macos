@@ -450,6 +450,9 @@ impl<S: Store> Vm<S> {
         if frames >= MAX_FRAMES || end.max(from + NEAR) + RESERVE > registers.len() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
+        if f.flags.class && !construct {
+            return Err(self.error(ErrorKind::Type, "Class constructor cannot be invoked without 'new'"));
+        }
         if construct {
             // `new.target` came in the window's `this` register, which is about to hold the new object.
             if f.flags.new_target {
@@ -629,6 +632,15 @@ impl<S: Store> Vm<S> {
             Op::NameFunction { f, k, kind } => {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 ok!(self.name_function(&r[usize::from(f)], key, kind));
+            }
+            Op::Class { f, proto } => {
+                let (f, proto) = (&r[usize::from(f)], &r[usize::from(proto)]);
+                ok!(store.define_data(proto, names::CONSTRUCTOR, Attrs::HIDDEN, f));
+                ok!(store.define_data(f, names::PROTOTYPE, Attrs::NONE, proto));
+            }
+            Op::DefineMember { o, k, a, kind } => {
+                let key = ok!(self.to_key(&r[usize::from(k)]));
+                ok!(self.define_member(&r[usize::from(o)], key, &r[usize::from(a)], kind));
             }
             Op::SetProto { o, a } => {
                 let proto = get!(a);
@@ -1092,7 +1104,7 @@ impl<S: Store> Vm<S> {
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
-                    | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::SetProto { .. } | Op::Push { .. }
+                    | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
@@ -1161,7 +1173,8 @@ impl<S: Store> Vm<S> {
         let f = cx.root(function.get())?;
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
-        if !loaded.f.flags.arrow && !loaded.f.flags.method {
+        // A class's constructor gets the class's prototype object ([`Op::Class`]).
+        if !loaded.f.flags.arrow && !loaded.f.flags.method && !loaded.f.flags.class {
             let proto = cx.object()?;
             cx.define(proto, names::CONSTRUCTOR, f, Attrs::HIDDEN)?;
             cx.define(f, names::PROTOTYPE, proto, Attrs::WRITABLE)?;

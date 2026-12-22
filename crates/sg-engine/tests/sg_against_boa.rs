@@ -721,7 +721,7 @@ const CLASSES: &[&str] = &[
     "class A { m() { 'use strict'; x_undeclared = 1; } n() { return delete Object.prototype; } } try { new A().m(); } catch (e) { print(e.name); } try { print(new A().n()); } catch (e) { print(e.name); }",
     "class A { static ['proto' + 'type']() {} } print('not reached');",
     "class A { static ['proto' + 'type'] = 1; } print('not reached');",
-    "class A { x = 1; static f(o) { return new A(); } } A.prototype.y = 2; var a = new A(); print(a.hasOwnProperty('x'), a.hasOwnProperty('y'), a.y, Object.prototype.toString.call(a), Object.prototype.toString.call(A), String(Object.getPrototypeOf(A.prototype) === Object.prototype));",
+    "class A { x = 1; static f(o) { return new A(); } } A.prototype.y = 2; var a = new A(); print(a.hasOwnProperty('x'), a.hasOwnProperty('y'), a.y, Object.prototype.toString.call(a), Object.prototype.toString.call(A), '' + (Object.getPrototypeOf(A.prototype) === Object.prototype));",
     "var C = class { static me = this; inner = class { static owner = 1; }; }; print(C.me === C, new C().inner.name, new C().inner === new C().inner);",
     "class A { x = this.y; y = 1; z = (() => this.y)(); } var a = new A(); print(a.x, a.y, a.z, Object.getOwnPropertyNames(a).join());",
     "class A { static x = 1; static { try { undefinedName; } catch (e) { this.caught = e.name; } } static y = (function () { return typeof this; })(); } print(A.x, A.caught, A.y);",
@@ -729,11 +729,77 @@ const CLASSES: &[&str] = &[
     "switch (1) { case 0: class A {} case 1: try { print(typeof A); } catch (e) { print(e.name); } } var f = function () { return class {}; }; print(f().name === '', f() === f());",
     "class A { ['constructor']() { return 'method'; } } var a = new A(); print(typeof A.prototype.constructor, a.constructor(), A.prototype.constructor === A, Object.getOwnPropertyNames(A.prototype).join());",
     "var t = typeof class {}; var u = new (class { v = 8; })().v; var w = (class { static s = 3; }).s; print(t, u, w, new class { constructor(x) { this.x = x; } }(4).x);",
+    // Nesting, closures, errors while a class is made, and members that share a name.
+    "class Outer { inner = new (class Inner { v = 2; get twice() { return this.v * 2; } })(); static make() { return new Outer().inner.twice; } } print(Outer.make(), new Outer().inner.constructor.name);",
+    "var fs = []; for (let i = 0; i < 3; i++) { class K { get() { return i; } static tag = 't' + i; } fs.push(K); } print(fs[0].tag, fs[2].tag, new fs[1]().get(), new fs[2]().get(), fs[0].name);",
+    "class Node { constructor(v, next) { this.v = v; this.next = next; } static list(n) { return n === 0 ? null : new Node(n, Node.list(n - 1)); } sum() { return this.v + (this.next ? this.next.sum() : 0); } } print(Node.list(10).sum(), Node.list(3).next.next.v);",
+    "var x = class x { static y = x; static z = typeof x; m() { return x; } }; var keep = x; x = 1; print(keep.y === keep, keep.z, new keep().m() === keep, x);",
+    "var leak; var r; try { r = class A { static { leak = function () { return A; }; throw new RangeError('stop'); } }; } catch (e) { print(e.name); } print(typeof leak(), leak().name, typeof r);",
+    "function F() { this.t = new.target === F; class A { x = new.target; static y = new.target; static { A.z = new.target; } m() { return new.target; } constructor() { this.own = new.target === A; } } var a = new A(); this.r = [a.x, A.y, A.z, a.m(), a.own].join(); } print(new F().t, new F().r);",
+    "function f() { class A { [typeof this]() { return 1; } static t = typeof this; u = typeof this; } return Object.getOwnPropertyNames(A.prototype).join() + ' ' + A.t + ' ' + new A().u; } print(f(), f.call(5), f.call('s'));",
+    "class A { m() { return 'proto'; } m = 'own'; static s() { return 1; } } var a = new A(); print(a.m, A.prototype.m(), a.hasOwnProperty('m'), delete a.m, a.m());",
+    "class A { x = 1; constructor(a, b = a) { this.args = arguments.length; this.t = new.target === A; this.sum = a + b + this.x; } } var a = new A(5); print(a.args, a.t, a.sum, new A(1, 2, 3).args, Object.getOwnPropertyNames(a).join());",
+    "function f(a = class { m() { return typeof a; } }) { return new a().m(); } print(f(), f(class { m() { return 'given'; } }));",
+    "class A { static { var v = 1; let l = 2; function inner() { return v + l; } class B { static w = inner(); } A.r = B.w; A.arrow = () => this === A; } } print(A.r, A.arrow(), typeof v, typeof inner, typeof B);",
+    "class A { a = 1; b = (function () { throw new RangeError('stop'); })(); c = 3; } try { new A(); } catch (e) { print(e.name); } class B { a = 1; constructor() { print(Object.getOwnPropertyNames(this).join()); throw new SyntaxError('ctor'); } } try { new B(); } catch (e) { print(e.name); }",
+    "var log = []; var k = function (n) { log.push(n); return n; }; class A { static [k('s1')]() {} [k('f1')] = 1; static [k('sf')] = log.push('init'); [k('m')]() {} static { log.push('block'); } static [k('s2')] = 2; } print(log.join());",
+    "'use strict'; class A {} try { A.prototype = {}; } catch (e) { print(e.name); } try { delete A.prototype; } catch (e) { print(e.name); } A.prototype.x = 1; print(new A().x, delete A.name, A.name === '', Object.getOwnPropertyNames(A).join());",
+    "class A { static prototype() {} }",
+    "class A { constructor() {} constructor() {} }",
+    "class A { x = arguments; }",
+    "class A { constructor = 1; }",
+    "class A { get constructor() { return 1; } }",
+    "class A { static { return 1; } }",
+    "class A { 1 = 'one'; b = 'b'; 0 = 'zero'; a = 'a'; ['1'] = 'again'; } var a = new A(); print(Object.getOwnPropertyNames(a).join(), a[1], a[0]);",
+    "class A { static x = 1; static x = 2; y = 1; y = 2; static get z() { return 1; } static z = 3; } print(A.x, new A().y, A.z, Object.getOwnPropertyDescriptor(A, 'z').writable);",
+    "var o = { m() { return class { v = this; static s = this; }; } }; var C = o.m(); var c = new C(); print(c.v === c, C.s === C, typeof o.m);",
+    "class A { get x() { return 1; } static get x() { return 2; } static set x(v) { A.set = v; } } var a = new A(); a.x = 5; A.x = 6; print(a.x, A.x, A.set);",
+    "class A { f = () => this; static make() { return new this().f; } } var f = A.make(); print(f() instanceof A, f().f === f, typeof f.prototype, f.name);",
+    "class A { x = 1; } class B { constructor() { return new A(); } y = 2; } var b = new B(); print(b.x, b.y, b instanceof A, b instanceof B);",
+    "class Stack { items = []; push(v) { this.items.push(v); return this; } pop() { return this.items.pop(); } get size() { return this.items.length; } static of() { var s = new Stack(); for (var i = 0; i < arguments.length; i++) s.push(arguments[i]); return s; } } var s = Stack.of(1, 2, 3); print(s.size, s.pop(), s.size, new Stack().items === new Stack().items);",
+    "function outer() { var count = 0; return class { inc() { return ++count; } static reset() { count = 0; } }; } var C1 = outer(); var C2 = outer(); new C1().inc(); new C1().inc(); print(new C1().inc(), new C2().inc(), (C1.reset(), new C1().inc()));",
+    "'use strict'; var o = Object.freeze({}); try { class A { [(o.x = 1, 'k')]() {} } } catch (e) { print(e.name); } var n = 0; class B { [(n += 1, 'a' + n)]() { return n; } static [(n *= 10, 'b' + n)] = n; [n++] = n; } print(Object.getOwnPropertyNames(B.prototype).join(), B.b10, new B()[10], new B()[10], n);",
+    "function f() { var o = Object.freeze({}); class A { m() { o.x = 1; } static s() { return delete o.nothing; } } try { new A().m(); } catch (e) { print(e.name); } print(A.s()); o.x = 2; print(o.x); } f();",
 ];
 
 #[test]
 fn classes_answer_as_the_fork_does() {
     same(CLASSES.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// Where the fork is wrong about a class, with the answers of Chrome for Testing 148.0.7778.216: a field that reads
+/// a static field of its class (the fork prints nothing at all), a class's name used in its own computed key, a
+/// binding whose class was never finished, and an anonymous class named after a computed key, whose static members
+/// can read the name or replace it.
+const CLASSES_AS_CHROME: &[(&str, &str)] = &[
+    (
+        "var seen = 0; class A { a = A.count++; b = seen++; static count = 10; who = () => A.name + this.a; } var x = new A(); var y = new A(); print(x.a, y.a, x.b, y.b, A.count, x.who(), y.who());",
+        "10 11 0 1 12 A10 A11\n# ok\n",
+    ),
+    (
+        "try { class A { [A.x]() {} } } catch (e) { print(e.name); } try { var B = class C { static [C]() {} }; } catch (e) { print(e.name); } try { class D { static x = D.y.z; } } catch (e) { print(e.name); }",
+        "ReferenceError\nReferenceError\nTypeError\n# ok\n",
+    ),
+    (
+        "var C = class { static name = (() => 'computed')(); }; var D = class { static n = this.name; }; var E = { k: class { static n = this.name; } }.k; var F = { ['x' + 1]: class { static n = this.name; } }.x1; print(C.name, D.n, E.n, F.n, F.name);",
+        "computed D k x1 x1\n# ok\n",
+    ),
+    (
+        "class A { ['a' + 'b'] = function () {}; ['c' + 'd'] = class {}; ['e' + 'f'] = class { static name = 'own'; }; static ['g' + 'h'] = class { static name = 'own'; }; static ['i' + 'j'] = () => 1; } var a = new A(); print(a.ab.name, a.cd.name, a.ef.name, A.gh.name, A.ij.name);",
+        "ab cd own own ij\n# ok\n",
+    ),
+    (
+        "'use strict'; var leak; try { class A { static [(leak = function () { return A; }, 'k')] = 1; static [(function () { throw new RangeError('stop'); })()] = 2; } } catch (e) { print(e.name); } try { leak(); } catch (e) { print(e.name); }",
+        "RangeError\nReferenceError\n# ok\n",
+    ),
+];
+
+#[test]
+fn classes_answer_as_chrome_does_where_the_fork_is_wrong() {
+    for (source, expected) in CLASSES_AS_CHROME {
+        let got = on_script_thread(move || SgEngine::new().try_run(source).map(|o| o.render()));
+        assert_eq!(got.as_deref(), Ok(*expected), "{source}");
+    }
 }
 
 /// A static field cannot be defined on a class that a static block froze. The fork defines nothing and goes on;

@@ -261,6 +261,12 @@ ops! {
     /// Names function `f` after key `k`, which was not known when the function was compiled: `kind` 0 as the key
     /// is, 1 with `get ` before it, 2 with `set `.
     NameFunction { f: R, k: R, kind: Int8 }
+    /// Makes function `f` and object `proto` a class: `proto` is the function's `prototype`, which code cannot
+    /// replace, and the function is its `constructor`.
+    Class { f: R, proto: R }
+    /// Defines a member of a class on `o`, or throws a `TypeError` if the object refuses: `kind` 0 a method, 1 a
+    /// getter, 2 a setter (none of which are enumerable), 3 a field.
+    DefineMember { o: R, k: R, a: R, kind: Int8 }
     /// A literal's `__proto__: a`: sets the prototype if `a` is an object or `null`.
     SetProto { o: R, a: R }
     /// Appends to an array literal.

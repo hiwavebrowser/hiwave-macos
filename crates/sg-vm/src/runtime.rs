@@ -515,6 +515,22 @@ impl<S: Store> Vm<S> {
         cx.define(f, names::NAME, cx.string_units(&units)?, Attrs::CONFIGURABLE)
     }
 
+    /// A class's method, half of an accessor, or field (`DefinePropertyOrThrow`, `CreateDataPropertyOrThrow`).
+    #[inline(never)]
+    pub(crate) fn define_member(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>, kind: i8) -> R<()> {
+        let none = Descriptor { value: None, getter: None, setter: None, writable: None, enumerable: Some(kind == 3), configurable: Some(true) };
+        let desc = match kind {
+            1 => Descriptor { getter: Some(value), ..none },
+            2 => Descriptor { setter: Some(value), ..none },
+            _ => Descriptor { value: Some(value), writable: Some(true), ..none },
+        };
+        if self.define_own(object, key, &desc)? {
+            Ok(())
+        } else {
+            Err(self.error(ErrorKind::Type, "Cannot redefine property"))
+        }
+    }
+
     /// A literal's getter or setter: the other half of an accessor already there is kept.
     #[inline(never)]
     pub(crate) fn define_half(&self, object: &Cell<S::V>, key: Key, function: &Cell<S::V>, getter: bool) -> R<()> {

@@ -76,6 +76,9 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
     if let Op::NameFunction { kind, .. } = op {
         need((0..=2).contains(&kind), Fault::Shape);
     }
+    if let Op::DefineMember { kind, .. } = op {
+        need((0..=3).contains(&kind), Fault::Shape);
+    }
     if let Op::MapArgument { index, .. } = op {
         need(f.flags.mapped && index < f.params, Fault::Shape);
     }

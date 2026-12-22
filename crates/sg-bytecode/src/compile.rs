@@ -15,7 +15,10 @@ use boa_ast::expression::operator::unary::UnaryOp;
 use boa_ast::expression::operator::update::{UpdateOp, UpdateTarget};
 use boa_ast::expression::operator::{Assign, Binary, Update};
 use boa_ast::expression::{Call, Identifier, Optional, OptionalOperationKind};
-use boa_ast::function::{FormalParameterList, FunctionBody, FunctionDeclaration};
+use boa_ast::function::{
+    ClassDeclaration, ClassElement, ClassElementName, ClassExpression, ClassFieldDefinition, FormalParameterList, FunctionBody,
+    FunctionDeclaration, FunctionExpression,
+};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{
     bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
@@ -58,14 +61,14 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let (mut script, _) = parser
         .parse_script_unanalyzed(&mut interner)
         .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
-    // No identifier can be spelt this way, so the name is free for a binding of the compiler's own.
-    let new_target = interner.get_or_intern("%new.target");
+    // No identifier can be spelt this way, so these names are free for bindings of the compiler's own.
+    let own = Own { new_target: interner.get_or_intern("%new.target"), fields: interner.get_or_intern("%fields"), keys: interner.get_or_intern("%keys") };
     let global = Scope::new_global();
     let lexical = Scope::new(global.clone(), script.strict());
     let strict = script.strict();
     let vars = if strict { &lexical } else { &global };
     script.analyze_scope_eval(strict, vars, &lexical, &[], &interner).map_err(syntax)?;
-    let unit = Unit { interner: &interner, new_target };
+    let unit = Unit { interner: &interner, own };
     let mut chain = Vec::new();
     unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
         f.enter(&[&lexical], |f, s| {
@@ -193,11 +196,50 @@ struct Finally {
     exits: Vec<Exit>,
 }
 
+/// Names for what the compiler binds itself. Such a binding is kept in an environment, so that a function inside
+/// finds it as it finds any variable.
+#[derive(Clone, Copy)]
+struct Own {
+    /// `new.target`, in a function that reads it: an arrow function inside reads the same one.
+    new_target: Sym,
+    /// In a class: the function that gives a new object the class's fields.
+    fields: Sym,
+    /// In a class: an array of the computed keys of its fields, which are worked out once, when the class is made.
+    keys: Sym,
+}
+
+impl Own {
+    fn has(&self, name: Sym) -> bool {
+        name == self.new_target || name == self.fields || name == self.keys
+    }
+}
+
 struct Unit<'a> {
     interner: &'a Interner,
-    /// The name `new.target` is bound to in a function that reads it, so that an arrow function inside finds it as
-    /// it finds any variable of the function.
-    new_target: Sym,
+    own: Own,
+}
+
+/// A class declaration or expression.
+struct ClassParts<'c> {
+    name: Option<Sym>,
+    /// The scope of the name's binding inside the class, when it has one.
+    name_scope: Option<&'c Scope>,
+    heritage: Option<&'c Expression>,
+    constructor: Option<&'c FunctionExpression>,
+    elements: &'c [ClassElement],
+}
+
+impl<'c> From<&'c ClassDeclaration> for ClassParts<'c> {
+    fn from(c: &'c ClassDeclaration) -> Self {
+        ClassParts { name: Some(c.name().sym()), name_scope: Some(c.name_scope()), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
+    }
+}
+
+impl<'c> From<&'c ClassExpression> for ClassParts<'c> {
+    fn from(c: &'c ClassExpression) -> Self {
+        // An anonymous class may have been given the name of what it is assigned to; that is no binding.
+        ClassParts { name: c.name().map(|n| n.sym()), name_scope: c.name_scope(), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
+    }
 }
 
 /// What one attempt at a function learned for the next.
@@ -233,6 +275,8 @@ struct Body<'a, 'b> {
     jumped_over: bool,
     /// `this` is read here or in an arrow function inside.
     uses_this: bool,
+    /// A class's constructor, which starts by giving the new object the class's fields.
+    fields_first: bool,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -262,7 +306,7 @@ impl<'a> Unit<'a> {
             let mut f = Body {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
-                pending: HashSet::new(), jumped_over: false, uses_this: false,
+                pending: HashSet::new(), jumped_over: false, uses_this: false, fields_first: false,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
@@ -330,6 +374,24 @@ fn nameless_function(e: &Expression) -> bool {
     }
 }
 
+/// Whether `e` runs the same in strict code as outside it: nothing in it assigns or deletes. A function in it is
+/// compiled by its own mode.
+fn same_when_strict(e: &Expression) -> bool {
+    match e {
+        Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => true,
+        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) => true,
+        Expression::Parenthesized(p) => same_when_strict(p.expression()),
+        Expression::Unary(u) => u.op() != UnaryOp::Delete && same_when_strict(u.target()),
+        Expression::Binary(b) => same_when_strict(b.lhs()) && same_when_strict(b.rhs()),
+        Expression::Call(c) => same_when_strict(c.function()) && c.args().iter().all(same_when_strict),
+        Expression::New(n) => same_when_strict(n.constructor()) && n.arguments().iter().all(same_when_strict),
+        Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
+            same_when_strict(p.target()) && !matches!(p.field(), PropertyAccessField::Expr(e) if !same_when_strict(e))
+        }
+        _ => false,
+    }
+}
+
 fn small_int(e: &Expression) -> Option<i8> {
     match e {
         Expression::Literal(l) => match l.kind() {
@@ -377,11 +439,11 @@ impl<'a> Body<'a, '_> {
     fn enter(&mut self, analysed: &[&Scope], declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
         let mut decls = Vec::new();
         declare(self, &mut decls);
-        let (interner, own) = (self.unit.interner, self.unit.new_target);
+        let (interner, own) = (self.unit.interner, self.unit.own);
         // The parser's scopes say which names a function inside uses. They know nothing of the compiler's own
-        // binding, which is kept in the environment in case an arrow function reads it.
+        // bindings, which are kept in the environment in case a function inside reads them.
         let captured = |name: Sym| {
-            name == own || {
+            own.has(name) || {
                 let name = interner.resolve_expect(name).utf16().into();
                 analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
             }
@@ -601,9 +663,13 @@ impl<'a> Body<'a, '_> {
     fn lexical_decls(&self, list: &StatementList, out: &mut Vec<Decl>) {
         for item in list.statements() {
             let StatementListItem::Declaration(d) = item else { continue };
-            if let Declaration::Lexical(d) = &**d {
-                let kind = if d.is_const() { Kind::Const } else { Kind::Let };
-                out.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None }));
+            match &**d {
+                Declaration::Lexical(d) => {
+                    let kind = if d.is_const() { Kind::Const } else { Kind::Let };
+                    out.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None }));
+                }
+                Declaration::ClassDeclaration(c) => out.push(Decl { name: c.name().sym(), kind: Kind::Let, value: None }),
+                _ => {}
             }
         }
     }
@@ -623,23 +689,321 @@ impl<'a> Body<'a, '_> {
         &mut self, name: Option<Sym>, prefix: &str, named: bool, arrow: bool, method: bool, params: &FormalParameterList, body: &FunctionBody,
         scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
     ) -> R {
+        let strict = self.flags.strict || body.strict();
+        let f = self.nest(|unit, chain| {
+            let text = name.map(|n| format!("{prefix}{}", unit.text(n))).unwrap_or_default();
+            let self_name = name.filter(|_| named);
+            let flags = Flags { strict, arrow, method, ..Flags::default() };
+            nested(unit, chain, text, flags, self_name, params, body, scopes, name_scope)
+        })?;
+        let env = self.env();
+        self.asm.emit(Op::Closure { d, f, env });
+        Ok(())
+    }
+
+    /// The next function inside this one, which `make` compiles the first time: later attempts at this function
+    /// find it made.
+    fn nest(&mut self, make: impl FnOnce(&'a Unit<'a>, &mut Vec<ScopeRec>) -> R<Rc<Function>>) -> R<u16> {
         let index = self.next_nested;
         self.next_nested += 1;
         if index == self.try_.nested.len() {
-            let text = name.map(|n| format!("{prefix}{}", self.unit.text(n))).unwrap_or_default();
-            let strict = self.flags.strict || body.strict();
-            let self_name = name.filter(|_| named);
-            let flags = Flags { strict, arrow, method, ..Flags::default() };
-            let f = nested(self.unit, self.chain, text, flags, self_name, params, body, scopes, name_scope)?;
+            let f = make(self.unit, self.chain)?;
             self.try_.nested.push(f);
         }
         // An arrow function's `this` is this function's.
         let inner = self.try_.nested[index].flags;
         self.uses_this |= inner.arrow && inner.this;
-        let f = self.asm.function(self.try_.nested[index].clone())?;
+        Ok(self.asm.function(self.try_.nested[index].clone())?)
+    }
+
+    // ---- classes ----
+
+    /// Evaluates a class into `d`. `given` is a register with the key that a class with no name is named after.
+    fn class(&mut self, c: &ClassParts, given: Option<u8>, d: u8) -> R {
+        if c.heritage.is_some() {
+            return unsupported("extends");
+        }
+        let (mut has_fields, mut keyed) = (false, false);
+        for e in c.elements {
+            match e {
+                ClassElement::MethodDefinition(m) => {
+                    if m.contains_direct_eval() {
+                        return unsupported("direct eval");
+                    }
+                    match m.kind() {
+                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set => {}
+                        MethodDefinitionKind::Generator => return unsupported("generator"),
+                        MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator => return unsupported("async function"),
+                    }
+                }
+                ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => {
+                    has_fields |= matches!(e, ClassElement::FieldDefinition(_));
+                    keyed |= matches!(f.name(), PropertyName::Computed(_));
+                }
+                ClassElement::PrivateFieldDefinition(_) | ClassElement::PrivateStaticFieldDefinition(_) => return unsupported("private name"),
+                ClassElement::StaticBlock(_) => {}
+            }
+        }
+        // All of a class is strict code. What this function runs of it (the keys) is compiled so, but an assignment
+        // or a `delete` that fails goes by the function's own mode when it runs.
+        let outer_strict = self.flags.strict;
+        let neutral = |e: &ClassElement| match e {
+            ClassElement::MethodDefinition(m) => !matches!(m.name(), ClassElementName::PropertyName(PropertyName::Computed(k)) if !same_when_strict(k)),
+            ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => !matches!(f.name(), PropertyName::Computed(k) if !same_when_strict(k)),
+            _ => true,
+        };
+        if !outer_strict && !c.elements.iter().all(neutral) {
+            return unsupported("a class's computed key in sloppy code");
+        }
+        self.flags.strict = true;
+        let (top, own) = (self.top, self.unit.own);
+        // The name's binding inside the class cannot be assigned to, and is not ready until the class is made.
+        let bound = c.name.filter(|_| c.name_scope.is_some());
+        let analysed: Vec<&Scope> = c.name_scope.into_iter().collect();
+        self.enter(&analysed, |_, s| {
+            s.extend(bound.map(|name| Decl { name, kind: Kind::Const, value: None }));
+            s.extend(has_fields.then_some(Decl { name: own.fields, kind: Kind::Var, value: None }));
+            s.extend(keyed.then_some(Decl { name: own.keys, kind: Kind::Var, value: None }));
+        })?;
+        let (proto, f) = (self.temp()?, self.temp()?);
+        self.asm.emit(Op::NewObject { d: proto });
+        let flags = Flags { strict: true, class: true, ..Flags::default() };
+        let name = c.name;
+        let constructor = match c.constructor {
+            Some(k) if k.contains_direct_eval() => return unsupported("direct eval"),
+            Some(k) => self.nest(|unit, chain| {
+                let (params, text) = (k.parameters(), name.map(|n| unit.text(n)).unwrap_or_default());
+                if params.as_ref().len() > LOCAL_LIMIT - 2 {
+                    return Err(CompileError::TooLarge);
+                }
+                unit.function(chain, text, flags, params.as_ref().len() as u8, params.length(), |b| {
+                    b.fields_first = has_fields;
+                    b.body(None, params, k.body(), k.scopes(), None)
+                })
+            })?,
+            None => self.nest(|unit, chain| {
+                let text = name.map(|n| unit.text(n)).unwrap_or_default();
+                unit.function(chain, text, flags, 0, 0, |b| if has_fields { b.run_fields() } else { Ok(()) })
+            })?,
+        };
         let env = self.env();
-        self.asm.emit(Op::Closure { d, f, env });
+        self.asm.emit(Op::Closure { d: f, f: constructor, env });
+        self.asm.emit(Op::Class { f, proto });
+        if let Some(k) = given {
+            self.asm.emit(Op::NameFunction { f, k, kind: 0 });
+        }
+        let keys = if keyed {
+            let r = self.temp()?;
+            self.asm.emit(Op::NewArray { d: r });
+            self.initialise(own.keys, r)?;
+            Some(r)
+        } else {
+            None
+        };
+        // Methods and accessors are defined, and every computed key is worked out, in the order written.
+        for e in c.elements {
+            let top = self.top;
+            match e {
+                ClassElement::MethodDefinition(m) => {
+                    let ClassElementName::PropertyName(key) = m.name() else { return unsupported("private name") };
+                    let (k, a) = (self.temp()?, self.temp()?);
+                    let literal = match key {
+                        PropertyName::Literal(id) => {
+                            let name = self.name(id.sym())?;
+                            self.asm.emit(Op::LoadConst { d: k, k: name });
+                            Some(id.sym())
+                        }
+                        PropertyName::Computed(key) => {
+                            self.expr_to(key, k)?;
+                            self.asm.emit(Op::ToKey { d: k, a: k });
+                            None
+                        }
+                    };
+                    let (prefix, kind) = match m.kind() {
+                        MethodDefinitionKind::Get => ("get ", 1),
+                        MethodDefinitionKind::Set => ("set ", 2),
+                        _ => ("", 0),
+                    };
+                    self.closure(literal, prefix, false, false, true, m.parameters(), m.body(), m.scopes(), None, a)?;
+                    if literal.is_none() {
+                        self.asm.emit(Op::NameFunction { f: a, k, kind });
+                    }
+                    self.asm.emit(Op::DefineMember { o: if m.is_static() { f } else { proto }, k, a, kind });
+                }
+                ClassElement::FieldDefinition(field) | ClassElement::StaticFieldDefinition(field) => {
+                    if let (PropertyName::Computed(key), Some(keys)) = (field.name(), keys) {
+                        let k = self.temp()?;
+                        self.expr_to(key, k)?;
+                        self.asm.emit(Op::ToKey { d: k, a: k });
+                        self.asm.emit(Op::Push { o: keys, a: k });
+                    }
+                }
+                _ => {}
+            }
+            self.top = top;
+        }
+        if has_fields {
+            let t = self.temp()?;
+            let elements = c.elements;
+            let method = Flags { strict: true, method: true, ..Flags::default() };
+            let fields = self.nest(|unit, chain| unit.function(chain, String::new(), method, 0, 0, |b| b.fields(elements)))?;
+            let env = self.env();
+            self.asm.emit(Op::Closure { d: t, f: fields, env });
+            self.initialise(own.fields, t)?;
+            self.free(t);
+        }
+        if let Some(name) = bound {
+            self.initialise(name, f)?;
+        }
+        // Then the static fields and blocks, with the class as `this`. Each is a function of its own.
+        let mut computed = 0;
+        for e in c.elements {
+            let top = self.top;
+            let method = Flags { strict: true, method: true, ..Flags::default() };
+            match e {
+                ClassElement::FieldDefinition(field) => computed += i32::from(matches!(field.name(), PropertyName::Computed(_))),
+                ClassElement::StaticFieldDefinition(field) => {
+                    let (k, w, this, key) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
+                    match (field.name(), keys) {
+                        (PropertyName::Literal(id), _) => {
+                            let name = self.name(id.sym())?;
+                            self.asm.emit(Op::LoadConst { d: k, k: name });
+                        }
+                        (PropertyName::Computed(_), Some(keys)) => {
+                            self.asm.emit(Op::LoadInt { d: w, i: computed });
+                            let fb = self.asm.feedback()?;
+                            self.asm.emit(Op::GetElem { d: k, o: keys, k: w, fb });
+                            computed += 1;
+                        }
+                        (PropertyName::Computed(_), None) => return unsupported("class"),
+                    }
+                    match field.initializer() {
+                        None => self.undefined(w),
+                        Some(init) => {
+                            // The key is its argument: a function or class with no name is named after it.
+                            let value = self.nest(|unit, chain| {
+                                unit.function(chain, String::new(), method, 1, 0, |b| {
+                                    let t = b.temp()?;
+                                    b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
+                                    b.named_value(init, 2, t)?;
+                                    b.asm.emit(Op::Return { a: t });
+                                    Ok(())
+                                })
+                            })?;
+                            let env = self.env();
+                            self.asm.emit(Op::Closure { d: w, f: value, env });
+                            self.asm.emit(Op::Move { d: this, a: f });
+                            self.asm.emit(Op::Move { d: key, a: k });
+                            let fb = self.asm.feedback()?;
+                            self.asm.emit(Op::Call { d: w, w, argc: 1, fb });
+                        }
+                    }
+                    self.asm.emit(Op::DefineMember { o: f, k, a: w, kind: 3 });
+                }
+                ClassElement::StaticBlock(block) => {
+                    let (w, this) = (self.temp()?, self.temp()?);
+                    let none = FormalParameterList::default();
+                    let run = self.nest(|unit, chain| nested(unit, chain, String::new(), method, None, &none, block.statements(), block.scopes(), None))?;
+                    let env = self.env();
+                    self.asm.emit(Op::Closure { d: w, f: run, env });
+                    self.asm.emit(Op::Move { d: this, a: f });
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Call { d: w, w, argc: 0, fb });
+                }
+                _ => {}
+            }
+            self.top = top;
+        }
+        self.asm.emit(Op::Move { d, a: f });
+        self.leave();
+        self.top = top;
+        self.flags.strict = outer_strict;
         Ok(())
+    }
+
+    /// The body of the function that gives a new object, its `this`, a class's fields.
+    fn fields(&mut self, elements: &[ClassElement]) -> R {
+        let reads_target = |e: &ClassElement| matches!(e, ClassElement::FieldDefinition(f) if f.initializer().is_some_and(|i| contains(i, ContainsSymbol::NewTarget)));
+        self.no_new_target(elements.iter().any(reads_target))?;
+        self.uses_this = true;
+        let mut computed = 0;
+        for e in elements {
+            let (field, is_static): (&ClassFieldDefinition, bool) = match e {
+                ClassElement::FieldDefinition(f) => (f, false),
+                ClassElement::StaticFieldDefinition(f) => (f, true),
+                _ => continue,
+            };
+            let top = self.top;
+            let (k, v) = (self.temp()?, self.temp()?);
+            match field.name() {
+                PropertyName::Literal(_) if is_static => {}
+                PropertyName::Literal(id) => {
+                    let name = self.name(id.sym())?;
+                    self.asm.emit(Op::LoadConst { d: k, k: name });
+                }
+                PropertyName::Computed(_) => {
+                    if !is_static {
+                        let Some((i, b)) = self.find(self.unit.own.keys) else { return unsupported("class") };
+                        self.get(i, b.place, k)?;
+                        self.asm.emit(Op::LoadInt { d: v, i: computed });
+                        let fb = self.asm.feedback()?;
+                        self.asm.emit(Op::GetElem { d: k, o: k, k: v, fb });
+                    }
+                    computed += 1;
+                }
+            }
+            if !is_static {
+                match field.initializer() {
+                    None => self.undefined(v),
+                    Some(init) => self.named_value(init, k, v)?,
+                }
+                self.asm.emit(Op::DefineMember { o: 1, k, a: v, kind: 3 });
+            }
+            self.top = top;
+        }
+        Ok(())
+    }
+
+    /// A class's constructor starts here: the function the class keeps gives `this` its fields.
+    fn run_fields(&mut self) -> R {
+        let Some((i, b)) = self.find(self.unit.own.fields) else { return unsupported("class") };
+        let (w, this) = (self.temp()?, self.temp()?);
+        self.get(i, b.place, w)?;
+        self.uses_this = true;
+        self.asm.emit(Op::Move { d: this, a: 1 });
+        let fb = self.asm.feedback()?;
+        self.asm.emit(Op::Call { d: w, w, argc: 0, fb });
+        self.free(w);
+        Ok(())
+    }
+
+    /// In a field's value `new.target` is `undefined`, whatever function the class is in.
+    fn no_new_target(&mut self, read: bool) -> R {
+        let name = self.unit.own.new_target;
+        if read {
+            self.enter(&[], |_, s| s.push(Decl { name, kind: Kind::Var, value: None }))?;
+        }
+        Ok(())
+    }
+
+    /// Evaluates `e`, a value given to the key in register `k`: a function or class with no name of its own takes
+    /// the key as its name.
+    fn named_value(&mut self, e: &Expression, k: u8, d: u8) -> R {
+        let mut inner = e;
+        while let Expression::Parenthesized(p) = inner {
+            inner = p.expression();
+        }
+        match inner {
+            // A class has its name before its static members are made, and one of them may be a `name`.
+            Expression::ClassExpression(c) if c.name().is_none() => self.class(&ClassParts::from(&**c), Some(k), d),
+            _ => {
+                self.expr_to(e, d)?;
+                if nameless_function(e) {
+                    self.asm.emit(Op::NameFunction { f: d, k, kind: 0 });
+                }
+                Ok(())
+            }
+        }
     }
 
     fn body(
@@ -675,7 +1039,10 @@ impl<'a> Body<'a, '_> {
         } else {
             None
         };
-        let new_target = self.unit.new_target;
+        let new_target = self.unit.own.new_target;
+        if self.fields_first {
+            self.run_fields()?;
+        }
         let mut analysed: Vec<&Scope> = [scopes.lexical_scope(), scopes.parameters_scope(), scopes.parameters_eval_scope(), Some(scopes.function_scope())]
             .into_iter()
             .flatten()
@@ -764,7 +1131,13 @@ impl<'a> Body<'a, '_> {
                 // Created on entry to the function or block.
                 Declaration::FunctionDeclaration(_) => Ok(()),
                 Declaration::Lexical(d) => self.lexical(d),
-                Declaration::ClassDeclaration(_) => unsupported("class"),
+                Declaration::ClassDeclaration(c) => {
+                    let t = self.temp()?;
+                    self.class(&ClassParts::from(&**c), None, t)?;
+                    self.initialise(c.name().sym(), t)?;
+                    self.free(t);
+                    Ok(())
+                }
                 Declaration::GeneratorDeclaration(_) => unsupported("generator"),
                 _ => unsupported("async function"),
             },
@@ -1073,8 +1446,8 @@ impl<'a> Body<'a, '_> {
         self.expr_to(s.val(), v)?;
         let analysed: Vec<&Scope> = s.scope().into_iter().collect();
         self.enter(&analysed, |f, d| s.cases().iter().for_each(|c| f.lexical_decls(c.body(), d)))?;
-        if s.cases().iter().flat_map(|c| c.body().statements()).any(|i| matches!(i, StatementListItem::Declaration(d) if !matches!(**d, Declaration::Lexical(_)))) {
-            return unsupported("a function or class in a switch");
+        if s.cases().iter().flat_map(|c| c.body().statements()).any(|i| matches!(i, StatementListItem::Declaration(d) if !matches!(**d, Declaration::Lexical(_) | Declaration::ClassDeclaration(_)))) {
+            return unsupported("a function in a switch");
         }
         // A case can be reached without passing the declarations in the cases above it.
         let outer = std::mem::replace(&mut self.jumped_over, true);
@@ -1282,7 +1655,7 @@ impl<'a> Body<'a, '_> {
             Expression::ArrayLiteral(a) => self.array_literal(a, d)?,
             Expression::ObjectLiteral(o) => self.object_literal(o, d)?,
             Expression::RegExpLiteral(_) => return unsupported("regular expression"),
-            Expression::ClassExpression(_) => return unsupported("class"),
+            Expression::ClassExpression(c) => self.class(&ClassParts::from(&**c), None, d)?,
             Expression::New(n) => {
                 let w = self.temp()?;
                 self.expr_to(n.constructor(), w)?;
@@ -1296,7 +1669,7 @@ impl<'a> Body<'a, '_> {
             }
             Expression::NewTarget(_) => {
                 // The function's own, or that of the function an arrow function is in.
-                let Some((i, b)) = self.find(self.unit.new_target) else { return unsupported("new.target") };
+                let Some((i, b)) = self.find(self.unit.own.new_target) else { return unsupported("new.target") };
                 self.get(i, b.place, d)?;
             }
             Expression::GeneratorExpression(_) | Expression::Yield(_) => return unsupported("generator"),
@@ -1835,10 +2208,7 @@ impl<'a> Body<'a, '_> {
                     let (k, a) = (self.temp()?, self.temp()?);
                     self.expr_to(key, k)?;
                     self.asm.emit(Op::ToKey { d: k, a: k });
-                    self.expr_to(e, a)?;
-                    if nameless_function(e) {
-                        self.asm.emit(Op::NameFunction { f: a, k, kind: 0 });
-                    }
+                    self.named_value(e, k, a)?;
                     self.asm.emit(Op::DefineElem { o: d, k, a });
                 }
                 PropertyDefinition::MethodDefinition(m) => {
