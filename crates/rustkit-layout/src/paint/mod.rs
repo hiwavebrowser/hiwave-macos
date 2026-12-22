@@ -112,7 +112,7 @@ pub struct DisplayList {
     ellipsis: Option<EllipsisScope>,
     /// The nearest `background-clip: text` box being painted: its background
     /// shows through the text inside it, nested inlines included.
-    clip_text: Option<std::rc::Rc<ClipTextScope>>,
+    clip_text: Option<std::sync::Arc<ClipTextScope>>,
     /// The document selection to paint, by DOM text node: the selected
     /// characters `[start, end)` of each node's white-space-collapsed text
     /// (see [`TextSource`]). Empty when nothing is selected.
@@ -1127,7 +1127,7 @@ impl DisplayList {
 
     /// A `background-clip: text` box starts a scope of its own; the outer
     /// one comes back for the caller to restore. `None` for any other box.
-    fn enter_clip_text_scope(&mut self, layout_box: &LayoutBox) -> Option<Option<std::rc::Rc<ClipTextScope>>> {
+    fn enter_clip_text_scope(&mut self, layout_box: &LayoutBox) -> Option<Option<std::sync::Arc<ClipTextScope>>> {
         let s = &layout_box.style;
         if s.background_clip != rustkit_css::BackgroundClip::Text || matches!(layout_box.box_type, BoxType::Text(_)) {
             return None;
@@ -1144,7 +1144,7 @@ impl DisplayList {
                 b.height - d.border.top - d.border.bottom,
             ),
         };
-        Some(self.clip_text.replace(std::rc::Rc::new(scope)))
+        Some(self.clip_text.replace(std::sync::Arc::new(scope)))
     }
 
     /// Text has no outline, backdrop, shape clip or group opacity of its

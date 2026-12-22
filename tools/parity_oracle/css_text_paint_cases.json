@@ -1,72 +1,72 @@
 {
- "oracle": "",
+ "oracle": "148.0.7778.216",
  "source": "Links are <a href>, background-clip in the background shorthand, -webkit-text-fill-color. Pages are synthetic; chrome is written by declaration_list_log.mjs --write.",
  "cases": [
   {
    "name": "an <a> with no href is not a link",
    "html": "<!doctype html><style></style><body><p style='color:red'><a id=t>x</a></p></body>",
    "expr": "(s=>[\"color\", \"text-decoration-line\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(255, 0, 0)|none|auto"
   },
   {
    "name": "an <a> with an href is",
    "html": "<!doctype html><style></style><body><p style='color:red'><a id=t href=#>x</a></p></body>",
    "expr": "(s=>[\"color\", \"text-decoration-line\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(0, 0, 238)|underline|pointer"
   },
   {
    "name": "an empty href is a link",
    "html": "<!doctype html><style></style><body><a id=t href>x</a></body>",
    "expr": "(s=>[\"color\", \"text-decoration-line\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(0, 0, 238)|underline|pointer"
   },
   {
    "name": "role and tabindex do not make one",
    "html": "<!doctype html><style></style><body><a id=t role=button tabindex=0>x</a></body>",
    "expr": "(s=>[\"color\", \"text-decoration-line\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(0, 0, 0)|none|auto"
   },
   {
    "name": "a name anchor is none",
    "html": "<!doctype html><style></style><body><a id=t name=top>x</a></body>",
    "expr": "(s=>[\"color\", \"text-decoration-line\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(0, 0, 0)|none|auto"
   },
   {
    "name": "author rules on a still apply",
    "html": "<!doctype html><style>a{color:green;text-decoration:underline}</style><body><a id=t>x</a></body>",
    "expr": "(s=>[\"color\", \"text-decoration-line\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(0, 128, 0)|underline|auto"
   },
   {
    "name": "the background shorthand resets background-clip",
    "html": "<!doctype html><style>#t{background-clip:text;background:red}</style><body><b id=t>x</b></body>",
    "expr": "(s=>[\"background-clip\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "border-box"
   },
   {
    "name": "the background shorthand sets background-clip: text",
    "html": "<!doctype html><style>#t{background:linear-gradient(red,blue) text}</style><body><b id=t>x</b></body>",
    "expr": "(s=>[\"background-clip\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "text"
   },
   {
    "name": "background-clip after the shorthand",
    "html": "<!doctype html><style>#t{background:linear-gradient(red,blue);-webkit-background-clip:text}</style><body><b id=t>x</b></body>",
    "expr": "(s=>[\"background-clip\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "text"
   },
   {
    "name": "-webkit-text-fill-color inherits",
    "html": "<!doctype html><style>#p{-webkit-text-fill-color:rgb(1,2,3)}</style><body><p id=p><b id=t>x</b></p></body>",
    "expr": "(s=>[\"-webkit-text-fill-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(1, 2, 3)"
   },
   {
    "name": "-webkit-text-fill-color is the color when unset",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3)}</style><body><p id=p><b id=t style='color:rgb(4,5,6)'>x</b></p></body>",
    "expr": "(s=>[\"-webkit-text-fill-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(4, 5, 6)"
   }
  ]
 }
