@@ -104,24 +104,21 @@ fn a_graph_across_every_space_is_kept_whole() {
 
 #[test]
 fn a_dead_holder_leaves_the_remembered_set() {
-    let heap = small();
+    // Without poison: the holder's slot still reads as a pointer after it is freed. The neighbour keeps its page.
+    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, ..Config::default() });
     let scope = heap.scope();
-    let next = {
+    let neighbour = scope.alloc(1, 1).unwrap();
+    {
         let inner = scope.child();
         let holder = inner.alloc(1, 1).unwrap();
         promote(&heap);
         let young = inner.alloc(1, 1).unwrap();
         inner.store(holder, 0, young);
-        heap.used_bytes()
-    };
-    assert_eq!(next, 48);
+    }
     heap.collect();
-    // The holder's memory is free now. A scavenge that still scanned it would read poison as an object.
     heap.scavenge();
-    assert_eq!(heap.used_bytes(), 0);
-    let object = scope.alloc(1, 2).unwrap();
-    promote(&heap);
-    assert_eq!((scope.slots(object), scope.peek(object, 0)), (2, NONE));
+    assert_eq!(heap.used_bytes(), 24, "only the neighbour: a freed holder keeps nothing alive");
+    assert_eq!(scope.peek(neighbour, 0), NONE);
 }
 
 #[test]
@@ -137,29 +134,101 @@ fn a_dead_large_object_is_unmapped() {
     assert_eq!(scope.peek(kept, 0), int(9));
 }
 
-#[test]
-fn holes_between_live_objects_are_used_again() {
-    // Room for three pages. 6,000 cells of 32 bytes fill most of one.
-    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, max_old_bytes: 3 << 18, ..Config::default() });
-    let scope = heap.scope();
-    let (kept, dead) = (scope.immediate(NONE), scope.immediate(NONE));
-    let none = scope.immediate(NONE);
-    for _ in 0..6_000 {
-        list(&scope, kept, 1);
-        list(&scope, dead, 1);
+/// Gives every cell of `head`'s list a new object in slot 2, or drops the one it has.
+fn attach(scope: &Scope<W>, head: Local, new: bool) {
+    let s = scope.child();
+    let at = s.immediate(NONE);
+    s.assign(at, head);
+    while s.get(at) != NONE {
+        let inner = s.child();
+        let value = if new { inner.alloc(2, 2).unwrap() } else { inner.immediate(NONE) };
+        inner.store(at, 2, value);
+        inner.load_into(at, at, 0);
     }
-    promote(&heap);
-    for _ in 0..10 {
-        scope.assign(dead, none);
-        heap.collect();
-        // As many again, into the holes the dead cells left between the live ones.
-        list(&scope, dead, 6_000);
-        promote(&heap);
-    }
-    assert_eq!((numbers(&scope, kept).len(), numbers(&scope, dead).len()), (6_000, 6_000));
 }
 
 #[test]
+fn holes_between_live_objects_are_used_again() {
+    const CELLS: u32 = if cfg!(miri) { 50 } else { 6_000 };
+    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, ..Config::default() });
+    let scope = heap.scope();
+    let head = scope.immediate(NONE);
+    for i in 0..CELLS {
+        let s = scope.child();
+        let cell = s.alloc(1, 3).unwrap();
+        s.store(cell, 0, head);
+        s.store_immediate(cell, 1, int(i));
+        let held = s.alloc(2, 2).unwrap();
+        s.store(cell, 2, held);
+        s.assign(head, cell);
+    }
+    promote(&heap);
+    let mapped = heap.old_mapped_bytes();
+    for _ in 0..5 {
+        attach(&scope, head, false);
+        heap.collect();
+        assert_eq!(heap.used_bytes(), CELLS as usize * 40, "the cells are left, with 32-byte holes between them");
+        attach(&scope, head, true);
+        promote(&heap);
+        assert_eq!(heap.old_mapped_bytes(), mapped);
+    }
+    assert_eq!(numbers(&scope, head).len(), CELLS as usize);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tens of thousands of objects")]
+fn neighbours_that_died_make_one_hole() {
+    let heap = small();
+    let scope = heap.scope();
+    let kept = scope.alloc(1, 1).unwrap();
+    {
+        let inner = scope.child();
+        let head = inner.immediate(NONE);
+        list(&inner, head, 8_000);
+        promote(&heap);
+    }
+    let mapped = heap.old_mapped_bytes();
+    assert_eq!(mapped, 256 << 10, "one page, nearly full");
+    heap.collect();
+    let inner = scope.child();
+    let all: Vec<_> = (0..4).map(|_| inner.alloc(1, 8_000).unwrap()).collect();
+    promote(&heap);
+    assert_eq!(heap.old_mapped_bytes(), mapped, "four objects of 64,016 bytes fit where the cells were");
+    assert!(all.iter().all(|&object| inner.slots(object) == 8_000));
+    assert_eq!(scope.slots(kept), 1);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tens of thousands of objects")]
+fn memory_with_nothing_left_in_it_is_returned() {
+    let heap = small();
+    let scope = heap.scope();
+    {
+        let inner = scope.child();
+        let head = inner.immediate(NONE);
+        list(&inner, head, 20_000);
+        inner.alloc(1, 10_000).unwrap();
+        promote(&heap);
+        assert!(heap.old_mapped_bytes() > 700_000);
+    }
+    heap.collect();
+    assert_eq!((heap.old_mapped_bytes(), heap.used_bytes()), (0, 0));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tens of thousands of objects")]
+fn a_growing_live_heap_is_collected_at_doublings() {
+    let config = Config { nursery_bytes: 4096, first_old_collection_bytes: 40_000, ..Config::default() };
+    let heap: Heap<W> = Heap::new(config);
+    let scope = heap.scope();
+    let head = scope.immediate(NONE);
+    list(&scope, head, 20_000);
+    let old = heap.counters().collections_old;
+    assert!((3..=6).contains(&old), "{old} collections while 640 KB of live cells piled up from 40 KB");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tens of thousands of objects")]
 fn small_objects_hit_the_limit_and_the_heap_recovers() {
     let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, max_old_bytes: 1 << 20, ..Config::default() });
     let scope = heap.scope();
@@ -188,6 +257,7 @@ fn small_objects_hit_the_limit_and_the_heap_recovers() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "tens of thousands of objects")]
 fn garbage_that_got_old_is_collected_without_being_asked() {
     let config = Config { nursery_bytes: 4096, first_old_collection_bytes: 100_000, ..Config::default() };
     let heap: Heap<W> = Heap::new(config);

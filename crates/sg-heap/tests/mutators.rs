@@ -4,10 +4,14 @@
 
 mod common;
 
-use common::{as_int, int, NONE, W};
+use common::{int, NONE, W};
 use sg_bench::{BenchRecord, GcCounters, WorkCounters, SCHEMA};
 use sg_heap::{Config, Counters, Heap, Local, Scope};
 use std::collections::{BTreeMap, VecDeque};
+
+fn as_int(value: W) -> u32 {
+    value.as_int32().unwrap_or_else(|| panic!("{value:?} is not an integer")) as u32
+}
 
 /// Smaller under Miri, which is a few hundred times slower.
 const STEPS: u32 = if cfg!(miri) { 60 } else { 20_000 };
@@ -22,19 +26,25 @@ fn measure(name: &str, config: Config, program: fn(&Scope<W>)) -> Counters {
         allocations,
         allocated_bytes,
         collections_young,
+        collections_old,
         bytes_copied,
         bytes_promoted,
+        bytes_traced,
+        bytes_swept,
         peak_survivor_bytes,
     } = counters;
     let gc = GcCounters {
         allocations,
         allocated_bytes,
-        collections: collections_young,
-        survivor_bytes: bytes_copied + bytes_promoted,
+        collections: collections_young + collections_old,
+        survivor_bytes: bytes_copied + bytes_promoted + bytes_traced,
         peak_survivor_bytes,
         collections_young,
+        collections_old,
         bytes_copied,
         bytes_promoted,
+        bytes_traced,
+        bytes_swept,
         ..GcCounters::default()
     };
     let record = BenchRecord {
@@ -53,12 +63,14 @@ fn measure(name: &str, config: Config, program: fn(&Scope<W>)) -> Counters {
 /// Right answers with a small nursery, and with a collection at every allocation; the same counters twice.
 fn check(name: &str, program: fn(&Scope<W>)) -> Counters {
     let config = Config { nursery_bytes: if cfg!(miri) { 1 << 10 } else { 16 << 10 }, ..Config::default() };
+    let config = Config { first_old_collection_bytes: 2 * config.nursery_bytes, ..config };
     let counters = measure(name, config, program);
     assert_eq!(measure(name, config, program), counters, "the counters repeat");
     let stressed = measure(name, Config { stress: 1, ..config }, program);
     assert_eq!(stressed.allocations, counters.allocations);
     assert!(stressed.collections_young > stressed.allocations);
     assert!(stressed.bytes_promoted > 0);
+    assert_eq!(stressed.collections_old, stressed.allocations);
     counters
 }
 

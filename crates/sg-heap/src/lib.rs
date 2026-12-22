@@ -2,19 +2,21 @@
 //!
 //! A copying nursery in front of an old space. Objects move, so nothing outside this crate ever holds an
 //! address: callers hold a [`Local`], an index into a stack of root slots that the collector rewrites. The
-//! old space only grows for now; its mark-sweep is the next slice.
+//! old space is collected by mark-sweep; objects in it stay where they are.
 //!
 //! This crate and the executable-memory module are the only places unsafe code is allowed; each use carries a
 //! SAFETY comment and runs under the collector's stress mode.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod handles;
+mod old;
 mod space;
 mod value;
 
 pub use handles::{Escapable, Local, Scope};
 pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
 
+use old::OldSpace;
 use space::Space;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -52,12 +54,13 @@ pub const MAX_SLOTS: u32 = 1 << 27;
 pub struct Config {
     /// Bytes in each of the two nursery semispaces.
     pub nursery_bytes: usize,
-    /// Allocation fails while the old space holds more than this. A scavenge may pass it by what it promotes.
+    /// Allocation fails when a full collection leaves more than this in the old space. A scavenge may pass it by
+    /// what it promotes.
     pub max_old_bytes: usize,
     /// The old space is first collected when it holds this much. After that, at twice what the last collection
     /// kept, and never below this.
     pub first_old_collection_bytes: usize,
-    /// Collect before every Nth allocation and poison the space left behind; 0 is off.
+    /// Collect every space before every Nth allocation, and poison what is freed; 0 is off.
     pub stress: u32,
 }
 
@@ -95,10 +98,11 @@ const PAGE_BYTES: usize = 256 << 10;
 const POISON: u64 = 0xDEAD_BEEF_DEAD_BEEF;
 
 /// Header bits: forwarded (the rest is the new address), then "survived one scavenge", then "in the remembered
-/// set". The kind is bits 16 to 31 and the slot count bits 32 to 63.
+/// set", then "marked", which is set only while a collection runs. `old.rs` has one more. The kind is bits 16 to 31 and the slot count bits 32 to 63.
 const FORWARDED: u64 = 1;
 const AGED: u64 = 1 << 1;
 const REMEMBERED: u64 = 1 << 2;
+const MARKED: u64 = 1 << 3;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16
@@ -117,10 +121,9 @@ pub struct Heap<W: Word> {
     /// The semispace that allocates, and the empty one a scavenge copies into.
     active: RefCell<Space>,
     idle: RefCell<Space>,
-    pages: RefCell<Vec<Space>>,
-    large: RefCell<Vec<Space>>,
-    /// Bytes mapped for `pages` and `large`.
-    old_bytes: Cell<usize>,
+    old: RefCell<OldSpace>,
+    /// The old space is collected before an allocation once it holds more than this.
+    collect_at: Cell<usize>,
     /// Root slots. Every pointer in here is to a live object of this heap.
     roots: RefCell<Vec<W>>,
     /// Open scopes; only the innermost may add roots.
@@ -141,9 +144,8 @@ impl<W: Word> Heap<W> {
         Heap {
             active: semispace(),
             idle: semispace(),
-            pages: RefCell::new(Vec::new()),
-            large: RefCell::new(Vec::new()),
-            old_bytes: Cell::new(0),
+            old: RefCell::default(),
+            collect_at: Cell::new(config.first_old_collection_bytes),
             roots: RefCell::new(Vec::new()),
             depth: Cell::new(0),
             remembered: RefCell::new(Vec::new()),
@@ -160,19 +162,28 @@ impl<W: Word> Heap<W> {
 
     /// Bytes in use in every space, garbage included.
     pub fn used_bytes(&self) -> usize {
-        let old: usize = self.pages.borrow().iter().chain(self.large.borrow().iter()).map(Space::used_bytes).sum();
-        self.active.borrow().used_bytes() + old
+        self.active.borrow().used_bytes() + self.old.borrow().used_bytes()
+    }
+
+    /// Bytes of memory the old space has from the system, free chunks included.
+    pub fn old_mapped_bytes(&self) -> usize {
+        self.old.borrow().mapped_bytes()
     }
 
     /// Allocates an object with every slot `EMPTY` and returns its address. May collect.
     fn alloc_raw(&self, kind: u16, slots: u32) -> Result<u64, OutOfMemory> {
         let words = HEADER_WORDS + slots as usize;
-        let mapping = if words * 8 > LARGE_BYTES { words * 8 } else { 0 };
-        if slots > MAX_SLOTS || self.old_bytes.get() + mapping > self.config.max_old_bytes {
+        if slots > MAX_SLOTS {
             return Err(OutOfMemory);
         }
-        if self.stress_due() {
-            self.scavenge();
+        if self.stress_due() || self.old.borrow().used_bytes() > self.collect_at.get() {
+            self.collect();
+        }
+        if self.over_limit(words) {
+            self.collect();
+            if self.over_limit(words) {
+                return Err(OutOfMemory);
+            }
         }
         let addr = self.bump(words)?;
         let mut counters = self.counters.get();
@@ -190,6 +201,12 @@ impl<W: Word> Heap<W> {
         Ok(addr)
     }
 
+    /// Whether the old space is over its limit, or would be with a large object of `words` words.
+    fn over_limit(&self, words: usize) -> bool {
+        let large = if words * 8 > LARGE_BYTES { words * 8 } else { 0 };
+        self.old.borrow().used_bytes() + large > self.config.max_old_bytes
+    }
+
     fn stress_due(&self) -> bool {
         if self.config.stress == 0 {
             return false;
@@ -201,7 +218,7 @@ impl<W: Word> Heap<W> {
 
     fn bump(&self, words: usize) -> Result<u64, OutOfMemory> {
         if words * 8 > LARGE_BYTES || words > self.active.borrow().words() {
-            return self.bump_old(words);
+            return self.old.borrow_mut().alloc(words);
         }
         if let Some(addr) = self.active.borrow_mut().bump(words) {
             return Ok(addr);
@@ -209,35 +226,13 @@ impl<W: Word> Heap<W> {
         self.scavenge();
         // Survivors can fill the new semispace; the object is then old from birth.
         let addr = self.active.borrow_mut().bump(words);
-        addr.map_or_else(|| self.bump_old(words), Ok)
-    }
-
-    fn bump_old(&self, words: usize) -> Result<u64, OutOfMemory> {
-        if words * 8 > LARGE_BYTES {
-            let mut space = self.map_old(words)?;
-            let addr = space.bump(words).expect("a large object's mapping is its own size");
-            self.large.borrow_mut().push(space);
-            return Ok(addr);
-        }
-        let mut pages = self.pages.borrow_mut();
-        if let Some(addr) = pages.last_mut().and_then(|page| page.bump(words)) {
-            return Ok(addr);
-        }
-        let mut page = self.map_old(PAGE_BYTES / 8)?;
-        let addr = page.bump(words).expect("an empty page holds any object that is not large");
-        pages.push(page);
-        Ok(addr)
-    }
-
-    fn map_old(&self, words: usize) -> Result<Space, OutOfMemory> {
-        let space = Space::new(words)?;
-        self.old_bytes.set(self.old_bytes.get() + words * 8);
-        Ok(space)
+        addr.map_or_else(|| self.old.borrow_mut().alloc(words), Ok)
     }
 
     /// The header of a live object.
     fn header_of(&self, addr: u64) -> u64 {
-        // SAFETY: `addr` comes from a root slot, and the collector keeps every root slot pointing at a live object.
+        // SAFETY: `addr` comes from a root slot, or from the collector while it visits live objects, and the
+        // collector keeps every root slot pointing at a live object.
         let header = unsafe { space::read(addr) };
         debug_assert_eq!(header & FORWARDED, 0, "a root slot points at an object that has moved");
         header
@@ -276,6 +271,56 @@ impl<W: Word> Heap<W> {
     /// Collects everything: a scavenge, then a mark-sweep of the old space.
     pub fn collect(&self) {
         self.scavenge();
+        let guard = AbortOnUnwind;
+        let traced = self.mark();
+        // A dead holder's memory is about to be free: nothing may scan it again.
+        self.remembered.borrow_mut().retain(|&object| self.is_marked(object));
+        self.unmark_nursery();
+        let mut old = self.old.borrow_mut();
+        let swept = old.sweep(self.config.stress != 0);
+        self.collect_at.set(self.config.first_old_collection_bytes.max(old.used_bytes() * 2));
+
+        let mut counters = self.counters.get();
+        counters.collections_old += 1;
+        counters.bytes_traced += traced;
+        counters.bytes_swept += swept as u64;
+        counters.peak_survivor_bytes = counters.peak_survivor_bytes.max(traced);
+        self.counters.set(counters);
+        std::mem::forget(guard);
+    }
+
+    /// Marks everything the roots reach, in every space, and returns its bytes.
+    fn mark(&self) -> u64 {
+        let mut found: Vec<u64> = Vec::new();
+        let mut bytes = 0;
+        for root in self.roots.borrow().iter() {
+            bytes += mark_target(*root, &mut found);
+        }
+        while let Some(object) = found.pop() {
+            let slots = header_slots(self.header_of(object)) as u64;
+            for i in 0..slots {
+                // SAFETY: the slot is inside a live object, and slots always hold the bits of a `W`.
+                let value = W::from_bits(unsafe { space::read(object + (HEADER_WORDS as u64 + i) * 8) });
+                bytes += mark_target(value, &mut found);
+            }
+        }
+        bytes
+    }
+
+    fn is_marked(&self, object: u64) -> bool {
+        self.header_of(object) & MARKED != 0
+    }
+
+    /// The scavenge left the nursery's objects in a row from its start.
+    fn unmark_nursery(&self) {
+        let active = self.active.borrow();
+        let mut object = active.start();
+        while object < active.top() {
+            let header = self.header_of(object);
+            // SAFETY: `object` is the header of an object in the nursery.
+            unsafe { space::write(object, header & !MARKED) };
+            object += (HEADER_WORDS + header_slots(header)) as u64 * 8;
+        }
     }
 
     /// Collects the nursery: copies what the roots and the remembered set reach, promoting second survivors.
@@ -330,13 +375,27 @@ impl<W: Word> Heap<W> {
     }
 }
 
-/// Aborts if a panic unwinds through a scavenge. Forwarded headers are left behind then, and a caller that
-/// catches the panic would read them as slot counts.
+/// Marks the object `value` points at and adds it to `found`; its bytes, or 0 if there was nothing to do.
+fn mark_target<W: Word>(value: W, found: &mut Vec<u64>) -> u64 {
+    let Some(object) = value.addr() else { return 0 };
+    // SAFETY: a pointer in a root or a live object's slot is to a live object, which starts with its header.
+    let header = unsafe { space::read(object) };
+    if header & MARKED != 0 {
+        return 0;
+    }
+    // SAFETY: as above.
+    unsafe { space::write(object, header | MARKED) };
+    found.push(object);
+    (HEADER_WORDS + header_slots(header)) as u64 * 8
+}
+
+/// Aborts if a panic unwinds through a collection. Forwarded or marked headers are left behind then, and a caller
+/// that catches the panic would read the forwarded ones as slot counts.
 struct AbortOnUnwind;
 
 impl Drop for AbortOnUnwind {
     fn drop(&mut self) {
-        eprintln!("sg-heap: panic during a scavenge, the heap is unusable");
+        eprintln!("sg-heap: panic during a collection, the heap is unusable");
         std::process::abort();
     }
 }
@@ -369,7 +428,7 @@ impl<W: Word> Scavenge<'_, W> {
         }
         let words = HEADER_WORDS + header_slots(word);
         let (new, header) = if word & AGED != 0 {
-            let new = self.heap.bump_old(words).expect("memory to promote into");
+            let new = self.heap.old.borrow_mut().alloc(words).expect("memory to promote into");
             self.promoted.push(new);
             self.promoted_bytes += words as u64 * 8;
             (new, word & !AGED)

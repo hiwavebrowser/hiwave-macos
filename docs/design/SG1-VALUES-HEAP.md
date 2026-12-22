@@ -69,9 +69,13 @@ an object header's kind give the pointer tag (object, string, symbol, bigint); t
   (section 6), copy live objects to the other semispace; an object that survives two scavenges is promoted. During the copy the
   old object's header word is overwritten with the new address (aligned, so the low bits are free) and the forwarding
   bit is set in it; the original header is copied to the new object first, so nothing is lost.
-- Old space: page-based (256 KB pages), allocated by promotion and by direct pretenuring of large or known
-  long-lived allocations. Stop-the-world mark-sweep first; compaction evacuates the most fragmented pages
-  (forwarding words in the old copy). Incremental or concurrent marking is NOT in SG1 (OPEN: decide after counters
+- Old space: page-based (256 KB pages), filled by promotion and by objects a full nursery has no room for. Collected by
+  a stop-the-world mark-sweep that runs right after a scavenge: mark from the roots through every space, drop dead
+  holders from the remembered set, then sweep. A page is a row of objects and free chunks without gaps; a sweep joins
+  neighbouring chunks and returns empty pages. Free chunks are kept by power-of-two size class, and a request looks
+  in its own class first, because equal objects leave equal holes. The first collection comes at 16 MB of old objects,
+  the next ones at twice what the last one kept. Compaction (evacuating the most fragmented pages, forwarding words
+  in the old copy) is not built yet. Incremental or concurrent marking is NOT in SG1 (OPEN: decide after counters
   show pause shape).
 - Large object space: objects over a threshold (OPEN: start at 64 KB) get their own mapping and never move.
 - Weak things: weak references, ephemerons (WeakMap), finalization callbacks get a weak-slot kind and a post-mark
@@ -79,10 +83,10 @@ an object header's kind give the pointer tag (object, string, symbol, bigint); t
 - Strings: a heap kind with flat storage in SG1; ropes/cons strings are an SG4 decision (OPEN, they change the
   literal and concat counters).
 
-- Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, while the old space is over `max_old_bytes`
-  (4 GiB by default), or when the system refuses a mapping. Reads and stores still work, but until mark-sweep lands
-  nothing brings the old space back under its limit. SG3 turns the error into a RangeError. A scavenge cannot stop
-  halfway, so no memory to promote into, or any other panic in it, aborts.
+- Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, when a full collection leaves more than
+  `max_old_bytes` in the old space (4 GiB by default; free chunks do not count), or when the system refuses a mapping.
+  The heap stays usable, and SG3 turns the error into a RangeError. A collection cannot stop halfway, so no memory to
+  promote into, or any other panic in it, aborts.
 
 ## 5. Roots and handles (the part SG3, SG4 and bindings all touch)
 
@@ -136,7 +140,7 @@ Today `JsValue::Object` has no identity and DOM data rides `Box<dyn Any>`. SG ne
 
 ## 8. GC-stress, Miri, ASan
 
-`Config.stress = N` collects before every Nth allocation (N=1 at every allocation); the shell will set it from a
+`Config.stress = N` collects every space before every Nth allocation (N=1 at every allocation); the shell will set it from a
 `GC_STRESS` variable when it runs on this heap. It runs in the sg-heap test suite and the
 sg-diff fast corpus. A handle-model bug (an unrooted Value across an allocation) shows up as a wrong result or a
 poisoned from-space read; from-space is filled with a poison pattern after each scavenge in stress builds so a stale
