@@ -172,7 +172,8 @@ class Camera:
 def which_page(img) -> tuple[str, float]:
     """(page, its share of the picture), "blank" when no page's colour covers a tenth of it."""
     small = img.resize((160, 104), 0)
-    px = list(small.getdata())
+    raw = small.tobytes()
+    px = [raw[i:i + 3] for i in range(0, len(raw), 3)]
     best = max(((sum(1 for p in px if all(abs(p[i] - c[i]) <= 24 for i in range(3))), n) for n, c in PAGES.items()))
     return (best[1], best[0] / len(px)) if best[0] > len(px) / 10 else ("blank", best[0] / len(px))
 
@@ -400,7 +401,11 @@ class Agree(driver.Driver):
                 words[pathlib.Path(d["file"]).name] = d["words"]
         for r in rows:
             r["addr"] = address_in(words.get(r["same_as"], []))
-        out = judge(rows, typed)
+        # While an address is being typed the bar holds half an address: judged from Return on.
+        out = judge([r for r in rows if r["t"] >= self.t_input] if typed else rows, typed)
+        skipped = len([r for r in rows if r["t"] < self.t_input]) if typed else 0
+        if "first" in out:
+            out["first"] += skipped
         out["old_gone_ms"] = max([round((b - self.t_input) * 1000) for _, b, _ in
                                   spans(rows, lambda r: r["page"] == rows[0]["page"])] or [0]) if rows and rows[0]["page"] not in want else 0
         out["new_page_ms"] = next((round((r["t"] - self.t_input) * 1000) for r in rows
