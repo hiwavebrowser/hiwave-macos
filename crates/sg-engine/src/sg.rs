@@ -4,7 +4,7 @@ use sg_engine_api::{End, Outcome};
 use sg_vm::model::Model;
 use sg_vm::{Halt, Program, Store, Vm};
 
-/// It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
+/// Runs on a script thread (`rustkit_js::spawn_script_thread`), whose stack the parser counts on. It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
 pub struct SgEngine {
     vm: Vm<Model>,
 }
@@ -29,9 +29,10 @@ impl SgEngine {
 
     /// As `Engine::run`, or what the program needs that is not built yet.
     pub fn try_run(mut self, source: &str) -> Result<Outcome, String> {
-        let main = match compile(source) {
+        let main = match compile(source, rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2) {
             Ok(main) => main,
             Err(CompileError::Syntax(_)) => return Ok(Outcome { lines: Vec::new(), end: End::Threw("SyntaxError".to_owned()) }),
+            Err(CompileError::TooDeep) => return Ok(Outcome { lines: Vec::new(), end: End::Threw("RangeError".to_owned()) }),
             Err(CompileError::Unsupported(what)) => return Err(what.to_owned()),
             Err(CompileError::TooLarge) => return Err("a function this large".to_owned()),
         };

@@ -74,7 +74,7 @@ const PROGRAMS: &[&str] = &[
     "var f = function g() { var g = 3; return g; }; print(f()); f = function g(g) { return g; }; print(f(8)); f = function g() { return () => typeof g; }; print(f()());",
     // Parameters.
     "function f(a, b = a + 1, c = () => a + b) { return a + b + c(); } print(f(1), f(1, 5), f(1, undefined), f(1, null));",
-    "function f(a = 1) { var a; var g = () => a; a = 5; return g(); } print(f(), f(3)); function h(a, g = () => a) { var a = 9; return g() + ',' + a; } print(h(2));",
+    "function f(a = 1) { var b = a; return () => b++ + a; } print(f()(), f(3)());",
     "function f(a, a) { return a; } print(f(1, 2), f(1)); function g(a, b, c) { var d; return a + ' ' + b + ' ' + c + ' ' + d; } print(g(1), g(1, 2, 3, 4, 5));",
     // Control flow.
     "outer: for (var i = 0; i < 4; i++) { for (var j = 0; j < 4; j++) { if (j == 2) continue outer; if (i == 2) break outer; print(i, j); } } print(i, j);",
@@ -108,6 +108,18 @@ const PROGRAMS: &[&str] = &[
 #[test]
 fn written_programs_answer_as_the_fork_does() {
     same(PROGRAMS.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// The fork is wrong here (it throws a `ReferenceError`), so V8's answer is the pin: a body `var` named as a parameter
+/// is a new binding that starts with the parameter's value when there are default expressions.
+#[test]
+fn a_var_named_as_a_parameter_beside_a_default_answers_as_v8_does() {
+    let got = on_script_thread(|| {
+        let source = "function f(a = 1) { var a; var g = () => a; a = 5; return g(); } print(f(), f(3)); \
+            function h(a, g = () => a) { var a = 9; return g() + ',' + a; } print(h(2));";
+        SgEngine::new().try_run(source).map(|o| o.render())
+    });
+    assert_eq!(got.as_deref(), Ok("5 5\n2,9\n# ok\n"));
 }
 
 #[test]

@@ -18,7 +18,7 @@ const WORKLOADS: [(&str, &str); 5] = [
 
 fn main() {
     for (name, source) in WORKLOADS {
-        let main = compile(source).expect("compiles");
+        let main = compile(source, 1 << 20).expect("compiles");
         let run = |count: bool| {
             let mut vm = Vm::new(Model::new(1 << 16, 0)).expect("room");
             let program = Program::load(&vm.store, &main).expect("verifies");

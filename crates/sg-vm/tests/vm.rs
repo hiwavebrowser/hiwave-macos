@@ -48,7 +48,7 @@ fn registers_above_a_call_window_stay_valid_across_a_collection_in_the_callee() 
 
 fn start(source: &str, stress: u32) -> (Vm<Model>, Program) {
     let vm = vm(stress);
-    let program = Program::load(&vm.store, &compile(source).expect("compiles")).expect("the compiler's code verifies");
+    let program = Program::load(&vm.store, &compile(source, 1 << 20).expect("compiles")).expect("the compiler's code verifies");
     (vm, program)
 }
 

@@ -31,6 +31,8 @@ pub enum CompileError {
     Syntax(String),
     /// The program uses something the compiler does not have yet.
     Unsupported(&'static str),
+    /// The source nests deeper than the stack budget allows: a `RangeError`, as V8 answers.
+    TooDeep,
     /// One function needs more registers, constants or feedback slots than the format has.
     TooLarge,
 }
@@ -42,13 +44,16 @@ fn unsupported<T>(what: &'static str) -> R<T> {
 }
 
 /// Compiles `source` as an indirect `eval` would run it: `var` and functions are global, `let` and `const` are the
-/// program's own.
-pub fn compile(source: &str) -> R<Rc<Function>> {
+/// program's own. The parser may use `stack` bytes of the thread's stack; leave the compiler, which recurses over the
+/// same tree, as much again.
+pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let syntax = |e: String| CompileError::Syntax(e);
     let mut interner = Interner::new();
-    let (mut script, _) = Parser::new(Source::from_bytes(source))
+    let mut parser = Parser::new(Source::from_bytes(source));
+    parser.set_stack_budget(stack);
+    let (mut script, _) = parser
         .parse_script_unanalyzed(&mut interner)
-        .map_err(|e| syntax(e.to_string()))?;
+        .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
     let global = Scope::new_global();
     let lexical = Scope::new(global.clone(), script.strict());
     let strict = script.strict();

@@ -40,6 +40,9 @@ pub(super) struct Cursor<R> {
 
     /// Where the native stack stood when this cursor was made (HIWAVE PATCH, native recursion).
     stack_origin: usize,
+
+    /// HIWAVE PATCH (parse-stack-budget): the caller's budget, in place of the probe's or the default.
+    stack_budget: Option<usize>,
 }
 
 impl<R> Cursor<R>
@@ -55,14 +58,24 @@ where
             identifier: 0,
             tagged_templates_count: 0,
             stack_origin: crate::stack_addr(),
+            stack_budget: None,
         }
+    }
+
+    /// HIWAVE PATCH (parse-stack-budget): see `Parser::set_stack_budget`.
+    pub(super) const fn set_stack_budget(&mut self, bytes: usize) {
+        self.stack_budget = Some(bytes);
     }
 
     /// HIWAVE PATCH (native recursion): fails once the parse has recursed too deep for the native
     /// stack, as V8 does with a RangeError, instead of overflowing it.
     #[inline]
     pub(super) fn check_depth(&self) -> ParseResult<()> {
-        if crate::over_stack_budget(self.stack_origin) {
+        let over = match self.stack_budget {
+            Some(bytes) => self.stack_origin.saturating_sub(crate::stack_addr()) > bytes,
+            None => crate::over_stack_budget(self.stack_origin),
+        };
+        if over {
             return Err(Error::stack_overflow());
         }
         Ok(())
