@@ -428,6 +428,128 @@ class Agree(driver.Driver):
         """window.open to a page the server answers after 2 s."""
         self.link_case("opened", how="open", wait=2000)
 
+    # ── leaving a heavy recorded page while it still loads ──────────────────
+    NEXT = "http://bravo.test/bravo.html"
+
+    def leave_har(self, work):
+        """The recording plus our own next page, and a link to it laid over the recorded page. The next page turns
+        GAMMA when it is pressed: that is when it can be used."""
+        import gzip
+        with gzip.open(self.har_gz, "rt", encoding="utf-8") as f:
+            har = json.load(f)
+        entries = har["log"]["entries"]
+        doc = next(e for e in entries if e["response"]["status"] == 200
+                   and "html" in (e["response"].get("content", {}).get("mimeType") or ""))
+        self.heavy = doc["request"]["url"]
+        doc["response"]["headers"] = [h for h in doc["response"]["headers"]
+                                      if not h["name"].lower().startswith("content-security-policy")]
+        link = ("<a href='%s' style='position:fixed;left:0;top:200px;width:420px;height:300px;z-index:2147483647;"
+                "background:#fff;color:#000;font:bold 40px Arial'>LEAVE HERE</a>" % self.NEXT)
+        text = doc["response"]["content"]["text"]
+        if doc["response"]["content"].get("encoding") == "base64":
+            import base64
+            text = base64.b64decode(text).decode("utf-8", "replace")
+            doc["response"]["content"].pop("encoding")
+        doc["response"]["content"]["text"] = re.sub(r"(<body\b[^>]*>)", lambda m: m.group(1) + link, text, count=1)
+        body = page_html("bravo", {}).replace("</body>", "<script>document.addEventListener('mousedown',function(){"
+                "document.body.style.background='rgb(%d,%d,%d)';document.getElementById('a').textContent='GAMMA'})</script></body>"
+                % PAGES["gamma"])
+        entries.append({"startedDateTime": doc["startedDateTime"], "time": 50,
+                        "request": {"method": "GET", "url": self.NEXT, "headers": [], "queryString": []},
+                        "response": {"status": 200, "statusText": "OK", "headers": [{"name": "Content-Type", "value": "text/html"}],
+                                     "content": {"mimeType": "text/html", "text": body, "size": len(body)}}})
+        path = work / "leave.har"
+        path.write_text(json.dumps(har))
+        return path
+
+    def leave(self, how):
+        """One way of leaving; the times from the input to the last picture of the old page, to the next page and to its
+        first answer to a press."""
+        c = "leave_" + how
+        from PIL import Image
+        work = self.out / c
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        har = self.leave_har(work)
+        srv = subprocess.Popen([sys.executable, str(HERE.parent / "replay/server.py"), str(har), "--port", "0",
+                                "--time-scale", "1", "--miss-log", str(work / "misses.txt")],
+                               stdout=subprocess.PIPE, stderr=open(work / "server.log", "w"), text=True, cwd=str(HERE.parent / "replay"))
+        try:
+            m = re.search(r"(http://127\.0\.0\.1:\d+)", srv.stdout.readline())
+            if not self.expect(c, "the recording is served", bool(m)):      # never without it: the page would load live
+                return
+            env = {"PROXY": m.group(1)} if self.is_chrome else {"HIWAVE_REPLAY_PROXY": m.group(1)}
+            if not self.open_url(c, self.NEXT, env):
+                return
+            start = {"tab": lambda: self.new_tab(self.heavy)}.get(how, lambda: self.type_address(self.heavy))
+            start()
+            end = time.time() + 20
+            while time.time() < end and self.scene(self.capture(c, "now")[0]) != "old":
+                time.sleep(0.05)
+            time.sleep(1.0)     # it shows something and is still loading
+            cam = Camera(self.window["id"], work / "shots")
+            time.sleep(0.3)
+            t0 = time.time()
+            if how == "typed":
+                self.type_address(self.NEXT)
+                t0 = self.t_input
+            else:
+                w = self.window
+                {"link": lambda: self.hw("click", self.app.proc.pid, int((0 if self.is_chrome else 220) + 200), 480),
+                 "back": self.back, "tab": self.next_tab}[how]()
+            end, presses = time.time() + 40, 0
+            while time.time() < end:
+                with cam.lock:
+                    last = max(cam.shots)[1] if cam.shots else None
+                now = self.scene(driver.open_srgb(last)) if last else ""
+                if now == "gamma":
+                    break
+                if now == "bravo":
+                    self.click_page()
+                    presses += 1
+                time.sleep(0.05)
+            rows = [(t, self.scene(driver.open_srgb(p)), p) for t, p in cam.stop()]
+            after = [r for r in rows if r[0] >= t0]
+            ms = lambda want: next((round((t - t0) * 1000) for t, s, _ in after if s in want), None)  # noqa: E731
+            olds = [t for t, s, _ in after if s == "old"]
+            res = {"old_gone_ms": round((max(olds) - t0) * 1000) if olds else 0, "next_page_ms": ms(("bravo", "gamma")),
+                   "usable_ms": ms(("gamma",)), "presses": presses, "pictures": len(rows)}
+            self.table[c] = dict(res, ok=res["usable_ms"] is not None, mismatch_ms=0, blank_ms=0, new_page_ms=res["next_page_ms"],
+                                 longest_gap_ms=0, says=json.dumps(res))
+            self.expect(c, "the next page came and answered a press", res["usable_ms"] is not None, json.dumps(res))
+            for _, _, p in rows:
+                p.unlink()
+        finally:
+            srv.terminate()
+            srv.wait(10)
+            har.unlink(missing_ok=True)
+
+    @staticmethod
+    def scene(img):
+        """bravo / gamma by colour, else "old" when much is drawn, else "blank"."""
+        import pictures
+        img = img.convert("RGB")
+        page = which_page(img)[0]
+        body = img.crop((img.width // 4, img.height // 5, img.width, img.height))
+        return page if page in ("bravo", "gamma") else ("blank" if pictures.flat_share(body) > 0.9 else "old")
+
+    def leave_link(self):
+        """Leave a recorded news page by a link while it is still loading."""
+        self.leave("link")
+
+    def leave_typed(self):
+        """Leave it by the address bar."""
+        self.leave("typed")
+
+    def leave_back(self):
+        """Leave it by Back."""
+        self.leave("back")
+
+    def leave_tab(self):
+        """Leave it by switching to the first tab."""
+        self.leave("tab")
+
+    LEAVE = ["leave_link", "leave_typed", "leave_back", "leave_tab"]
     CASES = ["link", "link_cross", "location", "half_body", "slow_css", "busy_link", "typed", "history", "tabs", "opened"]
 
 
@@ -436,13 +558,15 @@ def main():
     ap.add_argument("--app", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--cases", default=",".join(Agree.CASES))
+    ap.add_argument("--har", help="a recording (.har.gz) of a heavy page: enables %s" % ", ".join(Agree.LEAVE))
     ap.add_argument("--hwdrive")
     a = ap.parse_args()
     names = [n for n in a.cases.split(",") if n]
-    if [n for n in names if n not in Agree.CASES]:
-        ap.error("cases are %s" % ", ".join(Agree.CASES))
+    if [n for n in names if n not in Agree.CASES + (Agree.LEAVE if a.har else [])]:
+        ap.error("cases are %s; with --har also %s" % (", ".join(Agree.CASES), ", ".join(Agree.LEAVE)))
     driver.install_stop_signals()
     d = Agree(a)
+    d.har_gz = pathlib.Path(a.har).expanduser() if a.har else None
     try:
         rc = d.run(names)
     finally:

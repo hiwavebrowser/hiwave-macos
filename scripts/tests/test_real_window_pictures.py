@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""The real-window judges that read pictures: agree.judge (the picture belongs to the address), pictures.compare (what is
+wrong beside Chrome's picture) and pictures.flashes. Planted damage must be named; the same picture must be silent.
+
+The picture tests need Pillow and numpy and are skipped without them. Run: python3 scripts/tests/test_real_window_pictures.py
+"""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "real_window"))
+import agree  # noqa: E402
+import pictures  # noqa: E402
+
+try:
+    import numpy  # noqa: F401
+    from PIL import Image, ImageDraw
+except ImportError:
+    Image = None
+
+
+def rows(*r):
+    return [{"t": t / 1000, "page": p, "addr": a} for t, p, a in r]
+
+
+class Agreement(unittest.TestCase):
+    OLD = rows((0, "alpha", "alpha"), (60, "alpha", "bravo"), (900, "alpha", "bravo"), (960, "bravo", "bravo"))
+
+    def test_the_old_page_under_the_new_address_fails_and_is_said_plainly(self):
+        out = agree.judge(self.OLD, typed=False)
+        self.assertIs(out["ok"], False)
+        self.assertEqual(out["says"], "for 900 ms the window showed the page ALPHA under the address of BRAVO")
+
+    def test_a_typed_address_over_the_old_page_is_measured_not_failed(self):
+        out = agree.judge(self.OLD, typed=True)
+        self.assertIs(out["ok"], True)
+        self.assertEqual(out["mismatch_ms"], 900)
+
+    def test_a_blank_page_is_neither_page(self):
+        out = agree.judge(rows((0, "alpha", "alpha"), (60, "blank", "bravo"), (500, "bravo", "bravo")), typed=False)
+        self.assertEqual((out["ok"], out["mismatch_ms"], out["blank_ms"]), (True, 0, 440))
+
+    def test_an_address_that_could_not_be_read_is_not_a_pass(self):
+        self.assertIsNone(agree.judge(rows((0, "alpha", ""), (60, "bravo", ""), (90, "bravo", "bravo")), typed=False)["ok"])
+        self.assertIsNone(agree.judge([], typed=False)["ok"])
+
+    def test_the_address_is_the_small_text_not_the_pages_own_name(self):
+        line = {"t": "127.0.0.1:5000/bravo.html?to=http://127.0.0.1:5000/alpha.html", "x": 1, "y": 90, "w": 300, "h": 12}
+        big = {"t": "alpha.html", "x": 1, "y": 10, "w": 300, "h": 80}
+        self.assertEqual(agree.address_in([big, line]), "bravo")
+
+
+@unittest.skipIf(Image is None, "Pillow or numpy is not installed")
+class Compare(unittest.TestCase):
+    W, H = 800, 600
+
+    def page(self, dx=0, dy=0, text=True, photo=True, ink=(20, 20, 20), stretch=1.0, bar=(30, 90, 200)):
+        """A page drawn here, with the words a reader would find on it."""
+        img, words = Image.new("RGB", (self.W, self.H), "white"), []
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, 0, self.W, 80), fill=bar)
+        if photo:
+            for i in range(0, 240, 8):
+                d.rectangle((520 + dx, 200 + i + dy, 760 + dx, 204 + i + dy), fill=(i, 120, 255 - i))
+        for n in range(8):
+            line = "sentence number %s about gardens" % ("one two three four five six seven eight".split()[n])
+            x, y, w = 40 + dx, 120 + 50 * n + dy, 7 * len(line) * stretch
+            if text:
+                for i, ch in enumerate(line):
+                    if ch != " ":
+                        d.rectangle((x + i * w / len(line), y, x + i * w / len(line) + 3, y + 12), fill=ink)
+                words.append({"t": line, "x": x, "y": y, "w": w, "h": 13, "c": 1})
+        return img, words
+
+    def found(self, **damage):
+        (o, ow), (c, cw) = self.page(**damage), self.page()
+        r = pictures.compare(o, c, ow, cw)
+        self.assertEqual(len(pictures.worse(r, None)), len([k for k in pictures.MARGIN if r[k] > pictures.MARGIN[k]]))
+        return {k for k in pictures.MARGIN if r[k] > pictures.MARGIN[k]}, r
+
+    def test_the_same_page_is_silent(self):
+        self.assertEqual(self.found()[0], set())
+
+    def test_each_kind_of_damage_is_named(self):
+        for damage, kind in (({"dx": 40, "dy": 14}, "moved"), ({"text": False}, "missing"), ({"photo": False}, "empty"),
+                             ({"ink": (225, 225, 225)}, "faint"), ({"stretch": 1.2}, "resized"), ({"bar": (200, 90, 30)}, "colour")):
+            kinds, r = self.found(**damage)
+            self.assertIn(kind, kinds, damage)
+            self.assertIn(kind, r["says"], damage)
+
+    def test_only_worse_than_accepted_fails(self):
+        _, r = self.found(photo=False)
+        self.assertEqual(pictures.worse(r, {k: r[k] for k in pictures.MARGIN}), [])
+
+
+class Flash(unittest.TestCase):
+    def test_a_blank_between_two_drawn_pictures_is_a_flash_and_a_page_that_ends_empty_is_not(self):
+        self.assertEqual(pictures.flashes([0.4, 0.45, 0.99, 0.42, 0.4]), [2])
+        self.assertEqual(pictures.flashes([0.4, 0.6, 0.8, 0.95, 0.97]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
