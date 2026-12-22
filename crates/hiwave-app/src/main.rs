@@ -2958,7 +2958,7 @@ fn navigate_content(
         let shown = state.lock().ok().and_then(|mut s| {
             let tab = s.shell.get_active_tab()?.id;
             s.pending_urls.remove(&tab);
-            if initiator == NavInitiator::Browser && !claimed {
+            if initiator != NavInitiator::Page && !claimed {
                 s.pending_urls.insert(tab, full_url.clone());
             }
             s.shell.get_tab(tab).map(|tab| s.shown_url(tab))
