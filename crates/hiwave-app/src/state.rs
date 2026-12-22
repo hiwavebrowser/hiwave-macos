@@ -2603,16 +2603,29 @@ mod other_state_files_tests {
         assert_eq!(third.user_settings.shield_site_exceptions, vec!["bbc.co.uk".to_string()]);
     }
 
-    /// A settings.json from before the list loads with an empty one.
+    /// A settings.json from before the list loads with an empty one and keeps every other setting:
+    /// an upgrade must not set the user's file aside.
     #[test]
     fn settings_saved_before_site_exceptions_load_with_none() {
         let config = config("shield_sites_old");
-        let mut old = serde_json::to_value(UserSettings::default()).unwrap();
+        let user = UserSettings {
+            theme: "light".into(),
+            new_tab_url: "https://example.org/".into(),
+            shield_enabled: false,
+            persist_cookies: true,
+            focus_duration_minutes: 40,
+            ..UserSettings::default()
+        };
+        let mut old = serde_json::to_value(&user).unwrap();
         old.as_object_mut().unwrap().remove("shield_site_exceptions");
         std::fs::write(config.data_dir.join("settings.json"), old.to_string()).unwrap();
         let s = AppState::new(config.clone()).unwrap();
         assert!(s.user_settings.shield_site_exceptions.is_empty());
-        assert!(!s.blocked_state_files.contains("settings.json"), "the old file was read, not set aside");
+        let mut loaded = serde_json::to_value(&s.user_settings).unwrap();
+        loaded.as_object_mut().unwrap().remove("shield_site_exceptions");
+        assert_eq!(loaded, old, "every other setting is kept");
+        assert!(!config.data_dir.join("settings.json.corrupt").exists(), "the old file was read, not set aside");
+        assert!(!s.blocked_state_files.contains("settings.json"));
     }
 
     /// SHIELD-SETTING-UNWIRED: the Settings "shield" switch was saved and read by nothing. It now
