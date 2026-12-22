@@ -73,3 +73,15 @@ fn one_step() {
         other => panic!("no step {other}"),
     }
 }
+
+/// The file V1.7.0 wrote (its log not yet folded in) opens here with every login but the names that break their own rule.
+#[test]
+fn a_file_from_v1_7_0_keeps_its_cookies() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/v1_7_0");
+    for file in ["cookies.sqlite", "cookies.sqlite-wal"] {
+        std::fs::copy(from.join(file), dir.path().join(file)).unwrap();
+    }
+    check(dir.path(), "1", false);
+    check(dir.path(), "1", false);
+}
