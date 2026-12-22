@@ -76,15 +76,19 @@ allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
 - Strings: a heap kind with flat storage in SG1; ropes/cons strings are an SG4 decision (OPEN, they change the
   literal and concat counters).
 
+- Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, while the old space is over `max_old_bytes`
+  (4 GiB by default), or when the system refuses a mapping. The heap stays usable, and SG3 turns the error
+  into a RangeError. A scavenge cannot stop halfway, so no memory to promote into, or any other panic in it, aborts.
+
 ## 5. Roots and handles (the part SG3, SG4 and bindings all touch)
 
 Moving GC means a Rust reference or raw Value held across an allocation dangles. The model:
 
 - `Heap` owns a handle stack: an arena of root slots the collector scans and updates.
 - `Scope<'s>` is a guard that marks a position on the handle stack and pops to it on drop. `Local<'s>` is a Copy
-  handle borrowed from a scope: an index to a slot, not the Value. Reading goes through `local.get(&scope) -> Value`
-  (a copy). No API hands out `&` or `&mut` into heap memory across a call that can allocate; object access is by
-  closures or copied fields (`with_object(local, |o| ..)`) in which allocation is impossible by construction.
+  handle borrowed from a scope: an index to a slot, not the Value. Reading goes through `scope.get(local) -> Value`
+  (a copy). No API hands out `&` or `&mut` into heap memory; object access copies one slot at a time (`scope.peek`,
+  `scope.load`, `scope.store`). A raw pointer read this way cannot be rooted or stored again.
 - `EscapableScope`: before opening a child scope the parent reserves one slot; `escape(local)` writes the child's
   result into that slot and returns a `Local<'parent>`. This is how a value returned from a call survives the child
   frame popping. A call API therefore has the shape
@@ -108,8 +112,9 @@ through `callee`).
 ## 6. Write barriers and the remembered set
 
 Generational: an old-to-young pointer store must be recorded. Barrier = after storing a heap pointer into an object
-field, if the holder is in old space and the stored object is in the nursery, push the slot address into the
-remembered set (deduplicated by a per-page card byte; OPEN: card table vs. slot buffer, measure with the counters).
+field, if the holder is in old space and the stored object is in the nursery, push the holder into the remembered set
+(deduplicated by a header bit; a scavenge scans the whole holder). OPEN: a store into a large old array rescans all of
+it, so compare with a card table or slot buffer once the counters show that cost.
 Rules: every store of a Value into a heap object goes through one `Heap::store` entry (so there is one place to
 audit); the interpreter and later tiers call it, never write fields raw. Stores of immediates skip the barrier.
 Compaction updates remembered slots.
@@ -127,7 +132,8 @@ Today `JsValue::Object` has no identity and DOM data rides `Box<dyn Any>`. SG ne
 
 ## 8. GC-stress, Miri, ASan
 
-`GC_STRESS=N` collects every Nth allocation (N=1 at every allocation). It runs in the sg-heap test suite and the
+`Config.stress = N` collects before every Nth allocation (N=1 at every allocation); the shell will set it from a
+`GC_STRESS` variable when it runs on this heap. It runs in the sg-heap test suite and the
 sg-diff fast corpus. A handle-model bug (an unrooted Value across an allocation) shows up as a wrong result or a
 poisoned from-space read; from-space is filled with a poison pattern after each scavenge in stress builds so a stale
 read fails loudly. Miri runs the sg-heap unit tests (no JIT, no mmap tricks in the test configuration; pages come
