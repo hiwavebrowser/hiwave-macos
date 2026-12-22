@@ -148,9 +148,11 @@ class Fixture:
             def log_message(self, *args):
                 pass
 
-            def send(self, code, ctype, body):
+            def send(self, code, ctype, body, **headers):
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
+                for name, value in headers.items():
+                    self.send_header(name.replace("_", "-"), value)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -162,6 +164,9 @@ class Fixture:
                 url = urllib.parse.urlparse(self.path)
                 if url.path == "/beacon":
                     return self.send(200, "text/plain", fixture.reply)
+                if url.path == "/dl1_file":
+                    how = {"Content_Disposition": 'attachment; filename="dl1 by header.txt"'} if url.query == "attached" else {}
+                    return self.send(200, "text/plain", ("dl1 " + url.query).encode(), **how)
                 if url.path == "/e9_start":
                     # CH2.E9: the tab is restored here and lands on e9_final.
                     self.send_response(302)
@@ -1560,6 +1565,40 @@ class Driver:
                 urls = []
             time.sleep(0.2)
         self.expect(c, "the saved tab holds the URL the chrome asked for", target in urls, "tab urls %s" % urls)
+
+    def dl1_links(self):
+        """A click on `<a download>` and one on a link answered with an attachment each save a file in Downloads; the page stays, and a second save keeps the first."""
+        c = "dl1_links"
+        if not self.open_page(c, "dl1_links.html"):
+            return
+        self.fixture.wait("beacon?dl1-ready", 10, self.since)
+        if not self.can_input:
+            return self.not_run(c, "a click saves a file", self.why_not("Accessibility"))
+        time.sleep(1)
+        pid = self.app.proc.pid
+        # The app runs with HOME set to the profile: this is not the person's folder.
+        folder = self.app.profile / "Downloads"
+        w, h = self.centre()
+        for y, name, text, what in [
+                (h * 0.6, "_dl1 by attribute.txt", "dl1 plain", "a download link"),
+                (h * 1.6, "dl1 by header.txt", "dl1 attached", "a link answered with an attachment"),
+                (h * 0.6, "_dl1 by attribute (1).txt", "dl1 plain", "the first link again")]:
+            log_from = len(self.app.log_text())
+            self.hw("click", pid, w, y)
+            done = self.app.wait_log(r"Download completed", 10, log_from)
+            got = (folder / name).read_text() if (folder / name).is_file() else None
+            self.expect(c, "%s saves its file" % what, bool(done) and got == text,
+                        "%r in %s" % (got, sorted(p.name for p in folder.glob("*")) if folder.is_dir() else "no Downloads folder"))
+        first = folder / "_dl1 by attribute.txt"
+        mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", str(first)], capture_output=True, text=True).stdout
+        self.expect(c, "the file is marked as come from the web", "HiWave" in mark, mark.strip())
+        self.expect(c, "no part file is left", not list(folder.glob("*.hwdownload")))
+        state = json.loads(self.app.state_file.read_text())
+        self.expect(c, "the Downloads list has the three", [d.get("status") for d in state.get("downloads", [])] == ["completed"] * 3,
+                    json.dumps(state.get("downloads"))[:240])
+        self.expect(c, "the tab is still on the page", any("dl1_links.html" in u for u in tab_urls(state)) and
+                    not any("dl1_file" in u for u in tab_urls(state.get("shell"))), str(tab_urls(state.get("shell"))))
+        self.capture(c, "after")
 
     def a2_chrome_typed_url(self):
         """CH3.A2 granted gate: RustKit chrome (the default), the tab strip and toolbar are painted, and a URL typed in the address bar navigates."""
@@ -3738,7 +3777,7 @@ class Driver:
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
-              "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
+              "a2_chrome_navigate", "a2_chrome_typed_url", "dl1_links", "a3_passthrough_click", "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
