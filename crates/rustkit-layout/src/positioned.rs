@@ -20,6 +20,32 @@ struct StickyScrollport {
     rect: Rect,
 }
 
+/// While it lives, absolute boxes are laid out at this containing block's width from the start,
+/// through the static boxes between. At their parent's width each was laid out again, with all it
+/// holds, by its containing block's re-anchor: twice per level of nesting.
+pub(crate) struct AbsposWidth(Option<f32>);
+
+impl AbsposWidth {
+    pub(crate) fn set(width: Option<f32>) -> Self {
+        AbsposWidth(crate::ABSPOS_WIDTH.with(|w| w.replace(width)))
+    }
+
+    /// Of `b`, whose own width is final, when it is a containing block; else the one it is in.
+    pub(crate) fn inside(b: &LayoutBox) -> Self {
+        Self::set(if b.is_abspos_containing_block() { Some(b.dimensions.padding_box().width) } else { Self::get() })
+    }
+
+    pub(crate) fn get() -> Option<f32> {
+        crate::ABSPOS_WIDTH.with(std::cell::Cell::get)
+    }
+}
+
+impl Drop for AbsposWidth {
+    fn drop(&mut self) {
+        crate::ABSPOS_WIDTH.with(|w| w.set(self.0));
+    }
+}
+
 /// The margins of an out-of-flow box between two insets (CSS 2.1 §10.3.7, §10.6.4): `free` is
 /// what its size and its other margins leave. Two auto margins share it, a single one takes it
 /// all. `inline`: across, a negative share goes to the end side alone.

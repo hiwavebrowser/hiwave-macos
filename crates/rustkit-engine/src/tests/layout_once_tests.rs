@@ -62,6 +62,24 @@ fn plain_blocks_and_abspos_are_laid_out_once_each() {
 }
 
 #[test]
+fn an_abspos_box_in_a_narrower_static_box_is_laid_out_once() {
+    // Laid out at the static box's width first and at its containing block's after, each level
+    // doubled the work for everything inside it.
+    const PADDED: (&str, &str) = ("<div style=\"padding:1px\">", "</div>");
+    const ITEM: (&str, &str) = ("<div style=\"position:relative;display:flex\"><div style=\"width:90%\">", "</div></div>");
+    const MENU: (&str, &str) = ("<div style=\"position:absolute;width:100%\">", "</div>");
+    let html = nest(&[PADDED, MENU], 24);
+    let (v, b) = (visits(&html), boxes(&html));
+    assert!(v <= 2 * b, "static box: {v} visits for {b} boxes");
+    let html = nest(&[ITEM, MENU], 12);
+    let (v, b) = (visits(&html), boxes(&html));
+    assert!(v <= 8 * b, "flex item: {v} visits for {b} boxes");
+    for (name, html) in [("static", nest(&[PADDED, MENU], 8)), ("flex", nest(&[ITEM, MENU], 6))] {
+        assert_same_in_every_mode(name, &html);
+    }
+}
+
+#[test]
 fn inline_blocks_and_nested_floats_stay_within_a_small_multiple_of_the_boxes() {
     // Inline-blocks holding inline content cost a constant ~3 per box; nested floats grow
     // quadratically but stay small at the depths real pages use.

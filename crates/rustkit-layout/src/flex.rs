@@ -504,6 +504,7 @@ fn layout_flex_container_at_run(
     percent_min_inner_main: Option<f32>,
 ) {
     crate::count_flex_layout();
+    let _width = crate::positioned::AbsposWidth::inside(container);
     // A flex item is a formatting root (css-flexbox-1 §3): it encloses its
     // floats. Marked before anything lays an item out.
     for child in &mut container.children {
@@ -1434,12 +1435,13 @@ fn layout_flex_container_at_run(
                             Some(content_height),
                             None,
                         );
-                    } else if has_percent_height_child(item.layout_box) {
+                    } else if item.stretches(style.align_items) && has_percent_height_child(item.layout_box) {
                         // The same for a block item: its children's
                         // percentages resolve against the stretched height,
                         // which in an auto-height row is first known here
                         // (Chromium: the `height: 100%` child of an item
-                        // beside a 44px sibling is 44).
+                        // beside a 44px sibling is 44). A height that only its own
+                        // `min-height` gave an item is not definite (Chrome 148: 0).
                         clear_percent_height_marks(item.layout_box);
                         item.layout_box.layout_block_children_with_collapse(
                             &mut crate::MarginCollapseContext::new(),
