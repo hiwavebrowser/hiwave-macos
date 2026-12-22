@@ -459,6 +459,9 @@ mod css_display_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/computed_display_tests.rs"]
 mod computed_display_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/computed_size_tests.rs"]
+mod computed_size_tests;
 #[cfg(test)]
 #[path = "tests/empty_block_box_tests.rs"]
 mod empty_block_box_tests;
@@ -1559,9 +1562,6 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
-#[cfg(all(test, feature = "headless"))]
-#[path = "tests/computed_size_tests.rs"]
-mod computed_size_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
