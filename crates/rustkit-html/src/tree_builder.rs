@@ -172,6 +172,10 @@ enum Scope {
     Table,
 }
 
+/// How many open elements the tree nests (Chrome's
+/// `kMaximumHTMLParserDOMTreeDepth`). A fragment's root counts.
+const MAX_OPEN: usize = 512;
+
 const HEADINGS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6"];
 
 fn is_space(c: char) -> bool {
@@ -619,6 +623,19 @@ impl<S: TreeSink> TreeBuilder<S> {
         self.place_in(self.open.len() - 1)
     }
 
+    /// Where a new element or comment goes: with more than `MAX_OPEN` elements
+    /// open, beside the element it would have gone into. It is still opened,
+    /// so the tree gets no deeper. Text, and what is foster-parented, is not
+    /// moved.
+    fn place_for_node(&self) -> Place<S::NodeId> {
+        match self.place() {
+            Place::LastChildOf(parent) if self.open.len() > MAX_OPEN => {
+                Place::LastChildOf(self.sink.parent(&parent).unwrap_or(parent))
+            }
+            place => place,
+        }
+    }
+
     fn put(&mut self, place: Place<S::NodeId>, node: S::NodeId) {
         self.flush_text();
         match place {
@@ -656,7 +673,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn insert_comment(&mut self, data: String) {
-        let place = self.place();
+        let place = self.place_for_node();
         let comment = self.sink.create_comment(data);
         self.put(place, comment);
     }
@@ -673,7 +690,7 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     /// Insert an element without opening it.
     fn insert_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> S::NodeId {
-        let place = self.place();
+        let place = self.place_for_node();
         let node = self.sink.create_element(name, namespace, attrs);
         self.put(place, node.clone());
         node
@@ -845,6 +862,15 @@ impl<S: TreeSink> TreeBuilder<S> {
             self.sink.detach(&last);
             let place = self.place_in(element_at - 1);
             self.put(place, last);
+            // Each clone here nests the content of the furthest block one
+            // deeper: past the bound the element just ends.
+            if self.open.len() - furthest_at > MAX_OPEN {
+                if let Some(i) = self.active_index_of(&element) {
+                    self.active.remove(i);
+                }
+                self.open.remove(element_at);
+                continue;
+            }
             let clone = self.sink.create_element(name.clone(), Namespace::Html, attrs.clone());
             self.sink.reparent_children(&furthest, &clone);
             self.sink.append(&furthest, clone.clone());
