@@ -98,6 +98,7 @@
         }
         if (made.length && !queued) {
             queued = true;
+            HOOKS.notifyObservers = notify;
             Promise.resolve().then(notify);
         }
     }
@@ -105,6 +106,7 @@
     // DOM "notify mutation observers".
     function notify() {
         queued = false;
+        HOOKS.notifyObservers = undefined;
         observers.slice().forEach(function (mo) {
             var st = mo[STATE], records = st.records.splice(0);
             dropTransients(st, null);

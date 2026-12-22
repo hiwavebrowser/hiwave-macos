@@ -213,8 +213,8 @@
   },
   {
    "name": "Element.slot",
-   "js": "var e=document.createElement('p');var x=e.slot;e.slot='q';return [JSON.stringify(x),e.getAttribute('slot'),'slot' in Element.prototype].join()",
-   "expect": "\"\",q,true"
+   "js": "var e=document.createElement('p');var x=e.slot;e.slot='q';return [x==='',e.getAttribute('slot'),'slot' in Element.prototype].join()",
+   "expect": "true,q,true"
   },
   {
    "name": "slots nested three deep, event path",

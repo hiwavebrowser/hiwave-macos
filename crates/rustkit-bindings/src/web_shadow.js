@@ -94,6 +94,8 @@
         asked = true;
         Promise.resolve().then(function () {
             asked = false;
+            // The records come first, whichever microtask was queued first.
+            if (HOOKS.notifyObservers) HOOKS.notifyObservers();
             S.nodes('slotchanges', document).forEach(function (slot) {
                 var e = __rk.make('Event', 'slotchange', { bubbles: true });
                 __rk.trust(e);

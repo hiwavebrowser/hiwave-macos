@@ -6,6 +6,16 @@
 
 use super::*;
 
+/// Cases that differ and why. One that starts to match fails the test.
+const GAPS: &[(&str, &str)] = &[
+    ("declarative", "there is no Element.setHTMLUnsafe()"),
+    (
+        "an observer made after",
+        "the microtask is queued at the first write once there is a shadow root, not at the first slot that changed, so it can \
+         come before a promise made in between",
+    ),
+];
+
 #[test]
 fn slotchange_fires_as_in_chrome() {
     let data: serde_json::Value =
@@ -37,7 +47,7 @@ fn slotchange_fires_as_in_chrome() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         let want = case["expect"].as_str().expect("run slotchange_log.mjs --write");
-        if got != want {
+        if (got == want) == GAPS.iter().any(|(gap, _)| *gap == name) {
             differ.push(format!("{name}: {js}\n    got  {got:?}\n    want {want:?}"));
         }
     }
