@@ -89,6 +89,7 @@ class Member:
     allow_no_r2: bool = False   # preflight and merge refuse a member with no R2 PASS review on its head unless this is set
     default_flip: bool = False  # switches a property on or flips a default (CLAUDE.md rule 3): the batch runs RS-PAIR
     gated_head: bool = False    # accept the file's head when it is an ancestor of the live pull head (nits pushed mid-batch)
+    tip: bool = False           # develop's tip itself (tip.py), not a PR: its landings were reviewed one by one
     resolve: dict[str, Path] = field(default_factory=dict)   # conflicted path -> file holding its resolved content
 
     @property
@@ -221,6 +222,7 @@ def parse(text: str, path: Path | None = None) -> Batch:
         mem.allow_no_r2 = bool(m.get("allow_no_r2", False))
         mem.gated_head = bool(m.get("gated_head", False))
         mem.default_flip = bool(m.get("default_flip", False))
+        mem.tip = bool(m.get("tip", False))
         members.append(mem)
     if not members:
         raise ConfigError("batch: no [[member]]")
