@@ -1,0 +1,105 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": "xywh",
+ "cases": [
+  {
+   "name": "grid-style",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:grid;grid-template-columns:repeat(3,50px)}</style></head><body><div id=c><style>u{color:red}</style><div id=x></div><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:60:10:20:20"
+  },
+  {
+   "name": "grid-script",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:grid;grid-template-columns:repeat(3,50px)}</style></head><body><div id=c><script>var q=1</script><div id=x></div><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:60:10:20:20"
+  },
+  {
+   "name": "grid-template",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:grid;grid-template-columns:repeat(3,50px)}</style></head><body><div id=c><template><p>t</p></template><div id=x></div><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:60:10:20:20"
+  },
+  {
+   "name": "grid-link",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:grid;grid-template-columns:repeat(3,50px)}</style></head><body><div id=c><link rel=x><div id=x></div><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:60:10:20:20"
+  },
+  {
+   "name": "grid-meta",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:grid;grid-template-columns:repeat(3,50px)}</style></head><body><div id=c><meta name=x><div id=x></div><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:60:10:20:20"
+  },
+  {
+   "name": "grid-title",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:grid;grid-template-columns:repeat(3,50px)}</style></head><body><div id=c><title>t</title><div id=x></div><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:60:10:20:20"
+  },
+  {
+   "name": "grid-noscript",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:grid;grid-template-columns:repeat(3,50px)}</style></head><body><div id=c><noscript><p>n</p></noscript><div id=x></div><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:60:10:20:20"
+  },
+  {
+   "name": "flex-style",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;gap:10px}</style></head><body><div id=c><div id=x></div><style>u{color:red}</style><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:40:10:20:20"
+  },
+  {
+   "name": "flex-script",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;gap:10px}</style></head><body><div id=c><div id=x></div><script>var q=1</script><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:40:10:20:20"
+  },
+  {
+   "name": "flex-template",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;gap:10px}</style></head><body><div id=c><div id=x></div><template><p>t</p></template><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:40:10:20:20"
+  },
+  {
+   "name": "flex-link",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;gap:10px}</style></head><body><div id=c><div id=x></div><link rel=x><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:40:10:20:20"
+  },
+  {
+   "name": "flex-meta",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;gap:10px}</style></head><body><div id=c><div id=x></div><meta name=x><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:40:10:20:20"
+  },
+  {
+   "name": "flex-title",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;gap:10px}</style></head><body><div id=c><div id=x></div><title>t</title><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:40:10:20:20"
+  },
+  {
+   "name": "flex-noscript",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;gap:10px}</style></head><body><div id=c><div id=x></div><noscript><p>n</p></noscript><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:40:10:20:20"
+  },
+  {
+   "name": "flex-between",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;justify-content:space-between}</style></head><body><div id=c><div id=x></div><div id=y></div><script>var q=1</script></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 x:10:10:20:20 y:290:10:20:20"
+  },
+  {
+   "name": "column-gap-last",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;flex-direction:column;gap:10px}</style></head><body><div id=c><div id=x></div><div id=y></div><style>u{color:red}</style></div></body></html>",
+   "chrome_boxes": "c:10:10:300:50 x:10:10:20:20 y:10:40:20:20"
+  },
+  {
+   "name": "inline-grid",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:inline-grid;grid-auto-flow:column;gap:5px;width:auto}</style></head><body><div id=c><style>u{color:red}</style><div id=x></div><script>var q=1</script><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:45:20 x:10:10:20:20 y:35:10:20:20"
+  },
+  {
+   "name": "block",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}</style></head><body><div id=c><style>u{color:red}</style><div id=x></div><script>var q=1</script><div id=y></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:40 x:10:10:20:20 y:10:30:20:20"
+  },
+  {
+   "name": "only",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}#c>div{width:20px;height:20px}#c{display:flex;gap:10px}</style></head><body><div id=c><style>u{color:red}</style><script>var q=1</script></div></body></html>",
+   "chrome_boxes": "c:10:10:300:0"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

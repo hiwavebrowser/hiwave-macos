@@ -5465,6 +5465,9 @@ mod ua_hidden_tests;
 // `<noscript><style>table,div,span,p{display:none}</style></noscript>` and
 // painted nothing at all (hand test H14).
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/hidden_element_tests.rs"]
+mod hidden_element_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/noscript_style_tests.rs"]
 mod noscript_style_tests;
 
