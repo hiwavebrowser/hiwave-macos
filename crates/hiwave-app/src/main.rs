@@ -92,8 +92,9 @@ const CHROME_HTML: &str = include_str!("ui/chrome.html");
 const SHELF_HTML: &str = include_str!("ui/shelf.html");
 /// The HTML content for the new tab landing page (now shows about page)
 const NEW_TAB_URL: &str = "hiwave://newtab";
-/// The HTML content for the about page
-const ABOUT_HTML: &str = include_str!("ui/about.html");
+/// The about page (also the new tab page), its version badge filled in.
+mod about_version;
+use about_version::about_html;
 const ABOUT_URL: &str = "hiwave://about";
 /// The HTML content for the settings window
 const SETTINGS_HTML: &str = include_str!("ui/settings.html");
@@ -2217,11 +2218,11 @@ pub(crate) fn tab_storage_closed(tab: u64) {
 }
 
 fn load_new_tab(content: &impl ContentWebViewOps) {
-    let _ = content.load_html(ABOUT_HTML);
+    let _ = content.load_html(about_html());
 }
 
 fn load_about_page(content: &impl ContentWebViewOps) {
-    let _ = content.load_html(ABOUT_HTML);
+    let _ = content.load_html(about_html());
 }
 
 fn load_report_page(content: &impl ContentWebViewOps) {
@@ -3569,7 +3570,7 @@ fn main() {
         // restore is the first command; a late default document carries an
         // older id and is dropped.
         if is_new_tab_url(&initial_url) {
-            rustkit_view.load_html_internal(ABOUT_HTML)
+            rustkit_view.load_html_internal(about_html())
                 .expect("Failed to load initial HTML");
         }
         
