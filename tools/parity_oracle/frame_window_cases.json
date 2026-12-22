@@ -21,7 +21,7 @@
    "expect": "c d true true object one true"
   },
   {
-   "name": "frame order is tree order",
+   "name": "frame order is insertion order",
    "page": "<!doctype html><meta charset=utf-8><title>page</title><body><div id=a></div><iframe id=f src=/c.html></iframe>",
    "read": "frames[0].me+frames[1].me+length",
    "routes": {
