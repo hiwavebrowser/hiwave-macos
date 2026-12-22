@@ -225,9 +225,44 @@ pub(super) fn mutate(host: &DomHost, args: &[JsValue]) -> Result<bool, &'static 
     }
 }
 
+/// What in the tree `node` heads has state that does not go along with a move between two documents yet
+/// (FRAME-ADOPTION slices 3 and 4): such a move is refused whole, never done in part. A script that has
+/// not run is the page half's to find.
+fn not_movable(host: &DomHost, node: &Rc<Node>) -> Option<&'static str> {
+    let templates = host.templates.borrow();
+    // (a node, whether it is in a template's contents, where nothing is active)
+    let mut pending = vec![(node.clone(), false)];
+    while let Some((node, inert)) = pending.pop() {
+        let raw = node.id.raw();
+        if let Some(tag) = node.tag_name() {
+            if node.shadow_root().is_some() {
+                return Some("a shadow root");
+            }
+            if !inert && tag.contains('-') && is_html_element(&node) {
+                return Some("a custom element");
+            }
+            if !inert && node.is_sheet_owner() {
+                return Some("a style sheet");
+            }
+            if tag == "canvas" {
+                return Some("a canvas");
+            }
+            if host.values.contains_key(&raw)
+                || host.checked.contains_key(&raw)
+                || host.checked.contains_key(&(raw | super::INDETERMINATE_KEY_BIT))
+            {
+                return Some("a form control whose state has changed");
+            }
+        }
+        pending.extend(templates.get(&raw).map(|content| (content.clone(), true)));
+        pending.extend(node.children().into_iter().map(|child| (child, inert)));
+    }
+    None
+}
+
 /// `adopt(gen, op, from, node, ...)`: `node` of the frame tree's window `from`, for this one
 /// (FRAME-ADOPTION). `check(parent, child, replacing)`: the DOMException name an insert of it would throw,
-/// null when it may go in. `take(under)`: the node, which has no parent, and all that is in it become this
+/// null when it may go in. `movable()`: what in it cannot move yet (`not_movable`), or null. `take(under)`: the node, which has no parent, and all that is in it become this
 /// document's, owned as the node `under` is; the ids of those with wrappers, or `!` when it was refused
 /// and nothing changed.
 pub(super) fn adopt(host: &DomHost, args: &[JsValue]) -> JsValue {
@@ -253,6 +288,7 @@ pub(super) fn adopt(host: &DomHost, args: &[JsValue]) -> JsValue {
             };
             check().map_or_else(|name: &str| JsValue::String(name.to_string()), |()| JsValue::Null)
         }
+        Some("movable") => not_movable(&from, &node).map_or(JsValue::Null, |what| JsValue::String(what.to_string())),
         Some("take") => {
             let (Some(old), Some(new), Some(under)) = (&from.document, &host.document, host.node_at(args, 4)) else {
                 return refused();

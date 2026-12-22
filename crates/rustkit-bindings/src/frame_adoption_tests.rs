@@ -159,6 +159,42 @@ fn a_refused_move_changes_nothing() {
     assert_eq!(got, "NotFoundError HierarchyRequestError HierarchyRequestError TypeError true true true 0");
 }
 
+/// What the later slices are for is refused before anything changes, whichever call asks and wherever in the
+/// subtree it is. (docs/design/FRAME_ADOPTION.md, "Failing cleanly".)
+#[test]
+fn what_cannot_move_yet_is_refused_whole() {
+    let kinds = [
+        ("a custom element", "e.appendChild(d.createElement('x-y'))"),
+        ("a shadow root", "e.attachShadow({ mode: 'open' }).innerHTML = '<i>s</i>'"),
+        ("a style sheet", "e.innerHTML = '<style>i{}</style>'"),
+        ("a style sheet", "e.innerHTML = '<link rel=stylesheet href=/a.css>'"),
+        ("a canvas", "e.appendChild(d.createElement('canvas')).getContext('2d')"),
+        ("a form control", "e.innerHTML = '<input>'; e.firstChild.value = 'typed'"),
+        ("a form control", "e.innerHTML = '<input type=checkbox>'; e.firstChild.checked = true"),
+        ("a form control", "e.innerHTML = '<input type=checkbox>'; e.firstChild.indeterminate = true"),
+        ("a script that has not run", "e.appendChild(d.createElement('script')).textContent = 'ran = 1'"),
+    ];
+    let calls = ["home.appendChild(e)", "home.insertBefore(e, null)", "home.append(e)", "document.adoptNode(e)", "home.appendChild(frag)"];
+    let mut wrong = Vec::new();
+    for (what, build) in kinds {
+        for call in calls {
+            let (parent, _child) = tree(PAGE, FRAME);
+            let got = text(parent.evaluate(&format!(
+                "var ran = 0, home = document.getElementById('home'), d = f.contentDocument, e = d.createElement('div'), frag = d.createDocumentFragment(), heard = 0; \
+                 {build}; e.addEventListener('ping', function () {{ heard++; }}); \
+                 var at = '{call}'.indexOf('frag') < 0 ? d.body : frag; at.insertBefore(e, at.firstChild); \
+                 var was = e.outerHTML, r; try {{ {call}; r = 'moved'; }} catch (x) {{ r = x.name + (x.message.indexOf('{what}') < 0 ? ' ' + x.message : ''); }} \
+                 e.dispatchEvent(new f.contentWindow.Event('ping')); \
+                 [r, at.firstChild === e, e.ownerDocument === d, e.outerHTML === was, home.childNodes.length, heard, ran].join(' ')"
+            )));
+            if got != "NotSupportedError true true true 0 1 0" {
+                wrong.push(format!("{what}, {call}: {got}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A document parsed without the tree's ids (an embedder's mistake) takes no node and gives none.
 #[test]
 fn a_document_with_ids_of_its_own_refuses() {

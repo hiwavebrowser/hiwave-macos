@@ -124,6 +124,7 @@
         var c = child == null ? null : here(nodeArg(child, method));
         var bad = N.adopt(gen, 'check', n.gen, n.id, parent[SLOT].id, c, !!replacing);
         if (typeof bad === 'string') throw new DOMException("Failed to execute '" + method + "' on 'Node'.", bad);
+        refuse(node, method);
         // A fragment stays where it is, and its children go.
         var nodes = n.t === 11 ? h.takeKids(node) : null;
         if (nodes === null) { h.leave(node); adoptHere(node, g.document, parent); return write('insert', parent, node, child, method, replacing); }
@@ -135,6 +136,19 @@
         });
         return node;
     }
+    // Throws when `node`, another window's, holds something whose state cannot move with it yet: before
+    // anything has changed.
+    function refuse(node, method) {
+        var n = node[SLOT], h = away(n);
+        if (!h) throw new DOMException("Failed to execute '" + method + "'.", 'NotFoundError');
+        var what = N.adopt(gen, 'movable', n.gen, n.id);
+        if (what === null && h.hasFreshScript(node)) what = 'a script that has not run';
+        if (what === null) return;
+        var why = "Failed to execute '" + method + "': the node holds " + what + ', which cannot move to another document yet.';
+        try { g.console.warn(why); } catch (_) {}
+        throw new DOMException(why, 'NotSupportedError');
+    }
+    HOME.hasFreshScript = function (node) { return !!HOOKS.freshScripts && HOOKS.scripts.inserting(node, null) !== null; };
     HOME.leave = function (node) {
         var p = related(node, 'parent');
         if (p) write('remove', p, node, null, 'removeChild');

@@ -72,6 +72,12 @@
         if (s && d && s.gen === gen && d.gen === gen && doc.nodeType === 9) N.write(gen, 'adoptTo', s.id, d.id);
         return node;
     }
+    // Before `adoptNode` takes a node out of its tree: may it come here at all?
+    __rk.mayAdopt = function (node, doc) {
+        var s = node && node[SLOT], d = doc && doc[SLOT];
+        if (s && d && s.gen !== d.gen) { if (d.gen === gen) refuse(node, 'adoptNode'); else farWrite(d, 'adoptNode', 'mayAdopt', node, doc); }
+    };
+    HOME.mayAdopt = __rk.mayAdopt;
     // `node` has no parent. One of another window's document comes here first (`adoptHere`).
     HOME.adoptTo = __rk.adoptTo = function (node, doc) {
         var s = node && node[SLOT], d = doc && doc[SLOT];
@@ -140,6 +146,7 @@
         var d = slotOf(this), s = node[SLOT];
         if (d.gen !== gen) return farCall(d, 'importNode', this, arguments);
         if (s.gen !== gen) {
+            if (deep || s.t === 1) { if (farWrite(s, 'importNode', 'hasFreshScript', node)) refuse(node, 'importNode'); }
             // Copied over there and taken over before it has a wrapper, which is then of this window's class.
             var id = farWrite(s, 'importNode', 'setData', node, 'clone', !!deep, null, 'importNode');
             var ids = N.adopt(gen, 'take', s.gen, id, d.id);
