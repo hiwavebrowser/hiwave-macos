@@ -6855,6 +6855,11 @@ impl Renderer {
         self.forget_canvases(|k| k != url);
     }
 
+    /// Remove the mask texture for `url`.
+    pub fn remove_mask_image(&mut self, url: &str) {
+        self.texture_cache.remove(&mask_texture_key(url));
+    }
+
     /// Drop the uploaded images whose key `keep` rejects.
     pub fn retain_images(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.texture_cache.retain(&mut keep);

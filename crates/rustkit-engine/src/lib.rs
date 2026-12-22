@@ -1438,6 +1438,9 @@ mod fixed_under_scroll_tests;
 #[path = "tests/render_no_clone_tests.rs"]
 mod render_no_clone_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/image_texture_release_tests.rs"]
+mod image_texture_release_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/layer_frame_time_tests.rs"]
 mod layer_frame_time_tests;
 #[cfg(all(test, feature = "headless"))]

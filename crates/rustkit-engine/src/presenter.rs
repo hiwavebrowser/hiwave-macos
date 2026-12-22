@@ -177,6 +177,7 @@ pub(crate) struct Presenter {
     /// The newest commit of each view: what `present` draws.
     commits: HashMap<EngineViewId, FrameCommit>,
     image_commands: ImageCommands,
+    image_textures: ImageTextures,
     /// Input-to-present samples (W-gate).
     latency: InputLatency,
     /// The frame log (SCROLL-LAG): each view's last presented frame, when it was drawn and which
@@ -229,6 +230,72 @@ impl ImageCommands {
         }
         self.indices.iter().filter_map(|&i| source(&list.commands[i]))
     }
+
+    /// Whether `list` is the one [`Self::sources`] last read.
+    fn read(&self, list: &Arc<DisplayList>) -> bool {
+        self.list.as_ptr() == Arc::as_ptr(list)
+    }
+}
+
+/// The bytes of a page's image textures that its newest list does not name and that are kept
+/// anyway: an image that comes and goes (a carousel, a menu) is not uploaded each time.
+const UNNAMED_TEXTURE_BYTES: usize = 64 * 1024 * 1024;
+
+/// The image textures the renderer holds, by image and whether it is a mask, so that they go with
+/// their page and do not pile up on a page that keeps changing its images.
+#[derive(Default)]
+struct ImageTextures {
+    held: HashMap<(String, bool), HeldTexture>,
+    /// Counts lists; [`HeldTexture::named_by`] is of it.
+    lists: u64,
+    /// The navigation each view's last list was of.
+    navs: HashMap<EngineViewId, u64>,
+}
+
+struct HeldTexture {
+    view: EngineViewId,
+    bytes: usize,
+    named_by: u64,
+}
+
+impl ImageTextures {
+    /// View `view` draws a new list, of navigation `nav`, that names `named`: the textures to drop.
+    /// All its last page's that the list does not name; of its own page's, the longest unnamed past
+    /// [`UNNAMED_TEXTURE_BYTES`] that `cached` says can be uploaded again.
+    fn new_list(
+        &mut self,
+        view: EngineViewId,
+        nav: u64,
+        named: &[(String, bool)],
+        cached: impl Fn(&str) -> bool,
+    ) -> Vec<(String, bool)> {
+        self.lists += 1;
+        for key in named {
+            if let Some(held) = self.held.get_mut(key) {
+                held.view = view;
+                held.named_by = self.lists;
+            }
+        }
+        let new_page = self.navs.insert(view, nav) != Some(nav);
+        let mut unnamed: Vec<_> =
+            self.held.iter().filter(|(_, t)| t.view == view && t.named_by != self.lists).map(|(k, t)| (t.named_by, t.bytes, k)).collect();
+        let mut kept: usize = unnamed.iter().map(|(_, bytes, _)| bytes).sum();
+        if !new_page && kept <= UNNAMED_TEXTURE_BYTES {
+            return Vec::new();
+        }
+        unnamed.sort_by_key(|(named_by, ..)| *named_by);
+        let mut gone = Vec::new();
+        for (_, bytes, key) in unnamed {
+            if new_page || (kept > UNNAMED_TEXTURE_BYTES && cached(&key.0)) {
+                kept -= bytes;
+                gone.push(key.clone());
+            }
+        }
+        for key in &gone {
+            self.held.remove(key);
+        }
+        gone
+    }
 }
 
 impl Presenter {
@@ -265,6 +332,7 @@ impl Presenter {
             renderer: Some(renderer),
             commits: HashMap::new(),
             image_commands: ImageCommands::default(),
+            image_textures: ImageTextures::default(),
             latency: InputLatency::default(),
             frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
@@ -285,6 +353,7 @@ impl Presenter {
             renderer: None,
             commits: HashMap::new(),
             image_commands: ImageCommands::default(),
+            image_textures: ImageTextures::default(),
             latency: InputLatency::default(),
             frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
@@ -454,6 +523,15 @@ impl Presenter {
     pub(crate) fn destroy_view(&mut self, id: EngineViewId, viewhost_id: ViewId) {
         self.render_failing.remove(&id);
         self.commits.remove(&id);
+        self.image_textures.navs.remove(&id);
+        for (url, mask) in self.image_textures.new_list(id, 0, &[], |_| true) {
+            match &mut self.renderer {
+                Some(renderer) if mask => renderer.remove_mask_image(&url),
+                Some(renderer) => renderer.remove_image(&url),
+                None => {}
+            }
+        }
+        self.image_textures.navs.remove(&id);
 
         // Destroy compositor surface
         let _ = self.compositor.destroy_surface(viewhost_id);
@@ -704,7 +782,7 @@ impl Presenter {
 
         // Upload images from cache to renderer before drawing
         if let Some(display_list) = display_list {
-            missing_images = self.upload_display_list_images(images, display_list);
+            missing_images = self.upload_display_list_images(id, commit.nav_generation, images, display_list);
         }
         let presented = PresentedFrame {
             generation,
@@ -893,6 +971,8 @@ impl Presenter {
     /// yet: the frame is drawn without them.
     fn upload_display_list_images(
         &mut self,
+        view: EngineViewId,
+        nav: u64,
         images: &ImageManager,
         list: &Arc<DisplayList>,
     ) -> Vec<Url> {
@@ -916,6 +996,20 @@ impl Presenter {
         // Panel edits cannot add image resources. Keep the cached image
         // positions relative to the original buffer.
         let list = list.commands.panel_edit().map_or(list, |(base, _, _)| base);
+        let new_list = !self.image_commands.read(list);
+        if new_list && !self.image_textures.held.is_empty() {
+            let named: Vec<_> = self.image_commands.sources(list).map(|(url, mask)| (url.clone(), mask)).collect();
+            let cached = |url: &str| url::Url::parse(url).is_ok_and(|u| u.scheme() == "data" || images.is_cached(&u));
+            for (url, mask) in self.image_textures.new_list(view, nav, &named, cached) {
+                if mask {
+                    renderer.remove_mask_image(&url);
+                } else {
+                    renderer.remove_image(&url);
+                }
+            }
+        } else if new_list {
+            self.image_textures.navs.insert(view, nav);
+        }
         for (url, mask) in self.image_commands.sources(list) {
             if !mask && (crate::canvas_paint::is_bitmap_key(url) || crate::media::is_video_key(url)) {
                 urls_seen.insert(url.as_str());
@@ -1023,6 +1117,11 @@ impl Presenter {
                 tracing::warn!(?e, url = %rustkit_net::str_url_for_log(&url_str), "Failed to upload image to renderer");
             } else {
                 uploaded_count += 1;
+                let bytes = frame.width() as usize * frame.height() as usize * 4;
+                self.image_textures.held.insert(
+                    (url_str.clone(), mask),
+                    HeldTexture { view, bytes, named_by: self.image_textures.lists },
+                );
                 tracing::debug!(%url_str, "Uploaded image to renderer");
             }
         }
