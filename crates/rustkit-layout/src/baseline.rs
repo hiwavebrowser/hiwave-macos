@@ -65,8 +65,10 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
         return px;
     }
 
+    // U+0020 picks the run's own face (the first available font, CSS Fonts 4 §5.4), and that face
+    // always draws it: another character may be another family's, or be missing from this one.
     let m = measure_text_advanced(
-        "x",
+        " ",
         &style.font_family,
         font_size,
         style.font_weight,

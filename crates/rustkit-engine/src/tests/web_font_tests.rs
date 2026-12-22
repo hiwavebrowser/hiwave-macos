@@ -836,17 +836,19 @@ fn a_declared_web_font_is_the_face_the_text_is_measured_in() {
 }
 
 /// `line-height: normal` is the web font's once it has arrived, not the fallback's the first layout
-/// measured, and a line box holds every face its text is drawn from. Chrome 148 at 20px: 20 for
-/// Ahem (0.8 + 0.2), 32 for TallProbe (1.2 + 0.4); Times, the fallback, is 23.
+/// measured. Chrome 148 at 20px: 20 for Ahem (0.8 + 0.2), 32 for TallProbe (1.2 + 0.4); Times, the
+/// fallback, is 23. A line with two faces holds both: Ahem beside TallProbe 32, and Ahem with an
+/// emoji only Apple Color Emoji has 29.
 #[test]
 fn a_normal_line_height_is_the_web_fonts_once_it_arrives() {
     use crate::script_net_tests::serve_byte_routes;
     const TALL: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/TallProbe.ttf");
-    const PAGE: &str = "<!doctype html><style>
+    const PAGE: &str = "<!doctype html><meta charset=utf-8><style>
 @font-face { font-family: LineAhem; src: url(/a.ttf); }
 @font-face { font-family: LineTall; src: url(/t.ttf); }
-p { margin: 0; font-size: 20px; }
-</style><p id=a style='font-family: LineAhem, serif'>XX</p><p id=t style='font-family: LineTall, serif'>XX</p>";
+p { margin: 0; font-size: 20px; font-family: LineAhem, serif; }
+.t { font-family: LineTall, serif; }
+</style><p id=a>XX</p><p id=t class=t>XX</p><p id=both>XX<span class=t>XX</span></p><p id=emoji>X\u{1F600}</p>";
     let server = serve_byte_routes(vec![
         ("/", "text/html", PAGE.as_bytes().to_vec()),
         ("/a.ttf", "font/ttf", AHEM.to_vec()),
@@ -858,8 +860,14 @@ p { margin: 0; font-size: 20px; }
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
     rt.block_on(engine.load_url(view, url)).expect("load page");
     rt.block_on(engine.pump_live(view, 16));
-    let heights = engine
-        .execute_script(view, "['a','t'].map(i => document.getElementById(i).offsetHeight).join()")
-        .expect("script");
-    assert!(format!("{heights:?}").contains("20,32"), "Chrome 148: 20,32; ours {heights:?}");
+    let mut heights = |ids: &str| {
+        let script = format!("{ids}.map(i => document.getElementById(i).offsetHeight).join()");
+        engine.execute_script(view, &script).expect("script")
+    };
+    let web = heights("['a','t','both']");
+    assert!(web.contains("20,32,32"), "Chrome 148: 20,32,32; ours {web}");
+    if cfg!(target_os = "macos") {
+        let emoji = heights("['emoji']");
+        assert!(emoji.contains("29"), "Chrome 148: 29; ours {emoji}");
+    }
 }
