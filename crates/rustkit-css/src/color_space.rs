@@ -57,15 +57,15 @@ impl Space {
 
     /// Those and the ones only an interpolation names.
     fn parse(name: &str) -> Option<Space> {
-        Space::predefined(name).or(Some(match name {
+        Some(match name {
             "lab" => Space::Lab,
             "lch" => Space::Lch,
             "oklab" => Space::Oklab,
             "oklch" => Space::Oklch,
             "hsl" => Space::Hsl,
             "hwb" => Space::Hwb,
-            _ => return None,
-        }))
+            _ => return Space::predefined(name),
+        })
     }
 
     /// The index of the hue among the three components, for a polar space.
