@@ -1,18 +1,23 @@
 //! The faces of a `font-family` list beside a run's own (CSS Fonts 4 §5.3): each character is drawn
 //! from the first face in the list that covers it, and only a character no listed face has goes to
-//! the system's fallback.
+//! the system's fallback. A letter and its combining marks are one character here: they come from
+//! one face.
 //!
 //! A run's own (primary) face is the first available font: the first family that resolves and, for
-//! a web font, covers U+0020. Most runs are drawn from it whole; [`ListFaces::new`] costs them a
-//! look at the registry, and [`ListFaces::watches`] says when the characters need a look at all.
+//! a web font, covers U+0020. Most runs are drawn from it whole: a printable ASCII character that is
+//! the primary's costs one bit test ([`ListFaces::is_plain`]). The faces of a list are looked up
+//! once per list, style, size and web-font set, not once per run ([`ListFaces::of`]).
 
 use crate::text::{FontFamilyChain, TextShaper};
 use core_text::font::CTFont;
+use rustkit_text::macos::{compose, glyph_for, intern_listed_face};
 use rustkit_text::webfonts::{self, Matched};
 use rustkit_text::GlyphFace;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
-/// One face beside the primary that this run has asked for.
+/// One face beside the primary that this list has been asked for.
 struct Face {
     source: Source,
     /// None: the family is not installed.
@@ -27,21 +32,40 @@ enum Source {
     Web(u64),
     /// An installed family, by its place in the chain.
     Installed(usize),
+    /// A face the system gave for a character no listed face has, by its display-list name.
+    System(GlyphFace),
 }
 
 /// A character's face and its glyph there.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ListedGlyph {
-    pub(crate) face: GlyphFace,
+    /// None: the run's own face (with a glyph that is not the character's own).
+    pub(crate) face: Option<GlyphFace>,
     pub(crate) glyph: u16,
+    /// A mark whose letter's glyph has it composed: no advance, nothing drawn.
+    pub(crate) folded: bool,
     index: usize,
 }
 
-pub(crate) struct ListFaces<'a> {
-    chain: &'a FontFamilyChain,
-    size: f32,
+struct Key {
+    chain: FontFamilyChain,
+    size: u32,
     weight: u16,
     italic: bool,
+}
+
+impl Key {
+    fn is(&self, chain: &FontFamilyChain, size: u32, weight: u16, italic: bool) -> bool {
+        self.size == size
+            && self.weight == weight
+            && self.italic == italic
+            && self.chain.primary == chain.primary
+            && self.chain.fallbacks == chain.fallbacks
+    }
+}
+
+pub(crate) struct ListFaces {
+    key: Key,
     /// The primary's place in the chain, None when no family of it resolved.
     primary: Option<usize>,
     primary_ranges: Option<Arc<[(u32, u32)]>>,
@@ -50,32 +74,60 @@ pub(crate) struct ListFaces<'a> {
     before: Vec<Matched>,
     /// Earlier-declared faces of the primary's own family.
     beside: Vec<Matched>,
-    faces: Vec<Face>,
+    /// Bit c: ASCII character c is the primary's if it has the glyph.
+    plain: u128,
+    faces: RefCell<Vec<Face>>,
 }
 
-impl<'a> ListFaces<'a> {
-    pub(crate) fn new(
-        chain: &'a FontFamilyChain,
-        primary: Option<usize>,
-        size: f32,
-        weight: u16,
-        italic: bool,
-    ) -> Self {
+/// Lists kept per thread. A page uses a few dozen (family list, style, size) combinations.
+const KEPT: usize = 64;
+
+thread_local! {
+    /// The web-font generation the lists were made at, the lists, and where the next one goes.
+    static LISTS: RefCell<(u64, Vec<Rc<ListFaces>>, usize)> = const { RefCell::new((0, Vec::new(), 0)) };
+}
+
+impl ListFaces {
+    /// The faces of `chain` at this style and size, whose own face is at `primary` in it.
+    pub(crate) fn of(chain: &FontFamilyChain, primary: Option<usize>, size: f32, weight: u16, italic: bool) -> Rc<Self> {
+        let generation = webfonts::generation();
+        let bits = size.to_bits();
+        LISTS.with(|lists| {
+            let (at, kept, next) = &mut *lists.borrow_mut();
+            if *at != generation {
+                (*at, *next) = (generation, 0);
+                kept.clear();
+            }
+            if let Some(found) = kept.iter().find(|l| l.key.is(chain, bits, weight, italic)) {
+                return found.clone();
+            }
+            let key = Key { chain: chain.clone(), size: bits, weight, italic };
+            let made = Rc::new(Self::new(key, primary));
+            if kept.len() < KEPT {
+                kept.push(made.clone());
+            } else {
+                kept[*next] = made.clone();
+                *next = (*next + 1) % KEPT;
+            }
+            made
+        })
+    }
+
+    fn new(key: Key, primary: Option<usize>) -> Self {
         let mut lists = Self {
-            chain,
-            size,
-            weight,
-            italic,
+            key,
             primary,
             primary_ranges: None,
             before: Vec::new(),
             beside: Vec::new(),
-            faces: Vec::new(),
+            plain: !0,
+            faces: RefCell::new(Vec::new()),
         };
         if !webfonts::any_installed() {
             return lists;
         }
-        for (i, family) in chain.all_families().enumerate() {
+        let (weight, italic) = (lists.key.weight, lists.key.italic);
+        for (i, family) in lists.key.chain.all_families().enumerate() {
             if primary.is_some_and(|p| i > p) {
                 break;
             }
@@ -92,7 +144,17 @@ impl<'a> ListFaces<'a> {
                 }
             }
         }
+        for c in (0u8..128).map(char::from) {
+            if !lists.primary_covers(c) || lists.before.iter().any(|f| webfonts::covers(&f.ranges, c)) {
+                lists.plain &= !(1 << c as u32);
+            }
+        }
         lists
+    }
+
+    /// Whether `ch` is the primary's without a further look, if it has the glyph.
+    pub(crate) fn is_plain(&self, ch: char) -> bool {
+        (ch as u32) < 128 && self.plain >> ch as u32 & 1 == 1
     }
 
     /// Whether a character the primary has a glyph for may still belong to another face.
@@ -105,86 +167,108 @@ impl<'a> ListFaces<'a> {
         self.primary_ranges.as_ref().map_or(true, |r| webfonts::covers(r, ch))
     }
 
-    /// `ch` in a face that goes before the primary.
-    pub(crate) fn before(&mut self, ch: char) -> Option<ListedGlyph> {
-        for i in 0..self.before.len() {
-            if webfonts::covers(&self.before[i].ranges, ch) {
-                let face = self.before[i].clone();
-                if let Some(found) = self.web_glyph(&face, ch) {
-                    return Some(found);
-                }
-            }
+    /// The faces of `cluster` (a character, or a letter and its marks), one entry a character, from
+    /// the first face in the list that has all of it: as it stands, or composed into one letter.
+    /// None: the primary has it, or no listed face does.
+    pub(crate) fn find(&self, cluster: &[char], primary: &CTFont) -> Option<Vec<ListedGlyph>> {
+        let of_web = |face: &Matched| self.glyphs(self.web(face), cluster, |c| webfonts::covers(&face.ranges, c));
+        if let Some(found) = self.before.iter().find_map(of_web) {
+            return Some(found);
         }
-        None
-    }
-
-    /// `ch`, which the primary does not draw, in a later face of the list; the standard font is the
-    /// last of them.
-    pub(crate) fn after(&mut self, ch: char) -> Option<ListedGlyph> {
-        for i in 0..self.beside.len() {
-            if webfonts::covers(&self.beside[i].ranges, ch) {
-                let face = self.beside[i].clone();
-                if let Some(found) = self.web_glyph(&face, ch) {
-                    return Some(found);
-                }
-            }
+        if let Some(glyphs) = glyphs_in(primary, cluster, |c| self.primary_covers(c)) {
+            // As it stands, the run's usual path draws it.
+            let composed = glyphs.iter().any(|(_, folded)| *folded);
+            return composed.then(|| {
+                glyphs.into_iter().map(|(glyph, folded)| ListedGlyph { face: None, glyph, folded, index: 0 }).collect()
+            });
         }
-        let chain = self.chain;
-        for (i, family) in chain.listed_families() {
+        if let Some(found) = self.beside.iter().find_map(of_web) {
+            return Some(found);
+        }
+        for (i, family) in self.key.chain.listed_families() {
             if self.primary.map_or(false, |p| i <= p) {
                 continue;
             }
-            let web = webfonts::matched(family, self.weight, self.italic);
-            for face in web.iter().flatten().filter(|f| webfonts::covers(&f.ranges, ch)) {
-                if let Some(found) = self.web_glyph(face, ch) {
-                    return Some(found);
+            match webfonts::matched(family, self.key.weight, self.key.italic) {
+                Some(web) => {
+                    if let Some(found) = web.iter().find_map(of_web) {
+                        return Some(found);
+                    }
                 }
-            }
-            if web.is_none() {
-                let index = self.index_of(Source::Installed(i), |lists| {
-                    TextShaper::create_ct_font_with_traits(family, lists.size, lists.weight, lists.italic).ok()
-                });
-                if let Some(found) = self.glyph_in(index, ch) {
-                    return Some(found);
+                None => {
+                    let index = self.index_of(Source::Installed(i), || {
+                        let size = f32::from_bits(self.key.size);
+                        TextShaper::create_ct_font_with_traits(family, size, self.key.weight, self.key.italic).ok()
+                    });
+                    if let Some(found) = self.glyphs(index, cluster, |_| true) {
+                        return Some(found);
+                    }
                 }
             }
         }
-        None
+        // A letter with a mark no listed face has: one system face for both, where there is one.
+        let mark = *cluster.get(1)?;
+        let (font, _) = rustkit_text::macos::fallback_face_for(primary, mark)?;
+        glyphs_in(&font, cluster, |_| true)?;
+        let size = f32::from_bits(self.key.size);
+        let named = intern_listed_face(&font, size, 0, self.key.weight, self.key.italic);
+        let index = self.index_of(Source::System(named), || Some(font));
+        self.glyphs(index, cluster, |_| true)
     }
 
-    /// The font a glyph's face is.
-    pub(crate) fn font(&self, glyph: &ListedGlyph) -> Option<&CTFont> {
-        self.faces[glyph.index].font.as_ref()
+    /// The font a glyph's face is; None for the run's own.
+    pub(crate) fn font(&self, glyph: &ListedGlyph) -> Option<CTFont> {
+        glyph.face?;
+        self.faces.borrow()[glyph.index].font.clone()
     }
 
-    fn web_glyph(&mut self, face: &Matched, ch: char) -> Option<ListedGlyph> {
-        let index = self.index_of(Source::Web(face.id), |lists| {
-            Some(core_text::font::new_from_CGFont(&face.cgfont, lists.size as f64))
-        });
-        self.glyph_in(index, ch)
+    fn web(&self, face: &Matched) -> usize {
+        self.index_of(Source::Web(face.id), || {
+            Some(core_text::font::new_from_CGFont(&face.cgfont, f32::from_bits(self.key.size) as f64))
+        })
     }
 
-    fn index_of(&mut self, source: Source, make: impl FnOnce(&Self) -> Option<CTFont>) -> usize {
-        if let Some(i) = self.faces.iter().position(|f| f.source == source) {
+    fn index_of(&self, source: Source, make: impl FnOnce() -> Option<CTFont>) -> usize {
+        if let Some(i) = self.faces.borrow().iter().position(|f| f.source == source) {
             return i;
         }
-        let font = make(self);
-        self.faces.push(Face { source, font, named: None });
-        self.faces.len() - 1
+        let font = make();
+        let mut faces = self.faces.borrow_mut();
+        faces.push(Face { source, font, named: None });
+        faces.len() - 1
     }
 
-    fn glyph_in(&mut self, index: usize, ch: char) -> Option<ListedGlyph> {
-        let (size, weight, italic) = (self.size, self.weight, self.italic);
-        let face = &mut self.faces[index];
+    fn glyphs(&self, index: usize, cluster: &[char], covers: impl Fn(char) -> bool) -> Option<Vec<ListedGlyph>> {
+        // The range first: most faces are turned away by it.
+        if cluster.len() == 1 && !covers(cluster[0]) {
+            return None;
+        }
+        let mut faces = self.faces.borrow_mut();
+        let face = &mut faces[index];
         let font = face.font.as_ref()?;
-        let glyph = rustkit_text::macos::glyph_for(font, ch)?;
+        let glyphs = glyphs_in(font, cluster, covers)?;
         let web = match face.source {
             Source::Web(id) => id,
-            Source::Installed(_) => 0,
+            Source::Installed(_) | Source::System(_) => 0,
         };
-        let named = *face
-            .named
-            .get_or_insert_with(|| rustkit_text::macos::intern_listed_face(font, size, web, weight, italic));
-        Some(ListedGlyph { face: named, glyph, index })
+        let (size, weight, italic) = (f32::from_bits(self.key.size), self.key.weight, self.key.italic);
+        let named = Some(*face.named.get_or_insert_with(|| intern_listed_face(font, size, web, weight, italic)));
+        Some(glyphs.into_iter().map(|(glyph, folded)| ListedGlyph { face: named, glyph, folded, index }).collect())
     }
 }
+
+/// `cluster`'s glyphs in `font`, and which of them are folded into the letter before: composed into
+/// one letter if the font has it, as HarfBuzz prefers, else character by character. None unless the
+/// font has all of it.
+fn glyphs_in(font: &CTFont, cluster: &[char], covers: impl Fn(char) -> bool) -> Option<Vec<(u16, bool)>> {
+    let has = |c: char| if covers(c) { glyph_for(font, c) } else { None };
+    if cluster.len() > 1 {
+        let whole = cluster[1..].iter().try_fold(cluster[0], |letter, &mark| compose(letter, mark));
+        if let (Some(glyph), Some(blank)) = (whole.and_then(has), glyph_for(font, ' ')) {
+            let marks = std::iter::repeat((blank, true)).take(cluster.len() - 1);
+            return Some(std::iter::once((glyph, false)).chain(marks).collect());
+        }
+    }
+    cluster.iter().map(|&c| has(c).map(|glyph| (glyph, false))).collect()
+}
+

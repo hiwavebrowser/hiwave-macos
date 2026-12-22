@@ -623,7 +623,11 @@ impl GlyphRun {
             g.glyph_id == 0
                 || matches!(g.face, GlyphFace::Fallback { .. })
                 || matches!(g.face, GlyphFace::Listed(_)) && listed.is_none()
-                || listed.is_some_and(|number| g.face != GlyphFace::Listed(number))
+                || listed.is_some_and(|number| {
+                    // A mark composed into its letter is that face's blank.
+                    let folded = g.face == GlyphFace::Ignorable && !rustkit_text::is_default_ignorable(g.character);
+                    g.face != GlyphFace::Listed(number) && !folded
+                })
                 || is_color_glyph_char(g.character)
         }) {
             return None;
@@ -3038,19 +3042,32 @@ impl TextShaper {
 
             let text_chars: Vec<char> = text.chars().collect();
             // The characters another face of the family list draws, by character index.
-            let mut lists = ListFaces::new(font_chain, primary_place, size, weight.0, italic);
+            let lists = ListFaces::of(font_chain, primary_place, size, weight.0, italic);
             let mut listed: Vec<Option<ListedGlyph>> = Vec::new();
-            if lists.watches() || glyph_ids.contains(&0) {
+            let is_mark = |i: usize| text_chars.get(i).is_some_and(|&c| rustkit_text::macos::is_combining_mark(c));
+            if lists.watches() || glyph_ids.contains(&0) || (1..text_chars.len()).any(is_mark) {
                 let mut unit = 0;
                 for (i, &c) in text_chars.iter().enumerate() {
                     let has_glyph = glyph_ids[unit] != 0;
                     unit += c.len_utf16();
-                    let found = Self::listed_glyph(&mut lists, c, text_chars.get(i + 1).copied(), has_glyph);
-                    if found.is_some() && listed.is_empty() {
-                        listed.resize(text_chars.len(), None);
+                    if has_glyph && lists.is_plain(c) && !is_mark(i + 1) {
+                        continue;
                     }
-                    if found.is_some() {
-                        listed[i] = found;
+                    // A letter's marks were placed with it.
+                    if listed.get(i).copied().flatten().is_some() {
+                        continue;
+                    }
+                    let mut end = i + 1;
+                    while !c.is_whitespace() && is_mark(end) {
+                        end += 1;
+                    }
+                    let next = text_chars.get(i + 1).copied();
+                    let Some(found) = Self::listed_glyphs(&lists, &ct_font, &text_chars[i..end], next, has_glyph) else {
+                        continue;
+                    };
+                    listed.resize(text_chars.len(), None);
+                    for (slot, glyph) in listed[i..].iter_mut().zip(found) {
+                        *slot = Some(glyph);
                     }
                 }
             }
@@ -3123,7 +3140,11 @@ impl TextShaper {
                 // face has the glyph (`©️`), U+FE0E for a text face.
                 let next = text_chars.get(char_idx + 1).copied();
                 let face = if let Some(glyph) = from_list {
-                    glyph.face
+                    match glyph.face {
+                        _ if glyph.folded => GlyphFace::Ignorable,
+                        Some(face) => face,
+                        None => GlyphFace::Primary,
+                    }
                 } else if (c.is_whitespace() && (primary_has_glyph || c != '\u{3000}')) || c.is_control() {
                     GlyphFace::Primary
                 } else {
@@ -3142,12 +3163,12 @@ impl TextShaper {
                     face == GlyphFace::Primary && primary_has_glyph && primary_emoji_advance.is_some();
                 let listed_emoji = from_list
                     .and_then(|g| lists.font(&g))
-                    .filter(|font| rustkit_text::macos::is_color_face(font));
+                    .filter(rustkit_text::macos::is_color_face);
                 if face == (GlyphFace::Fallback { emoji: true }) || primary_emoji_head || listed_emoji.is_some() {
                     let n = rustkit_text::macos::emoji_cluster_len(&text_chars[char_idx..]);
                     if n > 1 {
                         let cluster: String = text_chars[char_idx..char_idx + n].iter().collect();
-                        let formed = if let Some(font) = listed_emoji {
+                        let formed = if let Some(font) = &listed_emoji {
                             rustkit_text::macos::emoji_cluster_glyph(font, &cluster)
                         } else if primary_emoji_head {
                             rustkit_text::macos::emoji_cluster_glyph(&ct_font, &cluster)
@@ -3173,7 +3194,7 @@ impl TextShaper {
                     GlyphFace::Listed(_) => {
                         if let Some(font) = from_list.and_then(|g| lists.font(&g)) {
                             let (asc, desc, lead) =
-                                (rustkit_text::macos::blink_ascent(font), font.descent() as f32, font.leading() as f32);
+                                (rustkit_text::macos::blink_ascent(&font), font.descent() as f32, font.leading() as f32);
                             used_fallback_extents = Some(match used_fallback_extents {
                                 Some((a, d, l)) => (a.max(asc), d.max(desc), l.max(lead)),
                                 None => (asc, desc, lead),
@@ -3282,9 +3303,17 @@ impl TextShaper {
         run.glyphs.first().map(|g| g.face)
     }
 
-    /// The face of the family list, other than the run's own, that `c` is drawn from.
+    /// Where the family list draws `cluster` (a character, or a letter and its marks) from, unless
+    /// the run's own face draws it as it stands.
     #[cfg(target_os = "macos")]
-    fn listed_glyph(lists: &mut ListFaces, c: char, next: Option<char>, has_glyph: bool) -> Option<ListedGlyph> {
+    fn listed_glyphs(
+        lists: &ListFaces,
+        primary: &core_text::font::CTFont,
+        cluster: &[char],
+        next: Option<char>,
+        has_glyph: bool,
+    ) -> Option<Vec<ListedGlyph>> {
+        let c = cluster[0];
         // Spaces are the run's own face's whatever its range says (Chrome 148 keeps a NBSP outside
         // it there), as long as it has the glyph.
         if c.is_control() || (c.is_whitespace() && has_glyph) || rustkit_text::is_default_ignorable(c) {
@@ -3296,13 +3325,7 @@ impl TextShaper {
         {
             return None;
         }
-        if let Some(found) = lists.before(c) {
-            return Some(found);
-        }
-        if has_glyph && lists.primary_covers(c) {
-            return None;
-        }
-        lists.after(c)
+        lists.find(cluster, primary)
     }
 
     /// [`Self::kerning_deltas`] for a run drawn from several faces: each stretch in one face is
@@ -3321,16 +3344,18 @@ impl TextShaper {
         let mut kern = Vec::with_capacity(glyph_ids.len());
         let mut start = 0;
         while start < chars.len() {
-            let face = listed[start].map(|g| g.face);
-            let end = (start..chars.len()).find(|&i| listed[i].map(|g| g.face) != face).unwrap_or(chars.len());
-            let font = listed[start].and_then(|g| lists.font(&g)).unwrap_or(primary);
+            let face_at = |i: usize| listed[i].and_then(|g: ListedGlyph| g.face);
+            let end = (start..chars.len()).find(|&i| face_at(i) != face_at(start)).unwrap_or(chars.len());
+            let own = listed[start].and_then(|g| lists.font(&g));
+            let font = own.as_ref().unwrap_or(primary);
             let stretch: String = chars[start..end].iter().collect();
             let from = kern.len();
             let mut unit = from;
             for (c, glyph) in chars[start..end].iter().zip(&listed[start..end]) {
                 if let Some(glyph) = glyph {
                     glyph_ids[unit] = glyph.glyph;
-                    advances[unit].width = rustkit_text::macos::glyph_advance(font, glyph.glyph) as f64;
+                    advances[unit].width =
+                        if glyph.folded { 0.0 } else { rustkit_text::macos::glyph_advance(font, glyph.glyph) as f64 };
                 }
                 unit += c.len_utf16();
             }
