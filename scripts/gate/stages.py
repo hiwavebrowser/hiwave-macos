@@ -1,10 +1,10 @@
 """The gate's stages, in order. Each is `fn(ctx) -> bool` (False = red, the run stops).
 
 light tier: merge (gate 0 + test builds + a capture bin after each member), the members' named tests,
-            every crate's suite, the app once (x3 in the nightly), script and tool tests, the release / test-hooks /
+            every crate's suite, the app once, script and tool tests, the release / test-hooks /
             parity-capture builds, the count floors, the parity campaign (base once, head x3).
 full tier:  light, then the chrome board, the 19-site A/B, the animation leg, WPT Tier-1, test262 and the
-            real window: SMOKE, or the full set when the batch touches app or event-loop code (rw_set "auto").
+            real window's SMOKE set. The campaign and the board run on the nightly tip gate only (docs/CHECKS.md).
 
 What may move: a capture that changes between base and head is attributed to a member with the
 per-merge capture bins (bins/pc-after<pr>). A change at a member whose config says `movers = "none"`
@@ -55,7 +55,7 @@ SUITES = [  # name, cargo args, timeout s
     ("http", "test -p rustkit-http --lib", 1800),           # TEST-CADENCE: ran only in Develop Compile, now compile-only
     ("image", "test -p rustkit-image --lib", 1800),         # TEST-CADENCE: was only in the batch-PR CI render-suites
     ("viewhost", "test -p rustkit-viewhost --lib", 1800),   # TEST-CADENCE: likewise
-    # TEST-CADENCE (2026-12-17): the app crate once per batch; the x3 flake hunt runs in the nightly
+    # TEST-CADENCE (2026-12-17): the app crate once
     # (docs/diagnostics/2026-12-17/TEST-HARNESS-REVIEW.md).
     ("app1", "test -p hiwave-app --features rustkit", 1800),
 ]
@@ -1100,9 +1100,8 @@ def hid_stop_reason(log: str) -> str:
     return "the driver stopped on HID safety (someone at the machine); not retried"
 
 
-# TEST-CADENCE: with rw_set "auto" (the default) a batch runs the full real-window set only when its diff touches
-# one of these (the app, its window and input, the engine's thread and presenter protocol, the driver itself);
-# every other batch runs SMOKE (startup included). The full set runs x2 in the nightly either way.
+# The app, its window and input, the engine's thread and presenter protocol, the driver itself: paths.toml's "app and
+# ui" rule, whose changes the pre-merge smoke runs in a real window. The full set runs x2 in the nightly only.
 RW_FULL_PATHS = (
     "crates/hiwave-app/",
     "crates/hiwave-shell/",
@@ -1130,111 +1129,13 @@ RW_FULL_PATHS = (
 )
 # Any Cargo.toml or Cargo.lock (a dependency or feature change reaches the app).
 RW_FULL_NAMES = ("Cargo.toml", "Cargo.lock")
-# rustkit-engine's input entry points live in engine_input.rs (split out of lib.rs). engine_input.rs is in
-# RW_FULL_PATHS so every change to it runs the full real-window set; RW_ENGINE_LIB / rw_lib_hunks remain pinned
-# to it so renames of the input entry points are still caught by the script-guard tests.
-RW_ENGINE_LIB = "crates/rustkit-engine/src/engine_input.rs"
-RW_ENGINE_LIB_FNS = ("scroll_view", "wheel_at", "wheel_phase_at", "focus_at_point", "mouse_down_at_point",
-                     "mouse_move_at_point")
-# Input handlers the entry points never call (R2 on #2007); the entry points' own callees are derived (rw_input_fns).
-RW_ENGINE_LIB_HANDLERS = ("scroll_at", "click_at_point", "handle_text_key", "handle_key_up", "mouse_leave", "hover_feedback",
-                          "set_scroll_offset", "focus_view", "note_input")
-RW_CALL_DEPTH = 2
-
-
-def rw_full_paths(paths) -> list[str]:
-    """The changed paths that call for the full real-window set (lib.rs is judged by its hunks, rw_lib_hunks)."""
-    return sorted(p for p in paths if any(p == r or p.startswith(r) for r in RW_FULL_PATHS)
-                  or p.rsplit("/", 1)[-1] in RW_FULL_NAMES)
-
-
-def fn_spans(text: str, names) -> dict:
-    """{name: (first line, last line)} (1-based) of each `fn name` in Rust source, by brace depth from its line.
-    A name found more than once spans from its first definition to its last one's end; an unbalanced body runs
-    to the end of the file (the safe side)."""
-    lines = text.splitlines()
-    out = {}
-    for name in names:
-        pat = re.compile(r"\bfn\s+%s\b" % re.escape(name))
-        for i, line in enumerate(lines):
-            if not pat.search(line):
-                continue
-            depth, opened, end = 0, False, len(lines)
-            for j in range(i, len(lines)):
-                code = lines[j].split("//", 1)[0]
-                depth += code.count("{") - code.count("}")
-                opened = opened or "{" in code
-                if opened and depth <= 0:
-                    end = j + 1
-                    break
-                if not opened and code.rstrip().endswith(";"):
-                    end = j + 1   # a declaration without a body
-                    break
-            lo, hi = out.get(name, (i + 1, end))
-            out[name] = (min(lo, i + 1), max(hi, end))
-    return out
-
-
-def changed_new_lines(diff_u0: str) -> list[tuple[int, int]]:
-    """[(first, last)] new-side line ranges of a `git diff -U0`; a pure deletion is the line it sits at."""
-    out = []
-    for m in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", diff_u0, re.M):
-        start, count = int(m.group(1)), int(m.group(2) or "1")
-        out.append((start, start + max(count, 1) - 1))
-    return out
-
-
-def rw_input_fns(text: str) -> list[str]:
-    """The input functions of lib.rs: the entry points, the `self.<fn>(` calls in their bodies RW_CALL_DEPTH levels
-    deep (only those defined in the file), and the named handlers."""
-    lines = text.splitlines()
-    found, frontier = list(RW_ENGINE_LIB_FNS), list(RW_ENGINE_LIB_FNS)
-    for _ in range(RW_CALL_DEPTH):
-        spans = fn_spans(text, frontier)
-        calls = []
-        for lo, hi in spans.values():
-            calls += re.findall(r"\bself\.([A-Za-z_]\w*)\s*\(", "\n".join(lines[lo - 1:hi]))
-        defined = fn_spans(text, sorted(set(calls) - set(found)))
-        frontier = sorted(defined)
-        found += frontier
-    return found + [h for h in RW_ENGINE_LIB_HANDLERS if h not in found]
-
-
-def rw_lib_hunks(diff_u0: str, head_text: str) -> list[str]:
-    """The input functions of lib.rs (rw_input_fns) that a changed line falls inside. Fails closed: an entry point
-    missing from the candidate's lib.rs (renamed or removed) is a hit of its own, so the batch runs the full set
-    and the gate log says why."""
-    missing = [f for f in RW_ENGINE_LIB_FNS if f not in fn_spans(head_text, (f,))]
-    if missing:
-        return ["entry point missing: %s" % f for f in missing]
-    fns = rw_input_fns(head_text)
-    spans = fn_spans(head_text, fns)
-    ranges = changed_new_lines(diff_u0)
-    return [f for f in fns if f in spans and any(a <= spans[f][1] and b >= spans[f][0] for a, b in ranges)]
 
 
 def resolve_rw_set(ctx) -> str:
-    """rw_set "auto" -> "full" or "smoke" from the batch's diff (base..HEAD); a diff that cannot be read is full."""
+    """rw_set "auto" is SMOKE: the full set caught nothing in four weeks of batches and runs every night (CHECKS.md)."""
     b = ctx.batch
-    if getattr(b, "rw_set", "full") != "auto":
-        return b.rw_set
-    try:
-        paths = git(ctx, "diff", "--name-only", b.base, "HEAD").splitlines()
-    except (RuntimeError, OSError) as e:
-        ctx.note("real window: rw_set auto -> full (diff unreadable: %s)" % e)
-        b.rw_set = "full"
-        return "full"
-    hits = rw_full_paths(paths)
-    if RW_ENGINE_LIB in paths:
-        try:
-            fns = rw_lib_hunks(git(ctx, "diff", "-U0", b.base, "HEAD", "--", RW_ENGINE_LIB),
-                               git(ctx, "show", "HEAD:" + RW_ENGINE_LIB))
-        except (RuntimeError, OSError):
-            fns = ["(diff unreadable)"]
-        hits += ["%s: %s" % (RW_ENGINE_LIB, f) for f in fns]
-    b.rw_set = "full" if hits else "smoke"
-    ctx.note("real window: rw_set auto -> %s%s" % (b.rw_set, (" (%s)" % ", ".join(hits[:6])) if hits else
-                                                    " (no app or event-loop path changed)"))
+    if getattr(b, "rw_set", "full") == "auto":
+        b.rw_set = "smoke"
     return b.rw_set
 
 
@@ -1257,6 +1158,11 @@ def stage_realwindow(ctx) -> bool:
 
 # ------------------------------------------------------------------ the list
 
+# Caught nothing from 2026-11-20 to 12-17 (docs/CHECKS.md): only on develop's tip, at night (tip.py), or when a batch
+# asks with `nightly_checks = true` (a large layout or paint change).
+NIGHTLY_ONLY = ("campaign", "board")
+
+
 def stages(batch) -> list[tuple[str, str, object]]:
     """[(name, tier, fn)] in order; the batch runs those of its tier and below, minus `stages_skip`."""
     out = [("merge", "light", stage_merge), ("members", "light", stage_members)]
@@ -1277,7 +1183,8 @@ def stages(batch) -> list[tuple[str, str, object]]:
         out += rest
     out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
-    return [s for s in out if s[1] in tiers and s[0] not in batch.stages_skip]
+    off = set(batch.stages_skip) | (set() if any(getattr(m, "tip", False) for m in batch.members) or batch.nightly_checks else set(NIGHTLY_ONLY))
+    return [s for s in out if s[1] in tiers and s[0] not in off]
 
 
 def is_ancestor(wt: Path, a: str, b: str) -> bool:

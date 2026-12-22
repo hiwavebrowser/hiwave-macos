@@ -37,6 +37,7 @@ base = "%s"
 base_tree = "%s"
 worktree = "/nonexistent/wt"
 disk_floor_gb = 0
+nightly_checks = true
 %s
 [[member]]
 pr = 1
