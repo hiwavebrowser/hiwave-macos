@@ -70,6 +70,23 @@ const NESTS: &[(&str, &str, &str, &str)] = &[
     ("class", "(class{a=", "", "})"),
 ];
 
+/// Where a chain may stand.
+const PLACES: &[(&str, &str)] = &[
+    ("a default parameter", "((a = {c}) => a)()"),
+    ("a default parameter of a function", "(function (a = {c}, b) { var d; return () => a; })()"),
+    ("a class field", "new (class { a = {c} })"),
+    ("a static field", "(class { static a = {c} })"),
+    ("a class's computed key", "(class { [{c}]() {} })"),
+    ("a computed key", "({ [{c}]: 1 })"),
+    ("a destructuring default", "var { q = {c} } = {}; q"),
+    ("a destructuring assignment", "var q; ({ q = {c} } = {}); q"),
+    ("a template", "`${{c}}`"),
+    ("a generator", "(function* () { yield {c}; })().next()"),
+    ("an async function", "(async function () { return {c}; })()"),
+    ("a loop", "for (var i = {c}, n = 0; n < 1; n++); 1"),
+    ("a switch", "switch (1) { case {c}: }"),
+];
+
 /// `chain`: `links` links shared out over `groups` pairs of parentheses, each around the ones before it. `limit`: the
 /// deepest `make(n)` that parses.
 const PRELUDE: &str = r#"
@@ -318,26 +335,11 @@ fn a_full_chain_needs_no_more_stack_than_the_budget() {
 
 #[test]
 fn a_chain_at_the_bound_runs_wherever_an_expression_stands() {
-    let places = [
-        ("a default parameter", "((a = {c}) => a)()"),
-        ("a default parameter of a function", "(function (a = {c}, b) { var d; return () => a; })()"),
-        ("a class field", "new (class { a = {c} })"),
-        ("a static field", "(class { static a = {c} })"),
-        ("a class's computed key", "(class { [{c}]() {} })"),
-        ("a computed key", "({ [{c}]: 1 })"),
-        ("a destructuring default", "var { q = {c} } = {}; q"),
-        ("a destructuring assignment", "var q; ({ q = {c} } = {}); q"),
-        ("a template", "`${{c}}`"),
-        ("a generator", "(function* () { yield {c}; })().next()"),
-        ("an async function", "(async function () { return {c}; })()"),
-        ("a loop", "for (var i = {c}, n = 0; n < 1; n++); 1"),
-        ("a switch", "switch (1) { case {c}: }"),
-    ];
     let mut cases: Vec<Case> = Vec::new();
     for &(name, first, link) in CHAINS {
         // A few links are left for what stands around the chain; a symbol or a string would do as a key too.
         let (name, c) = evaluate(name, first, link, LINKS - 8);
-        for (place, source) in places {
+        for &(place, source) in PLACES {
             let (before, after) = source.split_once("{c}").unwrap();
             let js = format!("{c} (0, eval)({before:?} + c + {after:?}); return 1;");
             cases.push((format!("{name} in {place}"), js, &["ok:1"], SCRIPT));
@@ -346,4 +348,54 @@ fn a_chain_at_the_bound_runs_wherever_an_expression_stands() {
         cases.push((format!("{name} in new Function's parameters"), format!("{c} new Function('a = ' + c, 'return a')(); return 1;"), &["ok:1"], SCRIPT));
     }
     check(cases);
+}
+
+/// The figures behind the bound: the least stack each kind needs for one more level, in bytes. Not a check.
+/// `cargo test -p rustkit-js --test expression_depth -- --ignored --nocapture stack_per_level`, in debug and in release.
+#[test]
+#[ignore = "a measurement"]
+fn stack_per_level() {
+    const GRAIN: usize = 64 * 1024;
+    // The parser does not stop these: the budget is far more than the stack.
+    let least = |js: &str, allowed: &str| {
+        let (mut no, mut yes) = (0, 128 * MIB);
+        while yes - no > GRAIN {
+            let middle = (no + yes) / 2;
+            if isolated(js, Stack(middle, Some(1 << 40))) == allowed { yes = middle } else { no = middle }
+        }
+        yes
+    };
+    let work = std::sync::Mutex::new(Vec::new());
+    for &(name, open, middle, close) in NESTS {
+        let js = |n: usize| {
+            format!("(0, eval)('(function(){{' + {open:?}.repeat({n}) + '1' + {middle:?} + {close:?}.repeat({n}) + '}})'); return 1;")
+        };
+        work.lock().unwrap().push((format!("nest {name}"), 1000, js(1), js(1000)));
+    }
+    for &(name, first, link) in CHAINS {
+        let per = links_in(link);
+        let js = |links: usize, before: &str, after: &str| {
+            format!("var c = chain({first:?}, {link:?}, {per}, {}, 1); (0, eval)({before:?} + c + {after:?}); return 1;", links / per * per)
+        };
+        work.lock().unwrap().push((format!("chain {name}"), 4000, js(per, "", ""), js(4000, "", "")));
+        for &(place, source) in PLACES {
+            let (before, after) = source.split_once("{c}").unwrap();
+            work.lock().unwrap().push((format!("chain {name} in {place}"), 4000, js(per, before, after), js(4000, before, after)));
+        }
+    }
+    let rows = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| loop {
+                let Some((name, levels, one, many)) = work.lock().unwrap().pop() else { break };
+                let bytes = least(&many, "ok:1").saturating_sub(least(&one, "ok:1")) / levels;
+                rows.lock().unwrap().push((bytes, name));
+            });
+        }
+    });
+    let mut rows = rows.into_inner().unwrap();
+    rows.sort_by(|a, b| b.cmp(a));
+    for (bytes, name) in rows {
+        println!("LEVEL {bytes:6} {name}");
+    }
 }
