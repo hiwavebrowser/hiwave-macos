@@ -1423,6 +1423,9 @@ mod vector_clip_tests;
 #[path = "tests/vertical_align_text_top_tests.rs"]
 mod vertical_align_text_top_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_vertical_align_tests.rs"]
+mod inline_vertical_align_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/form_control_decoration_tests.rs"]
 mod form_control_decoration_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1559,9 +1562,6 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
-#[cfg(all(test, feature = "headless"))]
-#[path = "tests/inline_vertical_align_tests.rs"]
-mod inline_vertical_align_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
