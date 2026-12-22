@@ -368,7 +368,15 @@
         Array.prototype.slice.call(holder.childNodes).forEach(function (n) { parent.insertBefore(n, self); });
         parent.removeChild(self);
     });
-    getter(Element.prototype, 'localName', function () { return info(this, 'local'); });
+    getter(Element.prototype, 'localName', function () {
+        var name = info(this, 'local');
+        return anyXml && name && xmlTypes.has(this.ownerDocument) ? name.slice(name.indexOf(':') + 1) : name;
+    });
+    // Only an XML document's names are split: an HTML parser keeps `a:b` whole, and its prefix is null.
+    getter(Element.prototype, 'prefix', function () {
+        var name = info(this, 'local'), at = anyXml && name && xmlTypes.has(this.ownerDocument) ? name.indexOf(':') : -1;
+        return at > 0 ? name.slice(0, at) : null;
+    });
     accessor(HTMLElement.prototype, 'innerText', function () { return info(this, 'innerText'); },
         function (v) { promote(this); setData(this, 'setInnerText', text(v), null, 'innerText'); });
     // `id` and `className` read the attribute with the engine native and write it with the same

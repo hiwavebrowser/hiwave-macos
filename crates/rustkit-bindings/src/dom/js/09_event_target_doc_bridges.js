@@ -747,7 +747,7 @@
         for (var c = d.firstChild; c; c = c.nextSibling) if (c.nodeType === 10) doctype = c;
         if (doctype) {
             if (g.DocumentType) Object.setPrototypeOf(doctype, g.DocumentType.prototype);
-            var ids = /^<!DOCTYPE\s+[^\s>\[]+\s+(?:PUBLIC\s+("[^"]*"|'[^']*')\s+|SYSTEM\s+)("[^"]*"|'[^']*')/m.exec(text);
+            var ids = /<!DOCTYPE\s+[^\s>\[]+\s+(?:PUBLIC\s+("[^"]*"|'[^']*')\s+|SYSTEM\s+)("[^"]*"|'[^']*')/.exec(text.replace(/<!--[^]*?-->/g, ''));
             fixed(doctype, 'publicId', ids && ids[1] ? ids[1].slice(1, -1) : '');
             fixed(doctype, 'systemId', ids ? ids[2].slice(1, -1) : '');
         }

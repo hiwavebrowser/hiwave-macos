@@ -264,7 +264,9 @@ fn show_xml_error(document: &Document, doc: &Rc<Node>, error: &rustkit_dom::xml:
             let body = html("body", "", "");
             if let Some(root) = root {
                 let head = html("head", "", "");
-                head.append_child(html("style", "", ""));
+                let style = html("style", "", "");
+                style.append_child(document.create_node(NodeType::Text(String::new())));
+                head.append_child(style);
                 page.append_child(head);
                 root.remove_from_parent();
                 body.append_child(shown);
@@ -275,6 +277,15 @@ fn show_xml_error(document: &Document, doc: &Rc<Node>, error: &rustkit_dom::xml:
             page.append_child(body);
             doc.append_child(page);
         }
+    }
+}
+
+/// `name` as `node` stores it: an HTML element in an HTML document matches names ASCII-lowercased (DOM §4.9).
+pub(super) fn attr_name(host: &DomHost, node: &Node, name: &str) -> String {
+    if is_html_element(node) && !host.xml_documents.borrow().contains(&node.owner_document_id()) {
+        name.to_ascii_lowercase()
+    } else {
+        name.to_string()
     }
 }
 
@@ -357,6 +368,7 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
         if kind == "documentXML" || kind == "documentXMLStrict" {
             let doc = document.create_node(NodeType::Document);
             doc.set_owner(doc.id.raw());
+            host.xml_documents.borrow_mut().insert(doc.id.raw());
             if let Err(error) = document.parse_xml_into(&doc, &data) {
                 if kind == "documentXMLStrict" {
                     return Ok((JsValue::Null, DomDirty::Clean));
@@ -405,11 +417,7 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
             if !is_valid_name(name) {
                 return Err("InvalidCharacterError");
             }
-            let name = if is_html_element(&node) {
-                name.to_ascii_lowercase()
-            } else {
-                name.to_string()
-            };
+            let name = attr_name(host, &node, name);
             // An `<img>` in a template's contents is in an inert document:
             // Chrome does not fetch it, so the engine is not told of it.
             if op == "setAttr" && tag_name == "img" && matches!(name.as_str(), "src" | "srcset") {
@@ -579,11 +587,7 @@ pub(super) fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationR
             if string_arg(args, 1) == Some("setAttr") {
                 host.note_wheel_handler_attribute(name);
             }
-            let name = if is_html_element(&node) {
-                name.to_ascii_lowercase()
-            } else {
-                name.to_string()
-            };
+            let name = attr_name(host, &node, name);
             let old = matches!(name.as_str(), "class" | "id" | "style")
                 .then(|| node.get_attribute(&name).map(str::to_string))
                 .flatten();
