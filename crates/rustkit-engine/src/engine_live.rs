@@ -498,6 +498,7 @@ impl Engine {
             .url
             .clone()
             .unwrap_or_else(|| Url::parse("about:blank").expect("about:blank parses"));
+        view.title = view.document.as_ref().and_then(|document| document.title());
         let title = view.title.clone();
         if let Some(ref title) = title {
             let _ = self.event_tx.send(EngineEvent::TitleChanged {

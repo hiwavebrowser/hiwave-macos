@@ -1314,6 +1314,7 @@ impl Engine {
 
         // Emit events
         // The document's title now: a script may have changed the markup's.
+        view.title = view.document.as_ref().and_then(|document| document.title());
         if let Some(title) = view.title.clone() {
             let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
         }
