@@ -134,6 +134,8 @@
         desc.destination = q.destination === 'xhr' ? 'xhr' : 'fetch';
         desc.referrer = own ? (/^https?:/.test(st.href) ? st.href : null) : q.referrer;
         desc.referrer_policy = q.referrer_policy;
+        // Subresource integrity (#2163): dropped here, the worker's fetch would go out unchecked.
+        desc.integrity = q.integrity || '';
         var net = __rk.net;
         if (!net || !net.request(desc, done)) done({ ok: false, error: 'network error' });
     }
