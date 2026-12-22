@@ -285,3 +285,17 @@ fn a_noframes_after_head_keeps_its_text_in_the_head() {
         events
     );
 }
+
+/// Each `</b>` whose `<b>` is above a paragraph moves the paragraph's content
+/// into a new `<b>`: that nests no deeper than anything else.
+#[test]
+fn end_tags_do_not_nest_a_paragraph_without_bound() {
+    let open: String = (0..5000).map(|i| format!("<b id=b{i}>")).collect();
+    let tree = support::document(&format!("{open}<p>x{}", "</b>".repeat(5000)));
+    let (mut deepest, mut pending) = (0, vec![(0, 0)]);
+    while let Some((node, depth)) = pending.pop() {
+        deepest = deepest.max(depth);
+        pending.extend(tree.nodes[node].children.iter().map(|c| (*c, depth + 1)));
+    }
+    assert!(deepest <= 1100, "{deepest} deep");
+}

@@ -828,6 +828,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             let furthest = self.open[furthest_at].node.clone();
             let mut bookmark = formatting;
             let mut last = furthest.clone();
+            let above = self.open.len() - furthest_at;
             let mut at = furthest_at;
             let mut inner = 0;
             loop {
@@ -864,7 +865,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             self.put(place, last);
             // Each clone here nests the content of the furthest block one
             // deeper: past the bound the element just ends.
-            if self.open.len() - furthest_at > MAX_OPEN {
+            if above > MAX_OPEN {
                 if let Some(i) = self.active_index_of(&element) {
                     self.active.remove(i);
                 }
