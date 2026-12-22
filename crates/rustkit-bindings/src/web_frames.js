@@ -52,17 +52,18 @@
         exec = uncurry(RegExp.prototype.exec), round = Math.round, toFloat = parseFloat, toInt = parseInt;
     var frames = create(null); // node id -> { el, win }
     function isConnected(n) { return connected ? connected(n) : n.isConnected; }
-    function record(el) { var r = create(null); r.el = el; r.win = null; r.name = null; return r; }
+    function record(el) { var r = create(null); r.el = el; r.win = null; r.name = null; r.at = made++; return r; }
 
     // `window.length`, `window[i]` and the frames' names (HTML §7.2.2.2 and
-    // .3; Chrome 148, frame_window_cases.json): this document's frames in tree
-    // order. The indices are own properties, as many as there are frames.
-    var defineOwn = Object.defineProperty, shown = 0;
+    // .3; Chrome 148, frame_window_cases.json): this document's frames in the
+    // order they went in, wherever in the tree. The indices are own properties, as many as there are frames.
+    var defineOwn = Object.defineProperty, shown = 0, made = 0;
     function ordered() {
-        var list = HOOKS.byTag('iframe'), out = [];
-        for (var i = 0; i < list.length; i++) {
-            var r = frames[HOOKS.nodeId(list[i])];
-            if (r && isConnected(r.el)) out[out.length] = r;
+        var out = [];
+        for (var id in frames) {
+            var r = frames[id], i = out.length;
+            for (; i > 0 && out[i - 1].at > r.at; i--) out[i] = out[i - 1];
+            out[i] = r;
         }
         return out;
     }
@@ -136,7 +137,7 @@
         var old = frames[id];
         frames[id] = record(el);
         frames[id].name = old && old.name !== null ? (old.win ? String(old.win.name) : old.name) : (getAttr(el, 'name') || '');
-        if (!old) reindex();
+        if (old) frames[id].at = old.at; else reindex();
         // A later `src` leaves the record: the blank request made before
         // it is still to be answered.
         if ((inserted || parsed) && url === 'about:blank' && HOOKS.loadSnapshot) {
@@ -260,7 +261,7 @@
             h.up = g; h.el = r.el; h.top = null;
             return h;
         },
-        // The window of the first frame, in tree order, whose name is `name`.
+        // The window of the first frame whose name is `name`.
         named: function (name) {
             if (!shown || name === '') return null;
             var list = ordered();
