@@ -192,7 +192,8 @@ fn a_frames_title_is_not_the_tabs() {
     rt.block_on(engine.load_url(id, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).unwrap();
     let mut seen = titles();
     let started = std::time::Instant::now();
-    let title = "document.querySelector('iframe').contentDocument.title";
+    // The frame has no document until its load has begun.
+    let title = "String((document.querySelector('iframe').contentDocument || {}).title)";
     while !engine.execute_script(id, title).unwrap().contains("frame timer") && started.elapsed().as_secs() < 8 {
         std::thread::sleep(std::time::Duration::from_millis(10));
         rt.block_on(engine.pump_live(id, 20));
