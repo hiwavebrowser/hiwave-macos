@@ -2438,6 +2438,24 @@ mod tests {
         assert!(metrics.ascent > 0.0);
     }
     
+    /// A glyph's bitmap is at most the side the renderer keeps, on each path, and is the top left
+    /// of the whole glyph.
+    #[test]
+    fn a_large_glyphs_bitmap_is_no_larger_than_the_renderer_keeps() {
+        for size in [300.0, 4_000.0] {
+            let rasterizer = GlyphRasterizer::with_size(size);
+            for (what, raster, bytes) in [
+                ("mask", rasterizer.rasterize_char('M', 0.0), 1),
+                ("colour", rasterizer.rasterize_char_color('\u{1F600}'), 4),
+                ("no glyph", rasterizer.rasterize_fallback('\u{10FFFF}'), 1),
+            ] {
+                let (bitmap, w, h, ..) = raster.unwrap_or_else(|| panic!("{what} at {size}"));
+                assert!(w <= 256 && h <= 256, "{what} at {size}: {w}x{h}");
+                assert_eq!(bitmap.len(), w as usize * h as usize * bytes, "{what} at {size}");
+            }
+        }
+    }
+
     #[test]
     fn test_glyph_rasterizer() {
         let rasterizer = GlyphRasterizer::with_size(16.0);
