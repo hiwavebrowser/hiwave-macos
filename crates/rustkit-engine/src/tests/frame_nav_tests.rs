@@ -47,3 +47,30 @@ fn a_frame_goes_where_chrome_takes_it() {
     }
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// A `srcdoc` frame's `@font-face` sources are taken as its page takes its own: what the page may load works,
+/// what it may not does not.
+#[test]
+fn a_srcdoc_frames_font_faces_follow_its_page() {
+    const AHEM: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/Ahem.ttf");
+    let font = std::env::temp_dir().join(format!("rk-srcdoc-font-{}.ttf", std::process::id()));
+    std::fs::write(&font, AHEM).unwrap();
+    let path = font.display().to_string();
+    let hex: String = AHEM.iter().map(|b| format!("{b:02x}")).collect();
+    let width = |src: &str| {
+        let doc = format!("<style>@font-face {{ font-family: q; src: url({src}) }} #e {{ font: 20px q, monospace }}</style><span id=e>iiii</span>");
+        let case = serde_json::json!({
+            "page": format!("<!doctype html><body><iframe id=f srcdoc='{doc}'></iframe></body>"),
+            "routes": {"/ahem.ttf": ["font/ttf", format!("hex:{hex}")]},
+        });
+        let mut page = Page::open(&case);
+        page.settle();
+        page.js("String(f.contentDocument.getElementById('e').getBoundingClientRect().width)")
+    };
+    assert_eq!(width("/ahem.ttf"), "80");
+    let missing = width("/none.ttf");
+    assert_ne!(missing, "80");
+    assert_eq!(width(&format!("file://{path}")), missing);
+    assert_eq!(width(&path), missing);
+    let _ = std::fs::remove_file(&font);
+}
