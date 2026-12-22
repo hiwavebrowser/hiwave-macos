@@ -1177,7 +1177,7 @@ mod tests {
 
     #[test]
     fn an_images_size_is_checked_before_it_is_decoded() {
-        for (width, height) in [(1 << 30, 1 << 16), (16_385, 1), (1, 16_385)] {
+        for (width, height) in [(1_000_000, i32::MAX as u32), (16_385, 1), (1, 16_385)] {
             let got = decode_pixels(&png_that_says(width, height), (16_384, 16_384));
             assert!(matches!(got, Err(ImageError::TooLarge { width: w, height: h }) if (w, h) == (width, height)), "{width}x{height}");
         }
