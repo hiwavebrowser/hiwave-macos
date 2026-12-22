@@ -12,6 +12,10 @@
     // the worker's global scope.
     var sc = g.__rk_sc;
     delete g.__rk_sc;
+    // The worker's scripts (its own, imported, string timers) are its code, not the embedder's: compiled
+    // as a page script is, so their regexes set RegExp.$1 (REGEXP-STATICS-EMBEDDER). The prelude is
+    // installed with the host object (`install_with_host`), which is how `__rk` reaches here.
+    var runScript = __rk.runDocumentScript;
     var listeners = Object.create(null);
     var closing = false;
 
@@ -177,12 +181,12 @@
             } else timers.splice(best, 1);
             try {
                 if (typeof timer.cb === 'function') timer.cb.apply(g, timer.args);
-                else (0, eval)(String(timer.cb));
+                else runScript(String(timer.cb));
             } catch (e) { reportError(e); }
         }
     });
     hide('__rk_worker_run', function (source) {
-        try { (0, eval)(source); } catch (e) { reportError(e); }
+        try { runScript(String(source)); } catch (e) { reportError(e); }
     });
 
     hide('self', g);
@@ -205,7 +209,7 @@
                 throw new DOMException("Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '" + urls[i] + "' failed to load.", 'NetworkError');
             }
         }
-        for (var j = 0; j < res.length; j++) (0, eval)(res[j].src);
+        for (var j = 0; j < res.length; j++) runScript(String(res[j].src));
     });
     hide('__rk_worker_setup', function (name, locJson) {
         g.name = String(name);

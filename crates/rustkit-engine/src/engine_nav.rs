@@ -33,7 +33,8 @@ impl Engine {
             };
         }
         if let Some(script) = self.javascript_href_at_point(id, viewport_x, viewport_y) {
-            if let Err(e) = self.execute_script(id, &script) {
+            // The page's code, not the engine's: its regexes set RegExp.$1 (REGEXP-STATICS-EMBEDDER).
+            if let Err(e) = self.execute_as_page_script(id, &script) {
                 debug!(?id, ?e, "javascript: link threw");
             }
         }

@@ -29,9 +29,9 @@ impl Engine {
 
     /// [`Self::execute_script`] with `script` run as a script of the
     /// page's own, not as the host's (`DomBindings::evaluate_as_page_script`):
-    /// what it rejects is announced to the page. For tests whose script
+    /// what it rejects is announced to the page, and its regexes set
+    /// `RegExp.$1`. A `javascript:` link's script, and tests whose script
     /// stands for a page's.
-    #[doc(hidden)]
     pub fn execute_as_page_script(&mut self, id: EngineViewId, script: &str) -> Result<String, EngineError> {
         self.script_turn(id, |bindings| bindings.evaluate_as_page_script(script))
     }

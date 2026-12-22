@@ -4472,10 +4472,10 @@ impl DomBindings {
 
     /// Evaluate `script` as a script of the page's own (unnamed), not as
     /// the host's: what it rejects is announced to the page, and an error
-    /// raised for its calls is its own. For tests whose script stands for a
+    /// raised for its calls is its own, and its regexes set `RegExp.$1`.
+    /// A `javascript:` link's script, and tests whose script stands for a
     /// page's; a host's script goes through [`Self::evaluate`], and a
     /// page's real scripts through [`Self::evaluate_named`].
-    #[doc(hidden)]
     pub fn evaluate_as_page_script(&self, script: &str) -> Result<JsValue, BindingError> {
         self.runtime
             .borrow_mut()
