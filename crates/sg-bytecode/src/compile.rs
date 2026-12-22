@@ -525,7 +525,7 @@ impl<'a> Body<'a, '_> {
     }
 
     /// The names a statement list declares with `let`, `const` or, in a block, as functions.
-    fn lexical_decls(&mut self, list: &StatementList, out: &mut Vec<Decl>) {
+    fn lexical_decls(&self, list: &StatementList, out: &mut Vec<Decl>) {
         for item in list.statements() {
             let StatementListItem::Declaration(d) = item else { continue };
             if let Declaration::Lexical(d) = &**d {
@@ -734,7 +734,7 @@ impl<'a> Body<'a, '_> {
     fn statement(&mut self, s: &Statement) -> R {
         let labels = std::mem::take(&mut self.labels);
         let top = self.top;
-        match s {
+        let done = match s {
             Statement::Empty => Ok(()),
             Statement::Debugger => {
                 self.asm.emit(Op::Debugger {});
@@ -811,9 +811,9 @@ impl<'a> Body<'a, '_> {
             Statement::ForInLoop(_) => unsupported("for-in"),
             Statement::ForOfLoop(_) => unsupported("for-of"),
             Statement::With(_) => unsupported("with"),
-        }?;
+        };
         self.top = top;
-        Ok(())
+        done
     }
 
     /// A statement that only `break label` can leave early.
