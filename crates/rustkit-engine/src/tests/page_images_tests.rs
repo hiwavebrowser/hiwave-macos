@@ -4,22 +4,30 @@
 
 use super::*;
 use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
 
 const PNG: &[u8] = include_bytes!("../../../../docs/diagnostics/2026-11-16/frame_canvas_shape.png");
 const SVG: &[u8] = include_bytes!("../../../../docs/diagnostics/2026-11-16/frame_canvas_shape.svg");
 
 type Route = (&'static str, &'static str, &'static [u8]);
 
-/// Serves `routes` (path, type, body) on loopback; returns the port.
-fn serve(routes: &'static [Route]) -> u16 {
+/// Serves `routes` (path, type, body) on loopback; returns the port and what was asked for. As a stand-in replay
+/// proxy it answers by the request's `x-original-url`.
+fn serve(routes: &'static [Route]) -> (u16, Arc<Mutex<Vec<String>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let asked_for = Arc::new(Mutex::new(Vec::new()));
+    let log = asked_for.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let mut buf = [0u8; 4096];
             let n = stream.read(&mut buf).unwrap_or(0);
-            let asked = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("/").to_string();
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let original = head.lines().filter_map(|l| l.split_once(':')).find(|(n, _)| n.eq_ignore_ascii_case("x-original-url"));
+            let path = || head.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let asked = original.map_or_else(path, |(_, url)| url.trim().to_string());
+            log.lock().unwrap().push(asked.clone());
             let found = routes.iter().find(|(path, ..)| *path == asked);
             let (status, kind, body) = found.map_or((404, "text/plain", &b""[..]), |(_, kind, body)| (200, *kind, *body));
             let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
@@ -27,7 +35,7 @@ fn serve(routes: &'static [Route]) -> u16 {
             let _ = stream.write_all(body);
         }
     });
-    port
+    (port, asked_for)
 }
 
 fn load(engine: &mut Engine, view: EngineViewId, url: &str) {
@@ -43,7 +51,7 @@ fn load(engine: &mut Engine, view: EngineViewId, url: &str) {
 
 #[test]
 fn a_page_keeps_the_images_of_its_own_site_only() {
-    let port = serve(&[
+    let (port, _) = serve(&[
         ("/one", "text/html", b"<img src=/a.png><img src=/a.svg>"),
         ("/two", "text/html", b"<p>two</p>"),
         ("/framed", "text/html", b"<iframe src=/one></iframe>"),
@@ -65,6 +73,8 @@ fn a_page_keeps_the_images_of_its_own_site_only() {
     // site's page after that one.
     load(&mut engine, view, &at("127.0.0.1", "/two"));
     assert!(Rc::ptr_eq(&first, &engine.images_of(view)));
+    // (A `localhost` page may not ask the other origin for the image at all, so nothing but a store shared by
+    // the two could hold it here; the next test has two sites that may both load one image.)
     load(&mut engine, view, &at("localhost", "/two"));
     let other = engine.images_of(view);
     assert!(images.iter().all(|url| !other.holds(url)));
@@ -83,6 +93,34 @@ fn a_page_keeps_the_images_of_its_own_site_only() {
     assert!(Rc::ptr_eq(&engine.images_of(view), &engine.images_of(frames[0])));
     assert!(images.iter().all(|url| engine.images_of(view).holds(url)));
     assert_eq!(engine.font_site(view), engine.font_site(frames[0]));
+}
+
+/// Two sites that show one image each load it, once: the second page of a site has it from the site's store.
+#[test]
+fn each_site_loads_an_image_for_itself_and_then_keeps_it() {
+    const IMAGE: &str = "https://img.test/a.png";
+    const HTML: &[u8] = b"<img src=https://img.test/a.png onload='window.got = this.naturalWidth'>";
+    let (port, asked_for) = serve(&[
+        ("https://a.test/one", "text/html", HTML),
+        ("https://b.test/one", "text/html", HTML),
+        ("https://b.test/two", "text/html", HTML),
+        (IMAGE, "image/png", PNG),
+    ]);
+    let proxy = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+    let config = EngineConfig { replay_proxy: Some(proxy), post_load_requests_live: true, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+    let image = Url::parse(IMAGE).unwrap();
+    // The page, and how often the image has been asked for once it is loaded.
+    for (page, requests) in
+        [("https://a.test/one", 1), ("https://b.test/one", 2), ("https://b.test/two", 2), ("https://a.test/one", 3)]
+    {
+        load(&mut engine, view, page);
+        assert!(engine.images_of(view).holds(&image), "{page} has the image");
+        let got = engine.execute_script(view, "String(window.got)").unwrap();
+        assert_eq!(got, "String(\"100\")", "{page} hears its load");
+        assert_eq!(asked_for.lock().unwrap().iter().filter(|url| *url == IMAGE).count(), requests, "{page}");
+    }
 }
 
 /// A page with no site (`about:blank`, a file) shares its images with no other.
