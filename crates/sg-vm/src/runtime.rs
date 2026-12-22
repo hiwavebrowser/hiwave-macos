@@ -803,6 +803,17 @@ impl<S: Store> Vm<S> {
         if self.store.callable(constructor.get()).is_none() || !value.get().is_object() {
             return Ok(false);
         }
+        // A bound function has no `prototype`: the question goes to the function it stands for, however many
+        // times that one was bound in turn. Each step is a function made earlier, so the walk ends.
+        let cx = Scope::open(self);
+        let mut constructor = constructor;
+        if let Some(mut target) = self.stands_for(constructor.get()) {
+            while let Some(next) = self.stands_for(target) {
+                cx.charge(1)?;
+                target = next;
+            }
+            constructor = cx.cell(cx.root(target)?)?;
+        }
         let proto = self.get(constructor, names::PROTOTYPE)?;
         if !proto.is_object() {
             return Err(self.error(ErrorKind::Type, "Function has non-object prototype in instanceof check"));

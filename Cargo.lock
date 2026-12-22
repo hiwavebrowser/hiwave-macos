@@ -6011,6 +6011,9 @@ version = "0.1.0"
 [[package]]
 name = "sg-builtins"
 version = "0.1.0"
+dependencies = [
+ "sg-vm",
+]
 
 [[package]]
 name = "sg-bytecode"
@@ -6027,6 +6030,7 @@ version = "0.1.0"
 dependencies = [
  "rustkit-js",
  "serde_json",
+ "sg-builtins",
  "sg-bytecode",
  "sg-engine-api",
  "sg-vm",

@@ -157,6 +157,13 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
+    /// Keeps `value` in one of the realm's registers the library owns (`intrinsic::LIBRARY..FLOOR`), for the life of
+    /// the realm: where the library holds an object it must find again without a property lookup.
+    pub fn keep(&self, intrinsic: usize, value: Local) {
+        assert!((intrinsic::LIBRARY..intrinsic::FLOOR).contains(&intrinsic), "not one of the library's registers");
+        self.store().registers()[intrinsic].set(self.peek(value));
+    }
+
     /// The register a local is, making one for a value that had none.
     pub(crate) fn cell(&self, local: Local) -> R<&'v Cell<S::V>> {
         let slot = match local.repr {
@@ -323,6 +330,47 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(self.store().proto(self.peek(object)))
     }
 
+    /// `[[SetPrototypeOf]]` of an ordinary object: `false` when the object is not extensible or `proto` has
+    /// `object` among its own prototypes. `proto` is an object or `null`.
+    pub fn set_proto(&self, object: Local, proto: Local) -> bool {
+        let store = self.store();
+        let (object, proto) = (self.peek(object), self.peek(proto));
+        if store.proto(object).bits() == proto.bits() {
+            return true;
+        }
+        if !store.extensible(object) {
+            return false;
+        }
+        let mut p = proto;
+        while p.is_object() {
+            if p.bits() == object.bits() {
+                return false;
+            }
+            p = store.proto(p);
+        }
+        store.set_proto(object, proto);
+        true
+    }
+
+    pub fn is_extensible(&self, object: Local) -> bool {
+        self.store().extensible(self.peek(object))
+    }
+
+    /// `[[PreventExtensions]]` of an ordinary object, which never refuses.
+    pub fn prevent_extensions(&self, object: Local) {
+        self.store().prevent_extensions(self.peek(object));
+    }
+
+    /// `IsArray`.
+    pub fn is_array(&self, value: Local) -> bool {
+        self.is_object(value) && self.class(value) == Class::Array
+    }
+
+    /// An array's `length`. Panics if it is not an array.
+    pub fn array_length(&self, array: Local) -> u32 {
+        self.store().length(self.peek(array))
+    }
+
     /// `[[Get]]`, on any value: a primitive's properties come from its prototype.
     pub fn get(&self, object: Local, key: Key) -> R<Local<'_>> {
         let v = self.vm.get(self.cell(object)?, key)?;
@@ -417,9 +465,39 @@ impl<'v, S: Store> Scope<'v, S> {
         self.function_with(name, length, function, true, self.at(intrinsic::FUNCTION_PROTO))
     }
 
+    /// A function in native code that keeps state: `slots` values of its own, read with [`Scope::slot`] from
+    /// [`Args::callee`]. A bound function and a promise's resolvers are made this way.
+    pub fn closure(&self, name: &str, length: u32, function: NativeFn<S>, constructor: bool, slots: u8) -> R<Local<'_>> {
+        self.function_made(name, length, function, constructor, self.at(intrinsic::FUNCTION_PROTO), slots, false)
+    }
+
+    /// As [`Scope::closure`], for a function that stands for the one in its slot 0, as a bound function does:
+    /// `instanceof` asks that one. The caller fills slot 0 before the function can be reached.
+    pub fn standing_for(&self, target: Local, function: NativeFn<S>, constructor: bool, slots: u8) -> R<Local<'_>> {
+        debug_assert!(slots > 0 && self.is_callable(target));
+        let f = self.function_made("", 0, function, constructor, self.at(intrinsic::FUNCTION_PROTO), slots, true)?;
+        self.set_slot(f, 0, target);
+        Ok(f)
+    }
+
+    /// Whether `value` is a function in native code.
+    pub fn is_native(&self, value: Local) -> bool {
+        matches!(self.store().callable(self.peek(value)), Some(crate::store::Callable::Native(_)))
+    }
+
+    /// `IsConstructor`.
+    pub fn is_constructor(&self, value: Local) -> bool {
+        self.vm.is_constructor(self.peek(value))
+    }
+
     pub(crate) fn function_with(&self, name: &str, length: u32, function: NativeFn<S>, constructor: bool, proto: Local) -> R<Local<'_>> {
-        let n = self.vm.native(function, constructor);
-        let v = self.store().new_native(n, self.cell(proto)?, 0).map_err(OutOfMemory::halt)?;
+        self.function_made(name, length, function, constructor, proto, 0, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn function_made(&self, name: &str, length: u32, function: NativeFn<S>, constructor: bool, proto: Local, slots: u8, stands_for: bool) -> R<Local<'_>> {
+        let n = self.vm.native(function, constructor, stands_for);
+        let v = self.store().new_native(n, self.cell(proto)?, slots).map_err(OutOfMemory::halt)?;
         let f = self.root(v)?;
         self.define(f, crate::store::names::LENGTH, self.number(length.into()), Attrs::CONFIGURABLE)?;
         self.define(f, crate::store::names::NAME, self.string(name)?, Attrs::CONFIGURABLE)?;

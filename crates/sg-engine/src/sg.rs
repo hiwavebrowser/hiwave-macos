@@ -27,6 +27,7 @@ impl SgEngine {
         let mut vm = Vm::new(Model::new(REGISTERS, stress)).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
+        assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
         SgEngine { vm }
     }
 

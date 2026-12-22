@@ -150,6 +150,8 @@ pub type NativeFn<S> = for<'s, 'v> fn(&'s Scope<'v, S>, Args<'s>) -> Result<Loca
 struct Native<S: Store> {
     function: NativeFn<S>,
     constructor: bool,
+    /// Its slot 0 is the function it stands for (a bound function).
+    stands_for: bool,
 }
 
 pub struct Vm<S: Store> {
@@ -360,11 +362,42 @@ impl<S: Store> Vm<S> {
         Ok(scope.peek(result))
     }
 
-    /// Registers native code and returns its number for [`Store::new_native`].
-    pub(crate) fn native(&self, function: NativeFn<S>, constructor: bool) -> u32 {
+    /// The number of this native code for [`Store::new_native`], registering it the first time. A function made
+    /// many times over (a bound function, a resolver) takes one entry.
+    pub(crate) fn native(&self, function: NativeFn<S>, constructor: bool, stands_for: bool) -> u32 {
         let mut natives = self.natives.borrow_mut();
-        natives.push(Native { function, constructor });
-        natives.len() as u32 - 1
+        let same = |n: &Native<S>| n.function as usize == function as usize && n.constructor == constructor && n.stands_for == stands_for;
+        let found = natives.iter().position(same);
+        let at = found.unwrap_or_else(|| {
+            natives.push(Native { function, constructor, stands_for });
+            natives.len() - 1
+        });
+        at as u32
+    }
+
+    /// The function a bound function stands for (`[[BoundTargetFunction]]`).
+    pub(crate) fn stands_for(&self, value: S::V) -> Option<S::V> {
+        match self.store.callable(value) {
+            Some(Callable::Native(n)) if self.natives.borrow()[n as usize].stands_for => Some(self.store.slot(value, 0)),
+            _ => None,
+        }
+    }
+
+    /// `IsConstructor`.
+    pub(crate) fn is_constructor(&self, value: S::V) -> bool {
+        match self.store.callable(value) {
+            Some(Callable::Native(n)) => self.natives.borrow()[n as usize].constructor,
+            Some(Callable::Script { code, .. }) => {
+                let flags = self.loaded(code).f.flags;
+                !flags.arrow && !flags.method
+            }
+            None => false,
+        }
+    }
+
+    /// A scope for native code that runs outside any call: the library uses one to build the realm's objects.
+    pub fn scope(&self) -> Scope<'_, S> {
+        Scope::open(self)
     }
 
     pub(crate) fn print_line(&self, line: String) {
