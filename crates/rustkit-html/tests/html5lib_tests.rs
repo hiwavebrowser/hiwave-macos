@@ -173,8 +173,10 @@ fn tokens_of(input: &str, state: &str, last_start_tag: Option<&str>) -> Value {
                 }
                 json!(["Character", text])
             }
-            Token::Comment(data) => json!(["Comment", data]),
-            Token::ProcessingInstruction { target, data } => json!(["ProcessingInstruction", target, data]),
+            Token::Comment(comment) => match comment.target {
+                Some(target) => json!(["ProcessingInstruction", target, comment.data]),
+                None => json!(["Comment", comment.data]),
+            },
             Token::EndTag { name } => json!(["EndTag", name]),
             Token::StartTag { name, attrs, self_closing } => {
                 let attrs: serde_json::Map<String, Value> = attrs.into_iter().map(|(n, v)| (n, json!(v))).collect();
