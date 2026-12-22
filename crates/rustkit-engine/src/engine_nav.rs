@@ -793,46 +793,71 @@ impl Engine {
             return Ok(());
         }
 
-        // A file that was not streamed: from the cache, or decoded (`Content-Encoding`).
-        let direct = direct_documents::of(&response.headers, plays).filter(|_| status.is_success());
-        if direct.is_none() && download::saves(status, &response.headers) {
-            let headers = response.headers.clone();
-            let Some(body) = watch.unless_cancelled(response.bytes()).await else {
-                return Ok(());
-            };
-            let body = body?;
-            if let Some(received) = received {
-                received.read(body.len());
+        // What the response is shown as. Its type mostly says; a body without one is read first.
+        let headers = response.headers.clone();
+        let mut received = received;
+        let mut shown = DocumentType::from_headers(&headers, |t| self.plays(t));
+        let mut response = Some(response);
+        let mut body = None;
+        if shown.is_none() || !status.is_success() {
+            let read = response.take().map(|response| response.bytes());
+            if let Some(read) = read {
+                let Some(bytes) = watch.unless_cancelled(read).await else {
+                    debug!(?id, %url, "Navigation cancelled while its body was read");
+                    return Ok(());
+                };
+                let bytes = match bytes {
+                    Ok(bytes) => bytes,
+                    Err(_) if !status.is_success() => Default::default(),
+                    Err(e) => {
+                        if let Some(received) = received.take() {
+                            received.fail(FailureStage::Decode, "body could not be read");
+                        }
+                        return Err(e.into());
+                    }
+                };
+                if let Some(received) = received.take() {
+                    received.read(bytes.len());
+                }
+                if self.nav_superseded(id, generation) {
+                    debug!(?id, %url, "Navigation abandoned after the body was read");
+                    return Ok(());
+                }
+                shown = Some(DocumentType::of(&headers, &bytes, |t| self.plays(t)));
+                body = Some(bytes);
             }
-            let source = rustkit_net::DownloadSource::Bytes(body);
-            self.save_navigation(id, asked, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source });
+        }
+        let shown = shown.unwrap_or(DocumentType::File);
+        // A file not told from its headers alone, or not streamed: from the cache, or decoded
+        // (`Content-Encoding`). It is saved and the page on screen stays, as for a 204.
+        if shown == DocumentType::File && status.is_success() {
+            let body = match (body, response) {
+                (Some(body), _) => body,
+                (None, Some(response)) => {
+                    let Some(body) = watch.unless_cancelled(response.bytes()).await else {
+                        debug!(?id, %url, "Navigation cancelled while its file was read");
+                        return Ok(());
+                    };
+                    let body = body?;
+                    if let Some(received) = received {
+                        received.read(body.len());
+                    }
+                    body
+                }
+                (None, None) => Default::default(),
+            };
+            if !self.nav_superseded(id, generation) {
+                let source = rustkit_net::DownloadSource::Bytes(body);
+                self.save_navigation(id, asked, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source });
+            }
             return Ok(());
         }
 
-        // A server's error page is a page: the body of a 403 or a 404 is
-        // shown like any other document. Only an error response with
-        // nothing in it fails the navigation.
-        let mut response = Some(response);
-        let mut received = received;
-        let mut error_page = None;
+        // A server's error page is a page: the body of a 403 or a 404 is shown by its type like any other
+        // document. Only an error response with nothing to show fails the navigation.
         if !status.is_success() {
-            let body = match response.take() {
-                // Decoded like any document (NAV-UTF8-REFUSED): a strict UTF-8 read
-                // turned a windows-1252 403 page into '' and failed the load.
-                Some(response) => match watch.unless_cancelled(response.html_text()).await {
-                    Some(text) => text.map(|(text, _)| text).unwrap_or_default(),
-                    None => return Ok(()),
-                },
-                None => String::new(),
-            };
-            if let Some(received) = received.take() {
-                received.read(body.len());
-            }
-            if self.nav_superseded(id, generation) {
-                debug!(?id, %url, "Navigation abandoned after the body of an error response");
-                return Ok(());
-            }
-            if body.trim().is_empty() {
+            let body = if shown == DocumentType::File { &[][..] } else { body.as_deref().unwrap_or_default() };
+            if body.trim_ascii().is_empty() {
                 let error = format!("HTTP {status}");
                 let view = self
                     .views
@@ -856,7 +881,6 @@ impl Engine {
                 return Err(EngineError::NavigationError("HTTP error".into()));
             }
             warn!(?id, url = %url_for_log(&url), %status, bytes = body.len(), "Showing the body of an error response as the page");
-            error_page = Some(body);
         }
 
         // Commit navigation
@@ -876,37 +900,18 @@ impl Engine {
             url: url.clone(),
         });
 
-        // Parse HTML
-        let content_type = response
-            .as_ref()
-            .and_then(|r| r.headers.get(http::header::CONTENT_TYPE))
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string();
-        let html = match (error_page, response) {
+        let body = match (body, response) {
             (Some(body), _) => body,
-            // A player or an image page asks for its URL itself.
-            (None, Some(_)) if direct.is_some_and(|d| !d.needs_text()) => {
-                if let Some(received) = received.take() {
-                    received.read(0);
-                }
-                String::new()
-            }
-            // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
-            // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
-            (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
+            (None, Some(response)) => match watch.unless_cancelled(response.bytes()).await {
                 None => {
                     debug!(?id, %url, "Navigation cancelled while its body was read");
                     return Ok(());
                 }
-                Some(Ok((text, encoding))) => {
-                    if encoding != "UTF-8" {
-                        debug!(?id, encoding, "Document decoded from a legacy encoding");
-                    }
+                Some(Ok(body)) => {
                     if let Some(received) = received.take() {
-                        received.read(text.len());
+                        received.read(body.len());
                     }
-                    text
+                    body
                 }
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
@@ -915,12 +920,12 @@ impl Engine {
                     return Err(e.into());
                 }
             },
-            (None, None) => String::new(),
+            (None, None) => Default::default(),
         };
-        let html = match direct {
-            Some(direct) => direct.markup(&html, &url, &content_type),
-            None => html,
-        };
+        // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8: a windows-1251 or GBK
+        // page failed the load (NAV-UTF8-REFUSED).
+        let text = if shown.needs_text() { shown.text(&headers, &body) } else { String::new() };
+        let html = shown.markup(text, &url);
 
         drop(doc_fetch);
         // Body fully read — still current?
@@ -953,6 +958,9 @@ impl Engine {
         view.summarize_relayouts_for_navigation();
         view.url = Some(url.clone());
         view.document = Some(document.clone());
+        // The page is this URL's from here on (after redirects): the shield's per-site exceptions
+        // key on it. Not earlier: a load that fails or is superseded leaves the old page shown.
+        self.loader.top_level_committed(&url);
         console_log::doc(
             "document-replace",
             &format!("url={}", console_log::brief_url(url.as_str())),
@@ -1050,7 +1058,7 @@ impl Engine {
                 .set_document(document.clone())
                 .map_err(|e| EngineError::JsError(e.to_string()))?;
             // A film or a song they asked for plays, with its sound.
-            if by_user && direct == Some(direct_documents::DirectDocument::Media) {
+            if by_user && shown == DocumentType::Media {
                 bindings.notify_user_activation();
             }
 
@@ -1504,6 +1512,9 @@ impl Engine {
         view.navigation
             .commit_navigation()
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
+        // An internal page (new tab, error page) is no web site: the previous page's shield
+        // exception must not carry over to it.
+        self.loader.top_level_committed(&url);
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();

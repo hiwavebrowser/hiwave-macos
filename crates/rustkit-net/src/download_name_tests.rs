@@ -2,6 +2,7 @@
 //! and against pages and servers that mean harm.
 
 use super::*;
+use crate::document_type::DocumentType;
 
 const CASES: &str = include_str!("../../../tools/parity_oracle/anchor_download_cases.json");
 
@@ -65,8 +66,15 @@ fn a_response_is_saved_when_chrome_saves_it() {
             continue;
         }
         let saved = !case["chrome"]["files"].as_array().unwrap().is_empty();
-        let disposition = response["cd"].as_str().map(|cd| cd.chars().map(|c| c as u8).collect::<Vec<_>>());
-        if is_download(disposition.as_deref(), response["type"].as_str()) != saved {
+        let mut headers = http::HeaderMap::new();
+        if let Some(cd) = response["cd"].as_str() {
+            let cd: Vec<u8> = cd.chars().map(|c| c as u8).collect();
+            headers.insert(http::header::CONTENT_DISPOSITION, http::HeaderValue::from_bytes(&cd).unwrap());
+        }
+        if let Some(kind) = response["type"].as_str() {
+            headers.insert(http::header::CONTENT_TYPE, kind.parse().unwrap());
+        }
+        if (DocumentType::of(&headers, b"words", |_| false) == DocumentType::File) != saved {
             wrong.push(format!("{} (Chrome saves it: {saved})", case["name"]));
         }
     }
@@ -119,7 +127,6 @@ fn a_hostile_name_is_made_harmless_wherever_it_comes_from() {
 fn bytes_that_are_no_text_or_no_header_do_not_panic() {
     for bad in [&b"attachment; filename=\"\\"[..], b";;;=;", b"attachment; filename*=x", b"attachment; filename*=''", b"attachment; filename=%", b"attachment; filename=%4", b"\xff\xfe; filename=\xff\xfe\x00", b"=", b"\"", b""] {
         assert_harmless(&name("https://site.test/", Some(bad), None, None), "header");
-        let _ = is_download(Some(bad), None);
     }
 }
 

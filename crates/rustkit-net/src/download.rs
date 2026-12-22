@@ -20,6 +20,7 @@ use tokio::sync::{oneshot, Notify};
 use tracing::{info, warn};
 use url::Url;
 
+use crate::document_type::DocumentType;
 use crate::download_name::{self, NameHints};
 use crate::{NetError, Request, RequestId, ResourceLoader, Response};
 
@@ -185,15 +186,6 @@ fn conclude(id: DownloadId, job: DownloadJob, on_event: &OnDownloadEvent, outcom
     });
 }
 
-/// Whether a navigation answered with `status` and `headers` saves a file.
-pub fn saves(status: StatusCode, headers: &HeaderMap) -> bool {
-    let header = |name| headers.get(name).map(http::HeaderValue::as_bytes);
-    let content_type = header(http::header::CONTENT_TYPE).and_then(|v| std::str::from_utf8(v).ok());
-    status.is_success()
-        && status != StatusCode::NO_CONTENT
-        && download_name::is_download(header(http::header::CONTENT_DISPOSITION), content_type)
-}
-
 /// Fetch a navigation's document. One request, whatever it is answered with: at the response's headers
 /// it is a page, read whole and returned, or a file, whose open response waits for [`start`]. A URL that
 /// works once, or an order that must not be sent twice, is asked for once.
@@ -280,24 +272,17 @@ impl Gate {
     }
 }
 
-impl Gate {
-    fn is_played(&self, status: StatusCode, headers: &HeaderMap) -> bool {
-        let content_type = headers.get(http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-        let lower = content_type.trim_start().to_ascii_lowercase();
-        let attached = headers
-            .get(http::header::CONTENT_DISPOSITION)
-            .is_some_and(|v| download_name::Disposition::parse(v.as_bytes()).attachment);
-        status.is_success() && !attached && (lower.starts_with("video/") || lower.starts_with("audio/")) && (self.plays)(content_type)
-    }
-}
-
 impl BodySink for Gate {
     fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
         if status.is_redirection() {
             self.hops.lock().unwrap_or_else(|e| e.into_inner()).push((url.clone(), status, headers.clone()));
             return false;
         }
-        if self.is_played(status, headers) {
+        if !status.is_success() || matches!(status, StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT) {
+            return false;
+        }
+        let shown = DocumentType::from_headers(headers, |t| (self.plays)(t));
+        if shown == Some(DocumentType::Media) {
             let Some(answer) = self.answer().take() else { return false };
             let hops = std::mem::take(&mut *self.hops.lock().unwrap_or_else(|e| e.into_inner()));
             let (redirect_chain, redirect_headers) = hops.into_iter().map(|(url, status, headers)| ((url, status), headers)).unzip();
@@ -317,7 +302,8 @@ impl BodySink for Gate {
             // Taken, with no file set: the first byte ends the request.
             return true;
         }
-        if !saves(status, headers) {
+        // A type the headers do not tell is read whole, and decided by the page.
+        if shown != Some(DocumentType::File) {
             return false;
         }
         let Some(answer) = self.answer().take() else { return false };

@@ -1,4 +1,4 @@
-//! What a downloaded file is called, and whether a response is a file at all.
+//! What a downloaded file is called.
 //!
 //! The name comes from the page (`download`), the server (`Content-Disposition`) or the URL, and none of
 //! them is trusted: the result is one name in the download directory, with no path in it, not hidden, and
@@ -59,28 +59,6 @@ impl Disposition {
         }
         read.name = extended.or(plain).filter(|name| !name.is_empty());
         read
-    }
-}
-
-/// Whether a top-level navigation's response is saved instead of shown: an attachment, or a type HiWave
-/// has no page for. (Chrome shows a PDF and media in a page of its own; HiWave has none, so it saves them.)
-pub fn is_download(disposition: Option<&[u8]>, content_type: Option<&str>) -> bool {
-    if disposition.is_some_and(|value| Disposition::parse(value).attachment) {
-        return true;
-    }
-    let Some(essence) = content_type.map(essence).filter(|e| !e.is_empty()) else {
-        return false;
-    };
-    let Some((top, sub)) = essence.split_once('/') else { return false };
-    match top {
-        "text" => matches!(sub, "csv" | "calendar" | "vcard" | "x-vcard"),
-        "image" | "multipart" => false,
-        "application" => {
-            !(sub.ends_with("+xml")
-                || sub.ends_with("+json")
-                || matches!(sub, "xml" | "json" | "javascript" | "ecmascript" | "x-javascript" | "x-ecmascript"))
-        }
-        _ => true,
     }
 }
 

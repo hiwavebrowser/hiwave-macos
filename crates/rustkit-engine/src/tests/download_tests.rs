@@ -26,6 +26,8 @@ fn site(path: &str, cookie: &str) -> (u16, &'static str, Vec<(&'static str, &'st
         "/pack.zip" => (200, "application/zip", vec![], "PK".into()),
         "/attached" => (200, "text/html", vec![("Content-Disposition", "attachment; filename=\"../saved.html\"")], "<p>saved".into()),
         "/big.zip" => (200, "application/zip", vec![], "z".repeat(BIG)),
+        // Told only by its bytes: the type servers send for a file they do not know.
+        "/unknown.bin" => (200, "text/plain", vec![], "PK\u{3}\u{4}".into()),
         "/missing.zip" => (404, "text/html", vec![("Content-Disposition", "attachment")], "<title>not here</title>".into()),
         _ => (404, "text/plain", vec![], "no".into()),
     }
@@ -123,7 +125,7 @@ fn a_navigation_answered_with_a_file_saves_it_and_the_page_stays() {
     let mut page = Page::open();
     let url = page.click(100.0).expect("a plain link is followed");
     assert!(url.ends_with("/pack.zip"));
-    for (path, name, text) in [("/pack.zip", "pack.zip", "PK"), ("/attached", "saved.html", "<p>saved")] {
+    for (path, name, text) in [("/pack.zip", "pack.zip", "PK"), ("/attached", "saved.html", "<p>saved"), ("/unknown.bin", "unknown.bin", "PK\u{3}\u{4}")] {
         page.go(path);
         assert_eq!(page.title().as_deref(), Some("page"), "{path}: the page stays");
         assert!(page.engine.get_url(page.id).unwrap().path().ends_with("/page"), "{path}");
@@ -134,9 +136,10 @@ fn a_navigation_answered_with_a_file_saves_it_and_the_page_stays() {
         // The page still runs.
         assert!(page.engine.execute_script(page.id, "document.title").unwrap().contains("page"));
     }
-    // An error page is shown, whatever it says it is.
-    page.go("/missing.zip");
-    assert_eq!(page.title().as_deref(), Some("not here"));
+    // An error is not the file: nothing is saved, and as an attachment it is no page either.
+    let missing = page.server.url("/missing.zip");
+    assert!(page.rt.block_on(page.engine.load_url(page.id, missing)).is_err());
+    assert_eq!(page.title().as_deref(), Some("page"));
     assert!(page.engine.take_downloads(page.id).is_empty());
 }
 
