@@ -133,7 +133,7 @@ pub(crate) fn install(
                 return None;
             }
             node.set_wrapped();
-            Some(Box::new(NodeHandle(Rc::downgrade(document), node.id)))
+            Some(Box::new(NodeHandle(Rc::downgrade(&document.node_ids()), node.id)))
         }),
     )?;
     // `__rustkit_dom_sweep(gen, cache, tokens, slot, existing)`: moves the wrappers of each
@@ -205,7 +205,7 @@ pub(crate) fn install(
                 out.push(rustkit_js::HandleGroup {
                     key: root.id.raw() as u32,
                     members: ids.iter().map(|i| i.raw() as u32).collect(),
-                    payload: Box::new(NodeHandle(Rc::downgrade(document), root.id)),
+                    payload: Box::new(NodeHandle(Rc::downgrade(&document.node_ids()), root.id)),
                 });
             }
             // Another document's roots wait for its own sweep.

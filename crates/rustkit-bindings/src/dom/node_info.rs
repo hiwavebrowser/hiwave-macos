@@ -7,12 +7,12 @@ use std::rc::Rc;
 
 /// DOM-NODE-TABLE: what a wrapper's native handle owns: a pin on its node in the document (by
 /// id, so it follows `replace_node_data`'s swap), released when the wrapper is collected.
-pub(super) struct NodeHandle(pub(super) std::rc::Weak<Document>, pub(super) rustkit_dom::NodeId);
+pub(super) struct NodeHandle(pub(super) std::rc::Weak<rustkit_dom::NodeIds>, pub(super) rustkit_dom::NodeId);
 
 impl Drop for NodeHandle {
     fn drop(&mut self) {
-        if let Some(document) = self.0.upgrade() {
-            document.unpin(self.1);
+        if let Some(ids) = self.0.upgrade() {
+            ids.unpin(self.1);
         }
     }
 }
