@@ -291,7 +291,7 @@ impl<'a> GridItem<'a> {
             // A percentage form is cyclic while rows are sized (Chrome 148
             // sizes the row to the content), so only the percentage-free
             // forms resolve here.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)
                 if !crate::flex::has_percentage(&style.height) =>
             {
                 return self
@@ -307,7 +307,7 @@ impl<'a> GridItem<'a> {
             Length::Px(h) => *h,
             Length::Percent(p) if container_height > 0.0 => container_height * p / 100.0,
             l if is_font_or_viewport_relative(l) => self.layout_box.length_to_px(l, container_height),
-            l @ (Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_))
+            l @ (Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_))
                 if !crate::flex::has_percentage(l) =>
             {
                 self.layout_box.length_to_px(l, container_height)
@@ -4697,7 +4697,7 @@ fn length_min_width_border_box(item: &LayoutBox) -> Option<f32> {
     let min_width = match &style.min_width {
         Length::Auto | Length::FitContent | Length::Percent(_) => return None,
         Length::Calc(sum) if sum.percent != 0.0 => return None,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => return None,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => return None,
         length => item.length_to_px(length, 0.0),
     };
     let padding_border = horizontal_padding_border(style);
@@ -5435,7 +5435,7 @@ fn definite_len(b: &LayoutBox, l: &Length) -> Option<f32> {
         // GR4: `min()`/`max()`/`clamp()` with no percentage resolve through
         // the same `length_to_px` that places the item, so the row and the
         // item agree (`height: min(100vh, 500px)` alone made a 0 row).
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) if !crate::flex::has_percentage(l) => {
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) if !crate::flex::has_percentage(l) => {
             Some(b.length_to_px(l, 0.0))
         }
         _ => None,
@@ -6481,7 +6481,7 @@ fn length_has_percent(l: &Length) -> bool {
     match l {
         Length::Percent(_) => true,
         Length::Calc(sum) => sum.percent != 0.0,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => true,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => true,
         _ => false,
     }
 }
@@ -6537,7 +6537,7 @@ fn apply_justify_self(
     let definite = |l: &Length| match l {
         Length::Auto | Length::FitContent | Length::Percent(_) => None,
         Length::Calc(sum) if sum.percent != 0.0 => None,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => None,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => None,
         l => Some(child.length_to_px(l, 0.0)),
     };
     let own = {

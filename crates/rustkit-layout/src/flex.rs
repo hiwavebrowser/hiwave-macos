@@ -299,6 +299,7 @@ pub(crate) fn has_percentage(l: &Length) -> bool {
         Length::Calc(sum) => sum.percent != 0.0,
         Length::Min(pair) | Length::Max(pair) => has_percentage(&pair.0) || has_percentage(&pair.1),
         Length::Clamp(t) => has_percentage(&t.0) || has_percentage(&t.1) || has_percentage(&t.2),
+        Length::Round(r) => has_percentage(&r.value) || has_percentage(&r.step) || has_percentage(&r.plus),
         _ => false,
     }
 }
@@ -315,7 +316,7 @@ fn definite_height_px(b: &LayoutBox, l: &Length) -> Option<f32> {
         Length::Px(v) => Some(*v),
         Length::Auto | Length::FitContent | Length::Percent(_) => None,
         l if crate::grid::is_font_or_viewport_relative(l) => Some(b.length_to_px(l, 0.0)),
-        Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+        Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)
             if !has_percentage(l) =>
         {
             Some(b.length_to_px(l, 0.0))
@@ -3989,7 +3990,7 @@ fn main_size_is_auto(length: &Length, resolved: f32, main_is_definite: bool) -> 
     match length {
         Length::Auto | Length::FitContent => true,
         Length::Percent(_) => !main_is_definite || resolved == 0.0,
-        Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_) => resolved == 0.0,
+        Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => resolved == 0.0,
         _ => false,
     }
 }

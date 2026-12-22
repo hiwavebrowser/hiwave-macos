@@ -583,6 +583,64 @@ pub enum Length {
     /// A `calc()` that reduces to a single unit is NOT this variant — see
     /// `CalcSum::into_length`.
     Calc(Box<CalcSum>),
+    /// `round()`, `mod()` or `rem()`, scaled and added to: what a `calc()` around one comes to.
+    Round(Box<Stepped>),
+}
+
+/// `scale * f(value, step) + plus`, where `f` is a stepped-value function (css-values-4 §10.3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stepped {
+    pub how: Step,
+    pub value: Length,
+    pub step: Length,
+    pub scale: f32,
+    pub plus: Length,
+}
+
+/// The stepped-value functions: `round()` by its strategy, `mod()` and `rem()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Nearest,
+    Up,
+    Down,
+    ToZero,
+    Mod,
+    Rem,
+}
+
+impl Step {
+    /// The function on numbers. A zero step or an infinite value has no answer, which a length uses as 0; an infinite
+    /// step rounds to 0 or away to infinity (css-values-4 §10.3.1).
+    pub fn apply(self, value: f32, step: f32) -> f32 {
+        let out = match self {
+            Step::Mod if step.is_infinite() => {
+                if value.is_sign_negative() == step.is_sign_negative() || value == 0.0 { value } else { f32::NAN }
+            }
+            Step::Rem if step.is_infinite() => value,
+            Step::Mod => value - (value / step).floor() * step,
+            Step::Rem => value % step,
+            _ => {
+                let step = step.abs();
+                if step.is_infinite() {
+                    match self {
+                        Step::Up if value > 0.0 => f32::INFINITY,
+                        Step::Down if value < 0.0 => f32::NEG_INFINITY,
+                        _ => 0.0,
+                    }
+                } else {
+                    let steps = value / step;
+                    step * match self {
+                        Step::Up => steps.ceil(),
+                        Step::Down => steps.floor(),
+                        Step::ToZero => steps.trunc(),
+                        // Halfway goes up, towards positive infinity.
+                        _ => (steps + 0.5).floor(),
+                    }
+                }
+            }
+        };
+        if out.is_nan() { 0.0 } else { out }
+    }
 }
 
 /// One corner of `border-radius`: the two radii of its quarter ellipse
@@ -627,7 +685,8 @@ impl Length {
             | Length::FitContent
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_) => return None,
+            | Length::Clamp(_)
+            | Length::Round(_) => return None,
         }
         Some(sum)
     }
@@ -727,6 +786,12 @@ impl Length {
                 // css-values-4 §10.1: max(MIN, min(VAL, MAX)), so MIN wins
                 // over a smaller MAX. `f32::clamp` panics there.
                 pref.min(max_val).max(min_val)
+            }
+            Length::Round(r) => {
+                let px = |l: &Length| {
+                    l.to_px_with_viewport(font_size, root_font_size, container_size, viewport_width, viewport_height)
+                };
+                r.scale * r.how.apply(px(&r.value), px(&r.step)) + px(&r.plus)
             }
             Length::Calc(sum) => {
                 sum.px
@@ -4656,6 +4721,12 @@ pub fn parse_length(value: &str) -> Option<Length> {
         ))));
     }
 
+    for name in ["round", "mod", "rem"] {
+        if let Some(inner) = function_body(value, name) {
+            return parse_stepped(inner, name);
+        }
+    }
+
     if let Some(inner) = function_body(value, "calc") {
         // One pass over the body, math functions among its terms included
         // (`calc(min(100px, 50%) + 10px)`). A single value collapses to its
@@ -5028,6 +5099,35 @@ fn parse_min_max(inner: &str, is_min: bool) -> Option<Length> {
     bounded_math(level.pop()?)
 }
 
+/// `round(<strategy>?, A, B?)`, `mod(A, B)` or `rem(A, B)` over lengths (css-values-4 §10.3). Without `B`, `round()` takes
+/// only a number, so for a length it is invalid.
+fn parse_stepped(inner: &str, name: &str) -> Option<Length> {
+    let mut args = math_function_args(inner)?;
+    let how = match name {
+        "mod" => Step::Mod,
+        "rem" => Step::Rem,
+        _ => {
+            let strategy = match args.first()?.trim().to_ascii_lowercase().as_str() {
+                "nearest" => Some(Step::Nearest),
+                "up" => Some(Step::Up),
+                "down" => Some(Step::Down),
+                "to-zero" => Some(Step::ToZero),
+                _ => None,
+            };
+            if strategy.is_some() {
+                args.remove(0);
+            }
+            strategy.unwrap_or(Step::Nearest)
+        }
+    };
+    let [value, step] = <[&str; 2]>::try_from(args).ok()?;
+    let (value, step) = (parse_math_arg(value)?, parse_math_arg(step)?);
+    if let (Length::Px(value), Length::Px(step)) = (&value, &step) {
+        return Some(Length::Px(how.apply(*value, *step)));
+    }
+    bounded_math(Length::Round(Box::new(Stepped { how, value, step, scale: 1.0, plus: Length::Px(0.0) })))
+}
+
 /// How deep a tree of min()/max()/clamp() nodes may be. Resolving one and
 /// dropping it recurse once per level, so this bounds both. Chrome's
 /// nesting limit (100 levels of parentheses, `MATH_MAX_NESTING`) is the
@@ -5041,6 +5141,7 @@ fn math_depth(l: &Length) -> usize {
     match l {
         Length::Min(p) | Length::Max(p) => 1 + math_depth(&p.0).max(math_depth(&p.1)),
         Length::Clamp(t) => 1 + math_depth(&t.0).max(math_depth(&t.1)).max(math_depth(&t.2)),
+        Length::Round(r) => 1 + math_depth(&r.value).max(math_depth(&r.step)).max(math_depth(&r.plus)),
         _ => 1,
     }
 }
@@ -5069,6 +5170,7 @@ fn math_nodes(l: &Length) -> usize {
     match l {
         Length::Min(p) | Length::Max(p) => 1 + math_nodes(&p.0) + math_nodes(&p.1),
         Length::Clamp(t) => 1 + math_nodes(&t.0) + math_nodes(&t.1) + math_nodes(&t.2),
+        Length::Round(r) => 1 + math_nodes(&r.value) + math_nodes(&r.step) + math_nodes(&r.plus),
         _ => 1,
     }
 }
@@ -5096,6 +5198,11 @@ fn math_add(a: Length, b: Length, sign: f32) -> Option<Length> {
                 math_add(v, b.clone(), sign)?,
                 math_add(hi, b, sign)?,
             )))
+        }
+        // Rounding does not commute with adding: the other operand waits outside it.
+        Length::Round(mut r) => {
+            r.plus = math_add(std::mem::take(&mut r.plus), b, sign)?;
+            Length::Round(r)
         }
         a if a.to_calc_sum().is_some() => {
             // `a` is a sum and `b` a function: a + sign*b, with sign*b
@@ -5130,6 +5237,11 @@ fn math_scale(a: Length, k: f32) -> Option<Length> {
             } else {
                 return bounded_math(Length::Min(Box::new((lo, Length::Max(Box::new((v, hi)))))));
             }
+        }
+        Length::Round(mut r) => {
+            r.scale *= k;
+            r.plus = math_scale(std::mem::take(&mut r.plus), k)?;
+            Length::Round(r)
         }
         _ => return None,
     })
@@ -5168,7 +5280,7 @@ fn parse_math_unit(input: &str) -> Option<Length> {
     if let Some(inner) = s.strip_prefix('(') {
         return parse_math_sum(inner.strip_suffix(')')?);
     }
-    if ["min(", "max(", "clamp(", "calc("].iter().any(|f| s.starts_with(f)) {
+    if ["min(", "max(", "clamp(", "calc(", "round(", "mod(", "rem("].iter().any(|f| s.starts_with(f)) {
         return parse_length(s);
     }
     parse_calc_unit(s).map(CalcSum::into_length)
@@ -6052,6 +6164,22 @@ mod tests {
         assert_ne!(parse_length("fit-content"), Some(Length::Auto));
         // Content-sized like auto everywhere that resolves a used value.
         assert_eq!(Length::FitContent.to_px(16.0, 16.0, 500.0), 0.0);
+    }
+
+    /// css-values-4 §10.3.1: an infinite or zero step, which no authored px value reaches without `infinity`.
+    #[test]
+    fn stepping_by_zero_or_infinity() {
+        let inf = f32::INFINITY;
+        assert_eq!(Step::Nearest.apply(20.0, 0.0), 0.0);
+        assert_eq!(Step::Mod.apply(20.0, 0.0), 0.0);
+        assert_eq!(Step::Nearest.apply(20.0, inf), 0.0);
+        assert_eq!(Step::Up.apply(20.0, inf), inf);
+        assert_eq!(Step::Up.apply(-20.0, inf), 0.0);
+        assert_eq!(Step::Down.apply(-20.0, inf), -inf);
+        assert_eq!(Step::Mod.apply(20.0, inf), 20.0);
+        assert_eq!(Step::Mod.apply(-20.0, inf), 0.0);
+        assert_eq!(Step::Rem.apply(-20.0, inf), -20.0);
+        assert_eq!(Step::Down.apply(inf, 5.0), inf);
     }
 
     #[test]
