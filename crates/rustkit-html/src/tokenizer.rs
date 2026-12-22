@@ -103,6 +103,11 @@ pub enum Token {
     /// A run of text, never empty. One run of the source may come as several.
     Characters(String),
     Comment(String),
+    /// `<?target data>` (Chrome 148).
+    ProcessingInstruction {
+        target: String,
+        data: String,
+    },
     Eof,
 }
 
@@ -269,8 +274,7 @@ impl Tokenizer {
     }
 
     /// The next token, or `None` when the input ends inside one and more may
-    /// come. `foreign`: the adjusted current node is not an HTML element, so
-    /// `<![CDATA[` opens a CDATA section.
+    /// come. `foreign`: `<![CDATA[` opens a CDATA section here.
     pub fn next_token(&mut self, foreign: bool) -> Option<Token> {
         loop {
             let rest = &self.input[self.pos..];
@@ -389,8 +393,7 @@ impl Tokenizer {
                     self.bogus_comment(rest, 2)
                 }
             }
-            // `<?lit$1$>` is a comment whose data is `?lit$1$` (Chrome 148).
-            b'?' => self.bogus_comment(rest, 1),
+            b'?' => self.processing_instruction(rest),
             _ => self.tag(rest, 1, false),
         }
     }
@@ -454,6 +457,29 @@ impl Tokenizer {
         }
         let token = if end_tag { Token::EndTag { name } } else { Token::StartTag { name, attrs, self_closing } };
         (at + 1, Read::Token(token))
+    }
+
+    /// `<?` at the start of `rest`, as Chrome 148 reads it: a processing
+    /// instruction when a name of letters, digits and `-` follows, else a
+    /// comment: `<?lit$1$>` is one whose data is `?lit$1$`, and `<?xml ...>`
+    /// and `<?xml-stylesheet ...>` are too.
+    fn processing_instruction(&self, rest: &str) -> (usize, Read) {
+        let body = &rest[2..];
+        let name_len = until(body.as_bytes(), 0, |b| !b.is_ascii_alphanumeric() && b != b'-').unwrap_or(body.len());
+        let (name, after) = body.split_at(name_len);
+        let named = name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && after.as_bytes().first().is_none_or(|b| is_space(*b) || matches!(b, b'?' | b'>'));
+        if body.is_empty() {
+            return (0, Read::Partial);
+        }
+        if !named || name.eq_ignore_ascii_case("xml") || name.eq_ignore_ascii_case("xml-stylesheet") {
+            return self.bogus_comment(rest, 1);
+        }
+        // The end of the file inside one drops it.
+        let Some(len) = after.find('>') else { return (0, Read::Partial) };
+        let data = trim_space(&after[..len]);
+        let data = no_nulls(data.strip_suffix('?').unwrap_or(data)).into_owned();
+        (2 + name_len + len + 1, Read::Token(Token::ProcessingInstruction { target: name.to_ascii_lowercase(), data }))
     }
 
     /// Everything up to the first `>` or the end of the file.

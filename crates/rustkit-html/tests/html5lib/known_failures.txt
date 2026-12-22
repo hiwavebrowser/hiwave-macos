@@ -3,3 +3,20 @@ tree/webkit02.dat:45  <selectedcontent> is not implemented: the element copies t
 tree/webkit02.dat:46  <selectedcontent> is not implemented: the element copies the selected option
 tree/webkit02.dat:47  <selectedcontent> is not implemented: the element copies the selected option
 tree/webkit02.dat:48  <selectedcontent> is not implemented: the element copies the selected option
+tree/html5test-com.dat:12  Chrome 148 makes a processing instruction
+tree/noscript01.dat:13  Chrome 148 ends the noscript at <head>
+tree/tests1.dat:40  Chrome 148 makes nothing
+tree/tests1.dat:44  Chrome 148 makes a processing instruction
+tree/tests1.dat:47  Chrome 148 makes a processing instruction
+tree/tests_innerHTML_1.dat:76  Chrome 148 keeps the input
+tokenizer/test2.jsonl:32  Chrome 148 makes a processing instruction
+tokenizer/test2.jsonl:33  Chrome 148 makes a processing instruction
+tokenizer/test3.jsonl:1159  Chrome 148 drops a processing instruction the file ends in
+tokenizer/test3.jsonl:1181  Chrome 148 drops a processing instruction the file ends in
+tokenizer/test3.jsonl:1182  Chrome 148 drops a processing instruction the file ends in
+tokenizer/test3.jsonl:1183  Chrome 148 drops a processing instruction the file ends in
+tokenizer/test3.jsonl:1184  Chrome 148 drops a processing instruction the file ends in
+tokenizer/test3.jsonl:1186  Chrome 148 drops a processing instruction the file ends in
+tokenizer/test3.jsonl:1187  Chrome 148 drops a processing instruction the file ends in
+tokenizer/test3.jsonl:1188  Chrome 148 drops a processing instruction the file ends in
+tokenizer/test3.jsonl:1189  Chrome 148 drops a processing instruction the file ends in

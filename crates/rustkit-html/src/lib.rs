@@ -42,6 +42,8 @@ pub trait TreeSink {
 
     fn create_comment(&mut self, data: String) -> Self::NodeId;
 
+    fn create_processing_instruction(&mut self, target: String, data: String) -> Self::NodeId;
+
     fn append(&mut self, parent: &Self::NodeId, child: Self::NodeId);
 
     /// Put `child` before `sibling`, which has a parent.

@@ -299,3 +299,48 @@ fn end_tags_do_not_nest_a_paragraph_without_bound() {
     }
     assert!(deepest <= 1100, "{deepest} deep");
 }
+
+fn body_of(html: &str) -> String {
+    let tree = support::document(&format!("<body>{html}"));
+    tree.brief_of(tree.find("body").unwrap())
+}
+
+/// Chrome for Testing 148.0.7778.216 on the same markup.
+#[test]
+fn processing_instructions_as_chrome_148() {
+    for (html, wanted) in [
+        ("<?something>", "<?something >"),
+        ("<?something good>", "<?something good>"),
+        ("<?a$><?b$><?good?>", "<!--?a$-->,<!--?b$-->,<?good >"),
+        ("<?hey   there?>", "<?hey there>"),
+        ("<?hey?there>", "<?hey ?there>"),
+        ("<?something ? >", "<?something ? >"),
+        ("<?t d > ?>", "<?t d >,\" ?>\""),
+        ("<?all-KINDS-of-CaSeS data>", "<?all-kinds-of-cases data>"),
+        ("<?user_name data>", "<!--?user_name data-->"),
+        ("<?xml version=1>", "<!--?xml version=1-->"),
+        ("<?XML-stylesheet>", "<!--?XML-stylesheet-->"),
+        ("<?1st>", "<!--?1st-->"),
+        ("<?-a>", "<!--?-a-->"),
+        ("<?lit$123456789$>", "<!--?lit$123456789$-->"),
+        ("<?start", ""),
+        ("<?start data", ""),
+        ("<?", ""),
+        ("<? ", "<!--? -->"),
+        ("<?xml version", "<!--?xml version-->"),
+        ("<table><tr><?something></tr></table>", "table(tbody(tr(<?something >)))"),
+        ("<textarea><?something></textarea>", "textarea(\"<?something>\")"),
+    ] {
+        assert_eq!(body_of(html), wanted, "{html}");
+    }
+}
+
+/// Where Chrome 148 is not the standard of today.
+#[test]
+fn cdata_and_search_as_chrome_148() {
+    assert_eq!(body_of("<svg><![CDATA[x]]></svg>"), "svg(\"x\")");
+    assert_eq!(body_of("<svg><title><![CDATA[x]]>"), "svg(title(<!--[CDATA[x]]-->))");
+    assert_eq!(body_of("<math><mtext><![CDATA[x]]>"), "math(mtext(<!--[CDATA[x]]-->))");
+    assert_eq!(body_of("<a><search>x</a>y"), "a(search(\"x\")),\"y\"");
+    assert_eq!(support::fragment("<input><option>", "select").brief(), "input,option");
+}

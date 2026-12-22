@@ -10,6 +10,7 @@ pub enum Kind {
     Element(String, Namespace, Vec<(String, String)>),
     Text(String),
     Comment(String),
+    Instruction(String, String),
 }
 
 pub struct Node {
@@ -84,6 +85,7 @@ impl Tree {
                 }
                 Kind::Text(data) => lines.push(format!("{indent}\"{data}\"")),
                 Kind::Comment(data) => lines.push(format!("{indent}<!-- {data} -->")),
+                Kind::Instruction(target, data) => lines.push(format!("{indent}<?{target} {data}>")),
                 Kind::Element(name, namespace, attrs) => {
                     let prefix = match namespace {
                         Namespace::Html => "",
@@ -134,6 +136,7 @@ impl Tree {
                 Kind::Doctype(name, ..) => format!("<!{name}>"),
                 Kind::Text(data) => format!("{data:?}"),
                 Kind::Comment(data) => format!("<!--{data}-->"),
+                Kind::Instruction(target, data) => format!("<?{target} {data}>"),
                 Kind::Element(name, ..) if self.nodes[*c].children.is_empty() => name.clone(),
                 Kind::Element(name, ..) => format!("{name}({})", self.brief_of(*c)),
             })
@@ -168,6 +171,7 @@ impl Tree {
                 Kind::Text(data) if data.trim().is_empty() => {}
                 Kind::Text(data) => events.push(format!("text:{}", data.trim())),
                 Kind::Comment(data) => events.push(format!("comment:{data}")),
+                Kind::Instruction(target, _) => events.push(format!("instruction:{target}")),
                 Kind::Element(name, _, attrs) => {
                     let list: Vec<String> =
                         attrs.iter().map(|(k, v)| if v.is_empty() { k.clone() } else { format!("{k}={v}") }).collect();
@@ -208,6 +212,10 @@ impl TreeSink for Tree {
 
     fn create_comment(&mut self, data: String) -> usize {
         self.add(Kind::Comment(data))
+    }
+
+    fn create_processing_instruction(&mut self, target: String, data: String) -> usize {
+        self.add(Kind::Instruction(target, data))
     }
 
     fn append(&mut self, parent: &usize, child: usize) {

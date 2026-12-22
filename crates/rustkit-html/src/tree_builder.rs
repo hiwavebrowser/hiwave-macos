@@ -80,7 +80,7 @@ enum Mode {
 }
 
 /// Facts about an element that depend only on its name and namespace, looked
-/// up once when it is opened.
+/// up once when it is opened. `search` is not special in Chrome 148.
 mod class {
     /// The "special" category (§13.2.4.2).
     pub const SPECIAL: u8 = 1;
@@ -110,7 +110,7 @@ fn classify(name: &str, namespace: Namespace, html_annotation: bool) -> u8 {
             | "fieldset" | "figcaption" | "figure" | "footer" | "form" | "frame" | "frameset" | "h1" | "h2" | "h3"
             | "h4" | "h5" | "h6" | "head" | "header" | "hgroup" | "hr" | "iframe" | "img" | "input" | "keygen"
             | "link" | "listing" | "main" | "menu" | "meta" | "nav" | "noembed" | "noframes" | "noscript" | "ol"
-            | "param" | "plaintext" | "pre" | "script" | "search" | "section" | "source" | "style" | "summary"
+            | "param" | "plaintext" | "pre" | "script" | "section" | "source" | "style" | "summary"
             | "textarea" | "title" | "track" | "ul" | "wbr" | "xmp" => SPECIAL,
             _ => 0,
         },
@@ -294,6 +294,9 @@ pub struct TreeBuilder<S: TreeSink> {
     head: Option<S::NodeId>,
     form: Option<S::NodeId>,
     scripting: bool,
+    /// The comment token being processed is a processing instruction with
+    /// this target.
+    instruction: Option<String>,
     /// The state the start tag just processed puts the tokenizer in.
     next_state: Option<TextState>,
 }
@@ -319,6 +322,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             head: None,
             form: None,
             scripting,
+            instruction: None,
             next_state: None,
         }
     }
@@ -354,7 +358,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         if let Some(state) = self.next_state.take() {
             tokenizer.set_state(state);
         }
-        while let Some(token) = tokenizer.next_token(self.adjusted_current_is_foreign()) {
+        while let Some(token) = tokenizer.next_token(self.takes_cdata()) {
             let done = token == Token::Eof;
             self.accept(token);
             if let Some(state) = self.next_state.take() {
@@ -380,7 +384,21 @@ impl<S: TreeSink> TreeBuilder<S> {
                 }
             }
         }
+        // It goes wherever a comment would.
+        if let Token::ProcessingInstruction { target, data } = token {
+            self.instruction = Some(target);
+            token = Token::Comment(data);
+        }
         self.process(token);
+        self.instruction = None;
+    }
+
+    /// The node for a comment token.
+    fn make_comment(&mut self, data: String) -> S::NodeId {
+        match self.instruction.take() {
+            Some(target) => self.sink.create_processing_instruction(target, data),
+            None => self.sink.create_comment(data),
+        }
     }
 
     // ---- The tree construction dispatcher (§13.2.6) ----
@@ -435,8 +453,12 @@ impl<S: TreeSink> TreeBuilder<S> {
         self.open.last().map(|e| (e.namespace, e.name.as_str(), e.class))
     }
 
-    fn adjusted_current_is_foreign(&self) -> bool {
-        self.adjusted_current().is_some_and(|(namespace, ..)| namespace != Namespace::Html)
+    /// Not at an integration point: Chrome 148 reads `<![CDATA[` as a comment
+    /// there.
+    fn takes_cdata(&self) -> bool {
+        self.adjusted_current().is_some_and(|(namespace, _, class)| {
+            namespace != Namespace::Html && class & (class::HTML_POINT | class::MATH_TEXT_POINT) == 0
+        })
     }
 
     fn foreign_rules_apply(&self, token: &Token) -> bool {
@@ -694,12 +716,12 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     fn insert_comment(&mut self, data: String) {
         let place = self.place_for_node();
-        let comment = self.sink.create_comment(data);
+        let comment = self.make_comment(data);
         self.put(place, comment);
     }
 
     fn comment_in(&mut self, parent: S::NodeId, data: String) {
-        let comment = self.sink.create_comment(data);
+        let comment = self.make_comment(data);
         self.put(Place::LastChildOf(parent), comment);
     }
 
@@ -1072,7 +1094,8 @@ impl<S: TreeSink> TreeBuilder<S> {
             Token::StartTag { ref name, .. } => match name.as_str() {
                 "html" => return self.in_body(token),
                 "basefont" | "bgsound" | "link" | "meta" | "noframes" | "style" => return self.in_head(token),
-                "head" | "noscript" => return,
+                "noscript" => return,
+                // `head` too ends it (Chrome 148).
                 _ => token,
             },
             Token::EndTag { ref name } => match name.as_str() {
@@ -1314,9 +1337,6 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.frameset_ok = false;
             }
             "input" => {
-                if self.fragment_context_is("select") {
-                    return;
-                }
                 if self.in_scope("select") {
                     self.pop_through("select");
                 }
