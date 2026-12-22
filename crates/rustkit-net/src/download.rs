@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use url::Url;
 
 use crate::download_name::{self, NameHints};
-use crate::{NetError, Request, ResourceLoader, Response};
+use crate::{NetError, Request, RequestId, ResourceLoader, Response};
 
 /// What the partial file's name ends with until the download is whole.
 pub const PARTIAL_SUFFIX: &str = ".hwdownload";
@@ -98,6 +98,9 @@ struct Adoption {
     stop: Arc<Notify>,
     on_event: OnDownloadEvent,
 }
+
+/// Whether a `Content-Type` is a media type the page can play.
+pub type Plays = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// What a navigation was answered with.
 #[derive(Debug)]
@@ -195,9 +198,12 @@ pub fn saves(status: StatusCode, headers: &HeaderMap) -> bool {
 /// it is a page, read whole and returned, or a file, whose open response waits for [`start`]. A URL that
 /// works once, or an order that must not be sent twice, is asked for once.
 ///
+/// `plays`: the media types the page can play. Such a response ends at its headers with an empty body: the
+/// player asks for the ranges it needs, as Chrome's does, and a film is not read into memory first.
+///
 /// The request runs on a thread of its own, because a file's connection outlives the page. Dropping this
 /// future ends it.
-pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request) -> Fetched {
+pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, plays: Plays) -> Fetched {
     let failed = |e: std::io::Error| Fetched::Response(Box::new(Err(e.into())));
     let (answer, answered) = oneshot::channel();
     let left = Leaving(Arc::new(Notify::new()));
@@ -207,7 +213,7 @@ pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request) -> Fe
             Ok(runtime) => runtime,
             Err(e) => return drop(answer.send(failed(e))),
         };
-        let gate = Arc::new(Gate { asked: request.url.clone(), answer: Mutex::new(Some(answer)), file: OnceLock::new(), adopted: Notify::new() });
+        let gate = Arc::new(Gate { request: request.id, plays, hops: Mutex::default(), asked: request.url.clone(), answer: Mutex::new(Some(answer)), file: OnceLock::new(), adopted: Notify::new() });
         let stopped = async {
             gate.adopted.notified().await;
             match gate.file.get() {
@@ -258,6 +264,10 @@ impl Drop for Leaving {
 
 /// Decides at a navigation's response headers whether it is a page or a file.
 struct Gate {
+    request: RequestId,
+    plays: Plays,
+    /// The redirects so far, for a response that is handed over at its headers.
+    hops: Mutex<Vec<(Url, StatusCode, HeaderMap)>>,
     asked: Url,
     answer: Mutex<Option<oneshot::Sender<Fetched>>>,
     file: OnceLock<(FileSink, Arc<Notify>)>,
@@ -270,8 +280,43 @@ impl Gate {
     }
 }
 
+impl Gate {
+    fn is_played(&self, status: StatusCode, headers: &HeaderMap) -> bool {
+        let content_type = headers.get(http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+        let lower = content_type.trim_start().to_ascii_lowercase();
+        let attached = headers
+            .get(http::header::CONTENT_DISPOSITION)
+            .is_some_and(|v| download_name::Disposition::parse(v.as_bytes()).attachment);
+        status.is_success() && !attached && (lower.starts_with("video/") || lower.starts_with("audio/")) && (self.plays)(content_type)
+    }
+}
+
 impl BodySink for Gate {
     fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
+        if status.is_redirection() {
+            self.hops.lock().unwrap_or_else(|e| e.into_inner()).push((url.clone(), status, headers.clone()));
+            return false;
+        }
+        if self.is_played(status, headers) {
+            let Some(answer) = self.answer().take() else { return false };
+            let hops = std::mem::take(&mut *self.hops.lock().unwrap_or_else(|e| e.into_inner()));
+            let (redirect_chain, redirect_headers) = hops.into_iter().map(|(url, status, headers)| ((url, status), headers)).unzip();
+            let _ = answer.send(Fetched::Response(Box::new(Ok(Response {
+                request_id: self.request,
+                url: url.clone(),
+                status,
+                content_type: headers.get(http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()),
+                content_length: None,
+                headers: headers.clone(),
+                from_cache: false,
+                encoded_body_size: None,
+                redirect_chain,
+                redirect_headers,
+                body: crate::ResponseBody::Empty,
+            }))));
+            // Taken, with no file set: the first byte ends the request.
+            return true;
+        }
         if !saves(status, headers) {
             return false;
         }

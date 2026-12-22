@@ -669,6 +669,8 @@ impl Engine {
                     i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
                 })
             });
+        // The person asked for this page: typed its address, or clicked.
+        let by_user = initiator.as_ref().is_none_or(|i| i.user);
         let request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
@@ -703,7 +705,9 @@ impl Engine {
             .map(|g| g.dropped_as(FailureStage::Cancelled, "navigation superseded"));
         let doc_fetch = wgate::bucket(wgate::HoldBucket::DocFetch);
         let asked = url.clone();
-        let fetch = download::fetch_document(Arc::clone(&self.loader), request);
+        let has_player = self.media_backend.is_some();
+        let plays = move |content_type: &str| has_player && !media::can_play_type(content_type).is_empty();
+        let fetch = download::fetch_document(Arc::clone(&self.loader), request, Arc::new(plays));
         let Some(fetched) = watch.unless_cancelled(fetch).await else {
             debug!(?id, %url, "Navigation cancelled during the document fetch");
             return Ok(());
@@ -790,7 +794,8 @@ impl Engine {
         }
 
         // A file that was not streamed: from the cache, or decoded (`Content-Encoding`).
-        if download::saves(status, &response.headers) {
+        let direct = direct_documents::of(&response.headers, plays).filter(|_| status.is_success());
+        if direct.is_none() && download::saves(status, &response.headers) {
             let headers = response.headers.clone();
             let Some(body) = watch.unless_cancelled(response.bytes()).await else {
                 return Ok(());
@@ -872,8 +877,21 @@ impl Engine {
         });
 
         // Parse HTML
+        let content_type = response
+            .as_ref()
+            .and_then(|r| r.headers.get(http::header::CONTENT_TYPE))
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         let html = match (error_page, response) {
             (Some(body), _) => body,
+            // A player or an image page asks for its URL itself.
+            (None, Some(_)) if direct.is_some_and(|d| !d.needs_text()) => {
+                if let Some(received) = received.take() {
+                    received.read(0);
+                }
+                String::new()
+            }
             // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
             // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
             (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
@@ -898,6 +916,10 @@ impl Engine {
                 }
             },
             (None, None) => String::new(),
+        };
+        let html = match direct {
+            Some(direct) => direct.markup(&html, &url, &content_type),
+            None => html,
         };
 
         drop(doc_fetch);
@@ -1027,6 +1049,10 @@ impl Engine {
             bindings
                 .set_document(document.clone())
                 .map_err(|e| EngineError::JsError(e.to_string()))?;
+            // A film or a song they asked for plays, with its sound.
+            if by_user && direct == Some(direct_documents::DirectDocument::Media) {
+                bindings.notify_user_activation();
+            }
 
             bindings
                 .set_location(&url)

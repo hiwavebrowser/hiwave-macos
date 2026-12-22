@@ -133,6 +133,7 @@ mod button_background_tests;
 #[cfg(test)]
 #[path = "tests/text_transform_layout_tests.rs"]
 mod text_transform_layout_tests;
+mod direct_documents;
 mod downloads;
 pub use downloads::PageDownload;
 pub use rustkit_net::download;

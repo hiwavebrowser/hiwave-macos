@@ -280,7 +280,7 @@ fn extended_value(value: &[u8]) -> Option<String> {
     encoding.decode_without_bom_handling_and_without_replacement(&bytes).map(|s| s.into_owned())
 }
 
-fn percent_decode(bytes: &[u8]) -> Vec<u8> {
+pub fn percent_decode(bytes: &[u8]) -> Vec<u8> {
     let hex = |b: Option<&u8>| b.and_then(|b| char::from(*b).to_digit(16)).map(|d| d as u8);
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

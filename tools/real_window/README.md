@@ -140,6 +140,7 @@ of a run (about a minute for all checks).
 | `dl1_links` | downloads | `dl1_links.html`: a `download` link and a link answered with an attachment, saved into the throwaway profile's Downloads folder | yes |
 | `dl2_files` | downloads | `dl2_link.html`: a revoked `blob:` URL, a hostile name, a 200 MB file, a file in a new tab | yes |
 | `dl2_ends` | downloads | `dl2_link.html`: Cancel, a lost connection, quitting while one runs | yes |
+| `dl3_direct` | direct media link | `dl2_link.html`, then `fixtures/media/color-steps.mp4` opened as a page | yes |
 | `h2` | H2 resize | `h2_resize.html`: a 200x100 px box and a 50% box | resize |
 | `h3` | H3 hover and press | `h3_hover.html`: one viewport-sized target with `:hover` and `:active` | yes |
 | `h4` | H4 images | `h4_images.html`: five flat-colour images | no |

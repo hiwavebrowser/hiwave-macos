@@ -197,6 +197,10 @@ fn zip(size: usize) -> ResponseTemplate {
     ResponseTemplate::new(200).insert_header("Content-Type", "application/zip").set_body_bytes(vec![b'z'; size])
 }
 
+fn nothing() -> Plays {
+    Arc::new(|_| false)
+}
+
 fn loader() -> Arc<ResourceLoader> {
     Arc::new(ResourceLoader::new(LoaderConfig::default()).unwrap())
 }
@@ -208,7 +212,7 @@ async fn a_navigations_file_is_saved_from_its_own_response() {
     let dir = tempfile::tempdir().unwrap();
     let url = Url::parse(&format!("{}/once", server.uri())).unwrap();
     for (n, request) in [Request::get(url.clone()), Request::post(url.clone(), Bytes::from_static(b"order=1"))].into_iter().enumerate() {
-        let Fetched::File(job) = fetch_document(loader(), request).await else { panic!("a zip is a file") };
+        let Fetched::File(job) = fetch_document(loader(), request, nothing()).await else { panic!("a zip is a file") };
         // The page may take its time: nothing is written, and the connection waits.
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(listing(dir.path()).len(), n);
@@ -223,7 +227,7 @@ async fn a_navigations_file_is_saved_from_its_own_response() {
 async fn a_page_is_returned_whole() {
     let server = serve("/p", ResponseTemplate::new(200).set_body_raw("<p>hi", "text/html")).await;
     let request = Request::get(Url::parse(&format!("{}/p", server.uri())).unwrap());
-    let Fetched::Response(response) = fetch_document(loader(), request).await else { panic!("a page") };
+    let Fetched::Response(response) = fetch_document(loader(), request, nothing()).await else { panic!("a page") };
     assert_eq!(response.unwrap().text().await.unwrap(), "<p>hi");
 }
 
@@ -248,7 +252,7 @@ const SOON: Duration = Duration::from_secs(5);
 async fn a_navigations_file_can_be_cancelled_or_never_taken() {
     let dir = tempfile::tempdir().unwrap();
     let (url, closed) = slow_zip();
-    let Fetched::File(job) = fetch_document(loader(), Request::get(url)).await else { panic!("a file") };
+    let Fetched::File(job) = fetch_document(loader(), Request::get(url), nothing()).await else { panic!("a file") };
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
     let id = start(loader(), job, dir.path().to_path_buf(), Arc::new(move |e| tx.lock().unwrap().send(e).unwrap()));
@@ -259,7 +263,7 @@ async fn a_navigations_file_can_be_cancelled_or_never_taken() {
     closed.recv_timeout(SOON).expect("the connection is closed");
 
     let (url, closed) = slow_zip();
-    drop(fetch_document(loader(), Request::get(url)).await);
+    drop(fetch_document(loader(), Request::get(url), nothing()).await);
     closed.recv_timeout(SOON).expect("a file nobody saves ends its request");
 }
 
@@ -273,7 +277,22 @@ async fn leaving_a_navigation_ends_its_request() {
         while std::io::Read::read(&mut socket, &mut [0u8; 4096]).is_ok_and(|n| n > 0) {}
         let _ = tell.send(());
     });
-    let left = tokio::time::timeout(Duration::from_millis(300), fetch_document(loader(), Request::get(url))).await;
+    let left = tokio::time::timeout(Duration::from_millis(300), fetch_document(loader(), Request::get(url), nothing())).await;
     assert!(left.is_err(), "the server never answers");
     closed.recv_timeout(SOON).expect("the connection is closed");
+}
+
+/// A film is handed over at its headers, with its redirects; one that cannot be played is a file.
+#[tokio::test(flavor = "multi_thread")]
+async fn media_the_page_plays_is_not_read_first() {
+    let clip = serve("/clip", ResponseTemplate::new(200).set_body_raw(vec![0u8; 5_000_000], "video/mp4")).await;
+    let end = format!("{}/clip", clip.uri());
+    let go = serve("/go", ResponseTemplate::new(302).insert_header("Location", end.as_str())).await;
+    let start = Url::parse(&format!("{}/go", go.uri())).unwrap();
+    let plays: Plays = Arc::new(|t| t == "video/mp4");
+    let Fetched::Response(response) = fetch_document(loader(), Request::get(start.clone()), plays).await else { panic!("played, not saved") };
+    let response = response.unwrap();
+    assert_eq!((response.url.as_str(), response.redirect_chain.as_slice()), (end.as_str(), &[(start.clone(), StatusCode::FOUND)][..]));
+    assert!(response.bytes().await.unwrap().is_empty());
+    assert!(matches!(fetch_document(loader(), Request::get(start), nothing()).await, Fetched::File(_)));
 }

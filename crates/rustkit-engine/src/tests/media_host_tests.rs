@@ -216,6 +216,9 @@ impl Page {
             ("/color-steps.mp4", "video/mp4", COLOR_STEPS.to_vec()),
             ("/again.mp4", "video/mp4", COLOR_STEPS.to_vec()),
             ("/next", "text/html", b"<p>next".to_vec()),
+            ("/a%20pic.png", "image/png", PIXEL.to_vec()),
+            ("/note.txt", "text/plain", b"a <b>b</b>\n  c".to_vec()),
+            ("/data.json", "application/json", br#"{"a": "<i>"}"#.to_vec()),
         ]);
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         engine.set_media_backend(host.map(|h| h as Arc<dyn MediaBackend>));
@@ -646,4 +649,40 @@ fn an_unanswered_command_keeps_the_media_busy() {
     page.pump();
     page.pump();
     assert!(!page.engine.views[&page.view].media.busy());
+}
+
+/// A 1x1 PNG.
+const PIXEL: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 248, 207, 80, 15, 0, 3, 134, 1, 128, 90, 52, 125, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+/// A link straight to a video, an image, a text or a JSON file shows it. Their bytes were parsed as HTML.
+#[test]
+fn a_direct_link_shows_what_it_names() {
+    let host = FakeHost::new(OnLoad::Ready);
+    let mut page = Page::open(Some(host.clone()), "<p>start");
+    let mut go = |path: &str, expr: &str| {
+        let url = Url::parse(&format!("http://127.0.0.1:{}{path}", page._server.port)).unwrap();
+        page.rt.block_on(page.engine.load_url(page.view, url)).expect("load");
+        for _ in 0..8 {
+            page.pump();
+        }
+        assert!(page.engine.take_downloads(page.view).is_empty(), "{path} is shown, not saved");
+        read(&mut page.engine, page.view, expr)
+    };
+    let video = "(function () { var v = document.querySelector('video'); return [v.controls, v.autoplay, v.paused, v.muted, v.videoWidth].join(); })()";
+    // No page started it, as for a typed address: it may play with its sound.
+    assert_eq!(go("/again.mp4", video), "true,true,false,false,64");
+    assert_eq!(host.players().len(), 1);
+    assert_eq!(go("/a%20pic.png", "document.title + '|' + document.querySelector('img').naturalWidth"), "a pic.png|1");
+    assert_eq!(go("/note.txt", "document.querySelector('pre').textContent === 'a <b>b</b>\\n  c'"), "true");
+    assert_eq!(go("/data.json", "document.querySelector('pre').textContent.length + '|' + document.querySelectorAll('i').length"), "12|0");
+}
+
+/// With no player for it, a video is a file to save.
+#[test]
+fn a_direct_video_nobody_plays_is_saved() {
+    let mut page = Page::open(None, "<p>start");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/again.mp4", page._server.port)).unwrap();
+    page.rt.block_on(page.engine.load_url(page.view, url)).expect("load");
+    assert_eq!(page.engine.take_downloads(page.view).len(), 1);
+    assert_eq!(read(&mut page.engine, page.view, "document.querySelector('p').textContent"), "start");
 }

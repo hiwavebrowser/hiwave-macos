@@ -169,6 +169,16 @@ class Fixture:
                            "hostile": 'attachment; filename="../../.dl1\u202etxt.command"'.encode().decode("latin-1")}.get(url.query)
                     how = {"Content_Disposition": how} if how else {}
                     return self.send(200, "text/plain", ("dl1 " + url.query).encode(), **how)
+                if url.path == "/dl3_clip.mp4":
+                    clip = (PAGES.parents[2] / "fixtures/media/color-steps.mp4").read_bytes()
+                    m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+                    if not m:
+                        return self.send(200, "video/mp4", clip, Accept_Ranges="bytes")
+                    with fixture.lock:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/dl3_clip.mp4 range"))
+                    first, last = int(m.group(1)), min(int(m.group(2) or len(clip) - 1), len(clip) - 1)
+                    return self.send(206, "video/mp4", clip[first:last + 1], Accept_Ranges="bytes",
+                                     Content_Range="bytes %d-%d/%d" % (first, last, len(clip)))
                 if url.path == "/dl1_big.zip":
                     # `size` bytes, `rate` a second, and the connection dropped after `cut` of them.
                     ask = {k: int(v[0]) for k, v in urllib.parse.parse_qs(url.query).items() if v[0].isdigit()}
@@ -1654,6 +1664,26 @@ class Driver:
                 return items[-1]
             time.sleep(0.2)
         return None
+
+    def dl3_direct(self):
+        """A click on a link straight to a video: the video plays in the tab, and nothing is saved."""
+        c = "dl3_direct"
+        folder = self.dl2_open(c, {"href": "/dl3_clip.mp4"})
+        if folder is None:
+            return
+        ranged = self.fixture.wait("/dl3_clip.mp4 range", 10, self.since)
+        self.expect(c, "the player asked for the video in ranges", ranged)
+        time.sleep(2)
+        self.expect(c, "nothing was saved", self.names(folder) == [] and self.dl2_items() == [], str(self.names(folder)))
+        urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
+        self.expect(c, "the tab is on the video", urls == ["/dl3_clip.mp4"], str(urls))
+        shot = self.capture(c, "video")
+        if shot is None:
+            return self.not_run(c, "the window shows the video on black", self.why_not("Screen Recording"))
+        img = shot[0]
+        black = sum(1 for p in img.resize((128, 83)).getdata() if max(p[:3]) < 24)
+        self.expect(c, "the window shows the video on black", black > 128 * 83 * 0.3 and
+                    len(img.resize((128, 83)).getcolors(maxcolors=100000)) > 10, "%d of %d black" % (black, 128 * 83))
 
     def dl2_files(self):
         """Downloads that end well: a blob: URL revoked at once, a hostile name, a 200 MB file, and a file in a new tab, which leaves no empty tab."""
@@ -3895,7 +3925,7 @@ class Driver:
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
-              "a2_chrome_navigate", "a2_chrome_typed_url", "dl1_links", "dl2_files", "dl2_ends", "a3_passthrough_click", "a3_dropdown_over_page",
+              "a2_chrome_navigate", "a2_chrome_typed_url", "dl1_links", "dl2_files", "dl2_ends", "dl3_direct", "a3_passthrough_click", "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
