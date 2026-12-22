@@ -25,6 +25,7 @@ use url::Url;
 mod addr;
 pub mod cookies;
 pub mod fetch_site;
+pub mod websocket;
 #[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
@@ -657,6 +658,18 @@ impl Client {
             _ => NegotiatedProtocol::Http1,
         };
         Ok((tls_stream, negotiated))
+    }
+
+    /// TLS that offers HTTP/1.1 alone: an `Upgrade` has no meaning in HTTP/2.
+    async fn connect_tls_http1(&self, host: &str, stream: TcpStream) -> Result<tokio_rustls::client::TlsStream<TcpStream>, HttpError> {
+        let server_name = ServerName::try_from(host.to_string())
+            .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
+        let mut config = (**self.tls_connector().await?.config()).clone();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        TlsConnector::from(Arc::new(config))
+            .connect(server_name, stream)
+            .await
+            .map_err(|e| HttpError::TlsError(e.to_string()))
     }
 
     /// Create a client builder.
