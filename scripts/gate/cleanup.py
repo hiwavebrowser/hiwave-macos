@@ -340,7 +340,7 @@ def sweep_targets(most_gb: int, want_free_gb: int, dry: bool) -> int:
         total -= all_[t]
         freed += all_[t]
     if over():
-        log("OVER BUDGET: build folders hold %d of %d GB, %d GB free of the %d wanted; what is left is in use" % (total // 1024, most_gb, free_gb(), want_free_gb))
+        (print if dry else log)("OVER BUDGET: build folders hold %d of %d GB, %d GB free of the %d wanted; what is left is in use" % (total // 1024, most_gb, free_gb(), want_free_gb))
     return freed
 
 
