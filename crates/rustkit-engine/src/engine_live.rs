@@ -693,8 +693,8 @@ impl Engine {
                         }
                         continue;
                     }
-                    // No content: the frame keeps its document, as a page does.
-                    Ok(response) if matches!(response.status.as_u16(), 204 | 205) => continue,
+                    // No content: a blank document, whatever type it names.
+                    Ok(response) if matches!(response.status.as_u16(), 204 | 205) => (String::new(), response.url.clone()),
                     Ok(response) if response.ok() => {
                         let (url, headers) = (response.url.clone(), response.headers.clone());
                         let body = response.bytes().await.unwrap_or_default();

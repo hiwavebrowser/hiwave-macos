@@ -27,7 +27,7 @@ fn site(path: &str, _: &str) -> (u16, &'static str, Vec<(&'static str, &'static 
         "/404-attached" => (404, "text/html", vec![attachment]),
         "/to-text" => (302, "text/html", vec![("Location", "/text")]),
         "/to-page" => (302, "text/plain", vec![("Location", "/page")]),
-        "/nothing" => return (204, "text/html", vec![], String::new()),
+        "/nothing" => return (204, "text/plain", vec![], String::new()),
         "/lines" => return (200, "text/plain", vec![], "\nsecond\n".into()),
         "/kept" => (200, "text/plain", vec![("Cache-Control", "max-age=600")]),
         "/frames" => {
@@ -179,7 +179,8 @@ fn an_iframe_follows_the_same_rules() {
     let kinds = "['page', 'text', 'json', 'xml', 'untyped', 'untyped-nosniff', 'attached', 'nothing'].map(function (f) { \
         var d = document.getElementById(f).contentDocument; \
         return f + ':' + (!d ? 'none' : d.getElementById('m') ? 'parsed' : d.querySelector('pre') ? 'text' : 'blank'); }).join(' ')";
-    let want = r#"String("page:parsed text:text json:text xml:text untyped:parsed untyped-nosniff:text attached:blank nothing:blank")"#;
+    // A frame answered with a file has no document here (Chrome's keeps its first, blank one).
+    let want = r#"String("page:parsed text:text json:text xml:text untyped:parsed untyped-nosniff:text attached:none nothing:blank")"#;
     let started = std::time::Instant::now();
     let mut seen = page.read(kinds);
     // Until it is right, and then a little longer: a late frame must not change it.
