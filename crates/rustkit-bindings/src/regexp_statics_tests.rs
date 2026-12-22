@@ -48,3 +48,21 @@ fn a_page_listener_the_bindings_call_still_sets_them() {
               [RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp.input].join('|')";
     assert_eq!(page(js), "c|l|cl|click");
 }
+
+/// #2168 R1: the page's other ways to run code are the page's too: a string timer, `new Function`,
+/// direct and indirect `eval`.
+#[test]
+fn a_string_timer_function_and_eval_are_the_pages_code() {
+    let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    bindings.set_document(Rc::new(Document::parse_html(PAGE).unwrap())).unwrap();
+    let read = |b: &DomBindings, js: &str| match b.evaluate_as_page_script(js) {
+        Ok(JsValue::String(s)) => s,
+        other => format!("{other:?}"),
+    };
+    bindings.evaluate_as_page_script("setTimeout(\"/(s)(t)/.test('st')\", 0)").unwrap();
+    bindings.run_timers(1000, 100).unwrap();
+    assert_eq!(read(&bindings, "RegExp.$1 + RegExp.$2"), "st", "a string timer");
+    assert_eq!(read(&bindings, "new Function(\"/(n)(f)/.test('nf')\")(); RegExp.$1 + RegExp.$2"), "nf");
+    assert_eq!(read(&bindings, "eval(\"/(d)(e)/.test('de')\"); RegExp.$1 + RegExp.$2"), "de");
+    assert_eq!(read(&bindings, "(0, eval)(\"/(i)(e)/.test('ie')\"); RegExp.$1 + RegExp.$2"), "ie");
+}

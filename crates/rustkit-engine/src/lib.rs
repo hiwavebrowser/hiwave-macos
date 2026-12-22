@@ -1698,6 +1698,9 @@ mod work_counters_tests;
 #[path = "tests/scroll_into_view_tests.rs"]
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/javascript_link_statics_tests.rs"]
+mod javascript_link_statics_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/inert_sheet_tests.rs"]
 mod inert_sheet_tests;
 #[cfg(all(test, feature = "headless"))]

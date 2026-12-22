@@ -275,6 +275,13 @@ fn w2_file(path: &str) -> Option<&'static str> {
              try { g(); postMessage(String(d)); } catch (e) { postMessage(String(d)); }"
         }
         "/err.js" => "self.onerror = function () { postMessage('self.onerror'); }; postMessage('ok');",
+        // REGEXP-STATICS-EMBEDDER: the worker's scripts are its own code, not the embedder's.
+        "/rx.js" => {
+            "/(w)(k)/.test('wk'); var main = RegExp.$1 + RegExp.$2;
+             importScripts('/rxlib.js'); var lib = RegExp.$1 + RegExp.$2;
+             setTimeout(\"/(t)(m)/.test('tm'); postMessage([main, lib, RegExp.$1 + RegExp.$2].join())\", 0);"
+        }
+        "/rxlib.js" => "/(l)(b)/.test('lb');",
         _ => return None,
     })
 }
@@ -324,6 +331,14 @@ fn observe(key: &str, file: &str, post: Option<&str>) -> serde_json::Value {
 fn chrome(key: &str) -> serde_json::Value {
     let all: serde_json::Value = serde_json::from_str(CHROME_W2).unwrap();
     all[key].clone()
+}
+
+/// #2168 R1/R2: a worker's script, the scripts it imports and its string timers set `RegExp.$1`, as
+/// any page script does (expected by the spec's reading, not measured in Chrome). The prelude ran them with `eval`, as the embedder's
+/// code, so a worker never saw a match of its own.
+#[test]
+fn a_workers_scripts_set_the_regexp_statics() {
+    assert_eq!(observe("rx", "/rx.js", None), serde_json::json!([["m", "wk,lb,tm"]]));
 }
 
 #[test]
