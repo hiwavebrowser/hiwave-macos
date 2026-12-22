@@ -6,7 +6,7 @@
  "open|true|true|true",
  "<span>x</span>|in",
  "<p>l</p>",
- "<p><template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\" shadowrootclonable=\"\">s<i></i></template>l</p>",
+ "<p><template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\" shadowrootclonable=\"\">s<b><template shadowrootmode=\"open\">no</template></b><div></div></template>l</p>",
  "<template shadowrootmode=\"closed\"><b>s</b></template>l|<b>s</b>",
  "true|<b>s</b>|",
  "null",
