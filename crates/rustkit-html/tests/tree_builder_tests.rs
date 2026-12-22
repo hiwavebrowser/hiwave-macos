@@ -1,0 +1,287 @@
+//! Tree construction, asserted on the walk of the finished tree.
+
+mod support;
+
+fn events_of(html: &str) -> Vec<String> {
+    support::document(html).events()
+}
+
+#[test]
+fn test_simple_document() {
+    let html = "<html><head></head><body></body></html>";
+    let result = events_of(html);
+    
+    assert!(result.contains(&"start:html".to_string()));
+    assert!(result.contains(&"start:head".to_string()));
+    assert!(result.contains(&"start:body".to_string()));
+}
+
+/// HTML §13.2.6.4.6 "after head", start tag `frameset`: insert the
+/// element and switch to "in frameset". No body is implied, so the
+/// frameset is a child of `html` (the document's body element, §3.1.3),
+/// not of an implicit `<body>`.
+#[test]
+fn frameset_after_head_is_a_child_of_html_without_an_implied_body() {
+    let html = "<html><head></head><frameset cols='*'><frame src='a'></frameset></html>";
+    let result = events_of(html);
+    assert!(
+        !result.iter().any(|e| e == "start:body"),
+        "a frameset document has no body: {:?}",
+        result
+    );
+    let end_head = result.iter().position(|e| e == "end:head").expect("end:head");
+    assert_eq!(result.get(end_head + 1).map(String::as_str), Some("start:frameset[cols=*]"));
+    assert_eq!(result.get(end_head + 2).map(String::as_str), Some("start:frame[src=a]"));
+}
+
+#[test]
+fn pre_drops_the_newline_right_after_its_start_tag_only() {
+    // HTML §13.2.6.4.7: `<pre>\n`: the first LF is ignored; every later
+    // one (and one after any other tag) is content.
+    let tree = support::document("<pre>\nfirst\n\nthird\n</pre><div>\nx</div>");
+    assert_eq!(tree.brief(), r#"html(head,body(pre("first\n\nthird\n"),div("\nx")))"#);
+}
+
+fn count(events: &[String], prefix: &str) -> usize {
+    events.iter().filter(|e| e.starts_with(prefix)).count()
+}
+
+/// HTML §13.2.6.4.7 "in body", start tag `body`: a parse error; the
+/// attributes go onto the existing body and NO element is created. A
+/// nested second body kept the UA `margin: 8px` on gmail's sign-in page
+/// (S11), pushing the page root to x=8.
+#[test]
+fn a_second_body_start_tag_creates_no_element() {
+    let events = events_of("<body class=a><body class=b id=x>hello</body>");
+    assert_eq!(count(&events, "start:body"), 1, "{:?}", events);
+    let body = events.iter().position(|e| e.starts_with("start:body")).unwrap();
+    assert_eq!(events[body], "start:body[class=a]", "{:?}", events);
+    // The text after the second tag lands in the one body.
+    assert_eq!(events.get(body + 1).map(String::as_str), Some("text:hello"), "{:?}", events);
+}
+
+/// Same with the second body deep inside content and after `</body>`.
+#[test]
+fn a_second_body_start_tag_anywhere_creates_no_element() {
+    for html in [
+        "<html><head></head><body><div><p>a<body id=y>b</p></div></body></html>",
+        "<html><body>a</body><body id=y>b</html>",
+        "<body>a<table><tr><td><body id=y>b</td></tr></table>",
+    ] {
+        let events = events_of(html);
+        assert_eq!(count(&events, "start:body"), 1, "{}: {:?}", html, events);
+    }
+}
+
+/// HTML §13.2.6.4.7 "in body", start tag `html`: a parse error; the
+/// attributes go onto the html element and no element is created. The
+/// same rule is reached from "before head", "in head", "after head",
+/// "after body" and "after after body".
+#[test]
+fn a_second_html_start_tag_creates_no_element() {
+    for html in [
+        "<html><body><html lang=en>x</body></html>",
+        "<html><head><html lang=en></head><body>x</body></html>",
+        "<html><html lang=en><head></head><body>x</body></html>",
+        "<html><head></head><html lang=en><body>x</body></html>",
+        "<html><body>x</body><html lang=en></html>",
+        "<html><body>x</body></html><html lang=en>",
+    ] {
+        let events = events_of(html);
+        assert_eq!(count(&events, "start:html"), 1, "{}: {:?}", html, events);
+        assert_eq!(count(&events, "start:body"), 1, "{}: {:?}", html, events);
+    }
+}
+
+/// "in frameset" and "after frameset" already route a start tag `html`
+/// to "in body": it merges and creates nothing there either.
+#[test]
+fn a_second_html_start_tag_in_a_frameset_document_creates_no_element() {
+    for html in [
+        "<html><frameset><html lang=en><frame></frameset></html>",
+        "<html><frameset></frameset><html lang=en></html>",
+    ] {
+        let events = events_of(html);
+        assert_eq!(count(&events, "start:html"), 1, "{}: {:?}", html, events);
+    }
+}
+
+#[test]
+fn test_implicit_tags() {
+    let html = "<p>Hello</p>";
+    let result = events_of(html);
+    
+    // Should have implicit html, head, body
+    assert!(result.contains(&"start:html".to_string()));
+    assert!(result.contains(&"start:body".to_string()));
+    assert!(result.contains(&"start:p".to_string()));
+}
+
+#[test]
+fn test_doctype() {
+    let html = "<!DOCTYPE html><html></html>";
+    let result = events_of(html);
+    
+    assert!(result.contains(&"doctype:html".to_string()));
+}
+
+#[test]
+fn test_nested_elements() {
+    let html = "<div><span>text</span></div>";
+    let result = events_of(html);
+    
+    assert!(result.contains(&"start:div".to_string()));
+    assert!(result.contains(&"start:span".to_string()));
+    assert!(result.contains(&"end:span".to_string()));
+    assert!(result.contains(&"end:div".to_string()));
+}
+
+#[test]
+fn test_void_elements() {
+    let html = "<p>Line 1<br>Line 2</p>";
+    let result = events_of(html);
+    
+    assert!(result.contains(&"start:br".to_string()));
+    // br should not have an end tag
+    assert!(!result.contains(&"end:br".to_string()));
+}
+
+#[test]
+fn test_malformed_nesting() {
+    let html = "<div><span></div></span>";
+    let result = events_of(html);
+    
+    // Should recover gracefully
+    assert!(!result.is_empty());
+}
+
+/// A raw-text element the "in head" rules opened from another mode
+/// keeps its characters and its own end tag in every mode (the spec's
+/// "text" insertion mode). Without the stack-depth guard, "in frameset"
+/// dropped the text and ignored `</noframes>`, so the next `</frameset>`
+/// closed the noframes and the frames landed inside it (#1120 / batch 76).
+#[test]
+fn noframes_in_a_frameset_keeps_its_text_and_end_tag() {
+    let events = events_of(
+        "<html><head></head><frameset cols='50%,50%'>\
+         <noframes>Your browser does not support frames.</noframes>\
+         <frame src='a.html'><frame src='b.html'></frameset></html>",
+    );
+    let start = events
+        .iter()
+        .position(|e| e == "start:noframes")
+        .expect("noframes opens");
+    assert_eq!(
+        events.get(start + 1).map(String::as_str),
+        Some("text:Your browser does not support frames."),
+        "frameset mode must not drop noframes text: {:?}",
+        events
+    );
+    assert_eq!(
+        events.get(start + 2).map(String::as_str),
+        Some("end:noframes"),
+        "frameset mode must honour </noframes>: {:?}",
+        events
+    );
+    let end = start + 2;
+    assert_eq!(
+        events.get(end + 1).map(String::as_str),
+        Some("start:frame[src=a.html]"),
+        "frames come after the closed noframes, not inside it: {:?}",
+        events
+    );
+    let frames = events
+        .iter()
+        .filter(|e| e.starts_with("start:frame["))
+        .count();
+    assert_eq!(frames, 2, "{:?}", events);
+    assert_eq!(count(&events, "end:noframes"), 1, "{:?}", events);
+}
+
+/// Same guard from "after frameset" and "after after frameset".
+#[test]
+fn noframes_after_a_frameset_keeps_its_text_and_end_tag() {
+    for html in [
+        "<html><frameset><frame src='a'></frameset><noframes>after <b>x</b></noframes></html>",
+        "<html><frameset><frame src='a'></frameset></html><noframes>late</noframes>",
+    ] {
+        let events = events_of(html);
+        let start = events
+            .iter()
+            .position(|e| e == "start:noframes")
+            .unwrap_or_else(|| panic!("noframes opens in {html}: {events:?}"));
+        let text = events.get(start + 1).map(String::as_str);
+        assert!(
+            text == Some("text:after <b>x</b>") || text == Some("text:late"),
+            "noframes text kept ({html}): {:?}",
+            events
+        );
+        assert_eq!(
+            events.get(start + 2).map(String::as_str),
+            Some("end:noframes"),
+            "</noframes> kept ({html}): {:?}",
+            events
+        );
+        // RAWTEXT: the `<b>` inside noframes is text, not an element.
+        assert_eq!(count(&events, "start:b"), 0, "{html}: {:?}", events);
+    }
+}
+
+/// A late `<style>` after `</head>` is put back into the head; its text
+/// and end tag must stay with it. Without the guard the first character
+/// implied a body inside the style (#1120 / earlier R1).
+#[test]
+fn a_style_after_head_keeps_its_text_and_end_tag_in_the_head() {
+    let events = events_of(
+        "<html><head><title>t</title></head><style>p{color:red}</style>\
+         <body><p>x</p><div>d</div></body></html>",
+    );
+    assert!(
+        events.iter().any(|e| e == "end:head"),
+        "head still closes: {:?}",
+        events
+    );
+    let style = events
+        .iter()
+        .position(|e| e == "start:style")
+        .expect("style opens");
+    assert_eq!(
+        events.get(style + 1).map(String::as_str),
+        Some("text:p{color:red}"),
+        "style text must not imply a body: {:?}",
+        events
+    );
+    assert_eq!(
+        events.get(style + 2).map(String::as_str),
+        Some("end:style"),
+        "{:?}",
+        events
+    );
+    // Body content is still body content.
+    assert!(events.iter().any(|e| e == "start:p"), "{:?}", events);
+    assert!(events.iter().any(|e| e == "start:div"), "{:?}", events);
+}
+
+/// `<noframes>` after `</head>` is the same raw-text path as `<style>`.
+#[test]
+fn a_noframes_after_head_keeps_its_text_in_the_head() {
+    let events = events_of(
+        "<html><head></head><noframes>n</noframes><body><p>x</p></body></html>",
+    );
+    let start = events
+        .iter()
+        .position(|e| e == "start:noframes")
+        .expect("noframes");
+    assert_eq!(
+        events.get(start + 1).map(String::as_str),
+        Some("text:n"),
+        "{:?}",
+        events
+    );
+    assert_eq!(
+        events.get(start + 2).map(String::as_str),
+        Some("end:noframes"),
+        "{:?}",
+        events
+    );
+}

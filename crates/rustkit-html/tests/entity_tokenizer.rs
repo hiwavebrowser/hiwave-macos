@@ -13,7 +13,7 @@ fn chrome_character_reference_cases() {
         let html = format!(
             "<p a='{source}' b=\"{source}\" c={source}>{source}</p><textarea>{source}</textarea>"
         );
-        let tokens = tokenize(&html).unwrap();
+        let tokens = tokenize(&html);
         let Token::StartTag { attrs, .. } = &tokens[0] else {
             panic!("expected p")
         };
@@ -27,7 +27,7 @@ fn chrome_character_reference_cases() {
         let actual: String = tokens
             .iter()
             .filter_map(|token| match token {
-                Token::Character(c) => Some(*c),
+                Token::Characters(c) => Some(c.as_str()),
                 _ => None,
             })
             .collect();
@@ -42,7 +42,7 @@ fn references_in_text_rcdata_and_attributes() {
     let html = format!(
         "<p a='{source}' b=\"{source}\" c={source}>{source}</p><textarea>{source}</textarea>"
     );
-    let tokens = tokenize(&html).unwrap();
+    let tokens = tokenize(&html);
     let Token::StartTag { attrs, .. } = &tokens[0] else {
         panic!("expected a start tag");
     };
@@ -52,7 +52,7 @@ fn references_in_text_rcdata_and_attributes() {
     let text: String = tokens
         .iter()
         .filter_map(|token| match token {
-            Token::Character(c) => Some(*c),
+            Token::Characters(c) => Some(c.as_str()),
             _ => None,
         })
         .collect();
@@ -67,7 +67,7 @@ fn entity_tokenizer_timing() {
         let mut samples = Vec::new();
         for _ in 0..31 {
             let start = std::time::Instant::now();
-            std::hint::black_box(tokenize(std::hint::black_box(&html)).unwrap());
+            std::hint::black_box(tokenize(std::hint::black_box(&html)));
             samples.push(start.elapsed());
         }
         samples.sort_unstable();

@@ -1,7 +1,7 @@
 use super::dirty_reach::{node_label, trace_dirty, write_kind, write_reach};
 use super::host::{DomHost, SharedDomHost};
 use super::node_info::{node_id, number_arg, string_arg};
-use super::serialize::{is_html_element, is_in_html_content};
+use super::serialize::is_html_element;
 use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType};
 use rustkit_js::JsValue;
@@ -257,7 +257,7 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 .map_or(0, |n| n.owner_document_id());
             let scripting = document.scripting() && owner == document.root().id.raw();
             let nodes = document
-                .parse_fragment_scripted(html, context, true, false, scripting)
+                .parse_fragment_in(html, rustkit_dom::FragmentContext::new(context), scripting)
                 .map_err(|_| "SyntaxError")?;
             let fragment = document.create_node(NodeType::DocumentFragment);
             fragment.set_owner(owner);
@@ -278,22 +278,6 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 // The parsed tree's NodeIds are its own: clone with an
                 // empty template table, then give its templates content.
                 doc.append_child(clone_node(document, &child, true, &mut HashMap::new()));
-            }
-            // An HTML document always has a body, but rustkit-html drops
-            // it (and the text) for text-only input; supply an empty one.
-            // A frameset document's body element is its frameset (§3.1.3).
-            if let Some(html) = doc
-                .children()
-                .into_iter()
-                .find(|n| n.tag_name() == Some("html"))
-            {
-                if !html.children().iter().any(|n| matches!(n.tag_name(), Some("body") | Some("frameset"))) {
-                    html.append_child(document.create_node(NodeType::Element {
-                        tag_name: String::from("body"),
-                        namespace: String::from("http://www.w3.org/1999/xhtml"),
-                        attributes: Default::default(),
-                    }));
-                }
             }
             adopt_template_contents(document, &doc, templates);
             return Ok((node_id(Some(doc)), DomDirty::Clean));
@@ -451,13 +435,7 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 || node.owner_document_id() != document.root().id.raw()
                 || (matches!(top.node_type, NodeType::Document) && !Rc::ptr_eq(&top, document.root()));
             let nodes = document
-                .parse_fragment_scripted(
-                    html,
-                    tag_name,
-                    is_in_html_content(&node),
-                    node.holds_svg_content(),
-                    document.scripting() && !inert,
-                )
+                .parse_fragment_in(html, node.fragment_context(), document.scripting() && !inert)
                 .map_err(|_| "SyntaxError")?;
             let templates = &mut host.templates.borrow_mut();
             let target = templates

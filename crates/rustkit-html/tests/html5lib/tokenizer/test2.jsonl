@@ -1,0 +1,45 @@
+{"input":"<!DOCTYPE>","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPEhtml>","output":[["DOCTYPE","html",null,null,true]]}
+{"input":"<!DOCTYPEfoo>","output":[["DOCTYPE","foo",null,null,true]]}
+{"input":"<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML Transitional 4.01//EN\">","output":[["DOCTYPE","html","-//W3C//DTD HTML Transitional 4.01//EN",null,true]]}
+{"input":"<!DOCTYPE html PUBLIC","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"<!DOCTYPE html PUBLIC '","output":[["DOCTYPE","html","",null,false]]}
+{"input":"<!DOCTYPE html PUBLIC 'x","output":[["DOCTYPE","html","x",null,false]]}
+{"input":"<!DOCTYPE html SYSTEM \"-//W3C//DTD HTML Transitional 4.01//EN\">","output":[["DOCTYPE","html",null,"-//W3C//DTD HTML Transitional 4.01//EN",true]]}
+{"input":"<!DOCTYPE html SYSTEM '-//W3C//DTD HTML Transitional 4.01//EN'>","output":[["DOCTYPE","html",null,"-//W3C//DTD HTML Transitional 4.01//EN",true]]}
+{"input":"<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML Transitional 4.01//EN\" \"-//W3C//DTD HTML Transitional 4.01//EN\">","output":[["DOCTYPE","html","-//W3C//DTD HTML Transitional 4.01//EN","-//W3C//DTD HTML Transitional 4.01//EN",true]]}
+{"input":"<!DOCTYPE html PUBLIC \">x","output":[["DOCTYPE","html","",null,false],["Character","x"]]}
+{"input":"<!DOCTYPE html PUBLIC '>x","output":[["DOCTYPE","html","",null,false],["Character","x"]]}
+{"input":"<!DOCTYPE html PUBLIC \"foo\" \">x","output":[["DOCTYPE","html","foo","",false],["Character","x"]]}
+{"input":"<!DOCTYPE html PUBLIC 'foo' '>x","output":[["DOCTYPE","html","foo","",false],["Character","x"]]}
+{"input":"<!DOCTYPE html ","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"&#0000;","output":[["Character","\ufffd"]]}
+{"input":"&#x0000;","output":[["Character","\ufffd"]]}
+{"input":"&#2225222;","output":[["Character","\ufffd"]]}
+{"input":"&#x1010FFFF;","output":[["Character","\ufffd"]]}
+{"input":"&#xD869;&#xDED6;","output":[["Character","\ufffd\ufffd"]]}
+{"input":"&#xaBcD;","output":[["Character","\uabcd"]]}
+{"input":"&;","output":[["Character","&;"]]}
+{"input":"<h a='&'>","output":[["StartTag","h",{"a":"&"}]]}
+{"input":"<a<b>","output":[["StartTag","a<b",{}]]}
+{"input":"<h/>","output":[["StartTag","h",{},true]]}
+{"input":"<br/>","output":[["StartTag","br",{},true]]}
+{"input":"<br foo='bar'/>","output":[["StartTag","br",{"foo":"bar"},true]]}
+{"input":"<h/a='b'>","output":[["StartTag","h",{"a":"b"}]]}
+{"input":"<h a=\"b\">","output":[["StartTag","h",{"a":"b"}]]}
+{"input":"</","output":[["Character","</"]]}
+{"input":"</1>","output":[["Comment","1"]]}
+{"input":"<?namespace>","output":[["Comment","?namespace"]]}
+{"input":"<?foo-->","output":[["Comment","?foo--"]]}
+{"input":"foo < bar","output":[["Character","foo < bar"]]}
+{"input":"\u0000","output":[["Character","\u0000"]]}
+{"input":"<!---x","output":[["Comment","-x"]]}
+{"input":"\nx\n&gt;\n","output":[["Character","\nx\n>\n"]]}
+{"input":"<h >","output":[["StartTag","h",{}]]}
+{"input":"<h a B=''>","output":[["StartTag","h",{"a":"","b":""}]]}
+{"input":"<h a \">","output":[["StartTag","h",{"a":"","\"":""}]]}
+{"input":"<h a '>","output":[["StartTag","h",{"a":"","'":""}]]}
+{"input":"a</>bc","output":[["Character","abc"]]}
+{"input":"a</><b>c","output":[["Character","a"],["StartTag","b",{}],["Character","c"]]}
+{"input":"a</><!--b-->c","output":[["Character","a"],["Comment","b"],["Character","c"]]}
+{"input":"a</></b>c","output":[["Character","a"],["EndTag","b"],["Character","c"]]}

@@ -1,13 +1,15 @@
-//! HTML tokenizer.
+//! HTML tokenizer (HTML §13.2.5).
 //!
-//! Implements a simplified but functional HTML5 tokenizer that handles
-//! the most common parsing scenarios.
+//! Every construct that starts with `<` or `&` is read whole or not at all:
+//! when the input so far ends inside one and more may come, the tokenizer
+//! goes back to its start and waits. The states of the standard inside a tag,
+//! comment or doctype are therefore positions in one function, not stored.
 
 use crate::entities;
-use crate::{ParseError, ParseResult};
+use std::borrow::Cow;
 
 /// A start tag's attributes, in source order. A name written twice keeps
-/// its first value and the later ones are dropped (HTML Â§13.2.5.33).
+/// its first value and the later ones are dropped (HTML §13.2.5.33).
 ///
 /// A list searched in order, which is fastest for the handful a tag has;
 /// past `NAME_SET_FROM` attributes the names are also kept in a set, so a
@@ -63,13 +65,12 @@ impl TagAttrs {
         self.0.is_empty()
     }
 
-    pub fn clear(&mut self) {
-        self.0.clear();
-        self.1 = None;
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = (&String, &String)> {
         self.0.iter().map(|(n, v)| (n, v))
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<(String, String)> {
+        self.0
     }
 }
 
@@ -81,1173 +82,591 @@ impl IntoIterator for TagAttrs {
     }
 }
 
-
 /// Token types emitted by the tokenizer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
-    /// DOCTYPE declaration
+    /// DOCTYPE declaration. `None` is a missing name or identifier.
     Doctype {
-        name: String,
-        public_id: String,
-        system_id: String,
+        name: Option<String>,
+        public_id: Option<String>,
+        system_id: Option<String>,
+        force_quirks: bool,
     },
-    /// Start tag (e.g., `<div>` or `<img />`)
     StartTag {
         name: String,
         attrs: TagAttrs,
         self_closing: bool,
     },
-    /// End tag (e.g., `</div>`)
-    EndTag { name: String },
-    /// Text content
-    Character(char),
-    /// Comment
+    EndTag {
+        name: String,
+    },
+    /// A run of text, never empty. One run of the source may come as several.
+    Characters(String),
     Comment(String),
-    /// End of file
     Eof,
 }
 
-/// Tokenization state.
+/// What the text the tokenizer is in may hold (the content states of
+/// HTML §13.2.5; the tree builder switches between them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
+pub enum TextState {
     Data,
-    TagOpen,
-    TagName,
-    EndTagOpen,
-    EndTagName,
-    SelfClosingStartTag,
-    AttributeName,
-    AttributeValue,
-    AttributeValueDoubleQuoted,
-    AttributeValueSingleQuoted,
-    AttributeValueUnquoted,
-    AfterAttributeName,
-    BeforeAttributeName,
-    MarkupDeclarationOpen,
-    CommentStart,
-    Comment,
-    CommentEnd,
-    CommentEndDash,
-    Doctype,
-    DoctypeName,
-    AfterDoctypeName,
-    AfterDoctypePublicKeyword,
-    BeforeDoctypePublicId,
-    DoctypePublicIdDoubleQuoted,
-    DoctypePublicIdSingleQuoted,
-    AfterDoctypePublicId,
-    BetweenDoctypePublicAndSystemIds,
-    AfterDoctypeSystemKeyword,
-    BeforeDoctypeSystemId,
-    DoctypeSystemIdDoubleQuoted,
-    DoctypeSystemIdSingleQuoted,
-    AfterDoctypeSystemId,
-    BogusDoctype,
-    BogusComment,
-    RawText,
+    /// `title`, `textarea`: character references, no tags.
     RcData,
+    /// `style` and the like: neither.
+    RawText,
     ScriptData,
+    /// Everything to the end of the file.
+    PlainText,
+    /// Inside `<![CDATA[` in foreign content.
+    CData,
+}
+
+/// The state an HTML element's content is tokenized in.
+pub(crate) fn content_state(tag_name: &str, scripting: bool) -> TextState {
+    match tag_name {
+        "title" | "textarea" => TextState::RcData,
+        "style" | "xmp" | "iframe" | "noembed" | "noframes" => TextState::RawText,
+        "noscript" if scripting => TextState::RawText,
+        "script" => TextState::ScriptData,
+        "plaintext" => TextState::PlainText,
+        _ => TextState::Data,
+    }
 }
 
 /// HTML tokenizer.
 pub struct Tokenizer {
-    input: Vec<char>,
+    /// The input not read yet starts at `pos`. Newlines are normalized.
+    input: String,
     pos: usize,
-    state: State,
-    return_state: Option<State>,
-    /// The name of the last emitted start tag (for RAWTEXT/RCDATA/ScriptData end tag matching)
-    last_start_tag_name: String,
-    /// The scripting flag (HTML Â§13.2.3.5): with it on, `<noscript>` holds
-    /// raw text, as `<style>` does.
-    scripting: bool,
-    current_tag_name: String,
-    current_attrs: TagAttrs,
-    current_attr_name: String,
-    current_attr_value: String,
-    self_closing: bool,
-    current_comment: String,
-    doctype_name: String,
-    doctype_public_id: String,
-    doctype_system_id: String,
-    tokens: Vec<Token>,
+    /// No more input will be fed.
+    ended: bool,
+    /// The last fed chunk ended in a CR: an LF that starts the next one is
+    /// the same newline.
+    after_cr: bool,
+    state: TextState,
+    /// The name an end tag must have to close RCDATA, RAWTEXT or script data.
+    last_start_tag: String,
+}
+
+/// The outcome of reading one construct.
+enum Read {
+    Token(Token),
+    /// Consumed input that makes no token.
+    Nothing,
+    /// The input ends inside it.
+    Partial,
+}
+
+fn is_space(b: u8) -> bool {
+    matches!(b, b'\t' | b'\n' | 0x0c | b' ')
+}
+
+/// Replace U+0000 with U+FFFD.
+fn no_nulls(s: &str) -> Cow<'_, str> {
+    if s.as_bytes().contains(&0) {
+        Cow::Owned(s.replace('\0', "\u{fffd}"))
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+fn lower_name(s: &str) -> String {
+    let mut name = no_nulls(s).into_owned();
+    name.make_ascii_lowercase();
+    name
+}
+
+fn starts_with_ignore_case(s: &[u8], prefix: &[u8]) -> bool {
+    s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+/// `name` then a byte that ends a tag name, at the start of `s`.
+fn is_named_tag(s: &[u8], name: &str) -> bool {
+    starts_with_ignore_case(s, name.as_bytes()) && s.get(name.len()).is_some_and(|b| is_space(*b) || matches!(b, b'/' | b'>'))
+}
+
+/// The first byte from `from` on that `stop` takes.
+fn until(bytes: &[u8], from: usize, stop: impl Fn(u8) -> bool) -> Option<usize> {
+    bytes[from..].iter().position(|b| stop(*b)).map(|n| from + n)
+}
+
+/// `s` without the whitespace it starts with.
+fn trim_space(s: &str) -> &str {
+    s.trim_start_matches(['\t', '\n', '\u{c}', ' '])
+}
+
+/// The quoted string `s` starts with after whitespace: its value, what
+/// follows it, and whether its quote is closed.
+fn quoted(s: &str) -> Option<(String, &str, bool)> {
+    let s = trim_space(s);
+    let quote = s.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inner = &s[1..];
+    Some(match inner.find(quote) {
+        Some(len) => (no_nulls(&inner[..len]).into_owned(), &inner[len + 1..], true),
+        None => (no_nulls(inner).into_owned(), "", false),
+    })
 }
 
 impl Tokenizer {
+    /// A tokenizer over a whole document.
     pub fn new(input: &str) -> Self {
+        let mut tokenizer = Self::streaming();
+        tokenizer.feed(input);
+        tokenizer.end();
+        tokenizer
+    }
+
+    /// A tokenizer with no input yet: `feed` it, then `end` it.
+    pub fn streaming() -> Self {
         Self {
-            input: input.chars().collect(),
+            input: String::new(),
             pos: 0,
-            state: State::Data,
-            return_state: None,
-            last_start_tag_name: String::new(),
-            scripting: false,
-            current_tag_name: String::new(),
-            current_attrs: TagAttrs::default(),
-            current_attr_name: String::new(),
-            current_attr_value: String::new(),
-            self_closing: false,
-            current_comment: String::new(),
-            doctype_name: String::new(),
-            doctype_public_id: String::new(),
-            doctype_system_id: String::new(),
-            tokens: Vec::new(),
+            ended: false,
+            after_cr: false,
+            state: TextState::Data,
+            last_start_tag: String::new(),
         }
     }
 
-    fn current_char(&self) -> Option<char> {
-        self.input.get(self.pos).copied()
-    }
-
-    fn peek_char(&self, offset: usize) -> Option<char> {
-        self.input.get(self.pos + offset).copied()
-    }
-
-    fn consume(&mut self) -> Option<char> {
-        let ch = self.current_char();
-        if ch.is_some() {
-            self.pos += 1;
+    /// Append input, with its newlines normalized (HTML §13.2.3.5).
+    pub fn feed(&mut self, mut text: &str) {
+        if self.after_cr && !text.is_empty() {
+            self.after_cr = false;
+            text = text.strip_prefix('\n').unwrap_or(text);
         }
-        ch
-    }
-
-    fn emit(&mut self, token: Token) {
-        self.tokens.push(token);
-    }
-
-    fn emit_current_comment(&mut self) {
-        let comment = std::mem::take(&mut self.current_comment);
-        self.emit(Token::Comment(comment));
-    }
-
-    fn emit_current_doctype(&mut self) {
-        let name = std::mem::take(&mut self.doctype_name);
-        let public_id = std::mem::take(&mut self.doctype_public_id);
-        let system_id = std::mem::take(&mut self.doctype_system_id);
-        self.emit(Token::Doctype {
-            name,
-            public_id,
-            system_id,
-        });
-    }
-
-    fn emit_current_tag(&mut self) {
-        if self.current_tag_name.is_empty() {
+        if self.pos > 0 {
+            self.input.drain(..self.pos);
+            self.pos = 0;
+        }
+        if !text.as_bytes().contains(&b'\r') {
+            self.input.push_str(text);
             return;
         }
-        // Save the tag name for RAWTEXT/RCDATA/ScriptData end tag matching
-        self.last_start_tag_name = self.current_tag_name.clone();
-
-        let tag = Token::StartTag {
-            name: std::mem::take(&mut self.current_tag_name),
-            attrs: std::mem::take(&mut self.current_attrs),
-            self_closing: self.self_closing,
-        };
-        self.self_closing = false;
-        self.emit(tag);
-    }
-
-    fn emit_current_end_tag(&mut self) {
-        if !self.current_tag_name.is_empty() {
-            let tag = Token::EndTag {
-                name: std::mem::take(&mut self.current_tag_name),
-            };
-            self.emit(tag);
+        self.after_cr = text.ends_with('\r');
+        self.input.reserve(text.len());
+        let mut lines = text.split('\r');
+        self.input.push_str(lines.next().unwrap_or(""));
+        for line in lines {
+            self.input.push('\n');
+            self.input.push_str(line.strip_prefix('\n').unwrap_or(line));
         }
     }
 
-    fn emit_current_attr(&mut self) {
-        if !self.current_attr_name.is_empty() {
-            let name = std::mem::take(&mut self.current_attr_name);
-            let value = std::mem::take(&mut self.current_attr_value);
-            self.current_attrs.push_first(name, value);
-        }
+    /// No more input will come.
+    pub fn end(&mut self) {
+        self.ended = true;
     }
 
-    pub fn tokenize(mut self) -> ParseResult<Vec<Token>> {
-        self.scan(|_| Ok(()))?;
-        Ok(self.tokens)
+    pub fn set_state(&mut self, state: TextState) {
+        self.state = state;
     }
 
-    pub(super) fn for_each_token(
-        mut self,
-        scripting: bool,
-        mut accept: impl FnMut(Token) -> ParseResult<()>,
-    ) -> ParseResult<()> {
-        self.scripting = scripting;
-        self.scan(|tokens| tokens.drain(..).try_for_each(&mut accept))?;
-        self.tokens.into_iter().try_for_each(accept)
+    /// The tag name that ends RCDATA, RAWTEXT or script data.
+    pub fn set_last_start_tag(&mut self, name: &str) {
+        self.last_start_tag.clear();
+        self.last_start_tag.push_str(name);
     }
 
-    fn scan(
-        &mut self,
-        mut flush_batch: impl FnMut(&mut Vec<Token>) -> ParseResult<()>,
-    ) -> ParseResult<()> {
-        // A state transition can emit several tokens (e.g. an unknown entity).
-        // Hand off complete transitions and reuse the vector on the parse path.
-        const BATCH_SIZE: usize = 256;
-        while self.pos < self.input.len() || self.state != State::Data {
-            match self.state {
-                State::Data => self.state_data(),
-                State::TagOpen => self.state_tag_open(),
-                State::TagName => self.state_tag_name(),
-                State::EndTagOpen => self.state_end_tag_open(),
-                State::EndTagName => self.state_end_tag_name(),
-                State::SelfClosingStartTag => self.state_self_closing_start_tag(),
-                State::BeforeAttributeName => self.state_before_attribute_name(),
-                State::AttributeName => self.state_attribute_name(),
-                State::AfterAttributeName => self.state_after_attribute_name(),
-                State::AttributeValue => self.state_attribute_value(),
-                State::AttributeValueDoubleQuoted => self.state_attribute_value_double_quoted(),
-                State::AttributeValueSingleQuoted => self.state_attribute_value_single_quoted(),
-                State::AttributeValueUnquoted => self.state_attribute_value_unquoted(),
-                State::MarkupDeclarationOpen => self.state_markup_declaration_open(),
-                State::CommentStart => self.state_comment_start(),
-                State::Comment => self.state_comment(),
-                State::CommentEnd => self.state_comment_end(),
-                State::CommentEndDash => self.state_comment_end_dash(),
-                State::Doctype => self.state_doctype(),
-                State::DoctypeName => self.state_doctype_name(),
-                State::AfterDoctypeName => self.state_after_doctype_name(),
-                State::AfterDoctypePublicKeyword => self.state_after_doctype_public_keyword(),
-                State::BeforeDoctypePublicId => self.state_before_doctype_public_id(),
-                State::DoctypePublicIdDoubleQuoted => self.state_doctype_public_id_double_quoted(),
-                State::DoctypePublicIdSingleQuoted => self.state_doctype_public_id_single_quoted(),
-                State::AfterDoctypePublicId => self.state_after_doctype_public_id(),
-                State::BetweenDoctypePublicAndSystemIds => self.state_between_doctype_public_and_system_ids(),
-                State::AfterDoctypeSystemKeyword => self.state_after_doctype_system_keyword(),
-                State::BeforeDoctypeSystemId => self.state_before_doctype_system_id(),
-                State::DoctypeSystemIdDoubleQuoted => self.state_doctype_system_id_double_quoted(),
-                State::DoctypeSystemIdSingleQuoted => self.state_doctype_system_id_single_quoted(),
-                State::AfterDoctypeSystemId => self.state_after_doctype_system_id(),
-                State::BogusDoctype => self.state_bogus_doctype(),
-                State::BogusComment => self.state_bogus_comment(),
-                State::RawText => self.state_rawtext(),
-                State::RcData => self.state_rcdata(),
-                State::ScriptData => self.state_script_data(),
-            }
-
-            if self.tokens.len() >= BATCH_SIZE {
-                flush_batch(&mut self.tokens)?;
-            }
-            // Safety check to prevent infinite loops
-            if self.pos > self.input.len() + 100 {
-                return Err(ParseError::TokenizerError(
-                    "Tokenizer infinite loop detected".into(),
-                ));
-            }
-        }
-
-        self.emit(Token::Eof);
-        Ok(())
-    }
-
-    fn state_data(&mut self) {
-        match self.consume() {
-            Some('<') => self.state = State::TagOpen,
-            Some('&') => {
-                self.consume_entity();
-            }
-            Some(ch) => self.emit(Token::Character(ch)),
-            None => {}
-        }
-    }
-
-    fn state_tag_open(&mut self) {
-        match self.current_char() {
-            Some('!') => {
-                self.consume();
-                self.state = State::MarkupDeclarationOpen;
-            }
-            Some('/') => {
-                self.consume();
-                self.state = State::EndTagOpen;
-            }
-            Some(ch) if ch.is_ascii_alphabetic() => {
-                self.current_tag_name.clear();
-                self.current_attrs.clear();
-                self.state = State::TagName;
-            }
-            Some('?') => {
-                // HTML: unexpected-question-mark-instead-of-tag-name. The
-                // comment's data starts empty, then the `?` is reconsumed
-                // in the bogus comment state, so `<?lit$1$>` is a comment
-                // whose data is `?lit$1$`. Lit's template markers match that.
-                self.current_comment.clear();
-                self.state = State::BogusComment;
-            }
-            _ => {
-                self.emit(Token::Character('<'));
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_tag_name(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {
-                self.state = State::BeforeAttributeName;
-            }
-            Some('/') => {
-                self.state = State::SelfClosingStartTag;
-            }
-            Some('>') => self.finish_start_tag(),
-            Some(ch) => {
-                self.current_tag_name.push(ch.to_ascii_lowercase());
-            }
-            None => {
-                self.emit_current_tag();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    /// Emit the start tag closed by the `>` just consumed, and enter the
-    /// state its content is tokenized in: script data for `<script>`,
-    /// RAWTEXT / RCDATA for the other text-only elements, Data otherwise.
-    ///
-    /// Every `>` that ends a start tag must come through here, whatever
-    /// attribute state it was consumed in. When only the bare-name path did,
-    /// `<script nonce="...">` fell back to Data and `a<b.length` inside it
-    /// was read as a tag, truncating the script and injecting elements.
-    fn finish_start_tag(&mut self) {
-        self.emit_current_tag();
-        self.check_special_mode();
-        self.state = self.return_state.take().unwrap_or(State::Data);
-    }
-
-    fn check_special_mode(&mut self) {
-        // After emitting certain tags, switch parsing mode
-        // Use last_start_tag_name since current_tag_name was cleared by emit_current_tag
-        match self.last_start_tag_name.as_str() {
-            "script" => self.return_state = Some(State::ScriptData),
-            "style" | "xmp" | "iframe" | "noembed" | "noframes" => {
-                self.return_state = Some(State::RawText)
-            }
-            "noscript" if self.scripting => self.return_state = Some(State::RawText),
-            "textarea" | "title" => self.return_state = Some(State::RcData),
-            _ => self.return_state = None,
-        }
-    }
-
-    fn state_end_tag_open(&mut self) {
-        match self.current_char() {
-            Some(ch) if ch.is_ascii_alphabetic() => {
-                self.current_tag_name.clear();
-                self.state = State::EndTagName;
-            }
-            Some('>') => {
-                self.consume();
-                self.state = State::Data;
-            }
-            None => {
-                self.emit(Token::Character('<'));
-                self.emit(Token::Character('/'));
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::BogusComment;
-            }
-        }
-    }
-
-    fn state_end_tag_name(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {
-                // Ignore whitespace after end tag name
-            }
-            Some('>') => {
-                self.emit_current_end_tag();
-                self.state = State::Data;
-            }
-            Some(ch) => {
-                self.current_tag_name.push(ch.to_ascii_lowercase());
-            }
-            None => {
-                self.emit_current_end_tag();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_self_closing_start_tag(&mut self) {
-        match self.consume() {
-            Some('>') => {
-                self.self_closing = true;
-                self.emit_current_tag();
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::BeforeAttributeName;
-            }
-        }
-    }
-
-    fn state_before_attribute_name(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {}
-            Some('/') | Some('>') | None => {
-                self.pos -= 1;
-                self.state = State::AfterAttributeName;
-            }
-            Some('=') => {
-                // Error, but start attribute anyway
-                self.current_attr_name.push('=');
-                self.state = State::AttributeName;
-            }
-            Some(ch) => {
-                self.current_attr_name.clear();
-                self.current_attr_value.clear();
-                self.current_attr_name.push(ch.to_ascii_lowercase());
-                self.state = State::AttributeName;
-            }
-        }
-    }
-
-    fn state_attribute_name(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() || ch == '/' || ch == '>' => {
-                self.pos -= 1;
-                self.emit_current_attr();
-                self.state = State::AfterAttributeName;
-            }
-            Some('=') => {
-                self.state = State::AttributeValue;
-            }
-            Some(ch) => {
-                self.current_attr_name.push(ch.to_ascii_lowercase());
-            }
-            None => {
-                self.emit_current_attr();
-                self.emit_current_tag();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_after_attribute_name(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {}
-            Some('/') => {
-                self.state = State::SelfClosingStartTag;
-            }
-            Some('=') => {
-                self.state = State::AttributeValue;
-            }
-            Some('>') => self.finish_start_tag(),
-            Some(ch) => {
-                self.current_attr_name.clear();
-                self.current_attr_value.clear();
-                self.current_attr_name.push(ch.to_ascii_lowercase());
-                self.state = State::AttributeName;
-            }
-            None => {
-                self.emit_current_tag();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_attribute_value(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {}
-            Some('"') => {
-                self.state = State::AttributeValueDoubleQuoted;
-            }
-            Some('\'') => {
-                self.state = State::AttributeValueSingleQuoted;
-            }
-            Some('>') => {
-                self.emit_current_attr();
-                self.finish_start_tag();
-            }
-            Some('&') => {
-                self.state = State::AttributeValueUnquoted;
-                self.consume_entity();
-            }
-            Some(ch) => {
-                self.current_attr_value.push(ch);
-                self.state = State::AttributeValueUnquoted;
-            }
-            None => {
-                self.emit_current_tag();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_attribute_value_double_quoted(&mut self) {
-        match self.consume() {
-            Some('"') => {
-                self.emit_current_attr();
-                self.state = State::AfterAttributeName;
-            }
-            Some('&') => {
-                self.consume_entity();
-            }
-            Some(ch) => {
-                self.current_attr_value.push(ch);
-            }
-            None => {
-                self.emit_current_attr();
-                self.emit_current_tag();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_attribute_value_single_quoted(&mut self) {
-        match self.consume() {
-            Some('\'') => {
-                self.emit_current_attr();
-                self.state = State::AfterAttributeName;
-            }
-            Some('&') => {
-                self.consume_entity();
-            }
-            Some(ch) => {
-                self.current_attr_value.push(ch);
-            }
-            None => {
-                self.emit_current_attr();
-                self.emit_current_tag();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_attribute_value_unquoted(&mut self) {
-        match self.current_char() {
-            Some(ch) if ch.is_ascii_whitespace() => {
-                self.consume();
-                self.emit_current_attr();
-                self.state = State::BeforeAttributeName;
-            }
-            Some('&') => {
-                self.consume();
-                self.consume_entity();
-            }
-            Some('>') => {
-                self.consume();
-                self.emit_current_attr();
-                self.finish_start_tag();
-            }
-            Some(ch) => {
-                self.consume();
-                self.current_attr_value.push(ch);
-            }
-            None => {
-                self.emit_current_attr();
-                self.emit_current_tag();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn consume_entity(&mut self) {
-        let in_attribute = !matches!(self.state, State::Data | State::RcData);
-        let mut numeric = [0; 4];
-        let (consumed, value) = entities::reference(
-            self.input[self.pos..].iter().copied(),
-            in_attribute,
-            &mut numeric,
-        );
-        self.pos += consumed;
-        if in_attribute {
-            self.current_attr_value.push_str(value);
-        } else {
-            self.tokens.extend(value.chars().map(Token::Character));
-        }
-    }
-
-    fn state_markup_declaration_open(&mut self) {
-        // Check for comment (<!--)
-        if self.current_char() == Some('-') && self.peek_char(1) == Some('-') {
-            self.consume();
-            self.consume();
-            self.current_comment.clear();
-            self.state = State::CommentStart;
-            return;
-        }
-
-        // Check for DOCTYPE
-        if self.matches_case_insensitive("DOCTYPE") {
-            for _ in 0..7 {
-                self.consume();
-            }
-            self.state = State::Doctype;
-            return;
-        }
-
-        // Otherwise, bogus comment
-        self.state = State::BogusComment;
-    }
-
-    fn matches_case_insensitive(&self, s: &str) -> bool {
-        for (i, expected_ch) in s.chars().enumerate() {
-            if let Some(ch) = self.peek_char(i) {
-                if !ch.eq_ignore_ascii_case(&expected_ch) {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn state_comment_start(&mut self) {
-        match self.current_char() {
-            Some('-') => {
-                self.consume();
-                self.state = State::CommentEndDash;
-            }
-            Some('>') => {
-                self.consume();
-                self.emit_current_comment();
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::Comment;
-            }
-        }
-    }
-
-    fn state_comment(&mut self) {
-        match self.consume() {
-            Some('-') => {
-                self.state = State::CommentEndDash;
-            }
-            Some(ch) => {
-                self.current_comment.push(ch);
-            }
-            None => {
-                self.emit_current_comment();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_comment_end_dash(&mut self) {
-        match self.consume() {
-            Some('-') => {
-                self.state = State::CommentEnd;
-            }
-            Some(ch) => {
-                self.current_comment.push('-');
-                self.current_comment.push(ch);
-                self.state = State::Comment;
-            }
-            None => {
-                self.emit_current_comment();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_comment_end(&mut self) {
-        match self.consume() {
-            Some('>') => {
-                self.emit_current_comment();
-                self.state = State::Data;
-            }
-            Some('-') => {
-                self.current_comment.push('-');
-            }
-            Some(ch) => {
-                self.current_comment.push('-');
-                self.current_comment.push('-');
-                self.current_comment.push(ch);
-                self.state = State::Comment;
-            }
-            None => {
-                self.emit_current_comment();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_doctype(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {}
-            Some(ch) if ch.is_ascii_alphabetic() => {
-                self.doctype_name.clear();
-                self.doctype_public_id.clear();
-                self.doctype_system_id.clear();
-                self.doctype_name.push(ch.to_ascii_lowercase());
-                self.state = State::DoctypeName;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::BogusComment;
-            }
-        }
-    }
-
-    fn state_doctype_name(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {
-                self.state = State::AfterDoctypeName;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            Some(ch) => {
-                self.doctype_name.push(ch.to_ascii_lowercase());
-            }
-            None => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_after_doctype_name(&mut self) {
-        match self.current_char() {
-            Some(ch) if ch.is_ascii_whitespace() => {
-                self.consume();
-            }
-            Some('>') => {
-                self.consume();
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            None => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            _ => {
-                // Check for PUBLIC or SYSTEM
-                if self.matches_case_insensitive("PUBLIC") {
-                    for _ in 0..6 { self.consume(); }
-                    self.state = State::AfterDoctypePublicKeyword;
-                } else if self.matches_case_insensitive("SYSTEM") {
-                    for _ in 0..6 { self.consume(); }
-                    self.state = State::AfterDoctypeSystemKeyword;
-                } else {
-                    self.state = State::BogusDoctype;
-                }
-            }
-        }
-    }
-
-    fn state_after_doctype_public_keyword(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {
-                self.state = State::BeforeDoctypePublicId;
-            }
-            Some('"') => {
-                self.doctype_public_id.clear();
-                self.state = State::DoctypePublicIdDoubleQuoted;
-            }
-            Some('\'') => {
-                self.doctype_public_id.clear();
-                self.state = State::DoctypePublicIdSingleQuoted;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::BogusDoctype;
-            }
-        }
-    }
-
-    fn state_before_doctype_public_id(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {}
-            Some('"') => {
-                self.doctype_public_id.clear();
-                self.state = State::DoctypePublicIdDoubleQuoted;
-            }
-            Some('\'') => {
-                self.doctype_public_id.clear();
-                self.state = State::DoctypePublicIdSingleQuoted;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::BogusDoctype;
-            }
-        }
-    }
-
-    fn state_doctype_public_id_double_quoted(&mut self) {
-        match self.consume() {
-            Some('"') => {
-                self.state = State::AfterDoctypePublicId;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            Some(ch) => {
-                self.doctype_public_id.push(ch);
-            }
-            None => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_doctype_public_id_single_quoted(&mut self) {
-        match self.consume() {
-            Some('\'') => {
-                self.state = State::AfterDoctypePublicId;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            Some(ch) => {
-                self.doctype_public_id.push(ch);
-            }
-            None => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_after_doctype_public_id(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {
-                self.state = State::BetweenDoctypePublicAndSystemIds;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            Some('"') => {
-                self.doctype_system_id.clear();
-                self.state = State::DoctypeSystemIdDoubleQuoted;
-            }
-            Some('\'') => {
-                self.doctype_system_id.clear();
-                self.state = State::DoctypeSystemIdSingleQuoted;
-            }
-            _ => {
-                self.state = State::BogusDoctype;
-            }
-        }
-    }
-
-    fn state_between_doctype_public_and_system_ids(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {}
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            Some('"') => {
-                self.doctype_system_id.clear();
-                self.state = State::DoctypeSystemIdDoubleQuoted;
-            }
-            Some('\'') => {
-                self.doctype_system_id.clear();
-                self.state = State::DoctypeSystemIdSingleQuoted;
-            }
-            _ => {
-                self.state = State::BogusDoctype;
-            }
-        }
-    }
-
-    fn state_after_doctype_system_keyword(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {
-                self.state = State::BeforeDoctypeSystemId;
-            }
-            Some('"') => {
-                self.doctype_system_id.clear();
-                self.state = State::DoctypeSystemIdDoubleQuoted;
-            }
-            Some('\'') => {
-                self.doctype_system_id.clear();
-                self.state = State::DoctypeSystemIdSingleQuoted;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::BogusDoctype;
-            }
-        }
-    }
-
-    fn state_before_doctype_system_id(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {}
-            Some('"') => {
-                self.doctype_system_id.clear();
-                self.state = State::DoctypeSystemIdDoubleQuoted;
-            }
-            Some('\'') => {
-                self.doctype_system_id.clear();
-                self.state = State::DoctypeSystemIdSingleQuoted;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::BogusDoctype;
-            }
-        }
-    }
-
-    fn state_doctype_system_id_double_quoted(&mut self) {
-        match self.consume() {
-            Some('"') => {
-                self.state = State::AfterDoctypeSystemId;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            Some(ch) => {
-                self.doctype_system_id.push(ch);
-            }
-            None => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_doctype_system_id_single_quoted(&mut self) {
-        match self.consume() {
-            Some('\'') => {
-                self.state = State::AfterDoctypeSystemId;
-            }
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            Some(ch) => {
-                self.doctype_system_id.push(ch);
-            }
-            None => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_after_doctype_system_id(&mut self) {
-        match self.consume() {
-            Some(ch) if ch.is_ascii_whitespace() => {}
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            _ => {
-                self.state = State::BogusDoctype;
-            }
-        }
-    }
-
-    fn state_bogus_doctype(&mut self) {
-        // Consume until '>' then emit the doctype
-        match self.consume() {
-            Some('>') => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            None => {
-                self.emit_current_doctype();
-                self.state = State::Data;
-            }
-            _ => {
-                // Stay in bogus doctype state
-            }
-        }
-    }
-
-    fn state_bogus_comment(&mut self) {
+    /// The next token, or `None` when the input ends inside one and more may
+    /// come. `foreign`: the adjusted current node is not an HTML element, so
+    /// `<![CDATA[` opens a CDATA section.
+    pub fn next_token(&mut self, foreign: bool) -> Option<Token> {
         loop {
-            match self.consume() {
-                Some('>') => {
-                    self.emit_current_comment();
-                    self.state = State::Data;
-                    break;
+            let rest = &self.input[self.pos..];
+            if rest.is_empty() {
+                return self.ended.then_some(Token::Eof);
+            }
+            let (used, read) = match self.state {
+                TextState::Data => self.data(rest, foreign),
+                TextState::RcData | TextState::RawText | TextState::ScriptData => self.raw_text(rest),
+                TextState::PlainText => (rest.len(), Read::Token(Token::Characters(no_nulls(rest).into_owned()))),
+                TextState::CData => self.cdata(rest),
+            };
+            match read {
+                Read::Partial if !self.ended => return None,
+                // The end of the file inside a tag drops the tag; text and
+                // comments never answer this once the input has ended.
+                Read::Partial => self.pos = self.input.len(),
+                Read::Nothing => {
+                    self.pos += used;
+                    if self.state == TextState::CData {
+                        self.state = TextState::Data;
+                    } else if self.input[..self.pos].ends_with("<![CDATA[") {
+                        self.state = TextState::CData;
+                    }
                 }
-                Some(ch) => {
-                    self.current_comment.push(ch);
-                }
-                None => {
-                    self.emit_current_comment();
-                    self.state = State::Data;
-                    break;
+                Read::Token(token) => {
+                    self.pos += used;
+                    match &token {
+                        Token::StartTag { name, .. } => {
+                            self.last_start_tag.clear();
+                            self.last_start_tag.push_str(name);
+                        }
+                        Token::EndTag { .. } => self.state = TextState::Data,
+                        _ => {}
+                    }
+                    return Some(token);
                 }
             }
         }
     }
 
-    fn state_rawtext(&mut self) {
-        // RAWTEXT mode (for style, xmp, iframe, noembed, noframes)
-        match self.consume() {
-            Some('<') if self.current_char() == Some('/') => {
-                self.consume(); // '/'
-                // Try to match end tag
-                if self.matches_end_tag() {
-                    // Consume the tag name
-                    self.current_tag_name = self.last_start_tag_name.clone();
-                    for _ in 0..self.last_start_tag_name.len() {
-                        self.consume();
+    /// The data state: a run of text, or the construct `rest` starts with.
+    fn data(&self, rest: &str, foreign: bool) -> (usize, Read) {
+        let bytes = rest.as_bytes();
+        let mut text = String::new();
+        let mut at = 0;
+        loop {
+            let run = until(bytes, at, |b| matches!(b, b'<' | b'&')).unwrap_or(bytes.len());
+            text.push_str(&rest[at..run]);
+            at = run;
+            let next = bytes.get(at + 1).copied();
+            match bytes.get(at) {
+                None => break,
+                Some(b'&') => match self.text_reference(rest, at, &mut text) {
+                    Some(end) => at = end,
+                    None => break,
+                },
+                // `<`
+                Some(_) => match next {
+                    Some(b) if b.is_ascii_alphabetic() || matches!(b, b'!' | b'?') => {
+                        if text.is_empty() {
+                            return self.markup(rest, foreign);
+                        }
+                        break;
                     }
-                    // Skip any whitespace
-                    while let Some(ch) = self.current_char() {
-                        if ch.is_ascii_whitespace() {
-                            self.consume();
-                        } else {
-                            break;
+                    Some(b'/') if bytes.len() > 2 + at => {
+                        if text.is_empty() {
+                            return self.markup(rest, foreign);
+                        }
+                        break;
+                    }
+                    None | Some(b'/') if !self.ended => break,
+                    _ => {
+                        text.push('<');
+                        at += 1;
+                    }
+                },
+            }
+        }
+        if text.is_empty() {
+            return (0, Read::Partial);
+        }
+        (at, Read::Token(Token::Characters(text)))
+    }
+
+    /// Decode the reference at `rest[at]` (an `&`) into `text`. Returns the
+    /// index after it, or `None` when it may go on in input still to come.
+    fn text_reference(&self, rest: &str, at: usize, text: &mut String) -> Option<usize> {
+        let after = &rest[at + 1..];
+        if !self.ended && after.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'#') {
+            return None;
+        }
+        let mut numeric = [0; 4];
+        let (used, value) = entities::reference(after.chars(), false, &mut numeric);
+        text.push_str(value);
+        Some(at + 1 + used)
+    }
+
+    /// The construct `rest` starts with: `<` and a letter, `/`, `!` or `?`.
+    fn markup(&self, rest: &str, foreign: bool) -> (usize, Read) {
+        match rest.as_bytes()[1] {
+            b'/' => match rest.as_bytes()[2] {
+                b'>' => (3, Read::Nothing),
+                b if b.is_ascii_alphabetic() => self.tag(rest, 2, true),
+                _ => self.bogus_comment(rest, 2),
+            },
+            b'!' => {
+                let after = &rest[2..];
+                if after.starts_with("--") {
+                    self.comment(rest)
+                } else if starts_with_ignore_case(after.as_bytes(), b"doctype") {
+                    self.doctype(rest)
+                } else if foreign && after.starts_with("[CDATA[") {
+                    (9, Read::Nothing)
+                } else {
+                    self.bogus_comment(rest, 2)
+                }
+            }
+            // `<?lit$1$>` is a comment whose data is `?lit$1$` (Chrome 148).
+            b'?' => self.bogus_comment(rest, 1),
+            _ => self.tag(rest, 1, false),
+        }
+    }
+
+    /// A tag whose name starts at `at`.
+    fn tag(&self, rest: &str, mut at: usize, end_tag: bool) -> (usize, Read) {
+        const PARTIAL: (usize, Read) = (0, Read::Partial);
+        let bytes = rest.as_bytes();
+        let Some(name_end) = until(bytes, at, |b| is_space(b) || matches!(b, b'/' | b'>')) else { return PARTIAL };
+        let name = lower_name(&rest[at..name_end]);
+        at = name_end;
+        let mut attrs = TagAttrs::default();
+        let mut self_closing = false;
+        loop {
+            let Some(next) = until(bytes, at, |b| !is_space(b)) else { return PARTIAL };
+            at = next;
+            match bytes[at] {
+                b'>' => break,
+                b'/' => {
+                    match bytes.get(at + 1) {
+                        None => return PARTIAL,
+                        Some(b'>') => self_closing = true,
+                        _ => {}
+                    }
+                    at += 1;
+                    if self_closing {
+                        break;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            // A `=` that starts the name is part of it.
+            let Some(name_end) = until(bytes, at + 1, |b| is_space(b) || matches!(b, b'/' | b'>' | b'=')) else {
+                return PARTIAL;
+            };
+            let attr_name = &rest[at..name_end];
+            let Some(next) = until(bytes, name_end, |b| !is_space(b)) else { return PARTIAL };
+            at = next;
+            let mut value = String::new();
+            if bytes[at] == b'=' {
+                let Some(next) = until(bytes, at + 1, |b| !is_space(b)) else { return PARTIAL };
+                at = next;
+                match bytes[at] {
+                    b'>' => {}
+                    quote @ (b'"' | b'\'') => {
+                        let Some(len) = bytes[at + 1..].iter().position(|b| *b == quote) else { return PARTIAL };
+                        value = attribute_value(&rest[at + 1..at + 1 + len]);
+                        at += len + 2;
+                    }
+                    _ => {
+                        let Some(end) = until(bytes, at, |b| is_space(b) || b == b'>') else { return PARTIAL };
+                        value = attribute_value(&rest[at..end]);
+                        at = end;
+                    }
+                }
+            }
+            if !end_tag {
+                attrs.push_first(lower_name(attr_name), value);
+            }
+        }
+        let token = if end_tag { Token::EndTag { name } } else { Token::StartTag { name, attrs, self_closing } };
+        (at + 1, Read::Token(token))
+    }
+
+    /// Everything up to the first `>` or the end of the file.
+    fn bogus_comment(&self, rest: &str, from: usize) -> (usize, Read) {
+        let (data, used) = match rest[from..].find('>') {
+            Some(len) => (&rest[from..from + len], from + len + 1),
+            None if self.ended => (&rest[from..], rest.len()),
+            None => return (0, Read::Partial),
+        };
+        (used, Read::Token(Token::Comment(no_nulls(data).into_owned())))
+    }
+
+    /// `<!--` at the start of `rest`.
+    fn comment(&self, rest: &str) -> (usize, Read) {
+        let body = &rest[4..];
+        let comment = |data: &str, used: usize| (used, Read::Token(Token::Comment(no_nulls(data).into_owned())));
+        for abrupt in [">", "->"] {
+            if body.starts_with(abrupt) {
+                return comment("", 4 + abrupt.len());
+            }
+        }
+        // `-->` or `--!>`, whichever is first.
+        let mut from = 0;
+        while let Some(dashes) = body[from..].find("--").map(|n| from + n) {
+            for close in [">", "!>"] {
+                if body[dashes + 2..].starts_with(close) {
+                    return comment(&body[..dashes], 4 + dashes + 2 + close.len());
+                }
+            }
+            from = dashes + 1;
+        }
+        if !self.ended {
+            return (0, Read::Partial);
+        }
+        let data = ["--!", "--", "-"].iter().find_map(|end| body.strip_suffix(end)).unwrap_or(body);
+        comment(data, rest.len())
+    }
+
+    /// `<!doctype` at the start of `rest`. A `>` ends it even in a quoted
+    /// identifier.
+    fn doctype(&self, rest: &str) -> (usize, Read) {
+        let body = &rest[9..];
+        let (body, used, eof) = match body.find('>') {
+            Some(len) => (&body[..len], 9 + len + 1, false),
+            None if self.ended => (body, rest.len(), true),
+            None => return (0, Read::Partial),
+        };
+        let body = trim_space(body);
+        let name_len = until(body.as_bytes(), 0, is_space).unwrap_or(body.len());
+        let name = (name_len > 0).then(|| lower_name(&body[..name_len]));
+        let mut force_quirks = eof || name.is_none();
+        let (mut public_id, mut system_id) = (None, None);
+        let after = trim_space(&body[name_len..]);
+        let public = starts_with_ignore_case(after.as_bytes(), b"public");
+        if public || starts_with_ignore_case(after.as_bytes(), b"system") {
+            let mut ids = &after[6..];
+            if public {
+                match quoted(ids) {
+                    Some((id, rest, closed)) => {
+                        public_id = Some(id);
+                        force_quirks |= !closed;
+                        ids = trim_space(rest);
+                    }
+                    None => force_quirks = true,
+                }
+            }
+            if !force_quirks || eof {
+                match quoted(ids) {
+                    Some((id, rest, closed)) => {
+                        system_id = Some(id);
+                        force_quirks |= !closed;
+                        // Text after the system identifier is ignored, even
+                        // when the file ends in it.
+                        if eof && closed && !trim_space(rest).is_empty() {
+                            force_quirks = false;
                         }
                     }
-                    // Consume the '>' if present
-                    if self.current_char() == Some('>') {
-                        self.consume();
-                    }
-                    self.emit_current_end_tag();
-                    self.state = State::Data;
-                } else {
-                    self.emit(Token::Character('<'));
-                    self.emit(Token::Character('/'));
+                    // A public identifier alone is complete.
+                    None => force_quirks |= !public || !ids.is_empty(),
                 }
             }
-            Some(ch) => {
-                self.emit(Token::Character(ch));
-            }
-            None => {
-                self.state = State::Data;
-            }
+        } else if !after.is_empty() {
+            force_quirks = true;
         }
+        (used, Read::Token(Token::Doctype { name, public_id, system_id, force_quirks }))
     }
 
-    fn state_rcdata(&mut self) {
-        // RCDATA mode (for textarea, title)
-        match self.consume() {
-            Some('&') => {
-                self.consume_entity();
+    /// RCDATA, RAWTEXT or script data, up to its end tag.
+    fn raw_text(&self, rest: &str) -> (usize, Read) {
+        let end = if self.state == TextState::ScriptData {
+            self.script_end(rest)
+        } else {
+            self.named_end_tag(rest)
+        };
+        if end == Some(0) {
+            return self.tag(rest, 2, true);
+        }
+        let len = match end {
+            Some(at) => at,
+            None if self.ended => rest.len(),
+            None => return (0, Read::Partial),
+        };
+        let text = no_nulls(&rest[..len]);
+        let text = if self.state == TextState::RcData { entities::decode(&text) } else { text.into_owned() };
+        (len, Read::Token(Token::Characters(text)))
+    }
+
+    /// Where `</name` for the last start tag is in `rest`.
+    fn named_end_tag(&self, rest: &str) -> Option<usize> {
+        if self.last_start_tag.is_empty() {
+            return None;
+        }
+        let mut from = 0;
+        while let Some(at) = rest[from..].find("</").map(|n| from + n) {
+            if is_named_tag(&rest.as_bytes()[at + 2..], &self.last_start_tag) {
+                return Some(at);
             }
-            Some('<') if self.current_char() == Some('/') => {
-                self.consume(); // '/'
-                if self.matches_end_tag() {
-                    // Consume the tag name
-                    self.current_tag_name = self.last_start_tag_name.clone();
-                    for _ in 0..self.last_start_tag_name.len() {
-                        self.consume();
-                    }
-                    // Skip any whitespace
-                    while let Some(ch) = self.current_char() {
-                        if ch.is_ascii_whitespace() {
-                            self.consume();
-                        } else {
-                            break;
-                        }
-                    }
-                    // Consume the '>' if present
-                    if self.current_char() == Some('>') {
-                        self.consume();
-                    }
-                    self.emit_current_end_tag();
-                    self.state = State::Data;
-                } else {
-                    self.emit(Token::Character('<'));
-                    self.emit(Token::Character('/'));
+            from = at + 2;
+        }
+        None
+    }
+
+    /// `named_end_tag` for script data, where `<!--` hides a nested
+    /// `<script>...</script>` (the escaped states, §13.2.5.15 to .31).
+    fn script_end(&self, rest: &str) -> Option<usize> {
+        #[derive(PartialEq)]
+        enum Escape {
+            None,
+            Escaped,
+            Double,
+        }
+        let bytes = rest.as_bytes();
+        let mut escape = Escape::None;
+        let mut at = 0;
+        // The first byte that a `-->` can use: `<!-->` is one.
+        let mut comment_from = 0;
+        while let Some(next) = until(bytes, at, |b| matches!(b, b'<' | b'>')) {
+            at = next + 1;
+            if bytes[next] == b'>' {
+                if escape != Escape::None && next >= comment_from + 2 && &bytes[next - 2..next] == b"--" {
+                    escape = Escape::None;
                 }
+                continue;
             }
-            Some(ch) => {
-                self.emit(Token::Character(ch));
-            }
-            None => {
-                self.state = State::Data;
-            }
-        }
-    }
-
-    fn state_script_data(&mut self) {
-        // Script data mode
-        match self.consume() {
-            Some('<') if self.current_char() == Some('/') => {
-                self.consume(); // '/'
-                if self.matches_end_tag() {
-                    // Consume the tag name
-                    self.current_tag_name = self.last_start_tag_name.clone();
-                    for _ in 0..self.last_start_tag_name.len() {
-                        self.consume();
-                    }
-                    // Skip any whitespace
-                    while let Some(ch) = self.current_char() {
-                        if ch.is_ascii_whitespace() {
-                            self.consume();
-                        } else {
-                            break;
-                        }
-                    }
-                    // Consume the '>' if present
-                    if self.current_char() == Some('>') {
-                        self.consume();
-                    }
-                    self.emit_current_end_tag();
-                    self.state = State::Data;
-                } else {
-                    self.emit(Token::Character('<'));
-                    self.emit(Token::Character('/'));
+            let after = &bytes[at..];
+            match escape {
+                Escape::None if after.starts_with(b"!--") => {
+                    escape = Escape::Escaped;
+                    comment_from = at + 1;
+                    at += 3;
                 }
-            }
-            Some(ch) => {
-                self.emit(Token::Character(ch));
-            }
-            None => {
-                self.state = State::Data;
+                Escape::None | Escape::Escaped
+                    if after.first() == Some(&b'/') && !self.last_start_tag.is_empty() && is_named_tag(&after[1..], &self.last_start_tag) =>
+                {
+                    return Some(next);
+                }
+                Escape::Escaped if is_named_tag(after, "script") => {
+                    escape = Escape::Double;
+                    at += "script".len() + 1;
+                }
+                Escape::Double if after.first() == Some(&b'/') && is_named_tag(&after[1..], "script") => {
+                    escape = Escape::Escaped;
+                    at += "/script".len() + 1;
+                }
+                _ => {}
             }
         }
+        None
     }
 
-    fn matches_end_tag(&self) -> bool {
-        // Check if the upcoming characters match the last start tag name
-        // followed by a valid end tag terminator (whitespace, /, or >)
-        if self.last_start_tag_name.is_empty() {
-            return false;
-        }
-
-        let tag_name = &self.last_start_tag_name;
-        for (i, expected_ch) in tag_name.chars().enumerate() {
-            match self.peek_char(i) {
-                Some(ch) if ch.to_ascii_lowercase() == expected_ch => continue,
-                _ => return false,
-            }
-        }
-
-        // After the tag name, must be whitespace, /, or >
-        match self.peek_char(tag_name.len()) {
-            Some(ch) if ch.is_ascii_whitespace() || ch == '/' || ch == '>' => true,
-            _ => false,
+    /// A CDATA section's text, then its `]]>`.
+    fn cdata(&self, rest: &str) -> (usize, Read) {
+        match rest.find("]]>") {
+            Some(0) => (3, Read::Nothing),
+            Some(len) => (len, Read::Token(Token::Characters(rest[..len].to_string()))),
+            None if self.ended => (rest.len(), Read::Token(Token::Characters(rest.to_string()))),
+            None => (0, Read::Partial),
         }
     }
 }
 
-/// Tokenize HTML input.
-pub fn tokenize(input: &str) -> ParseResult<Vec<Token>> {
-    let tokenizer = Tokenizer::new(input);
-    tokenizer.tokenize()
+/// An attribute's value: references decoded, U+0000 replaced.
+fn attribute_value(source: &str) -> String {
+    let source = no_nulls(source);
+    if source.as_bytes().contains(&b'&') {
+        entities::decode_attribute(&source)
+    } else {
+        source.into_owned()
+    }
+}
+
+/// Tokenize HTML input on its own, with no tree builder to switch states: a
+/// start tag that holds text switches to its state.
+pub fn tokenize(input: &str) -> Vec<Token> {
+    tokenize_scripted(input, false)
 }
 
 /// `tokenize` with the scripting flag: when it is on, the contents of
-/// `<noscript>` are raw text (HTML Â§13.2.6.4.4, Â§13.2.6.4.7).
-pub fn tokenize_scripted(input: &str, scripting: bool) -> ParseResult<Vec<Token>> {
+/// `<noscript>` are raw text (HTML §13.2.6.4.4, §13.2.6.4.7).
+pub fn tokenize_scripted(input: &str, scripting: bool) -> Vec<Token> {
     let mut tokenizer = Tokenizer::new(input);
-    tokenizer.scripting = scripting;
-    tokenizer.tokenize()
+    let mut tokens = Vec::new();
+    while let Some(token) = tokenizer.next_token(false) {
+        if let Token::StartTag { name, .. } = &token {
+            tokenizer.set_state(content_state(name, scripting));
+        }
+        let done = token == Token::Eof;
+        tokens.push(token);
+        if done {
+            break;
+        }
+    }
+    tokens
 }
 
 #[cfg(test)]
@@ -1265,7 +684,7 @@ mod tests {
         }
         html.push_str(" data-a7=later>");
         let started = std::time::Instant::now();
-        let tokens = tokenize(&html).unwrap();
+        let tokens = tokenize(&html);
         let took = started.elapsed();
         let Token::StartTag { attrs, .. } = &tokens[0] else { panic!("a start tag") };
         assert_eq!(attrs.len(), 100_000);
@@ -1276,14 +695,14 @@ mod tests {
 
     #[test]
     fn test_simple_tag() {
-        let tokens = tokenize("<div></div>").unwrap();
+        let tokens = tokenize("<div></div>");
         assert!(matches!(tokens[0], Token::StartTag { ref name, .. } if name == "div"));
         assert!(matches!(tokens[1], Token::EndTag { ref name } if name == "div"));
     }
 
     #[test]
     fn test_self_closing_tag() {
-        let tokens = tokenize("<br/>").unwrap();
+        let tokens = tokenize("<br/>");
         assert!(matches!(
             tokens[0],
             Token::StartTag { ref name, self_closing: true, .. } if name == "br"
@@ -1292,7 +711,7 @@ mod tests {
 
     #[test]
     fn test_attributes() {
-        let tokens = tokenize("<div id=\"test\" class=\"foo\"></div>").unwrap();
+        let tokens = tokenize("<div id=\"test\" class=\"foo\"></div>");
         if let Token::StartTag { name, attrs, .. } = &tokens[0] {
             assert_eq!(name, "div");
             assert_eq!(attrs.get("id"), Some(&"test".to_string()));
@@ -1304,15 +723,14 @@ mod tests {
 
     #[test]
     fn test_text_content() {
-        let tokens = tokenize("<p>Hello World</p>").unwrap();
+        let tokens = tokenize("<p>Hello World</p>");
         assert!(matches!(tokens[0], Token::StartTag { ref name, .. } if name == "p"));
-        // Text tokens are individual characters
-        assert!(matches!(tokens[1], Token::Character('H')));
+        assert_eq!(tokens[1], Token::Characters("Hello World".into()));
     }
 
     #[test]
     fn test_comment() {
-        let tokens = tokenize("<!-- comment -->").unwrap();
+        let tokens = tokenize("<!-- comment -->");
         assert!(matches!(tokens[0], Token::Comment(ref s) if s == " comment "));
     }
 
@@ -1321,17 +739,17 @@ mod tests {
     /// matches the comment data `?lit$â€¦$`.
     #[test]
     fn test_question_mark_bogus_comment_keeps_the_question_mark() {
-        let tokens = tokenize("<?lit$1$><slot name=\"title\"></slot>").unwrap();
+        let tokens = tokenize("<?lit$1$><slot name=\"title\"></slot>");
         assert!(matches!(tokens[0], Token::Comment(ref s) if s == "?lit$1$"), "{tokens:?}");
         assert!(matches!(tokens[1], Token::StartTag { ref name, .. } if name == "slot"));
     }
 
     #[test]
     fn test_doctype() {
-        let tokens = tokenize("<!DOCTYPE html>").unwrap();
+        let tokens = tokenize("<!DOCTYPE html>");
         assert!(matches!(
             tokens[0],
-            Token::Doctype { ref name, .. } if name == "html"
+            Token::Doctype { name: Some(ref name), .. } if name == "html"
         ));
     }
 
@@ -1347,20 +765,20 @@ mod tests {
 
     #[test]
     fn test_malformed_tag() {
-        let tokens = tokenize("<div<p>").unwrap();
+        let tokens = tokenize("<div<p>");
         // Should recover gracefully
         assert!(!tokens.is_empty());
     }
 
     #[test]
     fn test_empty_input() {
-        let tokens = tokenize("").unwrap();
+        let tokens = tokenize("");
         assert!(matches!(tokens[0], Token::Eof));
     }
 
     #[test]
     fn test_unquoted_attribute_value() {
-        let tokens = tokenize("<div class=test>").unwrap();
+        let tokens = tokenize("<div class=test>");
         if let Token::StartTag { attrs, .. } = &tokens[0] {
             assert_eq!(attrs.get("class"), Some(&"test".to_string()));
         } else {
@@ -1370,7 +788,7 @@ mod tests {
 
     #[test]
     fn test_nested_tags() {
-        let tokens = tokenize("<div><span><b>text</b></span></div>").unwrap();
+        let tokens = tokenize("<div><span><b>text</b></span></div>");
         let tag_names: Vec<String> = tokens
             .iter()
             .filter_map(|t| match t {
@@ -1384,7 +802,7 @@ mod tests {
 
     #[test]
     fn test_multiple_attributes() {
-        let tokens = tokenize("<input type=\"text\" name=\"foo\" value=\"bar\" disabled>").unwrap();
+        let tokens = tokenize("<input type=\"text\" name=\"foo\" value=\"bar\" disabled>");
         if let Token::StartTag { attrs, .. } = &tokens[0] {
             assert_eq!(attrs.len(), 4);
             assert_eq!(attrs.get("type"), Some(&"text".to_string()));
@@ -1398,11 +816,11 @@ mod tests {
 
     /// The text between a start tag and `</name>`, and the tag names seen.
     fn content_and_tags(html: &str) -> (String, Vec<String>) {
-        let tokens = tokenize(html).unwrap();
+        let tokens = tokenize(html);
         let text = tokens
             .iter()
             .filter_map(|t| match t {
-                Token::Character(c) => Some(*c),
+                Token::Characters(c) => Some(c.as_str()),
                 _ => None,
             })
             .collect();
@@ -1446,5 +864,63 @@ mod tests {
         assert_eq!(text, "<b>&", "RCDATA decodes entities but makes no tags");
         assert_eq!(tags, vec!["textarea", "/textarea"]);
     }
-}
 
+    /// Every state survives the input coming in pieces.
+    #[test]
+    fn input_in_pieces_gives_the_same_tokens() {
+        let html = "<!DOCTYPE html PUBLIC 'a' \"b\">\r\n<p a=1 b='&amp;x' c>a&lt;b &notit; &#x41;\r</p x>\r\n<!-- a - -- b --><?pi?></>\
+            <script>a<b<!--<script>x</script>-->'</scr'</script ><title>t&amp;</b></title><style>a<b</style>1 < 2</";
+        let join = |tokens: Vec<Token>| {
+            let mut joined: Vec<Token> = Vec::new();
+            for token in tokens {
+                match (joined.last_mut(), token) {
+                    (Some(Token::Characters(a)), Token::Characters(b)) => a.push_str(&b),
+                    (_, token) => joined.push(token),
+                }
+            }
+            joined
+        };
+        let whole = join(tokenize(html));
+        for size in [1, 2, 3, 7] {
+            let mut tokenizer = Tokenizer::streaming();
+            let mut tokens = Vec::new();
+            let mut pull = |tokenizer: &mut Tokenizer| {
+                while let Some(token) = tokenizer.next_token(false) {
+                    if let Token::StartTag { name, .. } = &token {
+                        tokenizer.set_state(content_state(name, false));
+                    }
+                    let done = token == Token::Eof;
+                    tokens.push(token);
+                    if done {
+                        break;
+                    }
+                }
+            };
+            for piece in html.as_bytes().chunks(size) {
+                tokenizer.feed(std::str::from_utf8(piece).unwrap());
+                pull(&mut tokenizer);
+            }
+            tokenizer.end();
+            pull(&mut tokenizer);
+            assert_eq!(join(tokens), whole, "in pieces of {size}");
+        }
+    }
+
+    #[test]
+    fn a_tag_the_file_ends_in_is_dropped() {
+        for html in ["<div/", "<div /", "<br/", "<img src=a /", "<a href='x", "</div", "<div a=", "<div a"] {
+            assert_eq!(tokenize(html), [Token::Eof], "{html}");
+        }
+        assert_eq!(tokenize("<")[0], Token::Characters("<".into()));
+        assert_eq!(tokenize("</")[0], Token::Characters("</".into()));
+    }
+
+    #[test]
+    fn a_solidus_inside_a_tag_separates_attributes() {
+        let tokens = tokenize("<div/id=1/ class=x/>");
+        let Token::StartTag { attrs, self_closing, .. } = &tokens[0] else { panic!("a start tag") };
+        assert_eq!(attrs.get("id").map(String::as_str), Some("1/"));
+        assert_eq!(attrs.get("class").map(String::as_str), Some("x/"));
+        assert!(!self_closing);
+    }
+}
