@@ -124,7 +124,7 @@ fn metas_count_as_in_chrome() {
             let name = http::HeaderName::from_bytes(name.as_bytes()).unwrap();
             headers.append(name, http::HeaderValue::from_str(value.as_str().unwrap()).unwrap());
         }
-        let html = format!("<!doctype html><meta charset=utf-8>{}", row[2].as_str().unwrap());
+        let html = format!("<!doctype html>{}", row[2].as_str().unwrap());
         let document = Document::parse_html_scripted(&html, true).unwrap();
         let csp = page_csp::PageCsp::of_response(&page, &headers, &document);
         let ours: Vec<u8> = ["http://a.test/p", "http://b.test/p"]

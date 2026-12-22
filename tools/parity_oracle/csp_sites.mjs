@@ -1,5 +1,5 @@
 // Recorded sites under their own Content-Security-Policy: what the engine refuses and Chrome 148 does not.
-//   PARITY_CHROME_PATH=... node csp_sites.mjs <recordings: DIR/<site>/chrome.har.gz> <parity-capture> <out> [site...]
+//   PARITY_CHROME_PATH=... node csp_sites.mjs <recordings: DIR/<site>/{chrome,rustkit}.har.gz> <parity-capture> <out> [site...]
 // Both load the recording, no network. Exit 1 when the engine refused anything Chrome let through.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 const [root, capture, out, ...only] = process.argv.slice(2);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 fs.mkdirSync(out, { recursive: true });
+const recording = (site) => ['chrome.har.gz', 'rustkit.har.gz'].map((f) => path.join(root, site, f)).find((f) => fs.existsSync(f));
 const place = (url) => { try { const u = new URL(url); return u.protocol.startsWith('http') ? u.origin + u.pathname : u.protocol; } catch { return url; } };
 const header = (list, name) => list.filter((h) => h.name.toLowerCase() === name).map((h) => h.value);
 
@@ -67,8 +68,8 @@ function engine(site, har) {
 
 const report = {};
 let extra = 0;
-for (const site of fs.readdirSync(root).filter((s) => fs.existsSync(path.join(root, s, 'chrome.har.gz')) && (!only.length || only.includes(s)))) {
-  const file = path.join(root, site, 'chrome.har.gz');
+for (const site of fs.readdirSync(root).filter((s) => recording(s) && (!only.length || only.includes(s)))) {
+  const file = recording(site);
   const har = JSON.parse(zlib.gunzipSync(fs.readFileSync(file)));
   const url = mainDocument(har);
   if (!url) { console.log(site, 'no document'); continue; }
