@@ -28,6 +28,9 @@ pub mod cache;
 pub mod download;
 pub mod encoding;
 pub mod fetch_metadata;
+pub mod frame_policy;
+#[cfg(test)]
+mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
 pub mod policy;
