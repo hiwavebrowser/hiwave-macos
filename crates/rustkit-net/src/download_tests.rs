@@ -1,0 +1,162 @@
+//! Downloads end to end over a loopback server.
+
+use super::*;
+use crate::LoaderConfig;
+use std::sync::mpsc;
+use wiremock::matchers::path;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn job(url: &str, attribute: Option<&str>) -> DownloadJob {
+    let url = Url::parse(url).unwrap();
+    DownloadJob { source: DownloadSource::Fetch(Box::new(Request::get(url.clone()))), url, attribute: attribute.map(str::to_string), headers: HeaderMap::new() }
+}
+
+/// Run `job` into `dir` to its end: all it reported.
+fn run_job(job: DownloadJob, dir: &Path) -> Vec<DownloadEvent> {
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let loader = Arc::new(ResourceLoader::new(LoaderConfig::default()).unwrap());
+    start(loader, job, dir.to_path_buf(), Arc::new(move |e| tx.lock().unwrap().send(e).unwrap()));
+    ended(&rx)
+}
+
+fn ended(rx: &mpsc::Receiver<DownloadEvent>) -> Vec<DownloadEvent> {
+    let mut seen = Vec::new();
+    loop {
+        let event = rx.recv_timeout(Duration::from_secs(20)).expect("the download ends");
+        let last = matches!(event, DownloadEvent::Completed { .. } | DownloadEvent::Failed { .. } | DownloadEvent::Cancelled { .. });
+        seen.push(event);
+        if last {
+            return seen;
+        }
+    }
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+async fn serve(at: &str, response: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(path(at)).respond_with(response).mount(&server).await;
+    server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_arrives_whole_under_its_name_and_marked_as_from_the_web() {
+    let body = vec![7u8; 300_000];
+    let server = serve("/f", ResponseTemplate::new(200).set_body_bytes(body.clone())).await;
+    let dir = tempfile::tempdir().unwrap();
+    let events = run_job(job(&format!("{}/f", server.uri()), Some("report.bin")), dir.path());
+    let want = dir.path().join("report.bin");
+    assert!(matches!(&events[0], DownloadEvent::Started { path, .. } if *path == want), "{events:?}");
+    assert!(matches!(events.last(), Some(DownloadEvent::Completed { path, .. }) if *path == want), "{events:?}");
+    assert_eq!(std::fs::read(&want).unwrap(), body);
+    assert_eq!(listing(dir.path()), ["report.bin"], "no partial file is left");
+    #[cfg(target_os = "macos")]
+    {
+        let mark = std::process::Command::new("/usr/bin/xattr").args(["-p", "com.apple.quarantine"]).arg(&want).output().unwrap();
+        let mark = String::from_utf8(mark.stdout).unwrap();
+        assert!(mark.starts_with("0081;") && mark.contains(";HiWave;"), "{mark:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_there_is_kept_and_the_new_one_is_numbered() {
+    let server = serve("/f", ResponseTemplate::new(200).set_body_string("new")).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "old").unwrap();
+    for _ in 0..2 {
+        run_job(job(&format!("{}/f", server.uri()), Some("a.txt")), dir.path());
+    }
+    assert_eq!(listing(dir.path()), ["a (1).txt", "a (2).txt", "a.txt"]);
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "old");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_download_says_why_and_leaves_nothing() {
+    let server = serve("/gone", ResponseTemplate::new(404).set_body_string("no such file")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let events = run_job(job(&format!("{}/gone", server.uri()), Some("a.txt")), dir.path());
+    let [DownloadEvent::Failed { name, error, .. }] = events.as_slice() else { panic!("{events:?}") };
+    assert_eq!(name, "a.txt");
+    assert!(error.contains("404"), "{error}");
+    assert!(listing(dir.path()).is_empty());
+
+    // The connection ends in the middle.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/f", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let _ = std::io::Read::read(&mut socket, &mut [0u8; 4096]);
+        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nonly this");
+    });
+    let events = run_job(job(&url, Some("a.txt")), dir.path());
+    assert!(matches!(events.last(), Some(DownloadEvent::Failed { .. })), "{events:?}");
+    assert!(listing(dir.path()).is_empty(), "{:?}", listing(dir.path()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directory_that_cannot_be_written_is_a_failure() {
+    let server = serve("/f", ResponseTemplate::new(200).set_body_string("x")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let not_a_dir = dir.path().join("file");
+    std::fs::write(&not_a_dir, "").unwrap();
+    let events = run_job(job(&format!("{}/f", server.uri()), None), &not_a_dir);
+    assert!(matches!(events.as_slice(), [DownloadEvent::Failed { .. }]), "{events:?}");
+}
+
+#[test]
+fn a_cancelled_download_stops_and_leaves_nothing() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/f", listener.local_addr().unwrap());
+    let (close, closed) = mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let _ = std::io::Read::read(&mut socket, &mut [0u8; 4096]);
+        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nstart");
+        let _ = closed.recv();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let loader = Arc::new(ResourceLoader::new(LoaderConfig::default()).unwrap());
+    let id = start(loader, job(&url, Some("big.iso")), dir.path().to_path_buf(), Arc::new(move |e| tx.lock().unwrap().send(e).unwrap()));
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(10)), Ok(DownloadEvent::Started { .. })));
+    assert_eq!(listing(dir.path()), ["big.iso", "big.iso.hiwavedownload"], "the name is held while it arrives");
+    assert!(cancel(id.raw()));
+    assert_eq!(ended(&rx), [DownloadEvent::Cancelled { id }]);
+    assert!(listing(dir.path()).is_empty());
+    assert!(!cancel(id.raw()), "it is over");
+    drop(close);
+}
+
+#[test]
+fn bytes_in_hand_are_saved_and_nothing_is_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(http::header::CONTENT_TYPE, "text/csv".parse().unwrap());
+    let url = Url::parse("blob:https://site.test/0b9f").unwrap();
+    let mut job = DownloadJob { url, attribute: Some("export".into()), headers, source: DownloadSource::Bytes(Bytes::from_static(b"a,b")) };
+    run_job(job.clone(), dir.path());
+    assert_eq!(std::fs::read(dir.path().join("export.csv")).unwrap(), b"a,b");
+    job.source = DownloadSource::Bytes(Bytes::new());
+    run_job(job.clone(), dir.path());
+    assert_eq!(std::fs::read(dir.path().join("export (1).csv")).unwrap(), b"", "an empty file is a file");
+    job.source = DownloadSource::Nothing("gone");
+    assert!(matches!(run_job(job, dir.path()).as_slice(), [DownloadEvent::Failed { error, .. }] if error.contains("gone")));
+}
+
+#[test]
+fn what_an_interrupted_download_left_is_removed_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let (held, whole) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+    std::fs::write(&held, "").unwrap();
+    std::fs::write(dir.path().join("a.txt.hiwavedownload"), "half").unwrap();
+    std::fs::write(&whole, "").unwrap();
+    remove_partial(&held);
+    remove_partial(&whole);
+    assert_eq!(listing(dir.path()), ["b.txt"]);
+}

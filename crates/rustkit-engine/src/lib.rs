@@ -133,6 +133,9 @@ mod button_background_tests;
 #[cfg(test)]
 #[path = "tests/text_transform_layout_tests.rs"]
 mod text_transform_layout_tests;
+mod downloads;
+pub use downloads::PageDownload;
+pub use rustkit_net::download;
 mod drag_drop;
 mod tab_focus;
 mod select_popup;
@@ -528,6 +531,9 @@ mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/window_event_path_tests.rs"]
 mod window_event_path_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/download_tests.rs"]
+mod download_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/window_open_tests.rs"]
 mod window_open_tests;
@@ -1849,8 +1855,6 @@ pub enum EngineEvent {
     },
     /// View received focus.
     ViewFocused { view_id: EngineViewId },
-    /// Download started.
-    DownloadStarted { url: Url, filename: String },
     /// Image loaded.
     ImageLoaded {
         view_id: EngineViewId,
@@ -2230,6 +2234,8 @@ struct DocState {
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
+    /// Files navigations of this view were answered with, until [`Engine::take_downloads`].
+    downloads: std::cell::RefCell<Vec<rustkit_net::DownloadJob>>,
     /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
     navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).
@@ -4351,6 +4357,7 @@ impl Engine {
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
+                downloads: std::cell::RefCell::default(),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -4892,11 +4899,6 @@ impl Engine {
         };
         jar.clear();
         true
-    }
-
-    /// Get the download manager.
-    pub fn download_manager(&self) -> Arc<rustkit_net::DownloadManager> {
-        self.loader.download_manager()
     }
 
     /// Get GPU info.

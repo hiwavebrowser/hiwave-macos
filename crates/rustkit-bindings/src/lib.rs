@@ -225,6 +225,7 @@ mod bookkeeping_paths_tests;
 mod broadcast_host;
 mod web_canvas;
 mod web_media;
+mod web_download;
 mod web_open;
 mod worker_host;
 #[cfg(test)]
@@ -250,6 +251,7 @@ pub mod events;
 pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
+pub use web_download::{by_attribute as downloads_by_attribute, DownloadRequest};
 pub use web_open::OpenRequest;
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 #[doc(hidden)]
@@ -2380,6 +2382,8 @@ pub struct DomBindings {
     workers: worker_host::Guard,
     /// The tabs script asked to open, and the popups it was refused (see `web_open`).
     open: web_open::SharedOpen,
+    /// The files links asked to save (see `web_download`).
+    downloads: web_download::SharedDownloads,
     /// This press's `pointerdown` activated the page: its compatibility `mousedown`
     /// does not activate it again (one press is one activation, R1 on #1850).
     press_activated: std::cell::Cell<bool>,
@@ -2885,6 +2889,8 @@ impl DomBindings {
         // (web_open.rs); web_history.js takes the functions.
         let open = web_open::SharedOpen::default();
         web_open::install(&mut *runtime, &open, &edit)?;
+        // `<a download>`: the files the page asks to save (web_download.rs); the same file takes it.
+        let downloads = web_download::install(&mut *runtime, page.realm, &edit)?;
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.install_with_host(include_str!("web_history.js"))?;
@@ -2977,6 +2983,7 @@ impl DomBindings {
             media,
             workers,
             open,
+            downloads,
             press_activated: std::cell::Cell::new(false),
             broadcast,
             unloading: Rc::new(std::cell::Cell::new(0)),
@@ -3490,6 +3497,17 @@ impl DomBindings {
     pub fn request_open(&self, url: &str, opener: bool, kind: &str) {
         let mut state = self.open.borrow_mut();
         state.push(OpenRequest { url: url.to_string(), opener, kind: kind.to_string(), frames: Vec::new() });
+    }
+
+    /// The files the page's `<a download>` links asked to save since the last call, oldest first.
+    pub fn take_download_requests(&self) -> Vec<DownloadRequest> {
+        self.downloads.take()
+    }
+
+    /// A person's click on a link with a `download` attribute (`name`) that saves its URL
+    /// ([`downloads_by_attribute`]).
+    pub fn request_download(&self, url: &str, name: &str) {
+        self.downloads.request(url, name);
     }
 
     /// Note a popup refused for want of a user activation.

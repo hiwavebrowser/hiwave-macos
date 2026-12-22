@@ -5418,8 +5418,8 @@
             }
         }
 
-        function formatDownloadStatus(status) {
-            switch (status) {
+        function formatDownloadStatus(download) {
+            switch (download.status) {
                 case 'completed':
                     return 'Completed';
                 case 'failed':
@@ -5427,7 +5427,8 @@
                 case 'cancelled':
                     return 'Cancelled';
                 default:
-                    return 'In progress';
+                    return typeof download.progress === 'number'
+                        ? Math.floor(download.progress * 100) + '%' : 'In progress';
             }
         }
 
@@ -5437,6 +5438,10 @@
             if (!button) return;
             const action = button.dataset.action;
             const path = button.dataset.path;
+            if (action === 'cancel') {
+                sendIpc('cancel_download', { id: Number(button.dataset.id) });
+                return;
+            }
             if (!path) return;
             if (action === 'show') {
                 sendIpc('show_download_in_folder', { path });
@@ -5464,11 +5469,13 @@
                     const url = download.url || '';
                     const path = download.path || '';
                     const safePath = escapeHtml(path);
-                    const hasPath = Boolean(path);
-                    const statusText = formatDownloadStatus(download.status);
+                    // Until it is whole there is no file to show or open.
+                    const running = download.status === 'in_progress';
+                    const hasPath = Boolean(path) && !running;
+                    const statusText = formatDownloadStatus(download);
                     return `
                         <div class="download-item">
-                            <div class="download-item-main">
+                            <div class="download-item-main" title="${escapeHtml(download.error || '')}">
                                 <span class="download-name">${escapeHtml(fileName)}</span>
                                 <span class="download-status">${statusText}</span>
                             </div>
@@ -5476,6 +5483,7 @@
                             <div class="download-actions">
                                 <button class="download-action" data-action="show" data-path="${safePath}" ${hasPath ? '' : 'disabled'}>Show in folder</button>
                                 <button class="download-action" data-action="open" data-path="${safePath}" ${hasPath ? '' : 'disabled'}>Open file</button>
+                                ${running ? `<button class="download-action" data-action="cancel" data-id="${Number(download.id)}">Cancel</button>` : ''}
                             </div>
                         </div>
                     `;
@@ -6987,9 +6995,9 @@
             }
             rightDownloadsList.innerHTML = currentDownloads.slice(0, 10).map(dl => {
                 const fileName = dl.file_name || dl.filename || 'Download';
-                const statusText = dl.status === 'completed' ? 'Complete' : (dl.status || 'Pending');
+                const statusText = formatDownloadStatus(dl);
                 return `
-                    <div class="right-panel-item" title="${escapeHtml(dl.path || dl.url || '')}">
+                    <div class="right-panel-item" title="${escapeHtml(dl.error || dl.path || dl.url || '')}">
                         <div class="right-panel-item-title">${escapeHtml(fileName)}</div>
                         <div class="right-panel-item-meta">${escapeHtml(statusText)}</div>
                     </div>

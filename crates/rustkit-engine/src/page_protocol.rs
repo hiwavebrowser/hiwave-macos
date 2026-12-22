@@ -409,6 +409,8 @@ pub enum PageEvent {
         post: Option<crate::OpenPost>,
         nav_id: u64,
     },
+    /// The page has a file to save: a link with `download`, or a navigation answered with one.
+    Download(crate::PageDownload),
     Focused(bool),
     /// Whether the focused element is a text field, sent with `Focused`.
     TextFocused(bool),
@@ -1411,6 +1413,9 @@ impl EndpointSide {
     /// The same-thread window sends [`PageInput::TakeNavigation`] and
     /// would otherwise see an empty queue.
     fn report_script_navigation(&mut self, engine: &mut Engine) {
+        for download in engine.take_downloads(self.view) {
+            self.emit(PageEvent::Download(download));
+        }
         if !self.wake_window {
             return;
         }
@@ -2258,7 +2263,6 @@ fn forward_events(
             }
             EngineEvent::ConsoleMessage { .. }
             | EngineEvent::ViewResized { .. }
-            | EngineEvent::DownloadStarted { .. }
             | EngineEvent::ImageLoaded { .. }
             | EngineEvent::ImageError { .. }
             | EngineEvent::FaviconDetected { .. } => Vec::new(),

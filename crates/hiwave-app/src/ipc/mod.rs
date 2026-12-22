@@ -183,6 +183,9 @@ pub enum IpcMessage {
     ShowDownloadInFolder {
         path: String,
     },
+    CancelDownload {
+        id: u64,
+    },
     GetVisitHistory,
     ClearVisitHistory,
 

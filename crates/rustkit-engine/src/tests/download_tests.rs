@@ -1,0 +1,154 @@
+//! Files a page saves instead of showing: a person's click and script's on `<a download>`, and a
+//! navigation answered with a file. Runs in the headless engine suite
+//! (`cargo test -p rustkit-engine --lib --features headless download_tests`).
+//!
+//! Before this a `download` link did nothing from script and opened as a page from a person's click,
+//! and a zip or an attachment was parsed as HTML over the page that linked it.
+
+use super::error_page_script_tests::serve;
+use super::*;
+use rustkit_net::DownloadEvent;
+use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
+
+const BIG: usize = 9 * 1024 * 1024;
+
+fn site(path: &str, cookie: &str) -> (u16, &'static str, Vec<(&'static str, &'static str)>, String) {
+    const LINK: &str = "style='display:block;width:200px;height:40px'";
+    match path {
+        "/page" => (200, "text/html", vec![("Set-Cookie", "who=me; Path=/")], format!(
+            "<title>page</title><body style='margin:0'><a {LINK} href=/data.bin download=report.txt>a</a>\
+             <a {LINK} href='data:text/csv,a%2Cb' download=d.csv>b</a><a {LINK} href=/pack.zip>c</a>\
+             <a {LINK} href=/data.bin download=new.txt target=_blank><b>d</b></a>"
+        )),
+        "/data.bin" => (200, "text/plain", vec![], format!("cookie {cookie}")),
+        "/pack.zip" => (200, "application/zip", vec![], "PK".into()),
+        "/attached" => (200, "text/html", vec![("Content-Disposition", "attachment; filename=\"../saved.html\"")], "<p>saved".into()),
+        "/big.zip" => (200, "application/zip", vec![], "z".repeat(BIG)),
+        "/missing.zip" => (404, "text/html", vec![("Content-Disposition", "attachment")], "<title>not here</title>".into()),
+        _ => (404, "text/plain", vec![], "no".into()),
+    }
+}
+
+struct Page {
+    engine: Engine,
+    id: EngineViewId,
+    base: String,
+    server: super::error_page_script_tests::Server,
+    rt: tokio::runtime::Runtime,
+}
+
+impl Page {
+    fn open() -> Page {
+        let server = serve(site);
+        let base = server.url("").to_string();
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let id = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut page = Page { engine, id, base, server, rt };
+        page.go("/page");
+        page
+    }
+
+    fn go(&mut self, path: &str) {
+        let url = Url::parse(&format!("{}{path}", self.base.trim_end_matches('/'))).unwrap();
+        self.rt.block_on(self.engine.load_url(self.id, url)).expect("load");
+    }
+
+    fn click(&mut self, y: f32) -> Option<String> {
+        self.engine.mouse_down_at_point(self.id, 20.0, y);
+        self.engine.click_at_point(self.id, 20.0, y).navigate
+    }
+
+    /// Save the one file the page asked for: its name, its text, and the names in the directory.
+    fn saved(&mut self) -> (String, String) {
+        let mut files = self.engine.take_downloads(self.id);
+        assert_eq!(files.len(), 1, "{files:?}");
+        let dir = tempfile_dir();
+        let (tx, rx) = mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        files.remove(0).start(dir.clone(), Arc::new(move |e| tx.lock().unwrap().send(e).unwrap()));
+        let path = loop {
+            match rx.recv_timeout(Duration::from_secs(20)).expect("the download ends") {
+                DownloadEvent::Completed { path, .. } => break path,
+                DownloadEvent::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        };
+        assert_eq!(path.parent(), Some(Path::new(&dir)));
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        (path.file_name().unwrap().to_str().unwrap().to_string(), text)
+    }
+
+    fn title(&self) -> Option<String> {
+        self.engine.views[&self.id].title.clone()
+    }
+}
+
+fn tempfile_dir() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("rk-download-{}-{n}", std::process::id()))
+}
+
+#[test]
+fn a_persons_click_on_a_download_link_saves_it_and_goes_nowhere() {
+    let mut page = Page::open();
+    assert_eq!(page.click(20.0), None);
+    // With the page's cookies, as Chrome sends them.
+    assert_eq!(page.saved(), ("report.txt".into(), "cookie who=me".into()));
+    assert_eq!(page.click(60.0), None);
+    assert_eq!(page.saved(), ("d.csv".into(), "a,b".into()));
+    // The attribute comes before the target: no tab.
+    assert_eq!(page.click(140.0), None);
+    assert_eq!(page.saved().0, "new.txt");
+    assert!(page.engine.take_open_requests(page.id).is_empty());
+    assert_eq!(page.title().as_deref(), Some("page"));
+}
+
+#[test]
+fn a_scripts_click_saves_a_file_whose_url_it_revokes_at_once() {
+    let mut page = Page::open();
+    page.engine
+        .execute_script(page.id, "var u = URL.createObjectURL(new Blob(['x,y'], { type: 'text/csv' })); \
+            var a = document.createElement('a'); a.href = u; a.download = 'export'; a.click(); URL.revokeObjectURL(u);")
+        .unwrap();
+    assert_eq!(page.saved(), ("export.csv".into(), "x,y".into()));
+}
+
+#[test]
+fn a_navigation_answered_with_a_file_saves_it_and_the_page_stays() {
+    let mut page = Page::open();
+    let url = page.click(100.0).expect("a plain link is followed");
+    assert!(url.ends_with("/pack.zip"));
+    for (path, name, text) in [("/pack.zip", "pack.zip", "PK"), ("/attached", "saved.html", "<p>saved")] {
+        page.go(path);
+        assert_eq!(page.title().as_deref(), Some("page"), "{path}: the page stays");
+        assert!(page.engine.get_url(page.id).unwrap().path().ends_with("/page"), "{path}");
+        let (got, body) = page.saved();
+        // The path the server put in the name is not one.
+        assert!(got.ends_with(name) && !got.contains('/'), "{path}: {got}");
+        assert_eq!(body, text);
+        // The page still runs.
+        assert!(page.engine.execute_script(page.id, "document.title").unwrap().contains("page"));
+    }
+    // An error page is shown, whatever it says it is.
+    page.go("/missing.zip");
+    assert_eq!(page.title().as_deref(), Some("not here"));
+    assert!(page.engine.take_downloads(page.id).is_empty());
+}
+
+/// A large file is not read into the page's memory: the navigation ends at its headers, and the
+/// download asks for it.
+#[test]
+fn a_large_file_is_fetched_by_the_download() {
+    let mut page = Page::open();
+    page.go("/big.zip");
+    assert_eq!(page.title().as_deref(), Some("page"));
+    let (name, body) = page.saved();
+    assert_eq!((name.as_str(), body.len()), ("big.zip", BIG));
+    let asked = page.server.requests().iter().filter(|(target, _)| target == "/big.zip").count();
+    assert_eq!(asked, 2, "once as a page, once as a file");
+}

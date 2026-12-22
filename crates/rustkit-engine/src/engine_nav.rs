@@ -7,6 +7,18 @@ impl Engine {
     /// this document, and a `javascript:` URL runs its script.
     pub(crate) fn follow_link_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<String> {
         if let Some(url) = self.link_at_point(id, viewport_x, viewport_y) {
+            // A link with `download` saves its URL, if it is one the attribute counts for.
+            if let Some(name) = self.download_name_at_point(id, viewport_x, viewport_y) {
+                let view = self.views.get(&id);
+                let from = view.and_then(|v| v.url.clone()).or_else(|| Url::parse("about:blank").ok());
+                let saves = from.zip(Url::parse(&url).ok()).is_some_and(|(from, to)| rustkit_bindings::downloads_by_attribute(&from, &to));
+                if saves {
+                    if let Some(bindings) = view.and_then(|v| v.live_bindings()) {
+                        bindings.request_download(&url, &name);
+                    }
+                    return None;
+                }
+            }
             // A link aimed at another target opens a tab (WINDOW-OPEN): it spends the
             // click's user activation and is queued for `take_open_requests`. A `_blank`
             // link gives no opener unless `rel=opener`; a named target does, unless
@@ -690,12 +702,29 @@ impl Engine {
             .begin_request(&url, method, ResourceType::Document, Some("navigation"))
             .map(|g| g.dropped_as(FailureStage::Cancelled, "navigation superseded"));
         let doc_fetch = wgate::bucket(wgate::HoldBucket::DocFetch);
-        let Some(fetched) = watch.unless_cancelled(self.loader.fetch(request)).await else {
+        let large = Arc::new(downloads::LargeFile::default());
+        // Only a GET can be asked for again.
+        let again = (request.method == http::Method::GET).then(|| request.clone());
+        let fetch = async {
+            match again {
+                Some(_) => self.loader.fetch_to_sink(request, large.clone()).await,
+                None => self.loader.fetch(request).await,
+            }
+        };
+        let Some(fetched) = watch.unless_cancelled(fetch).await else {
             debug!(?id, %url, "Navigation cancelled during the document fetch");
             return Ok(());
         };
         let response = match fetched {
             Ok(response) => response,
+            Err(_) if large.stopped() => {
+                drop(guard);
+                if let Some(request) = again.filter(|_| !self.nav_superseded(id, generation)) {
+                    let source = rustkit_net::DownloadSource::Fetch(Box::new(request));
+                    self.save_navigation(id, rustkit_net::DownloadJob { url, attribute: None, headers: Default::default(), source });
+                }
+                return Ok(());
+            }
             Err(e) => {
                 inspector::fail_net(guard, &e);
                 if let Some(view) = self.views.get(&id) {
@@ -759,6 +788,21 @@ impl Engine {
             if let Some(view) = self.views.get_mut(&id) {
                 let _ = view.navigation.fail_navigation(format!("HTTP {status}"));
             }
+            return Ok(());
+        }
+
+        // A file is saved and the page stays, as for a 204.
+        if downloads::saves(status, &response.headers) {
+            let headers = response.headers.clone();
+            let Some(body) = watch.unless_cancelled(response.bytes()).await else {
+                return Ok(());
+            };
+            let body = body?;
+            if let Some(received) = received {
+                received.read(body.len());
+            }
+            let source = rustkit_net::DownloadSource::Bytes(body);
+            self.save_navigation(id, rustkit_net::DownloadJob { url, attribute: None, headers, source });
             return Ok(());
         }
 

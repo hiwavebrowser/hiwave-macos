@@ -45,6 +45,8 @@ mod webview;
 mod window_stall;
 
 #[cfg(target_os = "macos")]
+mod downloads;
+#[cfg(target_os = "macos")]
 mod page_dialog;
 #[cfg(target_os = "macos")]
 mod webview_rustkit;
@@ -217,6 +219,11 @@ enum UserEvent {
     SelectTab(tab_shortcuts::TabShortcut),
     SyncWorkspaces,
     SyncDownloads,
+    /// A page's file to save (`downloads.rs`), and what became of one.
+    #[cfg(target_os = "macos")]
+    SaveFile(rustkit_engine::PageDownload),
+    #[cfg(target_os = "macos")]
+    Download(rustkit_engine::download::DownloadEvent),
     SyncShieldStats,
     FindInPage {
         query: String,
@@ -1143,6 +1150,10 @@ fn pump_rustkit_panel(
         info!("RustKit panel IPC {}", panel_ipc_log_line(name, &body));
         handle(&body);
     }
+    // Settings saves its analytics export with `<a download>`.
+    for file in view.take_downloads() {
+        let _ = click_proxy.send_event(UserEvent::SaveFile(file));
+    }
     // A link or `location` in a panel would replace its own document.
     if let Some((url, _)) = view.take_script_navigation() {
         warn!(panel = name, url = %url_for_log(&url), "RustKit panel navigation not followed");
@@ -1646,6 +1657,10 @@ fn handle_chrome_ipc(
             IpcMessage::ShowDownloadInFolder { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Show download response: {}", ipc_log_shape(body, &response));
+            }
+            IpcMessage::CancelDownload { .. } => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Cancel download response: {}", ipc_log_shape(body, &response));
             }
             IpcMessage::GetSidebarWidth => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -2595,6 +2610,9 @@ mod page_visibility_tests {
 
 #[cfg(all(test, target_os = "macos"))]
 mod idle_page_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod downloads_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod clear_cookies_tests;
@@ -4377,6 +4395,9 @@ fn main() {
                         // is temporary: with a view per tab (MULTI-VIEW-TABS,
                         // docs/plans/VIEW-PER-TAB.md) this makes the new tab's
                         // view, linked to this one when `open.opener` is set.
+                        for file in view.take_downloads() {
+                            let _ = click_proxy.send_event(UserEvent::SaveFile(file));
+                        }
                         for open in view.take_open_requests() {
                             info!(
                                 url = %crate::page_url_for_log(&open.url),
@@ -4767,6 +4788,13 @@ fn main() {
                         sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::SyncDownloads => {
+                        sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
+                    }
+                    #[cfg(target_os = "macos")]
+                    UserEvent::SaveFile(file) => downloads::save(file, &state_for_events, &click_proxy),
+                    #[cfg(target_os = "macos")]
+                    UserEvent::Download(event) => {
+                        downloads::note(&state_for_events, event);
                         sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::SyncShelf(scope) => {

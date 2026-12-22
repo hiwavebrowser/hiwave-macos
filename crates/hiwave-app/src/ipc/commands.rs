@@ -134,6 +134,7 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::ClearDownloads => handle_clear_downloads(state),
         IpcMessage::OpenDownload { path } => handle_open_download(state, &path),
         IpcMessage::ShowDownloadInFolder { path } => handle_show_download_in_folder(state, &path),
+        IpcMessage::CancelDownload { id } => handle_cancel_download(state, id),
         IpcMessage::GetVisitHistory => handle_get_visit_history(state),
         IpcMessage::ClearVisitHistory => handle_clear_visit_history(state),
         IpcMessage::FindInPage { .. } => {
@@ -1372,6 +1373,19 @@ fn handle_show_download_in_folder(_state: &Arc<Mutex<AppState>>, path: &str) -> 
     match show_path_in_folder(Path::new(path)) {
         Ok(_) => IpcResponse::success(serde_json::json!({ "opened": true })),
         Err(e) => IpcResponse::error(e),
+    }
+}
+
+fn handle_cancel_download(state: &Arc<Mutex<AppState>>, id: u64) -> IpcResponse {
+    let run = state.lock().unwrap().running_download(id);
+    #[cfg(target_os = "macos")]
+    let stopped = run.is_some_and(rustkit_engine::download::cancel);
+    #[cfg(not(target_os = "macos"))]
+    let stopped = { let _ = run; false };
+    if stopped {
+        IpcResponse::success(serde_json::json!({ "cancelled": true }))
+    } else {
+        IpcResponse::error("That download is not running")
     }
 }
 

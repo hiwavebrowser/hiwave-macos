@@ -6,11 +6,10 @@
 //!
 //! 1. **Async HTTP**: Non-blocking network requests
 //! 2. **Request interception**: Filter/modify/block requests
-//! 3. **Download management**: Progress, pause, resume, cancel
+//! 3. **Downloads**: safe names, progress, cancel
 //! 4. **fetch() API**: JavaScript-compatible fetch interface
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +25,7 @@ use url::Url;
 
 pub mod cache;
 pub mod download;
+pub mod download_name;
 pub mod encoding;
 pub mod fetch_metadata;
 pub mod har;
@@ -35,7 +35,8 @@ pub mod security;
 
 pub use rustkit_http::CookieJar;
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
-pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
+pub use rustkit_http::BodySink;
+pub use download::{DownloadEvent, DownloadId, DownloadJob, DownloadSource, OnDownloadEvent};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
 pub use security::{
     check_mixed_content, ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
@@ -654,31 +655,6 @@ impl Response {
         let bytes = self.bytes().await?;
         serde_json::from_slice(&bytes).map_err(|e| NetError::RequestFailed(e.to_string()))
     }
-
-    /// Get a suggested filename from Content-Disposition or URL.
-    pub fn suggested_filename(&self) -> Option<String> {
-        // Try Content-Disposition header
-        if let Some(cd) = self.headers.get("content-disposition") {
-            if let Ok(cd_str) = cd.to_str() {
-                if let Some(start) = cd_str.find("filename=") {
-                    let start = start + 9;
-                    let filename = &cd_str[start..];
-                    let filename = filename.trim_matches('"').trim_matches('\'');
-                    if let Some(end) = filename.find(';') {
-                        return Some(filename[..end].to_string());
-                    }
-                    return Some(filename.to_string());
-                }
-            }
-        }
-
-        // Fall back to URL path
-        self.url
-            .path_segments()
-            .and_then(|mut segments| segments.next_back())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-    }
 }
 
 /// Resource loader configuration.
@@ -721,7 +697,6 @@ pub struct ResourceLoader {
     client: HttpClient,
     config: LoaderConfig,
     interceptor: Option<Arc<RwLock<RequestInterceptor>>>,
-    download_manager: Arc<DownloadManager>,
     cache: Arc<MemoryCache>,
 }
 
@@ -757,7 +732,6 @@ impl ResourceLoader {
             client,
             config,
             interceptor: interceptor.map(|i| Arc::new(RwLock::new(i))),
-            download_manager: Arc::new(DownloadManager::new()),
             cache: Arc::new(MemoryCache::new()),
         })
     }
@@ -784,11 +758,6 @@ impl ResourceLoader {
         self
     }
 
-    /// Get the download manager.
-    pub fn download_manager(&self) -> Arc<DownloadManager> {
-        Arc::clone(&self.download_manager)
-    }
-
     /// Get a reference to the HTTP client.
     pub fn client(&self) -> &HttpClient {
         &self.client
@@ -806,17 +775,29 @@ impl ResourceLoader {
 
     /// Fetch a URL.
     pub async fn fetch(&self, request: Request) -> Result<Response, NetError> {
-        self.fetch_limited(request, None).await
+        self.fetch_limited(request, None, None).await
     }
 
     /// [`fetch`](Self::fetch), refusing a response body larger than `max_body` bytes
     /// (after decoding) with [`rustkit_http::HttpError::BodyTooLarge`]: for a caller
     /// that must not hold an unbounded body (media, whose server may ignore `Range`).
     pub async fn fetch_capped(&self, request: Request, max_body: usize) -> Result<Response, NetError> {
-        self.fetch_limited(request, Some(max_body)).await
+        self.fetch_limited(request, Some(max_body), None).await
     }
 
-    async fn fetch_limited(&self, request: Request, max_body: Option<usize>) -> Result<Response, NetError> {
+    /// [`fetch`](Self::fetch), offering the body to `sink` as it arrives: a download, or a navigation
+    /// that may turn out to be one. A body the sink took is not in the response, and one answered from
+    /// the cache is not offered.
+    pub async fn fetch_to_sink(&self, request: Request, sink: Arc<dyn rustkit_http::BodySink>) -> Result<Response, NetError> {
+        self.fetch_limited(request, None, Some(sink)).await
+    }
+
+    async fn fetch_limited(
+        &self,
+        request: Request,
+        max_body: Option<usize>,
+        sink: Option<Arc<dyn rustkit_http::BodySink>>,
+    ) -> Result<Response, NetError> {
         // A subresource (anything with a document referrer that is not itself
         // the navigation) may not reach private addresses on behalf of a
         // public page, on any redirect hop. Navigations and referrer-less
@@ -832,7 +813,10 @@ impl ResourceLoader {
         };
         let cookies = sends_cookies(&request);
         if matches!(policy, rustkit_http::AddressPolicy::Any) && cookies && max_body.is_none() {
-            return self.fetch_with(request, &self.client, true).await;
+            return match sink {
+                None => self.fetch_with(request, &self.client, true).await,
+                Some(sink) => self.fetch_with(request, &self.client.clone().with_body_sink(sink), true).await,
+            };
         }
         // The shared cache is keyed by URL alone and would answer a private
         // URL without connecting.
@@ -843,6 +827,9 @@ impl ResourceLoader {
         }
         if let Some(max) = max_body {
             client = client.with_max_body(max);
+        }
+        if let Some(sink) = sink {
+            client = client.with_body_sink(sink);
         }
         self.fetch_with(request, &client, use_cache).await
     }
@@ -1195,7 +1182,9 @@ impl ResourceLoader {
         // URL would answer a request for the whole resource (`Ineligible::Ranged`
         // keeps every ranged request out; this also covers a server that sends 206
         // unasked).
-        if let Some(key) = cache_key {
+        // Nor a body a sink took: it is not here to keep.
+        let taken = http_response.body.is_empty() && http_response.encoded_body_size > 0;
+        if let Some(key) = cache_key.filter(|_| !taken) {
             if http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
                 use std::time::Instant;
                 
@@ -1272,18 +1261,6 @@ impl ResourceLoader {
             redirect_headers: http_response.redirect_headers,
             body: ResponseBody::Full(http_response.body),
         })
-    }
-
-    /// Start a download.
-    pub async fn start_download(
-        &self,
-        url: Url,
-        destination: PathBuf,
-    ) -> Result<DownloadId, NetError> {
-        let request = Request::get(url);
-        self.download_manager
-            .start(request, destination, &self.client)
-            .await
     }
 }
 
