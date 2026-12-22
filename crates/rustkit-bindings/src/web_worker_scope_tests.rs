@@ -136,3 +136,16 @@ fn onerror_in_the_scope_takes_the_errors_parts() {
     b.run_timers(0, 100).unwrap();
     assert_eq!(ev(&b, "errors.length + ''"), "0");
 }
+
+/// A Blob made in the worker is readable there: by FileReader, and by fetch() of its URL.
+#[test]
+fn a_workers_blob_is_read_by_filereader_and_by_its_url() {
+    let b = worker(
+        "var blob = new Blob(['a', 'b'], { type: 'text/plain' }), r = new FileReader();\
+         r.onload = function () { fetch(URL.createObjectURL(blob)).then(function (x) { return x.text(); })\
+           .then(function (t) { postMessage([r.result, t].join()); }, function (e) { postMessage(String(e)); }); };\
+         r.readAsText(blob);",
+    );
+    assert!(pump_until(&b, "got.length === 1"), "{}", ev(&b, "JSON.stringify([got, errors])"));
+    assert_eq!(ev(&b, "got[0]"), "ab,ab");
+}

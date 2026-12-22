@@ -536,10 +536,13 @@ impl Asker {
 /// The page's own scripts for the interfaces a worker shares with it, over the scope worker_prelude.js
 /// made. Their requests stay in the worker's own bridge until [`send_requests`] hands them to the page.
 fn install_web_apis(rt: &mut JsRuntime) -> Result<(), rustkit_js::JsError> {
+    // The page's order: web_url.js takes the internals web_blob.js leaves for it off the global.
+    rt.install_with_host(include_str!("web_blob.js"))?;
     crate::web_url::install(rt)?;
+    // And web_file_reader.js the other one.
+    rt.install_script(include_str!("web_file_reader.js"))?;
     crate::web_crypto::install(rt)?;
     rt.install_with_host(include_str!("web_encoding.js"))?;
-    rt.install_with_host(include_str!("web_blob.js"))?;
     rt.install_with_host(include_str!("web_streams.js"))?;
     rt.install_with_host(include_str!("web_net_bridge.js"))?;
     rt.install_with_host(include_str!("web_xhr.js"))?;
