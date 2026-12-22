@@ -296,7 +296,7 @@ pub(crate) fn forced_animation_frame(
     document: &Document,
     layout: &Rc<LayoutBox>,
     view: layout_ctx::BuildView,
-    bounds: (u32, u32),
+    bounds: (f32, f32),
 ) -> Result<rustkit_bindings::ForcedGeometry, String> {
     if !lay.animated.borrow().controls.is_empty() {
         return Err("an animation control is pending".into());
@@ -841,8 +841,8 @@ pub(crate) struct LaidWith {
     /// The page's focus chain and `:focus-visible` at that build (CH2.E22).
     pub(crate) focus_chain: Vec<usize>,
     pub(crate) focus_visible: bool,
-    /// The view's width and height at that layout.
-    pub(crate) size: (u32, u32),
+    /// The view's width and height at that layout, in CSS px.
+    pub(crate) size: (f32, f32),
 }
 
 /// The focus a build reads (CH2.E22): the control with the keys, and the
@@ -1064,13 +1064,13 @@ pub(crate) fn root_scrollbar_width(root: &LayoutBox) -> f32 {
 /// laid-out size), for the window as scrolled now.
 pub(crate) fn root_scrollbar_bars(
     root: &LayoutBox,
-    viewport: (u32, u32),
+    viewport: (f32, f32),
     scroll: (f32, f32),
     max: (f32, f32),
 ) -> Vec<rustkit_layout::scroll::BarGeometry> {
     let width = root_scrollbar_width(root);
     let shows = max.1 > 0.0 || root.style.overflow_y == rustkit_css::Overflow::Scroll;
-    if width <= 0.0 || !shows || viewport.0 == 0 {
+    if width <= 0.0 || !shows || viewport.0 == 0.0 {
         return Vec::new();
     }
     let port = Rect::new(0.0, 0.0, viewport.0 as f32 - width, viewport.1 as f32);
@@ -1081,9 +1081,10 @@ pub(crate) fn root_scrollbar_bars(
 /// paint the viewport bars last, outside the page's scroll translation.
 pub(crate) fn root_scrollbar_overlay(
     layout: Option<&LayoutBox>,
-    viewport: (u32, u32),
+    viewport: (f32, f32),
     scroll: (f32, f32),
     max: (f32, f32),
+    zoom: f32,
 ) -> Option<Arc<[rustkit_layout::DisplayCommand]>> {
     use rustkit_layout::DisplayCommand;
     let root = layout?;
@@ -1100,6 +1101,9 @@ pub(crate) fn root_scrollbar_overlay(
     );
     commands.insert(0, DisplayCommand::PushViewportFixed);
     commands.push(DisplayCommand::PopViewportFixed);
+    if zoom != 1.0 {
+        commands = rustkit_layout::scale_commands(&commands, zoom);
+    }
     Some(commands.into())
 }
 

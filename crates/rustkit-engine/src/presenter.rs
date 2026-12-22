@@ -69,12 +69,15 @@ pub struct FrameCommit {
     pub root_scrollbar: Option<Arc<[rustkit_layout::DisplayCommand]>>,
     /// Routing and acknowledgements for window-thread trackpad scrolling.
     pub wheel: crate::WheelFrame,
-    /// The scroll offset the frame is drawn at, in CSS pixels.
+    /// The page zoom the frame was scaled by. The list, the offsets and the wheel regions are in
+    /// the window's px already; the renderer sizes bitmaps and fixed-size marks with this.
+    pub zoom: f32,
+    /// The scroll offset the frame is drawn at, in the window's pixels.
     pub scroll_offset: (f32, f32),
     /// The largest offset the page allows (`ViewState::max_scroll_offset`),
     /// so a presenter-side scroll (M4b) can clamp without asking the page.
     pub max_scroll_offset: (f32, f32),
-    /// The viewport the list was laid out for, in CSS pixels (0 x 0 before
+    /// The viewport the list was laid out for, in the window's pixels (0 x 0 before
     /// the first layout).
     pub laid_out_for: (u32, u32),
     /// Every input the page took since its last commit (moves sampled:
@@ -654,6 +657,7 @@ impl Presenter {
             list: None,
             root_scrollbar: None,
             wheel: Default::default(),
+            zoom: 1.0,
             scroll_offset: (0.0, 0.0),
             max_scroll_offset: (0.0, 0.0),
             laid_out_for: (0, 0),
@@ -696,6 +700,7 @@ impl Presenter {
 
         if let Some(renderer) = &mut self.renderer {
             renderer.set_viewport_size(surface_width, surface_height);
+            renderer.set_zoom(commit.zoom);
         }
 
         // What this frame is drawn from, kept when it has been presented.
@@ -1043,6 +1048,7 @@ impl Presenter {
         &mut self,
         viewhost_id: ViewId,
         display_list: Option<&DisplayList>,
+        zoom: f32,
         path: &str,
     ) -> Result<(), EngineError> {
         // Get surface size
@@ -1062,6 +1068,7 @@ impl Presenter {
             (Some(display_list), Some(renderer)) => {
                 // Update viewport size for correct coordinate transforms
                 renderer.set_viewport_size(width, height);
+                renderer.set_zoom(zoom);
 
                 // Capture with actual display list rendering
                 self.compositor
@@ -1309,6 +1316,7 @@ mod present_choice_tests {
             list: laid_out.then(|| Arc::new(DisplayList::new())),
             root_scrollbar: None,
             wheel: Default::default(),
+            zoom: 1.0,
             scroll_offset: (0.0, 0.0),
             max_scroll_offset: (0.0, 0.0),
             laid_out_for: if laid_out { (800, 600) } else { (0, 0) },

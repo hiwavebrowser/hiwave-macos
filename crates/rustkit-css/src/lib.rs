@@ -4274,6 +4274,8 @@ pub use mask::Mask;
 pub mod registered_property;
 pub use registered_property::{PropertyRegistry, Registration, TypedValue};
 
+pub mod device_scale;
+
 pub mod font_face;
 pub use font_face::{parse_font_face, FontDisplayValue, FontFaceRule};
 

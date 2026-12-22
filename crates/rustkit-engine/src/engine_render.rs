@@ -40,6 +40,7 @@ pub(crate) fn same_frame(
         && previous.scroll_offset == next.scroll_offset
         && previous.max_scroll_offset == next.max_scroll_offset
         && previous.laid_out_for == next.laid_out_for
+        && previous.zoom == next.zoom
         && previous.canvas == next.canvas
         && previous.modal_popup == next.modal_popup
         && previous.root_scrollbar == next.root_scrollbar
@@ -122,7 +123,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else { return false };
         let Some(frame) = view.presented.as_ref() else { return false };
         frame.generation == view.frame_generation
-            && frame.scroll_offset == view.scroll_offset
+            && frame.scroll_offset == page_zoom::scale_point(view.scroll_offset, view.zoom)
             && view.pending_resize.is_none()
             && self
                 .presenter
@@ -214,14 +215,15 @@ impl Engine {
         self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
-        let display_list = view.display_list.clone();
+        let zoom = view.zoom;
+        let display_list = page_zoom::to_device(&mut None, view.display_list.clone(), zoom);
 
         info!(?id, path, "Capturing frame");
 
         self.presenter
             .as_mut()
             .unwrap()
-            .capture_frame(viewhost_id, display_list.as_deref(), path)
+            .capture_frame(viewhost_id, display_list.as_deref(), zoom, path)
     }
 
 
@@ -322,14 +324,22 @@ impl Engine {
                     }
                 })
                 .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            // The window is given device px throughout (`page_zoom`).
+            let zoom = view.zoom;
+            let mut zoomed = view.zoomed_list.take();
             let commit = FrameCommit {
                 generation: view.frame_generation,
                 nav_generation: view.nav_id,
-                list: devtools::with_highlight(
-                    view.display_list.clone(),
-                    view.layout.as_deref(),
-                    view.devtools_highlight,
+                list: page_zoom::to_device(
+                    &mut zoomed,
+                    devtools::with_highlight(
+                        view.display_list.clone(),
+                        view.layout.as_deref(),
+                        view.devtools_highlight,
+                    ),
+                    zoom,
                 ),
+                zoom,
                 wheel: if self.presenter.is_none() && !view.app_owned {
                     WheelFrame::for_page(view, self.page_commits.get(&id), step)
                 } else {
@@ -337,13 +347,17 @@ impl Engine {
                 },
                 root_scrollbar: root_scrollbar_overlay(
                     view.layout.as_deref(),
-                    view.laid_with.as_ref().map_or((0, 0), |w| w.size),
+                    view.laid_with.as_ref().map_or((0.0, 0.0), |w| w.size),
                     view.scroll_offset,
                     view.max_scroll_offset,
+                    zoom,
                 ),
-                scroll_offset: view.scroll_offset,
-                max_scroll_offset: view.max_scroll_offset,
-                laid_out_for: view.laid_with.as_ref().map_or((0, 0), |w| w.size),
+                scroll_offset: page_zoom::scale_point(view.scroll_offset, zoom),
+                max_scroll_offset: page_zoom::scale_point(view.max_scroll_offset, zoom),
+                laid_out_for: view.laid_with.as_ref().map_or((0, 0), |w| {
+                    let (width, height) = page_zoom::scale_point(w.size, zoom);
+                    (width.round() as u32, height.round() as u32)
+                }),
                 inputs: std::mem::take(&mut view.input_pending),
                 inputs_unpresented: std::mem::take(&mut view.inputs_unpresented),
                 visit: wgate::VisitTag {
@@ -359,6 +373,7 @@ impl Engine {
                 // Filled below when the commit is a frame to draw.
                 page_work: None,
             };
+            view.zoomed_list = zoomed;
             let log = frame_log::enabled().then(|| (view.app_owned, view.url.clone()));
             (view.viewhost_id, view.headless_bounds.is_some(), commit, log)
         };

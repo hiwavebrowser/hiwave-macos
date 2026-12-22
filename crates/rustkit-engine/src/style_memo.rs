@@ -14,15 +14,15 @@ use super::*;
 ///   write) belongs in this key.
 /// - `prefers-color-scheme`: the media evaluator answers `light` always
 ///   (`rustkit-css` `media.rs`); a live scheme belongs in this key.
-/// - Page zoom: the engine has no zoom input; a zoom that changes the viewport
-///   or the device pixel ratio arrives as a resize, a relayout script did not
-///   ask for.
+/// - The device pixel ratio but for page zoom (`scale`): nothing else changes it.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct StyleMemoKey {
     pub(crate) view: Option<EngineViewId>,
     pub(crate) document: *const Document,
     pub(crate) external_sheets: usize,
     pub(crate) viewport: Option<(f32, f32)>,
+    /// Page zoom (`rustkit_css::device_scale`): `resolution` queries read it.
+    pub(crate) scale: u32,
     pub(crate) focus: Option<rustkit_dom::NodeId>,
     /// CH2.E22: the page's focused element and whether it matches
     /// `:focus-visible`: the focus pseudo-classes style it and the

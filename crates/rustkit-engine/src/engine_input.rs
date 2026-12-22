@@ -429,7 +429,7 @@ impl Engine {
     /// coordinates, which the scrollers around it have moved.
     pub(crate) fn scrollbar_spot_at(view: &ViewState, x: f32, y: f32) -> Option<(WheelTarget, ScrollbarSpot)> {
         let layout = view.layout.as_deref()?;
-        let laid = view.laid_with.as_ref().map_or((0, 0), |w| w.size);
+        let laid = view.laid_with.as_ref().map_or((0.0, 0.0), |w| w.size);
         for bar in root_scrollbar_bars(layout, laid, view.scroll_offset, view.max_scroll_offset) {
             if let Some(spot) = spot_on_bar(bar, x, y) {
                 return Some((WheelTarget::Window, spot));
