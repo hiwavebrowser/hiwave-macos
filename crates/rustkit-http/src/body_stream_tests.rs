@@ -202,8 +202,9 @@ async fn an_h2_part_is_readable_before_the_next_is_sent_and_a_drop_resets_the_st
     let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let url = Url::parse("https://example.com/").unwrap();
     let client = Client::new().unwrap().with_streamed_body(GUARD);
-    let response = timeout(GUARD, client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None));
-    let mut stream = response.await.expect("the head").unwrap().stream.take().unwrap();
+    let headers = HeaderMap::new();
+    let response = timeout(GUARD, client.send_request_h2(tcp, &Method::GET, &url, &headers, &None)).await;
+    let mut stream = response.expect("the head").unwrap().stream.take().unwrap();
     for part in ["data: one\n\n", "data: two\n\n"] {
         send.send(part).unwrap();
         read_exactly(&mut stream, part).await;
