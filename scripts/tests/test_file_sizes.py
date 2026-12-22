@@ -1,4 +1,4 @@
-"""scripts/maint/file_sizes.py: big files and functions may not grow, and new ones stay under the limits.
+"""scripts/maint/file_sizes.py: big files and functions may grow only a little, and new ones stay under the limits.
 
 Run by CI's script-guards job (python3 and pytest) and the gate's scripts stage.
 Run: python3 scripts/tests/test_file_sizes.py
@@ -52,11 +52,26 @@ def test_a_test_only_field_ends_at_its_comma():
     assert fs.count(A, source) == (3, 2)
 
 
-def test_a_file_over_the_limit_may_shrink_or_stay_but_not_grow():
-    big = fs.CODE_LIMIT + 50
-    assert fs.grown_files({A: rust_file(big)}, {A: rust_file(big + 1)})
+def test_a_file_over_the_limit_may_grow_by_the_allowance_only():
+    big = fs.CODE_LIMIT + 1
+    most = big + fs.CODE_ALLOWANCE
+    assert not fs.grown_files({A: rust_file(big)}, {A: rust_file(most)})
+    assert fs.grown_files({A: rust_file(big)}, {A: rust_file(most + 1)})
     assert not fs.grown_files({A: rust_file(big)}, {A: rust_file(big)})
     assert not fs.grown_files({A: rust_file(big)}, {A: rust_file(big - 1)})
+
+
+def test_tests_have_their_own_limit_and_allowance():
+    path, big = "crates/a/src/x_tests.rs", fs.TEST_LIMIT + 1
+    most = big + fs.TEST_ALLOWANCE
+    assert not fs.grown_files({path: rust_file(big)}, {path: rust_file(most)})
+    assert fs.grown_files({path: rust_file(big)}, {path: rust_file(most + 1)})
+
+
+def test_the_allowance_does_not_carry_a_file_or_function_over_the_limit():
+    assert fs.grown_files({A: rust_file(fs.CODE_LIMIT)}, {A: rust_file(fs.CODE_LIMIT + 1)})
+    n = fs.FUNCTION_LIMIT
+    assert fs.grown_functions({A: rust_fn("f", n)}, {A: rust_fn("f", n + 1)})
 
 
 def test_a_new_file_stops_at_the_limit():
@@ -64,12 +79,13 @@ def test_a_new_file_stops_at_the_limit():
     assert fs.grown_files({}, {A: rust_file(fs.CODE_LIMIT + 1)})
 
 
-def test_a_function_over_the_limit_may_not_grow_and_a_new_one_may_not_exist():
+def test_a_function_over_the_limit_grows_by_the_allowance_only_and_a_new_one_may_not_exist():
     n = fs.FUNCTION_LIMIT
     assert not fs.grown_functions({}, {A: rust_fn("f", n)})
     assert fs.grown_functions({}, {A: rust_fn("f", n + 1)})
-    assert fs.grown_functions({A: rust_fn("f", n + 5)}, {A: rust_fn("f", n + 6)})
-    assert not fs.grown_functions({A: rust_fn("f", n + 5)}, {A: rust_fn("f", n + 5)})
+    most = n + 5 + fs.FUNCTION_ALLOWANCE
+    assert not fs.grown_functions({A: rust_fn("f", n + 5)}, {A: rust_fn("f", most)})
+    assert fs.grown_functions({A: rust_fn("f", n + 5)}, {A: rust_fn("f", most + 1)})
 
 
 def test_moving_a_big_function_is_not_growth_but_copying_it_is():
@@ -108,7 +124,7 @@ def test_the_check_on_a_real_repository():
         commit({"big.rs": rust_file(fs.CODE_LIMIT + 10), "small.rs": "fn a() {}\n"})
         commit({"small.rs": "fn a() {}\nfn b() {}\n"})
         assert run(sys.executable, str(TOOL), "check", "HEAD^").returncode == 0
-        commit({"big.rs": rust_file(fs.CODE_LIMIT + 11)})
+        commit({"big.rs": rust_file(fs.CODE_LIMIT + 11 + fs.CODE_ALLOWANCE)})
         red = run(sys.executable, str(TOOL), "check", "HEAD^")
         assert red.returncode == 1 and "TOO BIG big.rs" in red.stdout, red.stdout + red.stderr
         body = "File-size exception: big.rs: one table that has to stay together"

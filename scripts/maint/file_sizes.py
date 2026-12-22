@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Keep big source files and big functions from growing (docs/GATES.md, File sizes).
+"""Keep big source files and big functions from growing by much (docs/GATES.md, File sizes).
 
     python3 scripts/maint/file_sizes.py list                the files and functions over a limit
     python3 scripts/maint/file_sizes.py check BASE [HEAD]    what HEAD does to them, against BASE
 
-A file fails `check` when it is over the limit in HEAD and larger than in BASE. So a new file stays under
-the limit, a big file only shrinks, and the baseline is BASE itself: there is no list to update.
+A file fails `check` when HEAD brings it over the limit. One that was over it in BASE already may grow by a
+small allowance, so a fix can be wired in. The baseline is BASE itself: there is no list to update.
 Rust functions outside tests follow the same rule; they are matched by name over all files HEAD changes, so
 moving one to another file is not growth. Blank lines and comments are not counted. Tests are counted apart,
 with their own limit.
@@ -21,6 +21,10 @@ import sys
 CODE_LIMIT = 1000
 TEST_LIMIT = 2000
 FUNCTION_LIMIT = 150
+# How much one PR may add to what is over its limit already.
+CODE_ALLOWANCE = 50
+TEST_ALLOWANCE = 200
+FUNCTION_ALLOWANCE = 10
 SUFFIXES = (".rs", ".js", ".mjs", ".py")
 SKIP = re.compile(r"^third_party/|(^|/)(node_modules|vendor|fixtures)/")
 TEST_PATH = re.compile(r"(^|/)(tests|benches)/|(^|/)(tests\.rs|test_[^/]*|[^/]*_tests?\.\w+)$")
@@ -128,8 +132,12 @@ def exceptions(body):
     return {path: why.strip() for path, why in EXCEPTION.findall(body) if len(why.strip()) >= MIN_REASON}
 
 
+def too_big(was, now, limit, allowance):
+    return now > limit and now > was + (allowance if was > limit else 0)
+
+
 def grown_functions(before, after):
-    """[(path, line)] for the big functions that are new or larger. Both map a path to its source."""
+    """[(path, line)] for the big functions that are new or grew too much. Both map a path to its source."""
     old = {}
     for path, source in before.items():
         for name, size in functions(path, source):
@@ -143,18 +151,22 @@ def grown_functions(before, after):
         was = sorted(old.get(name, []), reverse=True)
         for i, (size, path) in enumerate(sorted(sizes, reverse=True)):
             before_size = was[i] if i < len(was) else 0
-            if size > FUNCTION_LIMIT and size > before_size:
+            if too_big(before_size, size, FUNCTION_LIMIT, FUNCTION_ALLOWANCE):
                 grown.append((path, f"{path}: fn {name} {before_size} -> {size} code lines (limit {FUNCTION_LIMIT})"))
     return grown
 
 
 def grown_files(before, after):
-    """[(path, line)] for the big files that are new or larger. Both map a path to its source."""
+    """[(path, line)] for the big files that are new or grew too much. Both map a path to its source."""
     grown = []
     for path, source in after.items():
         old = count(path, before[path]) if path in before else (0, 0)
-        for kind, limit, was, now in zip(("code", "test"), (CODE_LIMIT, TEST_LIMIT), old, count(path, source)):
-            if now > limit and now > was:
+        code, tests = count(path, source)
+        for kind, limit, allowance, was, now in (
+            ("code", CODE_LIMIT, CODE_ALLOWANCE, old[0], code),
+            ("test", TEST_LIMIT, TEST_ALLOWANCE, old[1], tests),
+        ):
+            if too_big(was, now, limit, allowance):
                 grown.append((path, f"{path}: {was} -> {now} {kind} lines (limit {limit})"))
     return grown
 

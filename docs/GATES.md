@@ -37,17 +37,17 @@ assertions (WPT). Live sites get a loose bound because their content moves.
 
 ## File sizes
 
-A PR may not add to a source file that is already too big, or start a new one. `scripts/maint/file_sizes.py`
-compares the PR with the `develop` it merges into, so the baseline is `develop` itself and only goes down.
+A PR may not make a source file too big, or add much to one that already is. `scripts/maint/file_sizes.py`
+compares the PR with the `develop` it merges into, so the baseline is `develop` itself.
 
-| What | Limit | Counted |
-|---|---|---|
-| Code in one file | 1,000 lines | without blank lines, comments and tests |
-| Tests in one file | 2,000 lines | without blank lines and comments |
-| One Rust function outside tests | 150 lines | without blank lines and comments; moving it to another file is not growth |
+| What | Limit | Over it already: one PR may add | Counted |
+|---|---|---|---|
+| Code in one file | 1,000 lines | 50 | without blank lines, comments and tests |
+| Tests in one file | 2,000 lines | 200 | without blank lines and comments |
+| One Rust function outside tests | 150 lines | 10 | without blank lines and comments; moving it to another file is not growth |
 
-Over the limit, a file or function may stay or shrink. It covers `.rs`, `.js`, `.mjs` and `.py`, not
-`third_party/`, fixtures or installed packages. When growing is right, say why in the PR body and re-run the job:
+It covers `.rs`, `.js`, `.mjs` and `.py`, not `third_party/`, fixtures or installed packages. When more is
+right, say why in the PR body and re-run the job. A security fix never waits for this check: write the line.
 
     File-size exception: crates/foo/src/lib.rs: the reason, in a few words
 

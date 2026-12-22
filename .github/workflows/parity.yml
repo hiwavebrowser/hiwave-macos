@@ -643,7 +643,7 @@ jobs:
           mapfile -t files < <(python3 scripts/maint/guard_shards.py ${{ matrix.shard }} 4 scripts/tests/test_*.py)
           python3 -m pytest -q -p no:cacheprovider "${files[@]}"
 
-      - name: Big files and functions may not grow
+      - name: Big files and functions may grow only a little
         # FILE-SIZES (docs/GATES.md). Only PRs opened after the check landed; a batch/ PR's members were checked on
         # their own. The body is read now, not from the event, so an exception added later counts on a re-run.
         if: >-
