@@ -10,7 +10,7 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/export
 
 use crate::{
-    lexer::{Token, TokenKind, token::ContainsEscapeSequence},
+    lexer::{InputElement, Token, TokenKind, token::ContainsEscapeSequence},
     parser::{
         Error, OrAbrupt, ParseResult, TokenParser,
         cursor::Cursor,
@@ -168,13 +168,18 @@ where
                 cursor.advance(interner);
 
                 // HIWAVE PATCH (module-export-end): only `async function` on one line starts a declaration; `async () => 1`
-                // and a variable named `async` are expressions.
-                let after_async = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? { 2 } else { 1 };
-                let async_function = !cursor.peek_is_line_terminator(after_async, interner)?.unwrap_or(true)
-                    && matches!(
-                        cursor.peek(1, interner)?.map(Token::kind),
-                        Some(TokenKind::Keyword((Keyword::Function, false)))
-                    );
+                // and a variable named `async` are expressions. No other token is looked behind: what a `/` there means
+                // depends on the token before it.
+                let is_async = cursor.peek(0, interner).or_abrupt()?.kind() == &TokenKind::Keyword((Keyword::Async, false));
+                let async_function = is_async && {
+                    cursor.set_goal(InputElement::Div);
+                    let after_async = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? { 2 } else { 1 };
+                    !cursor.peek_is_line_terminator(after_async, interner)?.unwrap_or(true)
+                        && matches!(
+                            cursor.peek(1, interner)?.map(Token::kind),
+                            Some(TokenKind::Keyword((Keyword::Function, false)))
+                        )
+                };
 
                 let tok = cursor.peek(0, interner).or_abrupt()?;
 
