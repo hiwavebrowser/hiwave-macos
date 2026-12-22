@@ -648,6 +648,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "shared",
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
+    "pageLeft", "pageShown",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state
