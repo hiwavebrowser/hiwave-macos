@@ -2877,7 +2877,7 @@ pub struct EngineConfig {
     /// one starts (load budget fix B, owner 2026-12-02).
     pub live_script_stop_ms: Option<u64>,
     /// Copy, cut and paste use the system clipboard (macOS `NSPasteboard`,
-    /// CH2.E3) instead of an in-memory one. Off by default: tests and
+    /// CH2.E3; on Windows the Windows clipboard) instead of an in-memory one. Off by default: tests and
     /// captures must not touch the user's clipboard. The app turns it on.
     pub system_clipboard: bool,
     /// The embedder loads the URL a page's script asks for
