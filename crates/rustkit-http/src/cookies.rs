@@ -547,4 +547,27 @@ mod tests {
         jar.set(&u, "after=2", CookieSource::Http);
         assert_eq!(jar.header_for(&u, false).as_deref(), Some("before=1; after=2"));
     }
+
+    /// The largest `Max-Age` a header can hold is a long life, not an overflow.
+    #[test]
+    fn a_huge_max_age_is_kept() {
+        let jar = CookieJar::new();
+        let u = url("https://example.com/");
+        jar.set(&u, "a=1; Max-Age=9223372036854775807", CookieSource::Http);
+        jar.set(&u, "b=2; Max-Age=9223372036854775807", CookieSource::Script);
+        assert_eq!(jar.header_for(&u, false).as_deref(), Some("a=1; b=2"));
+        jar.set(&u, "a=; Max-Age=-9223372036854775808", CookieSource::Http);
+        assert_eq!(jar.header_for(&u, false).as_deref(), Some("b=2"));
+    }
+
+    /// `Domain=.` names no domain, also for a host written with its trailing dot.
+    #[test]
+    fn a_domain_of_a_dot_is_refused() {
+        let jar = CookieJar::new();
+        for domain in [".", ".."] {
+            jar.set(&url("https://a.example.com./"), &format!("a=1; Domain={domain}"), CookieSource::Http);
+        }
+        assert_eq!(jar.header_for(&url("https://other.test./"), false), None);
+        assert_eq!(jar.header_for(&url("https://a.example.com./"), false), None);
+    }
 }
