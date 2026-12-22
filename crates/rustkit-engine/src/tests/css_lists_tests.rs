@@ -33,7 +33,7 @@ fn painted(html: &str) -> Vec<DisplayCommand> {
     let engine = Engine::new(EngineConfig::default()).expect("engine");
     let document = Rc::new(Document::parse_html(html).expect("parse"));
     let mut layout = engine.build_layout_from_document(&document, &[]);
-    layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 600.0), ..Default::default() });
+    layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 0.0), ..Default::default() });
     DisplayList::build(&layout).commands.to_vec()
 }
 

@@ -274,43 +274,43 @@
   },
   {
    "name": "style counters a",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div id=u style='counter-reset:a;counter-increment:a;counter-set:a'></div>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a;counter-increment:a;counter-set:a}</style><div id=u></div>",
    "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
    "chrome": "a 0 | a 1 | a 0"
   },
   {
    "name": "style counters a 3",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div id=u style='counter-reset:a 3;counter-increment:a 3;counter-set:a 3'></div>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a 3;counter-increment:a 3;counter-set:a 3}</style><div id=u></div>",
    "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
    "chrome": "a 3 | a 3 | a 3"
   },
   {
    "name": "style counters a 3 b",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div id=u style='counter-reset:a 3 b;counter-increment:a 3 b;counter-set:a 3 b'></div>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a 3 b;counter-increment:a 3 b;counter-set:a 3 b}</style><div id=u></div>",
    "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
    "chrome": "a 3 b 0 | a 3 b 1 | a 3 b 0"
   },
   {
    "name": "style counters none",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div id=u style='counter-reset:none;counter-increment:none;counter-set:none'></div>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:none;counter-increment:none;counter-set:none}</style><div id=u></div>",
    "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
    "chrome": "none | none | none"
   },
   {
    "name": "style counters a none",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div id=u style='counter-reset:a none;counter-increment:a none;counter-set:a none'></div>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a none;counter-increment:a none;counter-set:a none}</style><div id=u></div>",
    "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
    "chrome": "none | none | none"
   },
   {
    "name": "style counters 3 a",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div id=u style='counter-reset:3 a;counter-increment:3 a;counter-set:3 a'></div>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:3 a;counter-increment:3 a;counter-set:3 a}</style><div id=u></div>",
    "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
    "chrome": "none | none | none"
   },
   {
    "name": "style counters a 1.5",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div id=u style='counter-reset:a 1.5;counter-increment:a 1.5;counter-set:a 1.5'></div>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a 1.5;counter-increment:a 1.5;counter-set:a 1.5}</style><div id=u></div>",
    "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
    "chrome": "none | none | none"
   },

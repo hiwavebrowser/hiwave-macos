@@ -127,10 +127,35 @@ pub(crate) fn enter_list(style: &mut ComputedStyle, parent: Option<&ComputedStyl
     };
 }
 
+/// `value` at its white space outside strings and functions.
+fn tokens(value: &str) -> Vec<&str> {
+    let (mut out, mut from, mut depth, mut quote, mut escaped) = (Vec::new(), None, 0usize, None, false);
+    for (i, c) in value.char_indices() {
+        let inside = depth > 0 || quote.is_some();
+        match (quote, c) {
+            _ if escaped => escaped = false,
+            (_, '\\') => escaped = true,
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if !inside && c.is_whitespace() {
+            out.extend(from.take().map(|start| &value[start..i]));
+        } else if from.is_none() {
+            from = Some(i);
+        }
+    }
+    out.extend(from.map(|start| &value[start..]));
+    out
+}
+
 /// `list-style`: a type, a position and an image in any order; `None` when invalid.
 pub(crate) fn parse_list_style(value: &str) -> Option<(ListStyleType, bool, Option<Arc<str>>)> {
     let (mut kind, mut inside, mut image, mut nones) = (None, None, None, 0);
-    for token in split_top_level_whitespace(value) {
+    for token in tokens(value) {
         let lower = token.to_ascii_lowercase();
         match lower.as_str() {
             "none" => nones += 1,
