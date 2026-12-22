@@ -32,3 +32,17 @@ fn assert_cases_match_chromium(cases: &str) {
 fn css_wide_keywords_match_chromium() {
     assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_wide_cases.json"));
 }
+
+/// The same keywords with `!important`, and the flow they reset. The file is
+/// written but not measured until its `oracle` names a Chromium: nothing is
+/// compared before that, and every case is after.
+#[test]
+fn css_wide_important_keywords_match_chromium() {
+    let cases = include_str!("../../../../tools/parity_oracle/css_wide_important_cases.json");
+    let doc: serde_json::Value = serde_json::from_str(cases).expect("cases");
+    if doc["oracle"] == "" {
+        eprintln!("NOT MEASURED: css_wide_important_cases.json has no Chromium answers yet");
+        return;
+    }
+    assert_cases_match_chromium(cases);
+}
