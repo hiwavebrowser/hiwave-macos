@@ -1262,6 +1262,8 @@ impl WindowSurface {
             self.backing = commit.backing;
             let bounds = self.presenter.host_bounds(self.viewhost_id)?;
             self.resize(bounds)?;
+            let (width, height) = self.presenter.surface_size(self.viewhost_id)?;
+            info!(scale = self.backing, points = ?(bounds.width, bounds.height), width, height, "Window surface (size in pixels)");
         }
         if present_choice(self.shown, commit) != PresentChoice::Draw {
             self.presenter.note_unpresented(commit);

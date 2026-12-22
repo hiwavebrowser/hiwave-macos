@@ -713,6 +713,7 @@ impl RustKitView {
         let view = Self::from_parts(handle, endpoint, content, surface, view_id, counter_clone, host_view);
         // The first document is laid out at the display's scale, not laid out twice.
         view.set_bounds_internal(bounds)?;
+        info!(scale = view.backing.get(), width = bounds.width, height = bounds.height, "Display scale (size in points)");
         Ok(view)
     }
 
@@ -1708,9 +1709,10 @@ impl RustKitView {
 
     /// The window moved to a display of another scale: the page is laid out and drawn for it.
     fn follow_display(&self) {
-        if self.live_backing() != self.backing.get() {
+        let (from, to) = (self.backing.get(), self.live_backing());
+        if to != from {
             if let Some(bounds) = self.placed.get() {
-                info!(scale = self.live_backing(), "display scale changed");
+                info!(from, to, width = bounds.width, height = bounds.height, "Display scale changed (size in points)");
                 let _ = self.set_bounds_internal(bounds);
             }
         }
