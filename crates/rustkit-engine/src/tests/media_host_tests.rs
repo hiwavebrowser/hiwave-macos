@@ -215,6 +215,7 @@ impl Page {
             ("/", "text/html", html.into_bytes()),
             ("/color-steps.mp4", "video/mp4", COLOR_STEPS.to_vec()),
             ("/again.mp4", "video/mp4", COLOR_STEPS.to_vec()),
+            ("/next", "text/html", b"<p>next".to_vec()),
         ]);
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         engine.set_media_backend(host.map(|h| h as Arc<dyn MediaBackend>));
@@ -423,7 +424,7 @@ fn a_document_that_goes_away_releases_its_players() {
             .collect::<Vec<_>>()
     };
     assert_eq!(held().len(), 1, "a frame was posted");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/again.mp4", page._server.port)).unwrap();
+    let url = Url::parse(&format!("http://127.0.0.1:{}/next", page._server.port)).unwrap();
     page.rt
         .block_on(page.engine.load_url(page.view, url))
         .expect("the next page");
