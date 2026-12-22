@@ -1437,7 +1437,6 @@ mod present_choice_tests {
     fn a_new_navigation_is_drawn_when_the_generation_matches() {
         let shown = ShownFrame {
             nav_generation: 1,
-            document: 1,
             generation: 1,
             scroll_offset: (0.0, 0.0),
         };
