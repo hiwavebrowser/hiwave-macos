@@ -411,13 +411,8 @@ pub(crate) fn mute_script(muted: bool) -> String {
 /// that.
 pub(crate) fn apply_page_update(state: &mut crate::AppState, tab: TabId, updates: &ChromeUpdates) -> bool {
     let mut changed = false;
-    if let Some(title) = updates.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        if let Some(info) = state.shell.get_tab_mut(tab) {
-            if info.title.as_deref() != Some(title) {
-                info.title = Some(title.to_string());
-                changed = true;
-            }
-        }
+    if let Some(title) = updates.title.as_deref() {
+        changed |= state.set_tab_title(tab, title);
     }
     if let Some(url) = updates.url.as_deref().and_then(|u| url::Url::parse(u).ok()) {
         if state.shell.get_tab(tab).is_some_and(|info| info.url != url) {

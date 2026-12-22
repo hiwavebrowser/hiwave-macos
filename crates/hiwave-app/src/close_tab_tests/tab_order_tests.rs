@@ -140,3 +140,24 @@ fn tab_lists_over_ipc_are_in_opening_order() {
     let exported = export["workspaces"].as_array().unwrap().iter().find(|w| !w["tabs"].as_array().unwrap().is_empty()).expect("exported ws");
     assert_eq!(urls(&exported["tabs"]), want, "export");
 }
+
+/// A page with no title: the strip and the sidebar name its host. They kept the last page's title (cnn.com's tab
+/// said "About HiWave" while it loaded).
+#[test]
+fn an_untitled_page_shows_its_host_not_the_last_pages_title() {
+    let app = App::with_tabs(1);
+    let id = app.state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("a tab");
+    let shown = |title: &str| {
+        app.state.lock().unwrap().set_tab_title(id, title);
+        crate::sync_tabs_to_chrome(&app.state, &app.chrome);
+        crate::sync_workspaces_to_chrome(&app.state, &app.chrome);
+        app.end_turn();
+        (
+            app.chrome.read("document.querySelector('.tab.active .tab-title').textContent"),
+            app.chrome.read("document.querySelector('.workspace-tab-title').textContent"),
+        )
+    };
+    assert_eq!(shown("About HiWave"), ("About HiWave".to_string(), "About HiWave".to_string()));
+    assert_eq!(shown(""), ("127.0.0.1".to_string(), "127.0.0.1".to_string()));
+    assert_eq!(shown(" CNN "), ("CNN".to_string(), "CNN".to_string()));
+}

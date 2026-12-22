@@ -917,10 +917,8 @@ impl Engine {
             url: Some(inspector.url(&url)),
             status: Some(status.as_u16()),
         });
-        // The tab shows the new page's title from here, not once its load ends.
-        if let Some(title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
-        }
+        // The tab shows the new page's title from here, not once its load ends. Empty: it has none yet.
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title: title.unwrap_or_default() });
         let inspector = view.inspector.clone();
 
         // Initialize JavaScript if enabled

@@ -902,6 +902,19 @@ impl AppState {
         self.user_settings.save(&self.settings_path())
     }
 
+    /// The page's title on `tab`. A page with none leaves the tab untitled, and the chrome names its host: not the
+    /// last page's title. True when it changed.
+    pub fn set_tab_title(&mut self, tab: hiwave_core::types::TabId, title: &str) -> bool {
+        let title = Some(title.trim()).filter(|t| !t.is_empty()).map(str::to_string);
+        match self.shell.get_tab_mut(tab) {
+            Some(info) if info.title != title => {
+                info.title = title;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The switch a content view's shield interceptor reads: shared, so a saved setting reaches
     /// the views that are already open as well as new ones.
     pub fn shield_switch(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
