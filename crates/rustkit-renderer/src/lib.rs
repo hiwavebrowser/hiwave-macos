@@ -595,6 +595,7 @@ pub struct Renderer {
     clip_mask_pipeline: pipeline::ClipMaskPipeline,
     // Image pipeline: the blit shader composited source-over (straight alpha)
     image_pipeline: wgpu::RenderPipeline,
+    spaced_image_pipeline: std::sync::OnceLock<wgpu::RenderPipeline>,
 
     // Backdrop filter pipelines (compute shaders for blur + color filters)
     backdrop_filter_pipelines: pipeline::BackdropFilterPipelines,
@@ -937,6 +938,7 @@ impl Renderer {
             filter_matrix_pipeline,
             clip_mask_pipeline,
             image_pipeline,
+            spaced_image_pipeline: Default::default(),
             backdrop_filter_pipelines,
             uniform_buffer,
             uniform_bind_group,
@@ -1304,6 +1306,18 @@ impl Renderer {
                 match &draw.kind {
                     DrawKind::Color => pass.set_pipeline(&self.color_pipeline),
                     DrawKind::Image => pass.set_pipeline(&self.image_pipeline),
+                    DrawKind::SpacedImage(tile) => {
+                        let pipeline = self.spaced_image_pipeline.get_or_init(|| {
+                            pipeline::create_spaced_image_pipeline(
+                                &self.device,
+                                self.surface_format,
+                                &self.image_pipeline.get_bind_group_layout(0),
+                                &self.texture_bind_group_layout,
+                            )
+                        });
+                        pass.set_pipeline(pipeline);
+                        pass.set_vertex_buffer(1, slice(tile));
+                    }
                     DrawKind::Glyph => pass.set_pipeline(&self.texture_pipeline),
                     DrawKind::ColorGlyph | DrawKind::Layer => pass.set_pipeline(&self.color_glyph_pipeline),
                     DrawKind::Filter(matrix) => {
@@ -6660,7 +6674,7 @@ impl Renderer {
         offset: (f32, f32),
         repeat: &BackgroundRepeat,
     ) {
-        self.draw_image_pattern(url, container, size, position, offset, *repeat, [1.0; 4]);
+        self.draw_image_pattern(url, container, size, position, offset, *repeat, None);
     }
 
     /// Paint `color` through the alpha of the mask image at `url`, tiled in
@@ -6688,7 +6702,7 @@ impl Renderer {
             color.b as f32 / 255.0,
             color.a,
         ];
-        self.draw_image_pattern(&key, container, size, position, offset, repeat, tint);
+        self.draw_image_pattern(&key, container, size, position, offset, repeat, Some(tint));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6700,16 +6714,15 @@ impl Renderer {
         position: (f32, f32),
         offset: (f32, f32),
         repeat: BackgroundRepeat,
-        tint: [f32; 4],
+        mask_tint: Option<[f32; 4]>,
     ) {
         let Some(cached) = self.texture_cache.get(url) else { return };
         let natural = (cached.width as f32, cached.height as f32);
         if let Some((rect, uv, sampling)) = image_repeat::quad(container, size, position, offset, repeat, natural) {
-            self.draw_background_image_tile(url, rect, uv, tint, sampling);
-        } else if repeat == BackgroundRepeat::Space {
-            for (rect, uv) in background_tile_quads(container, size, position, offset, repeat, natural.0, natural.1) {
-                self.draw_background_image_tile(url, rect, uv, tint, Sampling::Clamp);
-            }
+            // Mask texels are white at every alpha. Without a gap or
+            // source crop the ordinary sampler filters them exactly.
+            let sampling = if mask_tint.is_some() { sampling.for_mask() } else { sampling };
+            self.draw_background_image_tile(url, rect, uv, mask_tint.unwrap_or([1.0; 4]), sampling);
         }
     }
 
@@ -7098,6 +7111,12 @@ impl Renderer {
 
     /// The image batch's draws: each run binds its own texture.
     fn image_draws(&self, draws: &mut Vec<Draw>) {
+        let kind = |sampling| match sampling {
+            Sampling::Spaced(tile) => {
+                DrawKind::SpacedImage(self.arena_push(bytemuck::cast_slice(&tile)))
+            }
+            _ => DrawKind::Image,
+        };
         if self.image_vertices.is_empty() {
             return;
         }
@@ -7114,7 +7133,7 @@ impl Renderer {
                 if let Some(group) = self.texture_cache.image_binding(&self.device, url, *sampling) {
                     self.split_draws(
                         draws,
-                        DrawKind::Image,
+                        kind(*sampling),
                         Some(group),
                         &self.image_vertices,
                         &self.image_indices,
@@ -7133,7 +7152,7 @@ impl Renderer {
         for (url, sampling, count) in &self.image_runs {
             if let Some(group) = self.texture_cache.image_binding(&self.device, url, *sampling) {
                 draws.push(Draw {
-                    kind: DrawKind::Image,
+                    kind: kind(*sampling),
                     group: Some(group.clone()),
                     vertices: vertex_buffer.clone(),
                     indices: index_buffer.clone(),
@@ -7451,6 +7470,7 @@ impl DrawArena {
 enum DrawKind {
     Color,
     Image,
+    SpacedImage(ArenaSlice),
     /// The glyph atlas (coverage in R).
     Glyph,
     /// The colour glyph atlas, premultiplied.

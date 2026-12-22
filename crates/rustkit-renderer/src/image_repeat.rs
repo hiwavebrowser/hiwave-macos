@@ -1,17 +1,34 @@
 //! Repeating raster backgrounds and masks cover the box with one texture
 //! coordinate range. The sampler wraps only the repeating axes, including
-//! the bilinear footprint across a tile boundary. Only actual gaps in a
-//! spaced pattern require individual tile placement.
+//! the bilinear footprint across a tile boundary. For real gaps the
+//! shader filters virtual transparent padding around the image.
 
 use super::{clip_textured_rect, BackgroundRepeat, BackgroundSize, Rect, TextureCache};
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Sampling {
     Clamp,
     X,
     Y,
     Both,
+    /// Four floats per run. Positive xy wrap, nonpositive xy clamp.
+    /// Positive zw encode a virtual grid and image extent. Negative zw
+    /// encode the negated UV crop (with +1 for a wrapping origin).
+    Spaced([f32; 4]),
+}
+
+impl Sampling {
+    pub(super) fn for_mask(self) -> Self {
+        match self {
+            // On a clamped axis the full source spans 0..1. Wrapping
+            // axes have a positive origin marker and span at least one tile.
+            Self::Spaced([x, y, u, v]) if x >= 0.0 && y >= 0.0 && u <= -1.0 && v <= -1.0 => {
+                axes(x > 0.0, y > 0.0)
+            }
+            _ => self,
+        }
+    }
 }
 
 /// Keep the regular binding for ordinary images, canvas and gradients.
@@ -44,8 +61,14 @@ impl TextureCache {
         let cached = self.get(url)?;
         let groups = || cached.repeat_groups.get_or_init(Default::default);
         let samplers = &self.repeat_samplers;
+        // Real gaps wrap the virtual grid in the shader and clamp the source.
+        // With no padding the hardware sampler wraps the source itself.
+        let sampling = match sampling {
+            Sampling::Spaced([x, y, end, _]) if end < 0.0 => axes(x > 0.0, y > 0.0),
+            mode => mode,
+        };
         let (group, sampler, u, v) = match sampling {
-            Sampling::Clamp => return Some(&cached.bind_group),
+            Sampling::Clamp | Sampling::Spaced(_) => return Some(&cached.bind_group),
             Sampling::X => (&groups().x, &samplers.x, Repeat, ClampToEdge),
             Sampling::Y => (&groups().y, &samplers.y, ClampToEdge, Repeat),
             Sampling::Both => (&groups().both, &samplers.both, Repeat, Repeat),
@@ -78,6 +101,15 @@ impl TextureCache {
     }
 }
 
+fn axes(x: bool, y: bool) -> Sampling {
+    match (x, y) {
+        (true, true) => Sampling::Both,
+        (true, false) => Sampling::X,
+        (false, true) => Sampling::Y,
+        (false, false) => Sampling::Clamp,
+    }
+}
+
 /// The visible destination and UVs before the renderer applies transforms
 /// and overflow clipping. Keep phase local even for large CSS offsets.
 pub(super) fn quad(
@@ -105,36 +137,65 @@ pub(super) fn quad(
         let mut period = tile;
         if repeat == BackgroundRepeat::Space {
             match BackgroundRepeat::space_gap(length, tile) {
-                Some(0.0) => start = 0.0,
-                Some(_) => return None,
-                None => wrap = false,
+                Some(gap) => {
+                    start = 0.0;
+                    period += gap;
+                }
+                None => {
+                    // Snap an inset destination, but retain the fractional
+                    // source crop when a tile begins outside the box.
+                    if start > 0.0 {
+                        start = start.round();
+                    }
+                    wrap = false;
+                }
             }
         } else if repeat == BackgroundRepeat::Round {
             period = BackgroundRepeat::round_period(length, tile);
+        }
+        if !period.is_finite() || period <= 0.0 {
+            return None;
         }
         if wrap {
             let phase = (-start).rem_euclid(period) / period;
             // A single unshifted round tile clamps its outer edge texels.
             let wraps = repeat != BackgroundRepeat::Round || period != length || phase != 0.0;
-            Some((0.0, length, phase, phase + length / period, wraps))
+            Some((0.0, length, phase, phase + length / period, wraps, period))
         } else {
-            Some((start, tile, 0.0, 1.0, false))
+            Some((start, tile, 0.0, 1.0, false, tile))
         }
     };
-    let (x, width, left, right, wrap_x) = axis(bounds.width, w, position.0, offset.0, repeat.repeats_x())?;
-    let (y, height, top, bottom, wrap_y) = axis(bounds.height, h, position.1, offset.1, repeat.repeats_y())?;
-    let sampling = match (wrap_x, wrap_y) {
-        (true, true) => Sampling::Both,
-        (true, false) => Sampling::X,
-        (false, true) => Sampling::Y,
-        (false, false) => Sampling::Clamp,
-    };
+    let (x, width, left, right, wrap_x, period_x) =
+        axis(bounds.width, w, position.0, offset.0, repeat.repeats_x())?;
+    let (y, height, top, bottom, wrap_y, period_y) =
+        axis(bounds.height, h, position.1, offset.1, repeat.repeats_y())?;
     let rect = Rect::new(bounds.x + x, bounds.y + y, width, height);
     let uv = [left, top, right, bottom];
     if !rect.x.is_finite() || !rect.y.is_finite() || !uv.iter().all(|n| n.is_finite()) {
         return None;
     }
     let (rect, uv) = clip_textured_rect(Some(bounds), rect, uv)?;
+    let sampling = if repeat != BackgroundRepeat::Space {
+        axes(wrap_x, wrap_y)
+    } else if period_x > w || period_y > h {
+        // Filter as if the padded tile had been painted to a whole-pixel
+        // surface. Bound the virtual grid to keep half-texels representable
+        // even with enormous CSS sizes. No texture is allocated.
+        let grid = |period: f32, tile: f32, wrap: bool| {
+            let size = period.ceil().clamp(1.0, 65_536.0);
+            (if wrap { size } else { -size }, (tile / period) * size)
+        };
+        let (sx, tx) = grid(period_x, w, wrap_x);
+        let (sy, ty) = grid(period_y, h, wrap_y);
+        Sampling::Spaced([sx, sy, tx, ty])
+    } else if (w, h) != natural || (!wrap_x && w > bounds.width) || (!wrap_y && h > bounds.height) {
+        // A scaled tile needs premultiplied filtering even without gaps.
+        // Preserve the source crop before overflow clips split the quad.
+        let [left, top, right, bottom] = uv;
+        Sampling::Spaced([if wrap_x { 1.0 } else { -left }, if wrap_y { 1.0 } else { -top }, -right, -bottom])
+    } else {
+        axes(wrap_x, wrap_y)
+    };
     Some((rect, uv, sampling))
 }
 
@@ -143,11 +204,15 @@ pub(super) fn quad(
 /// of a 50,000 px box would otherwise carry UVs in the tens of thousands, where an `f32` is coarse).
 pub(super) fn rebase(tex: [f32; 4], sampling: Sampling) -> [f32; 4] {
     let [mut left, mut top, mut right, mut bottom] = tex;
-    if matches!(sampling, Sampling::X | Sampling::Both) {
+    if matches!(sampling, Sampling::X | Sampling::Both)
+        || matches!(sampling, Sampling::Spaced([x, _, _, _]) if x > 0.0)
+    {
         let whole = left.min(right).floor();
         (left, right) = (left - whole, right - whole);
     }
-    if matches!(sampling, Sampling::Y | Sampling::Both) {
+    if matches!(sampling, Sampling::Y | Sampling::Both)
+        || matches!(sampling, Sampling::Spaced([_, y, _, _]) if y > 0.0)
+    {
         let whole = top.min(bottom).floor();
         (top, bottom) = (top - whole, bottom - whole);
     }

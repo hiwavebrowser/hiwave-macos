@@ -305,6 +305,7 @@ pub fn create_color_glyph_pipeline(
         texture_bind_group_layout,
         "Color Glyph Pipeline",
         wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        Blit::Plain,
     )
 }
 
@@ -333,7 +334,30 @@ pub fn create_image_pipeline(
         texture_bind_group_layout,
         "Image Pipeline",
         IMAGE_BLEND,
+        Blit::Plain,
     )
+}
+
+pub(crate) fn create_spaced_image_pipeline(
+    device: &wgpu::Device,
+    surface_format: wgpu::TextureFormat,
+    uniform_bind_group_layout: &wgpu::BindGroupLayout,
+    texture_bind_group_layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    create_blended_blit_pipeline(
+        device,
+        surface_format,
+        uniform_bind_group_layout,
+        texture_bind_group_layout,
+        "Spaced Image Pipeline",
+        wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        Blit::Spaced,
+    )
+}
+
+enum Blit {
+    Plain,
+    Spaced,
 }
 
 /// The blit shader with a blend other than the blit pipeline's REPLACE.
@@ -344,10 +368,23 @@ fn create_blended_blit_pipeline(
     texture_bind_group_layout: &wgpu::BindGroupLayout,
     label: &str,
     blend: wgpu::BlendState,
+    blit: Blit,
 ) -> wgpu::RenderPipeline {
+    // A spaced image carries one set of virtual tile dimensions per run.
+    const SPACING: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: 16,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![3 => Float32x4],
+    };
+    const PLAIN: &[wgpu::VertexBufferLayout<'static>] = &[TextureVertex::LAYOUT];
+    const SPACED: &[wgpu::VertexBufferLayout<'static>] = &[TextureVertex::LAYOUT, SPACING];
+    let (source, buffers) = match blit {
+        Blit::Plain => (include_str!("shaders/blit.wgsl"), PLAIN),
+        Blit::Spaced => (include_str!("shaders/spaced_image.wgsl"), SPACED),
+    };
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/blit.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
     });
 
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -362,7 +399,7 @@ fn create_blended_blit_pipeline(
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
-            buffers: &[TextureVertex::LAYOUT],
+            buffers,
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {
