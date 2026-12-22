@@ -124,6 +124,7 @@ pub struct DisplayList {
 }
 
 /// The background a `background-clip: text` box paints through its text.
+#[derive(Debug)]
 struct ClipTextScope {
     /// The topmost gradient; the colour below it is not drawn under one.
     gradient: Option<rustkit_css::Gradient>,
