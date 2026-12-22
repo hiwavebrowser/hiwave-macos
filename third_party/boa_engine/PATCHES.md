@@ -32,6 +32,7 @@ on a stale index or a `## Patch` section here.
 - [class-source-text](patches/class-source-text.md): a class constructor's `toString()` is the class's source text (`class-source-text`)
 - [computed-data](patches/computed-data.md): computed writes and reads in JavaScript loops
 - [cyclic-to-primitive](patches/cyclic-to-primitive.md): cyclic ToPrimitive and Array join (cyclic to-primitive)
+- [date-local-offset](patches/date-local-offset.md): local dates near a daylight-saving change (`date-local-offset`)
 - [disposable-stack](patches/disposable-stack.md): `DisposableStack`, `AsyncDisposableStack` and `SuppressedError` (`disposable-stack`)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
 - [error-stack-getter-this](patches/error-stack-getter-this.md): Error.prototype.stack getter throws on a non-object this (`error-stack-getter-this`)
