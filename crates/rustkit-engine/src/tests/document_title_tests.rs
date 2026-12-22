@@ -88,3 +88,57 @@ fn only_a_write_that_touches_a_title_reads_the_documents_title() {
     assert_eq!(title_reads() - before, 0);
     assert_eq!(step(&mut engine, "document.head.innerHTML = '<meta charset=utf-8><title>parsed</title>'; 0"), Some("parsed".to_string()));
 }
+
+/// The title is told when the page is committed, not when its load ends: cnn.com's tab kept the last page's
+/// title for as long as it loaded (over 30 s). And what a script makes of it while the page loads stays: the
+/// end of the load does not put the markup's title back.
+#[test]
+fn a_loading_page_tells_its_title_at_the_commit() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let (kind, body) = if buf[..n].starts_with(b"GET /s.js") {
+                ("text/javascript", "document.title = 'by script';")
+            } else {
+                ("text/html", "<title>markup</title><p>page</p><script src=/s.js></script>")
+            };
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let mut engine = Engine::new_page(EngineConfig::default(), None, Arc::new(AtomicU64::new(0))).expect("engine");
+    let id = engine.create_page_view(Bounds::new(0, 0, 800, 600)).expect("page view");
+    let events = Rc::new(std::cell::RefCell::new(engine.take_event_receiver().expect("events")));
+    let titles = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let read = {
+        let (events, titles) = (events.clone(), titles.clone());
+        move || {
+            while let Ok(event) = events.borrow_mut().try_recv() {
+                if let EngineEvent::TitleChanged { title, .. } = event {
+                    titles.borrow_mut().push(title);
+                }
+            }
+        }
+    };
+    let before_scripts = Rc::new(std::cell::RefCell::new(None));
+    let hook = {
+        let (read, titles, before_scripts) = (read.clone(), titles.clone(), before_scripts.clone());
+        move |phase: &str| {
+            if phase == "script:0" {
+                read();
+                *before_scripts.borrow_mut() = Some(titles.borrow().clone());
+            }
+        }
+    };
+    nav_cancel::LOAD_PHASE_HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let loaded = rt.block_on(engine.load_url(id, Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()));
+    nav_cancel::LOAD_PHASE_HOOK.with(|h| *h.borrow_mut() = None);
+    loaded.expect("loads");
+    read();
+    assert_eq!(before_scripts.borrow().as_deref(), Some(&["markup".to_string()][..]), "told before the page's scripts ran");
+    assert_eq!(titles.borrow().last().map(String::as_str), Some("by script"), "{:?}", titles.borrow());
+}
