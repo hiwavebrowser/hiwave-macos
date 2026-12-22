@@ -131,13 +131,15 @@ pub struct Root {
     pub reserved: u8,
 }
 
-/// Keys are small numbers that a page does not choose, so a multiplication is hash enough.
+/// Keys are small numbers, so a multiplication is hash enough, but not alone: a product's low bits come from the
+/// key's low bits only, a table picks its bucket by them, and a page can steer which numbers its strings get.
+/// `finish` therefore folds the high bits down.
 #[derive(Default)]
 struct KeyHasher(u64);
 
 impl Hasher for KeyHasher {
     fn finish(&self) -> u64 {
-        self.0
+        self.0 ^ (self.0 >> 29)
     }
     fn write(&mut self, bytes: &[u8]) {
         bytes.iter().for_each(|&byte| self.write_u64(u64::from(byte)));
@@ -166,6 +168,10 @@ const LINEAR: usize = 8;
 
 /// The keys of a line of shapes, oldest first: each shape in the line has the first `count` of them. A key's place
 /// here is also its slot.
+///
+/// A key is in a list at most once. That is what lets `places` hold one place for a key, and it holds because a
+/// list is only added to by the shape whose keys are all of it (`Shape::keys_with`), with a key that shape does
+/// not have (`ShapeTable::add`). A sweep cuts off the keys that only dead shapes had.
 #[derive(Clone, Default)]
 struct Keys {
     list: Vec<(PropertyKey, Attributes)>,
@@ -181,11 +187,25 @@ impl Keys {
     }
 
     fn push(&mut self, key: PropertyKey, attributes: Attributes) {
+        debug_assert!(self.find(key, self.list.len() as u32).is_none(), "a key is in a list once");
         self.list.push((key, attributes));
         if self.list.len() == LINEAR + 1 {
             self.places = self.list.iter().zip(0..).map(|(entry, place)| (entry.0, place)).collect();
         } else if self.list.len() > LINEAR {
             self.places.insert(key, self.list.len() as u32 - 1);
+        }
+    }
+
+    /// Forgets the keys after the first `count`, and gives their memory back.
+    fn truncate(&mut self, count: u32) {
+        if (count as usize) < self.list.len() {
+            self.list.truncate(count as usize);
+            self.list.shrink_to_fit();
+            match self.list.len() > LINEAR {
+                true => self.places.retain(|_, place| *place < count),
+                false => self.places.clear(),
+            }
+            self.places.shrink_to_fit();
         }
     }
 
@@ -397,10 +417,11 @@ impl ShapeTable {
     /// an array index.
     pub fn add(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         assert!(key.as_index().is_none(), "an array index is an element");
-        assert!(self.lookup(id, key).is_none(), "the shape has this key");
         let shape = self.get(id);
         assert!(shape.extensible, "the shape is not extensible");
         let (root, count) = (shape.root, shape.count);
+        let in_dictionary = shape.dictionary.as_ref().is_some_and(|dictionary| dictionary.find(key).is_some());
+        assert!(!in_dictionary, "the shape has this key");
         if let Some((shape, mut dictionary)) = self.dictionary(id) {
             let before = root.overflow_capacity(dictionary.slots);
             let slot = root.slot(dictionary.push(key, attributes));
@@ -411,10 +432,11 @@ impl ShapeTable {
         if count == MAX_PROPERTIES {
             return None;
         }
-        let to = self.child(id, Step::Add(key, attributes), |parent| Shape {
-            count: count + 1,
-            keys: parent.keys_with(key, attributes),
-            ..parent.copy()
+        let to = self.child(id, Step::Add(key, attributes), |parent| {
+            // Looked up only when the step is new: a step that is there was checked when it was made, and
+            // following one is what an object literal does every time it runs.
+            assert!(parent.keys.borrow().find(key, parent.count).is_none(), "the shape has this key");
+            Shape { count: count + 1, keys: parent.keys_with(key, attributes), ..parent.copy() }
         });
         let grows = root.overflow_capacity(count) != root.overflow_capacity(count + 1);
         Some(Added { to, slot: root.slot(count), grows })
@@ -542,6 +564,15 @@ impl ShapeTable {
             }
         }
         self.free.extend(&dead);
+        // A list keeps the keys a live shape has. The ones after them were added by shapes that are gone.
+        let mut longest: HashMap<*const RefCell<Keys>, u32> = HashMap::new();
+        for shape in self.shapes.iter().flatten() {
+            let count = longest.entry(Rc::as_ptr(&shape.keys)).or_default();
+            *count = (*count).max(shape.count);
+        }
+        for shape in self.shapes.iter().flatten() {
+            shape.keys.borrow_mut().truncate(longest[&Rc::as_ptr(&shape.keys)]);
+        }
         dead
     }
 }
@@ -592,6 +623,62 @@ impl Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+    use std::hash::BuildHasher;
+
+    const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 4, reserved: 0 };
+
+    /// A page can give its strings numbers that share their low bits, by interning others in between. A table
+    /// picks the bucket from the low bits of the hash.
+    #[test]
+    fn keys_that_share_their_low_bits_do_not_share_a_bucket() {
+        let build = BuildHasherDefault::<KeyHasher>::default();
+        for shift in [8, 16, 22] {
+            let keys = (0..1024u32).map(|i| PropertyKey::string(i << shift));
+            let buckets: HashSet<u64> = keys.clone().map(|key| build.hash_one(key) & 1023).collect();
+            assert!(buckets.len() > 500, "{} of 1,024 buckets for multiples of 2^{shift}", buckets.len());
+            let steps = keys.map(|key| Step::Add(key, Attributes::DATA));
+            let buckets: HashSet<u64> = steps.map(|step| build.hash_one(step) & 1023).collect();
+            assert!(buckets.len() > 500, "{} of 1,024 buckets for steps, 2^{shift}", buckets.len());
+        }
+    }
+
+    #[test]
+    fn a_sweep_cuts_the_keys_of_dead_shapes_off_a_shared_list() {
+        let mut table = ShapeTable::new();
+        let key = PropertyKey::string;
+        let mut line = vec![table.root(PLAIN)];
+        for k in 0..20 {
+            line.push(table.add(line[k as usize], key(k), Attributes::DATA).unwrap().to);
+        }
+        // How long a shape's list is, and how many keys its map has.
+        let list = |table: &ShapeTable, id: ShapeId| {
+            let keys = table.get(id).keys.borrow();
+            (keys.list.len(), keys.places.len())
+        };
+        assert_eq!(list(&table, line[12]), (20, 20));
+        // Only the shape with 12 keys is in use: the 8 keys after them go with the shapes that had them.
+        assert_eq!(table.sweep(|id| id == line[12]).len(), 8);
+        assert_eq!((list(&table, line[12]), list(&table, line[0])), ((12, 12), (12, 12)));
+        assert_eq!(table.lookup(line[12], key(11)).map(|property| property.slot), Some(SlotIndex::overflow(7)));
+        assert_eq!((table.lookup(line[12], key(12)), table.lookup(line[3], key(3))), (None, None));
+        // The line goes on in the same list.
+        let next = table.add(line[12], key(40), Attributes::DATA).unwrap().to;
+        assert!(Rc::ptr_eq(&table.get(next).keys, &table.get(line[0]).keys));
+        assert_eq!(list(&table, next), (13, 13));
+        assert_eq!(table.lookup(next, key(40)).map(|property| property.slot), Some(SlotIndex::overflow(8)));
+        // A list that is short enough to search one by one has no map, and gets one again when it is long.
+        table.sweep(|id| id == line[5]);
+        assert_eq!(list(&table, line[5]), (5, 0));
+        assert!(table.lookup(line[5], key(4)).is_some() && table.lookup(line[5], key(5)).is_none());
+        let mut id = line[5];
+        for k in 50..60 {
+            id = table.add(id, key(k), Attributes::DATA).unwrap().to;
+        }
+        assert_eq!(list(&table, id), (15, 15));
+        assert!((0..5).chain(50..60).all(|k| table.lookup(id, key(k)).is_some()));
+        assert!(table.lookup(id, key(5)).is_none() && table.lookup(id, key(40)).is_none());
+    }
 
     /// Run by `cargo test -p sg-object`. A page can add and delete keys for ever; the list must not grow with it.
     #[test]

@@ -4,7 +4,8 @@ Status: built in `crates/sg-object`: the shape table (section 2), objects with o
 dictionary mode (section 4), prototypes with the two lookups (section 5), elements (section 6.1) and the
 operations that check attributes (section 6.2), arrays (section 6.3), and primitives, globals and reserved
 slots (section 6).
-Together they answer the requests in `SG3-INTERPRETER.md` section 7.1. Builds on `SG1-VALUES-HEAP.md`.
+Together they answer the requests in section 7.1 of the interpreter's design note (`SG3-INTERPRETER.md`, which
+comes with the interpreter's own change and is not in the tree yet). Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
 
@@ -30,6 +31,7 @@ forbids unsafe code; everything that touches memory goes through `sg-heap`'s han
   Ids are reused after that, so whoever caches an id clears those entries before script runs again. Nothing frees
   a shape behind the caller's back: `Objects::sweep_shapes` walks the heap for the shapes in use, and is called
   after `Heap::collect`. A collection the heap starts on its own frees objects and no shapes.
+  It also cuts each shared key list back to the keys a live shape still has.
 
 ## 3. The object header
 
