@@ -910,7 +910,9 @@ impl Engine {
             // after them) see `interactive` (HTML §13.2.7 "the end"; Chrome
             // for Testing 148 fires `readystatechange` before the first of
             // them). The DOMContentLoaded step's own update is then a no-op.
-            if let (false, true, Some(bindings)) = (parsing_ended, feed.entries[position].2 >= 1, slot.as_ref()) {
+            // Not after a panic: its listeners are the page's script too.
+            let ends = !parsing_ended && !poisoned.get() && feed.entries[position].2 >= 1;
+            if let (true, Some(bindings)) = (ends, slot.as_ref()) {
                 parsing_ended = true;
                 // A stop() a handler made before this point has made the document `complete`.
                 if !bindings.consume_stop() {
@@ -974,7 +976,7 @@ impl Engine {
                         elapsed_ms: 0,
                         outcome,
                     };
-                    facts.ended(&inspector, &record, None, Some("error"));
+                    facts.ended(&inspector, &record, None, (!poisoned.get()).then_some("error"));
                     log.push(record);
                     log.extend(hear(bindings, node_id, "error", &source_label));
                     continue;
