@@ -9,12 +9,14 @@
 //! Not yet: elements, accessor pairs, the checks of attributes.
 #![forbid(unsafe_code)]
 
+mod elements;
 mod key;
 mod lookup;
 mod object;
 mod prototypes;
 mod shape;
 
+pub use elements::{ElementsKind, MAX_GAP};
 pub use key::PropertyKey;
 pub use lookup::{Found, Lookup, StoreLookup, ValidityCell};
 pub use object::{DefineError, Deleted, Objects, KIND_OBJECT, KIND_STORE};
