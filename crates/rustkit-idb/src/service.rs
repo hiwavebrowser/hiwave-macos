@@ -883,6 +883,15 @@ impl Host {
             }
         }
         if op == "put" {
+            // Every index the put writes must be one of the store's own.
+            let own: Vec<i64> = match db.indexes(store) {
+                Ok(ix) => ix.into_iter().map(|i| i.id).collect(),
+                Err(e) => return storage_err(e),
+            };
+            let named = args.get("indexKeys").and_then(Value::as_array).into_iter().flatten();
+            if named.map(|e| e.get(0).and_then(Value::as_i64)).any(|id| !id.is_some_and(|id| own.contains(&id))) {
+                return err("NotFoundError", "An index is not the object store's.");
+            }
             let len = text(args, "value").len();
             if len > MAX_VALUE_BYTES {
                 return err("QuotaExceededError", "The value is too large.");
