@@ -737,6 +737,55 @@ impl Engine {
                 && writes.log_since.as_ref().is_some_and(|log| !log.full && !log.records.is_empty());
             // Repeated reads after resizing the same block can rebuild only
             // that subtree. Independent blocks can also keep the rest of the layout.
+            // PROBE (throwaway): the writes since the last forced build, and what refuses the splice.
+            {
+                let probe_started = std::time::Instant::now();
+                let props = |v: Option<&str>| -> std::collections::BTreeMap<String, String> {
+                    v.unwrap_or("").split(';').filter_map(|d| d.split_once(':'))
+                        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string())).collect()
+                };
+                let mut what: std::collections::BTreeMap<String, u32> = Default::default();
+                let mut nodes = std::collections::BTreeSet::new();
+                let (mut records, mut log_full) = (0, true);
+                let mut dirty = String::from("no_log");
+                if let Some(log) = writes.log_since.as_ref() {
+                    records = log.records.len();
+                    log_full = log.full;
+                    for r in &log.records {
+                        nodes.insert(r.node);
+                        let node = document.get_node(rustkit_dom::NodeId::new(r.node));
+                        let tag = node.as_ref().and_then(|n| n.tag_name().map(str::to_string)).unwrap_or_else(|| "-".into());
+                        let mut key = format!("{:?}.{}@{tag}", r.kind, r.attr.as_deref().unwrap_or("-"));
+                        if r.attr.as_deref() == Some("style") {
+                            let old = props(r.old.as_deref());
+                            let new = props(node.as_ref().and_then(|n| n.get_attribute("style")));
+                            let mut changed: Vec<&str> = old.keys().chain(new.keys()).filter(|k| old.get(*k) != new.get(*k)).map(String::as_str).collect();
+                            changed.sort(); changed.dedup();
+                            key.push_str(&format!("[{}]", changed.join("+")));
+                        }
+                        *what.entry(key).or_default() += 1;
+                    }
+                    let index = lay.rule_reads.borrow();
+                    let trees = lay.tree_styles.borrow();
+                    let set = restyle_invalidation::DirtySet::compute_in_trees(
+                        log, &document, index.as_deref().map(|ix| &ix.reads.invalidation),
+                        Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
+                    );
+                    let under: usize = set.nodes.keys().filter_map(|n| document.get_node(rustkit_dom::NodeId::new(*n))).map(|n| n.subtree_len()).sum();
+                    dirty = match set.full { Some(why) => format!("full:{why}"), None => format!("nodes:{} subtree:{under}", set.nodes.len()) };
+                }
+                let rules = lay.rule_reads.borrow().as_ref().map(|ix| (ix.reads.invalidation.has, ix.reads.invalidation.positional, ix.reads.invalidation.attributes.contains_key("style")));
+                info!(
+                    read = writes.probe.read, cause = writes.probe.cause, node = ?writes.probe.read_node,
+                    log_full, records, written = nodes.len(), first = ?nodes.iter().next(), what = %format!("{what:?}"), dirty = %dirty,
+                    keeps_trees = forced_reuse::keeps_trees(), animations = ?forced_reuse::animations_refuse(&lay),
+                    container_sizes = lay.container_sizes.borrow().len(), container_rules = lay.container_rules.get(), cq_units = lay.cq_units_seen.get(),
+                    shadow = document.has_shadow_roots(), hidden = lay.hidden_styles.wanted.get(), svg_wanted = !lay.hidden_styles.svg_wanted.borrow().is_empty(),
+                    has_positional_styleattr = ?rules, eligible, previous = previous.is_some(), kept = lay.script_unlaid.borrow().is_some(),
+                    probe_ms = %format!("{:.2}", probe_started.elapsed().as_secs_f64() * 1000.0),
+                    "PROBE forced"
+                );
+            }
             let style = writes.log_since.as_ref().filter(|_| eligible).and_then(|log| {
                 let [r] = log.records.as_slice() else { return None };
                 if r.kind != rustkit_bindings::MutationKind::Style || r.attr.as_deref() != Some("style")
