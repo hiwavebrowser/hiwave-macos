@@ -20,7 +20,11 @@ const CASES: &str = include_str!("../../../docs/diagnostics/2026-12-21/parse_dep
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-21/parse_depth_shapes_cft148.json");
 
 /// (case, what this engine answers) where it differs from Chrome and does not abort.
-const SAFE_DIVERGENCES: &[(&str, &str)] = &[];
+const SAFE_DIVERGENCES: &[(&str, &str)] = &[
+    // `a?.b?.b...` is one flat list of links here, parsed in a loop and walked in a loop; V8 nests it
+    // and throws at 200 000 links. Not a crash.
+    ("optional_chain", "ok:undefined"),
+];
 
 fn child_run(body: &str) -> String {
     let mut rt = JsRuntime::new().unwrap();
