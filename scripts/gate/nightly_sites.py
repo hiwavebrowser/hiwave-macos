@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""The nightly that asks whether the browser works: 100 of the 1,000 sites (home pages, live) and the home-page everyday
-tasks, HiWave beside Chrome 148, in one page of results.
+"""The nightly that asks whether the browser works: 100 of the 1,000 sites (home pages, live, loaded and nothing else)
+and the home-page everyday tasks on fixed recordings, offline, HiWave beside Chrome 148, in one page of results.
 
     nightly_sites.py poll             launchd (nightly_sites.plist): queue tonight's job in the serial queue
     nightly_sites.py run [--bin B] [--limit N] [--part K] [--no-tasks]
                                       the job. The binary is the newest tip gate's (scripts/gate/tip.py) unless --bin
 
+LIVE SITES ARE ONLY LOADED: no click, no key, no form (the owner has approved page loads only). The tasks click and type,
+so they run on the recordings in <store>/tasks-hars alone, inside a sandbox that can reach nothing but this machine
+(OFFLINE); without the recordings, or if the sandbox lets a connection out, they do not run. Nothing here records.
+
 The list is <store>/sites/web1000.csv (`rank,domain`; not in the tree). Night K takes every tenth rank, so each night
 has popular and rare sites and ten nights cover the list. A site counts when Chrome loads it that night: no error page,
-no HTTP error, a frame that is not blank. HiWave loads it when its capture ends ok, its document is not an HTTP error
-and its frame is not blank against Chrome's (realsite_board.frame_is_blank). A miss is tried again once.
-WORSE is measured, not remembered: a site HiWave misses twice is loaded with last night's binary too, the same minute.
+no HTTP error, no challenge page, a frame that is not blank. HiWave loads it on the same terms; a challenge or an HTTP
+error is "blocked", not loaded, whatever the status says. A miss is tried again once. WORSE is measured, not remembered:
+what HiWave misses twice is run with last night's binary too. A site or task that breaks the harness costs only itself.
 The first full pass (each of the ten parts once, both browsers on the same night) is the baseline, <state dir>/nightly/
 baseline.json. The 12-04 run used another harness and site set: its rates are history, never set beside these.
-Pages are only loaded: no clicks on sites, no in-site tasks. Results: <state dir>/nightly/<date>/, nightly-latest.md.
+Results: <state dir>/nightly/<date>/, nightly-latest.md.
 """
 from __future__ import annotations
 
@@ -33,14 +37,24 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-sys.path[:0] = [str(HERE), str(REPO / "scripts")]
+sys.path[:0] = [str(HERE), str(REPO / "scripts"), str(REPO / "tools/served_diff")]
 import realsite_board as board  # noqa: E402
+import served_diff  # noqa: E402
 from store import Store  # noqa: E402
 
 PARTS = 10
 PARALLEL = 3
 KEEP_FRAMES = False   # a trial (--limit) keeps every frame beside Chrome's, to be looked at
 KEEP_NIGHTS = 14
+SITES_MIN = 60        # no site starts after this; the report says how many were not reached
+TASKS_MIN = 20        # all task runs together
+DISK_FLOOR_GB = 170   # no site starts under this
+STALE_DAYS = 3        # an older binary is named as old in the report
+GATE_WORDS = 60       # a challenge page shows little text; many whole sites carry the same vendors' scripts
+GATE_TEXT = re.compile(r"verify (?:that )?you are (?:a )?human|checking your browser|are you a robot|not a robot|unusual traffic|"
+                       r"enable javascript and cookies to continue|just a moment|access denied|press and hold|security check", re.I)
+OFFLINE = ["/usr/bin/sandbox-exec", "-p", '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
+           '(allow network-outbound (remote ip "localhost:*"))']
 JOB = """#!/bin/bash
 # the nightly site and task measurement (queued by scripts/gate/nightly_sites.py)
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:$PATH
@@ -69,10 +83,20 @@ def tonight(rows: list[tuple[int, str]], part: int) -> list[tuple[int, str]]:
     return [r for r in rows if r[0] % PARTS == part % PARTS]
 
 
-def newest_bin(store) -> Path | None:
-    """The capture binary of the newest tip run that built one (a RED run's too: it is what develop is)."""
-    runs = sorted((int(p.name[5:]), p) for p in (store.root / "runs").glob("batch*") if p.name[5:].isdigit() and int(p.name[5:]) > 20000000)
-    return next((p / "bins/parity-capture" for _, p in reversed(runs) if (p / "bins/parity-capture").exists()), None)
+def newest_bin(store) -> tuple[Path | None, str]:
+    """(the capture binary of the newest tip run that built one, what it is). A RED run's counts: it is what develop is."""
+    for n in sorted((int(p.name[5:]) for p in (store.root / "runs").glob("batch*") if p.name[5:].isdigit() and int(p.name[5:]) > 20000000), reverse=True):
+        d = store.run_dir(n)
+        b = d / "bins/parity-capture"
+        if b.exists():
+            try:
+                head = json.loads((d / "tip.json").read_text())["head"][:9]
+            except (OSError, ValueError, KeyError):
+                head = "unknown commit"
+            age = (time.time() - b.stat().st_mtime) / 86400
+            return b, "develop %s, built %s%s" % (head, time.strftime("%m-%d %H:%M", time.localtime(b.stat().st_mtime)),
+                                                 " (OLD: %d days)" % age if age > STALE_DAYS else "")
+    return None, ""
 
 
 def sha(p: Path) -> str:
@@ -95,6 +119,22 @@ def script_error(path: Path) -> str | None:
     return re.sub(r"https?://\S+", "<url>", str(first.get("detail")))[:140] if first else None
 
 
+def gated(har: Path, text: str) -> str | None:
+    """`challenge:<vendor>` / `unsupported` when the page shown is a bot check or a refusal in front of the site, even with
+    HTTP 200: a vendor's challenge in the document (served_diff.gate_kind) or its words on screen, and little else there."""
+    if len(text.split()) >= GATE_WORDS:
+        return None
+    try:
+        # Cloudflare injects its jsd script into ordinary pages too: that alone is no challenge.
+        raw = har.read_text(errors="replace").replace("/cdn-cgi/challenge-platform/scripts/jsd/", "/jsd/")
+        kind = served_diff.summarize_har(json.loads(raw)).get("gate")
+    except (OSError, ValueError):
+        kind = None
+    if kind and kind != "consent":
+        return kind
+    return "challenge:text" if GATE_TEXT.search(text) else None
+
+
 def is_crash(res: dict) -> bool:
     return res["status"] == "crash" or "panicked" in str(res.get("error") or "")
 
@@ -107,7 +147,7 @@ def cause(res: dict, scripts: Path, why: str | None) -> str:
     if res["status"] != "ok":
         return ("%s: %s" % (res["status"], err)).strip(": ")[:160]
     if http_error(res):
-        return "refused: the site answered HiWave with HTTP %s" % http_error(res)
+        return "blocked: the site answered HiWave with HTTP %s" % http_error(res)
     ev = res.get("event_summary") or {}
     first = script_error(scripts)
     if first:
@@ -127,16 +167,19 @@ def hiwave(binary: Path, url: str, d: Path, chrome: dict) -> dict:
     res, err, code = board.run_json(
         [str(binary), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "40000", "--live-ms", "3000", "--shield",
          "--follow-script-navigation", "3", "--event-summary", "--dump-frame", str(frame), "--dump-display-list", str(dl),
-         "--dump-scripts", str(scripts)], timeout=60)
+         "--dump-scripts", str(scripts), "--dump-har", str(d / "h.har")], timeout=60)
     res = res or {"status": "timeout" if "killed" in (err or "") else "crash", "error": err}
     loads, why, _ = board.rustkit_loads(res, err, frame, chrome["fraction"])
-    loads = bool(loads and not http_error(res))
-    out = {"loads": loads, "status": "crash" if is_crash(res) else res["status"], "exit": code, "s": round(time.time() - t0, 1)}
+    text = board.rustkit_viewport_text(dl, 1280, 800) if res["status"] == "ok" and dl.exists() else ""
+    gate = gated(d / "h.har", text) if res["status"] == "ok" else None
+    loads = bool(loads and not http_error(res) and not gate)
+    out = {"loads": loads, "blocked": bool(gate or http_error(res)), "status": "crash" if is_crash(res) else res["status"], "exit": code, "s": round(time.time() - t0, 1)}
     if loads and chrome["words"]:
-        got = board.words(board.rustkit_viewport_text(dl, 1280, 800))
+        got = board.words(text)
         out["readable"] = len(chrome["words"] & got) / len(chrome["words"]) >= board.READABLE_MIN
     if not loads:
-        out["cause"] = cause(res, scripts, why)
+        out["cause"] = "blocked: " + gate if gate else cause(res, scripts, why)
+    (d / "h.har").unlink(missing_ok=True)
     if not KEEP_FRAMES:
         frame.unlink(missing_ok=True)   # 3 MB a site
         dl.unlink(missing_ok=True)
@@ -145,15 +188,18 @@ def hiwave(binary: Path, url: str, d: Path, chrome: dict) -> dict:
 
 def chrome_load(url: str, d: Path) -> dict:
     d.mkdir(parents=True, exist_ok=True)
-    png, txt = d / "chrome.png", d / "chrome.json"
-    c = board.chrome_capture(url, png, txt, 1280, 800, None)
+    png, txt, har = d / "chrome.png", d / "chrome.json", d / "c.har"
+    c = board.chrome_capture(url, png, txt, 1280, 800, None, har_path=har)
     why = board.oracle_blocked(c) or (None if c.get("status") == "ok" and png.exists() else str(c.get("error"))[:120])
     if not why and c.get("nav_error"):
         why = str(c["nav_error"])[:120]
     frac = None if why else board.oracle_fraction(png)
     if not why and (frac is None or frac < board.BLANK_MIN_FRACTION):
         why = "blank in Chrome"
-    words = set() if why else board.words(json.loads(txt.read_text(errors="replace"))["text"])
+    text = "" if why else json.loads(txt.read_text(errors="replace"))["text"]
+    why = why or gated(har, text)
+    har.unlink(missing_ok=True)
+    words = set() if why else board.words(text)
     return {"loads": not why, "why": re.sub(r"https?://\S+", "<url>", why or ""), "fraction": frac, "words": words}
 
 
@@ -162,61 +208,100 @@ def measure(rank: int, domain: str, binary: Path, prev: Path | None, out: Path) 
     rec = {"rank": rank, "site": domain}
     ch = chrome_load(url, d)
     hw = hiwave(binary, url, d / "h1", ch)
+    crashes = [hw["cause"]] if hw["status"] == "crash" else []
     if ch["loads"] and not hw["loads"]:
         again = hiwave(binary, url, d / "h2", ch)
+        crashes += [again["cause"]] if again["status"] == "crash" else []
         hw = {**again, "flaky": True, "first_cause": hw["cause"]} if again["loads"] else hw
         if not again["loads"] and prev:
             rec["previous"] = hiwave(prev, url, d / "p1", ch)["loads"]
-    rec.update(chrome=ch["loads"], chrome_why=ch["why"], hiwave=hw)
+    rec.update(chrome=ch["loads"], chrome_why=ch["why"], hiwave=hw, crashes=crashes)
     print("%s %4d %-32s chrome=%s hiwave=%s %s" % (time.strftime("%T"), rank, domain, ch["loads"], hw["loads"], hw.get("cause", "")), flush=True)
     return rec
 
 
-def tasks(binary: Path, out: Path, prev: dict) -> list[dict]:
-    """The home-page everyday tasks: recorded live and replayed, both browsers. A task HiWave fails that passed last
-    night is recorded and run again once. In-site tasks stay off (run.py leaves them out without --in-site)."""
-    def go(tag, only=None):
-        for cmd, extra in (("record", []), ("replay", ["--out", str(out / tag)])):
-            subprocess.run([sys.executable, str(REPO / "tools/everyday_tasks/run.py"), cmd, "--bin", str(binary), "--har-root",
-                            str(out / (tag + "-hars")), *extra, *(["--only", ",".join(only)] if only else [])], timeout=3600)
+def measure_safe(rank: int, domain: str, binary: Path, prev: Path | None, out: Path, deadline: float) -> dict:
+    """measure(), where whatever goes wrong costs this site only. Past the deadline or the disk floor it does not start."""
+    rec = {"rank": rank, "site": domain}
+    if time.time() > deadline:
+        return {**rec, "skipped": "time limit"}
+    if shutil.disk_usage(out).free >> 30 < DISK_FLOOR_GB:
+        return {**rec, "skipped": "disk under %d GB" % DISK_FLOOR_GB}
+    try:
+        return measure(rank, domain, binary, prev, out)
+    except Exception as e:  # noqa: BLE001  one odd site must not cost the night
+        print("%4d %s: harness error %s: %s" % (rank, domain, type(e).__name__, str(e)[:200]), flush=True)
+        return {**rec, "error": type(e).__name__}
+    finally:
+        if not KEEP_FRAMES:
+            shutil.rmtree(out / "sites" / domain, ignore_errors=True)
+
+
+def offline_holds() -> bool:
+    """The sandbox really stops a connection to the outside (tried, not assumed), and curl itself works."""
+    get = ["/usr/bin/curl", "-s", "-m", "5", "-o", "/dev/null", "https://example.com/"]
+    return subprocess.run(get, timeout=20).returncode == 0 and subprocess.run([*OFFLINE, *get], timeout=20).returncode != 0
+
+
+def tasks(binary: Path, prev: Path | None, hars: Path, out: Path) -> tuple[list[dict], str]:
+    """(rows, why none ran): the home-page tasks replayed offline from fixed recordings, both browsers. What HiWave fails
+    is run with last night's binary too: the same bytes, so a pass there is a regression. run.py leaves in-site tasks out."""
+    end = time.time() + TASKS_MIN * 60
+    if not hars.is_dir():
+        return [], "no recordings in the store"
+    if not offline_holds():
+        return [], "the offline sandbox could not be shown to work"
+
+    def go(tag, b, only=None):
         try:
-            return [t for t in json.loads((out / tag / "results.json").read_text())["tasks"] if not t.get("not_run")]
-        except (OSError, ValueError):
+            subprocess.run([*OFFLINE, sys.executable, str(REPO / "tools/everyday_tasks/run.py"), "replay", "--bin", str(b), "--har-root",
+                            str(hars), "--out", str(out / tag), *(["--only", ",".join(only)] if only else [])], timeout=max(1, end - time.time()))
+            rows = json.loads((out / tag / "results.json").read_text())["tasks"]
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            print("tasks %s: %s" % (tag, type(e).__name__), flush=True)
             return []
-        finally:
-            shutil.rmtree(out / (tag + "-hars"), ignore_errors=True)
-    rows = go("tasks")
-    lost = [t["id"] for t in rows if t["hiwave"].get("pass") is not True and prev.get(t["id"])]
-    again = {t["id"]: t for t in go("tasks-again", lost)} if lost else {}
-    return [again.get(t["id"], t) if (again.get(t["id"]) or {}).get("hiwave", {}).get("pass") is True else t for t in rows]
+        return [r for r in rows if not r.get("not_run")]
+    rows = go("tasks", binary)
+    fail = [r["id"] for r in rows if r["hiwave"].get("pass") is not True]
+    before = {r["id"]: r["hiwave"].get("pass") is True for r in go("tasks-prev", prev, fail)} if fail and prev else {}
+    for r in rows:
+        r["previous"] = before.get(r["id"])
+    return rows, "" if rows else "the replay gave no result in %d min" % TASKS_MIN
 
 
-def report(date: str, sites: list[dict], tk: list[dict], prev_tasks: dict, info: dict) -> str:
+def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
+    sites = [s for s in rows if "hiwave" in s]
     real = [s for s in sites if s["chrome"]]
     miss = [s for s in real if not s["hiwave"]["loads"]]
+    blocked = [s for s in miss if s["hiwave"].get("blocked")]
     worse = [s for s in miss if s.get("previous")]
-    crash = [s for s in sites if s["hiwave"]["status"] == "crash"]
+    crash = [s for s in sites if s["crashes"]]
     text = [s for s in real if "readable" in s["hiwave"]]
     ok = lambda side: sum(1 for t in tk if t[side].get("pass") is True)  # noqa: E731
-    tworse = [t for t in tk if t["hiwave"].get("pass") is not True and prev_tasks.get(t["id"])]
+    tworse = [t for t in tk if t.get("previous")]
     pct = lambda a, b: "%d%%" % round(100 * a / b) if b else "n/a"  # noqa: E731
     L = ["# Nightly %s: does the browser work?" % date, "",
          "| | HiWave | Chrome 148 |", "|---|---|---|",
          "| sites that load, of the %d of %d Chrome loads tonight | %d (%s) | %d |" % (
              len(real), len(sites), len(real) - len(miss), pct(len(real) - len(miss), len(real)), len(real)),
-         "| of those, first screen has 80%% of Chrome's words | %d of %d | |" % (sum(s["hiwave"]["readable"] for s in text), len(text)),
-         "| home-page tasks that pass | %d of %d | %d of %d |" % (ok("hiwave"), len(tk), ok("chrome"), len(tk)),
-         "| crashes | %d | |" % len(crash),
-         "| worse than last night | %s | |" % ("%d sites, %d tasks" % (len(worse), len(tworse)) if info["prev"]
-                                               else "sites: no earlier binary to compare; %d tasks" % len(tworse)), "",
-         "Part %d of %d of the list. Binary %s, last night's %s. %d min." % (info["part"], PARTS, info["bin"], info["prev"] or "none", info["min"]), ""]
+         "| of the misses, blocked by the site (challenge or HTTP error) | %d | |" % len(blocked),
+         "| of those that load, first screen has 80%% of Chrome's words | %d of %d | |" % (sum(s["hiwave"]["readable"] for s in text), len(text)),
+         "| home-page tasks that pass, on fixed recordings | %s | %s |" % (
+             ("%d of %d" % (ok("hiwave"), len(tk)), "%d of %d" % (ok("chrome"), len(tk))) if tk else ("not run: " + info["tasks_why"], "")),
+         "| sites that crashed it (first or second try) | %d | |" % len(crash),
+         "| worse than last night's binary | %s | |" % ("%d sites, %d tasks" % (len(worse), len(tworse)) if info["prev"] else "no earlier binary to compare"), "",
+         "Part %d of %d of the list. Binary: %s; last night's %s. %d min." % (info["part"], PARTS, info["bin"], info["prev"] or "none", info["min"]), ""]
+    lost = [s for s in rows if "hiwave" not in s]
+    if lost:
+        L += ["**Not measured: %d sites** (%s)." % (len(lost), ", ".join("%s: %s" % (s["site"], s.get("skipped") or s.get("error")) for s in lost[:12])
+                                                   + (" ..." if len(lost) > 12 else "")), ""]
     if worse or tworse:
-        L += ["## Worse than last night", ""]
+        L += ["## Worse than last night's binary", ""]
         L += ["- %s: %s" % (s["site"], s["hiwave"]["cause"]) for s in worse]
         L += ["- task %s: %s" % (t["id"], t.get("note") or t["hiwave"].get("why") or "its check failed (%s steps failed)" % t["hiwave"].get("steps_failed"))
               for t in tworse] + [""]
     if crash:
-        L += ["## Crashes", ""] + ["- %s: %s" % (s["site"], s["hiwave"].get("cause", "")) for s in crash] + [""]
+        L += ["## Crashes", ""] + ["- %s: %s" % (s["site"], "; ".join(s["crashes"])) for s in crash] + [""]
     if miss:
         L += ["## Sites Chrome loads and HiWave does not", ""]
         L += ["- %d %s: %s" % (s["rank"], s["site"], s["hiwave"]["cause"]) for s in sorted(miss, key=lambda s: s["rank"])] + [""]
@@ -263,44 +348,51 @@ def run(a) -> int:
     home = state_dir() / "nightly"
     date = time.strftime("%Y-%m-%d")
     out = home / date
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
-    src = Path(a.bin) if a.bin else newest_bin(store)
-    if not src or not src.exists():
-        print("NOT RUN: no capture binary")
+    home.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(home).free >> 30
+    src, what = (Path(a.bin), "given by hand") if a.bin else newest_bin(store)
+    if free < DISK_FLOOR_GB or not src or not src.exists():
+        print("NOT RUN: %s" % ("%d GB free, needs %d" % (free, DISK_FLOOR_GB) if free < DISK_FLOOR_GB else "no capture binary"))
         return 1
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir()
     binary, last = out / "parity-capture", home / "last-parity-capture"
-    shutil.copy2(src, binary)
-    prev = last if last.exists() and sha(last) != sha(binary) else None
-    rows = [(int(r[0]), r[1]) for r in csv.reader(open(store.root / "sites/web1000.csv")) if r]
-    part = a.part if a.part is not None else datetime.date.today().toordinal() % PARTS
-    todo = tonight(rows, part)[:a.limit]
-    t0 = time.time()
-    with concurrent.futures.ThreadPoolExecutor(PARALLEL) as ex:
-        sites = list(ex.map(lambda r: measure(*r, binary, prev, out), todo))
-    tp = home / "tasks-last.json"
-    prev_tasks = json.loads(tp.read_text()) if tp.exists() else {}
-    tk = [] if a.no_tasks else tasks(binary, out, prev_tasks)
-    info = {"part": part, "bin": sha(binary), "prev": sha(last) if last.exists() else None, "min": int(time.time() - t0) // 60}
-    real = [s for s in sites if s["chrome"]]
-    with open(home / "history.jsonl", "a") as f:
-        f.write(json.dumps({"date": date, "full": a.limit is None, **info, "sites": len(sites), "chrome": len(real), "hiwave": sum(s["hiwave"]["loads"] for s in real),
-                            "crashes": sum(s["hiwave"]["status"] == "crash" for s in sites),
-                            "tasks": len(tk), "tasks_pass": sum(t["hiwave"].get("pass") is True for t in tk)}) + "\n")
-    text = report(date, sites, tk, prev_tasks, info) + "\n" + baseline_line(home) + "\n"
-    (out / "results.json").write_text(json.dumps({"info": info, "sites": sites, "tasks": tk}, indent=1))
-    (out / "report.md").write_text(text)
-    (state_dir() / "nightly-latest.md").write_text(text)
-    shutil.copy2(binary, last)
-    if tk:
-        tp.write_text(json.dumps({t["id"]: t["hiwave"].get("pass") is True for t in tk}))
-    if not KEEP_FRAMES:
-        shutil.rmtree(out / "sites", ignore_errors=True)
-    binary.unlink()
+    try:
+        shutil.copy2(src, binary)
+        prev = last if last.exists() and sha(last) != sha(binary) else None
+        rows = [(int(r[0]), r[1]) for r in csv.reader(open(store.root / "sites/web1000.csv")) if r]
+        part = a.part if a.part is not None else datetime.date.today().toordinal() % PARTS
+        t0 = time.time()
+        info = {"part": part, "bin": what + ", sha " + sha(binary), "prev": sha(last) if last.exists() else None, "min": 0,
+                "tasks_why": "not finished"}
+        with concurrent.futures.ThreadPoolExecutor(PARALLEL) as ex:
+            got = list(ex.map(lambda r: measure_safe(*r, binary, prev, out, t0 + SITES_MIN * 60), tonight(rows, part)[:a.limit]))
+        write(out, home, date, got, [], info, t0)   # the sites are safe before a task runs
+        tk, info["tasks_why"] = ([], "left out") if a.no_tasks else tasks(binary, prev, store.root / "tasks-hars", out)
+        sites = [s for s in got if "hiwave" in s]
+        real = [s for s in sites if s["chrome"]]
+        with open(home / "history.jsonl", "a") as f:
+            f.write(json.dumps({"date": date, "full": len(sites) >= 0.9 * len(tonight(rows, part)), "part": part, "bin": info["bin"], "sites": len(sites),
+                                "chrome": len(real), "hiwave": sum(s["hiwave"]["loads"] for s in real), "crashes": sum(bool(s["crashes"]) for s in sites),
+                                "tasks": len(tk), "tasks_pass": sum(t["hiwave"].get("pass") is True for t in tk)}) + "\n")
+        print(write(out, home, date, got, tk, info, t0))
+        shutil.copy2(binary, last)
+    finally:
+        binary.unlink(missing_ok=True)
+        if not KEEP_FRAMES:
+            shutil.rmtree(out / "sites", ignore_errors=True)
     for old in sorted(p for p in home.iterdir() if re.fullmatch(r"\d{4}-\d\d-\d\d", p.name))[:-KEEP_NIGHTS]:
         shutil.rmtree(old)
-    print(text)
     return 0
+
+
+def write(out: Path, home: Path, date: str, got: list[dict], tk: list[dict], info: dict, t0: float) -> str:
+    info["min"] = int(time.time() - t0) // 60
+    text = report(date, got, tk, info) + "\n" + baseline_line(home) + "\n"
+    (out / "results.json").write_text(json.dumps({"info": info, "sites": got, "tasks": tk}, indent=1))
+    (out / "report.md").write_text(text)
+    (home.parent / "nightly-latest.md").write_text(text)
+    return text
 
 
 def main(argv=None) -> int:
