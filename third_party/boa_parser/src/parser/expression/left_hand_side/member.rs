@@ -11,6 +11,7 @@ use crate::{
     lexer::{InputElement, TokenKind, token::ContainsEscapeSequence},
     parser::{
         AllowAwait, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        cursor::Level,
         expression::{
             Expression, FormalParameterListOrExpression,
             left_hand_side::template::TaggedTemplateLiteral, primary::PrimaryExpression,
@@ -61,7 +62,17 @@ where
     type Output = FormalParameterListOrExpression;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Member)?;
+        Ok(parsed)
+    }
+}
+
+impl MemberExpression {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<FormalParameterListOrExpression> {
         let before = cursor.begin_chain(); // HIWAVE PATCH (expression-depth)
         cursor.set_goal(InputElement::RegExp);
 
