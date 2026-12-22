@@ -234,7 +234,8 @@ impl<S: TreeSink> TreeBuilder<S> {
             "script" => (InsertionMode::InBody, vec![]), // Script data handled by tokenizer
             "plaintext" => (InsertionMode::InBody, vec![]),
             "html" => (InsertionMode::BeforeHead, vec![]),
-            "head" => (InsertionMode::InHead, vec![]),
+            // §13.2.4.1: a head that is the last node resets to "in body".
+            "head" => (InsertionMode::InBody, vec![]),
             "template" => (InsertionMode::InTemplate, vec![InsertionMode::InTemplate]),
             "select" => (InsertionMode::InSelect, vec![]),
             "table" => (InsertionMode::InTable, vec![]),
@@ -803,6 +804,14 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.head_raw_text_depth = None;
             } else if matches!(token, Token::Character(_)) {
                 return self.handle_in_head(token);
+            } else if matches!(token, Token::Eof) {
+                // §13.2.6.4.8: the end of the file closes it, then ends the
+                // document in the mode that opened it.
+                self.head_raw_text_depth = None;
+                self.flush_text();
+                if let Some((tag_name, _)) = self.open_elements.pop() {
+                    self.sink.end_element(tag_name);
+                }
             } else if matches!((&token, self.current_node_name()), (Token::EndTag { name }, Some(open)) if name == open) {
                 self.head_raw_text_depth = None;
                 return self.handle_in_head(token);
@@ -985,8 +994,12 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.flush_text();
                 self.handle_in_body(token)?;
             }
-            Token::Character(ch) => {
-                // Add all characters to the text buffer (whitespace and non-whitespace)
+            // Whitespace, and every character of an open `title`, `style` or
+            // `script` (see `process_token`).
+            Token::Character(ch)
+                if matches!(ch, '\t' | '\n' | '\u{c}' | '\r' | ' ')
+                    || self.head_raw_text_depth == Some(self.open_elements.len()) =>
+            {
                 self.text_buffer.push(ch);
             }
             Token::Comment(data) => {
@@ -1088,8 +1101,10 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.mode = InsertionMode::AfterHead;
                 self.process_token(Token::EndTag { name })?;
             }
-            Token::StartTag { .. } => {
-                // Any other start tag - close head implicitly
+            // §13.2.6.4.4 "anything else": other text, any other start tag
+            // and the end of the file close the head, so a document always
+            // gets a body.
+            Token::StartTag { .. } | Token::Character(_) | Token::Eof => {
                 self.flush_text();
                 if let Some((tag_name, _)) = self.open_elements.pop() {
                     self.sink.end_element(tag_name);
