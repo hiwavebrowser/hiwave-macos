@@ -190,7 +190,7 @@ impl Engine {
                     "y": y,
                     "color": color(c),
                     "font_size": font_size,
-                    "font_family": font_family,
+                    "font_family": rustkit_css::font_options::FontOptions::strip(font_family),
                     "font_weight": font_weight,
                     "font_style": font_style,
                     // The ADVANCE CONTRACT, made visible. `advances: null`
