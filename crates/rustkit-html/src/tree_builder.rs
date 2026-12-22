@@ -408,9 +408,17 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     /// Close the elements at the end of the stack that any next block closes
-    /// (`p`, `li` and the like).
-    pub fn close_implied(&mut self) {
-        self.generate_implied_end_tags("");
+    /// (`p`, `li` and the like), down to one that `keep` takes.
+    pub fn close_implied(&mut self, keep: impl Fn(&S::NodeId) -> bool) {
+        while self.current().is_some_and(|e| e.has(class::IMPLIED_END) && !keep(&e.node)) {
+            self.pop();
+        }
+    }
+
+    /// Process an end tag that is not in the input.
+    pub fn end_tag(&mut self, name: &str) {
+        self.process(Token::EndTag { name: name.to_string() });
+        self.flush_text();
     }
 
     /// Parse the input there is, up to the end tag of a script, which is

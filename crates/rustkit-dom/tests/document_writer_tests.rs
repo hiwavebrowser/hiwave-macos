@@ -63,7 +63,15 @@ fn an_element_left_open_takes_what_follows() {
 
 #[test]
 fn an_end_tag_closes_an_element_the_script_is_in() {
-    check("<!doctype html><body><div id=a><p>x</p>", "</div><div id=b>", "<p>y</p>");
+    check("<!doctype html><body><div id=a><p>x</p>", "</div><div id=b>", "<p>y</p></div><p>z</p>");
+    check("<!doctype html><body><main><div id=a>", "</div>", "<p>y</p></div></main><p>z</p>");
+}
+
+#[test]
+fn the_paragraph_or_list_item_the_script_is_in_stays_open() {
+    check("<!doctype html><body><p>a ", "<b>x</b> y", " more</p><p>z</p>");
+    check("<!doctype html><body><ul><li>a ", "<i>x</i>", " more<li>z</ul>");
+    check("<!doctype html><body><ul><li>a ", "<li>b", "</li><li>z</li></ul>");
 }
 
 #[test]

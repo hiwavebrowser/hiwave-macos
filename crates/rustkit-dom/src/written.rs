@@ -12,13 +12,15 @@ use crate::{Document, DocumentSink, Node, NodeId, NodeType};
 use rustkit_html::{Namespace, OpenElement, ParseOptions, TagAttrs, TreeBuilder, TreeSink};
 use std::rc::Rc;
 
+/// An element the script is in, its name, and its child after the script.
+type Edge = (NodeId, String, Option<NodeId>);
+
 /// Nodes by id: a script that runs between two writes may replace a node's
 /// data, which makes a new `Node`.
 struct WriteSink {
     inner: DocumentSink<Rc<Document>>,
-    /// The elements the script is in, innermost first, each with its child
-    /// after the script.
-    edges: Vec<(NodeId, Option<NodeId>)>,
+    /// The elements the script is in, innermost first.
+    edges: Vec<Edge>,
 }
 
 impl WriteSink {
@@ -28,7 +30,7 @@ impl WriteSink {
 
     /// The child of `parent` that new children go before.
     fn edge(&self, parent: &NodeId) -> Option<Rc<Node>> {
-        let (_, next) = self.edges.iter().find(|(id, _)| id == parent)?;
+        let (_, _, next) = self.edges.iter().find(|(id, ..)| id == parent)?;
         self.node(next.as_ref()?).filter(|n| n.parent().is_some_and(|p| p.id == *parent))
     }
 }
@@ -113,6 +115,8 @@ impl TreeSink for WriteSink {
 
 /// Parses what one parser-inserted script writes.
 pub struct DocumentWriter {
+    document: Rc<Document>,
+    edges: Vec<Edge>,
     builder: TreeBuilder<WriteSink>,
     /// Input after a written script that is running: it waits behind what
     /// that script writes.
@@ -131,7 +135,7 @@ impl DocumentWriter {
                 break;
             }
             let NodeType::Element { tag_name, namespace, attributes } = &parent.node_type else { return None };
-            edges.push((parent.id, at.next_sibling().map(|n| n.id)));
+            edges.push((parent.id, tag_name.clone(), at.next_sibling().map(|n| n.id)));
             open.push(OpenElement {
                 node: parent.id,
                 name: tag_name.clone(),
@@ -145,18 +149,18 @@ impl DocumentWriter {
             return None;
         }
         // The body is entered at its start if the script is in the head.
-        let body = document.body().filter(|b| b.tag_name() == Some("body") && !edges.iter().any(|(id, _)| *id == b.id));
+        let body = document.body().filter(|b| b.tag_name() == Some("body") && !edges.iter().any(|(id, ..)| *id == b.id));
         if let Some(body) = &body {
-            edges.push((body.id, body.first_child().map(|n| n.id)));
+            edges.push((body.id, "body".to_string(), body.first_child().map(|n| n.id)));
         }
         let mut inner = DocumentSink::new(document.clone(), document.root().clone());
         // Script may hold these nodes, so they are made as script's are.
         inner.page = false;
         let options = ParseOptions { scripting: document.scripting(), declarative_shadow_roots: true };
         let head = document.head().map(|h| h.id);
-        let sink = WriteSink { inner, edges };
+        let sink = WriteSink { inner, edges: edges.clone() };
         let builder = TreeBuilder::resume(sink, open, head, body.map(|b| b.id), document.quirks_mode(), options);
-        Some(Self { builder, waiting: Vec::new() })
+        Some(Self { document: document.clone(), edges, builder, waiting: Vec::new() })
     }
 
     /// Add markup to the input.
@@ -190,32 +194,44 @@ impl DocumentWriter {
         // A script that was not run to its end leaves nothing to wait for.
         while self.builder.run().is_some() {}
         self.builder.end_resumed();
-        self.builder.close_implied();
-        self.move_what_follows();
+        let edges = std::mem::take(&mut self.edges);
+        self.builder.close_implied(|open| edges.iter().any(|(id, ..)| id == open));
+        self.move_what_follows(&edges);
+        // Text the script wrote and the text after the script are one.
+        let first = edges.first().and_then(|(_, _, next)| self.document.get_node((*next)?));
+        if let Some((next, NodeType::Text(after))) = first.as_ref().map(|n| (n, &n.node_type)) {
+            if let Some((last, NodeType::Text(wrote))) = next.previous_sibling().as_ref().map(|n| (n, &n.node_type)) {
+                self.document.replace_node_data(last.id, NodeType::Text(format!("{wrote}{after}")));
+                next.remove_from_parent();
+            }
+        }
     }
 
-    /// Put what follows the script where the parser is now.
-    fn move_what_follows(&mut self) {
-        let open = self.builder.open_nodes();
-        let (Some(html), Some(current)) = (open.first().copied(), open.last().copied()) else { return };
-        for (parent, next) in self.builder.sink().edges.clone() {
+    /// Put what follows the script where the parser is now. The source after
+    /// the script ends the elements the script is in one by one, so each
+    /// one's part goes to the current node and then its end tag is processed,
+    /// until the parser is back where it was without the script.
+    fn move_what_follows(&mut self, edges: &[Edge]) {
+        for (parent, name, next) in edges {
             // The body stays where it is.
-            if parent == html {
+            if name == "html" {
                 continue;
             }
-            if parent == current {
-                break;
+            let Some(current) = self.builder.open_nodes().last().copied() else { return };
+            if *parent == current {
+                return;
             }
-            let sink = self.builder.sink();
-            let still_open = open.contains(&parent);
-            let mut next = next.and_then(|id| sink.node(&id)).filter(|n| n.parent().is_some_and(|p| p.id == parent));
+            let mut next = next.and_then(|id| self.document.get_node(id)).filter(|n| n.parent().is_some_and(|p| p.id == *parent));
             while let Some(node) = next {
                 next = node.next_sibling();
                 node.remove_from_parent();
-                sink.append(&current, node.id);
+                match &node.node_type {
+                    NodeType::Text(text) => self.builder.sink().append_text(&current, text.clone()),
+                    _ => self.builder.sink().append(&current, node.id),
+                }
             }
-            if still_open {
-                break;
+            if name != "body" {
+                self.builder.end_tag(name);
             }
         }
     }
