@@ -170,6 +170,10 @@ impl layout_ctx::LayoutCtx {
             style.border_spacing = parent.border_spacing;
             style.border_collapse = parent.border_collapse;
             style.logical_flow = parent.logical_flow;
+            style.list_style_type = parent.list_style_type.clone();
+            style.list_style_inside = parent.list_style_inside;
+            style.list_style_image = parent.list_style_image.clone();
+            style.list_depth = parent.list_depth;
         }
         // The UA sheet's `[dir=rtl] { direction: rtl }` and `[dir=ltr]`
         // (HTML §15.3.1), for the sides flow-relative properties map to.
@@ -422,10 +426,10 @@ impl layout_ctx::LayoutCtx {
                 style.margin_top = rustkit_css::Length::Em(1.0); // 1em
                 style.margin_bottom = rustkit_css::Length::Em(1.0);
                 style.padding_left = rustkit_css::Length::Px(40.0);
+                lists::enter_list(&mut style, parent_style, &lower_tag(tag_name));
             }
             "li" => {
-                // `list-item`: lays out as a block (no marker yet); the
-                // computed style reads `list-item`.
+                // `list-item`: a block with a marker (`lists.rs`).
                 style.display = rustkit_css::Display::Block;
                 style.display_modifier = rustkit_css::DisplayModifier::ListItem;
             }
@@ -918,8 +922,12 @@ impl layout_ctx::LayoutCtx {
 
         // HTML presentational hints for tables (HTML §15.3.8): declarations
         // that sit above the UA defaults and below every author rule.
-        let hints = table_presentational_hints(&lower_tag(tag_name), attributes);
+        let mut hints = table_presentational_hints(&lower_tag(tag_name), attributes);
+        lists::list_hints(&lower_tag(tag_name), attributes, sib.type_index == 0, &mut hints);
         for (property, value) in &hints {
+            if lists::apply_hint(&mut style, parent_style, property, value) {
+                continue;
+            }
             self.apply_style_property(&mut style, property, value);
         }
 
@@ -1564,6 +1572,17 @@ impl Engine {
             }
             "letter-spacing" => style.letter_spacing = parent.letter_spacing.clone(),
             "word-spacing" => style.word_spacing = parent.word_spacing.clone(),
+            "list-style" => {
+                style.list_style_type = parent.list_style_type.clone();
+                style.list_style_inside = parent.list_style_inside;
+                style.list_style_image = parent.list_style_image.clone();
+            }
+            "list-style-type" => style.list_style_type = parent.list_style_type.clone(),
+            "list-style-position" => style.list_style_inside = parent.list_style_inside,
+            "list-style-image" => style.list_style_image = parent.list_style_image.clone(),
+            "counter-reset" => style.counter_reset = parent.counter_reset.clone(),
+            "counter-increment" => style.counter_increment = parent.counter_increment.clone(),
+            "counter-set" => style.counter_set = parent.counter_set.clone(),
             "text-align" => style.text_align = parent.text_align,
             "text-transform" => style.text_transform = parent.text_transform,
             "-webkit-font-smoothing" | "font-smooth" => style.font_smoothing = parent.font_smoothing,

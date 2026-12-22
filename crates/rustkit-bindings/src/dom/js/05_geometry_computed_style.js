@@ -120,7 +120,8 @@
         'border-top': '0px none rgb(0, 0, 0)', 'border-top-color': 'rgb(0, 0, 0)',
         'border-top-style': 'none', 'border-width': '0px', 'box-shadow': 'none', 'clear': 'none',
         'clip-path': 'none', 'column-count': 'auto', 'column-gap': 'normal', 'container': 'none',
-        'container-name': 'none', 'container-type': 'normal', 'cursor': 'auto', 'filter': 'none', 'flex': '0 1 auto',
+        'container-name': 'none', 'container-type': 'normal', 'counter-increment': 'none',
+        'counter-reset': 'none', 'counter-set': 'none', 'cursor': 'auto', 'filter': 'none', 'flex': '0 1 auto',
         'flex-basis': 'auto', 'flex-flow': 'row nowrap', 'flex-grow': '0', 'flex-shrink': '1',
         'flex-wrap': 'nowrap', 'font': '16px Times', 'gap': 'normal', 'grid-area': 'auto',
         'grid-auto-columns': 'auto', 'grid-auto-flow': 'row', 'grid-auto-rows': 'auto',
@@ -130,7 +131,8 @@
         'grid-template-rows': 'none', 'inset': 'auto', 'inset-block': 'auto',
         'inset-block-end': 'auto', 'inset-block-start': 'auto', 'inset-inline': 'auto',
         'inset-inline-end': 'auto', 'inset-inline-start': 'auto', 'justify-content': 'normal',
-        'justify-items': 'normal', 'justify-self': 'auto', 'line-break': 'auto', 'margin': '0px',
+        'justify-items': 'normal', 'justify-self': 'auto', 'line-break': 'auto', 'list-style': 'outside none disc',
+        'list-style-image': 'none', 'list-style-position': 'outside', 'list-style-type': 'disc', 'margin': '0px',
         'margin-block': '0px', 'margin-block-end': '0px', 'margin-block-start': '0px',
         'margin-inline': '0px', 'margin-inline-end': '0px', 'margin-inline-start': '0px',
         'mask': 'none', 'mask-clip': 'border-box', 'mask-image': 'none',
@@ -155,7 +157,7 @@
     ('animation background border border-block border-block-end border-block-start border-bottom ' +
      'border-color border-inline border-inline-end border-inline-start border-left border-radius ' +
      'border-right border-style border-top border-width container flex flex-flow font gap grid-area ' +
-     'grid-column grid-row grid-template inset inset-block inset-inline margin margin-block ' +
+     'grid-column grid-row grid-template inset inset-block inset-inline list-style margin margin-block ' +
      'margin-inline mask -webkit-mask outline overflow padding padding-block padding-inline place-content ' +
      'place-items place-self text-decoration transition').split(' ').forEach(function (n) {
         COMPUTED_SHORTHANDS[n] = true;

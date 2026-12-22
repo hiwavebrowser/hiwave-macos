@@ -951,6 +951,10 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "cursor"
             | "direction"
             | "writing-mode"
+            | "list-style"
+            | "list-style-type"
+            | "list-style-position"
+            | "list-style-image"
     )
 }
 

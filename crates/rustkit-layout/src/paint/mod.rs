@@ -1153,6 +1153,7 @@ impl DisplayList {
         self.render_text(layout_box);
         // Then images (replaced content)
         self.render_replaced_content(layout_box);
+        self.render_list_marker(layout_box);
     }
 
     /// Render a layout box and its children (legacy method).

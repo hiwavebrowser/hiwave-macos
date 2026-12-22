@@ -604,11 +604,12 @@
      'border-left-width border-radius border-right border-right-color border-right-style border-right-width ' +
      'border-start-end-radius border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
      'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing clear color ' +
-     'column-count column-gap content display flex flex-basis flex-direction flex-grow flex-shrink flex-wrap float font ' +
+     'column-count column-gap content counter-increment counter-reset counter-set display flex flex-basis flex-direction flex-grow flex-shrink flex-wrap float font ' +
      'font-family font-size font-style font-weight gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows ' +
      'grid-column grid-column-end grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template ' +
      'grid-template-areas grid-template-columns grid-template-rows height inset justify-content justify-items ' +
-     'justify-self left letter-spacing line-break line-height margin margin-bottom margin-left margin-right margin-top ' +
+     'justify-self left letter-spacing line-break line-height list-style list-style-image ' +
+     'list-style-position list-style-type margin margin-bottom margin-left margin-right margin-top ' +
      'max-height max-width min-height min-width object-fit opacity order overflow overflow-wrap overflow-x overflow-y ' +
      'padding padding-bottom padding-left padding-right padding-top position right rotate row-gap scale text-align ' +
      'text-decoration text-decoration-color text-decoration-line text-decoration-style text-overflow text-transform top ' +
