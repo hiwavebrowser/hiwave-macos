@@ -39,7 +39,11 @@ fn every_control_has_chromes_flags_and_message() {
         let b = bound(case["html"].as_str().unwrap());
         // The last three fields are the selectors' (`:valid`, `:invalid`, `:required`), the style engine's.
         let judged = |row: &str| row.rsplitn(4, " | ").last().unwrap().to_string();
-        let got = judged(&ev(&b, &format!("({READ})({})", case["setup"])));
+        // A control without one of the members is a difference like any other, so every row is compared.
+        let got = match b.evaluate(&format!("({READ})({})", case["setup"])) {
+            Ok(JsValue::String(row)) => judged(&row),
+            other => format!("no answer: {other:?}").chars().take(60).collect(),
+        };
         let want = judged(chrome["rows"][name].as_str().unwrap());
         if got != want && !KNOWN.contains(&name) {
             differ.push(format!("{name}\n    got    {got}\n    Chrome {want}"));
