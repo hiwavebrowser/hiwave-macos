@@ -9,7 +9,7 @@ What is marked "measured" here is from Chrome for Testing 148.0.7778.216. The re
 ## Decision asked for
 
 1. **One JS runtime per origin in a page.** A cross-origin frame runs in its own `JsRuntime` (its own heap), not in a new realm of the page's. (Section 2.)
-2. **Third-party cookies are partitioned by top-level site**, from the first slice. (Section 6. This is a product decision with a compatibility cost.)
+2. **Third-party cookies are partitioned by top-level site.** This is the proposal; the owner has been asked and has not answered yet. It is one setting in one place, so either answer is a one-line change. (Section 6.)
 3. **No cross-origin frame ships on by default before slices 1 to 4 below**, which include the response checks and `SameSite`.
 
 ## 1. What must hold
@@ -92,6 +92,8 @@ In this order. A refused document is replaced by an error document with an opaqu
 - **Third-party cookies: partition them.** A `SameSite=None` cookie set in a cross-site context is stored under the top-level site and sent back only there.
   - For: an embed keeps its own session and preferences on a site, which payments, captchas, video and chat need, but cannot follow a person between sites. It matches how storage is keyed.
   - Against: Chrome 148 still sends unpartitioned ones by default. Single sign-on that reads the identity provider's cookie inside a frame ("Continue as …") sees a signed-out user. The pop-up and redirect sign-in flows are not affected.
+  - **One switch.** The jar asks one function what to do with a cookie in a cross-site context, `third_party_cookies() -> ThirdPartyCookies { Partitioned, Unpartitioned, Blocked }` in `rustkit-http/src/cookies.rs`. Request headers, `Set-Cookie` and `document.cookie` all go through it, and nothing else in the engine or the app reads the policy. The proposal is `Partitioned`; another decision changes the value it returns. The receipts in slice 4 cover all three values, so changing it later needs no new code.
+  - Same-origin frames do not depend on this: their cookies are the page's own.
   - `document.requestStorageAccess()` is not defined until we can grant it.
 
 ## 7. Permissions policy and the shield
