@@ -1,0 +1,419 @@
+{
+ "cases": [
+  {
+   "name": "local: Mar 10, 2024 10:00",
+   "js": "String(Date.parse(\"Mar 10, 2024 10:00\") - +new Date(2024,2,10,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: March 10, 2024",
+   "js": "String(Date.parse(\"March 10, 2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 10 Mar 2024",
+   "js": "String(Date.parse(\"10 Mar 2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 10 March 2024 8:05:09",
+   "js": "String(Date.parse(\"10 March 2024 8:05:09\") - +new Date(2024,2,10,8,5,9))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Mar-10-2024",
+   "js": "String(Date.parse(\"Mar-10-2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 10-Mar-2024",
+   "js": "String(Date.parse(\"10-Mar-2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024/03/10",
+   "js": "String(Date.parse(\"2024/03/10\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024/3/1",
+   "js": "String(Date.parse(\"2024/3/1\") - +new Date(2024,2,1))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024-3-1",
+   "js": "String(Date.parse(\"2024-3-1\") - +new Date(2024,2,1))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 3/10/2024",
+   "js": "String(Date.parse(\"3/10/2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 03-10-2024",
+   "js": "String(Date.parse(\"03-10-2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 3/10/24",
+   "js": "String(Date.parse(\"3/10/24\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 3/10/75",
+   "js": "String(Date.parse(\"3/10/75\") - +new Date(1975,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 3.10.2024",
+   "js": "String(Date.parse(\"3.10.2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 3/10/2024 5:30 PM",
+   "js": "String(Date.parse(\"3/10/2024 5:30 PM\") - +new Date(2024,2,10,17,30))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 3/10/2024 12:15 am",
+   "js": "String(Date.parse(\"3/10/2024 12:15 am\") - +new Date(2024,2,10,0,15))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 3/10/2024 12:15 pm",
+   "js": "String(Date.parse(\"3/10/2024 12:15 pm\") - +new Date(2024,2,10,12,15))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 3/10/2024, 5:30:07 PM",
+   "js": "String(Date.parse(\"3/10/2024, 5:30:07 PM\") - +new Date(2024,2,10,17,30,7))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 12/25/1995 13:00",
+   "js": "String(Date.parse(\"12/25/1995 13:00\") - +new Date(1995,11,25,13))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Sun Mar 10 2024",
+   "js": "String(Date.parse(\"Sun Mar 10 2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Sunday, March 10, 2024",
+   "js": "String(Date.parse(\"Sunday, March 10, 2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Sun, 10 Mar 2024",
+   "js": "String(Date.parse(\"Sun, 10 Mar 2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024 Mar 10",
+   "js": "String(Date.parse(\"2024 Mar 10\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Mar 2024",
+   "js": "String(Date.parse(\"Mar 2024\") - +new Date(2024,2,1))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: March 7",
+   "js": "String(Date.parse(\"March 7\") - +new Date(2001,2,7))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024-03-10 9:05",
+   "js": "String(Date.parse(\"2024-03-10 9:05\") - +new Date(2024,2,10,9,5))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Mar 10, 2024 10:00:01.250",
+   "js": "String(Date.parse(\"Mar 10, 2024 10:00:01.250\") - +new Date(2024,2,10,10,0,1,250))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Mar 10, 2024 (a comment) 10:00",
+   "js": "String(Date.parse(\"Mar 10, 2024 (a comment) 10:00\") - +new Date(2024,2,10,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local:   Mar  10 , 2024  ",
+   "js": "String(Date.parse(\"  Mar  10 , 2024  \") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: MAR 10 2024",
+   "js": "String(Date.parse(\"MAR 10 2024\") - +new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Feb 31 2024",
+   "js": "String(Date.parse(\"Feb 31 2024\") - +new Date(2024,1,31))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Mar 10, 2024 24:00",
+   "js": "String(Date.parse(\"Mar 10, 2024 24:00\") - +new Date(2024,2,11))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: January 5, 2020",
+   "js": "String(Date.parse(\"January 5, 2020\") - +new Date(2020,0,5))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Sept 5, 2020",
+   "js": "String(Date.parse(\"Sept 5, 2020\") - +new Date(2020,8,5))",
+   "chrome": "0"
+  },
+  {
+   "name": "fixed: Sun Mar 10 2024 10:00:00 GMT+0200 (EET)",
+   "js": "String(Date.parse(\"Sun Mar 10 2024 10:00:00 GMT+0200 (EET)\"))",
+   "chrome": "1710057600000"
+  },
+  {
+   "name": "fixed: Sun Mar 10 2024 10:00:00 GMT+02:00",
+   "js": "String(Date.parse(\"Sun Mar 10 2024 10:00:00 GMT+02:00\"))",
+   "chrome": "1710057600000"
+  },
+  {
+   "name": "fixed: Sun Mar 10 2024 10:00:00 GMT-0530",
+   "js": "String(Date.parse(\"Sun Mar 10 2024 10:00:00 GMT-0530\"))",
+   "chrome": "1710084600000"
+  },
+  {
+   "name": "fixed: Tue, 05 Nov 2024 12:00:00 +0000",
+   "js": "String(Date.parse(\"Tue, 05 Nov 2024 12:00:00 +0000\"))",
+   "chrome": "1730808000000"
+  },
+  {
+   "name": "fixed: Tue, 05 Nov 2024 12:00:00 -0800",
+   "js": "String(Date.parse(\"Tue, 05 Nov 2024 12:00:00 -0800\"))",
+   "chrome": "1730836800000"
+  },
+  {
+   "name": "fixed: Tue, 05 Nov 2024 12:00:00 EST",
+   "js": "String(Date.parse(\"Tue, 05 Nov 2024 12:00:00 EST\"))",
+   "chrome": "1730826000000"
+  },
+  {
+   "name": "fixed: Tue, 05 Nov 2024 12:00:00 PDT",
+   "js": "String(Date.parse(\"Tue, 05 Nov 2024 12:00:00 PDT\"))",
+   "chrome": "1730833200000"
+  },
+  {
+   "name": "fixed: Tue, 05 Nov 2024 12:00:00 Z",
+   "js": "String(Date.parse(\"Tue, 05 Nov 2024 12:00:00 Z\"))",
+   "chrome": "1730808000000"
+  },
+  {
+   "name": "fixed: 5 Nov 2024 12:00 UTC",
+   "js": "String(Date.parse(\"5 Nov 2024 12:00 UTC\"))",
+   "chrome": "1730808000000"
+  },
+  {
+   "name": "fixed: Nov 5, 2024 12:00 PM GMT",
+   "js": "String(Date.parse(\"Nov 5, 2024 12:00 PM GMT\"))",
+   "chrome": "1730808000000"
+  },
+  {
+   "name": "fixed: 2024/11/05 12:00:00 +0900",
+   "js": "String(Date.parse(\"2024/11/05 12:00:00 +0900\"))",
+   "chrome": "1730775600000"
+  },
+  {
+   "name": "fixed: Nov 5 2024 12:00:00 UTC+3",
+   "js": "String(Date.parse(\"Nov 5 2024 12:00:00 UTC+3\"))",
+   "chrome": "1730797200000"
+  },
+  {
+   "name": "fixed: Nov 5 2024 12:00:00 GMT+3:30",
+   "js": "String(Date.parse(\"Nov 5 2024 12:00:00 GMT+3:30\"))",
+   "chrome": "1730795400000"
+  },
+  {
+   "name": "fixed: 2024-03-10T10:00:00Z",
+   "js": "String(Date.parse(\"2024-03-10T10:00:00Z\"))",
+   "chrome": "1710064800000"
+  },
+  {
+   "name": "fixed: 2024-03-10",
+   "js": "String(Date.parse(\"2024-03-10\"))",
+   "chrome": "1710028800000"
+  },
+  {
+   "name": "fixed: 2024-03",
+   "js": "String(Date.parse(\"2024-03\"))",
+   "chrome": "1709251200000"
+  },
+  {
+   "name": "fixed: 2024",
+   "js": "String(Date.parse(\"2024\"))",
+   "chrome": "1704067200000"
+  },
+  {
+   "name": "fixed: +012024-01-01T00:00:00Z",
+   "js": "String(Date.parse(\"+012024-01-01T00:00:00Z\"))",
+   "chrome": "317273587200000"
+  },
+  {
+   "name": "fixed: Thu, 01 Jan 1970 00:00:00 GMT",
+   "js": "String(Date.parse(\"Thu, 01 Jan 1970 00:00:00 GMT\"))",
+   "chrome": "0"
+  },
+  {
+   "name": "fixed: Thu Jan 01 1970 00:00:00 GMT+0000",
+   "js": "String(Date.parse(\"Thu Jan 01 1970 00:00:00 GMT+0000\"))",
+   "chrome": "0"
+  },
+  {
+   "name": "odd: ",
+   "js": "String(Date.parse(\"\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: foo",
+   "js": "String(Date.parse(\"foo\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: Mar",
+   "js": "String(Date.parse(\"Mar\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 10:00",
+   "js": "String(Date.parse(\"10:00\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 3/10/2024 5:30PM",
+   "js": "String(Date.parse(\"3/10/2024 5:30PM\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 3/10/2024 13:30 PM",
+   "js": "String(Date.parse(\"3/10/2024 13:30 PM\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 13/10/2024",
+   "js": "String(Date.parse(\"13/10/2024\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: Mar 32 2024",
+   "js": "String(Date.parse(\"Mar 32 2024\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: Mar 10 2024 25:00",
+   "js": "String(Date.parse(\"Mar 10 2024 25:00\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: Mar 10 2024 10:60",
+   "js": "String(Date.parse('Mar 10 2024 10:60') - +new Date(2024,2,10,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "odd: Mar 10 2024 foo",
+   "js": "String(Date.parse(\"Mar 10 2024 foo\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 10 foo 2024",
+   "js": "String(Date.parse(\"10 foo 2024\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: Mar 10, 2024)",
+   "js": "String(Date.parse(\"Mar 10, 2024)\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 1 2 3 4",
+   "js": "String(Date.parse(\"1 2 3 4\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 20240310",
+   "js": "String(Date.parse(\"20240310\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 2024-13-01",
+   "js": "String(Date.parse(\"2024-13-01\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 2024-03-10T25:00",
+   "js": "String(Date.parse(\"2024-03-10T25:00\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 2024-3-10T10:00:00Z",
+   "js": "String(Date.parse(\"2024-3-10T10:00:00Z\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: tomorrow",
+   "js": "String(Date.parse(\"tomorrow\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: NaN",
+   "js": "String(Date.parse(\"NaN\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: undefined",
+   "js": "String(Date.parse(\"undefined\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: null",
+   "js": "String(Date.parse(\"null\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: 1/2/3/4",
+   "js": "String(Date.parse(\"1/2/3/4\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: Invalid Date",
+   "js": "String(Date.parse(\"Invalid Date\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: v1.2.3",
+   "js": "String(Date.parse('v1.2.3'))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "odd: item 5",
+   "js": "String(Date.parse('item 5') - +new Date(2001,4,1))",
+   "chrome": "0"
+  },
+  {
+   "name": "narrow no-break space before PM",
+   "js": "String(Date.parse('3/10/2024, 5:30:07\\u202fPM') - +new Date(2024,2,10,17,30,7))",
+   "chrome": "0"
+  },
+  {
+   "name": "constructor",
+   "js": "String(new Date('March 10, 2024').getMonth() + '/' + new Date('March 10, 2024').getDate())",
+   "chrome": "2/10"
+  },
+  {
+   "name": "a date's own string",
+   "js": "var d = new Date(2024, 2, 10, 5, 6, 7); [d.toString(), d.toUTCString(), d.toISOString(), d.toDateString()].map(s => Date.parse(s) - d).slice(0, 3).join()",
+   "chrome": "0,0,0"
+  }
+ ]
+}
