@@ -20,15 +20,18 @@ const BLUE: &str = "<body style='margin:0'><div style='width:200px;height:100px;
 fn server() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let once = Arc::new(std::sync::atomic::AtomicBool::new(false));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            std::thread::spawn(move || answer(stream));
+            let once = Arc::clone(&once);
+            std::thread::spawn(move || answer(stream, &once));
         }
     });
     base
 }
 
-fn answer(mut stream: std::net::TcpStream) {
+/// `/once` answers its first request only (`once`: it has).
+fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool) {
     let mut request = Vec::new();
     let mut buf = [0u8; 2048];
     while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -46,6 +49,7 @@ fn answer(mut stream: std::net::TcpStream) {
         "/script" => ("200 OK", page("S", &format!("<script src=/no-answer></script>{BLUE}")), false),
         "/headers" => ("200 OK", String::new(), true),
         "/partial" => ("200 OK", page("P", "<p>some"), true),
+        "/once" if !once.swap(true, std::sync::atomic::Ordering::SeqCst) => ("200 OK", page("O", BLUE), false),
         "/no-content" => ("204 No Content", String::new(), false),
         "/redirect" => {
             let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -317,4 +321,68 @@ fn a_press_or_a_key_uses_the_page_and_the_pointer_passing_does_not() {
     };
     assert!(uses(PointerInput::Button, true) && uses(PointerInput::Secondary, true));
     assert!(!uses(PointerInput::Button, false) && !uses(PointerInput::Move, false) && !uses(PointerInput::Leave, false));
+}
+
+/// Back, Forward and Reload start a load of their own: the address the user
+/// gave before is not where the view is going.
+#[test]
+fn a_history_step_ends_an_address_on_its_way() {
+    let steps: [(&str, fn(&RustKitView) -> bool); 2] = [("back", |v| v.nav_back()), ("reload", |v| v.nav_reload())];
+    for (name, step) in steps {
+        let mut w = Window::on_a();
+        w.go("/once", NavInitiator::Page);
+        assert!(w.until(|w| w.picture() == "blue" && !w.loading), "{name}: the page");
+        w.go("/no-answer", NavInitiator::Browser);
+        w.holds(Duration::from_millis(300), |_| {});
+        assert!(w.bar.ends_with("/no-answer"), "{name}: {}", w.bar);
+        // The same page again, which does not answer this time.
+        assert!(crate::on_history_step(&w.state, &w.chrome, &w.view, step), "{name}");
+        w.read_chrome();
+        w.holds(Duration::from_millis(500), |w| w.shows("/once", name));
+    }
+}
+
+#[test]
+fn an_address_that_is_no_url_leaves_the_page_and_its_address() {
+    let mut w = Window::on_a();
+    w.go("/no-answer", NavInitiator::Browser);
+    w.go("http://[bad", NavInitiator::Browser);
+    w.shows("/a", "not a URL");
+}
+
+/// A tab whose address loads nothing is empty in the shared view, and what
+/// the earlier tab's page still had to say does not reach it.
+#[test]
+fn a_tab_with_nothing_to_load_does_not_keep_the_page_before_it() {
+    for address in ["data:text/html,x", "about:other"] {
+        let mut w = Window::on_a();
+        w.go("/b", NavInitiator::Page);
+        std::thread::sleep(Duration::from_millis(500));
+        crate::open_page_tab(&w.state, "about:blank").expect("a tab");
+        w.go(address, NavInitiator::Browser);
+        w.holds(Duration::from_millis(500), |w| {
+            assert_eq!(w.picture(), "blank", "{address}");
+            assert_eq!(active_tab_url(&w.state), "about:blank", "{address}");
+        });
+    }
+}
+
+#[test]
+fn a_reload_is_a_visit() {
+    let mut w = Window::on_a();
+    let tab = hiwave_core::types::TabId(w.view.page_tab().unwrap());
+    let visited = |w: &Window| w.state.lock().unwrap().shell.get_tab(tab).unwrap().last_visited;
+    w.state.lock().unwrap().shell.get_tab_mut(tab).unwrap().last_visited = None;
+    assert!(crate::on_history_step(&w.state, &w.chrome, &w.view, |v| v.nav_reload()));
+    assert!(w.until(|w| visited(w).is_some()), "the reload did not count");
+}
+
+#[test]
+fn an_emptied_view_has_no_accessibility_tree() {
+    let mut w = Window::on_a();
+    w.view.set_accessibility(true);
+    assert!(w.until(|w| w.view.accessibility.borrow().is_some()), "page A has a tree");
+    crate::open_page_tab(&w.state, &format!("{}/no-answer", w.base)).expect("a tab");
+    w.go("/no-answer", NavInitiator::Page);
+    w.holds(Duration::from_millis(500), |w| assert!(w.view.accessibility.borrow().is_none()));
 }

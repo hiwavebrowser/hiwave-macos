@@ -2235,18 +2235,16 @@ fn forward_events(
                 });
                 out
             }
-            EngineEvent::NavigationFailed { url, error, .. } => {
+            // No URL, as at the start: the one that failed has no document.
+            EngineEvent::NavigationFailed { error, .. } => {
                 if *failed_nav == nav_id && nav_id != 0 {
                     Vec::new()
                 } else {
                     *failed_nav = nav_id;
-                    vec![
-                        PageEvent::Url { url, nav_id },
-                        PageEvent::LoadState {
-                            state: LoadState::Failed { error },
-                            nav_id,
-                        },
-                    ]
+                    vec![PageEvent::LoadState {
+                        state: LoadState::Failed { error },
+                        nav_id,
+                    }]
                 }
             }
             EngineEvent::TitleChanged { title, .. } => {

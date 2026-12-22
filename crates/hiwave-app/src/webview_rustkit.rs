@@ -113,6 +113,9 @@ pub struct RustKitView {
     view_id: Option<EngineViewId>,
     /// The app's tab whose page this view shows ([`Self::set_storage_tab`]).
     page_tab: Cell<Option<u64>>,
+    /// The view was emptied for another tab and no page has come since: the
+    /// earlier page's accessibility tree, sent late, is not kept.
+    emptied: Cell<bool>,
     /// Current URL (cached).
     current_url: RefCell<Option<String>>,
     /// Current title (cached).
@@ -804,6 +807,7 @@ impl RustKitView {
             transparent: Cell::new(false),
             view_id,
             page_tab: Cell::new(None),
+            emptied: Cell::new(false),
             current_url: RefCell::new(None),
             current_title: RefCell::new(None),
             chrome_updates: RefCell::new(ChromeUpdates::default()),
@@ -1088,6 +1092,11 @@ impl RustKitView {
         if before.is_some_and(|before| before != tab) {
             let mut latest = self.latest_commit.borrow_mut();
             *latest = latest.take().map(|frame| frame.emptied());
+            self.emptied.set(true);
+            *self.accessibility.borrow_mut() = None;
+            if let Some(id) = self.input_view().filter(|_| self.accessibility_on.get()) {
+                rustkit_viewhost::set_accessibility_tree(id, None);
+            }
         }
         before != Some(tab)
     }
@@ -2121,7 +2130,10 @@ impl RustKitView {
                             updates.loading = Some(true);
                             updates.settled = false;
                         }
-                        LoadState::Committed => updates.settled = true,
+                        LoadState::Committed => {
+                            updates.settled = true;
+                            self.emptied.set(false);
+                        }
                         LoadState::Complete => {
                             updates.loading = Some(false);
                             updates.settled = true;
@@ -2265,7 +2277,7 @@ impl RustKitView {
     }
 
     fn keep_accessibility(&self, tree: Arc<rustkit_viewhost::AxSnapshot>) {
-        if !self.accessibility_on.get() {
+        if !self.accessibility_on.get() || self.emptied.get() {
             return;
         }
         // Never an older tree over a newer one (the view host drops it too).

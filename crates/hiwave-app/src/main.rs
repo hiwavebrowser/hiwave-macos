@@ -2910,6 +2910,9 @@ fn navigate_content(
         // tab's top frame to a page's `data:` URL. (One typed in the address
         // bar needs the navigation's initiator to tell apart.)
         info!(url = %crate::page_url_for_log(&url), "Not navigating the tab to a data URL");
+        if claimed {
+            let _ = content.load_html(BLANK_HTML);
+        }
         return NavOutcome::Refused;
     }
     if let Some(blank) = parsed.filter(|u| u.scheme() == "about" && u.path().eq_ignore_ascii_case("blank")) {
@@ -2955,22 +2958,26 @@ fn navigate_content(
         if claimed {
             set_active_tab_url(state, &full_url);
         }
-        let shown = state.lock().ok().and_then(|mut s| {
-            let tab = s.shell.get_active_tab()?.id;
-            s.pending_urls.remove(&tab);
-            if initiator != NavInitiator::Page && !claimed {
-                s.pending_urls.insert(tab, full_url.clone());
-            }
-            s.shell.get_tab(tab).map(|tab| s.shown_url(tab))
-        });
-        match content.load_url(&full_url) {
+        let loaded = content.load_url(&full_url);
+        match &loaded {
             // At once: the page's thread may be busy with the page it leaves.
             Ok(()) => chrome_loading(chrome, true),
             Err(e) => error!("Failed to navigate: {}", e),
         }
+        let shown = state.lock().ok().and_then(|mut s| {
+            let tab = s.shell.get_active_tab()?.id;
+            s.pending_urls.remove(&tab);
+            if loaded.is_ok() && initiator != NavInitiator::Page && !claimed {
+                s.pending_urls.insert(tab, full_url.clone());
+            }
+            s.shell.get_tab(tab).map(|tab| s.shown_url(tab))
+        });
         if let Some(shown) = shown {
             chrome_url(chrome, &shown);
         }
+    } else if claimed {
+        // Nothing to load, but the view has left the other tab's page.
+        let _ = content.load_html(BLANK_HTML);
     }
     NavOutcome::Followed
 }
@@ -2993,7 +3000,16 @@ fn on_tab_page_update(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi, tab:
         if updates.settled {
             s.pending_urls.remove(&tab);
         }
-        tab_views::apply_page_update(&mut s, tab, updates);
+        let changed = tab_views::apply_page_update(&mut s, tab, updates);
+        // A page loaded at the same URL (a new tab's first, a reload) is a visit too.
+        if updates.settled && updates.url.is_some() {
+            let _ = s.touch_tab(tab);
+            if !changed {
+                if let Err(e) = s.save_workspace_state() {
+                    error!("Failed to persist workspace state: {}", e);
+                }
+            }
+        }
         s.shell.get_active_tab().filter(|t| t.id == tab).map(|t| s.shown_url(t))
     });
     if let Some(shown) = shown {
@@ -3022,6 +3038,22 @@ fn show_document_url(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi, tab: 
         chrome_url(chrome, &url);
         sync_tabs_to_chrome(state, chrome);
     }
+}
+
+/// Back, Forward or Reload as the event loop handles it; `step` starts the load and says whether
+/// it did. That load is not the one an address on its way was for. Whether it started.
+#[cfg(target_os = "macos")]
+fn on_history_step(
+    state: &Arc<Mutex<AppState>>,
+    chrome: &impl ChromeUi,
+    view: &webview_rustkit::RustKitView,
+    step: impl FnOnce(&webview_rustkit::RustKitView) -> bool,
+) -> bool {
+    let started = step(view);
+    if started {
+        show_document_url(state, chrome, view.page_tab());
+    }
+    started
 }
 
 /// Whether `kind` is the user using the page: a press or a key, not the pointer passing or a
@@ -4664,7 +4696,7 @@ fn main() {
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !v.nav_back() {
+                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_back()) {
                                 info!("GoBack: nowhere to go");
                             }
                         }
@@ -4678,7 +4710,7 @@ fn main() {
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !v.nav_forward() {
+                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_forward()) {
                                 info!("GoForward: nowhere to go");
                             }
                         }
@@ -4692,7 +4724,7 @@ fn main() {
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !v.nav_reload() {
+                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_reload()) {
                                 info!("Reload: nowhere to go");
                             }
                         }
