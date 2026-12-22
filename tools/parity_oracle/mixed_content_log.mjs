@@ -72,6 +72,12 @@ for (const from of ['http://page.test/', 'http://localhost:82/', 'http://127.0.0
 out.pages['about:blank in an https page'] = await open('https://page.test/', '', `const f = document.createElement('iframe'); document.body.append(f); f.contentDocument.write('<script src="${H}/k.js"></' + 'script><img src="${H}/k.svg">')`);
 out.pages['data: in an https page'] = await open('https://page.test/', `<iframe src='data:text/html,<script src="${H}/k.js"></script><img src="${H}/k.svg">'></iframe>`);
 out.pages['srcdoc in an https page'] = await open('https://page.test/', `<iframe srcdoc='<script src="${H}/k.js"></script><img src="${H}/k.svg">'></iframe>`);
+// Script inside those frames.
+const ASK = `fetch("${H}/f", { mode: "no-cors" }).catch(() => {}); const x = new XMLHttpRequest(); x.open("GET", "${H}/x"); x.send(); import("${H}/m.js").catch(() => {})`;
+out.pages['script in a data: frame'] = await open('https://page.test/', `<iframe src='data:text/html,<script>${ASK}</script>'></iframe>`);
+out.pages['script in a srcdoc frame'] = await open('https://page.test/', `<iframe srcdoc='<script>${ASK}</script>'></iframe>`);
+out.pages['script in a blob: frame'] = await open('https://page.test/', '', `const f = document.createElement('iframe'); f.src = URL.createObjectURL(new Blob(['<script>${ASK}</' + 'script>'], { type: 'text/html' })); document.body.append(f); await new Promise((r) => setTimeout(r, 200))`);
+out.pages['script in a data: frame of an http page'] = await open('http://page.test/', `<iframe src='data:text/html,<script>${ASK}</script>'></iframe>`);
 // What a page hears.
 for (const [name, act] of Object.entries({
   script: `const s = document.createElement('script'); s.src = '${H}/k.js'; s.onerror = () => L.push('error'); s.onload = () => L.push('load'); document.body.append(s)`, stylesheet: `const s = document.createElement('link'); s.rel = 'stylesheet'; s.href = '${H}/k.css'; s.onerror = () => L.push('error'); s.onload = () => L.push('load'); document.head.append(s)`,

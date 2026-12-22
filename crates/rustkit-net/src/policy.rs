@@ -318,6 +318,8 @@ impl SlotWait {
 /// request counters and preflight cache.
 pub struct FetchPolicy {
     page_url: Url,
+    /// The document whose security its requests are held to ([`FetchPolicy::held_to`]).
+    container: Url,
     page_origin: Origin,
     csp: Option<ContentSecurityPolicy>,
     limits: FetchLimits,
@@ -544,12 +546,22 @@ impl FetchPolicy {
             preflight: Mutex::new(HashMap::new()),
             referrer_policy: Mutex::new(ReferrerPolicy::default()),
             limits,
+            container: page_url.clone(),
             page_url,
             #[cfg(test)]
             address_override: None,
             #[cfg(test)]
             skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// Hold the page's requests to the mixed content rules of `document`: for a frame inside an https page, that
+    /// page, whatever the frame's own URL is. Without this, the page's own.
+    pub fn held_to(mut self, document: Option<Url>) -> Self {
+        if let Some(document) = document {
+            self.container = document;
+        }
+        self
     }
 
     /// FETCH-REFERRER-POLICY: the page's referrer policy (its `Referrer-Policy` header, then its
@@ -1091,7 +1103,7 @@ impl FetchPolicy {
         };
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
-        request.container = Container::Document(Some(self.page_url.clone()));
+        request.container = Container::Document(Some(self.container.clone()));
         request.referrer_policy = hop.referrer_policy;
         // The shared cache is keyed by URL alone, so only a same-origin GET
         // may be served from it: a CORS response varies by `Origin`, and a
@@ -1157,7 +1169,7 @@ impl FetchPolicy {
         request.credentials = CredentialsMode::Omit;
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
-        request.container = Container::Document(Some(self.page_url.clone()));
+        request.container = Container::Document(Some(self.container.clone()));
         request.referrer_policy = hop.referrer_policy;
         let resp = loader
             .fetch_governed_hop(
@@ -1692,6 +1704,9 @@ mod tests {
         assert_eq!(p.execute(&loader(), put).await.unwrap_err(), Denial::MixedContent, "its preflight");
         // Loopback is not mixed content (Chrome 148); where it leads is.
         assert!(p.execute(&loader(), ScriptRequest::get(s.url("/"))).await.is_ok());
+        // A frame of its own address is held to the https page it is in.
+        let frame = page("http://frame.test/").held_to(Some(Url::parse("https://example.com/").unwrap()));
+        assert_eq!(frame.execute(&loader(), get("http://a.test/")).await.unwrap_err(), Denial::MixedContent);
         assert_eq!(p.execute(&loader(), ScriptRequest::get(s.url("/away"))).await.unwrap_err(), Denial::MixedContent);
     }
 

@@ -206,6 +206,34 @@ async fn an_image_of_a_set_is_blocked() {
     assert_eq!(asked(&recorded["kinds"]["picture source"]), Vec::<String>::new());
 }
 
+/// The same over a live connection, where the HTTP client follows the redirects: the target is refused before
+/// its name is looked up, and the refusal keeps its own reason.
+#[tokio::test]
+async fn a_live_redirect_to_http_is_refused_as_mixed_content() {
+    let server = MockServer::start().await;
+    let to = |url: &str| ResponseTemplate::new(302).insert_header("location", url);
+    Mock::given(wiremock::matchers::path("/away")).respond_with(to("http://a.test/k")).mount(&server).await;
+    Mock::given(wiremock::matchers::path("/around")).respond_with(to("/away")).mount(&server).await;
+    Mock::given(wiremock::matchers::path("/near")).respond_with(to("/k")).mount(&server).await;
+    Mock::given(wiremock::matchers::path("/k")).respond_with(ResponseTemplate::new(200).set_body_string("k")).mount(&server).await;
+    let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+    // No referrer: the address rules have loopback for its own pages only.
+    let asks = |path: &str, destination| {
+        let request = Request::get(u(&format!("{}{path}", server.uri()))).destination(destination);
+        request.container(Container::Document(Some(u(PAGE))))
+    };
+    for destination in [RequestDestination::Script, RequestDestination::Style, RequestDestination::Font, RequestDestination::Iframe] {
+        for path in ["/away", "/around"] {
+            let result = loader.fetch(asks(path, destination)).await;
+            assert!(matches!(result, Err(NetError::MixedContent)), "{path} {destination:?}: {:?}", result.err());
+        }
+        assert_eq!(loader.fetch(asks("/near", destination)).await.unwrap().bytes().await.unwrap(), "k");
+    }
+    // An image goes on, and fails for what it is: a name nobody answers to.
+    let image = loader.fetch(asks("/away", RequestDestination::Image)).await;
+    assert!(matches!(image, Err(NetError::HttpError(_))), "{:?}", image.err());
+}
+
 /// A cached response whose redirects passed over http answers no request they would have stopped.
 #[tokio::test]
 async fn a_cache_hit_is_held_to_its_redirects() {
