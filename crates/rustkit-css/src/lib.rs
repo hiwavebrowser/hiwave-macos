@@ -2125,7 +2125,7 @@ impl LineHeight {
         match self {
             LineHeight::Normal => Some(1.2),
             LineHeight::Number(n) => Some(*n),
-            LineHeight::Px(_) => None,
+            LineHeight::Px(_) | LineHeight::Relative { .. } => None,
         }
     }
 }
