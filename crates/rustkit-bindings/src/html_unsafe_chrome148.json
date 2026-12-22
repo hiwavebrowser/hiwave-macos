@@ -1,0 +1,18 @@
+[
+ "<p id=\"h\">l</p>|<b>s</b>|open",
+ "<p><template shadowrootmode=\"open\">s</template></p>|null",
+ "null|<template shadowrootmode=\"open\">s</template>",
+ "1|<p><template shadowrootmode=\"open\">2</template></p>",
+ "open|true|true|true",
+ "<span>x</span>|in",
+ "<p>l</p>",
+ "<p><template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\" shadowrootclonable=\"\">s<i></i></template>l</p>",
+ "<template shadowrootmode=\"closed\"><b>s</b></template>l|<b>s</b>",
+ "true|<b>s</b>|",
+ "null",
+ "s",
+ "t|s|true|true",
+ "null|<p><template shadowrootmode=\"open\">s</template></p>",
+ "null",
+ "i"
+]
