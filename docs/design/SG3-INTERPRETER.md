@@ -69,15 +69,23 @@ fork.
   byte budget at entry, as the fork does.
 - **Depth limits**: register stack exhausted or too many frames gives a catchable `RangeError`.
 
-**Scanning with a moving collector.** Every register below the stack's top holds a valid value at all times, so the
-collector scans that range and rewrites it: precise, with no stack maps. That is why a new frame is filled with
-`undefined`: a stale word above the last collection's top could be a dangling pointer. A dead register can keep an
-object alive until its frame returns or reuses it; the compiler reuses temporaries, so the effect is small. Because
-a callee's frame overlaps the caller's temporaries, `top` never drops below the caller's own end while a callee runs:
-the caller's registers above the window are scanned again when it resumes, so they must not have gone stale. The loop
-holds the window as `&[Cell<Value>; 256]`; `Cell` is what lets the collector rewrite a register under a shared
-borrow in safe code. Rules for the loop: a value read from a register is not used after anything that can allocate;
-it is read again. The current environment is an ordinary register, so it is scanned too.
+**Scanning with a moving collector.** The collector scans the register stack and rewrites it: precise, with no stack
+maps. A dead register can keep an object alive until its frame returns or reuses it; the compiler reuses temporaries,
+so the effect is small. The current environment is an ordinary register, so it is scanned too.
+
+Safety must not depend on the interpreter's bookkeeping, since `sg-heap` promises that safe code cannot reach a stale
+pointer. So the stack belongs to `sg-heap`, and one invariant holds inside it: **every word below `high` is a valid
+value, and no window reaches above `high`.**
+
+- The loop works through a window of 256 registers starting at the frame's base. Opening one raises `high` to the
+  window's end. A `u8` cannot index out of it, so no access is checked.
+- A window gives out values (`get`, to test tags and read numbers) but takes only numbers and other immediates back.
+  A pointer moves only register to register, or between a register and the heap, inside `sg-heap`.
+- A collection rewrites everything below `top`, clears `top..high` to `undefined`, and leaves `high`. `high` is
+  lowered only when no window can exist. `top` therefore decides what is kept alive, never what is safe.
+
+A new frame's registers are set to `undefined` because the language's `var`s start that way, not for safety.
+Rule for the loop: a value read from a register is not used after anything that can allocate; it is read again.
 
 ## 5. Exceptions, generators, async
 
@@ -114,7 +122,9 @@ it is read again. The current environment is an ordinary register, so it is scan
 
 ## 7. What SG3 needs from SG2 and SG1
 
-This is a request, not a description of SG2. Names are placeholders; the guarantees are the point.
+Agreed with the SG1/SG2 side on the pull request that adds this document, except `Registers` (7.2, item 1), whose
+timing is being measured. Names are placeholders; the guarantees are the point. In 7.1 an object is always given as a
+register or a `Local`, written `Object` here, never as a bare `Value`: a bare value may be stale.
 
 ### 7.1 Shapes (SG2)
 
@@ -124,21 +134,21 @@ pub struct ShapeId(NonZeroU32);
 
 impl ObjectModel {
     /// One load from the object's header. Never allocates.
-    fn shape(&self, object: Value) -> ShapeId;
-    /// The slot's value; the slot came from a `Lookup` for this object's shape. Never allocates.
-    fn load(&self, object: Value, slot: SlotIndex) -> Value;
+    fn shape(&self, object: Object) -> ShapeId;
+    /// Puts the slot's value in a register; the slot came from a `Lookup` for this object's shape. Never allocates.
+    fn load(&self, to: Register, object: Object, slot: SlotIndex);
     /// Includes the write barrier. Never allocates.
-    fn store(&self, object: Value, slot: SlotIndex, value: Value);
+    fn store(&self, object: Object, slot: SlotIndex, value: Register);
     /// Stores and moves the object from the shape the site saw to `to`. Allocates only when `grows`.
-    fn store_transition(&self, object: Local, to: ShapeId, slot: SlotIndex, value: Local, grows: bool) -> Result<(), OutOfMemory>;
+    fn store_transition(&self, object: Object, to: ShapeId, slot: SlotIndex, value: Register, grows: bool) -> Result<(), OutOfMemory>;
 
     /// The slow path: full [[Get]] lookup, and what a cache may remember about it.
-    fn lookup_get(&self, object: Local, key: PropertyKey) -> Lookup;
-    fn lookup_set(&self, object: Local, key: PropertyKey) -> StoreLookup;
+    fn lookup_get(&self, object: Object, key: PropertyKey) -> Lookup;
+    fn lookup_set(&self, object: Object, key: PropertyKey) -> StoreLookup;
 
     fn is_valid(&self, cell: ValidityCell) -> bool;
-    /// The object that holds a prototype hit.
-    fn holder(&self, holder: HolderId) -> Value;
+    /// As `load`, from the prototype a hit is on. `HolderId` indexes a table of prototype records.
+    fn load_from(&self, to: Register, holder: HolderId, slot: SlotIndex);
 }
 
 pub enum Lookup {
@@ -169,34 +179,35 @@ Guarantees the caches depend on:
    prototype, extensibility and kind (ordinary, array, function, exotic). So one compare proves an own hit, and one
    compare plus one valid cell proves a prototype hit, whatever the depth.
 2. **A shape never changes in place.** A changed attribute, a changed prototype or a deleted key gives the object a new shape.
-3. **Ids are not reused while a cache can hold one.** Either never, or SG2 tells SG3 which ids died after an old-space
-   collection and SG3 clears those entries before script runs again. The second is preferred: caches then hold shapes weakly.
+3. **Ids are not reused while a cache can hold one.** An old-space collection returns the ids that died, and SG3 clears
+   those entries before script runs again, so caches hold shapes weakly. A scavenge never frees a shape.
 4. **A validity cell dies once and for good** when any object on the chain it covers changes in a way that could
    change a lookup: a key added, removed or reconfigured, or a prototype changed. Changing a data property's *value*
-   does not kill it: the cache loads the value from the holder's slot.
+   does not kill it: the cache loads the value from the holder's slot. There is one cell per prototype object, covering
+   it and everything above it; invalidations are counted, and a finer cell is worth its bookkeeping only if they are many.
 5. **`SlotIndex` says inline or out of line** without another load, and `Copy`s in at most 4 bytes.
-6. **Dictionary mode has a shape id unique to that object**, or answers `Uncacheable`. Prototypes in dictionary mode
-   must still give `Proto`, or large class hierarchies never hit.
+6. **A receiver in dictionary mode** answers `Uncacheable`. A prototype in dictionary mode still gives `Proto` (its values
+   are in numbered slots), or large class hierarchies would never hit.
 7. **Primitives**: a string, number, boolean or symbol receiver needs a shape id too (a fixed one per kind), so that
    `"x".charCodeAt` caches like any prototype method.
 8. **Elements**: `elements_kind(object)` in one load, and `get_index`/`set_index` with a hole reported as a hole. The
-   elements kind may be part of the shape or beside it: SG2's choice, but SG3 must be able to read both without allocating.
+   elements kind is beside the shape id in the same header word, so one load gives both.
 9. **Globals**: the global object may be a dictionary. SG3 wants a `GlobalCell` per name (a slot that never moves,
-   with a state: missing, mutable, constant), so a global read is one load and one compare.
+   with a state: missing, mutable, constant), so a global read is one load and one compare. It is a persistent root:
+   the slot stays put, what it points at may move.
 10. **Keys**: `PropertyKey` is `Copy`, compared by bits, does not change when the collector runs, and says whether it is
    an array index.
 
-OPEN for SG2: whether `HolderId` is a shape-table index or a persistent handle; whether cells are per prototype object
-or per (prototype, key).
-
 ### 7.2 Heap (SG1)
 
-1. **A register stack the collector scans**: `Heap` owns `[Cell<Value>]` with a `top`; the interpreter borrows windows of
-   it and moves `top`. A scavenge rewrites `[0, top)`. #2129's root slots are used only through `Scope`; this is the
-   same idea without a `Local` per register.
-2. **Allocating from registers**: `alloc` takes no value arguments; the caller stores into the new object from registers afterwards.
-3. **Kinds for SG3**: environment (outer environment, then slots), function (code, environment, home object), generator (saved registers).
-4. **Code and constants**: a function's string constants are roots owned by its code, not by a scope.
+1. **`Registers`**: the stack of section 4, with windows that offer `get`; setters for int32, double, bool, `undefined`,
+   `null` and the hole; `copy` within a window and out to the caller's; checked access to far registers; filling a
+   range with `undefined`; and moving a value between a register and a persistent root or the pending exception.
+   PENDING: agreed in principle, timing in section 2.
+2. **Heap operations name registers**: `load(to, object, slot)`, `store(object, slot, value)`, `alloc(to, kind, slots)`.
+3. **Kinds for SG3**: environment (outer environment, then slots), function (code index, environment, `this` of an arrow,
+   home object), suspended generator (saved registers). All their slots are ordinary values.
+4. **Persistent roots** that free themselves with their owner, for a loaded function's string constants.
 
 ## 8. Inline caches and feedback
 
@@ -238,7 +249,7 @@ compiled, which is on its first call.
 
 ## 11. Open questions
 
-1. Section 7, both parts. 2. Whether `Op` stays at 8 bytes once property instructions exist (they need two registers,
+1. `Registers` (7.2). 2. Whether `Op` stays at 8 bytes once property instructions exist (they need two registers,
 a 16-bit name and a 16-bit slot, which fits). 3. Bytecode for functions not run for a long time: drop and recompile
 (needs source text kept, as today). 4. Four polymorphic entries: count the sites on the benchmark set before fixing it.
 5. Whether the copied `finally` grace period is one policy shared with the fork or a new one.
