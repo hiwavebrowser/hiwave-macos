@@ -40,31 +40,31 @@
 
     // ---- escape / unescape (ECMA-262 Annex B.2.1).
     var ESC_OK = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@*_+-./';
-    // Whole pieces between the characters that change: `out += c` copies all of `out` each time.
     def('escape', function escape(str) {
-        var s = String(str), out = [], from = 0;
+        var s = String(str), out = '';
         for (var i = 0; i < s.length; i++) {
             var c = s.charCodeAt(i);
-            if (ESC_OK.indexOf(s[i]) >= 0) continue;
-            out.push(s.slice(from, i), c < 256 ? '%' + (c < 16 ? '0' : '') + c.toString(16).toUpperCase()
-                : '%u' + ('0000' + c.toString(16).toUpperCase()).slice(-4));
-            from = i + 1;
+            if (ESC_OK.indexOf(s[i]) >= 0) out += s[i];
+            else if (c < 256) out += '%' + (c < 16 ? '0' : '') + c.toString(16).toUpperCase();
+            else out += '%u' + ('0000' + c.toString(16).toUpperCase()).slice(-4);
         }
-        out.push(s.slice(from));
-        return out.join('');
+        return out;
     });
     def('unescape', function unescape(str) {
-        var s = String(str), out = [], from = 0, i = -1;
-        while ((i = s.indexOf('%', i + 1)) >= 0) {
-            var wide = s[i + 1] === 'u' && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6));
-            if (!wide && !/^[0-9a-fA-F]{2}$/.test(s.slice(i + 1, i + 3))) continue;
-            var end = i + (wide ? 6 : 3);
-            out.push(s.slice(from, i), String.fromCharCode(parseInt(s.slice(wide ? i + 2 : i + 1, end), 16)));
-            from = end;
-            i = end - 1;
+        var s = String(str), out = '';
+        for (var i = 0; i < s.length; i++) {
+            var c = s[i];
+            if (c === '%') {
+                if (s[i + 1] === 'u' && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6))) {
+                    out += String.fromCharCode(parseInt(s.slice(i + 2, i + 6), 16)); i += 5; continue;
+                }
+                if (/^[0-9a-fA-F]{2}$/.test(s.slice(i + 1, i + 3))) {
+                    out += String.fromCharCode(parseInt(s.slice(i + 1, i + 3), 16)); i += 2; continue;
+                }
+            }
+            out += c;
         }
-        out.push(s.slice(from));
-        return out.join('');
+        return out;
     });
 
     // ---- TextEncoder (Encoding Standard §8.3): always UTF-8.

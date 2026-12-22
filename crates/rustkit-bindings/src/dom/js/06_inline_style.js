@@ -18,14 +18,7 @@
         while (i < text.length) {
             c = text.charAt(i++);
             if (c === '\\') { cur += c + text.charAt(i++); continue; }
-            if (quote) {
-                // A string's text goes over whole: a data URL can be a megabyte.
-                for (j = i - 1; j < text.length && c !== quote && c !== '\\'; c = text.charAt(++j)) {}
-                cur += text.slice(i - 1, j);
-                i = j;
-                if (c === quote) { quote = null; cur += c; i++; }
-                continue;
-            }
+            if (quote) { if (c === quote) quote = null; cur += c; continue; }
             if (c === '/' && text.charAt(i) === '*') {
                 var end = text.indexOf('*/', i + 1);
                 i = end < 0 ? text.length : end + 2;
@@ -38,9 +31,8 @@
                 if (text.charAt(j) === '"' || text.charAt(j) === "'") { closers.push(')'); continue; }
                 openUrl = true;
                 while (i < text.length) {
-                    for (j = i; (c = text.charAt(j)) !== ')' && c !== '\\' && j < text.length; j++) {}
-                    cur += text.slice(i, j) + c;
-                    i = j + 1;
+                    c = text.charAt(i++);
+                    cur += c;
                     if (c === '\\') cur += text.charAt(i++);
                     else if (c === ')') { openUrl = false; break; }
                 }

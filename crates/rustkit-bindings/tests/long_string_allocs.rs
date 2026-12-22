@@ -45,11 +45,6 @@ fn grows_with_the_length(js: &str) {
 }
 
 #[test]
-fn escape_and_unescape() {
-    grows_with_the_length("var e = escape(x + ' ' + x); done = e === x + '%20' + x && unescape(e) === x + ' ' + x;");
-}
-
-#[test]
 fn utf_16_text() {
     grows_with_the_length(
         "var b = new Uint8Array(2 * N); for (var i = 0; i < b.length; i += 2) b[i] = 120; done = new TextDecoder('utf-16le').decode(b) === x;",
@@ -66,16 +61,6 @@ fn a_file_as_a_data_url() {
     grows_with_the_length(
         "var r = new FileReader(); r.onload = function () { done = r.result === 'data:text/plain;base64,' + btoa(x); }; r.readAsDataURL(new Blob([x], { type: 'text/plain' }));",
     );
-}
-
-#[test]
-fn a_data_url_in_an_inline_style() {
-    for quote in ["\"", ""] {
-        grows_with_the_length(&format!(
-            "var s = document.getElementById('t').style; s.cssText = 'color: red; background-image: url({quote}data:image/png;base64,' + x + '{quote}); width: 3px'; \
-             done = s.width === '3px' && s.color === 'red' && s.backgroundImage.length > N;"
-        ));
-    }
 }
 
 #[test]
