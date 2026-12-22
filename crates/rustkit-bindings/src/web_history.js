@@ -70,6 +70,18 @@
         value: function toString() { return loc.href; },
         writable: false, enumerable: true, configurable: false
     });
+    // `location.ancestorOrigins`: the origins of the documents a frame's is in, nearest first; empty at the top.
+    Object.defineProperty(loc, 'ancestorOrigins', {
+        get: function () {
+            var list = Object.create({ item: function item(i) { return this[i] === undefined ? null : this[i]; },
+                                       contains: function contains(o) { return Array.prototype.indexOf.call(this, String(o)) >= 0; } });
+            var n = 0;
+            for (var w = g; w.parent && w.parent !== w; ) { w = w.parent; list[n++] = String(w.location.origin); }
+            Object.defineProperty(list, 'length', { value: n });
+            return Object.freeze(list);
+        },
+        enumerable: true, configurable: false
+    });
     // `<meta http-equiv=refresh>` (HTML §4.2.5.3, "shared declarative
     // refresh steps"): once the document has loaded, the first one that
     // parses asks for its URL (or this document again) after its seconds.

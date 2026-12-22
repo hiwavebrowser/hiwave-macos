@@ -79,6 +79,7 @@ impl Items {
 /// A `storage` event for one tab to dispatch.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StorageEvent {
+    pub area: Area,
     pub key: Option<String>,
     pub old_value: Option<String>,
     pub new_value: Option<String>,
@@ -90,8 +91,9 @@ pub(crate) struct StorageEvent {
 struct Store {
     local: HashMap<Partition, Items>,
     session: HashMap<(u64, Partition), Items>,
-    /// Each live tab's current document partition and its undelivered events.
-    tabs: HashMap<u64, (Partition, Vec<StorageEvent>)>,
+    /// Each live document's partition, the tab whose `sessionStorage` it has, and its undelivered events.
+    /// A tab's top document has the tab's key; a frame's has its own view's.
+    tabs: HashMap<u64, (Partition, u64, Vec<StorageEvent>)>,
     /// Where `localStorage` is kept on disk; `None`: memory only.
     disk: Option<Arc<dyn Disk>>,
     /// The same store as `disk`, as the file it is (to close it when it is replaced).
@@ -185,19 +187,24 @@ pub(crate) fn session_areas_of_app_tab(app_tab: u64) -> usize {
 /// The tab now shows a document of `partition`: it hears that partition's
 /// events from here on, and any it had not taken are dropped.
 pub(crate) fn show(tab: u64, partition: &Partition) {
+    show_in(tab, tab, partition);
+}
+
+/// [`show`] for a document `document` in tab `tab`: the tab's own, or one of its frames'.
+pub(crate) fn show_in(document: u64, tab: u64, partition: &Partition) {
     with(|s| {
-        s.tabs.insert(tab, (partition.clone(), Vec::new()));
+        s.tabs.insert(document, (partition.clone(), tab, Vec::new()));
     });
 }
 
 /// The events queued for `tab` since it last took them.
 pub(crate) fn take_events(tab: u64) -> Vec<StorageEvent> {
-    with(|s| s.tabs.get_mut(&tab).map(|(_, queue)| std::mem::take(queue)).unwrap_or_default())
+    with(|s| s.tabs.get_mut(&tab).map(|(_, _, queue)| std::mem::take(queue)).unwrap_or_default())
 }
 
 /// True when some event waits for `tab`.
 pub(crate) fn has_events(tab: u64) -> bool {
-    with(|s| s.tabs.get(&tab).is_some_and(|(_, queue)| !queue.is_empty()))
+    with(|s| s.tabs.get(&tab).is_some_and(|(_, _, queue)| !queue.is_empty()))
 }
 
 fn items<'a>(s: &'a mut Store, area: Area, tab: u64, partition: &Partition) -> &'a mut Items {
@@ -300,9 +307,11 @@ fn disk_for(s: &Store, partition: &Partition) -> Option<Arc<dyn Disk>> {
     s.disk.clone()
 }
 
-fn notify(s: &mut Store, writer: u64, partition: &Partition, event: StorageEvent) {
-    for (tab, (shown, queue)) in s.tabs.iter_mut() {
-        if *tab != writer && shown == partition {
+/// Queue `event` for every other document of the area: the partition's, and for `sessionStorage` only
+/// those in the writer's tab.
+fn notify(s: &mut Store, (tab, writer): (u64, u64), partition: &Partition, event: StorageEvent) {
+    for (document, (shown, session, queue)) in s.tabs.iter_mut() {
+        if *document != writer && shown == partition && (event.area == Area::Local || *session == tab) {
             queue.push(event.clone());
         }
     }
@@ -319,21 +328,21 @@ pub(crate) enum Answer {
 
 pub(crate) fn call(
     area: Area,
-    tab: u64,
+    (tab, document): (u64, u64),
     origin: &Partition,
     url: &str,
     op: &str,
     key: Option<&str>,
     value: Option<&str>,
 ) -> Result<Answer, ()> {
-    call_in(store(), area, tab, origin, url, op, key, value)
+    call_in(store(), area, (tab, document), origin, url, op, key, value)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn call_in(
     shared: &Mutex<Store>,
     area: Area,
-    tab: u64,
+    (tab, document): (u64, u64),
     origin: &Partition,
     url: &str,
     op: &str,
@@ -355,28 +364,29 @@ fn call_in(
         "set" => {
             let value = value.unwrap_or("");
             let old = items(s, area, tab, origin).set(key, value)?;
-            if area == Area::Local && old.as_deref() != Some(value) {
-                if let Some(disk) = disk_for(s, origin) {
+            if old.as_deref() != Some(value) {
+                if let Some(disk) = disk_for(s, origin).filter(|_| area == Area::Local) {
                     disk.set(origin, key, value);
                 }
                 let event = StorageEvent {
+                    area,
                     key: Some(key.to_string()),
                     old_value: old,
                     new_value: Some(value.to_string()),
                     url: url.to_string(),
                 };
-                notify(s, tab, origin, event);
+                notify(s, (tab, document), origin, event);
             }
             Answer::Done
         }
         "remove" => {
             let old = items(s, area, tab, origin).remove(key);
-            if area == Area::Local && old.is_some() {
-                if let Some(disk) = disk_for(s, origin) {
+            if old.is_some() {
+                if let Some(disk) = disk_for(s, origin).filter(|_| area == Area::Local) {
                     disk.remove(origin, key);
                 }
-                let event = StorageEvent { key: Some(key.to_string()), old_value: old, new_value: None, url: url.to_string() };
-                notify(s, tab, origin, event);
+                let event = StorageEvent { area, key: Some(key.to_string()), old_value: old, new_value: None, url: url.to_string() };
+                notify(s, (tab, document), origin, event);
             }
             Answer::Done
         }
@@ -384,12 +394,12 @@ fn call_in(
             let area_items = items(s, area, tab, origin);
             let had = !area_items.order.is_empty();
             *area_items = Items::default();
-            if area == Area::Local && had {
-                if let Some(disk) = disk_for(s, origin) {
+            if had {
+                if let Some(disk) = disk_for(s, origin).filter(|_| area == Area::Local) {
                     disk.clear(origin);
                 }
-                let event = StorageEvent { key: None, old_value: None, new_value: None, url: url.to_string() };
-                notify(s, tab, origin, event);
+                let event = StorageEvent { area, key: None, old_value: None, new_value: None, url: url.to_string() };
+                notify(s, (tab, document), origin, event);
             }
             Answer::Done
         }
@@ -601,7 +611,7 @@ mod tests {
     }
 
     fn op(shared: &Mutex<Store>, area: Area, partition: &Partition, op: &str, key: Option<&str>, value: Option<&str>) -> Answer {
-        call_in(shared, area, 1, partition, "", op, key, value).ok().expect("not over quota")
+        call_in(shared, area, (1, 1), partition, "", op, key, value).ok().expect("not over quota")
     }
 
     #[test]

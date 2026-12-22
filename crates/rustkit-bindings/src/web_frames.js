@@ -99,7 +99,10 @@
         var id = HOOKS.nodeId(el);
         if (id < 0) return;
         var url = target(el), mode = NORMAL;
+        // A frame that shows a document keeps it, and its window, until the new one is in.
+        var shown = inserted || parsed ? null : frames[id];
         frames[id] = record(el);
+        if (shown) frames[id].win = shown.win;
         // A later `src` leaves the record: the blank request made before
         // it is still to be answered.
         if ((inserted || parsed) && url === 'about:blank' && HOOKS.loadSnapshot) {

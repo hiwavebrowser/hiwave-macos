@@ -146,6 +146,7 @@ impl Engine {
         };
         for event in events {
             if let Err(e) = bindings.dispatch_storage_event(
+                event.area == web_storage::Area::Session,
                 event.key.as_deref(),
                 event.old_value.as_deref(),
                 event.new_value.as_deref(),
@@ -1109,8 +1110,9 @@ impl Engine {
 }
 
 /// One Storage operation from a document's script (`DomBindings::set_web_storage`).
+/// `documents`: the tab, and the document in it that calls (the same for the tab's own).
 pub(crate) fn storage_call(
-    tab: u64,
+    documents: (u64, u64),
     origin: &rustkit_storage::Partition,
     url: &str,
     area: &str,
@@ -1124,7 +1126,7 @@ pub(crate) fn storage_call(
         "session" => web_storage::Area::Session,
         _ => return JsValue::Undefined,
     };
-    match web_storage::call(area, tab, origin, url, op, key.as_deref(), value.as_deref()) {
+    match web_storage::call(area, documents, origin, url, op, key.as_deref(), value.as_deref()) {
         Err(()) => JsValue::Boolean(false),
         Ok(web_storage::Answer::Value(v)) => v.map_or(JsValue::Null, JsValue::String),
         Ok(web_storage::Answer::Length(n)) => JsValue::Number(n as f64),

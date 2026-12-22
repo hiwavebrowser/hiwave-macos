@@ -680,6 +680,42 @@ impl Engine {
         Ok(link_sheets(&links, &fetched).1)
     }
 
+    /// The document's stylesheet links and a fetch for each sheet they name, none waited for: the caller
+    /// keeps them as live sheets.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn start_external_stylesheets(
+        &mut self,
+        id: EngineViewId,
+        deadline: tokio::time::Instant,
+    ) -> Result<(Vec<SheetLink>, Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>>), EngineError> {
+        let referrer = self.subresource_referrer(id);
+        let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
+        let Some(document) = &view.document else { return Ok((Vec::new(), Vec::new())) };
+        let base = view.base_url();
+        let links = self.discover_stylesheet_links(document.as_ref(), base.as_ref());
+        let mut seen = std::collections::HashSet::new();
+        let mut out: Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>> = Vec::new();
+        for link in &links {
+            if !seen.insert(link.url.clone()) {
+                continue;
+            }
+            let url = link.url.clone();
+            let fetch = Self::fetch_stylesheet(
+                self.loader.clone(),
+                view.inspector.clone(),
+                referrer.get_for(url.clone(), RequestDestination::Style),
+                url.clone(),
+                deadline,
+                base.clone(),
+            );
+            out.push(Box::pin(async move { (url, fetch.await) }));
+        }
+        if let Some(view) = self.views.get_mut(&id) {
+            view.sheet_urls_seen = seen;
+        }
+        Ok((links, out))
+    }
+
     /// The document's stylesheet links, the sheets that arrived within the
     /// subresource budget (by URL: a URL two links name is fetched once),
     /// and the fetches still out at the budget, which keep going (Z row S6:

@@ -1,0 +1,164 @@
+//! What a same-origin iframe's document has and in what order it loads: its scripts (another origin's too),
+//! its encoding, the page's cookies and site data, its referrer. The answers are Chrome for Testing
+//! 148.0.7778.216's (tools/parity_oracle/frame_env_cases.json, by frame_page_log.mjs).
+
+use super::*;
+use crate::script_net_tests::{serve_byte_routes, serve_routes, Server};
+use std::time::{Duration, Instant};
+
+struct Page {
+    engine: Engine,
+    view: EngineViewId,
+    rt: tokio::runtime::Runtime,
+    server: Server,
+    other: Server,
+}
+
+/// A case's body: text, or `hex:` bytes; `XORIGIN` is the second server's origin.
+fn body(text: &str, other: u16) -> Vec<u8> {
+    match text.strip_prefix("hex:") {
+        Some(hex) => (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect(),
+        None => text.replace("XORIGIN", &format!("http://127.0.0.1:{other}")).into_bytes(),
+    }
+}
+
+impl Page {
+    fn open(case: &serde_json::Value) -> Self {
+        let routes = |other: u16| {
+            let mut out: Vec<(&'static str, &'static str, Vec<u8>)> = vec![("/", "text/html", body(case["page"].as_str().unwrap(), other))];
+            for (path, route) in case["routes"].as_object().unwrap() {
+                let (kind, text) = match route.as_array() {
+                    Some(pair) => (pair[0].as_str().unwrap(), pair[1].as_str().unwrap()),
+                    None if path.ends_with(".js") => ("text/javascript", route.as_str().unwrap()),
+                    None => ("text/html", route.as_str().unwrap()),
+                };
+                out.push((Box::leak(path.clone().into_boxed_str()), Box::leak(kind.to_string().into_boxed_str()), body(text, other)));
+            }
+            out
+        };
+        let other = serve_byte_routes(routes(0));
+        let server = serve_byte_routes(routes(other.port));
+        let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
+        let mut engine = Engine::new(config).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(engine.load_url(view, url)).expect("load_url");
+        Page { engine, view, rt, server, other }
+    }
+
+    fn turn(&mut self) -> LivePump {
+        self.rt.block_on(self.engine.pump_live(self.view, 20))
+    }
+
+    /// Turns until nothing is on its way, three times in a row.
+    fn settle(&mut self) {
+        let started = Instant::now();
+        let mut idle = 0;
+        while idle < 3 && started.elapsed() < Duration::from_secs(10) {
+            let out = self.turn();
+            idle = if out.in_flight == 0 && out.next_timer_ms.is_none_or(|ms| ms > 0) { idle + 1 } else { 0 };
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn js(&mut self, script: &str) -> String {
+        let got = self.engine.execute_script(self.view, script).unwrap_or_else(|e| format!("threw {e}"));
+        got.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&got).to_string()
+    }
+}
+
+/// Rows we answer differently, each with why.
+const DIFFERENT: &[(&str, &str)] = &[
+    // The page's own `load` does not wait for its frames (row FRAME-PARENT-LOAD).
+    ("the page's load waits for its frames", "P:dcl|P:load:|C:run|C:dcl|C:load|f:load"),
+    // `window[i]` is FRAME-WINDOWS'.
+    ("cross-realm identity", "false true true true false true [object Window] true"),
+];
+
+#[test]
+fn a_frames_document_has_what_chrome_gives_it() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../../../tools/parity_oracle/frame_env_cases.json")).unwrap();
+    let mut wrong = Vec::new();
+    for case in cases["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let mut page = Page::open(case);
+        page.settle();
+        if let Some(run) = case["run"].as_str() {
+            page.js(run);
+            for _ in 0..6 {
+                page.turn();
+            }
+            page.settle();
+        }
+        let got = page.js(&format!("String({})", case["read"].as_str().unwrap()));
+        let got = got.replace(&page.server.port.to_string(), "PORT").replace(&page.other.port.to_string(), "XPORT");
+        let want = DIFFERENT.iter().find(|(n, _)| *n == name).map_or(case["expect"].as_str().unwrap(), |(_, ours)| ours);
+        // The order of two areas' events is not defined.
+        let sorted = |s: &str| {
+            let mut parts: Vec<_> = s.split('|').map(str::to_string).collect();
+            if name.starts_with("storage events") {
+                parts.sort();
+            }
+            parts.join("|")
+        };
+        if sorted(&got) != sorted(want) {
+            wrong.push(format!("{name}\n  want {want}\n  got  {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A slow frame does not hold the page's turn: its document and its script take 300 ms each here, and the
+/// page's timers go on meanwhile.
+#[test]
+fn a_slow_frame_does_not_hold_the_page() {
+    let server = serve_routes(vec![
+        ("/", "text/html", "<!doctype html><body><iframe id=f src=/held.html onload='window.loaded=1'></iframe></body>".into()),
+        ("/held.html", "text/html", "<!doctype html><script src=/held.js></script>".into()),
+        ("/held.js", "text/javascript", "window.ran = 1;".into()),
+    ]);
+    let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    let started = Instant::now();
+    let (mut longest, mut turns) = (Duration::ZERO, 0);
+    while started.elapsed() < Duration::from_secs(10) {
+        let turn = Instant::now();
+        rt.block_on(engine.pump_live(view, 5));
+        longest = longest.max(turn.elapsed());
+        turns += 1;
+        if engine.execute_script(view, "window.loaded === 1 && document.getElementById('f').contentWindow.ran === 1").unwrap() == "Boolean(true)" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.elapsed() >= Duration::from_millis(600), "the two held answers came at once");
+    assert!(turns > 20, "the page had only {turns} turns while its frame loaded");
+    // Making the frame's realm is this turn's work (about 100 ms, more in a debug build); its network is not.
+    assert!(engine.execute_script(view, "window.loaded").unwrap().contains('1'), "the frame never loaded");
+    println!("longest turn {longest:?}");
+}
+
+/// A frame that comes or changes paints the page again and does not lay it out: its layout has the
+/// iframe's box already.
+#[test]
+fn a_new_frame_does_not_lay_the_page_out_again() {
+    let case = serde_json::json!({
+        "page": "<!doctype html><body><p>page</p></body>",
+        "routes": {"/c.html": "<!doctype html><body>c</body>"},
+    });
+    let mut page = Page::open(&case);
+    page.settle();
+    let layouts = |page: &Page| page.engine.relayout_stats(page.view).unwrap().relayouts;
+    page.js("for (var i = 0; i < 5; i++) { var f = document.createElement('iframe'); f.src = '/c.html'; document.body.appendChild(f); } 1");
+    let before = layouts(&page);
+    page.settle();
+    assert_eq!(page.js("String(Array.from(document.querySelectorAll('iframe')).map(function (f) { return f.contentDocument.body.textContent; }).join(''))"), "ccccc");
+    let after = layouts(&page);
+    // The insertion itself was laid out inside `js`.
+    assert_eq!(after - before, 0, "five frames' documents laid the page out {} times", after - before);
+}

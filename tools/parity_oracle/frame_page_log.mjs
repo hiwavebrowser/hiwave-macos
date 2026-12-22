@@ -9,14 +9,21 @@ import { getDeterministicLaunchOptions } from './deterministic.mjs';
 const file = process.argv[2];
 const cases = JSON.parse(readFileSync(file, 'utf8'));
 let routes = {};
-const server = createServer((req, res) => {
+const seen = [];
+const server = createServer(async (req, res) => {
+  let sent = '';
+  if (req.method === 'POST') for await (const chunk of req) sent += chunk;
   const r = routes[req.url];
   if (r === undefined) { res.writeHead(404); return res.end(); }
   const [type, body] = Array.isArray(r) ? r : [/\.js$/.test(req.url) ? 'text/javascript' : /\.css$/.test(req.url) ? 'text/css' : 'text/html', r];
+  seen.push(`${req.method} ${req.url}` + (sent ? ` ${sent}` : ''));
   res.writeHead(200, { 'content-type': type });
-  res.end(body.startsWith('hex:') ? Buffer.from(body.slice(4), 'hex') : body);
+  res.end(body.startsWith('hex:') ? Buffer.from(body.slice(4), 'hex') : body.replaceAll('XORIGIN', `http://127.0.0.1:${other.address().port}`));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
+// A second origin with the same routes: `XORIGIN` in a body.
+const other = createServer((req, res) => server.emit('request', req, res));
+await new Promise((r) => other.listen(0, '127.0.0.1', r));
 const browser = await chromium.launch(getDeterministicLaunchOptions());
 cases.chrome = browser.version();
 for (const c of cases.cases) {
@@ -26,10 +33,13 @@ for (const c of cases.cases) {
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'load' });
   if (c.run) { await page.waitForTimeout(150); await page.evaluate(c.run); }
   await page.waitForTimeout(c.wait || 250);
-  c.expect = await page.evaluate(c.read).then((x) => String(x).replaceAll(String(server.address().port), 'PORT'), (e) => 'threw ' + String(e).split('\n')[0]);
-  console.log(c.name, '=>', c.expect);
+  c.expect = await page.evaluate(c.read).then((x) => String(x).replaceAll(String(server.address().port), 'PORT').replaceAll(String(other.address().port), 'XPORT'), (e) => 'threw ' + String(e).split('\n')[0]);
+  if (c.seen) c.seen = seen.filter((r) => !r.includes('favicon'));
+  seen.length = 0;
+  console.log(c.name, '=>', c.expect, c.seen || '');
   await context.close();
 }
 await browser.close();
 server.close();
+other.close();
 if (process.argv.includes('--write')) writeFileSync(file, JSON.stringify(cases, null, 1) + '\n');

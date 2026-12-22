@@ -29,7 +29,7 @@ impl ContentWebViewOps for RecordingContent {
         Ok(())
     }
     fn load_html(&self, html: &str) -> Result<(), String> {
-        let page = if html == crate::ABOUT_HTML { "about" } else { "report" };
+        let page = if html == crate::about_html() { "about" } else { "report" };
         self.loads.borrow_mut().push(format!("html {page}"));
         Ok(())
     }

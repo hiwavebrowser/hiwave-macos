@@ -1,0 +1,163 @@
+{
+ "cases": [
+  {
+   "name": "cross-origin script",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.got",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script src=XORIGIN/x.js></script><script>window.got=typeof fromX+' '+(window.fromX&&fromX())</script>",
+    "/x.js": "function fromX(){return location.pathname+' '+document.title}"
+   },
+   "expect": "function /c.html "
+  },
+  {
+   "name": "cross-origin module",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.got",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script type=module src=/m.js></script>",
+    "/m.js": "import {v} from './n.js'; window.got='m'+v+import.meta.url.replace(/.*:\\d+/,'');",
+    "/n.js": "export const v=7;"
+   },
+   "expect": "m7/m.js"
+  },
+  {
+   "name": "script order: defer, async, inline",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.order.join(',')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>window.order=[];document.addEventListener('DOMContentLoaded',function(){order.push('dcl:'+document.readyState)});addEventListener('load',function(){order.push('load:'+document.readyState)})</script><script defer src=/d.js></script><script>order.push('i1:'+document.readyState+':'+!!document.getElementById('late'))</script><script src=/s.js></script><p id=late></p><script type=module>order.push('m:'+document.readyState)</script><script>order.push('i2:'+!!document.getElementById('late'))</script>",
+    "/d.js": "order.push('d:'+document.readyState)",
+    "/s.js": "order.push('s:'+(document.currentScript&&document.currentScript.getAttribute('src')))"
+   },
+   "expect": "i1:loading:false,s:/s.js,i2:true,d:interactive,m:interactive,dcl:interactive,load:complete"
+  },
+  {
+   "name": "header charset",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.document.body.textContent",
+   "routes": {
+    "/c.html": [
+     "text/html; charset=windows-1251",
+     "hex:3c21646f63747970652068746d6c3e3c626f64793ecff0e8e2e5f2"
+    ]
+   },
+   "expect": "Привет"
+  },
+  {
+   "name": "meta charset",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.document.body.textContent+' '+document.getElementById('f').contentWindow.document.characterSet",
+   "routes": {
+    "/c.html": [
+     "text/html",
+     "hex:3c21646f63747970652068746d6c3e3c6d65746120636861727365743d77696e646f77732d313235313e3c626f64793ecff0e8e2e5f2"
+    ]
+   },
+   "expect": "Привет windows-1251"
+  },
+  {
+   "name": "no charset inherits the page's",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.document.body.textContent+' '+document.getElementById('f').contentWindow.document.characterSet",
+   "routes": {
+    "/c.html": [
+     "text/html",
+     "hex:3c21646f63747970652068746d6c3e3c626f64793ec5be6c75c5a5"
+    ]
+   },
+   "expect": "žluť UTF-8"
+  },
+  {
+   "name": "local storage is one area",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><script>localStorage.setItem('a','1');sessionStorage.setItem('t','3')</script><iframe id=f src=/c.html></iframe>",
+   "read": "localStorage.getItem('b')+' '+document.getElementById('f').contentWindow.seen+' '+document.getElementById('f').contentWindow.localStorage.getItem('a')+' '+sessionStorage.getItem('s')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>window.seen=localStorage.getItem('a')+sessionStorage.getItem('t');localStorage.setItem('b','2');sessionStorage.setItem('s','4')</script>"
+   },
+   "expect": "2 13 1 4"
+  },
+  {
+   "name": "storage events between the page and its frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "log.join('|')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>addEventListener('storage',function(e){parent.log.push('C:'+[e.key,e.oldValue,e.newValue,e.url.replace(/.*:\\d+/,''),e.storageArea===localStorage?'local':e.storageArea===sessionStorage?'session':'?'].join(','))})</script>"
+   },
+   "run": "window.log=[];addEventListener('storage',function(e){log.push('P:'+[e.key,e.oldValue,e.newValue,e.url.replace(/.*:\\d+/,''),e.storageArea===localStorage?'local':e.storageArea===sessionStorage?'session':'?'].join(','))});localStorage.setItem('k','1');sessionStorage.setItem('q','5');setTimeout(function(){document.getElementById('f').contentWindow.localStorage.setItem('k','2');document.getElementById('f').contentWindow.sessionStorage.setItem('q','6')},50)",
+   "expect": "C:q,,5,/,session|C:k,,1,/,local|P:q,5,6,/c.html,session|P:k,1,2,/c.html,local"
+  },
+  {
+   "name": "cookies",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><script>document.cookie='p=1'</script><iframe id=f src=/c.html></iframe>",
+   "read": "document.cookie+' / '+document.getElementById('f').contentWindow.was+' / '+document.getElementById('f').contentWindow.document.cookie",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>window.was=document.cookie;document.cookie='c=2'</script>"
+   },
+   "expect": "p=1; c=2 / p=1 / p=1; c=2"
+  },
+  {
+   "name": "referrer and ancestors",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.got.join(' ').replace(/http:..127.0.0.1:\\d+/g,'O')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>window.got=[document.referrer,location.ancestorOrigins.length,location.ancestorOrigins[0],origin,document.domain,self.origin===parent.origin]</script>"
+   },
+   "expect": "O/ 1 O O 127.0.0.1 true"
+  },
+  {
+   "name": "the page's load waits for its frames",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><script>window.log=[];document.addEventListener('DOMContentLoaded',function(){log.push('P:dcl')});addEventListener('load',function(){log.push('P:load:'+document.getElementById('f').contentWindow.document.title)})</script><iframe id=f src=/c.html onload=\"log.push('f:load')\"></iframe><img src=/none.png onerror=\"log.push('img')\">",
+   "read": "log.join('|').replace('|img','')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>child</title><script>parent.log.push('C:run');document.addEventListener('DOMContentLoaded',function(){parent.log.push('C:dcl')});addEventListener('load',function(){parent.log.push('C:load')})</script><img src=/none2.png>"
+   },
+   "expect": "P:dcl|C:run|C:dcl|C:load|f:load|P:load:child"
+  },
+  {
+   "name": "an image in the frame before its load",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.got",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><img id=i src=/i.svg><script>addEventListener('load',function(){var i=document.getElementById('i');window.got=i.complete+' '+i.naturalWidth})</script>",
+    "/i.svg": [
+     "image/svg+xml",
+     "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'></svg>"
+    ]
+   },
+   "expect": "true 40"
+  },
+  {
+   "name": "fetch and base in the frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/sub/c.html></iframe>",
+   "read": "document.getElementById('f').contentWindow.got",
+   "routes": {
+    "/sub/c.html": "<!doctype html><meta charset=utf-8><script>fetch('d.txt').then(function(r){return r.text()}).then(function(t){window.got=t+' '+new Image().src+document.baseURI.replace(/.*:\\d+/,'')})</script>",
+    "/sub/d.txt": [
+     "text/plain",
+     "data"
+    ]
+   },
+   "expect": "data /sub/c.html"
+  },
+  {
+   "name": "cross-realm identity",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "[f.contentWindow===frames[0], f.contentDocument.defaultView===f.contentWindow, f.contentWindow.Array!==Array, f.contentDocument.body instanceof f.contentWindow.HTMLElement, f.contentDocument.body instanceof HTMLElement, f.contentDocument.body.ownerDocument===f.contentDocument, Object.prototype.toString.call(f.contentWindow), f.contentWindow.frameElement===f].join(' ')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8>c"
+   },
+   "expect": "true true true true false true [object Window] true"
+  },
+  {
+   "name": "a node adopted by the page",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "(function(){var n=f.contentDocument.getElementById('n');document.body.appendChild(n);return [n.ownerDocument===document,n.isConnected,!!document.getElementById('n'),f.contentDocument.getElementById('n'),n.offsetWidth].join(' ')})()",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><div id=n style='width:33px'>n</div>"
+   },
+   "expect": "true true true  33"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}
