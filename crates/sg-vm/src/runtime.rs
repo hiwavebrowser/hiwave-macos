@@ -498,6 +498,23 @@ impl<S: Store> Vm<S> {
 
     // ---- define ----
 
+    /// `SetFunctionName`, for a function whose key is only known when the code runs.
+    #[inline(never)]
+    pub(crate) fn name_function(&self, function: &Cell<S::V>, key: Key, kind: i8) -> R<()> {
+        let cx = Scope::open(self);
+        let f = cx.root(function.get())?;
+        let name = cx.key_value(key)?;
+        let mut units: Vec<u16> = match kind {
+            1 => "get ",
+            2 => "set ",
+            _ => "",
+        }
+        .encode_utf16()
+        .collect();
+        units.extend(cx.units(name));
+        cx.define(f, names::NAME, cx.string_units(&units)?, Attrs::CONFIGURABLE)
+    }
+
     /// A literal's getter or setter: the other half of an accessor already there is kept.
     #[inline(never)]
     pub(crate) fn define_half(&self, object: &Cell<S::V>, key: Key, function: &Cell<S::V>, getter: bool) -> R<()> {

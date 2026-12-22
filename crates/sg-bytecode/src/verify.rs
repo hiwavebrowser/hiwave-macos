@@ -73,6 +73,9 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
         let in_code = (0..f.code.len() as i64).contains(&target);
         need(in_code && forward != matches!(op, Op::Loop { .. }), Fault::Jump);
     }
+    if let Op::NameFunction { kind, .. } = op {
+        need((0..=2).contains(&kind), Fault::Shape);
+    }
     if let Op::MapArgument { index, .. } = op {
         need(f.flags.mapped && index < f.params, Fault::Shape);
     }

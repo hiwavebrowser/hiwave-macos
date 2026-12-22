@@ -258,6 +258,9 @@ ops! {
     /// A literal's `get k() {}` and `set k(v) {}`.
     DefineGetter { o: R, k: R, a: R }
     DefineSetter { o: R, k: R, a: R }
+    /// Names function `f` after key `k`, which was not known when the function was compiled: `kind` 0 as the key
+    /// is, 1 with `get ` before it, 2 with `set `.
+    NameFunction { f: R, k: R, kind: Int8 }
     /// A literal's `__proto__: a`: sets the prototype if `a` is an object or `null`.
     SetProto { o: R, a: R }
     /// Appends to an array literal.

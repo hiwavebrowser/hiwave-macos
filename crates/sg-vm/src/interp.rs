@@ -616,6 +616,10 @@ impl<S: Store> Vm<S> {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 ok!(self.define_half(&r[usize::from(o)], key, &r[usize::from(a)], matches!(*op, Op::DefineGetter { .. })));
             }
+            Op::NameFunction { f, k, kind } => {
+                let key = ok!(self.to_key(&r[usize::from(k)]));
+                ok!(self.name_function(&r[usize::from(f)], key, kind));
+            }
             Op::SetProto { o, a } => {
                 let proto = get!(a);
                 if proto.is_object() || proto.kind() == Kind::Null {
@@ -1069,7 +1073,7 @@ impl<S: Store> Vm<S> {
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
-                    | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::SetProto { .. } | Op::Push { .. }
+                    | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}

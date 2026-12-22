@@ -312,6 +312,17 @@ fn writes_last(e: &Expression) -> bool {
     }
 }
 
+/// A function with no name of its own, which takes the name of what it is given to (`IsAnonymousFunctionDefinition`).
+/// Where that name is written in the source the parser has already given it; this is for a key that is computed.
+fn nameless_function(e: &Expression) -> bool {
+    match e {
+        Expression::FunctionExpression(f) => !f.has_binding_identifier(),
+        Expression::ArrowFunction(_) => true,
+        Expression::Parenthesized(p) => nameless_function(p.expression()),
+        _ => false,
+    }
+}
+
 fn small_int(e: &Expression) -> Option<i8> {
     match e {
         Expression::Literal(l) => match l.kind() {
@@ -592,18 +603,19 @@ impl<'a> Body<'a, '_> {
         if d.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.closure(Some(d.name().sym()), false, false, false, d.parameters(), d.body(), d.scopes(), None, r)
+        self.closure(Some(d.name().sym()), "", false, false, false, d.parameters(), d.body(), d.scopes(), None, r)
     }
 
+    /// `prefix` goes before the name: `get ` or `set ` for an accessor.
     #[allow(clippy::too_many_arguments)]
     fn closure(
-        &mut self, name: Option<Sym>, named: bool, arrow: bool, method: bool, params: &FormalParameterList, body: &FunctionBody,
+        &mut self, name: Option<Sym>, prefix: &str, named: bool, arrow: bool, method: bool, params: &FormalParameterList, body: &FunctionBody,
         scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
     ) -> R {
         let index = self.next_nested;
         self.next_nested += 1;
         if index == self.try_.nested.len() {
-            let text = name.map(|n| self.unit.text(n)).unwrap_or_default();
+            let text = name.map(|n| format!("{prefix}{}", self.unit.text(n))).unwrap_or_default();
             let strict = self.flags.strict || body.strict();
             let self_name = name.filter(|_| named);
             let flags = Flags { strict, arrow, method, ..Flags::default() };
@@ -1215,13 +1227,13 @@ impl<'a> Body<'a, '_> {
                 if f.contains_direct_eval() {
                     return unsupported("direct eval");
                 }
-                self.closure(f.name().map(Identifier::sym), f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)?;
+                self.closure(f.name().map(Identifier::sym), "", f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)?;
             }
             Expression::ArrowFunction(f) => {
                 if f.contains_direct_eval() {
                     return unsupported("direct eval");
                 }
-                self.closure(f.name().map(Identifier::sym), false, true, false, f.parameters(), f.body(), f.scopes(), None, d)?;
+                self.closure(f.name().map(Identifier::sym), "", false, true, false, f.parameters(), f.body(), f.scopes(), None, d)?;
             }
             Expression::TemplateLiteral(t) => self.template(t.elements(), d)?,
             Expression::Unary(u) => self.unary(u.op(), u.target(), d)?,
@@ -1799,6 +1811,9 @@ impl<'a> Body<'a, '_> {
                     self.expr_to(key, k)?;
                     self.asm.emit(Op::ToKey { d: k, a: k });
                     self.expr_to(e, a)?;
+                    if nameless_function(e) {
+                        self.asm.emit(Op::NameFunction { f: a, k, kind: 0 });
+                    }
                     self.asm.emit(Op::DefineElem { o: d, k, a });
                 }
                 PropertyDefinition::MethodDefinition(m) => {
@@ -1821,7 +1836,16 @@ impl<'a> Body<'a, '_> {
                             self.asm.emit(Op::ToKey { d: k, a: k });
                         }
                     }
-                    self.closure(m.name().literal().map(|id| id.sym()), false, false, true, m.parameters(), m.body(), m.scopes(), None, a)?;
+                    let (prefix, kind) = match m.kind() {
+                        MethodDefinitionKind::Get => ("get ", 1),
+                        MethodDefinitionKind::Set => ("set ", 2),
+                        _ => ("", 0),
+                    };
+                    let literal = m.name().literal().map(|id| id.sym());
+                    self.closure(literal, prefix, false, false, true, m.parameters(), m.body(), m.scopes(), None, a)?;
+                    if literal.is_none() {
+                        self.asm.emit(Op::NameFunction { f: a, k, kind });
+                    }
                     self.asm.emit(match m.kind() {
                         MethodDefinitionKind::Get => Op::DefineGetter { o: d, k, a },
                         MethodDefinitionKind::Set => Op::DefineSetter { o: d, k, a },
