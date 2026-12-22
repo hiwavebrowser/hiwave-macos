@@ -1,0 +1,210 @@
+{
+ "oracle": "",
+ "source": "What form controls do not inherit. chrome is written by declaration_list_log.mjs --write.",
+ "cases": [
+  {
+   "name": "button inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><button id=t>x</button></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a text input inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input id=t value=x></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a submit input inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=submit id=t value=x></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a checkbox inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=checkbox id=t></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a search input inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=search id=t></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a number input inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=number id=t></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a date input inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=date id=t></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a range inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=range id=t></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a file input inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=file id=t></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "an image input inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=image id=t></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a select inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><select id=t><option>x</select></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a list select inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><select size=3 id=t><option>x</select></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "an option inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><select><option id=t>x</select></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a textarea inherits none of the parent's text",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><textarea id=t>x</textarea></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"font-size\", \"font-weight\", \"font-style\", \"line-height\", \"letter-spacing\", \"word-spacing\", \"text-align\", \"text-transform\", \"text-indent\", \"white-space\", \"cursor\", \"visibility\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "button, disabled",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><button disabled id=t>x</button></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a text input, disabled",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input disabled id=t value=x></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a submit input, disabled",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><input type=submit disabled id=t value=x></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a select, disabled",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><select disabled id=t><option>x</select></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a textarea, disabled",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><textarea disabled id=t>x</textarea></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"cursor\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "button with color: inherit",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}#t{color:inherit;font:inherit;letter-spacing:inherit}</style><body><div id=p><button id=t>x</button></div></body>",
+   "expr": "(s=>[\"color\", \"font-size\", \"letter-spacing\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "button, color-scheme dark",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}:root{color-scheme:dark}</style><body><div id=p><button id=t>x</button></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "button in a span",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><span style=\"color:red\"><button id=t>x</button></span></div></body>",
+   "expr": "(s=>[\"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a text input with color: inherit",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}#t{color:inherit;font:inherit;letter-spacing:inherit}</style><body><div id=p><input id=t value=x></div></body>",
+   "expr": "(s=>[\"color\", \"font-size\", \"letter-spacing\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a text input, color-scheme dark",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}:root{color-scheme:dark}</style><body><div id=p><input id=t value=x></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a text input in a span",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><span style=\"color:red\"><input id=t value=x></span></div></body>",
+   "expr": "(s=>[\"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a select with color: inherit",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}#t{color:inherit;font:inherit;letter-spacing:inherit}</style><body><div id=p><select id=t><option>x</select></div></body>",
+   "expr": "(s=>[\"color\", \"font-size\", \"letter-spacing\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a select, color-scheme dark",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}:root{color-scheme:dark}</style><body><div id=p><select id=t><option>x</select></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a select in a span",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><span style=\"color:red\"><select id=t><option>x</select></span></div></body>",
+   "expr": "(s=>[\"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a textarea with color: inherit",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}#t{color:inherit;font:inherit;letter-spacing:inherit}</style><body><div id=p><textarea id=t>x</textarea></div></body>",
+   "expr": "(s=>[\"color\", \"font-size\", \"letter-spacing\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a textarea, color-scheme dark",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}:root{color-scheme:dark}</style><body><div id=p><textarea id=t>x</textarea></div></body>",
+   "expr": "(s=>[\"color\", \"background-color\", \"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a textarea in a span",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><span style=\"color:red\"><textarea id=t>x</textarea></span></div></body>",
+   "expr": "(s=>[\"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text in a button's child",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><button><b id=t>x</b></button></div></body>",
+   "expr": "(s=>[\"color\", \"font-size\", \"letter-spacing\", \"text-align\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a fieldset and legend inherit",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><fieldset><legend id=t>x</legend></fieldset></div></body>",
+   "expr": "(s=>[\"color\", \"font-size\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a label inherits",
+   "html": "<!doctype html><style>#p{color:rgb(250,250,250);font:italic 700 20px/40px Georgia;letter-spacing:3px;word-spacing:4px;text-align:right;text-transform:uppercase;text-indent:7px;white-space:nowrap;cursor:crosshair}</style><body><div id=p><label id=t>x</label></div></body>",
+   "expr": "(s=>[\"color\", \"font-size\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  }
+ ]
+}
