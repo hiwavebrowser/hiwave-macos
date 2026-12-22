@@ -1566,6 +1566,7 @@ impl layout_ctx::LayoutCtx {
                 layout_box
                     .children
                     .retain(|c| !matches!(&c.box_type, BoxType::Text(t) if t.is_empty()));
+                Self::wrap_item_text(&mut layout_box);
 
                 // CSS 2.1 §17.2.1: anonymous rows, cells and tables around
                 // misparented table boxes among this element's children
@@ -2226,10 +2227,32 @@ impl Engine {
     /// animation key, so a paint-only frame finds them.
     pub(crate) fn mark_pseudo_box(mut b: LayoutBox, key: usize) -> LayoutBox {
         b.pseudo_animation_key = Some(key);
+        // The text, and the anonymous item around it in a flex or grid pseudo-element.
         for child in &mut b.children {
             child.pseudo_animation_key = Some(key);
+            for text in &mut child.children {
+                text.pseudo_animation_key = Some(key);
+            }
         }
         b
+    }
+
+    /// Text directly in a flex or grid container is an item: an anonymous block around it
+    /// (css-flexbox-1 §4, css-grid-1 §6). As a bare text box it was sized as one line, never
+    /// wrapped again at the width the item got, ignored `text-align`, and was no grid item at
+    /// all. White space alone makes no item.
+    fn wrap_item_text(container: &mut LayoutBox) {
+        if !(container.style.display.is_flex() || container.style.display.is_grid()) {
+            return;
+        }
+        for child in &mut container.children {
+            if !matches!(&child.box_type, BoxType::Text(t) if !t.trim().is_empty()) {
+                continue;
+            }
+            let item = LayoutBox::new(BoxType::AnonymousBlock, ComputedStyle::inherit_from(&container.style));
+            let text = std::mem::replace(child, item);
+            child.children.push(text);
+        }
     }
 
     /// The initial values of what sizes and places a box, for an anonymous box whose style is a
@@ -2289,11 +2312,11 @@ impl Engine {
             text_style.content = None;
             // The text is anonymous: the box properties are the pseudo-element's own. Copied,
             // its margins counted twice in a shrink-to-fit width (yahoo's source names were cut
-            // by the separator's), and in a flex pseudo-element the text took the box's width
-            // and position instead of being centred as an item.
+            // by the separator's).
             Self::reset_box_properties(&mut text_style);
             let text_box = LayoutBox::new(BoxType::Text(content.clone()), text_style);
             pseudo_box.children.push(text_box);
+            Self::wrap_item_text(&mut pseudo_box);
         }
 
         Some(pseudo_box)
