@@ -479,7 +479,9 @@
         }
     };
     Object.keys(styleMethods).forEach(function (k) { CSSStyleDeclaration.prototype[k] = styleMethods[k]; });
-    // `cssFloat` is the one property name on the prototype (CSSOM §6.7.1, as in Chromium).
+    // `cssFloat` is the one property name on the prototype (CSSOM §6.7.1, as in Chromium); an element's
+    // declaration has no parent rule (a rule's declaration overrides it).
+    getter(CSSStyleDeclaration.prototype, 'parentRule', function () { return null; });
     accessor(CSSStyleDeclaration.prototype, 'cssFloat', function () { return this.getPropertyValue('float'); },
         function (v) { this.setProperty('float', v == null ? '' : String(v)); });
     getter(CSSStyleDeclaration.prototype, 'length', function () {
@@ -541,7 +543,7 @@
     // attribute (`backgroundColor`, `WebkitLineClamp`), the webkit-cased one (`webkitLineClamp`), the
     // dashed one (`background-color`) and `cssFloat`. As in Chromium they are own properties of each
     // declaration (its Proxy's has / getOwnPropertyDescriptor / ownKeys traps, `styleTraps`), listed
-    // camel- or webkit-cased; only `cssFloat` is on the prototype.
+    // camel- or webkit-cased; only `cssFloat` is on the prototype. Reads and writes keep their path.
     var STYLE_NAMES = objCreate(null), STYLE_OWN = [];
     Object.keys(PARSED_CSS).forEach(function (d) {
         var camel = d.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
@@ -589,7 +591,6 @@
         return handler;
     }
     __rk.styleTraps = styleTraps;
-    __rk.styleNameOf = styleNameOf;
     // Property names (el.style.backgroundColor) go through a Proxy, so any
     // CSS property reads and writes without a per-property table.
     var styles = new WeakMap();
@@ -600,23 +601,15 @@
         Object.defineProperty(target, OWNER, { value: el });
         st = new Proxy(target, styleTraps({
             get: function (t, p) {
-                if (typeof p !== 'string') return Reflect.get(t, p, st);
-                var name = styleNameOf(p);
-                if (name !== null) return t.getPropertyValue(name);
-                if (p in t) return Reflect.get(t, p, st);
+                if (typeof p !== 'string' || p in t) return Reflect.get(t, p, st);
                 if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
                 return t.getPropertyValue(cssName(p));
             },
             set: function (t, p, v) {
-                if (typeof p !== 'string') return Reflect.set(t, p, v, st);
-                var name = styleNameOf(p);
-                if (name === null) {
-                    if (p in t) return Reflect.set(t, p, v, st);
-                    name = cssName(p);
-                }
+                if (typeof p !== 'string' || p in t) return Reflect.set(t, p, v, st);
                 // `setProperty(name, v)` with no priority, without the method call (NATIVE-SETPROPERTY).
-                if (styleNative) styleWrite(t[OWNER], 'set', name, v == null ? '' : styleString(v), '');
-                else t.setProperty(name, v);
+                if (styleNative) styleWrite(t[OWNER], 'set', cssName(p), v == null ? '' : styleString(v), '');
+                else t.setProperty(cssName(p), v);
                 return true;
             }
         }, function (t) { return t.length; }, function (t, i) { return t.item(i); }));

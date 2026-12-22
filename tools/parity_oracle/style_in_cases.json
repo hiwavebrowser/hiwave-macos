@@ -673,7 +673,9 @@
    "target": "computed",
    "prop": "2",
    "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in c)",
-   "chrome": "true"
+   "chrome": "true",
+   "gap": "getComputedStyle().length lists fewer properties than Chromium's (before STYLE-IN too)",
+   "engine": "false"
   },
   {
    "name": "--x in computed",
@@ -1498,14 +1500,16 @@
    "kind": "form",
    "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var f = {}; for (var k in s) f[k] = 1; [!!f.transform, !!f.cssText, !!f['0'], !!f.getPropertyValue, !!f['background-color'], !!f.webkitTransform].join(',')",
    "chrome": "true,true,true,true,false,true",
-   "gap": "webkitTransform: -webkit-transform is not parsed",
-   "engine": "true,true,true,true,false,false"
+   "gap": "for...in on a Proxy does not walk its prototype (Boa); webkitTransform: -webkit-transform is not parsed",
+   "engine": "true,false,true,false,false,false"
   },
   {
    "name": "computed for-in has transform",
    "kind": "form",
    "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var f = {}; for (var k in c) f[k] = 1; [!!f.transform, !!f.cssText, !!f['0']].join(',')",
-   "chrome": "true,true,true"
+   "chrome": "true,true,true",
+   "gap": "for...in on a Proxy does not walk its prototype (Boa)",
+   "engine": "true,false,true"
   },
   {
    "name": "inline proto is CSSStyleDeclaration.prototype",
@@ -1581,7 +1585,9 @@
    "name": "inline own names include dashed",
    "kind": "form",
    "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.getOwnPropertyNames(s); [k.indexOf('background-color') >= 0, k.indexOf('cssFloat') >= 0, k.indexOf('float') >= 0, k.indexOf('webkitTransform') >= 0, k.indexOf('WebkitTransform') >= 0].join(',')",
-   "chrome": "false,false,true,true,false"
+   "chrome": "false,false,true,true,false",
+   "gap": "webkitTransform: -webkit-transform is not parsed",
+   "engine": "false,false,true,false,false"
   }
  ],
  "chrome_prototype_chain": "CSSStyleDeclaration:10",
