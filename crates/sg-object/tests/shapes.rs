@@ -3,7 +3,7 @@
 use sg_object::{Added, Attributes, PropertyKey, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, MAX_PROPERTIES};
 use std::collections::HashMap;
 
-const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 4 };
+const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 4, reserved: 0 };
 const DATA: Attributes = Attributes::DATA;
 const READ_ONLY: Attributes = Attributes::DATA.without(Attributes::WRITABLE);
 
@@ -275,7 +275,7 @@ fn properties(table: &ShapeTable, shape: ShapeId) -> Vec<(PropertyKey, SlotIndex
 #[test]
 fn a_dictionary_starts_as_a_copy_that_one_object_owns() {
     let mut table = ShapeTable::new();
-    let root = table.root(Root { proto: Some(ProtoId(4)), class: 3, inline_slots: 2 });
+    let root = table.root(Root { proto: Some(ProtoId(4)), class: 3, inline_slots: 2, reserved: 0 });
     let shape = grow(&mut table, root, [5, 6, 7, 8]);
     let shape = table.reconfigure(shape, key(6), READ_ONLY);
     let shape = table.prevent_extensions(shape);

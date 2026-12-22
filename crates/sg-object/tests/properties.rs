@@ -8,7 +8,7 @@ use sg_object::{
 use sg_value::Value;
 use std::collections::BTreeMap;
 
-const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 2 };
+const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 2, reserved: 0 };
 const DATA: Attributes = Attributes::DATA;
 const NONE: Attributes = Attributes::DATA.without(Attributes::DATA);
 const W: Attributes = Attributes::WRITABLE;

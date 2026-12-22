@@ -1,6 +1,7 @@
 //! Ordinary objects on the heap: the shape in the header, the values in slots.
 
 use crate::prototypes::{Prototypes, Record};
+use crate::realm::Realm;
 use crate::{
     Attributes, Found, Lookup, Property, PropertyKey, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, StoreLookup,
     ValidityCell,
@@ -37,6 +38,7 @@ pub struct Objects {
     prototypes: RefCell<Prototypes>,
     /// Whether an object that is a prototype has ever had an element; see `any_prototype_has_elements`.
     pub(crate) prototype_elements: Cell<bool>,
+    pub(crate) realm: RefCell<Realm>,
 }
 
 /// Where the heap keeps an object's parts: the overflow array, the elements, then the inline slots.

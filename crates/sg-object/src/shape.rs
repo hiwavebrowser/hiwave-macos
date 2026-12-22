@@ -124,8 +124,11 @@ pub struct Root {
     pub proto: Option<ProtoId>,
     /// What sort of object it is (ordinary, array, function, ...); the meaning is the caller's.
     pub class: u8,
-    /// How many properties are stored in the object itself.
+    /// How many slots the object itself has for values.
     pub inline_slots: u8,
+    /// How many of those, the first ones, are the object's own and never hold a property: a function's code and
+    /// environment, say. They are read and written with `Objects::load` and `store` and `SlotIndex::inline`.
+    pub reserved: u8,
 }
 
 /// Keys are small numbers that a page does not choose, so a multiplication is hash enough.

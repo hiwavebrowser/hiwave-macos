@@ -6,7 +6,7 @@ use sg_object::{Attributes, DefineError, Deleted, Found, Objects, PropertyKey, R
 use sg_value::{Kind, Value};
 use std::collections::BTreeMap;
 
-const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 2 };
+const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 2, reserved: 0 };
 const DATA: Attributes = Attributes::DATA;
 const READ_ONLY: Attributes = Attributes::DATA.without(Attributes::WRITABLE);
 const UNDEFINED: Value = Value::undefined();

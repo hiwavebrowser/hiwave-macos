@@ -32,7 +32,7 @@ fn define(objects: &Objects, scope: &Scope<Value>, object: Local, k: u32, value:
 /// An object with two inline slots, this prototype and these data properties.
 fn make<'s>(objects: &Objects, scope: &'s Scope<Value>, proto: Option<Local>, values: &[(u32, u32)]) -> Local<'s> {
     let proto = proto.map(|proto| objects.as_prototype(scope, proto));
-    let object = objects.create(scope, Root { proto, class: 0, inline_slots: 2 }).unwrap();
+    let object = objects.create(scope, Root { proto, class: 0, inline_slots: 2, reserved: 0 }).unwrap();
     values.iter().for_each(|&(k, value)| define(objects, scope, object, k, value, DATA));
     object
 }

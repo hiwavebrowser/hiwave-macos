@@ -16,6 +16,7 @@ mod key;
 mod lookup;
 mod object;
 mod property;
+mod realm;
 mod prototypes;
 mod shape;
 
@@ -24,4 +25,5 @@ pub use key::PropertyKey;
 pub use lookup::{Found, Lookup, StoreLookup, ValidityCell};
 pub use object::{DefineError, Deleted, Objects, KIND_OBJECT, KIND_STORE};
 pub use property::{Descriptor, OwnProperty, Stored, KIND_PAIR};
+pub use realm::{GlobalCell, GlobalState, KIND_FIRST_FREE};
 pub use shape::{Added, Attributes, Property, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, MAX_PROPERTIES};

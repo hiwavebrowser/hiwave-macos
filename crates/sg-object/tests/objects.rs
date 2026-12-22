@@ -6,7 +6,7 @@ use sg_object::{
 };
 use sg_value::Value;
 
-const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 2 };
+const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 2, reserved: 0 };
 const DATA: Attributes = Attributes::DATA;
 const READ_ONLY: Attributes = Attributes::DATA.without(Attributes::WRITABLE);
 
@@ -44,7 +44,7 @@ fn a_new_object_has_its_roots_shape_and_no_keys() {
     let (heap, objects) = (stressed(), Objects::new());
     let scope = heap.scope();
     let proto = prototype(&objects, &scope);
-    let root = Root { proto: Some(proto), class: 2, inline_slots: 2 };
+    let root = Root { proto: Some(proto), class: 2, inline_slots: 2, reserved: 0 };
     let object = objects.create(&scope, root).unwrap();
     let shape = objects.shape(&scope, object);
     assert_eq!(scope.kind(object), KIND_OBJECT);
