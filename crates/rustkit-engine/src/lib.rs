@@ -372,6 +372,9 @@ mod frame_stage_timer_tests;
 #[cfg(test)]
 #[path = "tests/frame_sandbox_tests.rs"]
 mod frame_sandbox_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/integrity_tests.rs"]
+mod integrity_tests;
 #[cfg(test)]
 #[path = "tests/inspector_tests.rs"]
 mod inspector_tests;
