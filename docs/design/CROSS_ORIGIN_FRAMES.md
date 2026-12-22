@@ -4,6 +4,8 @@ Status: proposal, for review before any code. Same-origin frames (`HIWAVE_NESTED
 
 A login button, a payment form, a captcha, an embedded video and most consent boxes are iframes of another origin. Today such an iframe is an empty box that fires `load`: its document is never requested (`engine_live.rs`, `drive_frames`, "the cross-origin floor").
 
+What is marked "measured" here is from Chrome for Testing 148.0.7778.216. The rest of what is said about Chrome is from the specifications and release notes, and gets a receipt in the slice that builds it.
+
 ## Decision asked for
 
 1. **One JS runtime per origin in a page.** A cross-origin frame runs in its own `JsRuntime` (its own heap), not in a new realm of the page's. (Section 2.)
@@ -103,7 +105,7 @@ In this order. A refused document is replaced by an error document with an opaqu
 All documents still run in one process, on one thread, with the browser's own rights. Until there is a process sandbox:
 
 - **A memory-safety bug anywhere in the engine gives a hostile frame everything:** every origin's data in the page, saved cookies, and the user's files. That includes the JS engine, image and font decoders, media and GPU paths. Separate heaps are a boundary for correct code only. Rust makes such bugs rarer; `unsafe` code, C libraries and system decoders are still there.
-- **Side channels (Spectre):** a frame that can time memory accesses can, in principle, read the whole process. We keep `SharedArrayBuffer` and `crossOriginIsolated` off. Clamping `performance.now()` in cross-origin frames raises the cost of an attack and does not stop it.
+- **Side channels (Spectre):** a frame that can time memory accesses can, in principle, read the whole process. `crossOriginIsolated` is always false. `SharedArrayBuffer` comes with Boa's built-ins, so slice 1 checks that pages do not have it (Chrome hides it from a page that is not isolated) and removes it if they do. Clamping `performance.now()` in cross-origin frames raises the cost of an attack and does not stop it.
 - **Denial of service:** an endless loop or a memory blow-up in an ad frame stops or crashes the tab. The script budget ends a loop, but the page waits for it.
 - **Clickjacking** of a site that sends neither `frame-ancestors` nor `X-Frame-Options`, as in every browser.
 
