@@ -1686,7 +1686,9 @@ mod tests {
         host().quota_override = Some(320 << 10);
         let name = |i: usize| format!("d{i}");
         for step in 0..240 {
-            let what = rng.below(16);
+            // Weighted: writers start, write and commit more often than faults strike.
+            const MIX: [u64; 17] = [0, 2, 2, 2, 3, 4, 5, 6, 7, 8, 8, 9, 10, 11, 12, 13, 14];
+            let what = MIX[rng.below(MIX.len() as u64) as usize];
             match what {
                 // Open (making it if needed) a database that has no connection.
                 0 | 1 => {
@@ -1867,7 +1869,7 @@ mod tests {
                 }
                 // Close a connection, or the whole realm (a page going away).
                 _ => {
-                    if what == 15 && rng.below(3) == 0 {
+                    if rng.below(4) == 0 {
                         drop(std::mem::replace(&mut realm, Realm::new()));
                         conns.clear();
                         open = None;
