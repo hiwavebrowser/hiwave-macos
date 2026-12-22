@@ -457,6 +457,9 @@ mod script_module_tests;
 #[path = "tests/css_display_tests.rs"]
 mod css_display_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/anon_text_box_tests.rs"]
+mod anon_text_box_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/computed_display_tests.rs"]
 mod computed_display_tests;
 #[cfg(test)]
@@ -1559,9 +1562,6 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
-#[cfg(all(test, feature = "headless"))]
-#[path = "tests/anon_text_box_tests.rs"]
-mod anon_text_box_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
