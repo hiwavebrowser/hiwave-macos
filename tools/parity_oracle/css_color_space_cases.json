@@ -1,0 +1,448 @@
+{
+ "oracle": "",
+ "source": "css-color-4 / css-color-5 colours and gradient interpolation spaces; chrome is written by css_color_space_log.mjs --write (sRGB bytes over white).",
+ "colors": [
+  {
+   "value": "oklch(0.7 0.15 200)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(70% .15 200)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(50% .2 20deg)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(0.65 0.3 145)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(0.5 40% 0.5turn)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(98.5% 0 0)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(27.8% 0.033 256.848)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(0.7 0.15 none)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(1 0.2 100)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(0 0.2 100)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(1.5 0.2 100)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(.6 -0.2 100)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(0.623 0.214 259.815 / 50%)",
+   "chrome": []
+  },
+  {
+   "value": "oklab(0.6 0.1 -0.1 / 80%)",
+   "chrome": []
+  },
+  {
+   "value": "oklab(60% 25% -25%)",
+   "chrome": []
+  },
+  {
+   "value": "oklab(1 0.1 0.1)",
+   "chrome": []
+  },
+  {
+   "value": "lab(50% 40 59.5)",
+   "chrome": []
+  },
+  {
+   "value": "lab(50 40 59.5)",
+   "chrome": []
+  },
+  {
+   "value": "lab(29.2345% 39.3825 20.0664)",
+   "chrome": []
+  },
+  {
+   "value": "lab(100% 50 50)",
+   "chrome": []
+  },
+  {
+   "value": "lab(0 50 50)",
+   "chrome": []
+  },
+  {
+   "value": "lab(50% 100% -100%)",
+   "chrome": []
+  },
+  {
+   "value": "lch(52.2345% 72.2 56.2)",
+   "chrome": []
+  },
+  {
+   "value": "lch(50% 100% 270)",
+   "chrome": []
+  },
+  {
+   "value": "lch(29% 45 none)",
+   "chrome": []
+  },
+  {
+   "value": "lch(100% 60 40)",
+   "chrome": []
+  },
+  {
+   "value": "color(display-p3 1 0 0)",
+   "chrome": []
+  },
+  {
+   "value": "color(display-p3 0.5 0.4 0.3)",
+   "chrome": []
+  },
+  {
+   "value": "color(display-p3 0 1 0 / .5)",
+   "chrome": []
+  },
+  {
+   "value": "color(srgb 1 0.5 0)",
+   "chrome": []
+  },
+  {
+   "value": "color(srgb 100% 50% 0%)",
+   "chrome": []
+  },
+  {
+   "value": "color(srgb-linear 0.5 0.2 0.1)",
+   "chrome": []
+  },
+  {
+   "value": "color(a98-rgb 0.5 0.4 0.3)",
+   "chrome": []
+  },
+  {
+   "value": "color(prophoto-rgb 0.5 0.4 0.3)",
+   "chrome": []
+  },
+  {
+   "value": "color(rec2020 0.5 0.4 0.3)",
+   "chrome": []
+  },
+  {
+   "value": "color(rec2020 0.05 0.04 0.03)",
+   "chrome": []
+  },
+  {
+   "value": "color(xyz 0.3 0.4 0.2)",
+   "chrome": []
+  },
+  {
+   "value": "color(xyz-d50 0.3 0.4 0.2)",
+   "chrome": []
+  },
+  {
+   "value": "color(xyz-d65 0.3 0.4 0.2)",
+   "chrome": []
+  },
+  {
+   "value": "color(srgb 1.2 -0.2 0.5)",
+   "chrome": []
+  },
+  {
+   "value": "color(srgb none 0.5 0)",
+   "chrome": []
+  },
+  {
+   "value": "color(srgb 1 0)",
+   "chrome": []
+  },
+  {
+   "value": "color(nope 1 0 0)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(0.7, 0.15, 200)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(0.7 0.15)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(0.7 0.15 20%)",
+   "chrome": []
+  },
+  {
+   "value": "oklab(0.7 0.15 20deg)",
+   "chrome": []
+  },
+  {
+   "value": "OKLCH(0.7 0.15 200)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(calc(0.5 + 0.2) calc(0.3 / 2) calc(100 * 2))",
+   "chrome": []
+  },
+  {
+   "value": "oklch(calc(50% + 20%) 0.15 200)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from red r g b)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from red r g b / 50%)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from #336699 b g r)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from #336699 calc(r + 40) g calc(b / 2))",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from #33669980 r g b)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from #33669980 r g b / calc(alpha / 2))",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from #336699 50% g b)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from rgb(10 20 30) r g b / alpha)",
+   "chrome": []
+  },
+  {
+   "value": "hsl(from #08f h s calc(l + 20))",
+   "chrome": []
+  },
+  {
+   "value": "hsl(from #08f h s calc(l + 20%))",
+   "chrome": []
+  },
+  {
+   "value": "hsl(from red calc(h + 120) s l)",
+   "chrome": []
+  },
+  {
+   "value": "hwb(from #336699 h w calc(b + 10))",
+   "chrome": []
+  },
+  {
+   "value": "oklch(from #336699 l c h)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(from #336699 calc(l + .2) c h)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(from #336699 l c calc(h + 90))",
+   "chrome": []
+  },
+  {
+   "value": "oklch(from oklch(0.7 0.15 200) l c h / 50%)",
+   "chrome": []
+  },
+  {
+   "value": "oklab(from #336699 l a b)",
+   "chrome": []
+  },
+  {
+   "value": "lab(from #336699 l a b)",
+   "chrome": []
+  },
+  {
+   "value": "lab(from #336699 calc(l * .5) a b)",
+   "chrome": []
+  },
+  {
+   "value": "lch(from #336699 l c h)",
+   "chrome": []
+  },
+  {
+   "value": "color(from #336699 srgb r g b)",
+   "chrome": []
+  },
+  {
+   "value": "color(from #336699 display-p3 r g b)",
+   "chrome": []
+  },
+  {
+   "value": "color(from #336699 xyz x y z)",
+   "chrome": []
+  },
+  {
+   "value": "color(from red srgb-linear r g b / .5)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from red x g b)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from nope r g b)",
+   "chrome": []
+  },
+  {
+   "value": "rgb(from red r, g, b)",
+   "chrome": []
+  },
+  {
+   "value": "oklch(from rgb(from red r g b) l c h)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in lab, red 50%, blue)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in lch, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in oklch, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in oklab, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in hwb, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in xyz-d50, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in display-p3, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in oklab, oklch(0.7 0.15 200) 30%, white)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in oklab, oklch(0.623 0.214 259.815) 10%, transparent)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in oklch, oklch(0.7 0.15 none), blue)",
+   "chrome": []
+  },
+  {
+   "value": "color-mix(in srgb, color(display-p3 0 1 0), red)",
+   "chrome": []
+  },
+  {
+   "value": "hwb(194 0% 20%)",
+   "chrome": []
+  }
+ ],
+ "gradients": [
+  {
+   "value": "linear-gradient(to right, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(in oklab to right, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in oklab, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in oklab, red 0%, blue 100%)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(90deg in oklch, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(in oklch longer hue 90deg, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in hsl, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in hsl longer hue, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in srgb, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in srgb-linear, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in lab, red, lime, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in oklab, red 20px, blue 80px)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in oklab, red, transparent)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in oklab, red 20%, lime, blue 90%)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right, oklch(0.628 0.2577 29.23), oklch(0.452 0.3132 264.05))",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right, red, oklch(0.452 0.3132 264.05))",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right, color-mix(in srgb, red, red), blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right, hsl(0 100% 50%), rgb(0 0 255))",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in nope, red, blue)",
+   "chrome": []
+  },
+  {
+   "value": "linear-gradient(to right in oklab longer hue, red, blue)",
+   "chrome": []
+  }
+ ]
+}

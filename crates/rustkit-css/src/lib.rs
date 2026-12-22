@@ -4267,7 +4267,8 @@ impl Stylesheet {
 }
 
 pub mod background;
-mod color_mix;
+mod color_space;
+pub use color_space::{is_modern_color, Interpolation};
 pub mod mask;
 pub use mask::Mask;
 
@@ -4496,12 +4497,12 @@ pub fn parse_color(value: &str) -> Option<Color> {
         return Some(Color::new(r, g, b, a));
     }
 
-    if value.starts_with("color-mix(") {
-        return color_mix::parse_color_mix(&value.to_lowercase());
-    }
-
+    // color-mix(), lab(), oklch(), color(), and relative colours; then
     // rgb() / rgba() / hsl() / hsla(), comma or space syntax
     let lower = value.to_ascii_lowercase();
+    if let Some(wide) = color_space::parse_wide(&lower) {
+        return Some(wide.to_color());
+    }
     if lower.starts_with("hwb(") {
         return color_fn::parse_hwb(&lower);
     }

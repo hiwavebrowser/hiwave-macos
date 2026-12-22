@@ -380,8 +380,8 @@ fn a_font_shorthand_takes_an_angle_only_after_oblique() {
     }
 }
 
-// A colour RustKit cannot resolve yet (`currentcolor`, `oklch()`,
-// `color()` ...) is still a VALID colour: the shorthand is kept and its
+// A colour RustKit cannot resolve yet (`currentcolor`, `light-dark()`,
+// an unread `mod()`) is still a VALID colour: the shorthand is kept and its
 // other parts apply, the colour itself is left unpainted. Space-syntax
 // and percent `rgb()`/`hsl()` used to be in this list; they resolve now
 // (Chromium 143's computed values).
@@ -395,6 +395,9 @@ fn a_border_shorthand_with_an_unresolved_colour_keeps_width_and_style() {
         ("border", "1px solid rgba(0,0,0,10%)", rustkit_css::Color::new(0, 0, 0, 0.1)),
         ("border", "1px solid rgb(100%,0%,0%)", rustkit_css::Color::new(255, 0, 0, 1.0)),
         ("border", "1px solid hsl(210 40% 96%)", rustkit_css::Color::new(241, 245, 249, 1.0)),
+        ("border", "1px solid hwb(0 0% 0%)", rustkit_css::Color::new(255, 0, 0, 1.0)),
+        ("border", "1px solid color(srgb 0 0 1)", rustkit_css::Color::new(0, 0, 255, 1.0)),
+        ("border", "1px solid oklch(0 0.1 200 / 50%)", rustkit_css::Color::new(0, 0, 0, 0.5)),
     ] {
         let mut s = ComputedStyle::default();
         e.lctx.apply_style_property(&mut s, property, "4px dashed red");
@@ -404,11 +407,9 @@ fn a_border_shorthand_with_an_unresolved_colour_keeps_width_and_style() {
     }
     for (property, value) in [
         ("border", "1px solid currentColor"),
-        ("border", "1px solid oklch(0.7 0.1 200)"),
-        ("border", "1px solid lab(50% 40 59)"),
-        ("border", "1px solid hwb(0 0% 0%)"),
-        ("border", "1px solid color(display-p3 1 0 0)"),
-        ("border", "1px solid color-mix(in lab, red 50%, blue)"),
+        ("border", "1px solid light-dark(red, blue)"),
+        ("border", "1px solid oklch(mod(3, 2) 0.1 200)"),
+        ("border", "1px solid color-mix(in lab, currentcolor 50%, blue)"),
     ] {
         let mut s = ComputedStyle::default();
         e.lctx.apply_style_property(&mut s, property, "4px dashed red");

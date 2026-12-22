@@ -5354,6 +5354,10 @@ mod page_script_tests;
 
 
 #[cfg(test)]
+#[path = "tests/color_space_tests.rs"]
+mod color_space_tests;
+
+#[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
 mod style_share_tests;
 

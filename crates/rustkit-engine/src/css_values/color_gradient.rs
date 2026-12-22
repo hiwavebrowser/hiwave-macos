@@ -13,6 +13,102 @@ pub(crate) fn parse_color(value: &str) -> Option<rustkit_css::Color> {
 /// Parse a CSS gradient value (linear-gradient or radial-gradient).
 pub(crate) fn parse_gradient(value: &str) -> Option<rustkit_css::Gradient> {
     let value = value.trim();
+    let args = value.split_once("gradient(").and_then(|(_, rest)| rest.strip_suffix(')'))?;
+    let mut parts = split_by_comma(args);
+    // `in <space> [<method> hue]?` stands beside the direction or shape.
+    let first = parts.first()?.to_ascii_lowercase();
+    let mut words = split_top_level_whitespace(&first);
+    let (plain, named) = match words.iter().position(|w| *w == "in") {
+        Some(at) => {
+            let len = if words.get(at + 3) == Some(&"hue") { 4 } else { 2 };
+            let phrase: Vec<&str> = words.drain(at..(at + len).min(words.len())).collect();
+            let named = rustkit_css::Interpolation::parse(&phrase.join(" "))?;
+            let rest = words.join(" ");
+            parts.remove(0);
+            let name = &value[..value.len() - args.len() - 1];
+            let head = if rest.is_empty() { rest } else { format!("{rest},") };
+            (parse_plain_gradient(&format!("{name}{head}{})", parts.join(",")))?, Some(named))
+        }
+        None => (parse_plain_gradient(value)?, None),
+    };
+    // Between colours that are not all legacy sRGB ones the default is oklab
+    // (css-color-4 §12).
+    let modern = || parts.iter().any(|p| rustkit_css::is_modern_color(p));
+    let how = named.or_else(|| modern().then_some(rustkit_css::Interpolation::OKLAB));
+    Some(match how.filter(|how| !how.is_srgb()) {
+        Some(how) => interpolated_in(plain, how),
+        None => plain,
+    })
+}
+
+/// `gradient`, whose stops the painter joins in sRGB, with stops added so
+/// that the colours between the declared ones follow `how`.
+fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interpolation) -> rustkit_css::Gradient {
+    use rustkit_css::{ColorStop, StopPosition};
+    /// Pieces per pair of stops: enough that a full turn of hue is smooth.
+    const PIECES: usize = 24;
+    let stops = match &mut gradient {
+        rustkit_css::Gradient::Linear(g) => &mut g.stops,
+        rustkit_css::Gradient::Radial(g) => &mut g.stops,
+        rustkit_css::Gradient::Conic(g) => &mut g.stops,
+    };
+    let percent = |s: &ColorStop| !matches!(s.position, Some(StopPosition::Pixels(_)));
+    if stops.len() < 2 {
+        return gradient;
+    }
+    if stops.iter().all(percent) {
+        // Place the stops with no position of their own (css-images-3 §3.4.3).
+        let at = |s: &ColorStop| match s.position {
+            Some(StopPosition::Percent(p)) => Some(p),
+            _ => None,
+        };
+        let mut places: Vec<Option<f32>> = stops.iter().map(at).collect();
+        let last = places.len() - 1;
+        places[0].get_or_insert(0.0);
+        places[last].get_or_insert(1.0);
+        let (mut from, mut highest) = (0, f32::MIN);
+        for i in 0..=last {
+            let Some(p) = places[i] else { continue };
+            highest = highest.max(p);
+            places[i] = Some(highest);
+            let start = places[from].unwrap_or(0.0);
+            for k in from + 1..i {
+                places[k] = Some(start + (highest - start) * (k - from) as f32 / (i - from) as f32);
+            }
+            from = i;
+        }
+        for (stop, place) in stops.iter_mut().zip(places) {
+            stop.position = place.map(StopPosition::Percent);
+        }
+    }
+    let mut out = Vec::with_capacity(stops.len() * PIECES);
+    for pair in stops.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        out.push(a.clone());
+        let between = |t: f32| match (&a.position, &b.position) {
+            (Some(StopPosition::Percent(p)), Some(StopPosition::Percent(q))) if q > p => {
+                Some(StopPosition::Percent(p + (q - p) * t))
+            }
+            (Some(StopPosition::Pixels(p)), Some(StopPosition::Pixels(q))) if q > p => {
+                Some(StopPosition::Pixels(p + (q - p) * t))
+            }
+            // A percentage beside a length needs the gradient's size: the
+            // pair stays joined in sRGB.
+            _ => None,
+        };
+        for i in 1..PIECES {
+            let t = i as f32 / PIECES as f32;
+            if let Some(position) = between(t) {
+                out.push(ColorStop { color: how.mix(a.color, b.color, t as f64), position: Some(position) });
+            }
+        }
+    }
+    out.extend(stops.last().cloned());
+    *stops = out;
+    gradient
+}
+
+fn parse_plain_gradient(value: &str) -> Option<rustkit_css::Gradient> {
 
     // Linear gradients
     if value.starts_with("linear-gradient(") && value.ends_with(')') {
