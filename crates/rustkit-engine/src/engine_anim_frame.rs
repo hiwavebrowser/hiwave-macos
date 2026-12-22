@@ -513,20 +513,16 @@ impl Engine {
                 .unwrap()
                 .host_bounds(view.viewhost_id)?
         };
+        let bounds = self.enter_zoom(id, bounds);
 
-        debug!(
-            ?id,
-            width = bounds.width,
-            height = bounds.height,
-            "Performing layout"
-        );
+        debug!(?id, width = bounds.0, height = bounds.1, "Performing layout");
 
         // Inline <svg> subtrees parse into svg_cache before the tree build,
         // which only looks the documents up; the author paint declarations
         // go first, since they are part of the markup that is parsed.
         {
             let _svg = relayout_cause::time_stage(relayout_cause::Stage::Svg);
-            self.cache_svg_paint_styles(&document, id, Some((bounds.width as f32, bounds.height as f32)));
+            self.cache_svg_paint_styles(&document, id, Some(bounds));
             self.lctx.cache_inline_svgs(&document, self.views.get(&id).map(|v| &*v.lay));
         }
 
@@ -541,7 +537,7 @@ impl Engine {
         // laid-out tree, and builds no more of the page than the elements
         // that gained or lost the pseudo-class.
         if restyle_only
-            && self.repaint_restyled(id, &document, &external_stylesheets, (bounds.width, bounds.height))?
+            && self.repaint_restyled(id, &document, &external_stylesheets, bounds)?
         {
             return Ok(true);
         }
@@ -556,7 +552,7 @@ impl Engine {
         // with a partial count and prevent the next measured edit from
         // retaining a large tree. Validate the forced tree first instead.
         if let Some(written) = script_roots.filter(|_| forced.is_none()) {
-            if self.repaint_script_restyled(id, &document, &external_stylesheets, (bounds.width, bounds.height), written)? {
+            if self.repaint_script_restyled(id, &document, &external_stylesheets, bounds, written)? {
                 return Ok(true);
             }
         }
@@ -575,7 +571,7 @@ impl Engine {
         let reuse = forced.and_then(|forced| {
             let building = self.build_view(id);
             let view = self.views.get(&id)?;
-            let outcome = forced.reuse_outcome(&self.lctx, &view.lay, &document, &building, (bounds.width, bounds.height));
+            let outcome = forced.reuse_outcome(&self.lctx, &view.lay, &document, &building, bounds);
             forced_reuse::note(outcome);
             (outcome == "hit").then_some(forced)
         });
@@ -620,7 +616,7 @@ impl Engine {
                     (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
                 });
                 let styles = root_restyle::Publication::begin(
-                    &self.lctx, &building, &document, (bounds.width, bounds.height), root_styles,
+                    &self.lctx, &building, &document, bounds, root_styles,
                 );
                 let prior = styles.as_ref().filter(|p| p.can_repaint()).and_then(|_| {
                     let layout = self.views.get_mut(&id)?.layout.take()?;
@@ -632,7 +628,7 @@ impl Engine {
                     &document,
                     &external_stylesheets,
                     javascript_enabled,
-                    (bounds.width, bounds.height),
+                    bounds,
                 );
                 repainted = retaining.as_ref().is_some_and(|lay| lay.script_walked.get().is_some());
                 drop(styles);
@@ -642,7 +638,7 @@ impl Engine {
                     if before == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
                         && forced_reuse::animations_refuse(lay).is_none() && lay.script_unlaid.borrow().is_some()
                     {
-                        let stamp = forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, (bounds.width, bounds.height));
+                        let stamp = forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, bounds);
                         *lay.forced_splice_stamp.borrow_mut() = numbers.map(|n| forced_reuse::SpliceBase {
                             stamp, spans: n.current, layout: Rc::downgrade(&built),
                         });
@@ -652,7 +648,7 @@ impl Engine {
                 // Verify: the tree that would have been painted, against the full build.
                 if let (Some(kept), Some(view)) = (reuse, self.views.get(&id)) {
                     stamp_element_scrolls(&built, &view.lay.element_scrolls);
-                    built.stamp_sticky((bounds.width as f32, bounds.height as f32));
+                    built.stamp_sticky(bounds);
                     match first_box_difference(&kept.tree, &built, &mut Vec::new()) {
                         None => forced_reuse::note("verify:same"),
                         Some(difference) => {
@@ -704,7 +700,7 @@ impl Engine {
         if let Some(view) = self.views.get(&id) {
             if measured_scroll.is_none() {
                 stamp_element_scrolls(&root_box, &view.lay.element_scrolls);
-                root_box.stamp_sticky((bounds.width as f32, bounds.height as f32));
+                root_box.stamp_sticky(bounds);
             }
             root_box.stamp_sticky_shifts(view.scroll_offset);
         }
@@ -734,7 +730,7 @@ impl Engine {
         // Update max scroll offset based on content size
         let max_scroll_y = measured_scroll.unwrap_or_else(|| {
             let html_clips = self.views.get(&id).is_some_and(|v| v.lay.html_clips.get());
-            (scrollable_bottom(&root_box, html_clips) - bounds.height as f32).max(0.0)
+            (scrollable_bottom(&root_box, html_clips) - bounds.1).max(0.0)
         });
 
         // Store
@@ -753,7 +749,7 @@ impl Engine {
             focused: view.doc.lay.focused_node.get().map(|node| node.raw()),
             focus_chain: view.doc.lay.focus_chain.borrow().clone(),
             focus_visible: view.doc.lay.focus_visible.get(),
-            size: (bounds.width, bounds.height),
+            size: bounds,
         });
         // Script reads of geometry (getBoundingClientRect, offsetWidth, ...)
         // answer from this layout, measured on the first read.
@@ -1023,7 +1019,7 @@ impl Engine {
         id: EngineViewId,
         document: &Document,
         external_stylesheets: &[Stylesheet],
-        size: (u32, u32),
+        size: (f32, f32),
         written: Vec<usize>,
     ) -> Result<bool, EngineError> {
         let miss = |why: &str| {
@@ -1368,7 +1364,7 @@ impl Engine {
         id: EngineViewId,
         document: &Document,
         external_stylesheets: &[Stylesheet],
-        size: (u32, u32),
+        size: (f32, f32),
     ) -> Result<bool, EngineError> {
         let miss = |why: &str| {
             debug!(?id, why, "Pointer restyle needs a layout");
@@ -1754,12 +1750,13 @@ impl Engine {
             return miss("an svg paint transition runs");
         }
         let size = match view.headless_bounds {
-            Some(b) => (b.width, b.height),
+            Some(b) => b,
             None => match self.presenter.as_mut().map(|p| p.host_bounds(view.viewhost_id)) {
-                Some(Ok(b)) => (b.width, b.height),
+                Some(Ok(b)) => b,
                 _ => return miss("no bounds"),
             },
         };
+        let size = self.enter_zoom(id, size);
         let view = &self.views[&id];
         if with.size != size {
             return miss("resized");
@@ -1878,7 +1875,8 @@ impl Engine {
             url: view.and_then(|v| v.url.clone()),
             base_url: view.and_then(|v| v.base_url()),
             viewport: self.view_viewport(id),
-            dpr: self.config.device_pixel_ratio,
+            scale: view.map_or(1.0, ViewState::device_scale),
+            dpr: self.config.device_pixel_ratio * view.map_or(1.0, ViewState::device_scale),
             focus: view.and_then(|v| v.lay.focused_node.get()),
             external_sheets: view.map(|v| v.external_stylesheets.clone()).unwrap_or_default(),
             external_sheet_owners: view.map(|v| v.external_sheet_owners.clone()).unwrap_or_default(),

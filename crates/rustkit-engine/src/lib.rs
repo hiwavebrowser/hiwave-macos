@@ -171,6 +171,8 @@ mod painted_region_tests;
 mod transparent_frame_tests;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use presenter::WindowSurface;
+mod page_zoom;
+pub use page_zoom::{zoom_step_down, zoom_step_up, SiteZooms};
 mod page_protocol;
 pub use page_protocol::{
     connect, content_turn_wait, LiveClock, DevtoolsAnswer, DevtoolsQuery, DialogReply, LoadState, PageCmd, PageEndpoint,
@@ -1178,6 +1180,9 @@ mod hidden_tiles_build_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/retained_style_tests.rs"]
 mod retained_style_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/page_zoom_tests.rs"]
+mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/paint_only_web_font_tests.rs"]
 mod paint_only_web_font_tests;
@@ -2429,6 +2434,12 @@ struct ViewState {
     page_audible: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
+    /// The page zoom (#988, `page_zoom`): points per CSS px. A frame has its page's.
+    zoom: f32,
+    /// Device px per point: the display's scale.
+    backing: f32,
+    /// A frame's view: its bounds are CSS px, not the window's.
+    bounds_are_css: bool,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
     /// the next live turn lays out once, at these, and fires `resize`.
     pending_resize: Option<Bounds>,
@@ -2841,6 +2852,9 @@ pub struct EngineConfig {
     /// A cookie jar shared with other engines (MULTI-VIEW-TABS: the app's one
     /// jar for every tab). `None`: the engine's loader keeps a jar of its own.
     pub cookie_jar: Option<Arc<rustkit_net::CookieJar>>,
+    /// Each site's page zoom, shared with other engines and the app (#988): a document starts at
+    /// its site's. `None`: a view keeps the zoom it was given ([`Engine::set_view_zoom`]).
+    pub site_zooms: Option<SiteZooms>,
     /// Stop a page script that is still running when `script_budget_ms` is
     /// spent, at its next call into the host (a read or write of the
     /// document: most DOM methods; a property the bindings keep in script
@@ -2939,6 +2953,7 @@ impl Default for EngineConfig {
             frame_spares: true,
             replay_proxy: None,
             cookie_jar: None,
+            site_zooms: None,
             interrupt_scripts_at_budget: false,
             live_turn_budget_ms: 5_000,
             live_script_stop_ms: None,
@@ -3557,7 +3572,7 @@ thread_local! {
 /// holding a view borrow can use it.
 fn image_env_of(config: &EngineConfig, viewport: Option<(f32, f32)>) -> image_source::Env {
     let (w, h) = viewport.unwrap_or((800.0, 600.0));
-    image_source::Env { viewport_w: w, viewport_h: h, dpr: config.device_pixel_ratio.max(0.1) }
+    image_source::Env { viewport_w: w, viewport_h: h, dpr: (config.device_pixel_ratio * rustkit_css::device_scale::get()).max(0.1) }
 }
 
 /// Opens a turn of script on `bindings` for the watchdog, which stops it
@@ -4400,6 +4415,9 @@ impl Engine {
             page_hidden: false,
             page_audible: false,
             headless_bounds,
+            zoom: 1.0,
+            backing: 1.0,
+            bounds_are_css: false,
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
@@ -4614,11 +4632,12 @@ impl Engine {
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
         let is_headless = view.headless_bounds.is_some();
+        let backing = view.backing;
 
-        debug!(?id, ?bounds, is_headless, "Resizing view");
+        debug!(?id, ?bounds, is_headless, backing, "Resizing view");
 
         if let Some(presenter) = self.presenter.as_mut() {
-            presenter.apply_bounds(viewhost_id, is_headless, bounds)?;
+            presenter.apply_bounds(viewhost_id, is_headless, bounds, backing)?;
         }
 
         if is_headless {
@@ -4669,12 +4688,13 @@ impl Engine {
             self.relayout_for(id, RelayoutCause::Resize)?;
         }
 
+        let css = self.enter_zoom(id, bounds);
         if let Some(view) = self.views.get_mut(&id) {
             // As `fire_mouse`: a document being left hears no `resize`;
             // `innerWidth`/`innerHeight` are kept current all the same.
             let leaving = view.control.stops_all();
             if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
-                let sized = bindings.set_dimensions(bounds.width as f64, bounds.height as f64);
+                let sized = bindings.set_dimensions(page_zoom::whole_px(css.0), page_zoom::whole_px(css.1));
                 if leaving {
                     debug!(?id, "Resize event not dispatched: the document is being left");
                 } else {

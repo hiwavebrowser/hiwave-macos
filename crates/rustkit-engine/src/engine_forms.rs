@@ -687,7 +687,7 @@ impl Engine {
                 .host_bounds(view.viewhost_id)
                 .ok()?,
         };
-        Some((bounds.width as f32, bounds.height as f32))
+        Some(view.css_size(bounds))
     }
 
     /// Same, against a named view. Used where the build scope has already

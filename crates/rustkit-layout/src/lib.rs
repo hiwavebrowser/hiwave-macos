@@ -33,7 +33,7 @@ mod pass_memo;
 mod retained_text;
 mod paint;
 pub use paint::{
-    background_tiles, clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains,
+    background_tiles, clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains, scale_commands,
     tint_mask_commands, BackgroundRepeat, BackgroundSize, BorderRadius, CornerRadius,
     DisplayCommand, DisplayList, ImageDrawRect, ObjectFit, TextDecorationStyleValue,
 };

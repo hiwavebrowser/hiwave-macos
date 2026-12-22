@@ -882,11 +882,13 @@ impl Engine {
         let title = document.title();
 
         // Store in view
+        let site_zoom = self.site_zoom(Some(&url), self.views.get(&id).is_some_and(|view| view.app_owned));
         let view = self
             .views
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.zoom = site_zoom.unwrap_or(view.zoom);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc(
@@ -1031,12 +1033,13 @@ impl Engine {
 
             // `window.innerWidth/innerHeight` are this view's size, not the
             // bindings' 800x600 placeholder: pages pick layouts from them.
-            if let Some((width, height)) = self.view_viewport(id) {
+            if let Some(bounds) = self.stored_viewport_bounds(id) {
+                let (width, height) = self.enter_zoom(id, bounds);
                 bindings
-                    .set_dimensions(width as f64, height as f64)
+                    .set_dimensions(page_zoom::whole_px(width), page_zoom::whole_px(height))
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
                 if let Some(view) = self.views.get_mut(&id) {
-                    view.announced_viewport = Some((width as u32, height as u32));
+                    view.announced_viewport = Some((bounds.width, bounds.height));
                 }
             }
 
@@ -1462,11 +1465,13 @@ impl Engine {
         let title = document.title();
 
         // Store in view
+        let site_zoom = self.site_zoom(Some(&url), self.views.get(&id).is_some_and(|view| view.app_owned));
         let view = self
             .views
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.zoom = site_zoom.unwrap_or(view.zoom);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc("document-replace", "url=about:blank");
@@ -1563,12 +1568,13 @@ impl Engine {
 
             // `window.innerWidth/innerHeight` are this view's size, not the
             // bindings' 800x600 placeholder: pages pick layouts from them.
-            if let Some((width, height)) = self.view_viewport(id) {
+            if let Some(bounds) = self.stored_viewport_bounds(id) {
+                let (width, height) = self.enter_zoom(id, bounds);
                 bindings
-                    .set_dimensions(width as f64, height as f64)
+                    .set_dimensions(page_zoom::whole_px(width), page_zoom::whole_px(height))
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
                 if let Some(view) = self.views.get_mut(&id) {
-                    view.announced_viewport = Some((width as u32, height as u32));
+                    view.announced_viewport = Some((bounds.width, bounds.height));
                 }
             }
 

@@ -2,14 +2,14 @@ use crate::{
     button_box_sides, measure_text_advanced, BoxType, FormControlType, LayoutBox, Position,
     TextMetrics,
 };
-use rustkit_css::{BorderStyle, ComputedStyle, Float, Length};
+use rustkit_css::{device_scale as device, BorderStyle, ComputedStyle, Float, Length};
 
 thread_local! {
     /// Memo for [`normal_line_height`]: shaping a probe glyph per box per layout
     /// pass showed up as real time, and the answer only depends on the font.
     /// HASHER-SWAP: keyed by a font family string, so seeded.
     static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<
-        crate::hashers::SeededMap<(String, u32, u16, u8), f32>,
+        crate::hashers::SeededMap<(String, u32, u16, u8, u32), f32>,
     > = std::cell::RefCell::new(crate::hashers::SeededMap::default());
 }
 
@@ -49,6 +49,7 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
         font_size.to_bits(),
         style.font_weight.0,
         style.font_style as u8,
+        device::key(),
     );
     if let Some(px) = NORMAL_LINE_HEIGHT_CACHE.with(|c| c.borrow().get(&key).copied()) {
         return px;
@@ -76,7 +77,7 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
 /// all three; Arial at 16px is 14.48 + 3.39 + 0.52 = 18 in Chrome, and
 /// 17.52 when the gap rides unrounded).
 pub(crate) fn used_font_line_height(m: &TextMetrics) -> f32 {
-    m.ascent.round() + m.descent.round() + m.leading.round()
+    device::round(m.ascent) + device::round(m.descent) + device::round(m.leading)
 }
 
 
@@ -152,8 +153,8 @@ pub fn run_line_height(style: &ComputedStyle, font_size: f32, metrics: &TextMetr
 /// The leading is SIGNED (see `half_leading`): a `line-height: 1` heading with
 /// a taller content area seats its baseline above where a zero floor put it.
 pub(crate) fn blink_baseline_offset(line_height: f32, ascent: f32, descent: f32) -> f32 {
-    let (ascent, descent) = (ascent.round(), descent.round());
-    half_leading(line_height, ascent, descent).floor() + ascent
+    let (ascent, descent) = (device::round(ascent), device::round(descent));
+    device::floor(half_leading(line_height, ascent, descent)) + ascent
 }
 
 /// Half-leading of a line: half of `line-height` minus the content area
@@ -543,7 +544,7 @@ impl LayoutBox {
                 let [top, _, bottom, _] = self.drop_down_edges(font_size);
                 let height = self.dimensions.content.height;
                 let content = (height - top - bottom).max(0.0);
-                let baseline = (top + (content - (ascent + descent)) / 2.0 + ascent).floor();
+                let baseline = device::floor(top + (content - (ascent + descent)) / 2.0 + ascent);
                 return (height - baseline).max(0.0) + self.dimensions.margin.bottom;
             }
         }
@@ -635,9 +636,9 @@ impl LayoutBox {
         // area puts the rect above its slot (CSS2 §10.8.1), and the align
         // pass reads the slot as rect - half-leading, so the shift must be
         // applied for a negative value too or the line's baseline moves.
-        let (ascent, descent) = (ascent.round(), descent.round());
+        let (ascent, descent) = (device::round(ascent), device::round(descent));
         let content = ascent + descent;
-        let half_leading = half_leading(line_height, ascent, descent).floor();
+        let half_leading = device::floor(half_leading(line_height, ascent, descent));
         (content, half_leading)
     }
 
@@ -692,7 +693,7 @@ impl LayoutBox {
         };
         let (ascent, descent) = Self::content_area_extents(s);
         let line_h = resolve_line_height(s, fs);
-        let above = ascent + ((line_h - (ascent + descent)) / 2.0).floor();
+        let above = ascent + device::floor((line_h - (ascent + descent)) / 2.0);
         (above, (line_h - above).max(0.0))
     }
 
@@ -706,9 +707,9 @@ impl LayoutBox {
         };
         let m = measure_text_advanced("x", &s.font_family, fs, s.font_weight, s.font_style);
         if m.ascent > 0.0 {
-            (m.ascent.round(), m.descent.round())
+            (device::round(m.ascent), device::round(m.descent))
         } else {
-            ((fs * 0.8).round(), (fs * 0.2).round())
+            (device::round(fs * 0.8), device::round(fs * 0.2))
         }
     }
 
@@ -837,7 +838,7 @@ impl LayoutBox {
             // inner baseline is a stack of line boxes plus a text ascent
             // whose fraction belongs BELOW it (a wrapped 2 x 18px label reads
             // 31.54 here; Blink's is 18 + 13 = 31).
-            (self.inline_block_baseline_y()? - top + 0.01).floor()
+            device::floor(self.inline_block_baseline_y()? - top + 0.01)
         } else {
             return None;
         };

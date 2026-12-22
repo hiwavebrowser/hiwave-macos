@@ -189,7 +189,7 @@ impl layout_ctx::LayoutCtx {
         let key = svg_prepass::PaintKey {
             gen: rustkit_dom::mutation_generation(),
             external: Rc::downgrade(external),
-            viewport: viewport.map(|(w, h)| (w.to_bits(), h.to_bits())),
+            viewport: viewport.map(|(w, h)| (w.to_bits(), h.to_bits(), rustkit_css::device_scale::key())),
             javascript_enabled,
             state: reads_state.then(|| state.clone()),
         };
@@ -707,7 +707,7 @@ impl layout_ctx::LayoutCtx {
         sheet_order: &[(SheetRef, String)],
         viewport: Option<(f32, f32)>,
     ) -> Rc<SvgPaintRules> {
-        let viewport_bits = viewport.map(|(w, h)| (w.to_bits(), h.to_bits()));
+        let viewport_bits = viewport.map(|(w, h)| (w.to_bits(), h.to_bits(), rustkit_css::device_scale::key()));
         {
             let mut prepass = self.svg_prepass.borrow_mut();
             // A set whose `<link>` sheets are gone can never match again.
@@ -907,7 +907,8 @@ pub(crate) fn selector_members(selector: &str) -> Rc<Vec<SelectorMember>> {
 pub(crate) struct SvgPaintRules {
     pub(crate) inline: Vec<Rc<Stylesheet>>,
     pub(crate) external: std::rc::Weak<Vec<Stylesheet>>,
-    pub(crate) viewport: Option<(u32, u32)>,
+    /// Width, height and page zoom, as bits.
+    pub(crate) viewport: Option<(u32, u32, u32)>,
     /// The sheets' cascade order and link media (`sheet_document_order`).
     pub(crate) order: Vec<(SheetRef, String)>,
     /// The sheets that count, copied with their `@layer` ranks assigned (`Rule::layer_order`); empty when no

@@ -576,8 +576,7 @@ impl Engine {
         let view = self.views.get(&id)?;
         let document = view.document.clone()?;
         let building = self.build_view(id);
-        let (width, height) = building.viewport?;
-        let bounds = (width as u32, height as u32);
+        let bounds = building.viewport?;
         let lctx = self.lctx.clone();
         let lay = view.lay.clone();
         let sheets = view.external_stylesheets.clone();

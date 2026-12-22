@@ -40,6 +40,7 @@ pub(crate) fn same_frame(
         && previous.scroll_offset == next.scroll_offset
         && previous.max_scroll_offset == next.max_scroll_offset
         && previous.laid_out_for == next.laid_out_for
+        && (previous.zoom, previous.backing) == (next.zoom, next.backing)
         && previous.canvas == next.canvas
         && previous.modal_popup == next.modal_popup
         && previous.root_scrollbar == next.root_scrollbar
@@ -122,7 +123,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else { return false };
         let Some(frame) = view.presented.as_ref() else { return false };
         frame.generation == view.frame_generation
-            && frame.scroll_offset == view.scroll_offset
+            && frame.scroll_offset == page_zoom::scale_point(view.scroll_offset, view.zoom)
             && view.pending_resize.is_none()
             && self
                 .presenter
@@ -214,6 +215,7 @@ impl Engine {
         self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
+        let scale = view.device_scale();
         let display_list = view.display_list.clone();
 
         info!(?id, path, "Capturing frame");
@@ -221,7 +223,7 @@ impl Engine {
         self.presenter
             .as_mut()
             .unwrap()
-            .capture_frame(viewhost_id, display_list.as_deref(), path)
+            .capture_frame(viewhost_id, display_list.as_deref(), scale, path)
     }
 
 
@@ -322,6 +324,7 @@ impl Engine {
                     }
                 })
                 .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            let zoom = view.zoom;
             let commit = FrameCommit {
                 generation: view.frame_generation,
                 nav_generation: view.nav_id,
@@ -330,6 +333,8 @@ impl Engine {
                     view.layout.as_deref(),
                     view.devtools_highlight,
                 ),
+                zoom,
+                backing: view.backing,
                 wheel: if self.presenter.is_none() && !view.app_owned {
                     WheelFrame::for_page(view, self.page_commits.get(&id), step)
                 } else {
@@ -337,13 +342,16 @@ impl Engine {
                 },
                 root_scrollbar: root_scrollbar_overlay(
                     view.layout.as_deref(),
-                    view.laid_with.as_ref().map_or((0, 0), |w| w.size),
+                    view.laid_with.as_ref().map_or((0.0, 0.0), |w| w.size),
                     view.scroll_offset,
                     view.max_scroll_offset,
                 ),
-                scroll_offset: view.scroll_offset,
-                max_scroll_offset: view.max_scroll_offset,
-                laid_out_for: view.laid_with.as_ref().map_or((0, 0), |w| w.size),
+                scroll_offset: page_zoom::scale_point(view.scroll_offset, zoom),
+                max_scroll_offset: page_zoom::scale_point(view.max_scroll_offset, zoom),
+                laid_out_for: view.laid_with.as_ref().map_or((0, 0), |w| {
+                    let (width, height) = page_zoom::scale_point(w.size, zoom);
+                    (width.round() as u32, height.round() as u32)
+                }),
                 inputs: std::mem::take(&mut view.input_pending),
                 inputs_unpresented: std::mem::take(&mut view.inputs_unpresented),
                 visit: wgate::VisitTag {

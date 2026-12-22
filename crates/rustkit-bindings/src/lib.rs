@@ -4475,13 +4475,15 @@ impl DomBindings {
         window.inner_height = height;
         window.outer_width = width;
         window.outer_height = height;
+        let dpr = f64::from(rustkit_css::device_scale::get());
+        window.device_pixel_ratio = dpr;
         drop(window);
 
         let mut runtime = self.runtime.borrow_mut();
         runtime.evaluate_script(&format!(
             "window.innerWidth = {}; window.innerHeight = {}; \
-             window.outerWidth = {}; window.outerHeight = {};",
-            width, height, width, height
+             window.outerWidth = {}; window.outerHeight = {}; window.devicePixelRatio = {};",
+            width, height, width, height, dpr
         ))?;
 
         Ok(())

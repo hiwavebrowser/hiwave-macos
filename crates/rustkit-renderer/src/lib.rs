@@ -264,15 +264,15 @@ pub(crate) const PREMULTIPLIED_TEXELS: f32 = -1.0;
 /// whole texture into the box.
 pub(crate) fn image_paint_quad(
     content_box: Rect,
-    natural: (u32, u32),
+    natural: (f32, f32),
     object_fit: ObjectFit,
     object_position: (f32, f32),
     object_position_offset: (f32, f32),
 ) -> Option<(Rect, [f32; 4])> {
     object_fit.paint_quad(
         content_box,
-        natural.0 as f32,
-        natural.1 as f32,
+        natural.0,
+        natural.1,
         object_position,
         object_position_offset,
     )
@@ -637,6 +637,10 @@ pub struct Renderer {
     /// The page's scroll offset, applied while a list is executed (see
     /// `set_scroll_offset`).
     scroll_offset: (f32, f32),
+    /// See `set_scale`.
+    scale: f32,
+    /// `scroll_offset` in device px, while a list is executed.
+    drawn_scroll: (f32, f32),
     /// What the open `PushWindowSticky` runs have moved things by, and that
     /// sum outside the innermost of them.
     window_sticky: (f32, f32),
@@ -957,6 +961,8 @@ impl Renderer {
             stacking_contexts: Vec::new(),
             transform_stack: Vec::new(),
             scroll_offset: (0.0, 0.0),
+            scale: 1.0,
+            drawn_scroll: (0.0, 0.0),
             window_sticky: (0.0, 0.0),
             window_sticky_outer: Vec::new(),
             window_sticky_outside_fixed: (0.0, 0.0),
@@ -1342,6 +1348,18 @@ impl Renderer {
         self.scroll_offset = offset;
     }
 
+    /// Device px per CSS px for the lists drawn from here on (the display's scale times the page zoom).
+    /// A list, its scroll offset and its scroll index stay in CSS px; what is visible of it is scaled
+    /// as it is drawn, so glyphs are rasterised at the size they are shown at.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+    }
+
+    /// The viewport's height in the CSS px of the list.
+    fn css_viewport_height(&self) -> f32 {
+        self.viewport_size.1 as f32 / self.scale
+    }
+
     /// Address and length of the last list `execute` drew.
     pub fn last_executed_list(&self) -> (*const DisplayCommand, usize) {
         (self.last_list.0 as *const DisplayCommand, self.last_list.1)
@@ -1523,7 +1541,7 @@ impl Renderer {
     /// The translate a scrolled list is drawn in, as `set_scroll_offset`
     /// describes it: `sign` -1 for the page, +1 for a fixed run.
     fn scroll_translate(&mut self, sign: f32) {
-        let (x, y) = self.scroll_offset;
+        let (x, y) = self.drawn_scroll;
         self.push_transform([1.0, 0.0, 0.0, 1.0, sign * x, sign * y], (0.0, 0.0));
     }
 
@@ -1568,8 +1586,9 @@ impl Renderer {
         if !self.measure {
             if let Some((base, range, replacement)) = commands.panel_edit() {
                 let indexed = self.scroll_index.tracks(base);
+                let height = self.css_viewport_height();
                 let mut parts = self.scroll_index.panel_parts(
-                    base, range, replacement, self.scroll_offset.1, self.viewport_size.1 as f32,
+                    base, range, replacement, self.scroll_offset.1, height,
                 );
                 let rebuilt = !indexed && self.scroll_index.tracks(base);
                 let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
@@ -1581,13 +1600,15 @@ impl Renderer {
                 return drawn;
             }
         }
+        // A scaled list pays per command drawn, so it is indexed from the first draw.
         // Pay nothing on an initial draw at the top. When scrolling back
         // to the top, use the same index as the preceding frames.
         let indexed = self.scroll_index.tracks(list);
-        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed) {
+        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed && self.scale == 1.0) {
             return self.execute_with_overlay(commands, overlay, target);
         }
-        let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, self.viewport_size.1 as f32);
+        let height = self.css_viewport_height();
+        let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, height);
         let index_rebuilt = !indexed && self.scroll_index.tracks(list);
         let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
         parts.push(overlay);
@@ -1603,6 +1624,16 @@ impl Renderer {
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
         self.last_list = (commands.as_ptr() as usize, commands.len());
+        self.drawn_scroll = (self.scroll_offset.0 * self.scale, self.scroll_offset.1 * self.scale);
+        let scaled: Vec<Vec<DisplayCommand>>;
+        let scaled_parts: Vec<&[DisplayCommand]>;
+        let parts = if self.scale == 1.0 {
+            parts
+        } else {
+            scaled = parts.iter().map(|part| rustkit_layout::scale_commands(part, self.scale)).collect();
+            scaled_parts = scaled.iter().map(Vec::as_slice).collect();
+            &scaled_parts[..]
+        };
         let count = skipped + parts.iter().map(|p| p.len()).sum::<usize>();
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
@@ -3635,7 +3666,7 @@ impl Renderer {
             DisplayCommand::PushViewportFixed => {
                 let around = self.window_sticky;
                 if self.scrolled() || around != (0.0, 0.0) {
-                    let (x, y) = self.scroll_offset;
+                    let (x, y) = self.drawn_scroll;
                     self.push_transform([1.0, 0.0, 0.0, 1.0, x - around.0, y - around.1], (0.0, 0.0));
                 }
                 self.window_sticky_outside_fixed = around;
@@ -3651,7 +3682,7 @@ impl Renderer {
 
             // Always a transform, so the pop needs no memory of the shift.
             DisplayCommand::PushWindowSticky(rule) => {
-                let (x, y) = rule.shift(self.scroll_offset, self.window_sticky);
+                let (x, y) = rule.shift(self.drawn_scroll, self.window_sticky);
                 self.window_sticky_outer.push(self.window_sticky);
                 self.window_sticky = (self.window_sticky.0 + x, self.window_sticky.1 + y);
                 self.push_transform([1.0, 0.0, 0.0, 1.0, x, y], (0.0, 0.0));
@@ -5519,7 +5550,7 @@ impl Renderer {
         // CfT-148: "Option 1" at border + 4 on a bare select, at border +
         // padding + 4 on a padded one).
         let text_x = if menu_list {
-            text_x + MENU_LIST_LABEL_INSET
+            text_x + MENU_LIST_LABEL_INSET * self.scale
         } else {
             text_x
         };
@@ -5614,11 +5645,12 @@ impl Renderer {
     /// `padding: 8px 12px`: about 7.5 wide and 4 tall, its centre 8.75px
     /// inside the border box, whatever the author padding or font size.
     fn draw_menu_list_arrow(&mut self, rect: Rect, color: Color) {
-        let (cx, cy) = menu_list_arrow_centre(rect);
+        let z = self.scale;
+        let (cx, cy) = menu_list_arrow_centre(rect, z);
         self.process_command(&DisplayCommand::Polyline {
-            points: vec![(cx - 3.75, cy - 2.0), (cx, cy + 2.0), (cx + 3.75, cy - 2.0)],
+            points: vec![(cx - 3.75 * z, cy - 2.0 * z), (cx, cy + 2.0 * z), (cx + 3.75 * z, cy - 2.0 * z)],
             color,
-            width: 1.75,
+            width: 1.75 * z,
         });
     }
 
@@ -5671,7 +5703,7 @@ impl Renderer {
             }
             self.draw_text_with_metrics(
                 label,
-                row.x + LIST_BOX_OPTION_INSET,
+                row.x + LIST_BOX_OPTION_INSET * self.scale,
                 row.y,
                 if is_selected {
                     LIST_BOX_SELECTED_TEXT
@@ -6582,7 +6614,7 @@ impl Renderer {
         let Some((natural, premultiplied)) = self
             .texture_cache
             .get(url)
-            .map(|cached| ((cached.width, cached.height), cached.premultiplied))
+            .map(|cached| ((cached.width as f32 * self.scale, cached.height as f32 * self.scale), cached.premultiplied))
         else {
             // If image not loaded, skip (async loading handled elsewhere)
             return;
@@ -6703,7 +6735,7 @@ impl Renderer {
         tint: [f32; 4],
     ) {
         let Some(cached) = self.texture_cache.get(url) else { return };
-        let natural = (cached.width as f32, cached.height as f32);
+        let natural = (cached.width as f32 * self.scale, cached.height as f32 * self.scale);
         if repeat == BackgroundRepeat::Space {
             for (rect, uv) in background_tile_quads(container, size, position, offset, repeat, natural.0, natural.1) {
                 self.draw_background_image_tile(url, rect, uv, tint, Sampling::Clamp);
@@ -9007,7 +9039,7 @@ mod tests {
         // texture ([0, 0, 1, 1]) into the box squashed it.
         let (rect, uv) = super::image_paint_quad(
             super::Rect::new(0.0, 0.0, 140.0, 100.0),
-            (290, 100),
+            (290.0, 100.0),
             super::ObjectFit::Cover,
             (0.5, 0.5),
             (0.0, 0.0),
@@ -9026,7 +9058,7 @@ mod tests {
     fn a_fill_image_still_paints_the_whole_texture_over_the_box() {
         let (rect, uv) = super::image_paint_quad(
             super::Rect::new(5.0, 6.0, 140.0, 100.0),
-            (290, 100),
+            (290.0, 100.0),
             super::ObjectFit::Fill,
             (0.5, 0.5),
             (0.0, 0.0),
@@ -10876,8 +10908,8 @@ fn clip_polygon_to_rect(poly: &[ColorVertex], clip: Rect) -> Vec<ColorVertex> {
 }
 
 /// Centre of a drop-down's arrow in its border box `rect`.
-fn menu_list_arrow_centre(rect: Rect) -> (f32, f32) {
-    (rect.x + rect.width - 8.75, rect.y + rect.height / 2.0)
+fn menu_list_arrow_centre(rect: Rect, zoom: f32) -> (f32, f32) {
+    (rect.x + rect.width - 8.75 * zoom, rect.y + rect.height / 2.0)
 }
 
 /// Row `index` of a list box whose frame encloses `inner`.
@@ -10900,12 +10932,12 @@ mod select_paint_tests {
     #[test]
     fn the_drop_down_arrow_sits_inside_the_right_edge_at_mid_height() {
         let rect = Rect::new(156.1875, 875.0, 137.0, 19.0);
-        let (cx, cy) = menu_list_arrow_centre(rect);
+        let (cx, cy) = menu_list_arrow_centre(rect, 1.0);
         assert!((cx - 284.5).abs() <= 0.5, "arrow centre x {cx}");
         assert_eq!(cy, 884.5);
         // The same distance from the right edge on a padded 155x40 select.
         let big = Rect::new(239.45, 167.0, 155.0, 40.0);
-        let (bx, by) = menu_list_arrow_centre(big);
+        let (bx, by) = menu_list_arrow_centre(big, 1.0);
         assert_eq!(big.x + big.width - bx, rect.x + rect.width - cx);
         assert_eq!(by, 187.0);
     }
