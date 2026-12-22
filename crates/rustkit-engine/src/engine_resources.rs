@@ -2343,8 +2343,8 @@ impl Engine {
         // (plus any inline data: faces not yet loaded), then the network ones.
         let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
         let rules = self.view_font_face_rules(id);
-        let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        let local_fonts = self.load_local_web_fonts_from(base, &rules);
+        let base = self.font_base(id);
+        let local_fonts = self.load_local_web_fonts_from(base.as_ref(), &rules);
         let Some(remote_fonts) =
             nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
         else {
