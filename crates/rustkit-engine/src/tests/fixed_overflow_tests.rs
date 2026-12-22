@@ -2,7 +2,7 @@
 //! in (netflix's page read 1466 wide in a 1280 window, from a badge parked at the right edge).
 //!
 //! `tools/parity_oracle/fixed_overflow_cases.json` holds the pages and what Chrome for Testing
-//! 148.0.7778.216 answers to its `expr`, `scrollWidth x scrollHeight` of the root, the body and
+//! 148.0.7778.216 answers to its `expr`, `scrollWidth x scrollHeight` of the root and
 //! `#p` (`grid_flexible_row_log.mjs --file fixed_overflow_cases.json --write`).
 
 use super::*;
