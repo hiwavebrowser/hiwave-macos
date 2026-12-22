@@ -482,6 +482,25 @@ mod tests {
     use http::HeaderValue;
     
     #[test]
+    fn a_max_age_has_a_limit() {
+        let limit = 1 << 31;
+        for (value, seconds) in [
+            ("max-age=600", Some(600)),
+            ("public, max-age=2147483648", Some(limit)),
+            ("max-age=2147483649", Some(limit)),
+            ("max-age=18446744073709551615", Some(limit)),
+            ("max-age=99999999999999999999999", Some(limit)),
+            ("max-age=-1", None),
+            ("max-age=1e3", None),
+            ("max-age=", None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("cache-control", HeaderValue::from_static(value));
+            assert_eq!(parse_cache_control(&headers), seconds.map(Duration::from_secs), "{value}");
+        }
+    }
+
+    #[test]
     fn test_cache_put_get() {
         let cache = MemoryCache::new();
         let key = CacheKey::new(&Url::parse("https://example.com/test.css").unwrap());

@@ -2410,6 +2410,21 @@ mod cache_hit_checks_tests {
     }
 
     #[test]
+    fn a_response_with_the_longest_age_is_cached() {
+        run(async {
+            let server = MockServer::start().await;
+            let age = format!("max-age={}", u64::MAX);
+            let answer = ResponseTemplate::new(200).insert_header("cache-control", age.as_str()).set_body_string("kept");
+            Mock::given(path("/kept.css")).respond_with(answer).mount(&server).await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/kept.css", server.uri())).unwrap();
+            for from_cache in [false, true] {
+                assert_eq!(loader.fetch(Request::get(url.clone())).await.unwrap().from_cache, from_cache);
+            }
+        });
+    }
+
+    #[test]
     fn a_hit_keeps_the_final_url_and_the_redirects() {
         run(async {
             let (server, loader) = server().await;
