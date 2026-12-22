@@ -1669,7 +1669,7 @@ mod tests {
         assert_eq!(call_in(&a, pa, "put", json!({ "txn": t, "store": store, "key": ["n", "1"], "value": "mine" })), json!({}));
         // Another realm naming these ids gets what an unknown id gets, and changes nothing.
         let one = json!({ "l": ["n", "1"], "u": ["n", "1"] });
-        assert_eq!(call_in(&b, pb, "get", json!({ "txn": t, "store": store, "range": one }))["e"], json!("TransactionInactiveError"));
+        assert_eq!(call_in(&b, pb, "get", json!({ "txn": t, "store": store, "range": one.clone() }))["e"], json!("TransactionInactiveError"));
         assert_eq!(call_in(&b, pb, "put", json!({ "txn": t, "store": store, "key": ["n", "2"], "value": "x" }))["e"], json!("TransactionInactiveError"));
         assert_eq!(call_in(&b, pb, "schema", json!({ "conn": conn }))["e"], json!("InvalidStateError"));
         assert_eq!(call_in(&b, pb, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["e"], json!("InvalidStateError"));
@@ -1680,7 +1680,15 @@ mod tests {
         let r = call_in(&a, pa, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["txn"].as_u64().expect("the owner's connection is still open");
         assert_eq!(call_in(&a, pa, "start", json!({ "txn": r }))["running"], json!(true));
         assert_eq!(call_in(&a, pa, "get", json!({ "txn": r, "store": store, "range": { "l": ["n", "1"], "u": ["n", "1"] } }))["v"], json!("mine"));
-        call_in(&a, pa, "commit", json!({ "txn": r }));
+        // After the owner closes, its ids answer nobody.
+        let open_txn = call_in(&a, pa, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["txn"].as_u64().unwrap();
+        call_in(&a, pa, "close", json!({ "conn": conn }));
+        assert_eq!(call_in(&b, pb, "schema", json!({ "conn": conn }))["e"], json!("InvalidStateError"));
+        assert_eq!(call_in(&b, pb, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["e"], json!("InvalidStateError"));
+        assert_eq!(call_in(&b, pb, "start", json!({ "txn": open_txn }))["e"], json!("InvalidStateError"));
+        assert_eq!(call_in(&b, pb, "get", json!({ "txn": r, "store": store, "range": one.clone() }))["e"], json!("TransactionInactiveError"));
+        drop(a);
+        assert_eq!(call_in(&b, pb, "get", json!({ "txn": t, "store": store, "range": one.clone() }))["e"], json!("TransactionInactiveError"));
     }
 
     /// The store's invariants, checked after every step of random work with injected failures
