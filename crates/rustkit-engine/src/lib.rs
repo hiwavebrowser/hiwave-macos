@@ -1560,9 +1560,6 @@ mod border_shorthand_no_style_tests;
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
-#[path = "tests/width_keyword_tests.rs"]
-mod width_keyword_tests;
-#[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1670,6 +1667,9 @@ mod skip_identical_render_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/box_sizing_inherit_tests.rs"]
 mod box_sizing_inherit_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/width_keyword_tests.rs"]
+mod width_keyword_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/display_inherit_tests.rs"]
 mod display_inherit_tests;
