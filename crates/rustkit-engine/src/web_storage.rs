@@ -666,6 +666,75 @@ mod tests {
         assert_eq!(*disk.changes.lock().unwrap(), ["clear_all"]);
     }
 
+    /// A throwaway profile directory, never a real one, removed when dropped.
+    struct TempProfile(std::path::PathBuf);
+
+    impl TempProfile {
+        fn new(name: &str) -> TempProfile {
+            TempProfile(std::env::temp_dir().join(format!("rk-ws-{name}-{}-{}", std::process::id(), Tab::new().id())))
+        }
+    }
+
+    impl Drop for TempProfile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn get_in(shared: &Mutex<Store>, partition: &Partition, key: &str) -> Option<String> {
+        match call_in(shared, Area::Local, Tab::new().id(), partition, "", "get", Some(key), None) {
+            Ok(Answer::Value(v)) => v,
+            _ => panic!("get failed"),
+        }
+    }
+
+    fn set_in(shared: &Mutex<Store>, partition: &Partition, key: &str, value: &str) {
+        assert!(call_in(shared, Area::Local, Tab::new().id(), partition, "https://q-restart.test/", "set", Some(key), Some(value)).is_ok());
+    }
+
+    /// Quit and reopen at once: the new run starts while the last one is still closing its file.
+    #[test]
+    fn a_quick_restart_waits_for_the_file_the_last_run_is_closing() {
+        let dir = TempProfile::new("quick");
+        let site = p("https://q-restart.test", "https://q-restart.test");
+        let first = Arc::new(Mutex::new(Store::default()));
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        set_in(&first, &site, "k", "saved");
+        let quitting = first.clone();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            set_dir_in(&quitting, None).unwrap();
+        });
+        let second = Mutex::new(Store::default());
+        let opened = set_dir_in(&second, Some(&dir.0));
+        closer.join().unwrap();
+        assert!(opened.is_ok(), "the new run fell back to memory: {opened:?}");
+        assert_eq!(get_in(&second, &site, "k").as_deref(), Some("saved"));
+    }
+
+    /// The last run held the file past the wait: this run starts in memory, and when it takes the
+    /// file over later, what pages wrote meanwhile and what the file holds both stay.
+    #[test]
+    fn a_late_takeover_merges_the_file_with_what_pages_wrote_meanwhile() {
+        let dir = TempProfile::new("late");
+        let site = p("https://q-restart.test", "https://q-restart.test");
+        let first = Mutex::new(Store::default());
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        set_in(&first, &site, "k", "saved");
+        let second = Mutex::new(Store::default());
+        assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first run still has the file");
+        set_in(&second, &site, "late", "meanwhile");
+        set_dir_in(&first, None).unwrap();
+        set_dir_in(&second, Some(&dir.0)).expect("taken over once free");
+        assert_eq!(get_in(&second, &site, "k").as_deref(), Some("saved"), "the file's items were not merged in");
+        assert_eq!(get_in(&second, &site, "late").as_deref(), Some("meanwhile"));
+        set_dir_in(&second, None).unwrap();
+        let third = Mutex::new(Store::default());
+        set_dir_in(&third, Some(&dir.0)).unwrap();
+        assert_eq!(get_in(&third, &site, "k").as_deref(), Some("saved"));
+        assert_eq!(get_in(&third, &site, "late").as_deref(), Some("meanwhile"), "the takeover did not save what pages wrote");
+    }
+
     #[test]
     fn clearing_while_another_instance_holds_the_file_is_reported_with_the_reason() {
         // A throwaway profile directory, never a real one.
