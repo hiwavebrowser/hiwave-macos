@@ -67,11 +67,32 @@ struct State<Position: PositionType> {
     groups: Vec<GroupData<Position>>,
 }
 
+/// HIWAVE PATCH (regex-steps): steps between two calls of the caller's `poll`. A step is a backtrack or a
+/// loop turn, or [`UNITS_PER_STEP`] characters of a single-character run or a backreference.
+#[cfg(feature = "utf16")]
+const POLL_EVERY: usize = 4096;
+const UNITS_PER_STEP: usize = 32;
+
+/// HIWAVE PATCH (regex-steps): answers true when the match should end now.
+#[derive(Clone, Copy)]
+struct Poll<'a>(&'a dyn Fn() -> bool);
+
+impl core::fmt::Debug for Poll<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Poll")
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct MatchAttempter<'a, Input: InputIndexer> {
     re: &'a CompiledRegex,
     bts: Vec<BacktrackInsn<Input>>,
     s: State<Input::Position>,
+    /// HIWAVE PATCH (regex-steps): steps left before the next poll.
+    steps: usize,
+    poll: Option<Poll<'a>>,
+    /// The poll said to end: every attempt from here on fails at once, and that is not "no match".
+    interrupted: bool,
 }
 
 impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
@@ -83,7 +104,40 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                 loops: vec![LoopData::new(entry); re.loops as usize],
                 groups: vec![GroupData::new(); re.groups as usize],
             },
+            steps: usize::MAX,
+            poll: None,
+            interrupted: false,
         }
+    }
+
+    /// HIWAVE PATCH (regex-steps): counts `n` steps; false when the match should end.
+    #[inline(always)]
+    fn step(&mut self, n: usize) -> bool {
+        if self.steps > n {
+            self.steps -= n;
+            true
+        } else {
+            self.poll_now()
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn poll_now(&mut self) -> bool {
+        match self.poll {
+            _ if self.interrupted => return false,
+            #[cfg(feature = "utf16")]
+            Some(Poll(poll)) => {
+                self.steps = POLL_EVERY;
+                self.interrupted = poll();
+                if self.interrupted {
+                    // The next step asks again, and is told the same.
+                    self.steps = 0;
+                }
+            }
+            _ => self.steps = usize::MAX,
+        }
+        !self.interrupted
     }
 
     #[inline(always)]
@@ -370,6 +424,18 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         Some(result)
     }
 
+    /// HIWAVE PATCH (regex-steps): counts a run that ended below its minimum, as the most characters it can have read.
+    #[inline]
+    fn short_run<Dir: Direction>(&mut self, input: &Input, pos: Input::Position, min: usize) -> Option<IP> {
+        let left = if Dir::FORWARD { input.right_end() - pos } else { pos - input.left_end() };
+        let read = min.min(left);
+        if read >= UNITS_PER_STEP {
+            // The caller backtracks, and its next step sees whether the match should end.
+            self.step(read / UNITS_PER_STEP);
+        }
+        None
+    }
+
     // Given that ip points at a loop whose body matches exactly one character, run
     // a "single character loop". The big idea here is that we don't need to save
     // our position every iteration: we know that our loop body matches a single
@@ -390,10 +456,15 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         // We'll only compute it when we need to set up backtracking.
         let (min_pos, max_pos) = if greedy {
             // For greedy loops, compute both min and max positions
-            Self::with_scm_loop_impl(self.re, input, *pos, min, max, dir, ip)?
+            match Self::with_scm_loop_impl(self.re, input, *pos, min, max, dir, ip) {
+                Some(found) => found,
+                None => return self.short_run::<Dir>(input, *pos, min),
+            }
         } else {
             // For non-greedy loops, initially only compute the minimum position
-            let (min_pos, _) = Self::with_scm_loop_impl(self.re, input, *pos, min, min, dir, ip)?;
+            let Some((min_pos, _)) = Self::with_scm_loop_impl(self.re, input, *pos, min, min, dir, ip) else {
+                return self.short_run::<Dir>(input, *pos, min);
+            };
 
             // For non-greedy loops, we only compute the max position if we need to set up backtracking
             let max_pos = if min < max {
@@ -404,6 +475,12 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             };
             (min_pos, max_pos)
         };
+
+        // HIWAVE PATCH (regex-steps): a long run is as much work as many short steps.
+        let run = if Dir::FORWARD { max_pos - *pos } else { *pos - max_pos };
+        if run >= UNITS_PER_STEP && !self.step(run / UNITS_PER_STEP) {
+            return None;
+        }
 
         debug_assert!(
             if Dir::FORWARD {
@@ -486,7 +563,8 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         } else {
             self.s.groups.splice(range, saved_groups);
         }
-        matched != negate
+        // HIWAVE PATCH (regex-steps): an ended match is not a failed one, which `negate` would turn into a success.
+        matched != negate && !self.interrupted
     }
 
     /// Attempt to backtrack.
@@ -859,6 +937,11 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                         // Note we may be in the capture group we are examining, e.g. /(abc\1)/.
                         let matched;
                         if let Some(orig_range) = cg.as_range() {
+                            // HIWAVE PATCH (regex-steps)
+                            let len = orig_range.end - orig_range.start;
+                            if len >= UNITS_PER_STEP && !self.step(len / UNITS_PER_STEP) {
+                                break 'backtrack;
+                            }
                             if icase {
                                 matched = matchers::backref_icase(input, dir, orig_range, &mut pos);
                             } else {
@@ -937,6 +1020,10 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     }
 
                     &Insn::LoopAgain { begin } => {
+                        // HIWAVE PATCH (regex-steps): a loop turn need not take input or backtrack.
+                        if !self.step(1) {
+                            break 'backtrack;
+                        }
                         let act = match re.insns.iat(begin as IP) {
                             Insn::EnterLoop(fields) => self.run_loop(fields, pos, begin as IP),
                             _ => rs_unreachable!("EnterLoop should always refer to loop field"),
@@ -979,6 +1066,11 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
 
             // This after the backtrack loop.
             // A break 'backtrack will jump here.
+            // HIWAVE PATCH (regex-steps): every failed attempt passes here too, so each start position is a step.
+            if !self.step(1) {
+                self.bts.truncate(1);
+                return None;
+            }
             if self.try_backtrack(input, &mut ip, &mut pos, dir) {
                 continue 'nextinsn;
             } else {
@@ -1008,6 +1100,28 @@ pub struct BacktrackExecutor<'r, Input: InputIndexer> {
 impl<'r, Input: InputIndexer> BacktrackExecutor<'r, Input> {
     pub(crate) fn new(input: Input, matcher: MatchAttempter<'r, Input>) -> Self {
         Self { input, matcher }
+    }
+
+    /// HIWAVE PATCH (regex-steps): the first match from code unit `start` on, or the one exactly there when
+    /// `sticky`. Every few thousand steps `poll` is asked whether to end; `Err` when it said so.
+    pub(crate) fn find_polled(
+        input: Input,
+        re: &'r CompiledRegex,
+        start: usize,
+        sticky: bool,
+        poll: &'r dyn Fn() -> bool,
+    ) -> Result<Option<Match>, crate::api::Interrupted> {
+        let mut matcher = MatchAttempter::new(re, input.left_end());
+        matcher.steps = POLL_EVERY;
+        matcher.poll = Some(Poll(poll));
+        let mut this = Self { input, matcher };
+        let found = if sticky {
+            this.match_at(start)
+        } else {
+            exec::MatchProducer::initial_position(&this, start)
+                .and_then(|pos| exec::MatchProducer::next_match(&mut this, pos, &mut None))
+        };
+        if this.matcher.interrupted { Err(crate::api::Interrupted) } else { Ok(found) }
     }
 }
 
@@ -1096,6 +1210,10 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
                     *next_start = inp.next_right_pos(end);
                 }
                 return Some(self.successful_match(pos, end));
+            }
+            // HIWAVE PATCH (regex-steps): not a failure to match here.
+            if self.matcher.interrupted {
+                return None;
             }
             // Didn't find it at this position, try the next one.
             pos = inp.next_right_pos(pos)?;

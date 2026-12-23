@@ -12,9 +12,12 @@
 //! - A writer thread commits the jar's changes in one transaction within
 //!   [`BATCH_WINDOW`], sweeps expired rows hourly, and [`CookieProfile::flush`]
 //!   waits for it (the app's quit path, bounded).
+//! - One process per profile: the file is held under SQLite's exclusive lock while it is open. A
+//!   second HiWave keeps its cookies in memory, and neither clears nor deletes the first's.
 //! - Logs carry counts only: never a name, value, domain or path.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -23,7 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngCore;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use rustkit_http::{CookieChange, CookieJar, CookieKey, PersistentCookie};
 
 /// The file's schema; a newer one (from a later HiWave) is left alone.
@@ -86,12 +89,15 @@ enum Msg {
 }
 
 /// Why the profile's cookie file is not used this run.
-enum OpenError {
+#[derive(Debug)]
+pub enum OpenError {
     /// Not a database, or it fails its integrity check: moved aside.
     Corrupt(String),
     /// Anything else (a newer schema, an I/O error): left as it is, and
     /// cookies stay in memory for this run.
     Unavailable(String),
+    /// Another HiWave process has it open: left to that one.
+    Locked,
 }
 
 impl std::fmt::Display for OpenError {
@@ -99,16 +105,88 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::Corrupt(e) => write!(f, "corrupt: {e}"),
             OpenError::Unavailable(e) => write!(f, "unavailable: {e}"),
+            OpenError::Locked => write!(f, "in use, probably by another HiWave window"),
         }
     }
 }
 
 /// A SQLite error that means the file itself is damaged.
 fn classify(e: rusqlite::Error) -> OpenError {
-    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    use rusqlite::ErrorCode::{DatabaseBusy, DatabaseCorrupt, DatabaseLocked, NotADatabase};
     match e.sqlite_error_code() {
+        Some(DatabaseBusy | DatabaseLocked) => OpenError::Locked,
         Some(DatabaseCorrupt | NotADatabase) => OpenError::Corrupt(e.to_string()),
         _ => OpenError::Unavailable(e.to_string()),
+    }
+}
+
+/// Why [`CookieProfile::open`] gave no profile.
+pub enum OpenFailure {
+    /// Another HiWave has the file, perhaps for a moment only: it is closing.
+    InUse(Waiting),
+    /// No key, or a file this run cannot use.
+    Other(String),
+}
+
+impl std::fmt::Display for OpenFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OpenFailure::InUse(_) => write!(f, "the saved cookies file is {}", OpenError::Locked),
+            OpenFailure::Other(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::fmt::Debug for OpenFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+/// The saved cookies of a file another process has. It holds the key, so that trying again does
+/// not ask the Keychain again.
+pub struct Waiting {
+    dir: PathBuf,
+    key: [u8; 32],
+}
+
+impl Waiting {
+    /// Take the file over if it is free now, and merge its cookies into `jar`, which pages may
+    /// already have used ([`CookieJar::restore_late`]).
+    pub fn take_over(&self, jar: &Arc<CookieJar>) -> Result<CookieProfile, OpenError> {
+        let mut store = Store::open(&self.dir, &self.key)?;
+        let (cookies, dropped) = store.load();
+        tracing::info!(restored = cookies.len(), dropped, "profile: cookies restored late, the file is free");
+        let (tx, writer) = store.start().map_err(OpenError::Unavailable)?;
+        let sink = tx.clone();
+        jar.restore_late(cookies, Box::new(move |change| {
+            let _ = sink.send(Msg::Change(change));
+        }));
+        Ok(CookieProfile { tx, writer: Some(writer) })
+    }
+
+    /// Try every `pause` on a thread of its own until the file is taken over or `stop` is set, then
+    /// call `done`. `done` gets the error when the file is free but cannot be used.
+    pub fn take_over_when_free(
+        self,
+        jar: Arc<CookieJar>,
+        pause: Duration,
+        stop: Arc<AtomicBool>,
+        done: impl FnOnce(Result<CookieProfile, String>) + Send + 'static,
+    ) {
+        jar.await_saved();
+        let spawned = std::thread::Builder::new().name("hiwave-profile-wait".into()).spawn(move || {
+            while !stop.load(Ordering::Acquire) {
+                match self.take_over(&jar) {
+                    Err(OpenError::Locked) => std::thread::sleep(pause),
+                    Ok(profile) => return done(Ok(profile)),
+                    Err(e) => return done(Err(format!("the saved cookies file could not be opened ({e})"))),
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "profile: could not wait for the cookie file");
+        }
     }
 }
 
@@ -130,20 +208,24 @@ impl CookieProfile {
 
     /// [`Self::attach`], with why it failed: the saved cookies (if any) cannot be reached this
     /// run, so a clear here cannot remove them.
-    pub fn open(jar: &Arc<CookieJar>, dir: &Path, key: &dyn KeySource) -> Result<CookieProfile, String> {
+    pub fn open(jar: &Arc<CookieJar>, dir: &Path, key: &dyn KeySource) -> Result<CookieProfile, OpenFailure> {
         // The key first: without it nothing is created on disk.
         let key = match key.key() {
             Ok(key) => key,
             Err(e) => {
                 tracing::warn!(reason = %e, "profile: no key, cookies are not kept this run");
-                return Err(format!("the key for saved cookies is unavailable ({e})"));
+                return Err(OpenFailure::Other(format!("the key for saved cookies is unavailable ({e})")));
             }
         };
         let mut store = match Store::open(dir, &key) {
             Ok(store) => store,
+            Err(OpenError::Locked) => {
+                tracing::warn!("profile: cookies.sqlite is in use by another HiWave");
+                return Err(OpenFailure::InUse(Waiting { dir: dir.to_path_buf(), key }));
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "profile: cookies.sqlite unavailable, cookies are not kept this run");
-                return Err(format!("the saved cookies file could not be opened ({e})"));
+                return Err(OpenFailure::Other(format!("the saved cookies file could not be opened ({e})")));
             }
         };
         let (cookies, dropped) = store.load();
@@ -156,11 +238,7 @@ impl CookieProfile {
         if let Err(e) = store.apply(&capped) {
             tracing::warn!(error = %e, "profile: could not drop the cookies left out");
         }
-        let (tx, rx) = mpsc::channel();
-        let writer = std::thread::Builder::new()
-            .name("hiwave-profile-cookies".into())
-            .spawn(move || store.run(rx))
-            .map_err(|e| e.to_string())?;
+        let (tx, writer) = store.start().map_err(OpenFailure::Other)?;
         let sink = tx.clone();
         jar.set_observer(Box::new(move |change| {
             let _ = sink.send(Msg::Change(change));
@@ -205,11 +283,13 @@ impl CookieProfile {
 
 impl Drop for CookieProfile {
     fn drop(&mut self) {
-        // The jar's observer keeps a sender, so the writer would outlive
-        // this: flush, then let it go (it ends with the process).
-        if let Some(writer) = self.writer.take() {
-            let _ = self.flush(Duration::from_secs(2));
-            drop(writer);
+        // Close the file, not only flush: the jar's observer keeps a sender, so the writer
+        // would live on and hold the file's lock.
+        if self.writer.take().is_some() {
+            let (done, wait) = mpsc::channel();
+            if self.tx.send(Msg::Stop(done)).is_ok() {
+                let _ = wait.recv_timeout(Duration::from_secs(2));
+            }
         }
     }
 }
@@ -258,8 +338,10 @@ fn aad(name: &str, domain: &str, path: &str) -> Vec<u8> {
 }
 
 impl Store {
-    fn open(dir: &Path, key: &[u8; 32]) -> Result<Store, String> {
-        make_private_dir(dir)?;
+    fn open(dir: &Path, key: &[u8; 32]) -> Result<Store, OpenError> {
+        make_private_dir(dir).map_err(OpenError::Unavailable)?;
+        // No other copy opens, moves aside or deletes the file meanwhile.
+        let _turn = turn(dir)?;
         let path = dir.join(FILE);
         let conn = match Self::connect(&path) {
             Ok(conn) => conn,
@@ -268,12 +350,12 @@ impl Store {
             // is: an older build or a bad moment must not wipe saved logins.
             Err(OpenError::Corrupt(e)) => {
                 tracing::warn!(error = %e, "profile: cookies.sqlite is corrupt, moved aside");
-                move_aside(dir, &path)?;
-                Self::connect(&path).map_err(|e| e.to_string())?
+                move_aside(dir, &path).map_err(OpenError::Unavailable)?;
+                Self::connect(&path)?
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(e),
         };
-        let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+        let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| OpenError::Unavailable(e.to_string()))?;
         Ok(Store { conn, cipher, dir: dir.to_path_buf() })
     }
 
@@ -282,7 +364,7 @@ impl Store {
             // Made 0600 before SQLite opens it, so it is never readable by others.
             create_private_file(path).map_err(OpenError::Unavailable)?;
         }
-        let conn = Connection::open(path).map_err(classify)?;
+        let conn = lock(path, OpenFlags::default())?;
         let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(classify)?;
         if check != "ok" {
             return Err(OpenError::Corrupt("integrity check failed".into()));
@@ -314,8 +396,8 @@ impl Store {
         if !has_version {
             conn.execute("INSERT INTO schema_version (version) VALUES (?1)", [SCHEMA_VERSION]).map_err(classify)?;
         }
-        // SQLite gives the WAL and shared-memory files the database's mode;
-        // set it too, in case one was left by another process.
+        // SQLite gives the WAL file the database's mode; set it too, in case one was left by
+        // another process (as is a shared-memory file: under the exclusive lock there is none).
         for side in ["-wal", "-shm"] {
             let mut p = path.as_os_str().to_owned();
             p.push(side);
@@ -397,6 +479,16 @@ impl Store {
         let aad = aad(name, domain, path);
         let plain = self.cipher.decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: &aad }).ok()?;
         String::from_utf8(plain).ok()
+    }
+
+    /// The writer on its thread, and the way to it.
+    fn start(self) -> Result<(Sender<Msg>, JoinHandle<()>), String> {
+        let (tx, rx) = mpsc::channel();
+        let writer = std::thread::Builder::new()
+            .name("hiwave-profile-cookies".into())
+            .spawn(move || self.run(rx))
+            .map_err(|e| e.to_string())?;
+        Ok((tx, writer))
     }
 
     /// The writer: batches of changes, one transaction each.
@@ -513,6 +605,43 @@ impl Store {
     }
 }
 
+/// Open the file and take SQLite's exclusive lock at the first read, held until the connection
+/// closes: a second HiWave on the profile gets [`OpenError::Locked`] at once and never waits.
+fn lock(path: &Path, flags: OpenFlags) -> Result<Connection, OpenError> {
+    let conn = Connection::open_with_flags(path, flags).map_err(classify)?;
+    conn.busy_timeout(Duration::ZERO).map_err(classify)?;
+    conn.pragma_update(None, "locking_mode", "EXCLUSIVE").map_err(classify)?;
+    Ok(conn)
+}
+
+/// This process's turn to open or delete the cookie file, until dropped: an advisory lock on the
+/// profile directory. Held for one open or delete, so a second is long enough to wait.
+fn turn(dir: &Path) -> Result<Option<std::fs::File>, OpenError> {
+    // Where a directory cannot be opened as a file (Windows) there is no such lock.
+    let Ok(handle) = std::fs::File::open(dir) else { return Ok(None) };
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match handle.try_lock() {
+            Ok(()) => return Ok(Some(handle)),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Err(std::fs::TryLockError::WouldBlock) => return Err(OpenError::Locked),
+            // A disk that has no locks: go on without.
+            Err(std::fs::TryLockError::Error(_)) => return Ok(None),
+        }
+    }
+}
+
+/// Whether another process has the cookie file open. Creates nothing.
+fn in_use(path: &Path) -> bool {
+    if !path.exists() {
+        return false;
+    }
+    let tried = lock(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .and_then(|conn| conn.execute_batch("BEGIN EXCLUSIVE; ROLLBACK;").map_err(classify));
+    // A damaged or unreadable file is not in use: nothing could be using it.
+    matches!(tried, Err(OpenError::Locked))
+}
+
 fn make_private_dir(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -583,8 +712,15 @@ fn delete_moved_aside(dir: &Path) -> Result<(), String> {
 
 /// Delete every saved-cookie file in `dir` (keeping cookies was turned off). Call only once
 /// nothing in this process has them open ([`CookieProfile::close`] returned true). `Err` when
-/// one stays.
+/// one stays, as they all do while another HiWave process has them open.
 pub fn delete_files(dir: &Path) -> Result<(), String> {
+    // Until the files are gone, no copy that starts now can open them.
+    let Ok(_turn) = turn(dir) else {
+        return Err(format!("the saved cookies file is {}", OpenError::Locked));
+    };
+    if in_use(&dir.join(FILE)) {
+        return Err(format!("the saved cookies file is {}", OpenError::Locked));
+    }
     for path in saved_files(dir) {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
