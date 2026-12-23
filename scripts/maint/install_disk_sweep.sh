@@ -4,7 +4,7 @@
 #   scripts/maint/install_disk_sweep.sh --floor-gb 60    # the MacBook (no gate queue: gate store skipped)
 #   scripts/maint/install_disk_sweep.sh --floor-gb 150   # aftermath (~/gate-queue -> ~/Repos/gate-state/queue)
 #
-# --interval-hours N: how often launchd runs the sweep (default 6; owner 12-10).
+# --interval-hours N: how often launchd runs the sweep (default 1).
 # --queues: the gate and lane queue roots (colon-separated); every *.cmd under them except done/
 # protects the batch it names. Default: whichever of ~/Repos/gate-state/queue and ~/gate-queue exist,
 # resolved through symlinks and deduplicated (on aftermath both are the same folder). With none, the
@@ -19,7 +19,7 @@
 # Uninstall: launchctl bootout gui/$(id -u)/com.hiwave.disk-sweep; rm the plist.
 set -eu
 FLOOR=""
-INTERVAL_H=6
+INTERVAL_H=1
 QUEUES=""
 QKEYS=" "
 for q in "$HOME/Repos/gate-state/queue" "$HOME/gate-queue"; do
@@ -53,7 +53,7 @@ launchctl print "gui/$(id -u)/$LABEL" > "$R/launchctl-print.txt" 2>&1 || true
 echo "receipt: $R"
 
 mkdir -p "$DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/hiwave"
-cp "$SRC/disk_sweep.sh" "$SRC/disk_sweep.keep" "$DIR/"
+cp "$SRC/disk_sweep.sh" "$SRC/disk_sweep.keep" "$SRC/../gate/cleanup.py" "$SRC/../gate/limits.py" "$SRC/../gate/limits.env" "$DIR/"
 sed -e "s#@HOME@#$HOME#g" -e "s#@DIR@#$DIR#g" -e "s#@FLOOR_GB@#$FLOOR#g" -e "s#@QUEUES@#$QUEUES#g" -e "s#@INTERVAL_S@#$INTERVAL_S#g" "$SRC/com.hiwave.disk-sweep.plist.in" > "$PLIST"
 plutil -lint "$PLIST"
 cp "$PLIST" "$R/installed.plist"

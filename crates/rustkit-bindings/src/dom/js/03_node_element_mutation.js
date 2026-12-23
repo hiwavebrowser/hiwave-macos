@@ -1,5 +1,10 @@
     getter(Node.prototype, 'nodeType', function () { return info(this, 'type'); });
-    getter(Node.prototype, 'nodeName', function () { return info(this, 'name'); });
+    // The type of each XML document (DOMParser, responseXML), whose HTML elements keep their name's case.
+    var xmlTypes = new WeakMap(), anyXml = false;
+    function nodeName(n) {
+        return anyXml && n.nodeType === 1 && xmlTypes.has(n.ownerDocument) ? info(n, 'local') : info(n, 'name');
+    }
+    getter(Node.prototype, 'nodeName', function () { return nodeName(this); });
     function accessor(proto, name, get, set) {
         Object.defineProperty(proto, name, { get: get, set: set, configurable: true, enumerable: true });
     }
@@ -336,7 +341,7 @@
         function (v) { if (isCharData(this)) { promote(this); setData(this, 'setText', text(v), null, 'nodeValue'); } });
     getter(CharacterData.prototype, 'length', function () { return (info(this, 'text') || '').length; });
 
-    getter(Element.prototype, 'tagName', function () { return info(this, 'name'); });
+    getter(Element.prototype, 'tagName', function () { return nodeName(this); });
     accessor(Element.prototype, 'innerHTML', function () { return info(this, 'innerHTML'); },
         function (v) { promote(this); setData(this, 'setHTML', text(v), null, 'innerHTML'); });
     // The outerHTML setter: the markup, parsed in the context of the
@@ -363,7 +368,15 @@
         Array.prototype.slice.call(holder.childNodes).forEach(function (n) { parent.insertBefore(n, self); });
         parent.removeChild(self);
     });
-    getter(Element.prototype, 'localName', function () { return info(this, 'local'); });
+    getter(Element.prototype, 'localName', function () {
+        var name = info(this, 'local');
+        return anyXml && name && xmlTypes.has(this.ownerDocument) ? name.slice(name.indexOf(':') + 1) : name;
+    });
+    // Only an XML document's names are split: an HTML parser keeps `a:b` whole, and its prefix is null.
+    getter(Element.prototype, 'prefix', function () {
+        var name = info(this, 'local'), at = anyXml && name && xmlTypes.has(this.ownerDocument) ? name.indexOf(':') : -1;
+        return at > 0 ? name.slice(0, at) : null;
+    });
     accessor(HTMLElement.prototype, 'innerText', function () { return info(this, 'innerText'); },
         function (v) { promote(this); setData(this, 'setInnerText', text(v), null, 'innerText'); });
     // `id` and `className` read the attribute with the engine native and write it with the same

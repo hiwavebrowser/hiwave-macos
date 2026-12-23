@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -258,6 +259,25 @@ def dir_gb(p: Path) -> int:
     return int(out[0]) >> 20 if out else 0
 
 
+def run_gate(cmd: list[str], grace_s: float = 30) -> int:
+    """The gate in a process group of its own, stopped with this process: a stop of the job alone once left gate.py
+    building in the checkout (2026-12-21)."""
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+    old = signal.signal(signal.SIGTERM, stop)
+    p = subprocess.Popen(cmd, start_new_session=True)
+    try:
+        return p.wait()
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGTERM)   # gate.py stops its lanes' own groups itself (lanes.py on_signal)
+            try:
+                p.wait(grace_s)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+        signal.signal(signal.SIGTERM, old)
+
+
 def bank(store, st: dict, number: int, head: str) -> bool:
     if subprocess.run([sys.executable, str(HERE / "gate.py"), "bank", str(number), "--offline"]).returncode:
         return False
@@ -324,7 +344,7 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
             "report_only": hold.exists()}
     say("tip %s against %s (bank %d): %d landings" % (head[:9], base[:9], good, len(info["landings"])))
     t0 = time.time()
-    rc = subprocess.run([sys.executable, str(HERE / "gate.py"), "run", str(number), "--offline", "--lanes", "--keep-going"]).returncode
+    rc = run_gate([sys.executable, str(HERE / "gate.py"), "run", str(number), "--offline", "--lanes", "--keep-going"])
     info["wall_s"] = int(time.time() - t0)
     times = last_run_text((rd / "times.txt").read_text())
     state = json.loads((rd / "state.json").read_text()) if (rd / "state.json").exists() else {}
