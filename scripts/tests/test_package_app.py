@@ -44,6 +44,49 @@ class Version(unittest.TestCase):
         self.assertNotIn("HIWAVE_VERSION", BUILD_SH.replace("bundle.py\" version", ""), "no second version knob")
         self.assertIn('DMG="$OUT/HiWave-$VERSION-arm64.dmg"', BUILD_SH)
 
+    def test_no_shipped_ui_page_names_a_version_of_its_own(self):
+        # Every page the app embeds (include_str! of ui/*.html) shows the version through the
+        # `{{HIWAVE_VERSION}}` badge the app fills in, never a number typed into the page.
+        src = "\n".join(p.read_text() for p in (REPO / "crates/hiwave-app/src").rglob("*.rs"))
+        pages = sorted(set(re.findall(r'include_str!\("ui/([^"]+\.html)"\)', src)))
+        self.assertIn("settings.html", pages)
+        for page in pages:
+            text = (REPO / "crates/hiwave-app/src/ui" / page).read_text()
+            self.assertEqual(re.findall(r"\bv?\d+\.\d+\.\d+\b", text), [], page)
+        self.assertIn("{{HIWAVE_VERSION}}", (REPO / "crates/hiwave-app/src/ui/settings.html").read_text())
+
+    def test_an_untracked_file_refuses_the_build(self):
+        # R2: SOURCE names the commit, so a file the commit lacks (untracked, not ignored) could be
+        # built in unseen. The check runs before any build step.
+        import subprocess
+        with tempfile.TemporaryDirectory() as t:
+            repo = Path(t)
+            (repo / "scripts/package").mkdir(parents=True)
+            (repo / "scripts/package/build_app.sh").write_text(BUILD_SH)
+            (repo / ".gitignore").write_text("target/\n")
+            git = lambda *a: subprocess.run(["git", "-C", t, *a], check=True, capture_output=True)
+            git("init", "-q")
+            git("add", ".")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "t")
+            (repo / "target").mkdir()
+            (repo / "target/ignored").write_text("x")
+            (repo / "stray.rs").write_text("x")
+            r = subprocess.run(["bash", str(repo / "scripts/package/build_app.sh")], capture_output=True, text=True,
+                               env={**os.environ, "CARGO_TARGET_DIR": str(repo / "target")})
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("uncommitted changes", r.stderr)
+
+    def test_an_interrupted_build_cleans_up(self):
+        # R2: an interrupt (Ctrl-C, a lane deadline's SIGTERM) must not leave the DMG mounted or the
+        # staging folders behind.
+        self.assertRegex(BUILD_SH, r"(?m)^trap cleanup EXIT$")
+        self.assertRegex(BUILD_SH, r"(?m)^trap 'exit 130' INT$")
+        self.assertRegex(BUILD_SH, r"(?m)^trap 'exit 143' TERM$")
+        body = BUILD_SH[BUILD_SH.index("cleanup() {"):]
+        body = body[:body.index("\n}\n")]
+        for part in ('hdiutil detach', '"$STAGE"', '"$ICONSET"', '"$MNT"', '"$DMG_PARTIAL"'):
+            self.assertIn(part, body)
+
     def test_a_packaged_build_names_its_commit(self):
         # The About page shows it (crates/hiwave-app/src/about_version.rs); the User-Agent does not.
         self.assertIn("export HIWAVE_BUILD_COMMIT", BUILD_SH)
@@ -172,6 +215,25 @@ class LaunchProfile(unittest.TestCase):
             time.sleep(0.2)
             with self.assertRaises(ProcessLookupError):
                 os.kill(app_pid, 0)
+
+    def test_a_sigterm_as_the_lock_is_taken_still_frees_it(self):
+        # R2: the SIGTERM handler goes in before the lock. A signal that lands just after the mkdir
+        # must still release the lock, not kill the job with the lock left behind.
+        import signal
+        import subprocess
+        with tempfile.TemporaryDirectory() as t:
+            lock = Path(t) / "realwindow.lock"
+            child = subprocess.run([sys.executable, "-c", (
+                "import os, signal, sys; sys.path.insert(0, %r); import launch_check as lc\n"
+                "from pathlib import Path\n"
+                "class P(type(Path())):\n"
+                "    def mkdir(self, *a, **k):\n"
+                "        super().mkdir(*a, **k)\n"
+                "        os.kill(os.getpid(), signal.SIGTERM)\n"
+                "with lc.holding(P(%r)):\n"
+                "    pass\n") % (str(REPO / "scripts/package"), str(lock))], capture_output=True, timeout=30)
+            self.assertFalse(lock.exists(), "the lock was released")
+            self.assertEqual(child.returncode, 128 + signal.SIGTERM, child.stderr)
 
     def test_the_launched_copy_has_its_own_bundle_id(self):
         # macOS keeps preferences and saved window state per bundle id in the real user's Library,
