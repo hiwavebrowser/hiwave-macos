@@ -117,6 +117,10 @@ const INSPECTOR_HEIGHT_DEFAULT: u32 = 0;
 /// Expanded height when inspector is open
 const INSPECTOR_HEIGHT_EXPANDED: u32 = 300;
 
+/// How long the first page waits for saved cookies another HiWave is about to let go of. The
+/// window is up meanwhile.
+const COOKIE_WAIT_AT_START: std::time::Duration = std::time::Duration::from_secs(3);
+
 fn create_window_icon() -> Option<Icon> {
     const SIZE: u32 = 32;
     let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
@@ -196,6 +200,10 @@ enum NavOutcome {
 #[allow(dead_code)]
 enum UserEvent {
     Navigate(String, NavInitiator),
+    /// COOKIE-LOCK: the restored tab's page, once the saved cookies are ready or the wait is over.
+    RestoreFirstPage(String),
+    /// COOKIE-LOCK: "held" when another HiWave has the cookie file, "free" when this one took it over.
+    SavedCookies(&'static str),
     /// A tab the app just made goes to its URL, if it is still the one shown (a tab switch can come
     /// first); otherwise it loads its URL when it is next shown. `window.open` and OPEN-URL.
     NavigateTab(u64, String, NavInitiator),
@@ -3723,8 +3731,25 @@ fn main() {
             // refactor, a separate unit — but it now blocks behind a
             // painted, visibly-alive window instead of a void.
             info!(url = %crate::page_url_for_log(&initial_url), "Deferring restored-tab navigation until after first paint");
-            let _ = proxy.send_event(UserEvent::Navigate(initial_url.clone(), NavInitiator::Browser));
+            // COOKIE-LOCK: right after a quick quit and reopen the saved cookies are free a moment
+            // later. The first page waits for them, or it would be shown signed out.
         }
+        let restored = (!is_new_tab_url(&initial_url)).then(|| initial_url.clone());
+        let (first, later) = (proxy.clone(), proxy.clone());
+        webview_rustkit::when_cookies_are_ready(
+            COOKIE_WAIT_AT_START,
+            move |ready| {
+                if !ready {
+                    let _ = first.send_event(UserEvent::SavedCookies("held"));
+                }
+                if let Some(url) = restored {
+                    let _ = first.send_event(UserEvent::RestoreFirstPage(url));
+                }
+            },
+            move || {
+                let _ = later.send_event(UserEvent::SavedCookies("free"));
+            },
+        );
         info!("Content WebView created (RustKit)");
     }
     
@@ -4251,7 +4276,7 @@ fn main() {
                     // most 200 ms.
                     rustkit_engine::flush_frame_log_on_exit();
                     #[cfg(target_os = "macos")]
-                    webview_rustkit::flush_cookie_profile_on_exit();
+                    webview_rustkit::close_profile_on_exit();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     // Secondary window close (settings, vault) - just hide it
@@ -4670,6 +4695,23 @@ fn main() {
                         on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                         #[cfg(not(target_os = "macos"))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                    }
+                    UserEvent::RestoreFirstPage(url) => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
+                            if view.has_navigated() {
+                                info!("Not restoring the first page: the person went somewhere else");
+                            } else {
+                                on_navigate(&tab_views, url, NavInitiator::Browser, &state_for_events, &*content_for_events, &*chrome_for_events);
+                            }
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        navigate_content(url, NavInitiator::Browser, &state_for_events, &*content_for_events, &*chrome_for_events);
+                    }
+                    UserEvent::SavedCookies(what) => {
+                        info!(what, "Saved cookies: telling the person");
+                        chrome_for_events.send_state("cookies", serde_json::json!(what).to_string());
                     }
                     UserEvent::ShowSelectedTab(id) => {
                         #[cfg(target_os = "macos")]
@@ -6785,7 +6827,7 @@ fn main() {
             Event::LoopDestroyed => {
                 rustkit_engine::flush_frame_log_on_exit();
                 #[cfg(target_os = "macos")]
-                webview_rustkit::flush_cookie_profile_on_exit();
+                webview_rustkit::close_profile_on_exit();
             }
             _ => {}
         }
