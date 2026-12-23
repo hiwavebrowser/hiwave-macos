@@ -38,6 +38,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(REPO / "scripts"), str(REPO / "tools/served_diff")]
+import cleanup  # noqa: E402
 import limits  # noqa: E402
 import realsite_board as board  # noqa: E402
 import served_diff  # noqa: E402
@@ -390,7 +391,7 @@ def run(a) -> int:
 
 def write(out: Path, home: Path, date: str, got: list[dict], tk: list[dict], info: dict, t0: float) -> str:
     info["min"] = int(time.time() - t0) // 60
-    text = report(date, got, tk, info) + "\n" + baseline_line(home) + "\n"
+    text = report(date, got, tk, info) + "\n" + baseline_line(home) + "\n" + cleanup.daily_line() + "\n"
     (out / "results.json").write_text(json.dumps({"info": info, "sites": got, "tasks": tk}, indent=1))
     (out / "report.md").write_text(text)
     (home.parent / "nightly-latest.md").write_text(text)
