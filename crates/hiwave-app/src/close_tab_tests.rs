@@ -34,6 +34,8 @@ mod crash_notice_tests;
 mod session_storage_tab_tests;
 // Per-site shield exceptions from the shield button's panel.
 mod shield_panel_tests;
+// COOKIE-LOCK: the bar about the saved cookies.
+mod cookie_notice_tests;
 
 /// chrome.html on a headless engine view, as the app's chrome view.
 struct HeadlessChrome {

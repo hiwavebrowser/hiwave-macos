@@ -516,6 +516,7 @@ where
     type Output = ObjectPattern;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
+        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
         let start = cursor
             .expect(
                 TokenKind::Punctuator(Punctuator::OpenBlock),
@@ -764,6 +765,7 @@ where
     type Output = ArrayPattern;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
+        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
         let start = cursor
             .expect(
                 TokenKind::Punctuator(Punctuator::OpenBracket),
