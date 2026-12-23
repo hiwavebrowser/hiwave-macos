@@ -162,6 +162,10 @@ class Fixture:
                 url = urllib.parse.urlparse(self.path)
                 if url.path == "/beacon":
                     return self.send(200, "text/plain", fixture.reply)
+                if url.path.startswith("/dt1/"):
+                    kind = url.path[5:]
+                    ctype = {"text": "text/plain", "image": "image/png", "zip": "application/zip"}[kind]
+                    return self.send(200, ctype, flat_png((255, 0, 0)) if kind == "image" else b"<b>dt1</b>\n" * 40)
                 if url.path == "/e9_start":
                     # CH2.E9: the tab is restored here and lands on e9_final.
                     self.send_response(302)
@@ -1625,6 +1629,37 @@ class Driver:
                 urls = []
             time.sleep(0.2)
         self.expect(c, "the saved tab holds the URL the chrome asked for", target in urls, "tab urls %s" % urls)
+
+    def dt1_types(self):
+        """A click on a link to a text file shows its text and one to an image shows it; a link to a zip leaves the page, in this tab or a new one, and the app goes on working."""
+        c = "dt1_types"
+        for kind, target in [("text", ""), ("image", ""), ("zip", ""), ("zip", "_blank")]:
+            what = kind + (" in a new tab" if target else "")
+            self.close_page()
+            if not self.open_page(c, "dt1_link.html?kind=%s&target=%s" % (kind, target)):
+                return
+            self.fixture.wait("beacon?dt1-ready", 10, self.since)
+            if not self.can_input:
+                return self.not_run(c, "a click opens a link", self.why_not("Accessibility"))
+            time.sleep(1.5)
+            pid = self.app.proc.pid
+            w, h = self.centre()
+            self.hw("click", pid, w, h * 0.6)
+            self.expect(c, "%s: asked for" % what, self.fixture.wait("/dt1/" + kind, 10, self.since))
+            time.sleep(2)
+            shot = self.capture(c, kind + target)
+            if shot is None:
+                self.not_run(c, "%s: what the window shows" % what, self.why_not("Screen Recording"))
+            elif kind == "zip":
+                self.expect(c, "%s: the page with the link is still shown" % what, self.green_at(shot, w, h * 1.6))
+            else:
+                self.expect(c, "%s: the page is replaced" % what, not self.green_at(shot, w, h * 1.6))
+            urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
+            self.expect(c, "%s: tabs" % what, len(urls) == (2 if target else 1), str(urls))
+            if kind == "zip" and not target:
+                self.hw("click", pid, w, h * 1.6)
+                self.expect(c, "zip: the page still works", self.fixture.wait("beacon?dt1-other", 5, self.since))
+            self.expect(c, "%s: the app is running" % what, self.app.alive())
 
     def a2_chrome_typed_url(self):
         """CH3.A2 granted gate: RustKit chrome (the default), the tab strip and toolbar are painted, and a URL typed in the address bar navigates."""
@@ -4002,7 +4037,7 @@ class Driver:
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
-              "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
+              "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "a3_passthrough_click", "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",

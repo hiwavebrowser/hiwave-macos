@@ -18,6 +18,8 @@ use url::Url;
 const MAX_COOKIES: usize = 3000;
 /// Largest name plus value kept (RFC 6265 §6.1 asks for at least 4096).
 const MAX_COOKIE_BYTES: usize = 4096;
+/// The longest `Max-Age` kept, in seconds (100 years): a larger one is this long.
+const MAX_AGE_SECS: u64 = 3_153_600_000;
 
 #[derive(Debug, Clone)]
 struct Cookie {
@@ -436,7 +438,7 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
             }
             "domain" if !val.is_empty() => {
                 let domain = val.trim_start_matches('.').to_ascii_lowercase();
-                if !domain_matches(&host, &domain) {
+                if domain.is_empty() || !domain_matches(&host, &domain) {
                     return None;
                 }
                 // A public suffix is no cookie's domain: refused, unless it
@@ -460,7 +462,7 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
     if let Some(secs) = max_age {
         cookie.expires = Some(match secs {
             s if s <= 0 => SystemTime::UNIX_EPOCH,
-            s => SystemTime::now() + Duration::from_secs(s as u64),
+            s => SystemTime::now() + Duration::from_secs((s as u64).min(MAX_AGE_SECS)),
         });
     }
     if cookie.http_only && source == CookieSource::Script {
@@ -612,5 +614,28 @@ mod tests {
         assert!(jar.inner.is_poisoned());
         jar.set(&u, "after=2", CookieSource::Http);
         assert_eq!(jar.header_for(&u, false).as_deref(), Some("before=1; after=2"));
+    }
+
+    /// The largest `Max-Age` a header can hold is a long life, not an overflow.
+    #[test]
+    fn a_huge_max_age_is_kept() {
+        let jar = CookieJar::new();
+        let u = url("https://example.com/");
+        jar.set(&u, "a=1; Max-Age=9223372036854775807", CookieSource::Http);
+        jar.set(&u, "b=2; Max-Age=9223372036854775807", CookieSource::Script);
+        assert_eq!(jar.header_for(&u, false).as_deref(), Some("a=1; b=2"));
+        jar.set(&u, "a=; Max-Age=-9223372036854775808", CookieSource::Http);
+        assert_eq!(jar.header_for(&u, false).as_deref(), Some("b=2"));
+    }
+
+    /// `Domain=.` names no domain, also for a host written with its trailing dot.
+    #[test]
+    fn a_domain_of_a_dot_is_refused() {
+        let jar = CookieJar::new();
+        for domain in [".", ".."] {
+            jar.set(&url("https://a.example.com./"), &format!("a=1; Domain={domain}"), CookieSource::Http);
+        }
+        assert_eq!(jar.header_for(&url("https://other.test./"), false), None);
+        assert_eq!(jar.header_for(&url("https://a.example.com./"), false), None);
     }
 }

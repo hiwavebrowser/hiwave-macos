@@ -224,6 +224,71 @@ pub(super) fn is_valid_name(name: &str) -> bool {
         })
 }
 
+/// Put Chrome's `<parsererror>` in an XML document that is not well-formed: first in its root element, or, for an SVG root
+/// or none, in the body of an HTML document made around it.
+fn show_xml_error(document: &Document, doc: &Rc<Node>, error: &rustkit_dom::xml::XmlError) {
+    let html = |tag: &str, style: &str, text: &str| {
+        let mut attributes = rustkit_dom::attr_map::AttrMap::new();
+        if !style.is_empty() {
+            attributes.insert("style".into(), style.into());
+        }
+        let node = document.create_node(NodeType::Element {
+            tag_name: tag.into(),
+            namespace: "http://www.w3.org/1999/xhtml".into(),
+            attributes,
+        });
+        if !text.is_empty() {
+            node.append_child(document.create_node(NodeType::Text(text.into())));
+        }
+        node
+    };
+    let shown = html(
+        "parsererror",
+        "display: block; white-space: pre; border: 2px solid #c77; padding: 0 1em 0 1em; margin: 1em; background-color: #fdd; color: black",
+        "",
+    );
+    shown.append_child(html("h3", "", "This page contains the following errors:"));
+    let line = format!("error on line {} at column {}: {}\n", error.line, error.column, error.message);
+    shown.append_child(html("div", "font-family:monospace;font-size:12px", &line));
+    shown.append_child(html("h3", "", "Below is a rendering of the page up to the first error."));
+    let root = doc.children().into_iter().find(|n| matches!(n.node_type, NodeType::Element { .. }));
+    match root {
+        Some(root) if !matches!(&root.node_type, NodeType::Element { namespace, .. } if namespace == "http://www.w3.org/2000/svg") => {
+            match root.first_child() {
+                Some(first) => root.insert_before(shown, first),
+                None => root.append_child(shown),
+            }
+        }
+        root => {
+            let page = html("html", "", "");
+            let body = html("body", "", "");
+            if let Some(root) = root {
+                let head = html("head", "", "");
+                let style = html("style", "", "");
+                style.append_child(document.create_node(NodeType::Text(String::new())));
+                head.append_child(style);
+                page.append_child(head);
+                root.remove_from_parent();
+                body.append_child(shown);
+                body.append_child(root);
+            } else {
+                body.append_child(shown);
+            }
+            page.append_child(body);
+            doc.append_child(page);
+        }
+    }
+}
+
+/// `name` as `node` stores it: an HTML element in an HTML document matches names ASCII-lowercased (DOM §4.9).
+pub(super) fn attr_name(host: &DomHost, node: &Node, name: &str) -> String {
+    if is_html_element(node) && !host.xml_documents.borrow().contains(&node.owner_document_id()) {
+        name.to_ascii_lowercase()
+    } else {
+        name.to_string()
+    }
+}
+
 /// `write(gen, op, id, a, b)`: one write to a node's own data, or a node
 /// creation. `Ok` carries what to return to script (a new node's id, or
 /// null) and the §3 bucket the write dirtied.
@@ -298,6 +363,21 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
             adopt_template_contents(document, &doc, templates);
             return Ok((node_id(Some(doc)), DomDirty::Clean));
         }
+        // DOMParser's XML types: the tree up to the first error, with a `<parsererror>` in it. `documentXMLStrict`
+        // (XMLHttpRequest) makes none of a text that is not well-formed.
+        if kind == "documentXML" || kind == "documentXMLStrict" {
+            let doc = document.create_node(NodeType::Document);
+            doc.set_owner(doc.id.raw());
+            host.xml_documents.borrow_mut().insert(doc.id.raw());
+            if let Err(error) = document.parse_xml_into(&doc, &data) {
+                if kind == "documentXMLStrict" {
+                    return Ok((JsValue::Null, DomDirty::Clean));
+                }
+                show_xml_error(document, &doc, &error);
+            }
+            adopt_template_contents(document, &doc, &mut host.templates.borrow_mut());
+            return Ok((node_id(Some(doc)), DomDirty::Clean));
+        }
         let node_type = match kind {
             "element" if is_valid_name(&data) => NodeType::Element {
                 // An HTML document lowercases the name it is given.
@@ -337,11 +417,7 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
             if !is_valid_name(name) {
                 return Err("InvalidCharacterError");
             }
-            let name = if is_html_element(&node) {
-                name.to_ascii_lowercase()
-            } else {
-                name.to_string()
-            };
+            let name = attr_name(host, &node, name);
             // An `<img>` in a template's contents is in an inert document:
             // Chrome does not fetch it, so the engine is not told of it.
             if op == "setAttr" && tag_name == "img" && matches!(name.as_str(), "src" | "srcset") {
@@ -511,11 +587,7 @@ pub(super) fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationR
             if string_arg(args, 1) == Some("setAttr") {
                 host.note_wheel_handler_attribute(name);
             }
-            let name = if is_html_element(&node) {
-                name.to_ascii_lowercase()
-            } else {
-                name.to_string()
-            };
+            let name = attr_name(host, &node, name);
             let old = matches!(name.as_str(), "class" | "id" | "style")
                 .then(|| node.get_attribute(&name).map(str::to_string))
                 .flatten();
