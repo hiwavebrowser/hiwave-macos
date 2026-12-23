@@ -379,6 +379,9 @@ mod inspector_tests;
 #[path = "tests/inspector_engine_tests.rs"]
 mod inspector_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/xml_parser_tests.rs"]
+mod xml_parser_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/console_file_tests.rs"]
 mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
