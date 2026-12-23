@@ -18,6 +18,7 @@ pub mod forms;
 pub mod images;
 pub mod shadow;
 mod svg_names;
+pub mod xml;
 
 pub use events::{
     AddEventListenerOptions, DomEvent, Event, EventDispatcher, EventId, EventListenerCallback,
@@ -525,6 +526,18 @@ impl Node {
         match &self.node_type {
             NodeType::Element { attributes, .. } => attributes.get(name).map(|s| s.as_str()),
             _ => None,
+        }
+    }
+
+    /// Does a write to this element change the sheets themselves: a `<style>`, or a `<link>` whose `rel`
+    /// has the `stylesheet` token (`icon`, `preload` and the rest load no rules).
+    pub fn is_sheet_owner(&self) -> bool {
+        match self.tag_name().map(str::to_ascii_lowercase).as_deref() {
+            Some("style") => true,
+            Some("link") => self
+                .get_attribute("rel")
+                .is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet"))),
+            _ => false,
         }
     }
 
