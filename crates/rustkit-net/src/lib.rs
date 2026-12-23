@@ -25,6 +25,7 @@ use tracing::{debug, info, trace, warn};
 use url::Url;
 
 pub mod cache;
+pub mod document_type;
 pub mod download;
 pub mod encoding;
 pub mod fetch_metadata;
@@ -770,6 +771,15 @@ impl ResourceLoader {
     /// Get cache statistics.
     pub fn cache_stats(&self) -> CacheStats {
         self.cache.stats()
+    }
+
+    /// The view's top-level document committed at `url` (after redirects): handed to the
+    /// interceptor's handlers ([`InterceptHandler::top_level_committed`]). Sync so inline-HTML
+    /// loads can call it; only `set_interceptor` (`&mut self`) writes the lock, so a read never waits.
+    pub fn top_level_committed(&self, url: &Url) {
+        if let Some(Ok(interceptor)) = self.interceptor.as_ref().map(|i| i.try_read()) {
+            interceptor.top_level_committed(url);
+        }
     }
 
     /// Set the request interceptor.
