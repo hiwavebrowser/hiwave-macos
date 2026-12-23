@@ -1,0 +1,252 @@
+//! The instruction set. One table defines the enum, its operands' roles, and the text form.
+
+/// The values with no payload that [`Op::LoadImm`] loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Imm {
+    Undefined,
+    Null,
+    True,
+    False,
+    /// The mark of an uninitialised binding. Never a value a program can see.
+    Hole,
+}
+
+impl Imm {
+    pub const ALL: [Imm; 5] = [Imm::Undefined, Imm::Null, Imm::True, Imm::False, Imm::Hole];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Imm::Undefined => "undefined",
+            Imm::Null => "null",
+            Imm::True => "true",
+            Imm::False => "false",
+            Imm::Hole => "hole",
+        }
+    }
+}
+
+/// The Rust type of each operand role.
+#[allow(dead_code)]
+mod kind {
+    /// A register written.
+    pub type W = u8;
+    /// A register read.
+    pub type R = u8;
+    /// The first register of a call window: callee, `this`, then the arguments.
+    pub type Window = u8;
+    /// Arguments in a call window, `this` not counted.
+    pub type Argc = u8;
+    /// Environments to walk outwards.
+    pub type Depth = u8;
+    pub type Int8 = i8;
+    pub type Imm = super::Imm;
+    /// An index in the constant pool.
+    pub type K = u16;
+    /// An index in the constant pool that holds a string.
+    pub type Name = u16;
+    /// An index in the function's nested functions.
+    pub type Fun = u16;
+    /// A slot in an environment, or a count of them.
+    pub type Slot = u16;
+    /// A register past the 256 an instruction can name.
+    pub type Far = u16;
+    /// A feedback slot.
+    pub type Fb = u16;
+    /// A jump, relative to the next instruction.
+    pub type Rel = i16;
+    pub type Int32 = i32;
+    /// A jump to an instruction index.
+    pub type To = u32;
+}
+
+/// An operand with its role.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Operand {
+    W(u8),
+    R(u8),
+    Window(u8),
+    Argc(u8),
+    Depth(u8),
+    Int8(i8),
+    Imm(Imm),
+    K(u16),
+    Name(u16),
+    Fun(u16),
+    Slot(u16),
+    Far(u16),
+    Fb(u16),
+    Rel(i16),
+    Int32(i32),
+    To(u32),
+}
+
+macro_rules! ops {
+    ($($(#[$doc:meta])* $name:ident { $($field:ident: $kind:ident),* })*) => {
+        /// One instruction.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        #[repr(u8)]
+        pub enum Op {
+            $($(#[$doc])* $name { $($field: kind::$kind),* },)*
+        }
+
+        impl Op {
+            /// Every mnemonic, in opcode order.
+            pub const NAMES: &'static [&'static str] = &[$(stringify!($name)),*];
+
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Op::$name { .. } => stringify!($name),)*
+                }
+            }
+
+            /// Calls `f` with each operand, in the order the text form writes them.
+            pub fn operands(self, mut f: impl FnMut(Operand)) {
+                let _ = &mut f;
+                match self {
+                    $(Op::$name { $($field),* } => { $(f(Operand::$kind($field));)* })*
+                }
+            }
+
+            /// The instruction `name` with operands from `next`, which is given each role by name. `None` for an
+            /// unknown name or when `next` has no operand of that role.
+            pub(crate) fn build(name: &str, mut next: impl FnMut(&'static str) -> Option<Operand>) -> Option<Op> {
+                let _ = &mut next;
+                match name {
+                    $(stringify!($name) => {
+                        $(let Some(Operand::$kind($field)) = next(stringify!($kind)) else { return None };)*
+                        Some(Op::$name { $($field),* })
+                    })*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+ops! {
+    LoadInt { d: W, i: Int32 }
+    LoadConst { d: W, k: K }
+    LoadImm { d: W, v: Imm }
+    Move { d: W, a: R }
+    LoadFar { d: W, r: Far }
+    StoreFar { r: Far, a: R }
+
+    // Arithmetic. The feedback slot collects the operand types seen, except int32 with an int32 result.
+    Add { d: W, a: R, b: R, fb: Fb }
+    Sub { d: W, a: R, b: R, fb: Fb }
+    Mul { d: W, a: R, b: R, fb: Fb }
+    Div { d: W, a: R, b: R, fb: Fb }
+    Mod { d: W, a: R, b: R, fb: Fb }
+    Exp { d: W, a: R, b: R, fb: Fb }
+    BitAnd { d: W, a: R, b: R, fb: Fb }
+    BitOr { d: W, a: R, b: R, fb: Fb }
+    BitXor { d: W, a: R, b: R, fb: Fb }
+    Shl { d: W, a: R, b: R, fb: Fb }
+    Shr { d: W, a: R, b: R, fb: Fb }
+    Ushr { d: W, a: R, b: R, fb: Fb }
+    /// `a + i`: `Add` with a small constant on the right.
+    AddInt { d: W, a: R, i: Int8, fb: Fb }
+    /// `a - i`: not `AddInt` of `-i`, which would concatenate a string.
+    SubInt { d: W, a: R, i: Int8, fb: Fb }
+    /// `++` and `--`: `ToNumeric`, then one more or one less.
+    Inc { d: W, a: R, fb: Fb }
+    Dec { d: W, a: R, fb: Fb }
+    Neg { d: W, a: R, fb: Fb }
+    BitNot { d: W, a: R, fb: Fb }
+    /// Unary plus.
+    ToNumber { d: W, a: R }
+    /// The old value of a postfix `++`.
+    ToNumeric { d: W, a: R }
+    /// A template's substitution: `ToString`, where a symbol throws.
+    ToStr { d: W, a: R }
+    Not { d: W, a: R }
+    TypeOf { d: W, a: R }
+
+    Eq { d: W, a: R, b: R, fb: Fb }
+    Ne { d: W, a: R, b: R, fb: Fb }
+    StrictEq { d: W, a: R, b: R, fb: Fb }
+    StrictNe { d: W, a: R, b: R, fb: Fb }
+    Lt { d: W, a: R, b: R, fb: Fb }
+    Le { d: W, a: R, b: R, fb: Fb }
+    Gt { d: W, a: R, b: R, fb: Fb }
+    Ge { d: W, a: R, b: R, fb: Fb }
+
+    /// Forward only.
+    Jump { to: To }
+    /// A back-edge. The budget is charged here and in `Call`, and nowhere else.
+    Loop { to: To }
+    JumpTrue { a: R, to: To }
+    JumpFalse { a: R, to: To }
+    JumpNullish { a: R, to: To }
+    JumpNotNullish { a: R, to: To }
+    JumpNotUndefined { a: R, to: To }
+    // Compare and branch in one. `Not` forms because `!(a < b)` is not `a >= b` when either is NaN.
+    JumpEq { a: R, b: R, to: Rel, fb: Fb }
+    JumpNe { a: R, b: R, to: Rel, fb: Fb }
+    JumpStrictEq { a: R, b: R, to: Rel, fb: Fb }
+    JumpStrictNe { a: R, b: R, to: Rel, fb: Fb }
+    JumpLt { a: R, b: R, to: Rel, fb: Fb }
+    JumpLe { a: R, b: R, to: Rel, fb: Fb }
+    JumpGt { a: R, b: R, to: Rel, fb: Fb }
+    JumpGe { a: R, b: R, to: Rel, fb: Fb }
+    JumpNotLt { a: R, b: R, to: Rel, fb: Fb }
+    JumpNotLe { a: R, b: R, to: Rel, fb: Fb }
+    JumpNotGt { a: R, b: R, to: Rel, fb: Fb }
+    JumpNotGe { a: R, b: R, to: Rel, fb: Fb }
+
+    /// A function object from nested function `f`, closing over the environment in `env`.
+    Closure { d: W, f: Fun, env: R }
+    /// Calls the function at `w` with `this` at `w + 1` and `argc` arguments after it.
+    Call { d: W, w: Window, argc: Argc, fb: Fb }
+    Return { a: R }
+    ReturnUndefined { }
+    Throw { a: R }
+    /// The `TypeError` of an assignment to constant `name`.
+    ThrowConst { name: Name }
+    /// Throws the `ReferenceError` of `name` if `a` holds the hole.
+    CheckHole { a: R, name: Name }
+
+    /// A new environment of `n` holes inside the one in `outer`.
+    NewEnv { d: W, outer: R, n: Slot }
+    /// A new environment with the same outer one and the same values: a `for` loop's next turn.
+    CopyEnv { d: W, a: R }
+    LoadEnv { d: W, env: R, depth: Depth, slot: Slot }
+    StoreEnv { env: R, depth: Depth, slot: Slot, a: R }
+
+    LoadGlobal { d: W, name: Name, fb: Fb }
+    /// `undefined` for a name that does not exist, as `typeof` needs.
+    LoadGlobalOrUndefined { d: W, name: Name, fb: Fb }
+    StoreGlobal { name: Name, a: R, fb: Fb }
+    /// As `StoreGlobal`, but a name that does not exist throws.
+    StoreGlobalStrict { name: Name, a: R, fb: Fb }
+    /// A `var`: creates the global as `undefined` if there is none.
+    DeclareVar { name: Name }
+    DeclareFunction { name: Name, a: R }
+
+    /// `debugger;`
+    Debugger { }
+}
+
+const _: () = assert!(std::mem::size_of::<Op>() == 8);
+
+impl Op {
+    /// The instruction a jump at `pc` goes to; `None` if this is not a jump. May be out of range before [`crate::verify`].
+    pub fn target(self, pc: usize) -> Option<i64> {
+        let mut found = None;
+        self.operands(|o| match o {
+            Operand::To(to) => found = Some(i64::from(to)),
+            Operand::Rel(rel) => found = Some(pc as i64 + 1 + i64::from(rel)),
+            _ => {}
+        });
+        found
+    }
+
+    /// Control never continues to the next instruction.
+    pub fn ends_flow(self) -> bool {
+        matches!(
+            self,
+            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. }
+        )
+    }
+}
