@@ -2644,3 +2644,138 @@ mod cookies_per_hop_tests {
         });
     }
 }
+
+/// The memory cache is keyed by URL alone today, and cookies are attached after
+/// the lookup. A body fetched with one Cookie header must not answer a later
+/// request that sends a different one, or none.
+#[cfg(test)]
+mod cache_cookie_tests {
+    use super::*;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn account_server() -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/account"))
+            .and(header("cookie", "sid=alice"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("cache-control", "max-age=600")
+                    .set_body_string("alice-private"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/account"))
+            .and(header("cookie", "sid=bob"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("cache-control", "max-age=600")
+                    .set_body_string("bob-private"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/account"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("cache-control", "max-age=600")
+                    .set_body_string("logged-out"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/account"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("posted"))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn set_sid(loader: &ResourceLoader, url: &Url, value: &str) {
+        loader
+            .cookie_jar()
+            .unwrap()
+            .set(url, &format!("sid={value}; Path=/"), rustkit_http::CookieSource::Http);
+    }
+
+    #[test]
+    fn a_logged_in_page_is_not_served_from_cache_after_logout() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = account_server().await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/account", server.uri())).unwrap();
+            set_sid(&loader, &url, "alice");
+
+            let first = loader.fetch(Request::unprompted(url.clone())).await.expect("first");
+            assert_eq!(first.text().await.unwrap(), "alice-private");
+
+            loader.cookie_jar().unwrap().clear();
+            let after = loader.fetch(Request::unprompted(url.clone())).await.expect("after logout");
+            assert!(!after.from_cache, "the logged-in body was served from the cache after logout");
+            assert_eq!(after.text().await.unwrap(), "logged-out");
+        });
+    }
+
+    #[test]
+    fn a_different_session_cookie_does_not_reuse_the_previous_body() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = account_server().await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/account", server.uri())).unwrap();
+            set_sid(&loader, &url, "alice");
+
+            let first = loader.fetch(Request::unprompted(url.clone())).await.expect("alice");
+            assert_eq!(first.text().await.unwrap(), "alice-private");
+
+            loader.cookie_jar().unwrap().clear();
+            set_sid(&loader, &url, "bob");
+            let second = loader.fetch(Request::unprompted(url.clone())).await.expect("bob");
+            assert!(!second.from_cache, "alice's body was served from the cache for bob");
+            assert_eq!(second.text().await.unwrap(), "bob-private");
+        });
+    }
+
+    #[test]
+    fn the_same_session_cookie_still_hits_the_cache() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = account_server().await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/account", server.uri())).unwrap();
+            set_sid(&loader, &url, "alice");
+
+            let first = loader.fetch(Request::unprompted(url.clone())).await.expect("first");
+            assert_eq!(first.text().await.unwrap(), "alice-private");
+            let again = loader.fetch(Request::unprompted(url.clone())).await.expect("again");
+            assert!(again.from_cache, "the same Cookie header should still hit");
+            assert_eq!(again.text().await.unwrap(), "alice-private");
+        });
+    }
+
+    #[test]
+    fn a_post_drops_the_cached_get_even_when_the_get_sent_cookies() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = account_server().await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/account", server.uri())).unwrap();
+            set_sid(&loader, &url, "alice");
+
+            loader.fetch(Request::unprompted(url.clone())).await.expect("first");
+            assert!(
+                loader.fetch(Request::unprompted(url.clone())).await.expect("cached").from_cache,
+                "the premise: a repeat GET with the same cookie is served from the cache"
+            );
+            let post = Request::post(url.clone(), bytes::Bytes::from_static(b"a=1")).container(Container::Browser);
+            loader.fetch(post).await.expect("post");
+            assert!(
+                !loader.fetch(Request::unprompted(url.clone())).await.expect("after post").from_cache,
+                "the GET after a POST came from the cache"
+            );
+        });
+    }
+}
