@@ -81,6 +81,9 @@ pub struct CacheKey {
     pub url: String,
     /// Request method (only GET is cacheable).
     pub method: String,
+    /// Fingerprint of the `Cookie` header that went out. `0` means none.
+    /// The raw header is not stored: it is a credential, and `CacheKey` is `Debug`.
+    pub cookies: u64,
 }
 
 impl CacheKey {
@@ -88,7 +91,27 @@ impl CacheKey {
         Self {
             url: url.to_string(),
             method: "GET".to_string(),
+            cookies: 0,
         }
+    }
+
+    /// The same key, filed under the cookies this request sent.
+    pub fn with_cookies(mut self, cookies: u64) -> Self {
+        self.cookies = cookies;
+        self
+    }
+}
+
+/// Hash of a `Cookie` header for [`CacheKey`]. Empty or missing is `0`.
+pub fn cookie_fingerprint(header: Option<&str>) -> u64 {
+    match header {
+        Some(value) if !value.is_empty() => {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish().max(1)
+        }
+        _ => 0,
     }
 }
 
@@ -328,6 +351,29 @@ impl MemoryCache {
             }
         }
         false
+    }
+
+    /// Drop every cached GET of `url`, whichever cookies it was filed under.
+    /// A POST invalidates the resource, not one session's copy of it.
+    pub fn remove_url(&self, url: &Url) -> bool {
+        let url = url.to_string();
+        let mut removed = false;
+        let mut freed = 0usize;
+        if let Ok(mut entries) = self.entries.write() {
+            let keys: Vec<CacheKey> = entries.keys().filter(|key| key.url == url).cloned().collect();
+            for key in keys {
+                if let Some(entry) = entries.remove(&key) {
+                    freed = freed.saturating_add(entry.response.size);
+                    removed = true;
+                }
+            }
+        }
+        if removed {
+            if let Ok(mut current) = self.current_size.write() {
+                *current = current.saturating_sub(freed);
+            }
+        }
+        removed
     }
     
     /// Clear all cached entries.

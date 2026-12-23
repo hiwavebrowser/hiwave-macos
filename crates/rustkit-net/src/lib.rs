@@ -37,7 +37,7 @@ pub mod security;
 
 pub use mixed_content::{mixed_content, Container, MixedContent};
 pub use rustkit_http::CookieJar;
-pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
+pub use cache::{cache_eligibility, cookie_fingerprint, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
 pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
 pub use security::{
@@ -467,6 +467,20 @@ impl Request {
         self.referrer_policy = policy;
         self
     }
+}
+
+/// The cookies this request will send, as a cache-key fingerprint. A caller-set
+/// `Cookie` header stands; otherwise the client's jar decides, and only when
+/// [`sends_cookies`] is true. Lookup happens before the jar writes the header.
+fn request_cookie_fingerprint(request: &Request, client: &HttpClient) -> u64 {
+    if let Some(value) = request.headers.get(http::header::COOKIE).and_then(|v| v.to_str().ok()) {
+        return cookie_fingerprint(Some(value));
+    }
+    if !sends_cookies(request) {
+        return 0;
+    }
+    let header = client.cookie_jar().and_then(|jar| jar.header_for(&request.url, false));
+    cookie_fingerprint(header.as_deref())
 }
 
 /// Whether `request` sends and keeps cookies: a navigation always; any
@@ -1206,7 +1220,7 @@ impl ResourceLoader {
         // An unsafe method (a form POST) to a URL makes the cached GET of that URL stale
         // (RFC 9111 4.4): the page after a submit must not be the one from before it.
         if !matches!(request.method, Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE) {
-            self.cache.remove(&CacheKey::new(&request.url));
+            self.cache.remove_url(&request.url);
         }
 
         // Check cache for GET requests
@@ -1215,7 +1229,7 @@ impl ResourceLoader {
         // an Origin gets (#1967). It is not stored either: the next no-cors load fetches its own.
         let cors = request.headers.contains_key(http::header::ORIGIN);
         let cache_key = if use_cache && !cors && request.method == Method::GET && self.cache.enabled() {
-            let key = CacheKey::new(&request.url);
+            let key = CacheKey::new(&request.url).with_cookies(request_cookie_fingerprint(&request, client));
             // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
             // gets the redirect, and one that vets addresses connects.
             let hit = self.cache.get(&key).filter(|hit| {
@@ -2471,7 +2485,7 @@ mod cache_hit_checks_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let url = Url::parse(&format!("{}/kept.css", server.uri())).unwrap();
             for from_cache in [false, true] {
-                assert_eq!(loader.fetch(Request::get(url.clone())).await.unwrap().from_cache, from_cache);
+                assert_eq!(loader.fetch(Request::unprompted(url.clone())).await.unwrap().from_cache, from_cache);
             }
         });
     }
