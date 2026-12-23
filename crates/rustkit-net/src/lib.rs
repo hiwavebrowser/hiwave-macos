@@ -25,6 +25,7 @@ use tracing::{debug, info, trace, warn};
 use url::Url;
 
 pub mod cache;
+pub mod document_type;
 pub mod download;
 pub mod encoding;
 pub mod fetch_metadata;
@@ -770,6 +771,15 @@ impl ResourceLoader {
     /// Get cache statistics.
     pub fn cache_stats(&self) -> CacheStats {
         self.cache.stats()
+    }
+
+    /// The view's top-level document committed at `url` (after redirects): handed to the
+    /// interceptor's handlers ([`InterceptHandler::top_level_committed`]). Sync so inline-HTML
+    /// loads can call it; only `set_interceptor` (`&mut self`) writes the lock, so a read never waits.
+    pub fn top_level_committed(&self, url: &Url) {
+        if let Some(Ok(interceptor)) = self.interceptor.as_ref().map(|i| i.try_read()) {
+            interceptor.top_level_committed(url);
+        }
     }
 
     /// Set the request interceptor.
@@ -2407,6 +2417,21 @@ mod cache_hit_checks_tests {
 
     fn run(test: impl std::future::Future<Output = ()>) {
         tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test);
+    }
+
+    #[test]
+    fn a_response_with_the_longest_age_is_cached() {
+        run(async {
+            let server = MockServer::start().await;
+            let age = format!("max-age={}", u64::MAX);
+            let answer = ResponseTemplate::new(200).insert_header("cache-control", age.as_str()).set_body_string("kept");
+            Mock::given(path("/kept.css")).respond_with(answer).mount(&server).await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/kept.css", server.uri())).unwrap();
+            for from_cache in [false, true] {
+                assert_eq!(loader.fetch(Request::get(url.clone())).await.unwrap().from_cache, from_cache);
+            }
+        });
     }
 
     #[test]
