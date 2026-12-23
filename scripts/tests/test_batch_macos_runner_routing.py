@@ -140,7 +140,9 @@ def test_exactly_the_routed_jobs_are_routed_and_the_copies_are_identical():
             f"{file_name}: jobs with an expression in runs-on: {sorted(with_expression)}; "
             f"want exactly {sorted(names)}"
         )
-    copies = {name: job["runs-on"] for name, job in _routed().items()}
+    # Identical but for the job's own switch variable.
+    copies = {name: job["runs-on"].replace(f"vars.{routing.switch_of(name)} ", f"vars.{routing.SWITCH} ")
+              for name, job in _routed().items()}
     distinct = set(copies.values())
     assert len(distinct) == 1, f"the routing expression differs between jobs: {copies}"
 
@@ -170,8 +172,8 @@ def test_no_other_workflow_file_has_an_expression_in_runs_on():
 def test_the_self_hosted_runner_needs_both_conditions_and_falls_back_to_macos15():
     for name, job in _routed().items():
         parts = routing.assert_guarded_routing(job["runs-on"], name)
-        assert sorted(parts["conditions"]) == sorted(routing.CONDITIONS), (name, parts["conditions"])
-        for condition in routing.CONDITIONS:
+        assert sorted(parts["conditions"]) == sorted(routing.conditions_of(name)), (name, parts["conditions"])
+        for condition in routing.conditions_of(name):
             assert condition in job["runs-on"], f"{name}: runs-on lacks `{condition}`"
         assert job["runs-on"].rstrip().endswith("|| 'macos-15' }}"), (
             f"{name}: runs-on does not end in the macos-15 fallback: {job['runs-on']!r}"
@@ -199,12 +201,21 @@ def test_the_conditions_send_every_non_fork_run_and_no_fork_run_to_the_self_host
     ]
     for name, job in _routed().items():
         for switch, event, head, want in runs:
-            got = routing.routes_to_self_hosted(job["runs-on"], switch=switch, event=event,
+            got = routing.routes_to_self_hosted(name, job["runs-on"], switch=switch, event=event,
                                                 head_repo=head, repository=repo)
             assert got is want, (
                 f"{name}: switch={switch!r} event={event} head={head!r}: "
                 f"{'self-hosted' if got else 'GitHub-hosted'}, want {'self-hosted' if want else 'GitHub-hosted'}"
             )
+
+
+def test_the_compile_job_and_the_heavy_suites_are_switched_apart():
+    for name, job in _routed().items():
+        for switch, other in ((None, "on"), ("on", None)):
+            got = routing.routes_to_self_hosted(name, job["runs-on"], switch=switch, other_switch=other,
+                                                event="push", head_repo=None)
+            assert got is (switch == "on"), f"{name} follows the other jobs' switch"
+    assert {n for n in _routed() if routing.switch_of(n) == "AFTERMATH_COMPILE"} == {"f1-test-compile"}
 
 
 def test_no_secret_reaches_a_routed_job():

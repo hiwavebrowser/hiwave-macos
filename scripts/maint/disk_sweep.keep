@@ -6,3 +6,4 @@ gate-tool
 nightly
 # The census2x arm in use (~/c2x/arm-dev, its warm worktree and target).
 arm-dev
+macseat

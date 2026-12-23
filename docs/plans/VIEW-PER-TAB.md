@@ -258,8 +258,9 @@ Switching from tab A to tab B:
 `ShowSelectedTab(id)` becomes `ActivateView(id)`, which runs the steps above.
 `take_selected_tab_url`'s guard against stale selections stays: an
 intervening shortcut or close still wins. `CloseTab` and `ActivateWorkspace`
-use the same path. The log line becomes
-`Activated tab: TabId(n) (live|discarded -> loading <url>)`.
+use the same path. The log line becomes `Activated tab: TabId(n) (live)`
+or `Activated tab: TabId(n) (loading <url>)` (a new or discarded tab), logged
+where the event loop decides; `handle_activate_tab` logs `Tab selected`.
 
 ## 4. Routing
 
@@ -852,7 +853,6 @@ Each PR leaves develop shippable. VT1 to VT6 sit behind
    - the flag is on by default;
    - the old `ShowSelectedTab` → `navigate_content` path is removed;
    - RW-VT-1 to RW-VT-6 run with the default;
-   - the `Activated tab` log line is updated.
 
    This needs the owner's hand test before it lands.
 

@@ -62,6 +62,7 @@ on a stale index or a `## Patch` section here.
 - [native-recursion](patches/native-recursion.md): a native-stack budget for built-ins that recurse in Rust (native recursion)
 - [obj-literal](patches/obj-literal.md): an object literal is made from a template of its shape (`obj-literal`)
 - [object-rest-comma](patches/object-rest-comma.md): object rest before a trailing comma is a syntax error (`object-rest-comma`)
+- [param-default-var](patches/param-default-var.md): a `var` named as a parameter starts with the parameter's value (`param-default-var`)
 - [paren-no-clone](patches/paren-no-clone.md): a parenthesized expression is moved, not copied (`paren-no-clone`)
 - [parse-count](patches/parse-count.md): a read of how many parses a context has begun (`parse-count`)
 - [parseint-precision](patches/parseint-precision.md): `parseInt` of a long digit string is rounded once (`parseint-precision`)

@@ -141,6 +141,14 @@ fn create_element_ns_builds_svg_and_html_nodes() {
     );
 }
 
+/// No touch input here, so the touch-screen tests pages use answer as Chrome 148 does on a Mac without one.
+#[test]
+fn a_page_is_not_told_there_is_a_touch_screen() {
+    let b = bound();
+    let got = ev(&b, include_str!("../../../docs/diagnostics/2026-12-21/touch_tests.js"));
+    assert_eq!(got, include_str!("../../../docs/diagnostics/2026-12-21/touch_tests_cft148.txt").trim_end());
+}
+
 #[test]
 fn create_event_makes_uninitialised_events_for_init_and_dispatch() {
     let b = bound();
