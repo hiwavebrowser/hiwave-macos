@@ -650,6 +650,9 @@ const FUNCTION_NAMES: &[&str] = &[
     "var o = { get a() { return 1; }, set b(v) {} }; var g = Object.getOwnPropertyDescriptor(o, 'a').get; var s = Object.getOwnPropertyDescriptor(o, 'b').set; var d = Object.getOwnPropertyDescriptor(g, 'name'); print(g.name, s.name, d.writable, d.enumerable, d.configurable, g.length, s.length, Object.getOwnPropertyNames(g).join(' '), typeof g.prototype);",
     "var n = 0; var o = { [(n++, 'a')]: function () { return n; }, [{toString: function () { n += 10; return 'b'; }}]: function () {} }; print(o.a.name, o.b.name, n, o.a());",
     "var f = function () {}; var o = { [1 + 1]: f, x: f }; print(f.name, o[2].name);",
+    // A name given when the code runs can be configured and nothing else. (Found by a deliberate breakage.)
+    "var k = 'a'; var o = { [k]: function () {}, [k + 'b']: () => 1, get [k + 'c']() { return 1; } }; var d = Object.getOwnPropertyDescriptor(o.a, 'name'); print(d.value, d.writable, d.enumerable, d.configurable); for (var n in o.ab) print('listed', n); print(Object.keys(o.ab).length, Object.getOwnPropertyNames(o.ab).join()); o.ab.name = 'other'; print(o.ab.name); d = Object.getOwnPropertyDescriptor(Object.getOwnPropertyDescriptor(o, 'ac').get, 'name'); print(d.value, d.writable, d.enumerable, d.configurable);",
+    "var k = 'm'; class A { static [k]() {} [k + 'n']() {} static [k + 'f'] = function () {}; } var d = Object.getOwnPropertyDescriptor(A.m, 'name'); print(d.value, d.writable, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(A.prototype.mn, 'name'); print(d.value, d.writable, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(A.mf, 'name'); print(d.value, d.writable, d.enumerable, d.configurable); var B = { [k]: class {} }[k]; d = Object.getOwnPropertyDescriptor(B, 'name'); print(d.value, d.writable, d.enumerable, d.configurable, Object.keys(B).length);",
 ];
 
 #[test]
@@ -760,6 +763,9 @@ const CLASSES: &[&str] = &[
     "function outer() { var count = 0; return class { inc() { return ++count; } static reset() { count = 0; } }; } var C1 = outer(); var C2 = outer(); new C1().inc(); new C1().inc(); print(new C1().inc(), new C2().inc(), (C1.reset(), new C1().inc()));",
     "'use strict'; var o = Object.freeze({}); try { class A { [(o.x = 1, 'k')]() {} } } catch (e) { print(e.name); } var n = 0; class B { [(n += 1, 'a' + n)]() { return n; } static [(n *= 10, 'b' + n)] = n; [n++] = n; } print(Object.getOwnPropertyNames(B.prototype).join(), B.b10, new B()[10], new B()[10], n);",
     "function f() { var o = Object.freeze({}); class A { m() { o.x = 1; } static s() { return delete o.nothing; } } try { new A().m(); } catch (e) { print(e.name); } print(A.s()); o.x = 2; print(o.x); } f();",
+    // A constructor is strict code, and a function inside a member has its own `this`. (Deliberate breakages.)
+    "class A { constructor() { try { undeclaredName = 1; } catch (e) { this.e = e.name; } this.t = (function () { return this; })(); } } var a = new A(); print(a.e, typeof undeclaredName, a.t);",
+    "class A { x = (function () { return this; })(); y = (function () { return typeof this; }).call('s'); m() { return (function () { return this; })(); } static s = (function () { return this; })(); } var a = new A(); print(a.x, a.y, a.m(), A.s);",
 ];
 
 #[test]
@@ -863,6 +869,10 @@ const SUBCLASSES: &[&str] = &[
     // What a constructor returns is judged after its own `try` has ended.
     "var log = []; class C extends class {} { constructor() { try { return; } catch (e) { log.push('caught ' + e.name); super(); } finally { log.push('finally'); } } } try { new C(); print('made'); } catch (e) { print(e.name); } print(log.join());",
     "var log = []; class C extends class {} { constructor() { super(); try { return 'text'; } catch (e) { log.push('caught'); } finally { log.push('finally'); } } } try { new C(); } catch (e) { print(e.name); } print(log.join()); class D extends C { constructor() { try { super(); } catch (e) { log.push('outer ' + e.name); return {}; } } } print(typeof new D(), log.join());",
+    // A parent must be a constructor even when it has a `prototype`; a function inside a constructor has its own `this`.
+    "try { class A extends (() => 1) {} print('made'); } catch (e) { print(e.name); } try { class B extends ({ m() {} }).m {} print('made'); } catch (e) { print(e.name); } try { class C extends Math.max {} print('made'); } catch (e) { print(e.name); }",
+    "var f = () => 1; f.prototype = {}; try { class A extends f {} print('made'); } catch (e) { print(e.name); } var m = { m() {} }.m; m.prototype = null; try { class B extends m {} print('made'); } catch (e) { print(e.name); }",
+    "class P {} class C extends P { constructor() { super(); this.v = (function () { return this; }).call(7); var o = { m() { return this; } }; this.w = o.m() === o; this.u = (function () { return this; })(); } } var c = new C(); print(c.v, c.w, c.u);",
 ];
 
 #[test]
