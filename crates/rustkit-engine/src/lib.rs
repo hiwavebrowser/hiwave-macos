@@ -225,18 +225,33 @@ pub fn close_storage_tab(app_tab: u64) {
 }
 /// SITE-STORAGE: keep `localStorage` in `dir` across restarts (`None`: memory only). An error
 /// (a damaged or unwritable file) leaves it in memory for this run; the file is not touched.
+/// IndexedDB uses disk only while `localStorage` holds the profile's lock: otherwise (another
+/// instance, a damaged file, no directory) its databases live in memory.
 pub fn set_site_storage_dir(dir: Option<&std::path::Path>) -> Result<(), String> {
-    web_storage::set_dir(dir)
+    let local = web_storage::set_dir(dir);
+    let idb_dir = match (&local, dir) {
+        (Ok(()), Some(dir)) => Some(dir.join("indexeddb")),
+        _ => None,
+    };
+    if let Err(e) = rustkit_idb::service::set_dir(idb_dir.as_deref()) {
+        tracing::warn!(error = %e, "IndexedDB files could not be opened; using memory");
+        let _ = rustkit_idb::service::set_dir(None);
+    }
+    local
 }
 /// SITE-STORAGE: "clear browsing data" for site data: every `localStorage` area, in memory and
 /// on disk. `Err` when the file could not be cleared; the caller must not report it cleared.
 pub fn clear_site_data() -> Result<(), String> {
-    web_storage::clear_all_local()
+    let local = web_storage::clear_all_local();
+    let idb = rustkit_idb::service::clear_all();
+    local.and(idb)
 }
 /// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
 /// off). `Err` when they are in use, by this process or another HiWave instance: they stay.
 pub fn delete_site_storage(dir: &std::path::Path) -> Result<(), String> {
-    web_storage::delete_dir_files(dir)
+    let local = web_storage::delete_dir_files(dir);
+    let idb = rustkit_idb::service::delete_files(&dir.join("indexeddb"));
+    local.and(idb)
 }
 /// SITE-STORAGE: wait (bounded) for queued `localStorage` writes to reach disk, before exit.
 pub fn flush_site_storage() -> bool {

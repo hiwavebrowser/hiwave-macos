@@ -5429,6 +5429,7 @@ dependencies = [
  "rustkit-dom",
  "rustkit-flight",
  "rustkit-http",
+ "rustkit-idb",
  "rustkit-image",
  "rustkit-js",
  "rustkit-layout",
@@ -5492,9 +5493,12 @@ name = "rustkit-idb"
 version = "0.1.0"
 dependencies = [
  "hashbrown 0.14.5",
+ "rusqlite",
  "rustkit-common",
+ "rustkit-storage",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
