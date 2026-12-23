@@ -5303,6 +5303,10 @@ mod page_script_tests;
 
 
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/hit_rounded_corner_tests.rs"]
+mod hit_rounded_corner_tests;
+
 #[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
 mod style_share_tests;
