@@ -92,7 +92,10 @@ fn test_engine_builder() {
 fn load_html_does_not_inherit_the_previous_documents_stylesheets() {
     let mut engine = match EngineBuilder::new().javascript_enabled(false).build() {
         Ok(e) => e,
-        Err(_) => return, // no GPU adapter in this environment; nothing to assert
+        Err(_) => {
+            eprintln!("SKIPPED: no GPU adapter");
+            return;
+        }
     };
     let bounds = rustkit_viewhost::Bounds {
         x: 0,
