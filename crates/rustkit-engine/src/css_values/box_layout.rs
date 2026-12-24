@@ -750,7 +750,8 @@ pub(crate) fn parse_shorthand_4(
     rustkit_css::Length,
     rustkit_css::Length,
 )> {
-    let parts: Vec<&str> = value.split_whitespace().collect();
+    // Split outside parentheses: `calc(-1 * var(--x))` is one value.
+    let parts = split_top_level_whitespace(value);
 
     match parts.len() {
         1 => {
