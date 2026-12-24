@@ -1963,7 +1963,7 @@ impl SubresourceReferrer {
 /// gradient lane caps at 50 per axis; this is the same total.
 const MAX_SVG_BACKGROUND_TILES: usize = 2500;
 
-/// The nearest whole pixel, a half going up.
+/// The nearest whole pixel, a half going up. Chrome's are the screen's; here a CSS px is one when this runs.
 fn whole_px(v: f32) -> f32 {
     (v + 0.5).floor()
 }

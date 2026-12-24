@@ -3208,7 +3208,8 @@ impl Renderer {
             }
             let texel = |x: f32, y: f32| match piece.texel {
                 Some((u, v)) => {
-                    [(u as f32 + x - px) / path_mask::ATLAS as f32, (v as f32 + y - py) / path_mask::ATLAS as f32]
+                    let of = |texel: u16, d: f32| (texel as f32 + d / piece.scale as f32) / path_mask::ATLAS as f32;
+                    [of(u, x - px), of(v, y - py)]
                 }
                 None => WHITE_TEXEL,
             };
@@ -3267,7 +3268,7 @@ impl Renderer {
                 view_formats: &[],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            // Nearest: a texel is a pixel.
+            // Nearest: a texel is a pixel, or a square of them.
             let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor::default());
             let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Path Mask Bind Group"),

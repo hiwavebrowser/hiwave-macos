@@ -4,11 +4,13 @@
 //! 32x32 device px gets each pixel's area inside it, its points moved to the nearest quarter of a pixel
 //! vertically; a larger one 4 samples a pixel. Circles, ellipses and rects get the area at any size.
 //!
-//! A mask is cut into pieces: one cell for a small path, 16 px tiles for a large one, with the full tiles
-//! merged into plain quads and the empty ones left out, so memory goes to edges and not to insides.
+//! A mask is cut into pieces: one cell for a small path, 16 px tiles for a large one. Only the tiles a line
+//! crosses are worked out pixel by pixel; the others are full or empty as a whole, and full ones are merged
+//! into plain quads. So work and memory go to edges and not to insides.
 
 use rustkit_layout::{path_data::Segment, PathShape};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// The atlas's side; one byte a texel.
@@ -31,12 +33,15 @@ const WINDOW: i64 = 256;
 const MAX_BYTES: usize = 8 << 20;
 /// Line segments one path is cut into at most.
 const MAX_LINES: usize = 1 << 20;
-/// Rasterising work (about a nanosecond a unit) added each frame, and the most saved up. A path past it is
-/// drawn with fewer samples, so a page that changes every path in every frame gets rougher edges, not a stall.
+/// Rasterising work (at most about a nanosecond a unit) added each frame, and the most saved up. A path past it
+/// is worked out at a half, a quarter, … of its size and drawn larger, so a page that changes every path in
+/// every frame gets rougher edges, not a stall.
 const WORK_PER_FRAME: u64 = 4 << 20;
-const WORK_SAVED: u64 = 64 << 20;
+const WORK_SAVED: u64 = 32 << 20;
 /// What a path may always spend.
 const WORK_FLOOR: u64 = 1 << 16;
+/// The most pixels a texel's side may stand for.
+const ROUGHEST: u32 = 1024;
 
 /// Where a full texel is: the first tile is kept for it.
 pub(crate) const WHITE: (f32, f32) = (8.0, TILES_TOP as f32 + 8.0);
@@ -48,6 +53,8 @@ pub(crate) struct Piece {
     pub y: i32,
     pub w: u32,
     pub h: u32,
+    /// The pixels a texel's side stands for.
+    pub scale: u32,
     /// Its first texel, or `None` when all of it has the coverage `level`.
     pub texel: Option<(u16, u16)>,
     pub level: u8,
@@ -64,7 +71,7 @@ pub(crate) struct Upload {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
-    shape: u64,
+    shape: u128,
     /// The transform's linear part, as bits.
     linear: [u32; 4],
     phase: (u8, u8),
@@ -75,7 +82,7 @@ struct Mask {
     pieces: Arc<[Piece]>,
     slots: Vec<u16>,
     small: bool,
-    /// Drawn with fewer samples than its rule asks for.
+    /// Worked out at less than its size.
     rough: bool,
     used: u64,
     bytes: usize,
@@ -200,7 +207,7 @@ impl PathMasks {
         self.saved = self.saved.saturating_sub(raster.work);
         self.work.spent += raster.work;
         self.work.rasterized += 1;
-        self.work.texels += raster.coverage.len() as u64;
+        self.work.texels += raster.texels;
         let pieces = self.keep(key, raster);
         Some(((px, py), pieces))
     }
@@ -241,27 +248,24 @@ impl PathMasks {
 
     /// Cut a rasterised mask into pieces and keep it; one there is no room for is drawn as plain quads.
     fn keep(&mut self, key: Key, raster: Raster) -> Arc<[Piece]> {
-        let small = raster.w <= CELL && raster.h <= CELL;
+        let small = raster.small;
         let kind = usize::from(!small);
-        let cut = if small { cut_whole(&raster) } else { cut_tiles(&raster) };
-        let slots = cut.iter().filter(|p| p.texel.is_some()).count();
+        let slots = raster.pieces.iter().filter(|p| p.texel.is_some()).count();
         if !self.make_room(kind, slots) {
             return runs(&raster).into();
         }
-        let mut pieces = cut;
+        let mut pieces = raster.pieces;
         let mut taken = Vec::with_capacity(slots);
+        let mut coverage = &raster.coverage[..];
         for piece in pieces.iter_mut().filter(|p| p.texel.is_some()) {
             let Some(slot) = self.free[kind].pop() else { break };
             taken.push(slot);
             let (x, y) = slot_origin(kind, slot);
-            let (from_x, from_y) = ((piece.x - raster.x) as usize, (piece.y - raster.y) as usize);
-            let mut bytes = Vec::with_capacity((piece.w * piece.h) as usize);
-            for row in 0..piece.h as usize {
-                let start = (from_y + row) * raster.w as usize + from_x;
-                bytes.extend_from_slice(&raster.coverage[start..start + piece.w as usize]);
-            }
+            let (w, h) = (piece.w / piece.scale, piece.h / piece.scale);
+            let (own, rest) = coverage.split_at((w * h) as usize);
+            coverage = rest;
             piece.texel = Some((x as u16, y as u16));
-            self.uploads.push(Upload { x, y, w: piece.w, h: piece.h, bytes });
+            self.uploads.push(Upload { x, y, w, h, bytes: own.to_vec() });
         }
         let pieces: Arc<[Piece]> = pieces.into();
         let bytes = 128 + std::mem::size_of_val(&*pieces) + taken.len() * 2;
@@ -272,83 +276,46 @@ impl PathMasks {
     }
 }
 
-/// Coverage over a box, a byte a pixel.
+/// A mask before it has its slots.
 struct Raster {
-    x: i32,
-    y: i32,
-    w: u32,
-    h: u32,
+    /// Those with a `texel` have no slot yet.
+    pieces: Vec<Piece>,
+    /// Their texels' coverage, one piece after the other, row by row.
     coverage: Vec<u8>,
+    small: bool,
     rough: bool,
+    /// Texels worked out one by one.
+    texels: u64,
     work: u64,
 }
 
 const TEXTURED: Option<(u16, u16)> = Some((0, 0));
 
-/// The box of a small mask's ink as one piece.
-fn cut_whole(r: &Raster) -> Vec<Piece> {
-    let (w, h) = (r.w as usize, r.h as usize);
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-    for (y, row) in r.coverage.chunks_exact(w).enumerate() {
-        for (x, &c) in row.iter().enumerate() {
-            if c > 0 {
-                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
-            }
-        }
-    }
-    if x0 >= x1 {
-        return Vec::new();
-    }
-    vec![Piece { x: r.x + x0 as i32, y: r.y + y0 as i32, w: (x1 - x0) as u32, h: (y1 - y0) as u32, texel: TEXTURED, level: 255 }]
-}
-
-fn cut_tiles(r: &Raster) -> Vec<Piece> {
-    let mut pieces: Vec<Piece> = Vec::new();
-    for ty in (0..r.h).step_by(TILE as usize) {
-        let h = TILE.min(r.h - ty);
-        for tx in (0..r.w).step_by(TILE as usize) {
-            let w = TILE.min(r.w - tx);
-            let rows = (ty..ty + h).map(|y| {
-                let start = (y * r.w + tx) as usize;
-                &r.coverage[start..start + w as usize]
-            });
-            let (mut least, mut most) = (255u8, 0u8);
-            for &c in rows.flatten() {
-                (least, most) = (least.min(c), most.max(c));
-            }
-            if most == 0 {
-                continue;
-            }
-            let (x, y) = (r.x + tx as i32, r.y + ty as i32);
-            if least == 255 {
-                if let Some(last) = pieces.last_mut() {
-                    if last.texel.is_none() && last.y == y && last.x + last.w as i32 == x {
-                        last.w += w;
-                        continue;
-                    }
-                }
-            }
-            pieces.push(Piece { x, y, w, h, texel: if least == 255 { None } else { TEXTURED }, level: 255 });
-        }
-    }
-    pieces
-}
-
 /// A mask without the atlas: each row's runs of one coverage, in sixteenths.
 fn runs(r: &Raster) -> Vec<Piece> {
     let mut pieces = Vec::new();
-    for (y, row) in r.coverage.chunks_exact(r.w as usize).enumerate() {
-        let level = |c: u8| ((u32::from(c) + 8) / 17 * 17) as u8;
-        let mut x = 0;
-        while x < row.len() {
-            let start = x;
-            let of = level(row[x]);
-            while x < row.len() && level(row[x]) == of {
-                x += 1;
-            }
-            if of > 0 {
-                let (x, w) = (r.x + start as i32, (x - start) as u32);
-                pieces.push(Piece { x, y: r.y + y as i32, w, h: 1, texel: None, level: of });
+    let mut coverage = &r.coverage[..];
+    let level = |c: u8| ((u32::from(c) + 8) / 17 * 17) as u8;
+    for piece in &r.pieces {
+        if piece.texel.is_none() {
+            pieces.push(*piece);
+            continue;
+        }
+        let (w, k) = ((piece.w / piece.scale) as usize, piece.scale);
+        let (own, rest) = coverage.split_at(w * (piece.h / k) as usize);
+        coverage = rest;
+        for (y, row) in own.chunks_exact(w).enumerate() {
+            let mut x = 0;
+            while x < w {
+                let start = x;
+                let of = level(row[x]);
+                while x < w && level(row[x]) == of {
+                    x += 1;
+                }
+                if of > 0 {
+                    let (left, top) = (piece.x + (start as u32 * k) as i32, piece.y + (y as u32 * k) as i32);
+                    pieces.push(Piece { x: left, y: top, w: (x - start) as u32 * k, h: k, texel: None, level: of, ..*piece });
+                }
             }
         }
     }
@@ -380,6 +347,11 @@ fn rasterize(
     window: Option<[i64; 4]>,
     allowed: u64,
 ) -> Option<Raster> {
+    // Past this, rounding could put a line beside the tile it was found in.
+    let place = |x: f32, y: f32| {
+        let (x, y) = place(x, y);
+        (x.clamp(-1e9, 1e9), y.clamp(-1e9, 1e9))
+    };
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     let mut curves = 0;
     for segment in shape.contours().iter().flatten() {
@@ -408,12 +380,18 @@ fn rasterize(
     let (w, h) = (w as usize, h as usize);
 
     let mut lines = Vec::new();
+    // Level ones change no coverage, but the two sides of one can be in the same tile.
+    let mut level: Vec<Line> = Vec::new();
     let origin = (area[0] as f64, area[1] as f64);
     let quarter = |y: f64| if rule == Rule::Small { (y * 4.0 + 0.5).floor() / 4.0 } else { y };
     let mut line = |a: (f64, f64), b: (f64, f64)| {
         let (ya, yb) = (quarter(a.1 - origin.1), quarter(b.1 - origin.1));
         let (xa, xb) = (a.0 - origin.0, b.0 - origin.0);
-        if ya == yb || ya.max(yb) <= 0.0 || ya.min(yb) >= h as f64 {
+        if ya.max(yb) < 0.0 || ya.min(yb) >= h as f64 {
+            return;
+        }
+        if ya == yb {
+            level.push(Line { x0: xa, y0: ya, x1: xb, y1: yb, turn: 0 });
             return;
         }
         lines.push(if ya < yb {
@@ -451,23 +429,176 @@ fn rasterize(
     }
     lines.sort_unstable_by(|a, b| a.y0.total_cmp(&b.y0));
 
-    // What each way costs, and the best one that is allowed.
-    let crossed: u64 = lines.iter().map(|l| (l.y1.min(h as f64) - l.y0.max(0.0)).ceil() as u64 + 1).sum();
-    let pixels = (w * h) as u64;
-    let of_area = 24 * crossed + pixels / 2;
-    let of_samples = 4 * crossed + pixels / 2;
-    let of_one = crossed + pixels / 4;
-    let even_odd = shape.even_odd();
-    let (coverage, work, rough) = if rule != Rule::Samples && of_area <= allowed {
-        (areas(&lines, w, h, even_odd), of_area, false)
-    } else if of_samples <= allowed {
-        (samples(&lines, w, h, even_odd, &FOUR, 1), of_samples, rule != Rule::Samples)
-    } else {
-        let every = of_one.div_ceil(allowed.max(WORK_FLOOR)).max(1);
-        (samples(&lines, w, h, even_odd, &[(0.5, 0.5)], every as usize), of_one / every, true)
+    // The largest size that is allowed. Every texel of a crossed tile is charged, so are the lines and the tiles.
+    let small = w <= CELL as usize && h <= CELL as usize;
+    let (of_row, of_texel) = if rule == Rule::Samples { (4, 5) } else { (24, 3) };
+    let count = (lines.len() + level.len()) as u64;
+    let rows: u64 = lines.iter().map(|l| (l.y1.min(h as f64) - l.y0.max(0.0)).max(0.0).ceil() as u64).sum();
+    let (mut scale, mut lines_at) = (1, 1);
+    // Cutting the curves and sorting.
+    let mut spent = 16 * count;
+    let (grid, texels) = loop {
+        let of_lines = of_row * (rows / u64::from(scale) + 2 * count);
+        if spent + of_lines <= allowed || scale == ROUGHEST {
+            let smaller = f64::from(scale / lines_at);
+            for l in lines.iter_mut().chain(&mut level).filter(|_| scale > lines_at) {
+                (l.x0, l.y0, l.x1, l.y1) = (l.x0 / smaller, l.y0 / smaller, l.x1 / smaller, l.y1 / smaller);
+            }
+            lines_at = scale;
+            let side = if small { CELL } else { TILE };
+            let grid = Grid::new(w.div_ceil(scale as usize), h.div_ceil(scale as usize), side as usize, &lines, &level);
+            let texels = grid.texels();
+            spent += 2 * count + grid.crossed.len() as u64;
+            if spent + of_lines + of_texel * texels <= allowed || scale == ROUGHEST {
+                spent += of_lines + of_texel * texels;
+                break (grid, texels);
+            }
+        }
+        scale *= 2;
     };
-    let (x, y) = (i32::try_from(area[0]).ok()?, i32::try_from(area[1]).ok()?);
-    Some(Raster { x, y, w: w as u32, h: h as u32, coverage, rough, work })
+    let corner = (i32::try_from(area[0]).ok()?, i32::try_from(area[1]).ok()?);
+    let (pieces, coverage) = fill(&grid, &lines, rule, shape.even_odd(), corner, scale, small);
+    Some(Raster { pieces, coverage, small, rough: scale > 1, texels, work: spent })
+}
+
+/// The mask's tiles, and which of them a line crosses. The outline is closed, so all of any other tile has the
+/// same lines around it: it is inside or outside as a whole.
+struct Grid {
+    w: usize,
+    h: usize,
+    side: usize,
+    across: usize,
+    crossed: Vec<bool>,
+}
+
+impl Grid {
+    fn new(w: usize, h: usize, side: usize, lines: &[Line], level: &[Line]) -> Self {
+        let (across, down) = (w.div_ceil(side), h.div_ceil(side));
+        let mut crossed = vec![false; across * down];
+        let long = side as f64;
+        for l in lines.iter().chain(level) {
+            let (top, bottom) = (l.y0.max(0.0), l.y1.min(h as f64));
+            let last = ((bottom / long) as usize).min(down - 1);
+            for ty in (top / long) as usize..=last {
+                let at = |y: f64| {
+                    if l.y0 == l.y1 { l.x0 } else { l.x0 + (y.clamp(l.y0, l.y1) - l.y0) * (l.x1 - l.x0) / (l.y1 - l.y0) }
+                };
+                let (a, b) = (at(ty as f64 * long), if l.y0 == l.y1 { l.x1 } else { at((ty + 1) as f64 * long) });
+                // A line changes the pixels up to the one after it. The rest is for rounding.
+                let (from, to) = (a.min(b) - 0.01, a.max(b) + 1.01);
+                if from >= w as f64 {
+                    continue;
+                }
+                let (from, to) = ((from.max(0.0) / long) as usize, ((to.max(0.0) / long) as usize).min(across - 1));
+                crossed[ty * across + from..=ty * across + to].fill(true);
+            }
+        }
+        Self { w, h, side, across, crossed }
+    }
+
+    fn width(&self, tx: usize) -> usize {
+        self.side.min(self.w - tx * self.side)
+    }
+
+    /// The pixels in crossed tiles.
+    fn texels(&self) -> u64 {
+        let of_row = |(ty, row): (usize, &[bool])| {
+            let height = self.side.min(self.h - ty * self.side);
+            let width: usize = row.iter().enumerate().filter(|(_, c)| **c).map(|(tx, _)| self.width(tx)).sum();
+            (width * height) as u64
+        };
+        self.crossed.chunks_exact(self.across).enumerate().map(of_row).sum()
+    }
+}
+
+/// The pieces of the mask and their coverage. `corner` is the pixel the grid starts at.
+fn fill(
+    grid: &Grid,
+    lines: &[Line],
+    rule: Rule,
+    even_odd: bool,
+    corner: (i32, i32),
+    scale: u32,
+    small: bool,
+) -> (Vec<Piece>, Vec<u8>) {
+    let (w, side) = (grid.w, grid.side);
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut coverage = Vec::new();
+    // A row of tiles; only the crossed ones are written.
+    let mut strip = vec![0u8; w * side];
+    let mut whole = vec![false; grid.across];
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    let mut row = Row::new(w, side, even_odd);
+    let (mut live, mut next): (Vec<Line>, usize) = (Vec::new(), 0);
+    for (ty, crossed) in grid.crossed.chunks_exact(grid.across).enumerate() {
+        let top = ty * side;
+        let high = side.min(grid.h - top);
+        spans.clear();
+        for tx in (0..grid.across).filter(|tx| crossed[*tx]) {
+            match spans.last_mut() {
+                Some(last) if last.end == tx => last.end += 1,
+                _ => spans.push(tx..tx + 1),
+            }
+        }
+        for y in 0..high {
+            let at = (top + y) as f64;
+            live.retain(|l| l.y1 > at);
+            while next < lines.len() && lines[next].y0 < at + 1.0 {
+                if lines[next].y1 > at {
+                    live.push(lines[next]);
+                }
+                next += 1;
+            }
+            let out = &mut strip[y * w..(y + 1) * w];
+            let whole = (y == 0).then_some(&mut whole[..]);
+            if rule == Rule::Samples {
+                row.samples(&live, at, &spans, out, whole);
+            } else {
+                row.areas(&live, at, &spans, out, whole);
+            }
+        }
+        let strip = &strip[..];
+        for tx in 0..grid.across {
+            let (left, wide) = (tx * side, grid.width(tx));
+            let place = |x: usize, y: usize| (corner.0 + (x as u32 * scale) as i32, corner.1 + (y as u32 * scale) as i32);
+            let (x, y) = place(left, top);
+            let piece = |x: i32, y: i32, w: usize, h: usize, texel| {
+                Piece { x, y, w: w as u32 * scale, h: h as u32 * scale, scale, texel, level: 255 }
+            };
+            let texels = move || (0..high).map(move |y| &strip[y * w + left..y * w + left + wide]);
+            let (least, most) = if crossed[tx] {
+                texels().flatten().fold((255u8, 0u8), |(least, most), &c| (least.min(c), most.max(c)))
+            } else {
+                [(0, 0), (255, 255)][usize::from(whole[tx])]
+            };
+            if most == 0 {
+                continue;
+            }
+            if small && crossed[tx] {
+                // The box of its ink.
+                let (mut x0, mut y0, mut x1, mut y1) = (wide, high, 0, 0);
+                for (y, texels) in texels().enumerate() {
+                    for (x, _) in texels.iter().enumerate().filter(|(_, c)| **c > 0) {
+                        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+                    }
+                }
+                let (x, y) = place(left + x0, top + y0);
+                pieces.push(piece(x, y, x1 - x0, y1 - y0, TEXTURED));
+                texels().take(y1).skip(y0).for_each(|texels| coverage.extend_from_slice(&texels[x0..x1]));
+            } else if least < 255 {
+                pieces.push(piece(x, y, wide, high, TEXTURED));
+                texels().for_each(|texels| coverage.extend_from_slice(texels));
+            } else {
+                match pieces.last_mut() {
+                    Some(last) if last.texel.is_none() && last.y == y && last.x + last.w as i32 == x => {
+                        last.w += wide as u32 * scale;
+                    }
+                    _ => pieces.push(piece(x, y, wide, high, None)),
+                }
+            }
+        }
+    }
+    (pieces, coverage)
 }
 
 /// A curve (3 or 4 points) as lines. The steps are Chrome's for the rule, so a flat stretch lands on the same
@@ -559,33 +690,43 @@ fn split(p: &[(f64, f64)], t: f64) -> (Points, Points) {
     (before, after)
 }
 
-/// Each pixel's area inside the lines. Between two heights where a line starts or ends, the inside is the
-/// trapezoids between lines, left to right.
-fn areas(lines: &[Line], w: usize, h: usize, even_odd: bool) -> Vec<u8> {
-    let mut out = vec![0u8; w * h];
-    let mut row = vec![0f32; w + 2];
-    let (mut live, mut next): (Vec<Line>, usize) = (Vec::new(), 0);
-    let (mut heights, mut across): (Vec<f64>, Vec<(f64, f64, i32)>) = (Vec::new(), Vec::new());
-    for (y, out) in out.chunks_exact_mut(w).enumerate() {
-        let (top, bottom) = (y as f64, y as f64 + 1.0);
-        live.retain(|l| l.y1 > top);
-        while next < lines.len() && lines[next].y0 < bottom {
-            if lines[next].y1 > top {
-                live.push(lines[next]);
-            }
-            next += 1;
-        }
-        if live.is_empty() {
-            continue;
-        }
-        heights.clear();
-        heights.extend([top, bottom]);
-        heights.extend(live.iter().flat_map(|l| [l.y0, l.y1]).filter(|v| *v > top && *v < bottom));
-        heights.sort_unstable_by(f64::total_cmp);
-        heights.dedup();
-        row.fill(0.0);
-        for band in heights.windows(2) {
+/// What working out a row of pixels needs, kept from row to row.
+struct Row {
+    w: usize,
+    side: usize,
+    even_odd: bool,
+    /// Steps between pixels, zero again after each row: of area, and of turns.
+    steps: Vec<f32>,
+    turns: Vec<i32>,
+    hits: Vec<u8>,
+    heights: Vec<f64>,
+    across: Vec<(f64, f64, i32)>,
+}
+
+impl Row {
+    fn new(w: usize, side: usize, even_odd: bool) -> Self {
+        let (steps, turns, hits) = (vec![0.0; w + 2], vec![0; w], vec![0; w]);
+        Self { w, side, even_odd, steps, turns, hits, heights: Vec::new(), across: Vec::new() }
+    }
+
+    /// The pixels of a run of tiles.
+    fn pixels(&self, span: &Range<usize>) -> Range<usize> {
+        span.start * self.side..(span.end * self.side).min(self.w)
+    }
+
+    /// Each pixel's area inside the lines, in the row from `top`: of the tiles in `spans`, and for the others
+    /// in `whole` if they are inside. Between two heights where a line starts or
+    /// ends, the inside is the trapezoids between lines, left to right.
+    fn areas(&mut self, live: &[Line], top: f64, spans: &[Range<usize>], out: &mut [u8], mut whole: Option<&mut [bool]>) {
+        let (w, bottom) = (self.w, top + 1.0);
+        self.heights.clear();
+        self.heights.extend([top, bottom]);
+        self.heights.extend(live.iter().flat_map(|l| [l.y0, l.y1]).filter(|v| *v > top && *v < bottom));
+        self.heights.sort_unstable_by(f64::total_cmp);
+        self.heights.dedup();
+        for band in self.heights.windows(2) {
             let (t, b) = (band[0], band[1]);
+            let across = &mut self.across;
             across.clear();
             across.extend(live.iter().filter(|l| l.y0 <= t && l.y1 >= b).map(|l| {
                 let slope = (l.x1 - l.x0) / (l.y1 - l.y0);
@@ -594,22 +735,76 @@ fn areas(lines: &[Line], w: usize, h: usize, even_odd: bool) -> Vec<u8> {
             }));
             across.sort_unstable_by(|p, q| (p.0 + p.1).total_cmp(&(q.0 + q.1)));
             let (mut wind, mut inside) = (0, false);
-            for &(xt, xb, turn) in &across {
+            for &(xt, xb, turn) in across.iter() {
                 wind += turn;
-                let now = if even_odd { wind % 2 != 0 } else { wind != 0 };
+                let now = if self.even_odd { wind % 2 != 0 } else { wind != 0 };
                 if now != inside {
-                    right_of(&mut row, xt, xb, if now { b - t } else { t - b });
+                    right_of(&mut self.steps, xt, xb, if now { b - t } else { t - b });
                     inside = now;
                 }
             }
         }
-        let mut sum = 0.0;
-        for (out, step) in out.iter_mut().zip(&row) {
-            sum += step;
-            *out = (sum * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        let (mut sum, mut next) = (0.0f32, 0);
+        for span in spans {
+            if let Some(whole) = &mut whole {
+                whole[next..span.start].fill(sum > 0.5);
+            }
+            next = span.end;
+            let pixels = self.pixels(span);
+            for (out, step) in out[pixels.clone()].iter_mut().zip(&mut self.steps[pixels]) {
+                sum += std::mem::take(step);
+                *out = (sum * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+        if let Some(whole) = &mut whole {
+            whole[next..].fill(sum > 0.5);
+        }
+        self.steps[w..].fill(0.0);
+        #[cfg(test)]
+        assert!(self.steps.iter().all(|s| *s == 0.0), "a line in a tile it does not cross");
+    }
+
+    /// The share of each pixel's samples inside the lines, as `areas`.
+    fn samples(&mut self, live: &[Line], top: f64, spans: &[Range<usize>], out: &mut [u8], mut whole: Option<&mut [bool]>) {
+        for span in spans {
+            let pixels = self.pixels(span);
+            self.hits[pixels].fill(0);
+        }
+        let even_odd = self.even_odd;
+        for (sx, sy) in FOUR {
+            let sample = top + sy;
+            for l in live.iter().filter(|l| l.y0 <= sample && l.y1 > sample) {
+                let x = l.x0 + (sample - l.y0) * (l.x1 - l.x0) / (l.y1 - l.y0);
+                if let Some(turns) = self.turns.get_mut((x - sx).ceil().max(0.0) as usize) {
+                    *turns += l.turn;
+                }
+            }
+            let inside = |wind: i32| if even_odd { wind % 2 != 0 } else { wind != 0 };
+            let (mut wind, mut next) = (0, 0);
+            for span in spans {
+                if let Some(whole) = &mut whole {
+                    whole[next..span.start].fill(inside(wind));
+                }
+                next = span.end;
+                let pixels = self.pixels(span);
+                for (hit, turn) in self.hits[pixels.clone()].iter_mut().zip(&mut self.turns[pixels]) {
+                    wind += std::mem::take(turn);
+                    *hit += u8::from(inside(wind));
+                }
+            }
+            if let Some(whole) = &mut whole {
+                whole[next..].fill(inside(wind));
+            }
+            #[cfg(test)]
+            assert!(self.turns.iter().all(|t| *t == 0), "a line in a tile it does not cross");
+        }
+        for span in spans {
+            let pixels = self.pixels(span);
+            for (out, &hit) in out[pixels.clone()].iter_mut().zip(&self.hits[pixels]) {
+                *out = ((u16::from(hit) * 255 + 2) / 4) as u8;
+            }
         }
     }
-    out
 }
 
 /// Add `weight` times the share of each pixel right of a line from `x0` to `x1`, as steps between pixels.
@@ -632,52 +827,6 @@ fn right_of(row: &mut [f32], x0: f64, x1: f64, weight: f64) {
 
 /// A pixel's 4 samples; each is at a height of its own.
 const FOUR: [(f64, f64); 4] = [(0.375, 0.125), (0.875, 0.375), (0.125, 0.625), (0.625, 0.875)];
-
-/// The share of each pixel's samples inside the lines, worked out on every `every`th row.
-fn samples(lines: &[Line], w: usize, h: usize, even_odd: bool, at: &[(f64, f64)], every: usize) -> Vec<u8> {
-    let mut out = vec![0u8; w * h];
-    let mut turns = vec![0i32; w + 1];
-    let mut hits = vec![0u8; w];
-    let (mut live, mut next): (Vec<Line>, usize) = (Vec::new(), 0);
-    for top in (0..h).step_by(every) {
-        let y = top as f64;
-        live.retain(|l| l.y1 > y);
-        while next < lines.len() && lines[next].y0 < y + 1.0 {
-            if lines[next].y1 > y {
-                live.push(lines[next]);
-            }
-            next += 1;
-        }
-        if live.is_empty() {
-            continue;
-        }
-        hits.fill(0);
-        for &(sx, sy) in at {
-            let sample = y + sy;
-            turns.fill(0);
-            let mut any = false;
-            for l in live.iter().filter(|l| l.y0 <= sample && l.y1 > sample) {
-                let x = l.x0 + (sample - l.y0) * (l.x1 - l.x0) / (l.y1 - l.y0);
-                turns[(x - sx).ceil().clamp(0.0, w as f64) as usize] += l.turn;
-                any = true;
-            }
-            if !any {
-                continue;
-            }
-            let mut wind = 0;
-            for (hit, turn) in hits.iter_mut().zip(&turns) {
-                wind += turn;
-                *hit += u8::from(if even_odd { wind % 2 != 0 } else { wind != 0 });
-            }
-        }
-        for row in out[top * w..].chunks_exact_mut(w).take(every) {
-            for (out, &hit) in row.iter_mut().zip(&hits) {
-                *out = ((usize::from(hit) * 255 + at.len() / 2) / at.len()) as u8;
-            }
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {
@@ -702,7 +851,8 @@ mod tests {
         let Some(p) = pieces.iter().find(on) else { return 0 };
         let Some((u, v)) = p.texel else { return p.level };
         let up = masks.uploads.iter().rev().find(|up| (up.x, up.y) == (u.into(), v.into())).expect("written");
-        up.bytes[((y - p.y) * up.w as i32 + x - p.x) as usize]
+        let k = p.scale as i32;
+        up.bytes[((y - p.y) / k * up.w as i32 + (x - p.x) / k) as usize]
     }
 
     #[test]
@@ -817,6 +967,44 @@ mod tests {
     }
 
     #[test]
+    fn a_tile_no_line_crosses_is_what_its_pixels_are() {
+        let mut seed = 7u32;
+        let mut random = |below: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % below
+        };
+        for round in 0..400 {
+            let (w, h) = (1 + random(150) as usize, 1 + random(150) as usize);
+            let (mut lines, mut level) = (Vec::new(), Vec::new());
+            for _ in 0..1 + random(3) {
+                // Every other round on whole pixels, where lines run along the sides of tiles.
+                let step = if round % 2 == 0 { 16.0 } else { 1.0 };
+                let mut place = |size: usize| (f64::from(random(size as u32 * 32)) / 16.0 - size as f64 / 2.0) / step;
+                let points: Vec<(f64, f64)> =
+                    (0..3 + round % 5).map(|_| (place(w).round() * step, place(h).round() * step)).collect();
+                for (i, a) in points.iter().enumerate() {
+                    let b = points[(i + 1) % points.len()];
+                    if a.1.max(b.1) < 0.0 || a.1.min(b.1) >= h as f64 {
+                        continue;
+                    }
+                    let ((x0, y0), (x1, y1), turn) = if a.1 < b.1 { (*a, b, 1) } else { (b, *a, -1) };
+                    let to = if y0 == y1 { &mut level } else { &mut lines };
+                    to.push(Line { x0, y0, x1, y1, turn });
+                }
+            }
+            lines.sort_unstable_by(|a, b| a.y0.total_cmp(&b.y0));
+            let grid = Grid::new(w, h, TILE as usize, &lines, &level);
+            let mut every = Grid::new(w, h, TILE as usize, &lines, &level);
+            every.crossed.fill(true);
+            for (rule, even_odd) in [(Rule::Samples, false), (Rule::Samples, true), (Rule::Exact, false), (Rule::Exact, true)] {
+                let some = fill(&grid, &lines, rule, even_odd, (0, 0), 1, false);
+                let all = fill(&every, &lines, rule, even_odd, (0, 0), 1, false);
+                assert!(some == all, "round {round}, {w}x{h}, even-odd {even_odd}, samples {}", rule == Rule::Samples);
+            }
+        }
+    }
+
+    #[test]
     fn huge_coordinates_and_huge_outlines_are_bounded() {
         let mut masks = PathMasks::default();
         // The viewport is well inside this: one colour, whatever its size.
@@ -842,6 +1030,10 @@ mod tests {
         });
         assert!(again.count() > 0);
         assert!(masks.work.rasterized - before <= 10, "{} for 2048 px", masks.work.rasterized - before);
+        // A corner of it in the view, too small for tiles.
+        let corner = polygon(&[(0.0, 0.0), (500.0, 0.0), (500.0, 500.0), (0.0, 500.0)]);
+        let (at, pieces) = masks.mask(&corner, [1.0, 0.0, 0.0, 1.0, -100.0, -100.0], (20, 20)).expect("drawn");
+        assert_eq!(coverage(&masks, &pieces, 110 - 100 - at.0, 110 - 100 - at.1), 255);
         for bad in [f32::NAN, f32::INFINITY, 1e30] {
             assert!(masks.mask(&icon(3), [1.0, 0.0, 0.0, 1.0, bad, 0.0], VIEW).is_none());
             masks.mask(&icon(3), [bad, 0.0, 0.0, 1.0, 0.0, 0.0], VIEW);

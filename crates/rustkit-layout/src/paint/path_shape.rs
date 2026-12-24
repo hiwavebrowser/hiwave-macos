@@ -11,7 +11,7 @@ use std::hash::{Hash, Hasher};
 /// `key` finds the coverage the renderer has already worked out for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PathShape {
-    key: u64,
+    key: u128,
     origin: (f32, f32),
     size: (f32, f32),
     even_odd: bool,
@@ -37,23 +37,30 @@ impl PathShape {
             return None;
         }
         let rounded = |v: f32| (v * 256.0).round() / 256.0;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (even_odd, exact, contours.len()).hash(&mut hasher);
+        // Two hashes, so that two shapes with one key are not to be met with.
+        let mut hashers = [0u8, 1].map(|seed| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (seed, even_odd, exact, contours.len()).hash(&mut hasher);
+            hasher
+        });
         for contour in &mut contours {
-            contour.len().hash(&mut hasher);
+            hashers.iter_mut().for_each(|hasher| contour.len().hash(hasher));
             for segment in contour {
                 *segment = segment.map(|(x, y)| (rounded(x - x0), rounded(y - y0)));
-                std::mem::discriminant(segment).hash(&mut hasher);
-                for (x, y) in segment.points() {
-                    (x.to_bits(), y.to_bits()).hash(&mut hasher);
+                for hasher in &mut hashers {
+                    std::mem::discriminant(segment).hash(hasher);
+                    for (x, y) in segment.points() {
+                        (x.to_bits(), y.to_bits()).hash(hasher);
+                    }
                 }
             }
         }
-        Some(Self { key: hasher.finish(), origin: (x0, y0), size, even_odd, exact, contours })
+        let [a, b] = hashers.map(|hasher| u128::from(hasher.finish()));
+        Some(Self { key: (a << 64) | b, origin: (x0, y0), size, even_odd, exact, contours })
     }
 
     /// The same for the same contours under the same rule, wherever they are.
-    pub fn key(&self) -> u64 {
+    pub fn key(&self) -> u128 {
         self.key
     }
 
