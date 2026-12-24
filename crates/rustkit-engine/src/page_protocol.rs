@@ -1644,6 +1644,8 @@ impl EndpointSide {
                     // microsecond), otherwise the whole-millisecond wait (LINKS-SLOW).
                     let exact = exact_wait(turn.next_timer_ms, turn.next_timer_exact_us, self.visible);
                     let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
+                    #[cfg(test)]
+                    let wait = IDLE_WAIT.get().unwrap_or(wait);
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
                     // What ends this wait when no command or wake comes first: the page's next
@@ -1745,6 +1747,13 @@ impl EndpointSide {
             other => self.apply(engine, other, None),
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how long this thread's loop waits instead of [`content_turn_wait`]. A content thread takes
+    /// it from the thread that starts it.
+    pub(crate) static IDLE_WAIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// How long the content thread's loop waits after a turn that left no

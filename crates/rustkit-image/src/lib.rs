@@ -327,8 +327,8 @@ pub struct ImageManager {
     /// Channel for sending load requests
     request_tx: mpsc::Sender<ImageRequest>,
 
-    /// Maximum image dimensions
-    max_dimensions: (u32, u32),
+    /// The most pixels one image may have ([`MAX_IMAGE_PIXELS`])
+    max_pixels: u64,
 
     /// Maximum memory cache size in bytes
     #[allow(dead_code)]
@@ -352,7 +352,7 @@ impl ImageManager {
             cache: Arc::new(RwLock::new(ImageCache::new(100))),
             pending: Arc::new(RwLock::new(HashMap::new())),
             request_tx,
-            max_dimensions: (16384, 16384),
+            max_pixels: MAX_IMAGE_PIXELS,
             max_cache_bytes: 256 * 1024 * 1024, // 256MB
             decode_pool: DecodePool::new(),
             response_urls: Arc::new(RwLock::new(HashMap::new())),
@@ -464,7 +464,7 @@ impl ImageManager {
         if content_type.is_some_and(is_svg_content_type) {
             return Err(ImageError::Svg(String::from_utf8_lossy(body).into_owned()));
         }
-        let pixels = decode_pixels(body, self.max_dimensions)?;
+        let pixels = decode_pixels(body, self.max_pixels)?;
         Ok(self.keep_decoded(url, content_type, pixels))
     }
 
@@ -484,7 +484,7 @@ impl ImageManager {
         if content_type.is_some_and(is_svg_content_type) {
             return Err(ImageError::Svg(String::from_utf8_lossy(&body).into_owned()));
         }
-        let decoded = match self.decode_pool.try_submit(nav, body, self.max_dimensions) {
+        let decoded = match self.decode_pool.try_submit(nav, body, self.max_pixels) {
             Ok(reply) => match reply.await {
                 Ok(decode_pool::DecodeReply::Decoded(decoded)) => decoded,
                 // Counted by the thread that skipped it.
@@ -493,7 +493,7 @@ impl ImageManager {
             },
             Err(body) => {
                 self.decode_pool.note_inline();
-                decode_pool::decode_pixels_caught(&body, self.max_dimensions)
+                decode_pool::decode_pixels_caught(&body, self.max_pixels)
             }
         };
         if !self.decode_pool.is_current(nav) {
@@ -544,7 +544,7 @@ impl ImageManager {
 
     /// Decode image from bytes
     fn decode_bytes(&self, url: &Url, bytes: &[u8]) -> ImageResult<LoadedImage> {
-        decode_pixels(bytes, self.max_dimensions).map(|pixels| pixels.into_loaded(url.clone()))
+        decode_pixels(bytes, self.max_pixels).map(|pixels| pixels.into_loaded(url.clone()))
     }
 
     /// Decode a data URL
@@ -594,7 +594,7 @@ impl ImageManager {
         let height = height.max(1);
 
         // Create pixel buffer with transparent background
-        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        let mut pixels = vec![0u8; rgba_bytes(width, height, self.max_pixels)?];
 
         // Parse and render rectangles
         for rect_match in find_svg_rects(svg_text) {
@@ -607,7 +607,7 @@ impl ImageManager {
             // Fill the rectangle
             for y in y0..y1 {
                 for x in x0..x1 {
-                    let idx = ((y * width + x) * 4) as usize;
+                    let idx = (y as usize * width as usize + x as usize) * 4;
                     if idx + 3 < pixels.len() {
                         pixels[idx] = fill_color.0;     // R
                         pixels[idx + 1] = fill_color.1; // G
@@ -634,7 +634,7 @@ impl ImageManager {
                     let dx = x as f32 - cx;
                     let dy = y as f32 - cy;
                     if dx * dx + dy * dy <= r_sq {
-                        let idx = ((y * width + x) * 4) as usize;
+                        let idx = (y as usize * width as usize + x as usize) * 4;
                         if idx + 3 < pixels.len() {
                             pixels[idx] = fill_color.0;
                             pixels[idx + 1] = fill_color.1;
@@ -735,9 +735,23 @@ impl DecodedPixels {
     }
 }
 
+/// The most pixels an image may have, whatever its shape and format. Measured in Chrome 148 with PNGs:
+/// it loads up to 2^29 - 1 pixels, any side length, but `decode()` already refuses one of this size.
+pub const MAX_IMAGE_PIXELS: u64 = 16_384 * 16_384;
+
+/// The bytes a `width` x `height` RGBA buffer takes: the one size check every image goes through
+/// before a buffer is made for it.
+fn rgba_bytes(width: u32, height: u32, max_pixels: u64) -> ImageResult<usize> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > max_pixels {
+        return Err(ImageError::TooLarge { width, height });
+    }
+    usize::try_from(pixels * 4).map_err(|_| ImageError::TooLarge { width, height })
+}
+
 /// Decode `bytes` (PNG, JPEG, GIF, WebP, BMP, ICO), refusing anything over
-/// `max_dimensions`. Runs on any thread.
-pub fn decode_pixels(bytes: &[u8], max_dimensions: (u32, u32)) -> ImageResult<DecodedPixels> {
+/// `max_pixels`. Runs on any thread.
+pub fn decode_pixels(bytes: &[u8], max_pixels: u64) -> ImageResult<DecodedPixels> {
     // Guess format from bytes
     let format = rustkit_codecs::detect_format(bytes).unwrap_or(ImageFormat::Unknown);
 
@@ -745,9 +759,13 @@ pub fn decode_pixels(bytes: &[u8], max_dimensions: (u32, u32)) -> ImageResult<De
         return Err(ImageError::DecodeError("Unknown image format".into()));
     }
 
+    // Before anything is decoded: a buffer is sized from these.
+    let (width, height) = rustkit_codecs::dimensions(bytes).map_err(|e| ImageError::DecodeError(e.to_string()))?;
+    rgba_bytes(width, height, max_pixels)?;
+
     // Handle animated GIFs specially
     if format == ImageFormat::Gif {
-        return decode_gif(bytes, max_dimensions);
+        return decode_gif(bytes, max_pixels);
     }
 
     // Decode static image
@@ -767,27 +785,18 @@ pub fn decode_pixels(bytes: &[u8], max_dimensions: (u32, u32)) -> ImageResult<De
 
     // Check dimensions
     let (width, height) = (img.width(), img.height());
-    if width > max_dimensions.0 || height > max_dimensions.1 {
-        return Err(ImageError::TooLarge { width, height });
-    }
+    rgba_bytes(width, height, max_pixels)?;
 
     Ok(DecodedPixels { width, height, data: ImageData::Static(img), content_type: None })
 }
 
 /// Decode an animated GIF
-fn decode_gif(bytes: &[u8], max_dimensions: (u32, u32)) -> ImageResult<DecodedPixels> {
+fn decode_gif(bytes: &[u8], max_pixels: u64) -> ImageResult<DecodedPixels> {
     let decoded_frames =
-        rustkit_codecs::decode_gif(bytes).map_err(|e| ImageError::DecodeError(e.to_string()))?;
+        rustkit_codecs::decode_gif(bytes, max_pixels).map_err(|e| ImageError::DecodeError(e.to_string()))?;
 
     let mut frames = Vec::with_capacity(decoded_frames.len());
     for f in decoded_frames {
-        // Check dimensions
-        if f.image.width() > max_dimensions.0 || f.image.height() > max_dimensions.1 {
-            return Err(ImageError::TooLarge {
-                width: f.image.width(),
-                height: f.image.height(),
-            });
-        }
         frames.push(AnimationFrame {
             image: f.image,
             delay_ms: f.delay_ms.max(10),
@@ -1148,6 +1157,52 @@ fn parse_svg_color(s: &str) -> (u8, u8, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PNG of a few bytes whose header declares `width` x `height`.
+    fn png_that_says(width: u32, height: u32) -> Vec<u8> {
+        fn crc(bytes: &[u8]) -> u32 {
+            !bytes.iter().fold(!0u32, |crc, b| {
+                (0..8).fold(crc ^ u32::from(*b), |c, _| if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 })
+            })
+        }
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+            let body = [kind.as_slice(), data].concat();
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(&body);
+            out.extend(crc(&body).to_be_bytes());
+        };
+        chunk(b"IHDR", &[&width.to_be_bytes()[..], &height.to_be_bytes(), &[8, 6, 0, 0, 0]].concat());
+        chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0, 0, 0, 0, 1]);
+        chunk(b"IEND", &[]);
+        out
+    }
+
+    #[test]
+    fn every_format_has_the_same_size_limit() {
+        let too_large = |got: ImageResult<DecodedPixels>| matches!(got, Err(ImageError::TooLarge { .. }));
+        assert!(too_large(decode_pixels(&png_that_says(1_000_000, i32::MAX as u32), MAX_IMAGE_PIXELS)));
+        assert!(too_large(decode_pixels(&png_that_says(16_385, 16_384), MAX_IMAGE_PIXELS)));
+        assert_eq!(rgba_bytes(16_384, 16_384, MAX_IMAGE_PIXELS).unwrap(), 1 << 30);
+        assert!(rgba_bytes(u32::MAX, u32::MAX, MAX_IMAGE_PIXELS).is_err());
+
+        let manager = ImageManager::new();
+        // The last one's byte count is small again in 32 bits.
+        for size in ["width='30000' height='30000'", "width='32768' height='32769'", "width='4294967295' height='4294967295'"] {
+            let url = Url::parse(&format!("data:image/svg+xml,<svg {size}><rect width='9' height='9' fill='red'/></svg>")).unwrap();
+            assert!(matches!(manager.decode_data_url(&url), Err(ImageError::TooLarge { .. })), "{size}");
+        }
+    }
+
+    #[test]
+    fn a_long_thin_image_is_within_the_limit() {
+        let strip = vec![200u8; 4 * 40_000];
+        let png = rustkit_codecs::encode_png(40_000, 1, &strip).unwrap();
+        let got = decode_pixels(&png, MAX_IMAGE_PIXELS).expect("a strip");
+        assert_eq!((got.width, got.height), (40_000, 1));
+        let url = Url::parse("data:image/svg+xml,<svg width='1' height='40000'><rect width='1' height='40000' fill='red'/></svg>").unwrap();
+        assert_eq!(ImageManager::new().decode_data_url(&url).expect("a strip").natural_height, 40_000);
+    }
 
     #[test]
     fn test_svg_parsing() {
