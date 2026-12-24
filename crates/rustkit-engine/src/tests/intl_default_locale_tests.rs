@@ -3,17 +3,6 @@
 
 use super::*;
 use rustkit_js::JsValue;
-use std::sync::Mutex;
-
-/// The engine's Intl default is process-wide: tests that set it take turns, and leave the host's value behind.
-static TURN: Mutex<()> = Mutex::new(());
-
-struct RestoreHostDefault;
-impl Drop for RestoreHostDefault {
-    fn drop(&mut self) {
-        rustkit_js::set_intl_default_locale(&rustkit_common::locale::host_intl_locale());
-    }
-}
 
 fn list_format_locale() -> String {
     let mut js = rustkit_js::JsRuntime::new().unwrap();
@@ -23,10 +12,23 @@ fn list_format_locale() -> String {
     }
 }
 
+/// Intl's default is process-wide and every engine start sets it, so an engine another test starts would put the host's value
+/// back between the lines below. The check runs in a process of its own: this test binary again, with only this test.
 #[test]
 fn starting_an_engine_sets_the_js_intl_default_to_the_hosts() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let _restore = RestoreHostDefault;
+    const CHILD: &str = "RUSTKIT_INTL_DEFAULT_LOCALE_CHILD";
+    const NAME: &str = "intl_default_locale_tests::starting_an_engine_sets_the_js_intl_default_to_the_hosts";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--test-threads=1", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "the child process failed ({:?}):\n{text}", out.status);
+        assert!(text.contains("1 passed"), "the child did not run the check:\n{text}");
+        return;
+    }
     let host = rustkit_common::locale::host_intl_locale();
     // A default no start has set, and one that is not the host's: if the engine does not set the default as it starts,
     // it is still this one afterwards.
