@@ -56,7 +56,7 @@ impl layout_ctx::LayoutCtx {
             | rustkit_css::Length::Vmax(_)
             | rustkit_css::Length::Min(_)
             | rustkit_css::Length::Max(_)
-            | rustkit_css::Length::Clamp(_)
+            | rustkit_css::Length::Clamp(_) | rustkit_css::Length::Round(_)
             | rustkit_css::Length::Calc(_)) => {
                 let viewport = self.building_viewport();
                 match viewport {

@@ -26,6 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import chrome_rule  # noqa: E402
 import cleanup  # noqa: E402
 import limits  # noqa: E402
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
@@ -357,6 +358,11 @@ def main(argv=None) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)   # launchd may start a poll while the last one runs
         except BlockingIOError:
             return 0
+        try:
+            for name in [] if a.dry_run else chrome_rule.look():
+                say("held %s: it would start Chrome without the keychain switches (its log says where)" % name)
+        except Exception as e:   # a look that fails must not cost the poll
+            say("chrome_rule: %s: %s" % (type(e).__name__, e))
         return poll(a.post, a.dry_run)
 
 

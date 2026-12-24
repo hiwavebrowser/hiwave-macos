@@ -913,6 +913,7 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, generation);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         // The page is this URL's from here on (after redirects): the shield's per-site exceptions
@@ -969,6 +970,9 @@ impl Engine {
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            if let Some(filter) = &self.script_filter {
+                bindings.set_script_filter(filter(&url));
+            }
             if bench_hook {
                 bindings.evaluate(work_counters::BENCH_HOOK_JS).map_err(|e| EngineError::JsError(e.to_string()))?;
             }
@@ -999,7 +1003,11 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(&self.images_of(id), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                &self.images_of(id),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&id).map(|view| view.lay.clone()),
+            )));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -1012,6 +1020,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings
@@ -1089,8 +1098,10 @@ impl Engine {
                 if let Some(policy) = script_policy.clone() {
                     let loader = self.loader.clone();
                     let inspector = inspector.clone();
+                    let control = self.views.get(&id).map(|view| view.control.clone());
                     bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
-                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                        let left = || control.as_ref().is_some_and(|control| control.stops_all());
+                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone(), left)
                     })));
                 }
             }
@@ -1491,6 +1502,7 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, watch.nav_id);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc("document-replace", "url=about:blank");
@@ -1553,7 +1565,11 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(&self.images_of(id), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                &self.images_of(id),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&id).map(|view| view.lay.clone()),
+            )));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -1566,6 +1582,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings

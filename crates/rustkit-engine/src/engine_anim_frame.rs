@@ -934,12 +934,16 @@ impl Engine {
                     continue;
                 }
             }
+            let background = !matches!(cmd, rustkit_layout::DisplayCommand::Image { .. });
             match &mut cmd {
                 rustkit_layout::DisplayCommand::Image { url, .. }
                 | rustkit_layout::DisplayCommand::BackgroundImage { url, .. }
                 | rustkit_layout::DisplayCommand::MaskedColor { url, .. } => {
                     if let Some(abs) = self.resolve_resource_url_in(id, url) {
                         *url = abs.to_string();
+                    }
+                    if !self.may_paint(id, url, background) {
+                        continue;
                     }
                     self.cache_data_svg(url);
                 }

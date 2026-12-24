@@ -772,7 +772,11 @@ impl Engine {
             // put in its page's store, as for a top-level page.
             let frame_site = rustkit_http::fetch_site::framed_site(self.cache_site(id).as_deref(), &target);
             let images = self.images_of(id).for_frame(&self.lctx.image_manager, &frame_site);
-            child.set_canvas_image_loader(Some(canvas_paint::image_loader(&images, self.lctx.canvas_svgs.clone())));
+            child.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                &images,
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&fid).map(|view| view.lay.clone()),
+            )));
             if let Some(frame) = self.views.get(&fid) {
                 *frame.lay.images.borrow_mut() = Some(images);
             }
@@ -797,6 +801,7 @@ impl Engine {
             if let Some(frame) = self.views.get_mut(&fid) {
                 frame.framed_in = Some(frame_site);
                 frame.canvases = Some(child.canvas_source());
+                frame.blob_urls = Some(child.blob_urls());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());
                 frame.doc.script_policy = policy.clone();

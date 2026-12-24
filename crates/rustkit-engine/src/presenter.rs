@@ -63,6 +63,9 @@ pub struct FrameCommit {
     /// commit from a navigation the page has since left is still drawable,
     /// and still named.
     pub nav_generation: u64,
+    /// The navigation whose document `list` draws. While a load has not
+    /// replaced the document this is older than `nav_generation`.
+    pub document: u64,
     /// `None` before the view's first layout: the background is drawn.
     pub list: Option<Arc<DisplayList>>,
     /// Root scrollbar commands, drawn after the shared page in the same pass.
@@ -681,6 +684,7 @@ impl Presenter {
         let commit = self.commits.get(&id).cloned().unwrap_or(FrameCommit {
             generation: 0,
             nav_generation: 0,
+            document: 0,
             list: None,
             root_scrollbar: None,
             wheel: Default::default(),
@@ -1351,6 +1355,7 @@ mod present_choice_tests {
         FrameCommit {
             generation,
             nav_generation: nav,
+            document: nav,
             list: laid_out.then(|| Arc::new(DisplayList::new())),
             root_scrollbar: None,
             wheel: Default::default(),
