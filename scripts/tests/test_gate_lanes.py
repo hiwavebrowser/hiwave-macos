@@ -103,7 +103,11 @@ class Split(unittest.TestCase):
         self.assertEqual([n for n, _, _ in side["test262"]], ["test262"])
         crates = [n for n, _, _ in side["crates"]]
         self.assertEqual(crates[-1:], ["builds"])
-        self.assertEqual(crates[:-1], [n for n, _, _ in stages.SUITES if n not in ("headless", "r1")])   # suite order kept
+        every = [n for n, _, _ in stages.SUITES if n not in ("headless", "r1")]
+        self.assertEqual(crates[:-1], [n for n in every if n not in stages.TIP_ONLY])   # suite order kept
+        batch = cfg('linux_seat = "talos"')
+        batch.members[0].tip = True
+        self.assertEqual([n for n, _, _ in lanes.split(stages.stages(batch))[1]["crates"]][:-1], every)   # develop's tip: the crates no other suite has too
         # nothing lost, nothing twice
         self.assertEqual(sorted(n for n, _, _ in todo), sorted([n for n, _, _ in before + after] + [n for v in side.values() for n, _, _ in v]))
 
