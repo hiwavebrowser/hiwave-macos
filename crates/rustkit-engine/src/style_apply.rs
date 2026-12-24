@@ -214,6 +214,8 @@ impl layout_ctx::LayoutCtx {
                 // that colour painted.
                 if shorthand {
                     style.background_color = color.unwrap_or(rustkit_css::Color::TRANSPARENT);
+                    // One clip for every layer here: the topmost one's.
+                    style.background_clip = shorthand_layers.last().map(|l| l.clip).unwrap_or_default();
                 } else if let Some(color) = color {
                     style.background_color = color;
                 }
@@ -1716,10 +1718,9 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "-webkit-text-fill-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.webkit_text_fill_color = Some(color);
-                } else if value.trim() == "transparent" {
-                    style.webkit_text_fill_color = Some(rustkit_css::Color::TRANSPARENT);
+                // `None` is `currentcolor`, the initial value.
+                if let Some(color) = parse_outline_color(&value.to_ascii_lowercase()) {
+                    style.webkit_text_fill_color = color;
                 }
             }
             _ => {

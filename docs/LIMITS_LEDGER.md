@@ -205,7 +205,6 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | networking | The engine tracks no page CSP, so connect-src is not enforced. | #450 | Track the page's CSP and pass it to FetchPolicy. | yes |
 | networking | A page on a loopback literal can reach only its own origin for subresources; other loopback hosts are denied. | #453 | None planned; by design of the #445 subresource vet. | yes |
 | networking | XMLHttpRequest is asynchronous only; open() with async false throws NotSupportedError. | #455 | Synchronous XHR support without blocking the engine pump | yes |
-| networking | XMLHttpRequest has no responseXML or document parsing; responseType document yields null. | #455 | Document parsing for XHR responses (responseXML) | yes |
 | networking | XMLHttpRequest sends no cookies; withCredentials is only a hint. | #455 | Cookie support in the script-network fetch policy | yes |
 | networking | XMLHttpRequest fires a single progress event because the engine hands over whole bodies. | #455 | Streaming partial response bodies to the page | yes |
 | networking | Pages the engine did not enable the network bridge on have no XMLHttpRequest at all. | #455 | Enable the script-network bridge for those pages | yes |

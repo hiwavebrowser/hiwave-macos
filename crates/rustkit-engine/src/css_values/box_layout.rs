@@ -938,6 +938,7 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
     matches!(
         property,
         "color"
+            | "-webkit-text-fill-color"
             | "font"
             | "font-family"
             | "font-size"
@@ -950,7 +951,6 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "text-align"
             | "text-rendering"
             | "text-transform"
-            | "-webkit-text-fill-color"
             | "letter-spacing"
             | "word-spacing"
             | "white-space"

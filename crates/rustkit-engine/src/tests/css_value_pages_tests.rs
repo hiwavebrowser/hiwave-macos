@@ -46,3 +46,9 @@ fn css_wide_important_keywords_match_chromium() {
     }
     assert_cases_match_chromium(cases);
 }
+
+/// `<a>` without `href`, `background-clip` in the shorthand, the text fill.
+#[test]
+fn css_text_paint_matches_chromium() {
+    assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_text_paint_cases.json"));
+}
