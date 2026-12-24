@@ -47,7 +47,8 @@
 # Started by launchd at login and again whenever it ends (install_lanes.sh); a second one refuses to start.
 # Stop it with: kill <pid> (from lanes.log); running jobs finish on their own. Each running job has
 # running/<name>.pid ("<slot> <pid>"): a restarted runner keeps that slot busy while the job lives, then takes its exit
-# code from running/<name>.rc (lane_job.sh). A job the machine's restart killed is queued again, once.
+# code from running/<name>.rc (lane_job.sh). A job the machine's restart killed is queued again, once,
+# unless its script has a line "# no-rerun".
 set -u
 export GATE_STATE_DIR="${GATE_STATE_DIR:-$HOME/repos/gate-state}"
 export GATE_QUEUE_DIR="${GATE_QUEUE_DIR:-$GATE_STATE_DIR/queue}"
@@ -160,7 +161,8 @@ reap() {
   local s p rc
   for s in "${!PID_OF[@]}"; do
     p=${PID_OF[$s]}
-    if ! kill -0 "$p" 2>/dev/null; then
+    # An adopted job is over when its exit code is there: its pid may be another process's by now.
+    if ! kill -0 "$p" 2>/dev/null || { [ -n "${ADOPTED[$s]:-}" ] && [ -e "$R/${NAME_OF[$s]}.rc" ]; }; then
       if [ -n "${ADOPTED[$s]:-}" ]; then rc=$(left_rc "${NAME_OF[$s]}"); else wait "$p"; rc=$?; fi
       finish "$s" "$rc"
     fi
@@ -173,6 +175,12 @@ left_rc() {   # name: the exit code lane_job.sh left, or "unknown"
 }
 
 boot_s() { sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p'; }
+
+runs_job() { ps -ww -o command= -p "$1" 2>/dev/null | grep -qF "/$2.cmd"; }   # pid name: that pid is that job, whatever the clock says
+
+# May this job run twice? Not a shard (its smoke is gone), not one that was requeued before, not one that says no: a job
+# that posts, pushes, tags or deletes outside its own folder puts "# no-rerun" on a line of its own.
+may_requeue() { ! is_shard "$1" && [ -e "$R/$1.cmd" ] && [ ! -e "$R/$1.requeued" ] && ! grep -qE '^# no-rerun' "$R/$1.cmd"; }
 
 requeue() {   # name: a job the machine's restart killed runs again from the start, once, in its old place in the queue
   log "requeued $1: the machine restarted while it ran"
@@ -187,8 +195,9 @@ adopt() {   # after a restart: keep the slot of a job an earlier runner started,
     [ -e "$f" ] || continue
     n=$(basename "$f" .pid); read -r s p < "$f"
     case "$s$p" in ''|*[!0-9]*) log "bad pid file $f"; continue ;; esac
-    if [ -n "$boot" ] && [ "$(date -r "$f" +%s)" -lt "$boot" ] && [ ! -e "$R/$n.rc" ]; then   # its pid means nothing now
-      if ! is_shard "$n" && [ -e "$R/$n.cmd" ] && [ ! -e "$R/$n.requeued" ]; then requeue "$n"; continue; fi
+    if [ -n "$boot" ] && [ "$(date -r "$f" +%s)" -lt "$boot" ] && [ ! -e "$R/$n.rc" ] && ! runs_job "$p" "$n"; then
+      # Started before this boot and not alive as itself (kern.boottime moves when the clock is set): the pid means nothing.
+      if may_requeue "$n"; then requeue "$n"; continue; fi
       PID_OF[$s]=$p; NAME_OF[$s]=$n; ADOPTED[$s]=1; finish "$s" "unknown (the machine restarted while it ran)"; continue
     fi
     PID_OF[$s]=$p; NAME_OF[$s]=$n

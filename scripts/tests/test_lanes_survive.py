@@ -177,17 +177,41 @@ class Survive(Bed):
 
     def test_a_job_a_reboot_killed_runs_again_once_and_a_shard_does_not(self):
         me = os.getpid()   # a live pid: after a reboot the old number may be anyone's
-        for i, name in enumerate(("lost", "twice", SHARD), 1):
-            self.job(name)
+        for i, name in enumerate(("lost", "twice", SHARD, "posts"), 1):
+            self.job(name, "# no-rerun: it posts a status" if name == "posts" else "")
             (self.q / "lanes" / (name + ".cmd")).rename(self.run_ / (name + ".cmd"))
             (self.run_ / (name + ".pid")).write_text("%d %d\n" % (i, me))
             os.utime(self.run_ / (name + ".pid"), (1000, 1000))   # before this boot
         (self.run_ / "twice.requeued").write_text("")
         self.start()
-        self.until(lambda: self.exit_of("lost") and self.exit_of("twice") and self.exit_of(SHARD))
-        self.assertEqual((self.exit_of("lost"), self.exit_of("twice"), self.exit_of(SHARD)), ("0", "unknown", "unknown"))
+        self.until(lambda: self.exit_of("lost") and self.exit_of("twice") and self.exit_of(SHARD) and self.exit_of("posts"))
+        self.assertEqual([self.exit_of(n) for n in ("lost", "twice", SHARD, "posts")], ["0", "unknown", "unknown", "unknown"])
         self.assertEqual(self.order.read_text().split(), ["lost"])
         self.assertEqual(list(self.run_.iterdir()), [])
+
+    def test_a_job_alive_as_itself_is_adopted_even_when_the_clock_says_it_is_older_than_the_boot(self):
+        go = self.tmp / "go"
+        self.job("alive", 'until [ -e "%s" ]; do sleep 0.2; done; exit 4' % go)
+        first = self.start()
+        self.until(lambda: (self.run_ / "alive.pid").exists() and self.order.exists())
+        first.kill()
+        first.wait(10)
+        os.utime(self.run_ / "alive.pid", (1000, 1000))
+        self.start()
+        self.until(lambda: "adopted alive" in self.log())
+        go.write_text("")
+        self.until(lambda: self.exit_of("alive"))
+        self.assertEqual((self.exit_of("alive"), self.order.read_text().split()), ("4", ["alive"]))
+
+    def test_an_adopted_job_ends_with_its_exit_code_though_its_pid_is_someone_elses(self):
+        self.job("done-long-ago")
+        (self.q / "lanes/done-long-ago.cmd").rename(self.run_ / "done-long-ago.cmd")
+        (self.run_ / "done-long-ago.pid").write_text("1 %d\n" % os.getpid())
+        self.start()
+        self.until(lambda: "adopted done-long-ago" in self.log())
+        (self.run_ / "done-long-ago.rc").write_text("6\n")
+        self.until(lambda: self.exit_of("done-long-ago"))
+        self.assertEqual(self.exit_of("done-long-ago"), "6")
 
     def test_a_sigterm_to_a_lane_job_reaches_the_job(self):
         self.job("stop", 'trap "echo got-term; exit 9" TERM; for i in $(seq 100); do sleep 0.2; done')

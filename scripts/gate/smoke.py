@@ -411,10 +411,11 @@ def rw_smoke_checks() -> list[str]:
     return [l.split()[0] for l in (HERE / "rw_smoke.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
 
 
-def queue_window(a, out: Path) -> int:
-    """The window phase as a serial-queue job: the real window never runs in a lane."""
+def queue_window(a, out: Path, again: int = 0) -> int:
+    """The window phase as a serial-queue job: the real window never runs in a lane. Each further try has a name of its own
+    (`-w2`, ...): the serial runner moves a job's file to done/ by name when the job ends, a new one under that name included."""
     q = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
-    name = "%s-w" % out.name
+    name = "%s-w%s" % (out.name, again + 1 if again else "")
     body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for #%d (scripts/gate/smoke.py)\n" % (name, a.pr)
     body += "export PATH=%s\n" % shlex.quote(os.environ.get("PATH", ""))
     body += "cd %s && %s %s window --out %s --wt %s%s%s\n" % (
@@ -530,6 +531,16 @@ class Covered(Exception):
     """Another program's window is in the way: this is not the PR's failure."""
 
 
+def dropped_checks(wt: Path, base: str, unknown: list) -> list:
+    """Of the checks the PR's driver has not, those it had where the PR began and that the PR still lists in rw_smoke.txt:
+    the PR took away a check it does not say it retires. A check newer than the PR is in neither."""
+    def at(ref, path):
+        r = subprocess.run(["git", "-C", str(wt), "show", "%s:%s" % (ref, path)], capture_output=True, text=True, timeout=30)
+        return r.stdout if r.returncode == 0 else ""
+    before, listed = at(base, "tools/real_window/driver.py"), at("HEAD", "scripts/gate/rw_smoke.txt").split()
+    return [c for c in unknown if '"%s"' % c in before and c in listed]
+
+
 def known_checks(wt: Path, checks: list) -> tuple[list, list]:
     """(checks this checkout's driver has, those it has not). The list comes from develop's rw_smoke.txt; a PR cut before a
     check was added has an older driver, which refuses the whole run (exit 2) on a name it does not know (#2228)."""
@@ -607,7 +618,7 @@ def window(a) -> int:
             return 3
         post(sha, "pending", "waiting: %s" % e, a.post)
         a.pr = st["pr"]
-        return queue_window(a, out)   # at the back, with its build: the jobs that need no window go on meanwhile
+        return queue_window(a, out, st["covered"])   # at the back, with its build: the jobs that need no window go on meanwhile
     finally:
         unmark(share, "smoke")
 
@@ -625,6 +636,9 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
     checks, unknown = known_checks(Path(a.wt), checks) if checks else ([], [])
     if unknown:
         say("not in this PR's driver, not run: %s" % ",".join(unknown))
+        gone = dropped_checks(Path(a.wt), st.get("base", ""), unknown)
+        if gone:
+            failed.append("the PR removes window checks its rw_smoke.txt still lists: %s" % ",".join(gone))
     if checks:
         shutil.rmtree(rw, ignore_errors=True)
         with open(out / "logs" / "rw.log", "w") as f:
@@ -651,9 +665,6 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
         except (OSError, ValueError):
             d = None
         stop = re.search(r"STOP \(HID safety\): *(.*)", (out / "logs" / "rw.log").read_text(errors="replace"))
-        if stop and "window is over the point" in stop.group(1) and not failed and not any(
-                x.get("status") == "FAIL" and x.get("kind") != "timing" for x in (d or {}).get("assertions") or []):
-            raise Covered("another program's window came over the test area: %s" % stop.group(1)[:100])
         if stop:   # the driver stopped itself: a person at the machine, or the app not in front (often the app's own fault)
             red = sorted({x.get("check") for x in (d or {}).get("assertions") or []
                           if x.get("status") == "FAIL" and x.get("kind") != "timing"})
@@ -664,6 +675,8 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
             if red:   # checks failed before the stop: a result, not an interruption (#2116, 2026-12-21)
                 post(sha, "failure", "%s; then stopped: %s" % ("; ".join(red), stop.group(1)[:60]), a.post)
                 return 1
+            if "window is over the point" in stop.group(1):   # only now: nothing failed and nothing panicked before it
+                raise Covered("another program's window came over the test area: %s" % stop.group(1)[:100])
             post(sha, "failure", "held, no check failed: real window stopped: %s; not retried" % stop.group(1)[:80], a.post)
             return 3
         if drc is None:

@@ -105,6 +105,8 @@ class Plan(unittest.TestCase):
         (q / "done" / "smoke4-cccccccc-w.cmd").write_text("")   # finished: moved after EXIT
         (q / "done" / "smoke4-cccccccc-w.log").write_text("x\nEXIT 0 2026-12-21 08:00:00\n")
         self.assertEqual(sp.ours(q)[1], {"smoke5-aaaaaaaa-w", "smoke6-bbbbbbbb-w"})
+        (q / "smoke7-cccccccc-w2.cmd").write_text("x")   # waiting again for a covered window: it still holds its build and its slot
+        self.assertIn("smoke7-cccccccc-w2", sp.ours(q)[1])
         queue, _ = sp.plan([pr(1, A)], lambda sha: False, *sp.ours(q), cap=2)
         self.assertEqual(queue, [])
 
