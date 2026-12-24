@@ -504,7 +504,7 @@ class Verdict(unittest.TestCase):
 class Run(unittest.TestCase):
     """run() with git, the gate and GitHub replaced: what is banked, remembered and posted."""
 
-    def go(self, d, result_line="", done_all=True, report_only=False, boom=False, floors="  count js: 5 (floor 5)\n"):
+    def go(self, d, result_line="", done_all=True, report_only=False, boom=False, floors="  count js: 5 (floor 5)\n", red=()):
         import time
         root = Path(d) / "store"
         (root / "runs/batch265").mkdir(parents=True, exist_ok=True)
@@ -527,7 +527,7 @@ class Run(unittest.TestCase):
                 rd = root / "runs" / ("batch" + n)
                 rd.mkdir(parents=True)
                 names = [s[0] for s in stages.stages(config.load(root / "batches" / ("batch%s.toml" % n)))]
-                (rd / "state.json").write_text(json.dumps({"done": names if done_all else names[:3], "red": []}))
+                (rd / "state.json").write_text(json.dumps({"done": [n for n in (names if done_all else names[:3]) if n not in red], "red": list(red)}))
                 (rd / "times.txt").write_text("[1] GATE START\n%s\n[2] GATE DONE\n" % result_line)
             return mock.Mock(returncode=0)
         env = {"GATE_STATE_DIR": d, "GATE_QUEUE_DIR": d, "GATE_ARTIFACT_DIR": d + "/artifacts", "HIWAVE_GATE_STORE": str(root)}
@@ -578,8 +578,8 @@ class Run(unittest.TestCase):
 
     def test_a_test_file_without_a_test_is_a_red_with_its_name_and_not_owed_again(self):
         with tempfile.TemporaryDirectory() as d:
-            posts, _, st = self.go(d, "[9] RED css: no test in tests/gone.rs (off?)\n[9] RED css (keep going)")
-            self.assertEqual((posts[0][0], st["last"]), ("failure", C))
+            posts, _, st = self.go(d, "[9] RED css: no test in tests/gone.rs (off?)\n[9] RED css (keep going)", red=["css"])
+            self.assertEqual((posts[0][0], st["last"]), ("failure", {"night": C}))
             self.assertIn("- [9] RED css: no test in tests/gone.rs", (Path(d) / "tip-latest.md").read_text())
 
     def test_a_crash_in_the_tool_and_missing_floors_say_so(self):
