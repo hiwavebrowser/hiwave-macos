@@ -12,7 +12,7 @@ pub use local::{LocalStore, StorageError};
 pub use partition::Partition;
 
 /// Make `dir` (and its parents) and leave it readable only by the user.
-pub(crate) fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -23,7 +23,7 @@ pub(crate) fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// Create `path` empty and readable only by the user, before SQLite opens it.
-pub(crate) fn private_file(path: &std::path::Path) -> std::io::Result<()> {
+pub fn private_file(path: &std::path::Path) -> std::io::Result<()> {
     if !path.exists() {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
