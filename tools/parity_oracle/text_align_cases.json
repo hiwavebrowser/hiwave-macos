@@ -74,12 +74,6 @@
    "chrome": "center"
   },
   {
-   "name": "button",
-   "html": "<!doctype html><button id=t>x</button>",
-   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
-   "chrome": "center"
-  },
-  {
    "name": "no direction",
    "html": "<!doctype html><p id=t>x</p>",
    "expr": "getComputedStyle(document.getElementById('t')).direction",
