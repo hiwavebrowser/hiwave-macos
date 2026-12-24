@@ -250,9 +250,11 @@ _gt_stop() {   # code reason
   exit "$1"
 }
 _gt_fixed_run() {   # the fixed run of the tip gate (tip.py SLOTS) that is due within 20 min, or was within the last 10: it may not be queued yet
-  local s now; now=$(date +%H:%M)
+  local s d now from=0; now=$(date +%H:%M)
+  [ -z "${GATE_TIMED_AFTER_TIP:-}" ] || from=11   # right after a tip gate, the one within the last 10 min has just been
   for s in ${GATE_TIMED_FIXED-05:00 09:00 13:00 17:00 21:00}; do
-    [ $(( ((10#${s%:*} - 10#${now%:*}) * 60 + 10#${s#*:} - 10#${now#*:} + 1450) % 1440 )) -le 30 ] && { echo "$s"; return 0; }
+    d=$(( ((10#${s%:*} - 10#${now%:*}) * 60 + 10#${s#*:} - 10#${now#*:} + 1450) % 1440 ))
+    [ "$d" -le 30 ] && [ "$d" -ge "$from" ] && { echo "$s"; return 0; }
   done
   return 1
 }

@@ -124,12 +124,15 @@ class Begin(unittest.TestCase):
         at = lambda minutes: time.strftime("%H:%M", time.localtime(time.time() + 60 * minutes))
         for minutes, runs in ((18, False), (2, False), (-5, False), (22, True), (-12, True), (300, True)):   # a minute may pass meanwhile
             with self.subTest(minutes):
-                p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_FIXED="%s %s" % (at(600), at(minutes)))
+                slot = at(minutes)
+                p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_FIXED="%s %s" % (at(600), slot))
                 self.assertEqual("MEASURED" in p.stdout, runs, p.stdout + p.stderr)
-                self.assertEqual("the tip gate's %s run comes first" % at(minutes) in p.stdout, not runs, p.stdout)
+                self.assertEqual("the tip gate's %s run comes first" % slot in p.stdout, not runs, p.stdout)
         near = {"GATE_TIMED_FIXED": at(10), "GATE_TIMED_OPEN_MAX_S": 30}
         p = self.sh("gate_timed_begin a", GATE_TIMED_AFTER_TIP=int(time.time()) + 60, **near)
         self.assertEqual(p.returncode, 75, p.stdout)
+        p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_AFTER_TIP=int(time.time()) + 60, GATE_TIMED_FIXED=at(-3))   # that run has just been
+        self.assertIn("MEASURED", p.stdout)
         p = self.sh("_GT_FIRST=$(date +%s); gate_timed_begin a; echo MEASURED", **near)   # a job that measures already goes on
         self.assertIn("MEASURED", p.stdout)
         p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_FIRST_BY=int(time.time()) + 20, **near)   # and so does the nightly

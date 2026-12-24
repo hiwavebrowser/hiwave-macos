@@ -77,10 +77,11 @@ def our_r2(p: dict) -> str:
 
 
 def hosted_red(p: dict) -> list[str]:
-    """The suites that scripts/ci/remote_suites.py found red on Linux or a hosted Mac at this head (its statuses are "hosted <suite>")."""
+    """What is red on Linux or a hosted Mac at this head: scripts/ci/remote_suites.py's suites (statuses "hosted <suite>") and `pr-suites`."""
     roll = (p["commits"]["nodes"][0]["commit"] or {}).get("statusCheckRollup") or {"contexts": {"nodes": []}}
     return sorted(c["context"][len(HOSTED):] for c in roll["contexts"]["nodes"]
-                  if (c.get("context") or "").startswith(HOSTED) and c.get("state") in ("FAILURE", "ERROR"))
+                  if (c.get("context") or "").startswith(HOSTED) and c.get("state") in ("FAILURE", "ERROR")) + \
+        ["pr-suites"] * (pr_suites(roll["contexts"]["nodes"]) == "FAILURE")
 
 
 def of_pr_suites(c: dict) -> bool:
@@ -124,7 +125,7 @@ def unfinished(p: dict, kind: str, taken: list = ()) -> str:
     by = {n: (v - {"SKIPPED", "CANCELLED"} or v) for n, v in by.items()}
     open_ = sorted(n for n, v in by.items() if v - {"SUCCESS", "NEUTRAL", "SKIPPED"}) + [n for n in NEED if "SUCCESS" not in by.get(n, set())]
     suites = pr_suites(roll["contexts"]["nodes"])
-    if suites not in ("", "SUCCESS"):
+    if suites not in ("", "SUCCESS", "FAILURE"):   # a red one is among hosted_red
         open_.append("pr-suites (%s)" % suites)
     if open_:
         return "CI not green: %s" % ", ".join(dict.fromkeys(open_))
