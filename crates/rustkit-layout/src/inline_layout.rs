@@ -148,6 +148,7 @@ impl LayoutBox {
         // inline stays as wide as its in-flow content and what follows starts where it would have
         // (Chromium 148: `<a><ib 40px><abspos>` gives the link width 40; CH2.B25b).
         let mut out_of_flow: Vec<(usize, f32, f32)> = Vec::new();
+        let _expected = AbsposWidth::expected_in_inline(self);
         for (i, child) in self.children.iter_mut().enumerate() {
             // Cross-node shaping inside the inline (`seam_kern`).
             let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());

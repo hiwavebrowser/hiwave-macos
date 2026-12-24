@@ -35,6 +35,20 @@ impl AbsposWidth {
         Self::set(if b.is_abspos_containing_block() { Some(b.dimensions.padding_box().width) } else { Self::get() })
     }
 
+    /// For what is in an inline that is a containing block: its width comes from its content, so
+    /// an absolute box deeper in that content gets the width the inline has on one line. Laid out
+    /// at the outer block's width first, each level nested inside doubled the work.
+    pub(crate) fn expected_in_inline(b: &LayoutBox) -> Option<Self> {
+        fn holds_absolute(b: &LayoutBox) -> bool {
+            !b.is_abspos_containing_block()
+                && b.children.iter().any(|c| c.position == Position::Absolute || holds_absolute(c))
+        }
+        (b.is_abspos_containing_block() && b.children.iter().any(holds_absolute)).then(|| {
+            let border = b.dimensions.border.left + b.dimensions.border.right;
+            Self::set(Some(crate::grid::own_max_content_width(b) - border))
+        })
+    }
+
     pub(crate) fn get() -> Option<f32> {
         crate::ABSPOS_WIDTH.with(std::cell::Cell::get)
     }
