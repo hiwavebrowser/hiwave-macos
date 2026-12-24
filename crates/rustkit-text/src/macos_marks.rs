@@ -3,13 +3,22 @@
 /// Whether `ch` is a combining mark (Unicode general category M): it belongs to the letter before it.
 /// Selectors and joiners are not counted ([`crate::is_default_ignorable`]).
 pub fn is_combining_mark(ch: char) -> bool {
+    // Mn, Me and Mc in ICU's `UCharCategory`.
+    ch >= '\u{300}' && (6..=8).contains(&category(ch)) && !crate::is_default_ignorable(ch)
+}
+
+/// Whether `ch` is a mark that takes no width of its own (Mn).
+pub fn is_nonspacing_mark(ch: char) -> bool {
+    ch >= '\u{300}' && category(ch) == 6
+}
+
+fn category(ch: char) -> i8 {
     #[link(name = "icucore")]
     extern "C" {
         fn u_charType(c: i32) -> i8;
     }
-    // Mn, Me and Mc in ICU's `UCharCategory`.
     // SAFETY: a pure lookup on a code point; ICU accepts any i32.
-    ch >= '\u{300}' && (6..=8).contains(&unsafe { u_charType(ch as i32) }) && !crate::is_default_ignorable(ch)
+    unsafe { u_charType(ch as i32) }
 }
 
 /// The letter `letter` and `mark` compose to (NFC): `e` and U+0301 are `é`.
