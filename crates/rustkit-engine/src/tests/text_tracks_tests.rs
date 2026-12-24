@@ -16,7 +16,7 @@ fn same_as_chrome(case: &str) {
     assert!(!want.is_null() && want["failed"].is_null(), "{case}: {want}");
     let mut page = Page::open();
     page.engine.execute_script(page.view, CASES).expect("cases");
-    let ours = page.case(&format!("return await TEXT_TRACK_CASES.{case}();"));
+    let ours = page.case_without_decoder(&format!("return await TEXT_TRACK_CASES.{case}();"));
     assert_eq!(ours, want, "{case}");
 }
 
@@ -112,7 +112,7 @@ fn the_interfaces_look_as_in_chrome() {
 #[test]
 fn a_cue_added_to_a_long_list_defines_one_index() {
     let mut page = Page::open();
-    let got = page.case(
+    let got = page.case_without_decoder(
         "const t = document.createElement('video').addTextTrack('metadata'), real = Object.defineProperty; let n = 0;
          Object.defineProperty = (...a) => { n++; return real(...a); };
          const run = (f) => { n = 0; const at = performance.now(); f(); return [n, performance.now() - at]; };

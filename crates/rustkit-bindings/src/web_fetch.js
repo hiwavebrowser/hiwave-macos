@@ -8,8 +8,11 @@
 // Stated limits: the body arrives whole, so `Response.body` is a stream of
 // one chunk; `formData()` parses urlencoded bodies only; `Request.body`
 // streams are read whole before sending; no cookies (the policy sends none);
-// `cache`, `integrity`, `keepalive`, `priority` are stored and ignored.
+// `cache` and `priority` are stored and ignored.
 (function (g) {
+    // Whether the bytes (base64) are what `integrity` metadata allows; the engine checks what it fetches.
+    var integrityAllows = g.__rustkit_integrity_allows;
+    delete g.__rustkit_integrity_allows;
     var net = __rk.net;
     if (!net || !net.util || typeof g.fetch === 'function') return;
     var U = net.util;
@@ -554,7 +557,10 @@
                     // and a URL nothing stands behind is a network error.
                     var blob = s.method === 'GET' ? U.blob(s.url) : null;
                     done();
-                    if (!blob) { reject(typeError('Failed to fetch')); return; }
+                    if (!blob || (s.integrity && !(integrityAllows && integrityAllows(s.integrity, U.toBase64(blob.bytes))))) {
+                        reject(typeError('Failed to fetch'));
+                        return;
+                    }
                     var bh = new Headers();
                     bh[H].list = [['content-length', String(blob.bytes.length)]].concat(blob.type ? [['content-type', blob.type]] : []);
                     bh[H].guard = 'immutable';
@@ -566,7 +572,7 @@
                     method: s.method, url: s.url, headers: headers,
                     body_b64: body.bytes && body.bytes.length ? U.toBase64(body.bytes) : (body.bytes ? '' : null),
                     mode: s.mode, credentials: s.credentials, redirect: s.redirect, destination: 'fetch',
-                    referrer: s.referrer, referrer_policy: s.referrerPolicy
+                    referrer: s.referrer, referrer_policy: s.referrerPolicy, integrity: s.integrity
                 }, function (r) {
                     if (settled) return;
                     done();

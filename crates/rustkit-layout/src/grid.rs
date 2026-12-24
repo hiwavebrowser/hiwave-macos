@@ -2258,6 +2258,9 @@ fn place_grid_items<'a>(
         grid.collapse_empty_auto_fit_columns(&column_occupied);
         grid.collapse_empty_auto_fit_rows(&row_occupied);
     }
+    // Back in document order, in which the callers pair the items with the children: they stand
+    // in one slice, so by address. Left sorted by `order`, items got each other's cells.
+    items.sort_by_key(|item| std::ptr::from_ref(item.layout_box) as usize);
     items
 }
 
