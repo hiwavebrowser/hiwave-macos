@@ -354,6 +354,9 @@ mod module_prefetch;
 mod layout_ctx;
 mod svg_prepass;
 #[cfg(test)]
+#[path = "tests/test_server.rs"]
+mod test_server;
+#[cfg(test)]
 #[path = "tests/script_net_tests.rs"]
 mod script_net_tests;
 #[cfg(test)]

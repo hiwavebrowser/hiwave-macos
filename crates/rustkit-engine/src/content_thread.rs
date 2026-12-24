@@ -1176,7 +1176,7 @@ mod tests {
     /// A local server answering every request with `head` and an empty body.
     fn serve_empty(head: &'static str) -> u16 {
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in listener.incoming().take(8) {
@@ -2497,7 +2497,7 @@ mod tests {
         handler: impl Fn(&str, &AtomicBool) -> (u16, &'static str, Vec<u8>) + Send + Sync + 'static,
     ) -> (u16, Arc<AtomicBool>, Arc<Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
-        use std::net::TcpListener;
+        use crate::test_server::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let release = Arc::new(AtomicBool::new(false));
@@ -3047,7 +3047,7 @@ mod tests {
         // aborted task drops its connection, so the server reads EOF within
         // the T7a C4 bound (about 1 s) of the navigation.
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let hang_seen = Arc::new(AtomicBool::new(false));
         let closed: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));

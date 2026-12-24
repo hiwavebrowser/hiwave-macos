@@ -1,6 +1,6 @@
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 
 /// Serve `routes` (path -> body) on 127.0.0.1 until the test exits;
 /// anything else is a 404. Paths starting `/slow` answer after 3s, and

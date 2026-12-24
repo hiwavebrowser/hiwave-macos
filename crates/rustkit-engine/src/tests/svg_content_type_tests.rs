@@ -8,7 +8,7 @@ const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="
 /// raster lane and failed as "Unknown image format".
 #[test]
 fn an_extensionless_img_is_routed_to_the_svg_lane_by_its_content_type() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {

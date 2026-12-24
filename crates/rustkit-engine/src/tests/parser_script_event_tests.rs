@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 #[test]
 fn a_classic_script_in_the_markup_fires_load_or_error() {
     let page = include_str!("../../../../docs/diagnostics/2026-12-21/parser_script_load_event.html");
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
