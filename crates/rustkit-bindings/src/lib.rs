@@ -5075,14 +5075,19 @@ impl DomBindings {
         self.runtime.borrow_mut().begin_module(url, source)
     }
 
-    /// The URLs a module graph has asked for since the last call.
-    pub fn take_module_requests(&self) -> Vec<String> {
+    /// The modules a graph has asked for since the last call.
+    pub fn take_module_requests(&self) -> Vec<rustkit_js::WantedModule> {
         self.runtime.borrow_mut().take_module_requests()
     }
 
-    /// The integrity metadata the module at `url` must meet, if any (`JsRuntime::module_integrity`).
+    /// An element of this document's markup names the module `url` (`JsRuntime::name_module`).
+    pub fn name_module(&self, url: &str, integrity: Option<&str>) {
+        self.runtime.borrow_mut().name_module(url, integrity);
+    }
+
+    /// The integrity metadata this document holds the module at `url` to, if any (`JsRuntime::module_integrity`).
     pub fn module_integrity(&self, url: &str) -> Option<String> {
-        self.runtime.borrow().module_integrity(url)
+        self.runtime.borrow_mut().module_integrity(url)
     }
 
     /// Dynamic `import()` calls that rejected since the last call.
@@ -5094,16 +5099,21 @@ impl DomBindings {
     /// module is registered as the script it is ([`Self::register_script`]):
     /// reported in full only when the URL asked for and the URL it was
     /// served from are both of this document's origin.
-    pub fn supply_module(&self, requested: &str, outcome: Result<rustkit_js::FetchedModule, String>) {
+    pub fn supply_module(
+        &self,
+        requested: impl Into<rustkit_js::WantedModule>,
+        outcome: Result<rustkit_js::FetchedModule, String>,
+    ) {
+        let requested = requested.into();
         if let Ok(fetched) = &outcome {
             let document = self.document_url();
-            let muted = match (Url::parse(requested), Url::parse(&fetched.final_url)) {
+            let muted = match (Url::parse(&requested.url), Url::parse(&fetched.final_url)) {
                 (Ok(asked), Ok(landed)) => script_without_detail(document.as_ref(), [&asked], &landed),
                 _ => true,
             };
             self.register_script(&fetched.final_url, &fetched.final_url, muted);
         }
-        self.runtime.borrow_mut().supply_module(requested, outcome);
+        self.runtime.borrow_mut().supply_module(&requested, outcome);
     }
 
     /// This document's URL, as [`Self::set_location`] last gave it.

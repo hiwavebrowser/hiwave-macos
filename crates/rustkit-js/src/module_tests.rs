@@ -2,7 +2,7 @@
 //! source; what is under test is the graph, the identity rules and the
 //! failure modes, none of which need a socket.
 
-use crate::{FetchedModule, JsRuntime, JsValue, ModuleHandle, ModuleState};
+use crate::{FetchedModule, JsRuntime, JsValue, ModuleHandle, ModuleState, WantedModule};
 use std::collections::HashMap;
 
 struct Site {
@@ -28,7 +28,8 @@ impl Site {
             if requests.is_empty() {
                 return;
             }
-            for url in requests {
+            for wanted in requests {
+                let url = wanted.url.clone();
                 self.asked.push(url.clone());
                 let served = self.redirects.get(url.as_str()).copied().unwrap_or(url.as_str());
                 let outcome = match self.files.get(served) {
@@ -38,7 +39,7 @@ impl Site {
                     }),
                     None => Err(format!("404 for {url}")),
                 };
-                rt.supply_module(&url, outcome);
+                rt.supply_module(&wanted, outcome);
             }
         }
     }
@@ -298,16 +299,18 @@ fn a_modules_integrity_is_its_elements_else_the_import_maps_and_the_first_one_co
     let mut rt = runtime_with_map(r#"{ "integrity": { "/a.js": "sha256-map", "/b.js": "sha256-map" } }"#);
     rt.add_import_map(r#"{ "integrity": { "/a.js": "sha256-later", "/c.js": "sha256-later" } }"#).unwrap();
     let of = |rt: &JsRuntime, path: &str| rt.module_integrity(&format!("https://site.test{path}"));
-    let elements = rt.module_integrity_store();
-    elements.set("https://site.test/b.js", "sha256-element");
-    elements.set("https://site.test/b.js", "sha256-second");
+    rt.name_module("https://site.test/b.js", Some("sha256-element"));
+    rt.name_module("https://site.test/b.js", Some("sha256-second"));
+    // An element with no attribute is the first too: the import map's counts.
+    rt.name_module("https://site.test/c.js", None);
+    rt.name_module("https://site.test/c.js", Some("sha256-second"));
     assert_eq!(of(&rt, "/a.js").as_deref(), Some("sha256-map"));
     assert_eq!(of(&rt, "/b.js").as_deref(), Some("sha256-element"));
     assert_eq!(of(&rt, "/c.js").as_deref(), Some("sha256-later"));
     assert_eq!(of(&rt, "/none.js"), None);
     // Already asked for: an element that names it later takes what the first request gets.
     rt.begin_module("https://site.test/page/root.js", "import '/d.js';").unwrap();
-    elements.set("https://site.test/d.js", "sha256-late");
+    rt.name_module("https://site.test/d.js", Some("sha256-late"));
     assert_eq!(of(&rt, "/d.js"), None);
 
     let warnings = rt.add_import_map(r#"{ "integrity": { "bare": "sha256-x", "/e.js": 1 } }"#).unwrap();
@@ -686,4 +689,93 @@ fn a_dropped_realms_modules_go_with_it() {
     assert_eq!(run(&mut rt, &mut site, "https://site.test/a.js").1, ModuleState::Done);
     rt.enter_realm(outer);
     assert_eq!(realm_log(&mut rt, second), "a");
+}
+
+// ---- integrity rules, per document (Chrome for Testing 148.0.7778.216, recorded on local pages)
+
+const V: &str = "https://site.test/v.js";
+
+fn served(url: &str, source: &str) -> Result<FetchedModule, String> {
+    Ok(FetchedModule { final_url: url.into(), source: source.into() })
+}
+
+fn wanted(url: &str, integrity: &str) -> WantedModule {
+    WantedModule { url: url.into(), integrity: Some(integrity.into()) }
+}
+
+const IMPORT_V: &str = "import('/v.js').then(function () { log.push('ran'); }, function () { log.push('refused'); });";
+
+#[test]
+fn each_realm_holds_a_module_to_its_own_rule() {
+    let mut rt = runtime();
+    rt.evaluate_script(IMPORT_V).unwrap();
+    let frame = rt.create_realm().unwrap();
+    let outer = rt.enter_realm(frame);
+    rt.evaluate_script("var log = [];").unwrap();
+    rt.name_module(V, Some("sha256-x"));
+    rt.evaluate_script(IMPORT_V).unwrap();
+    rt.enter_realm(outer);
+    assert_eq!(rt.take_module_requests(), vec![V.into(), wanted(V, "sha256-x")]);
+    rt.supply_module(V, served(V, "log.push('v');"));
+    assert_eq!(log(&mut rt), "v,ran");
+    assert_eq!(realm_log(&mut rt, frame), "", "the page's answer is not the frame's");
+    rt.supply_module(&wanted(V, "sha256-x"), Err("integrity".into()));
+    assert_eq!(realm_log(&mut rt, frame), "refused");
+    // The rules go with the document.
+    assert!(rt.drop_realm(frame));
+    let second = rt.create_realm().unwrap();
+    let outer = rt.enter_realm(second);
+    assert_eq!(rt.module_integrity(V), None);
+    rt.enter_realm(outer);
+}
+
+#[test]
+fn each_realm_has_its_own_import_map() {
+    let map = r#"{ "imports": { "lib": "/lib.js" }, "integrity": { "/v.js": "sha256-map" } }"#;
+    let mut rt = runtime_with_map(map);
+    let frame = rt.create_realm().unwrap();
+    let outer = rt.enter_realm(frame);
+    assert_eq!(rt.module_integrity(V), None);
+    rt.evaluate_script("var log = []; import('lib').catch(function (e) { log.push(e.name); });").unwrap();
+    rt.enter_realm(outer);
+    assert_eq!(realm_log(&mut rt, frame), "TypeError");
+    assert_eq!(rt.module_integrity(V).as_deref(), Some("sha256-map"));
+}
+
+/// The URL is not fetched again, and the import settles.
+#[test]
+fn a_module_that_failed_stays_failed() {
+    let mut rt = runtime();
+    rt.evaluate_script(IMPORT_V).unwrap();
+    assert_eq!(rt.take_module_requests(), vec![V]);
+    rt.supply_module(V, Err("status 404".into()));
+    rt.evaluate_script(IMPORT_V).unwrap();
+    assert!(rt.take_module_requests().is_empty());
+    assert_eq!(log(&mut rt), "refused,refused");
+}
+
+#[test]
+fn a_redirect_does_not_answer_for_a_url_with_another_rule() {
+    let mut rt = runtime_with_map(r#"{ "integrity": { "/v.js": "sha256-x" } }"#);
+    rt.evaluate_script("import('/to-v.js').then(function () { log.push('moved'); });").unwrap();
+    let asked = rt.take_module_requests();
+    assert_eq!(asked, vec!["https://site.test/to-v.js"]);
+    rt.supply_module(&asked[0], served(V, "log.push('v');"));
+    assert_eq!(log(&mut rt), "v,moved");
+    rt.evaluate_script(IMPORT_V).unwrap();
+    assert_eq!(rt.take_module_requests(), vec![wanted(V, "sha256-x")]);
+}
+
+/// An inserted module script's `src` is a URL, not a specifier.
+#[test]
+fn an_import_map_does_not_change_an_elements_src() {
+    let mut rt = runtime_with_map(r#"{ "imports": { "/v.js": "/w.js" } }"#);
+    rt.register_module_script_function("element").unwrap();
+    rt.evaluate_script(&format!("import(element('{V}', 'sha256-x'));")).unwrap();
+    assert_eq!(rt.take_module_requests(), vec![wanted(V, "sha256-x")]);
+    rt.evaluate_script(IMPORT_V).unwrap();
+    assert_eq!(rt.take_module_requests(), vec!["https://site.test/w.js"]);
+    // A page's own use of the engine's prefix names nothing.
+    rt.evaluate_script("import('rk-module-src:https://site.test/other.js').catch(function (e) { log.push(e.name); });").unwrap();
+    assert!(rt.take_module_requests().iter().all(|w| w.url.starts_with("rk-module-src:")));
 }

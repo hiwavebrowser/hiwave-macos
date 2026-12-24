@@ -65,9 +65,7 @@
             try { url = new URL_(src, g.document.baseURI || g.location.href).href; } catch (e) { url = null; }
             if (!url || src === '') return fire(el, 'error');
             if (k === 'module') {
-                var integrity = el.getAttribute('integrity');
-                if (integrity !== null) internals.moduleIntegrity(url, integrity);
-                import(url).then(function () { fire(el, 'load'); }, function () { fire(el, 'error'); });
+                import(internals.moduleScript(url, el.getAttribute('integrity'))).then(function () { fire(el, 'load'); }, function () { fire(el, 'error'); });
                 return;
             }
             internals.fetch(el, url, !(el[FORCE] === true || el.hasAttribute('async')));

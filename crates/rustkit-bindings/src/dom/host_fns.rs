@@ -1049,15 +1049,8 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `module_integrity(url, metadata)`: script is about to import an inserted module script's `src`, and the
-    // element has an `integrity` attribute.
-    let integrity = reg.runtime.module_integrity_store();
-    reg.plain("__rustkit_dom_module_integrity", 2, move |args| {
-        if let (Some(url), Some(metadata)) = (string_arg(args, 0), string_arg(args, 1)) {
-            integrity.set(url, metadata);
-        }
-        JsValue::Null
-    })?;
+    // `module_script(url, integrity)`: what to `import()` for an inserted module script's `src`.
+    reg.runtime.register_module_script_function("__rustkit_dom_module_script")?;
 
     // `set_adopted(gen, id, json)`: CSS text of `node`'s adoptedStyleSheets,
     // a JSON array of strings in array order. An empty string is a disabled

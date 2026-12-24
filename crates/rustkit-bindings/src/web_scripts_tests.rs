@@ -145,7 +145,9 @@ fn an_inserted_scripts_integrity_goes_with_its_request() {
         queued,
         vec![("https://site.test/a.js".into(), Some("sha256-a".into())), ("https://site.test/b.js".into(), None)]
     );
-    assert_eq!(b.module_integrity("https://site.test/m.js").as_deref(), Some("sha256-m"));
+    let wanted = b.take_module_requests();
+    assert_eq!(wanted.len(), 1);
+    assert_eq!((wanted[0].url.as_str(), wanted[0].integrity.as_deref()), ("https://site.test/m.js", Some("sha256-m")));
 }
 
 #[test]

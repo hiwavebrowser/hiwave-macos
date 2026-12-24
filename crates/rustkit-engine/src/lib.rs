@@ -3167,6 +3167,7 @@ struct ScriptFeed {
     slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>>,
     driver: Option<futures::future::LocalBoxFuture<'static, ()>>,
     prefetch: module_prefetch::ModulePrefetch,
+    rules: Rc<module_prefetch::ModuleRules>,
 }
 
 impl ScriptFeed {

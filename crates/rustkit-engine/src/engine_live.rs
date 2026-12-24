@@ -833,17 +833,36 @@ impl Engine {
                 child.evaluate(
                 "JSON.stringify(Array.prototype.map.call(document.querySelectorAll('script'), function (s) { \
                    var t = (s.getAttribute('type') || '').trim().toLowerCase(); \
-                   return [s.getAttribute('src'), s.textContent, t === 'module' ? 'module' : (t === '' || /javascript|ecmascript/.test(t)) ? 'classic' : '', s.getAttribute('integrity')]; }))",
+                   return [s.getAttribute('src'), s.textContent, t === 'module' || t === 'importmap' ? t : (t === '' || /javascript|ecmascript/.test(t)) ? 'classic' : '', s.getAttribute('integrity')]; }))",
                 )
             };
             let scripts: Vec<(Option<String>, String, String, Option<String>)> = match listed {
                 Ok(rustkit_js::JsValue::String(json)) => serde_json::from_str(&json).unwrap_or_default(),
                 _ => Vec::new(),
             };
+            // The frame's own import maps and integrity rules, before any of its modules.
+            child.set_module_base(target.as_str());
+            for (src, text, kind, _) in &scripts {
+                if kind == "importmap" && src.is_none() {
+                    if let Err(e) = child.add_import_map(text) {
+                        debug!(error = %e, "frames: an import map is not usable");
+                    }
+                }
+            }
+            if let Some(document) = self.views.get(&fid).and_then(|v| v.document.clone()).filter(|_| !scripts.is_empty()) {
+                document.traverse(|node| {
+                    if let Some((url, integrity)) = module_prefetch::named_module(node, &target) {
+                        child.name_module(&url, integrity.as_deref());
+                    }
+                });
+            }
+            if let Some(page) = &page_url {
+                child.set_module_base(page.as_str());
+            }
             // Module scripts are deferred: after the classic ones, in order.
             let mut modules: Vec<(String, String)> = Vec::new();
             for (index, (src, text, kind, integrity)) in scripts.into_iter().enumerate() {
-                if kind.is_empty() {
+                if kind.is_empty() || kind == "importmap" {
                     continue;
                 }
                 let is_module = kind == "module";
@@ -859,6 +878,7 @@ impl Engine {
                                 // What its `error` events may say, from where it was served in the end.
                                 child.register_script(url.as_str(), url.as_str(), script_error_detail::of_response(Some(&target), &response));
                                 let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
+                                let integrity = if is_module { child.module_integrity(url.as_str()) } else { integrity };
                                 match response.text_with_integrity(integrity.as_deref(), eligible).await {
                                     Ok(text) => (text, url.to_string()),
                                     Err(rustkit_net::NetError::Integrity(_)) => continue,
@@ -896,14 +916,14 @@ impl Engine {
                             break;
                         }
                         for requested in wanted {
-                            let outcome = match Url::parse(&requested) {
+                            let outcome = match Url::parse(&requested.url) {
                                 Ok(u) if u.origin() == target.origin() => {
                                     match loader.fetch(referrer.get_for(u.clone(), RequestDestination::Script)).await {
                                         Ok(response) if response.ok() => {
                                             let final_url = response.url.to_string();
                                             let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
                                             response
-                                                .text_with_integrity(child.module_integrity(&requested).as_deref(), eligible)
+                                                .text_with_integrity(requested.integrity.as_deref(), eligible)
                                                 .await
                                                 .map(|source| rustkit_js::FetchedModule { final_url, source })
                                                 .map_err(|e| e.to_string())
@@ -1671,7 +1691,7 @@ impl Engine {
                     .await
                     .into_iter();
                 while !script_js_exhausted() && !script_js_resume_would_be_stopped() {
-                    let Some((url, outcome)) = arrived.next() else {
+                    let Some((wanted, outcome)) = arrived.next() else {
                         break;
                     };
                     out.requests += 1;
@@ -1680,7 +1700,7 @@ impl Engine {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             #[cfg(test)]
                             timer_turn_tests_hook::at("module");
-                            bindings.supply_module(&url, outcome)
+                            bindings.supply_module(&wanted, outcome)
                         }))
                     });
                     if supplied.is_err() {
@@ -1699,10 +1719,10 @@ impl Engine {
                 // for the next turn.
                 if !script_js_exhausted() {
                     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_module_requests())) {
-                        Ok(urls) => live_modules.extend(script_net::start_live_modules(
+                        Ok(wanted) => live_modules.extend(script_net::start_live_modules(
                             &policy,
                             &loader,
-                            urls.into_iter().map(|url| (url.clone(), bindings.module_integrity(&url))).collect(),
+                            wanted,
                             document,
                             tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT,
                             live_modules_started,

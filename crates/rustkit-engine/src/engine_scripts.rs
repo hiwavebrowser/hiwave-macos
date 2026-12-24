@@ -31,6 +31,8 @@ impl Engine {
         let mut index = 0usize;
         // Inline import maps, for resolving the module graph prefetch.
         let mut import_maps: Vec<String> = Vec::new();
+        // The module URLs elements name, in document order.
+        let mut named_modules: Vec<(String, Option<String>)> = Vec::new();
         // The base URL in force where the parser meets each script: the first `<base
         // href>` before it in tree order, else the document's address (Chrome 148: a
         // `<script src>` before the `<base>` is fetched from the address, one after it
@@ -44,10 +46,11 @@ impl Engine {
                     frozen_base = Some(base.join(href.trim()).unwrap_or_else(|_| base.clone()));
                 }
             }
+            let script_base = frozen_base.as_ref().unwrap_or(base);
+            named_modules.extend(module_prefetch::named_module(node, script_base));
             if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) != Some(true) {
                 return;
             }
-            let script_base = frozen_base.as_ref().unwrap_or(base);
             if node.get_attribute("src").is_none()
                 && node
                     .get_attribute("type")
@@ -112,7 +115,10 @@ impl Engine {
         // the scripts are all in; it never holds them. Boa takes the
         // answers (or awaits the one still out) when it asks for those
         // imports at run time.
-        let import_map = Rc::new(module_prefetch::merged_import_map(&import_maps, &base));
+        let rules = Rc::new(module_prefetch::ModuleRules::new(
+            module_prefetch::merged_import_map(&import_maps, &base),
+            named_modules,
+        ));
         let prefetch = module_prefetch::ModulePrefetch::default();
         let (discovered, discoveries) = futures::channel::mpsc::unbounded::<module_prefetch::DiscoveredModule>();
         let walker = match &policy {
@@ -123,7 +129,7 @@ impl Engine {
                     policy.clone(),
                     loader.clone(),
                     base.clone(),
-                    import_map.clone(),
+                    rules.clone(),
                     tokio::time::Instant::now() + SCRIPT_NETWORK_CAP,
                     inspector.clone(),
                 ))
@@ -150,6 +156,7 @@ impl Engine {
             .collect();
         let slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>> =
             Rc::new(std::cell::RefCell::new((0..meta.len()).map(|_| None).collect()));
+        let feed_rules = rules.clone();
         let scripts = futures::stream::iter(entries.into_iter().enumerate().map(move |(position, (label, node_id, entry, is_module, kind))| {
                 let loader = loader.clone();
                 let referrer = referrer.clone();
@@ -158,12 +165,9 @@ impl Engine {
                 let inspector = inspector.clone();
                 let discovered = discovered.clone();
                 let shared_module = match &entry {
-                    Ok((_, Body::External(url, _, integrity))) if is_module => {
+                    Ok((_, Body::External(url, ..))) if is_module => {
                         let shared = module_fetches.entry(url.clone()).or_insert_with(|| {
-                            // The first tag's metadata decides for the URL, as in Chrome 148; a tag with no
-                            // attribute takes the import map's.
-                            let integrity =
-                                integrity.clone().or_else(|| import_map.integrity(url.as_str()).map(str::to_string));
+                            let integrity = rules.integrity(url.as_str());
                             let (policy, loader, base, inspector, url) =
                                 (policy.clone(), loader.clone(), base.clone(), inspector.clone(), url.clone());
                             async move {
@@ -361,7 +365,7 @@ impl Engine {
             futures::join!(fill, walk);
         }
         .boxed_local();
-        Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch })
+        Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch, rules: feed_rules })
     }
 
     /// Fetch and run external scripts the page inserted.
@@ -780,6 +784,9 @@ impl Engine {
                     inspector_glue::log_script(log, &inspector, record);
                 }
             }
+        }
+        for (url, integrity) in feed.rules.elements() {
+            bindings.name_module(url, integrity.as_deref());
         }
         let _ = bindings.set_ready_state("loading");
         let scripts_started = std::time::Instant::now();

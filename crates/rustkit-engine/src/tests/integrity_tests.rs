@@ -39,6 +39,9 @@ fn answer(url: &Url, page: &str, head: bool) -> Vec<u8> {
             ),
         ),
         "/framed" => ("text/javascript", "ran('framed');\n".to_string()),
+        "/v.js" | "/w.js" => ("text/javascript", V_JS.to_string()),
+        "/imports-v.js" => ("text/javascript", "import '/v.js'; log.push('importer ran');\n".to_string()),
+        "/f" => ("text/html", format!("<!doctype html><script>{LOG}</script><body>{}", q["h"])),
         _ => ("text/html; charset=utf-8", page.to_string()),
     };
     let body = if has("empty") { String::new() } else { format!("{}{body}", if has("bom") { "\u{feff}" } else { "" }) };
@@ -157,4 +160,105 @@ fn a_refused_sheet_styles_nothing_and_an_allowed_cors_sheet_is_readable() {
 fn a_frames_scripts_are_checked_too() {
     let (mut engine, view) = load("<!doctype html><iframe src=\"/frame\"></iframe>".into());
     assert_eq!(read(&mut engine, view, "JSON.stringify(window.framed)"), "[\"framed\"]");
+}
+
+// ---- a document's rule for a module URL (the same browser, recorded on local pages)
+
+const LOG: &str = "self.ran = []; self.log = [];";
+const V_JS: &str = "(self.ran = self.ran || []).push(new URL(import.meta.url).pathname); export default 1;\n";
+const V_SHA256: &str = "sha256-5FQf3Z2VFkN11sHJoCp7TPAAVcfECIpUjUBDG9mkZeE=";
+
+/// What ran and what was logged, in the page and in its frame.
+fn module_page(html: &str) -> String {
+    let (mut engine, view) = load(format!("<!doctype html><script>{LOG}</script>{html}"));
+    read(
+        &mut engine,
+        view,
+        "[self].concat(frames.length ? [frames[0]] : []).map(function (w) { return w.ran.join() + ' ' + w.log.sort().join(); }).join(' | ')",
+    )
+}
+
+fn differing(cases: &[(String, &str)]) -> Vec<String> {
+    let got = cases.iter().map(|(html, want)| (html, want, module_page(html)));
+    got.filter(|(_, want, got)| *want != got).map(|(html, want, got)| format!("{html}\n  got {got}, Chrome {want}")).collect()
+}
+
+fn tag(integrity: &str) -> String {
+    format!("<script type=module src=/v.js integrity=\"{integrity}\"></script>")
+}
+
+const TAG: &str = "<script type=module src=/v.js></script>";
+const STATIC: &str = "<script type=module>import '/v.js'; log.push('static ran');</script>";
+const DYNAMIC: &str = "import('/v.js').then(function () { log.push('dynamic ran'); }, function () { log.push('dynamic refused'); });";
+const PRELOAD: &str = "<link rel=modulepreload href=/v.js>";
+
+fn later(script: &str) -> String {
+    format!("<body><script>addEventListener('load', function () {{ setTimeout(function () {{ {script} }}, 50); }});</script>")
+}
+
+fn insert(integrity: &str) -> String {
+    format!(
+        "var s = document.createElement('script'); s.type = 'module'; s.src = '/v.js'; {} \
+         s.onload = function () {{ log.push('inserted load'); }}; s.onerror = function () {{ log.push('inserted error'); }}; \
+         document.body.appendChild(s);",
+        if integrity.is_empty() { String::new() } else { format!("s.setAttribute('integrity', '{integrity}');") }
+    )
+}
+
+#[test]
+fn the_first_element_to_name_a_module_decides_for_the_document() {
+    let (good, bad) = (tag(V_SHA256), tag(JS_SHA256));
+    let cases = [
+        (format!("{good}{STATIC}"), "/v.js static ran"),
+        (format!("{bad}{STATIC}"), " "),
+        (format!("{bad}{}", later(DYNAMIC)), " dynamic refused"),
+        (format!("{bad}<script type=module src=/imports-v.js></script>"), " "),
+        (format!("{STATIC}{bad}"), " "),
+        (format!("{TAG}{bad}{STATIC}"), "/v.js static ran"),
+        (format!("{bad}{TAG}"), " "),
+        (format!("{bad}{}", later(&insert(""))), " inserted error"),
+        (later(&format!("{} setTimeout(function () {{ {DYNAMIC} }}, 200);", insert(JS_SHA256))), " dynamic refused,inserted error"),
+        (format!("<link rel=modulepreload href=/v.js integrity=\"{JS_SHA256}\">{STATIC}"), " "),
+        (format!("{PRELOAD}{bad}"), "/v.js "),
+        (format!("{bad}{PRELOAD}{STATIC}"), " "),
+    ];
+    let differ = differing(&cases);
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+#[test]
+fn an_elements_src_and_attribute_come_before_the_import_map() {
+    let refuse = format!("<script type=importmap>{{\"integrity\": {{\"/v.js\": \"{JS_SHA256}\"}}}}</script>");
+    let moved = "<script type=importmap>{\"imports\": {\"/v.js\": \"/w.js\"}}</script>";
+    let cases = [
+        (format!("{refuse}{}", tag(V_SHA256)), "/v.js "),
+        (format!("{refuse}{TAG}"), " "),
+        (format!("{refuse}{}", tag("")), "/v.js "),
+        (format!("{moved}{TAG}"), "/v.js "),
+        (format!("{moved}{}", later(&insert(""))), "/v.js inserted load"),
+        (format!("{moved}{}", later(&insert(JS_SHA256))), " inserted error"),
+    ];
+    let differ = differing(&cases);
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+#[test]
+fn a_frame_has_its_own_rules_and_import_map() {
+    let (good, bad) = (tag(V_SHA256), tag(JS_SHA256));
+    let refuse = format!("<script type=importmap>{{\"integrity\": {{\"/v.js\": \"{JS_SHA256}\"}}}}</script>");
+    let frame = |html: &str| {
+        let html = serde_json::to_string(html).unwrap().replace("</script", "<\\/script");
+        later(&format!("var f = document.createElement('iframe'); f.src = '/f?h=' + encodeURIComponent({html}); document.body.appendChild(f);"))
+    };
+    let cases = [
+        (format!("{STATIC}{}", frame(&bad)), "/v.js static ran |  "),
+        (format!("{STATIC}{}", frame(&later(&insert(JS_SHA256)))), "/v.js static ran |  inserted error"),
+        (format!("{good}{}", frame(&bad)), "/v.js  |  "),
+        (format!("{bad}{}", frame(STATIC)), "  | /v.js static ran"),
+        (format!("{bad}{}", frame(&good)), "  | /v.js "),
+        (format!("{refuse}{STATIC}{}", frame(STATIC)), "  | /v.js static ran"),
+        (format!("{STATIC}{}", frame(&format!("{refuse}{STATIC}"))), "/v.js static ran |  "),
+    ];
+    let differ = differing(&cases);
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
 }

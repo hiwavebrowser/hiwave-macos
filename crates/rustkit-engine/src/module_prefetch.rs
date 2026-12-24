@@ -45,7 +45,8 @@ pub(crate) struct ModulePrefetch(Rc<PrefetchMap>);
 
 #[derive(Default)]
 pub(crate) struct PrefetchMap {
-    modules: RefCell<HashMap<String, PrefetchedModule>>,
+    /// With the integrity rule each was fetched under.
+    modules: RefCell<HashMap<String, (Option<String>, PrefetchedModule)>>,
     /// The fetch tasks started, aborted when the map goes (a new document,
     /// a cancelled load): a prefetch nobody will take stops there.
     tasks: RefCell<Vec<tokio::task::AbortHandle>>,
@@ -60,15 +61,65 @@ impl Drop for PrefetchMap {
 }
 
 impl ModulePrefetch {
-    /// The prefetch for `url`, if one was started. Awaiting it finishes the
-    /// one request already out (or answers at once).
-    pub(crate) fn take(&self, url: &str) -> Option<PrefetchedModule> {
-        self.0.modules.borrow_mut().remove(url)
+    /// The prefetch for `wanted`, if one was started under the same integrity
+    /// rule. Awaiting it finishes the one request already out (or answers at
+    /// once).
+    pub(crate) fn take(&self, wanted: &rustkit_js::WantedModule) -> Option<PrefetchedModule> {
+        let mut modules = self.0.modules.borrow_mut();
+        if modules.get(&wanted.url)?.0 != wanted.integrity {
+            return None;
+        }
+        modules.remove(&wanted.url).map(|(_, module)| module)
     }
 
-    fn put(&self, url: String, module: PrefetchedModule) {
-        self.0.modules.borrow_mut().entry(url).or_insert(module);
+    fn put(&self, url: String, integrity: Option<String>, module: PrefetchedModule) {
+        self.0.modules.borrow_mut().entry(url).or_insert((integrity, module));
     }
+}
+
+/// What the document's markup says of its modules before any is fetched: its
+/// import maps, and the `integrity` attribute of the first element that names
+/// each URL. The bindings hold the same rules once they are there
+/// (`DomBindings::name_module`).
+#[derive(Default)]
+pub(crate) struct ModuleRules {
+    pub(crate) map: rustkit_js::ImportMap,
+    elements: Vec<(String, Option<String>)>,
+}
+
+impl ModuleRules {
+    pub(crate) fn new(map: rustkit_js::ImportMap, elements: Vec<(String, Option<String>)>) -> Self {
+        Self { map, elements }
+    }
+
+    /// The URLs elements name, each with its attribute, in document order.
+    pub(crate) fn elements(&self) -> &[(String, Option<String>)] {
+        &self.elements
+    }
+
+    /// The integrity metadata the module at `url` must meet.
+    pub(crate) fn integrity(&self, url: &str) -> Option<String> {
+        let first = self.elements.iter().find(|(named, _)| named == url).and_then(|(_, integrity)| integrity.clone());
+        first.or_else(|| self.map.integrity(url).map(str::to_string))
+    }
+}
+
+/// The URL `element` names a module by, with its `integrity` attribute: a module script's `src`, or a
+/// `<link rel=modulepreload>`'s `href`. The link is not fetched here, but what it says of the module counts, as in
+/// Chrome 148.
+pub(crate) fn named_module(element: &rustkit_dom::Node, base: &Url) -> Option<(String, Option<String>)> {
+    let tag = element.tag_name()?;
+    let named = if tag.eq_ignore_ascii_case("script") && crate::is_module_script(element) {
+        element.get_attribute("src")
+    } else if tag.eq_ignore_ascii_case("link") {
+        let preload = element.get_attribute("rel")?.split_ascii_whitespace().any(|r| r.eq_ignore_ascii_case("modulepreload"));
+        // One for another medium is not loaded.
+        element.get_attribute("href").filter(|_| preload && element.get_attribute("media").is_none())
+    } else {
+        None
+    }?;
+    let url = base.join(named.trim()).ok()?.to_string();
+    Some((url, element.get_attribute("integrity").map(str::to_string)))
 }
 
 /// Whether a prefetched answer is only the prefetch's own deadline (which
@@ -106,8 +157,7 @@ pub(crate) fn merged_import_map(texts: &[String], document: &Url) -> rustkit_js:
 /// fetches still out, so no script waits on a slow import. Those stay in
 /// `prefetch` and the run awaits the one it needs when Boa asks for it;
 /// imports of modules that arrive after that are found by Boa, level by
-/// level, as before. `map` is the document's inline import maps
-/// ([`merged_import_map`]).
+/// level, as before.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn walk(
     mut discovered: futures::channel::mpsc::UnboundedReceiver<DiscoveredModule>,
@@ -115,7 +165,7 @@ pub(crate) async fn walk(
     policy: Arc<FetchPolicy>,
     loader: Arc<ResourceLoader>,
     document: Url,
-    map: Rc<rustkit_js::ImportMap>,
+    rules: Rc<ModuleRules>,
     deadline: tokio::time::Instant,
     inspector: Arc<Inspector>,
 ) {
@@ -132,7 +182,7 @@ pub(crate) async fn walk(
     // run has asked for it yet.
     let fetch = |url: String| -> PrefetchedModule {
         let (policy, loader, document, inspector) = (policy.clone(), loader.clone(), document.clone(), inspector.clone());
-        let integrity = map.integrity(&url).map(str::to_string);
+        let integrity = rules.integrity(&url);
         let task = tokio::spawn(async move {
             fetch_module(&policy, &loader, &url, integrity.as_deref(), &document, deadline, &inspector).await
         });
@@ -154,7 +204,7 @@ pub(crate) async fn walk(
             // Resolution as the module host's: relative to the importer,
             // the import map for the rest; a bare specifier with no mapping
             // is an error there and nothing to fetch here.
-            let Ok(url) = map.resolve(&specifier, base, base) else { continue };
+            let Ok(url) = rules.map.resolve(&specifier, base, base) else { continue };
             if !matches!(url.scheme(), "http" | "https") {
                 continue;
             }
@@ -169,7 +219,8 @@ pub(crate) async fn walk(
     };
     let start = |url: String, out: &mut FuturesUnordered<_>| {
         let module = fetch(url.clone());
-        prefetch.put(url, module.clone());
+        let integrity = rules.integrity(&url);
+        prefetch.put(url, integrity, module.clone());
         out.push(module);
     };
     loop {
@@ -185,7 +236,8 @@ pub(crate) async fn walk(
                                 final_url: root.base.to_string(),
                                 source: root.source.clone(),
                             });
-                            prefetch.put(requested, futures::future::ready(answer).boxed_local().shared());
+                            let integrity = rules.integrity(&requested);
+                            prefetch.put(requested, integrity, futures::future::ready(answer).boxed_local().shared());
                         }
                     }
                     for url in follow(&root.base, &root.source, &mut seen, &mut started) {

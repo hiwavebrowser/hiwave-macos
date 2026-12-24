@@ -1015,7 +1015,7 @@ pub(crate) async fn pump_modules(
         // Within the page's module cap, fetch the level concurrently.
         let room = MAX_MODULES_PER_PAGE.saturating_sub(*fetched);
         *fetched += urls.len().min(room);
-        let outcomes = futures::future::join_all(urls.iter().enumerate().map(|(i, url)| async move {
+        let outcomes = futures::future::join_all(urls.iter().enumerate().map(|(i, wanted)| async move {
             if i >= room {
                 return Err(format!("too many modules (limit {MAX_MODULES_PER_PAGE})"));
             }
@@ -1024,13 +1024,13 @@ pub(crate) async fn pump_modules(
             // Still out, it is awaited here: the one request, not a second.
             // A prefetch that ran out of its own (earlier) deadline is
             // fetched again under this one.
-            if let Some(module) = prefetched.and_then(|p| p.take(url)) {
+            if let Some(module) = prefetched.and_then(|p| p.take(wanted)) {
                 let answer = module.await;
                 if !crate::module_prefetch::is_deadline_error(&answer) {
                     return answer;
                 }
             }
-            fetch_module(policy, loader, url, bindings.module_integrity(url).as_deref(), document, deadline, inspector).await
+            fetch_module(policy, loader, &wanted.url, wanted.integrity.as_deref(), document, deadline, inspector).await
         }))
         .await;
 
@@ -1083,36 +1083,36 @@ pub(crate) async fn fetch_module(
 /// Why a module fetch failed when its deadline passed.
 pub(crate) const MODULE_FETCH_TIMED_OUT: &str = "timed out";
 
-/// A module a dynamic `import()` asked for that is out: the URL as asked
+/// A module a dynamic `import()` asked for that is out: what was asked
 /// for and, in the end, its source or why there is none.
-pub(crate) type LiveModule = LiveFuture<(String, Result<rustkit_bindings::FetchedModule, String>)>;
+pub(crate) type LiveModule = LiveFuture<(rustkit_js::WantedModule, Result<rustkit_bindings::FetchedModule, String>)>;
 
-/// Start the modules `urls` (each with the integrity metadata it must meet) for the live loop, as [`start_live`] starts a
+/// Start the modules `wanted` for the live loop, as [`start_live`] starts a
 /// script request: nothing runs until [`settle_live`] polls them, and no
 /// turn waits for one. Past the page's module cap (`fetched` counts what
 /// this document has started), a module fails at once.
 pub(crate) fn start_live_modules(
     policy: &Arc<FetchPolicy>,
     loader: &Arc<ResourceLoader>,
-    urls: Vec<(String, Option<String>)>,
+    wanted: Vec<rustkit_js::WantedModule>,
     document: &Url,
     deadline: tokio::time::Instant,
     fetched: &mut usize,
     inspector: &Arc<Inspector>,
 ) -> Vec<LiveModule> {
-    urls.into_iter()
-        .map(|(url, integrity)| -> LiveModule {
+    wanted.into_iter()
+        .map(|wanted| -> LiveModule {
             if *fetched >= MAX_MODULES_PER_PAGE {
                 let refused = Err(format!("too many modules (limit {MAX_MODULES_PER_PAGE})"));
-                return Box::pin(std::future::ready((url, refused)));
+                return Box::pin(std::future::ready((wanted, refused)));
             }
             *fetched += 1;
             let (policy, loader, document, inspector) =
                 (policy.clone(), loader.clone(), document.clone(), inspector.clone());
             Box::pin(async move {
-                let outcome =
-                    fetch_module(&policy, &loader, &url, integrity.as_deref(), &document, deadline, &inspector).await;
-                (url, outcome)
+                let integrity = wanted.integrity.as_deref();
+                let outcome = fetch_module(&policy, &loader, &wanted.url, integrity, &document, deadline, &inspector).await;
+                (wanted, outcome)
             })
         })
         .collect()
