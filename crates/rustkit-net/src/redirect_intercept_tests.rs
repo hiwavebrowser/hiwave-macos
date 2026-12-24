@@ -159,6 +159,15 @@ fn cached(chain: &[&Url], end: Url) -> crate::CachedResponse {
     }
 }
 
+const SITE: &str = "https://page.test";
+
+/// Files `response` under `url` for [`SITE`], with cookies and without.
+fn keep(site: &Site, url: &Url, response: crate::CachedResponse) {
+    for cookies in [false, true] {
+        site.loader.cache().put(crate::CacheKey::new(url, SITE, cookies), response.clone());
+    }
+}
+
 /// Another request followed the redirects of a cached response, under rules that may have changed since.
 #[tokio::test]
 async fn a_cache_hit_is_put_to_its_hops() {
@@ -166,8 +175,8 @@ async fn a_cache_hit_is_put_to_its_hops() {
     let start = Url::parse("https://start.invalid/k").unwrap();
     for (hop, end, may) in [("/fine", "/k", true), ("/ads/count", "/k", false), ("/fine", "/ads/k", false)] {
         let hop = start.join(hop).unwrap();
-        site.loader.cache().put(crate::CacheKey::new(&start), cached(&[&start, &hop], start.join(end).unwrap()));
-        let request = Request::get(start.clone()).destination(RequestDestination::Script).container(Container::Browser);
+        keep(&site, &start, cached(&[&start, &hop], start.join(end).unwrap()));
+        let request = Request::get(start.clone()).destination(RequestDestination::Script).container(Container::Browser).cached_for(SITE);
         // Refused, it is loaded for itself, and `.invalid` has no server.
         let answered = site.loader.fetch(request).await.is_ok_and(|r| r.from_cache);
         assert_eq!(answered, may, "by way of {hop} to {end}");
@@ -179,11 +188,21 @@ async fn a_cache_hit_is_put_to_its_hops() {
 async fn a_hop_refused_in_the_cache_and_on_the_way_is_one_block() {
     let site = site(false).await;
     let (start, ad) = (site.page.join("/b").unwrap(), site.page.join("/ads/pixel").unwrap());
-    site.loader.cache().put(crate::CacheKey::new(&start), cached(&[&start], ad));
-    let request = Request::get(start).destination(RequestDestination::Image).container(Container::Browser);
+    keep(&site, &start, cached(&[&start], ad));
+    let request = Request::get(start).destination(RequestDestination::Image).container(Container::Browser).cached_for(SITE);
     assert!(matches!(site.loader.fetch(request).await, Err(NetError::Blocked(Some(_)))));
     let heard: Vec<String> = site.heard.lock().unwrap().iter().map(|(path, ..)| path.clone()).collect();
     assert_eq!(heard, ["/b", "/ads/pixel", "/ads/pixel"], "the request, the cached hop, the live one");
     assert_eq!(site.asked().await, ["/b"]);
     assert_eq!(site.blocks.load(Ordering::Relaxed), 1);
+}
+
+/// Asking whether a kept response may be used is no request: a refusal there is no block.
+#[tokio::test]
+async fn asking_what_the_filter_permits_counts_nothing() {
+    let site = site(false).await;
+    let asks = |path: &str| Request::get(site.page.join(path).unwrap()).destination(RequestDestination::Image);
+    assert!(site.loader.permits(&asks("/fine")));
+    assert!(!site.loader.permits(&asks("/ads/pixel")));
+    assert_eq!(site.blocks.load(Ordering::Relaxed), 0);
 }

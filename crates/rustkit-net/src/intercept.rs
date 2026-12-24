@@ -237,6 +237,11 @@ impl RequestInterceptor {
         self.decide(request, |handler, request| handler.intercept(request))
     }
 
+    /// The verdict for a caller that loads nothing now: nothing is counted ([`InterceptHandler::judge`]).
+    pub(crate) fn judge(&self, request: &Request) -> InterceptAction {
+        self.decide(request, |handler, request| handler.judge(request))
+    }
+
     /// Whether a request that is under way may go on to `next`, where a redirect leads: the same question as
     /// for its first URL, with its own type and document. A redirect cannot be sent elsewhere or rewritten:
     /// a rule that would do that refuses it. `cached`: an earlier request was led there ([`InterceptHandler::judge`]).
@@ -320,6 +325,7 @@ mod tests {
             image_set: false,
             is_replay_proxied: false,
             user_activation: false,
+            cache_site: None,
             blob: None,
         }
     }

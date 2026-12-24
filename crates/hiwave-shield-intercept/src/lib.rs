@@ -601,6 +601,7 @@ mod tests {
             image_set: false,
             blob: None,
             is_replay_proxied: false,
+            cache_site: None,
             user_activation: false,
         }
     }
