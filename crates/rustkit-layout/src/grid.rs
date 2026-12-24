@@ -4519,7 +4519,7 @@ fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> 
     if template.tracks.is_empty() {
         return None;
     }
-    let items: Vec<&LayoutBox> = layout_box
+    let mut items: Vec<&LayoutBox> = layout_box
         .children
         .iter()
         .filter(|c| {
@@ -4528,6 +4528,8 @@ fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> 
                 && !is_collapsible_whitespace_only(c)
         })
         .collect();
+    // Auto-placement takes them by `order` (css-grid-1 §8.5).
+    items.sort_by_key(|c| c.style.order);
     let auto_placed = |c: &&LayoutBox| {
         matches!(c.style.grid_column_start, GridLine::Auto) && matches!(c.style.grid_column_end, GridLine::Auto)
     };

@@ -415,6 +415,16 @@
    "name": "min-width-100-fr",
    "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}ul,p{margin:0;padding:0;list-style:none}b{display:inline-block;height:10px}#o{width:170px}#t{white-space:nowrap}#g{display:grid}#i{min-width:0;width:100%}#g{grid-template-columns:1fr}</style></head><body><div id=o><div id=g><div id=i><div id=t><p id=x><b style=\"width:200px\"></b> <b style=\"width:100px\"></b></p></div></div></div></div></body></html>",
    "chrome_boxes": "o:0:0:170:10 g:0:0:170:10 i:0:0:170:10 t:0:0:170:10 x:0:0:170:10"
+  },
+  {
+   "name": "order-float",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}ul,p{margin:0;padding:0;list-style:none}b{display:inline-block;height:10px}#o{width:400px}#g{display:grid;float:left;grid-template-columns:auto auto}</style></head><body><div id=o><div id=g><div id=w style=\"order:1\"><b style=\"width:100px\"></b></div><div id=x style=\"\"><b style=\"width:20px\"></b></div><div id=y style=\"\"><b style=\"width:30px\"></b></div><div id=z style=\"\"><b style=\"width:40px\"></b></div></div></div></body></html>",
+   "chrome_boxes": "o:0:0:400:0 g:0:0:140:20 w:40:10:100:10 x:0:0:40:10 y:40:0:100:10 z:0:10:40:10"
+  },
+  {
+   "name": "order-inline-grid",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}ul,p{margin:0;padding:0;list-style:none}b{display:inline-block;height:10px}#o{width:400px}#g{display:grid;display:inline-grid;grid-template-columns:auto auto}</style></head><body><div id=o><div id=g><div id=w style=\"order:1\"><b style=\"width:100px\"></b></div><div id=x style=\"\"><b style=\"width:20px\"></b></div><div id=y style=\"\"><b style=\"width:30px\"></b></div><div id=z style=\"\"><b style=\"width:40px\"></b></div></div></div></body></html>",
+   "chrome_boxes": "o:0:0:400:20 g:0:0:140:20 w:40:10:100:10 x:0:0:40:10 y:40:0:100:10 z:0:10:40:10"
   }
  ],
  "chrome": "148.0.7778.216"
