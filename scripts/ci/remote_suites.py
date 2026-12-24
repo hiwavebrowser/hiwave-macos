@@ -9,6 +9,7 @@ Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure
 3: started and not waited for (--no-wait). Hosted runners are shared with the PR checks: a new run cancels your
 branch's older queued run of the same suites, a branch has at most two runs queued, nothing starts while
 a PR check waits for an ubuntu runner or more than 10 suite runs are queued, and a suite on macOS needs --mac-reason. Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
+A job GitHub never found a machine for ("not acquired") is NO MACHINE, not a failure; it is started again once.
 """
 import argparse
 import calendar
@@ -162,6 +163,35 @@ def cancel_replaced(label, key, new):
             print("cancelled your older queued run %s of the same suites" % run, flush=True)
 
 
+def no_machine(job):
+    """Whether GitHub gave this finished job up because no machine was free. It calls that `cancelled`, as it does a
+    job somebody stopped; only the annotation tells them apart."""
+    return job[2] != "success" and "not acquired by Runner" in gh(
+        "api", "repos/%s/check-runs/%s/annotations" % (REPO, job[3]), "--jq", ".[].message", fatal=False)
+
+
+def start_again(run, jobs):
+    """The ids of the jobs started again: those no machine took, once a run, and only if nothing else went wrong (a
+    rerun takes every job that did not succeed, and one that reached its tests is never repeated). None: not yet,
+    GitHub reruns only a run that has ended, and a cache job may still go on."""
+    lost = [j for j in jobs if j[2] != "success"]
+    if not lost or not all(no_machine(j) for j in lost):
+        return set()
+    attempt, status = gh("api", "repos/%s/actions/runs/%s" % (REPO, run), "--jq", '"\\(.run_attempt) \\(.status)"').split()
+    if attempt != "1":
+        return set()
+    if status != "completed":
+        return None
+    r = subprocess.run(["gh", "run", "rerun", str(run), "--failed", "-R", REPO], capture_output=True, text=True)
+    if r.returncode:
+        print("NO MACHINE for %s, and it could not be started again: %s" % (
+            ", ".join(j[0] for j in lost), r.stderr.strip()[:200]), flush=True)
+        return set()
+    print("NO MACHINE for %s: GitHub had none free, no test ran. Started again, once." % ", ".join(j[0] for j in lost),
+          flush=True)
+    return {j[3] for j in lost}
+
+
 def listed(text):
     """The not-judged tests of this log's crate, {test: fails on every run?}; none for a macOS log."""
     crate = re.search(r"(?m)^##RS os Linux crate (\S+)", text)
@@ -282,6 +312,7 @@ def main():
     p.add_argument("--ref", default=os.environ.get("REMOTE_SUITES_REF", "develop"), help="branch the workflow is read from")
     a = p.parse_intermixed_args()
     expected = set()
+    job_of, again = {}, set()  # {suite: its job}; the ids of jobs that were started again and so have a newer one
     if a.attach:
         run = a.attach
     else:
@@ -289,7 +320,8 @@ def main():
             p.error("a branch and at least one crate")
         sha = lambda rev: gh("api", "repos/%s/commits/%s" % (REPO, rev), "--jq", ".sha").strip()  # noqa: E731
         jobs = plan(a.suites)
-        expected = {s["id"] for js in jobs.values() for j in js for s in j["suites"]}
+        job_of = {s["id"]: j["id"] for js in jobs.values() for j in js for s in j["suites"]}
+        expected = set(job_of)
         if a.red and not all(s["filter"] for js in jobs.values() for j in js for s in j["suites"]):
             p.error("--red needs <crate>:<test>")
         if jobs["mac"] and not a.mac_reason:
@@ -337,10 +369,13 @@ def main():
         die("run %s tests %s, not what was asked for" % (run, " ".join(want)))
     while True:
         jobs = [j for line in gh("api", "--paginate", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
-                                 "--jq", ".jobs[]|[.name,.status,.conclusion]|@json").splitlines()
+                                 "--jq", ".jobs[]|[.name,.status,.conclusion,.id]|@json").splitlines()
                 for j in [json.loads(line)] if not j[0].startswith("seed") and j[2] != "skipped"]
-        if jobs and all(j[1] == "completed" for j in jobs):
-            break
+        if jobs and all(j[1] == "completed" and j[3] not in again for j in jobs):
+            new = set() if again else start_again(run, jobs)
+            if new == set():
+                break
+            again = new or set()
         if not jobs and gh("api", "repos/%s/actions/runs/%s" % (REPO, run), "--jq", ".status").strip() == "completed":
             print("DID NOT RUN: %s" % (", ".join(sorted(expected)) or "no suite job in this run"))
             return 2
@@ -350,6 +385,7 @@ def main():
     out = Path(tempfile.mkdtemp(prefix="remote-suites-%s-" % run, dir=a.out))  # always new: never an older run's log
     gh("run", "download", run, "-R", REPO, "-D", str(out), fatal=False)  # a log that is missing is reported below
     worst = 0
+    unserved = {j[0] for j in jobs if no_machine(j)}
     logs = {}
     for log in out.glob("log-*/*.txt"):
         text = log.read_text(errors="replace")
@@ -362,10 +398,16 @@ def main():
         elif name in logs:
             worst = max(worst, report(name, logs[name], run, want, a.show))
         else:
-            print("%-34s DID NOT RUN (see the run)" % name)
+            print("%-34s %s" % (name, "NO MACHINE: it never started" if job_of.get(name) in unserved
+                                else "DID NOT RUN (see the run)"))
             worst = 2
-    lost = [j[0] for j in jobs if j[2] != "success"]  # with --attach the suites asked for are not known here
-    if lost or len(list(out.glob("log-*"))) < len(jobs):
+    if unserved:
+        print("NO MACHINE for %s: GitHub had none free. Not a failure and not a pass: run it later or on aftermath" %
+              ", ".join(sorted(unserved)))
+        worst = 2
+    # With --attach the suites asked for are not known here.
+    lost = [j[0] for j in jobs if j[2] != "success" and j[0] not in unserved]
+    if lost or len(list(out.glob("log-*"))) < len(jobs) - len(unserved):
         print("NO RESULT from every job: %s" % (", ".join(lost) or "a log is missing"))
         worst = 2
     print("logs: %s" % out)
