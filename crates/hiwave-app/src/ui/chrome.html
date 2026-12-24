@@ -3098,12 +3098,21 @@
             font-weight: 600;
         }
 
-        /* After a crash: a bar under the toolbar, never modal. */
-        .crash-notice {
+        /* The notices under the toolbar, one below the other when more than one shows. */
+        .toolbar-notices {
             position: absolute;
             top: calc(100% + 6px);
             left: 50%;
             transform: translateX(-50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            z-index: 229;
+        }
+
+        /* After a crash: a bar under the toolbar, never modal. */
+        .crash-notice {
             max-width: 640px;
             display: flex;
             align-items: center;
@@ -3115,7 +3124,6 @@
             box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
             color: var(--text-primary);
             font-size: 13px;
-            z-index: 229;
         }
 
         .crash-notice button {
@@ -3167,10 +3175,6 @@
 
         /* The saved cookies are in use elsewhere: a bar under the toolbar, never modal. */
         .cookie-notice {
-            position: absolute;
-            top: calc(100% + 6px);
-            left: 50%;
-            transform: translateX(-50%);
             max-width: 640px;
             display: flex;
             align-items: center;
@@ -3182,7 +3186,6 @@
             box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
             color: var(--text-primary);
             font-size: 13px;
-            z-index: 228;
         }
 
         .cookie-notice button {
@@ -3881,15 +3884,17 @@
             </div>
 
             <div class="loading-indicator" id="loadingIndicator"></div>
-            <div class="crash-notice hidden" id="crashNotice" role="status">
-                <span id="crashNoticeText"></span>
-                <button type="button" id="crashNoticeShow">Show report</button>
-                <button type="button" id="crashNoticeDelete">Delete</button>
-                <button type="button" id="crashNoticeClose" aria-label="Close">&times;</button>
-            </div>
-            <div class="cookie-notice hidden" id="cookieNotice" role="status">
-                <span id="cookieNoticeText"></span>
-                <button type="button" id="cookieNoticeClose" aria-label="Close">&times;</button>
+            <div class="toolbar-notices">
+                <div class="crash-notice hidden" id="crashNotice" role="status">
+                    <span id="crashNoticeText"></span>
+                    <button type="button" id="crashNoticeShow">Show report</button>
+                    <button type="button" id="crashNoticeDelete">Delete</button>
+                    <button type="button" id="crashNoticeClose" aria-label="Close">&times;</button>
+                </div>
+                <div class="cookie-notice hidden" id="cookieNotice" role="status">
+                    <span id="cookieNoticeText"></span>
+                    <button type="button" id="cookieNoticeClose" aria-label="Close">&times;</button>
+                </div>
             </div>
         </div>
 

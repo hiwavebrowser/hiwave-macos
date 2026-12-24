@@ -70,3 +70,16 @@ fn the_notice_is_right_under_the_toolbar() {
     );
     assert!((0..=12).contains(&gap.parse::<i32>().unwrap_or(-1)), "{gap} px under the toolbar");
 }
+
+/// Both notices at once: the crash one under the toolbar, the cookie one below it, neither covered.
+#[test]
+fn two_notices_have_a_row_each() {
+    let (app, _reports) = after_a_crash();
+    app.chrome.send_state("cookies", "\"held\"".into());
+    app.end_turn();
+    let edges = app.chrome.read(
+        "['crashNotice', 'cookieNotice'].map(function (id) { var r = document.getElementById(id).getBoundingClientRect(); return Math.round(r.top) + ' ' + Math.round(r.bottom); }).join(' ')",
+    );
+    let edge: Vec<i32> = edges.split(' ').filter_map(|n| n.parse().ok()).collect();
+    assert!(edge.len() == 4 && edge[0] < edge[1] && edge[1] < edge[2] && edge[2] < edge[3], "{edges}");
+}
