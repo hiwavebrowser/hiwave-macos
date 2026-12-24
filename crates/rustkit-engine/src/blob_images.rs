@@ -55,7 +55,7 @@ impl Engine {
         if url.scheme() != "blob" {
             return None;
         }
-        let (bytes, kind) = self.views.get(&id)?.doc.bindings.as_ref()?.blob_url_record(url.as_str())?;
+        let (bytes, kind) = self.views.get(&id)?.blob_urls.as_ref()?.record(url.as_str())?;
         Some((bytes.into(), kind))
     }
 
@@ -75,7 +75,7 @@ impl Engine {
                 }
                 return had;
             }
-            let had = view.doc.bindings.as_ref().is_some_and(|b| b.has_blob_url(url.as_str()));
+            let had = view.blob_urls.as_ref().is_some_and(|b| b.has(url.as_str()));
             blobs.asked.insert(*node, (url.to_string(), had));
             if had {
                 blobs.had.insert(url.to_string());
@@ -104,7 +104,7 @@ impl Engine {
         if !background {
             return blobs.had.contains(url);
         }
-        let had = blobs.backgrounds.contains(url) || view.doc.bindings.as_ref().is_some_and(|b| b.has_blob_url(url));
+        let had = blobs.backgrounds.contains(url) || view.blob_urls.as_ref().is_some_and(|b| b.has(url));
         if had {
             blobs.backgrounds.insert(url.to_string());
         }

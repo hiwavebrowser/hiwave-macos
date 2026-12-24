@@ -797,6 +797,7 @@ impl Engine {
             self.attach_editing(fid, &child);
             if let Some(frame) = self.views.get_mut(&fid) {
                 frame.canvases = Some(child.canvas_source());
+                frame.blob_urls = Some(child.blob_urls());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());
                 frame.doc.script_policy = policy.clone();

@@ -1012,6 +1012,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings
@@ -1572,6 +1573,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings

@@ -2127,6 +2127,8 @@ struct DocState {
     /// display list reads what they drew while the page's own scripts have
     /// the bindings out of the view (`run_page_scripts`).
     canvases: Option<rustkit_bindings::CanvasSource>,
+    /// The `blob:` URLs the document may read, held apart from the bindings for the same reason.
+    blob_urls: Option<rustkit_js::BlobUrls>,
     /// Each canvas's paint from the last display list, by node
     /// (`canvas_paint::CanvasPaint`): a canvas whose recording and box did
     /// not change is not painted again.
@@ -2731,6 +2733,7 @@ impl ViewState {
         // (Prometheus, #905 R1: a failed bindings creation must not leave
         // the old page's canvases painting into same-id nodes).
         self.canvases = None;
+        self.blob_urls = None;
         self.canvas_paints.clear();
         // The last document's requests are nobody's now.
         self.live_requests.clear();
@@ -4303,6 +4306,7 @@ impl Engine {
                 display_list: None,
                 bindings: None,
                 canvases: None,
+                blob_urls: None,
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,

@@ -3356,15 +3356,10 @@ impl DomBindings {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// The bytes and type behind a `blob:` URL this document may read, for the engine's image and stylesheet loads.
-    pub fn blob_url_record(&self, url: &str) -> Option<(Vec<u8>, String)> {
-        let runtime = self.runtime.borrow();
-        runtime.blob_record(self.runtime.realm, url)
-    }
-
-    /// Whether [`Self::blob_url_record`] has an answer, without copying it.
-    pub fn has_blob_url(&self, url: &str) -> bool {
-        self.runtime.borrow().has_blob(self.runtime.realm, url)
+    /// A handle on the `blob:` URLs this document may read that outlives a borrow of the bindings (the engine's image and
+    /// stylesheet loads and its display list ask it).
+    pub fn blob_urls(&self) -> rustkit_js::BlobUrls {
+        self.runtime.borrow().blob_urls(self.runtime.realm)
     }
 
     /// The external classic scripts script inserted since the last call,

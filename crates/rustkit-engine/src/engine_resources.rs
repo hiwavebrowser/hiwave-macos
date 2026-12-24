@@ -2117,7 +2117,8 @@ impl Engine {
         // once for it; it has no load out, so it leaves the detached list.
         let mut nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
         nothing.extend(no_blob);
-        failed.nothing_heard.retain(|node| nothing.contains(node));
+        let named: HashSet<usize> = nothing.iter().copied().collect();
+        failed.nothing_heard.retain(|node| named.contains(node));
         for node in nothing {
             still_failed.insert(node);
             if failed.nothing_heard.insert(node) {
