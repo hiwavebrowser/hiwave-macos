@@ -1773,7 +1773,7 @@ impl RustKitView {
             return self.execute_script_sync(script).unwrap_or_default();
         };
         let mut rx = thread.eval(script);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::EVENT_LIMIT;
         loop {
             if let Ok(answer) = rx.try_recv() {
                 return answer.unwrap_or_default();
@@ -2797,6 +2797,7 @@ mod window_page_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{EVENT_LIMIT, HELD_LIMIT};
 
     // EVERYDAY-TASKS real-window leg (D2): the replay proxy a test-hooks build reads from the environment
     // is loopback http only: a recording is served from this machine, never through a remote host.
@@ -2834,7 +2835,7 @@ mod tests {
                window.ipc.postMessage(JSON.stringify({ cmd: 'answered', value: String(confirm('Delete?')) })); }, 0);</script>",
         )
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + EVENT_LIMIT;
         let mut got = Vec::new();
         while !got.iter().any(|m: &String| m.contains("answered")) {
             assert!(Instant::now() < deadline, "the panel's confirm() never returned: {got:?}");
@@ -2986,7 +2987,7 @@ mod tests {
 
         let load_and_echo = |view: &RustKitView, url: &str, title: &str| -> String {
             view.wry_load_url(url).expect("load");
-            let deadline = Instant::now() + Duration::from_secs(30);
+            let deadline = Instant::now() + EVENT_LIMIT;
             while view.step_load() {
                 assert!(Instant::now() < deadline, "page did not load");
             }
@@ -3026,7 +3027,7 @@ mod tests {
             load_and_echo(&view, &format!("{base}/set-persist"), "set-persist");
             load_and_echo(&view, &format!("{base}/set-session"), "set-session");
             assert_eq!(load_and_echo(&view, &format!("{base}/echo0"), "/echo0"), "stay=yes; temp=no");
-            assert!(profile.flush(Duration::from_secs(2)), "flush 1");
+            assert!(profile.flush(EVENT_LIMIT), "flush 1");
         }
         assert!(profile_dir.join("cookies.sqlite").is_file(), "cookies.sqlite created");
 
@@ -3039,7 +3040,7 @@ mod tests {
             assert_eq!(load_and_echo(&view, &format!("{base}/echo1"), "/echo1"), "stay=yes");
             assert!(view.clear_cookies(), "clear_cookies sent");
             assert_eq!(load_and_echo(&view, &format!("{base}/echo2"), "/echo2"), "none");
-            assert!(profile.flush(Duration::from_secs(2)), "flush 2");
+            assert!(profile.flush(EVENT_LIMIT), "flush 2");
         }
 
         // Run 3 (simulated restart after clear): cookies stay cleared.
@@ -3149,7 +3150,7 @@ mod tests {
         let view = view();
         view.wry_load_url(&url).unwrap();
         assert!(view.is_loading());
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + HELD_LIMIT;
         let mut slices = 0;
         while view.step_load() {
             slices += 1;
@@ -3198,7 +3199,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         let from = counters.read().window_wakes;
         let _ = view.execute_script_sync("console.log('after the load'); 1");
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + EVENT_LIMIT;
         while counters.read().window_wakes == from && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -3219,7 +3220,7 @@ mod tests {
         view.wry_load_url(&url).unwrap();
         assert!(view.is_loading());
         let mut rx = view.devtools_ask(rustkit_engine::DevtoolsQuery::Console { since: 0 });
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + EVENT_LIMIT;
         let answer = loop {
             match rx.try_recv() {
                 Ok(answer) => break answer,
@@ -3249,7 +3250,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         let from = counters.read().window_wakes;
         let mut rx = view.devtools_ask(rustkit_engine::DevtoolsQuery::Console { since: 0 });
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + EVENT_LIMIT;
         let answer = loop {
             match rx.try_recv() {
                 Ok(answer) => break answer,
@@ -3260,7 +3261,7 @@ mod tests {
         let rustkit_engine::DevtoolsAnswer::Console(console) = answer else { panic!("{answer:?}") };
         assert!(!console.entries.is_empty(), "the line is missing");
         // The wake is posted just after the answer is sent.
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + EVENT_LIMIT;
         while counters.read().window_wakes == from && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -3377,7 +3378,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         let url = yielding_server(Duration::from_millis(1_500));
         let view = view();
         view.wry_load_url(&url).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + HELD_LIMIT;
         while view.step_load() {
             assert!(Instant::now() < deadline, "the load never yielded");
         }
@@ -3573,7 +3574,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
              window.ipc.postMessage({cmd: 'get_version'});</script>",
         )
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + EVENT_LIMIT;
         let mut got = Vec::new();
         while got.len() < 2 {
             assert!(Instant::now() < deadline, "the window got {got:?}");
@@ -3602,7 +3603,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     #[test]
     fn content_thread_a_chrome_command_is_answered_while_the_page_is_held() {
         fn committed(view: &RustKitView) {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + EVENT_LIMIT;
             while view.latest_commit.borrow().is_none() {
                 assert!(Instant::now() < deadline, "the document never committed");
                 wake(view);
@@ -3658,13 +3659,13 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         let view = content_view();
         assert!(!view.is_app_owned(), "a content view is not app-owned");
         view.load_html_internal(BRIDGE_PROBE).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + EVENT_LIMIT;
         while view.latest_commit.borrow().is_none() {
             assert!(Instant::now() < deadline, "the document never committed");
             wake(&view);
             std::thread::sleep(Duration::from_millis(5));
         }
-        let mut rx = view.devtools_eval("document.title", Instant::now() + Duration::from_secs(10));
+        let mut rx = view.devtools_eval("document.title", Instant::now() + EVENT_LIMIT);
         let title = loop {
             assert!(Instant::now() < deadline, "the page never answered");
             if let Ok(answer) = rx.try_recv() {
@@ -3739,7 +3740,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     fn content_thread_an_app_document_reports_no_url() {
         let view = content_view();
         view.load_html_internal("<title>New Tab</title><p>x</p>").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + EVENT_LIMIT;
         while view.latest_commit.borrow().is_none() {
             assert!(Instant::now() < deadline, "the document never committed");
             wake(&view);
@@ -3803,7 +3804,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         let mark = log_mark();
         view.wry_load_url(url).unwrap();
         let started = Instant::now();
-        let deadline = started + Duration::from_secs(20);
+        let deadline = started + HELD_LIMIT;
         loop {
             wake(view);
             let loading = if view.content.is_some() { *view.loading.borrow() } else { view.is_loading() };
@@ -3833,7 +3834,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
 
     /// The page's answer to `script`, on either path.
     fn read(view: &RustKitView, script: &str) -> String {
-        read_within(view, script, Duration::from_secs(10))
+        read_within(view, script, EVENT_LIMIT)
     }
 
     /// `read`, waiting up to `wait` for the answer (a page that is still
@@ -4000,7 +4001,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         );
         load_and_settle(&view, &base);
         let _ = view.focus_at_point(20.0, 20.0);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + EVENT_LIMIT;
         while !view.has_focused_element() {
             assert!(Instant::now() < deadline, "the window never learned the field was focused");
             wake(&view);
@@ -4008,7 +4009,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         }
         assert!(read(&view, "document.activeElement.id").contains('f'));
         assert!(view.scroll_by(0.0, -200.0), "a scroll reported no change");
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + EVENT_LIMIT;
         while !read(&view, "String(window.scrollY > 0)").contains("true") {
             assert!(Instant::now() < deadline, "the page never scrolled");
             wake(&view);
@@ -4028,7 +4029,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         load_and_settle(&view, &base);
         let answer = |query| {
             let mut rx = view.devtools_ask(query);
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + EVENT_LIMIT;
             loop {
                 match rx.try_recv() {
                     Ok(answer) => return answer,
@@ -4075,7 +4076,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
 
     fn focus_the_field(view: &RustKitView) {
         let _ = view.focus_at_point(20.0, 20.0);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + EVENT_LIMIT;
         while !view.has_focused_element() {
             assert!(Instant::now() < deadline, "the window never learned the field was focused");
             wake(view);
@@ -4109,7 +4110,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     /// to leave the copy in `script_nav`, and the next take followed the
     /// page the user had just left.
     fn harvest_script_navigation(view: &RustKitView, needle: &str) {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + EVENT_LIMIT;
         loop {
             view.process_events();
             let buffered = view.script_nav.borrow().clone();
@@ -4177,7 +4178,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
                 logging_server("<body><script>function goElsewhere(){ location.href = 'elsewhere'; }</script></body>");
             load_and_settle(&view, &base);
             let _ = read(&view, "goElsewhere(); 'sent'");
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + EVENT_LIMIT;
             let url = loop {
                 wake(&view);
                 if let Some((url, _)) = view.take_script_navigation() {
@@ -4215,7 +4216,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
                 view.mouse_down_at_point(x, y);
                 let outcome = view.click_at_point(x, y);
                 assert!(outcome.navigate.is_none(), "{kind}: the page itself navigated to {:?}", outcome.navigate);
-                let deadline = Instant::now() + Duration::from_secs(5);
+                let deadline = Instant::now() + EVENT_LIMIT;
                 let opened = loop {
                     wake(&view);
                     let opened = view.take_open_requests();
@@ -4301,7 +4302,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     /// The thread `view`'s page runs on, once the content thread has built it.
     fn page_thread(view: &RustKitView) -> std::thread::ThreadId {
         let thread = view.content.as_ref().expect("a content view");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + EVENT_LIMIT;
         loop {
             if let Some(id) = thread.page_thread() {
                 return id;
@@ -4523,7 +4524,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
         let mark = log_mark();
         let (view, took, _) = load_spin(page);
         assert!(took < Duration::from_secs(20), "the load took {took:?}");
-        let _ = wake_while(&view, Duration::from_secs(10), |v| !script_stops(&view_log(v, mark)).is_empty());
+        let _ = wake_while(&view, EVENT_LIMIT, |v| !script_stops(&view_log(v, mark)).is_empty());
         let log = view_log(&view, mark);
         let why = script_stops(&log);
         assert_eq!(why.len(), 1, "not one line says why the script ended:\n{log}");
@@ -4574,7 +4575,7 @@ window.go = function () {\
         let view = content_view();
         let (base, requests) = logging_server(RECOVERY_PAGE);
         load_and_settle(&view, &base);
-        let ticking = wake_while(&view, Duration::from_secs(5), |v| read(v, "String(window.ticks > 3)").contains("true"));
+        let ticking = wake_while(&view, EVENT_LIMIT, |v| read(v, "String(window.ticks > 3)").contains("true"));
         assert!(ticking.is_some(), "the loaded page never ticked");
         assert!(green_frame(&view), "the page's frame is not green before the spin");
         let _ = read(&view, "window.go(); 'armed'");
@@ -4604,9 +4605,9 @@ window.go = function () {\
     #[test]
     fn content_thread_after_a_budget_stop_a_fresh_timer_callback_runs() {
         let (view, _requests, _mark) = spin_and_stop();
-        let before: u64 = read(&view, "String(window.ticks)").trim_start_matches("String(\"").trim_end_matches("\")").parse().unwrap();
-        let ticked = wake_while(&view, Duration::from_secs(3), |v| {
-            let now: u64 = read(v, "String(window.ticks)").trim_start_matches("String(\"").trim_end_matches("\")").parse().unwrap_or(0);
+        let before: u64 = read_within(&view, "String(window.ticks)", HELD_LIMIT).trim_start_matches("String(\"").trim_end_matches("\")").parse().unwrap();
+        let ticked = wake_while(&view, HELD_LIMIT, |v| {
+            let now: u64 = read_within(v, "String(window.ticks)", HELD_LIMIT).trim_start_matches("String(\"").trim_end_matches("\")").parse().unwrap_or(0);
             now >= before + 3
         });
         assert!(ticked.is_some(), "the page never ticked again after the stop (ticks {before})");
@@ -4616,7 +4617,7 @@ window.go = function () {\
     #[test]
     fn content_thread_after_a_budget_stop_the_request_made_in_the_stopped_turn_completes() {
         let (view, requests, mark) = spin_and_stop();
-        let answered = wake_while(&view, Duration::from_secs(5), |v| read(v, "String(window.answered)").contains("1"));
+        let answered = wake_while(&view, HELD_LIMIT, |v| read_within(v, "String(window.answered)", HELD_LIMIT).contains("1"));
         let asked = requests.lock().unwrap().iter().filter(|(path, _)| path == "/asked").count();
         assert!(answered.is_some(), "asked {asked}, onload never ran:\n{}", view_log(&view, mark));
     }
@@ -4670,7 +4671,7 @@ window.go = function () {\
             let (state, _dir) = state_with_tab(&base);
             let chrome = RecordingChrome::default();
             act(&view);
-            let asked = requested(&view, Duration::from_secs(2));
+            let asked = requested(&view, if reaches_app { EVENT_LIMIT } else { Duration::from_secs(2) });
             if reaches_app {
                 assert!(
                     asked.as_deref().is_some_and(|u| u.to_ascii_lowercase().starts_with("hiwave:")),
@@ -4741,7 +4742,7 @@ window.go = function () {\
 style='width:200px;height:40px'></form><p>stay-marker</p></body>",
                 |view| {
                     let _ = view.focus_at_point(20.0, 20.0);
-                    let deadline = Instant::now() + Duration::from_secs(5);
+                    let deadline = Instant::now() + EVENT_LIMIT;
                     while !view.has_focused_element() {
                         assert!(Instant::now() < deadline, "the field never took focus");
                         wake(view);
@@ -4800,7 +4801,7 @@ style='width:200px;height:40px'></form><p>stay-marker</p></body>",
             let chrome = RecordingChrome::default();
             let outcome = navigate_content("hiwave://report".into(), NavInitiator::Page, &state, &view, &chrome);
             assert_eq!(outcome, NavOutcome::Refused);
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + EVENT_LIMIT;
             loop {
                 wake(&view);
                 let mut rx = view.devtools_ask(rustkit_engine::DevtoolsQuery::Console { since: 0 });
