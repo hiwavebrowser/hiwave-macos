@@ -80,6 +80,7 @@ LOOP = re.compile(r"(?:^|[\s;&|(])for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)")
 MOST_VALUES = 12
 LOADS = re.compile(r"""(?:^|[\s;&|(])(?:\.|source|bash|sh)\s+["']?(/[^\s"';&|]+\.sh)(?![\w.])""")
 MOST_FILES, MOST_BYTES = 20, 200_000
+UNREAD: set[str] = set()   # scripts a job loads that were not read: too many, too big, or a name only the shell knows
 
 
 def loop_words(words: str) -> list[str]:
@@ -93,7 +94,8 @@ def expand(text: str, name: str = "") -> str:
     """The script with its variables filled in from its own assignments, its `for` loops and the runner's. Every value a
     name is given counts (a script may assign it twice): a line is repeated for each, so a path is found whichever one
     held. A name with more than MOST_VALUES counts as not known, which holds more folders, never fewer. A script it loads
-    or runs is read at that place, with the names given so far."""
+    or runs as `. /x.sh`, `source`, `bash` or `sh` is read at that place, with the names given so far; one that cannot be
+    read is noted in UNREAD."""
     env = {"HOME": [str(Path.home())], "GATE_STATE_DIR": [str(state_dir())], "GATE_ARTIFACT_DIR": [str(artifacts())],
            "GATE_QUEUE_DIR": [str(queue())], "LANE_SLOT": [str(i) for i in range(1, 11)]}
 
@@ -109,22 +111,31 @@ def expand(text: str, name: str = "") -> str:
     lines, todo, seen = [], text.splitlines()[::-1], set()
     while todo:
         line = todo.pop()
-        given = ASSIGN.findall(line) + [(k, w) for k, words in LOOP.findall(line) for w in loop_words(words)]
-        for k, v in given:
-            got = [re.sub(r"^~(?=/|$)", str(Path.home()), x.strip("\"'")) for x in fill(v)]
+        for m in sorted([*ASSIGN.finditer(line), *LOOP.finditer(line)], key=lambda m: m.start()):   # in the order they stand
+            k, v = m.groups()
+            got = fill(v)
+            if m.re is LOOP:
+                got = [w for x in got for w in loop_words(re.sub("[\"']", " ", x))]
+            got = [re.sub(r"^~(?=/|$)", str(Path.home()), x.strip("\"'")) for x in got]
             env.setdefault(k, [])
             env[k] = env[k] + [g for g in got if g not in env[k]]
         filled = fill(line)
         lines += filled
         for f in [Path(f) for x in filled if not x.lstrip().startswith("#") for f in LOADS.findall(re.sub(r"(?<=[\s\"'])~/", str(Path.home()) + "/", x))]:
             try:
-                if f in seen or len(seen) >= MOST_FILES or f.stat().st_size > MOST_BYTES:
+                if f in seen:
+                    continue
+                if "\0" in str(f) or len(seen) >= MOST_FILES or f.stat().st_size > MOST_BYTES:
+                    UNREAD.add(str(f).replace("\0", "?"))
                     continue
                 seen.add(f)
                 todo += f.read_text(errors="replace").splitlines()[::-1]
-            except OSError:
+            except (OSError, ValueError):
                 continue   # not there: the job will fail on it, or makes it first
-    return "\n".join(lines).replace("~/", str(Path.home()) + "/")
+    out, was = re.sub(r"/+", "/", "\n".join(lines).replace("~/", str(Path.home()) + "/")), None
+    while "/../" in out and out != was:   # /a/b/../c is /a/c
+        out, was = re.sub(r"/(?!\.\./)[^/\s\0\"']+/\.\.(?=/)", "", out), out
+    return out
 
 
 def names(script: str, target: Path, sure: bool = False) -> str:
@@ -396,12 +407,13 @@ def held(t: Path, idle_min: float, keep: set[str]) -> str | None:
     if age < idle_min:
         return "used %d min ago" % age
     named = {j: how for j, s in scripts().items() if (how := names(s, t))}
-    other = keep_reason(t) or in_use(t)
-    if named and not other and set(named.values()) == {"guess"}:
-        for j in named:
-            GUESSED.setdefault(j, []).append(str(t.relative_to(artifacts()) if artifacts() in t.parents else t))
-        return "%s may mean it: a path there cannot be resolved" % ", ".join(named)
-    return next((j + " names it" for j in named), None) or other
+    sure = next((j + " names it" for j, how in named.items() if how != "guess"), None)
+    other = sure or keep_reason(t) or in_use(t)
+    if other or not named:
+        return other
+    for j in named:
+        GUESSED.setdefault(j, []).append(str(t.relative_to(artifacts()) if artifacts() in t.parents else t))
+    return "%s may mean it: a path there cannot be resolved" % ", ".join(named)
 
 
 def take(t: Path, idle_min: float, keep: set[str], dry: bool, why: str = "") -> int:
@@ -580,6 +592,7 @@ def sweep(dry: bool = False) -> int:
         raise SweepTooLong("the sweep took over %d min" % (SWEEP_LIMIT_S // 60))
     FAILED.clear()
     GUESSED.clear()
+    UNREAD.clear()
     signal.signal(signal.SIGALRM, too_long)
     signal.alarm(SWEEP_LIMIT_S)
     freed = 0
@@ -596,6 +609,8 @@ def sweep(dry: bool = False) -> int:
         signal.alarm(0)
     end = "SWEEP FAILED in %d places (%s)" % (len(FAILED), ", ".join(FAILED)[:200]) if FAILED else "SWEEP OK"
     doubts = ["%s holds %d folders by a path that cannot be resolved: %s" % (j, len(ts), ", ".join(ts[:3]) + (", .." if len(ts) > 3 else "")) for j, ts in GUESSED.items()]
+    if UNREAD:
+        doubts.append("scripts that jobs load were not read: %s" % ", ".join(sorted(UNREAD)[:3]))
     if not freed and free_gb() < limits.get("DISK_SWEEP_EARLY_GB"):
         doubts.append("under %d GB free and nothing to delete" % limits.get("DISK_SWEEP_EARLY_GB"))
     if doubts and not FAILED:

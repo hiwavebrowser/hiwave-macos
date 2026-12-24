@@ -141,6 +141,13 @@ class AfterAJob(Bed):
             self.assertTrue(self.last().startswith("SWEEP OK"), self.last())
             self.assertNotIn("riddle", cleanup.daily_line())
 
+    def test_a_job_whose_script_has_no_known_name_stops_no_deletion_and_is_said(self):
+        t = self.target("old-target", age=7200)
+        self.job("queued", "odd", "bash $HOME/x/$1.sh\n")
+        self.sweep()
+        self.assertFalse(t.exists())
+        self.assertIn("were not read: %s/x/?.sh" % self.d, self.last())
+
     def test_a_sweep_that_frees_nothing_with_little_space_left_warns(self):
         for free, freed, want in ((59, 0, "SWEEP WARNING (under 60 GB free and nothing to delete)"), (60, 0, "SWEEP OK"), (59, 3, "SWEEP OK")):
             with mock.patch.object(cleanup, "free_gb", lambda: free), mock.patch.object(cleanup, "sweep_targets", lambda *a: freed):
@@ -454,6 +461,20 @@ class Names(unittest.TestCase):
         self.assertFalse(self.n(loop, Path("/s/artifacts/sec-target")))
         self.assertTrue(self.n("for t in /s/artifacts/idb-target /x; do du $t; done"))
 
+    def test_a_loop_over_a_list_held_in_a_variable_names_each_of_its_words(self):
+        for body in ('L="idb memw"\nfor d in $L; do', "L='memw idb'; for d in x ${L}; do", 'for d in "idb" \'memw\'; do'):
+            for n in ("idb", "memw"):
+                self.assertEqual(self.n(body + " rm $GATE_ARTIFACT_DIR/$d-target; done", Path("/s/artifacts/%s-target" % n)), "path", (body, n))
+            self.assertFalse(self.n(body + " rm $GATE_ARTIFACT_DIR/$d-target; done", Path("/s/artifacts/sec-target")), body)
+
+    def test_a_name_made_from_a_loop_on_the_same_line_is_known(self):
+        body = "A=$GATE_ARTIFACT_DIR; for d in idb memw; do T=$A/$d-target; cargo b --target-dir $T; done"
+        self.assertEqual([self.n(body, Path("/s/artifacts/%s-target" % n)) for n in ("idb", "memw", "sec")], ["path", "path", ""])
+
+    def test_a_path_that_goes_up_again_is_the_same_path(self):
+        for body in ("X=/s/a/b\nrm $X/../../artifacts/idb-target", "X=/s/a\nrm $X/../artifacts/$1-target", "cd $X/../artifacts/$1-target", "rm /s/$1/../artifacts/$1-target"):
+            self.assertTrue(self.n(body), body)
+
     def test_a_loop_over_what_only_the_shell_knows_names_all_it_could_give(self):
         for words in ("$(ls /x)", "`ls`", "*", "i*", '"$@"', "{a,idb}", "a \\", " ".join("w%d" % i for i in range(13))):
             self.assertTrue(self.n("for d in %s; do rm -rf $GATE_ARTIFACT_DIR/$d-target; done" % words), words)
@@ -471,6 +492,11 @@ class Names(unittest.TestCase):
                 self.assertFalse(self.n(how, Path("/s/artifacts/sec-target")), how)
             self.assertFalse(self.n("# . %s\n" % lib, Path("/s/artifacts/viz-target-dev")))
             self.assertFalse(self.n(". %s/none.sh\n" % d))
+            cleanup.UNREAD.clear()
+            self.assertTrue(self.n("bash %s/$1.sh\nls idb-target\n" % d))   # a name only the shell knows: said, and no error
+            with mock.patch.object(cleanup, "MOST_BYTES", 5):
+                self.assertFalse(self.n(". %s\n" % lib))
+            self.assertEqual(cleanup.UNREAD, {"%s/?.sh" % d, str(lib)})
 
     def test_an_unknown_ending_holds_only_what_begins_as_it_does(self):
         """`CARGO_TARGET_DIR=$D/tp-$RANDOM` ends in nothing known: every path ends in that."""
