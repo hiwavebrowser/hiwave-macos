@@ -263,7 +263,9 @@ fn it_stays_at_a_control_in_a_fixed_box_when_the_page_scrolls() {
     };
     engine.execute_script(id, "a.reportValidity()").unwrap();
     let (at, held) = place(&engine);
-    assert!(held && at.1 == 228.0, "{at:?} {held}");
+    // Below the field, 26 px high with its padding and border, and the arrow.
+    assert_eq!(at.1, 234.0);
+    assert!(held);
     engine.scroll_view(id, 0.0, 300.0).unwrap();
     assert_eq!(engine.views[&id].scroll_offset.1, 300.0);
     engine.relayout(id).unwrap();
