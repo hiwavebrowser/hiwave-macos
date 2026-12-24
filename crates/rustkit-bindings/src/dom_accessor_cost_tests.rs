@@ -224,14 +224,36 @@ fn slot_bench() {
         ("Object.keys 5", "x = Object.keys(o5)"), ("Object.keys 50", "x = Object.keys(o50)"), ("spread 5", "x = { ...o5 }"),
         ("for in 5", "for (var k in o5) x = k"), ("proxy get", "x = p.a"), ("proxy get, trap", "x = q.a"),
         ("proxy set", "p.a = i"), ("proxy has", "x = 'a' in p"), ("symbol get", "x = o5[S]"),
+        ("control: add", "x = i + 1"), ("control: named get", "x = o5.c"), ("control: call", "x = f(i)"), ("control: string", "x = 'k' + i"),
     ];
+    extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    }
+    // Instructions and cycles of this process (rusage_info_v4: 16 bytes of uuid, then u64 fields).
+    fn work() -> (f64, f64) {
+        let mut b = [0u64; 64];
+        // SAFETY: the buffer is larger than rusage_info_v4 (296 bytes).
+        assert_eq!(unsafe { proc_pid_rusage(std::process::id() as i32, 4, b.as_mut_ptr()) }, 0);
+        (b[31] as f64, b[32] as f64)
+    }
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     b.set_document(Rc::new(Document::parse_html("<html><body><div id=root><p id=a class=row data-i=5>hello</p><p>two</p></div></body></html>").unwrap())).unwrap();
     b.evaluate("var root = document.getElementById('root'), r = document.getElementById('a'), x = 0, S = Symbol('s'), o5 = { a: 1, b: 2, c: 3, d: 4, e: 5 }, o50 = {}; \
-        o5[S] = 1; for (var i = 0; i < 50; i++) o50['k' + i] = i; var p = new Proxy({ a: 1 }, {}), q = new Proxy({ a: 1 }, { get: function (t, k) { return t[k]; } }); 1").unwrap();
+        o5[S] = 1; for (var i = 0; i < 50; i++) o50['k' + i] = i; var p = new Proxy({ a: 1 }, {}), q = new Proxy({ a: 1 }, { get: function (t, k) { return t[k]; } });function f(n) { return n; } 1").unwrap();
     for (name, op) in OPS {
         let script = format!("(function(){{ for (var i = 0; i < 20000; i++) {{ {op} }} return 'ok' }})()");
-        let best = (0..7).map(|_| { b.sweep_nodes(); let t = std::time::Instant::now(); b.evaluate(&script).unwrap(); t.elapsed().as_nanos() as f64 / 20000.0 }).fold(f64::MAX, f64::min);
-        println!("BENCH|{name}|{best:.1}");
+        let (mut ns, mut ins, mut cyc) = (f64::MAX, f64::MAX, f64::MAX);
+        for _ in 0..7 {
+            b.sweep_nodes();
+            let (i0, c0) = work();
+            let t = std::time::Instant::now();
+            b.evaluate(&script).unwrap();
+            let e = t.elapsed().as_nanos() as f64;
+            let (i1, c1) = work();
+            ns = ns.min(e / 20000.0);
+            ins = ins.min((i1 - i0) / 20000.0);
+            cyc = cyc.min((c1 - c0) / 20000.0);
+        }
+        println!("BENCH|{name}|{ns:.1}|{ins:.1}|{cyc:.1}");
     }
 }
