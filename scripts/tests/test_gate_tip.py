@@ -46,6 +46,12 @@ class Config(unittest.TestCase):
         night, day = ([n for n, _, _ in stages.stages(batch(d))] for d in (False, True))
         self.assertEqual([n for n in night if n not in day], ["campaign", "board"])
 
+    def test_the_suites_for_every_other_crate_are_for_the_tip_only(self):
+        b = batch()
+        here = [n for n, _, _ in stages.stages(b)]
+        b.members[0].tip = False
+        self.assertEqual(sorted(set(here) - {n for n, _, _ in stages.stages(b)} - set(stages.NIGHTLY_ONLY)), sorted(stages.TIP_ONLY))
+
 
 def setUpModule():
     """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
@@ -140,6 +146,30 @@ class TipMember(unittest.TestCase):
             ok, logs, _ = self.merge(d, False)
             self.assertFalse(ok)
             self.assertTrue(any("not on develop" in l for l in logs), logs)
+
+
+class EveryCrate(unittest.TestCase):
+    """36 crates, rustkit-dom and rustkit-html among them, ran in no gate until 2026-12-24: only a pull request that touched one ran it."""
+    ROOT = GATE.parents[1]
+
+    def test_every_crate_of_the_workspace_is_in_one_suite(self):
+        import tomllib
+        import flaky
+        crates = {tomllib.loads((self.ROOT / m / "Cargo.toml").read_text())["package"]["name"]
+                  for m in tomllib.loads((self.ROOT / "Cargo.toml").read_text())["workspace"]["members"]}
+        named, rest = set(tip.suite_crates().values()), dict((n, a) for n, a, _ in stages.SUITES)["rest"]
+        self.assertLessEqual(named, crates)
+        self.assertEqual(set(re.findall(r"--exclude (\S+)", rest)), named)
+        self.assertIn("rustkit-dom", crates - named)
+        self.assertEqual(flaky.flags_only(rest), rest)   # a rerun of its failed tests leaves the same crates out
+
+    def test_an_integration_test_of_a_crate_that_runs_only_its_lib_is_named_or_opens_a_window(self):
+        said = " ".join(a for _, a, _ in stages.SUITES)
+        lib = {c for n, c in tip.suite_crates().items() if "--lib" in dict((n, a) for n, a, _ in stages.SUITES)[n]}
+        self.assertIn("rustkit-engine", lib)
+        for c in lib:
+            for f in (self.ROOT / "crates" / c / "tests").glob("*.rs"):
+                self.assertTrue(f.stem.startswith("macos_") or "--test " + f.stem in said, f)
 
 
 class Report(unittest.TestCase):

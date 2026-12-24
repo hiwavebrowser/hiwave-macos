@@ -61,7 +61,12 @@ SUITES = [  # name, cargo args, timeout s
     # TEST-CADENCE (2026-12-17): the app crate once
     # (docs/diagnostics/2026-12-17/TEST-HARNESS-REVIEW.md).
     ("app1", "test -p hiwave-app --features rustkit", 1800),
+    # The integration tests of the crates that run `--lib` above; their macos_* ones open a window: the real-window stage.
+    ("engineit", "test -p rustkit-engine --test indexeddb_profile --test site_storage_restart", 1800),
+    ("imageit", "test -p rustkit-image --test webp_reaches_the_engine", 1800),
 ]
+# Every other crate of the workspace, a new one too (36 crates ran in no gate until 2026-12-24).
+SUITES.append(("rest", "test --workspace" + "".join(" --exclude " + c for c in sorted({a.split()[2] for _, a, _ in SUITES})), 5400))
 FLOOR_LOGS = {"engine": ("headless", "r1"), "bindings": ("bindings",), "layout": ("layout",), "js": ("js",), "net": ("net",)}
 
 
@@ -1279,6 +1284,7 @@ def stage_realwindow(ctx) -> bool:
 # Caught nothing from 2026-11-20 to 12-17 (docs/CHECKS.md): only on develop's tip, at night (tip.py), or when a batch
 # asks with `nightly_checks = true` (a large layout or paint change).
 NIGHTLY_ONLY = ("campaign", "board")
+TIP_ONLY = ("rest", "engineit", "imageit")   # a batch's own full checks run every crate it touches
 
 
 def stages(batch) -> list[tuple[str, str, object]]:
@@ -1301,7 +1307,8 @@ def stages(batch) -> list[tuple[str, str, object]]:
         out += rest
     out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
-    off = set(batch.stages_skip) | (set() if any(getattr(m, "tip", False) for m in batch.members) or batch.nightly_checks else set(NIGHTLY_ONLY))
+    tip = any(getattr(m, "tip", False) for m in batch.members)
+    off = set(batch.stages_skip) | set(() if tip or batch.nightly_checks else NIGHTLY_ONLY) | set(() if tip else TIP_ONLY)
     return [s for s in out if s[1] in tiers and s[0] not in off]
 
 

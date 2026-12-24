@@ -51,6 +51,27 @@ class Finished(unittest.TestCase):
         for kv in ({"isDraft": True}, {"state": "MERGED"}, {"baseRefName": "master"}, {"isCrossRepository": True}):
             self.assertIn("not an open", ok(**kv))
 
+    def test_only_the_newest_pr_suites_run_counts(self):
+        def look(*runs, taken=()):
+            """runs: (name, conclusion or None while it runs, minute it started)"""
+            p = on_github("a")
+            p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"] += [
+                {"name": n, "conclusion": c, "status": "COMPLETED" if c else "IN_PROGRESS", "startedAt": "2026-12-24T17:%02d:00Z" % at if at else None,
+                 "checkSuite": {"workflowRun": {"workflow": {"name": "PR suites"}}}} for n, c, at in runs]
+            return group.unfinished(p, "full", taken)
+        red, job = ("pr-suites", "FAILURE", 10), "suites / linux-1 rustkit-engine"
+        nobody_asked = [("choose suites", "SKIPPED", 30), ("no suites asked", "SKIPPED", 30)]
+        self.assertEqual(look(*nobody_asked), "")
+        self.assertEqual(look(red, (job, "FAILURE", 5), (job, "SUCCESS", 15), ("pr-suites", "SUCCESS", 20), *nobody_asked), "")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 20), red), "")   # in whatever order GitHub lists them
+        for runs in ((red, *nobody_asked), (red, ("pr-suites", "SUCCESS", 5))):
+            self.assertIn("red on a hosted machine: pr-suites (--hosted-red-ok", look(*runs))
+            self.assertEqual(look(*runs, taken=["pr-suites"]), "")   # with a reason, as a hosted suite
+        self.assertEqual(look(red, (job, None, 15), taken=["pr-suites"]), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, None, 15)), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, None, None)), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, "SUCCESS", 15)), "CI not green: pr-suites (PENDING)")   # between two jobs
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, "CANCELLED", 15)), "CI not green: pr-suites (CANCELLED)")
 
     def test_the_r2_that_counts_is_ours_and_names_this_head(self):
         head = "82cd7f8715b7879024043b0c701d401c090a998b"
