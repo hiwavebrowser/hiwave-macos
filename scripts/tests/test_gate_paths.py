@@ -641,6 +641,186 @@ class SmokeHelpers(unittest.TestCase):
         self.assertIn("is missing or no longer at", gone.stdout)
 
 
+class RepairedTests(unittest.TestCase):
+    """repaired_tests.txt: a branch cut before a test's repair is not red for that test alone. A real little repository; cargo,
+    the shard binary and the machine are stand-ins."""
+    NAMES = ("m::slow", "m::sound", "m::other")
+
+    def setUp(self):
+        import json
+        import os
+        import tempfile
+        import types
+        from unittest import mock
+        import smoke
+        self.smoke, self.json = smoke, json
+        self.tmp = Path(tempfile.mkdtemp(prefix="repaired_")).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, ignore_errors=True)
+        self.src, self.wt, self.out = self.tmp / "src", self.tmp / "wt", self.tmp / "out"
+        self.g(None, "init", "-q", "-b", "develop", self.src)
+        self.commit("base")
+        self.g(self.src, "checkout", "-q", "-b", "old")
+        self.old = self.commit("a branch cut before the repair")
+        self.g(self.src, "checkout", "-q", "develop")
+        self.repair = self.commit("the repair")
+        self.g(None, "clone", "-q", self.src, self.wt)
+        here = self.tmp / "here"
+        here.mkdir()
+        self.list = here / "repaired_tests.txt"
+        self.listed()
+        self.posts, self.ran, self.queued = [], [], []
+        plan = {k: [] for k in ("stages", "tip_gate", "touched", "edited")}
+        self.plan = {**plan, "workspace": False, "smoke": ["suites", "startup"], "suites": [
+            {"crate": "one", "args": "test -p one --lib", "window_args": None}, {"crate": "two", "args": "test -p two --lib", "window_args": None}]}
+        for p in (mock.patch.object(smoke, "HERE", here), mock.patch.object(smoke, "metadata", lambda *a: {}),
+                  mock.patch.object(smoke.paths, "plan", lambda *a, **k: self.plan), mock.patch.object(smoke, "disk_low", lambda p: ""),
+                  mock.patch.object(smoke, "post", lambda sha, state, desc, on: self.posts.append((state, desc))),
+                  mock.patch.object(smoke, "run", self.run_), mock.patch.object(smoke, "queue_window", lambda a, out: self.queued.append(1) or 0),
+                  mock.patch.dict(os.environ, {"GATE_QUEUE_DIR": str(self.tmp / "q")})):
+            p.start()
+            self.addCleanup(p.stop)
+        app = self.tmp / "target/debug/hiwave"
+        app.parent.mkdir(parents=True)
+        app.write_text("")
+        self.args = types.SimpleNamespace(wt=str(self.wt), out=str(self.out), pr=7, sha=None, post=False, target=self.tmp / "target", lane_only=False)
+        self.fails = {}     # suite -> its failing tests, or a whole log
+        self.alone = {}     # test -> exit codes of its runs by itself
+
+    def g(self, cwd, *args):
+        import subprocess
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *map(str, args)], cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, what):
+        self.g(self.src, "commit", "-q", "--allow-empty", "-m", what)
+        return self.g(self.src, "rev-parse", "HEAD")
+
+    def listed(self, commit=None):
+        c = commit or self.repair
+        self.list.write_text("# crate test commit PR runs\none m::slow %s #11\none m::sound %s #12 3\n" % (c, c))
+
+    @staticmethod
+    def log_of(bad, cargo=True, total=3):
+        if not bad:
+            return "running %d tests\ntest result: ok. %d passed; 0 failed; 0 ignored; 0 measured\n" % (total, total)
+        return ("running %d tests\n%s\nfailures:\n\n---- x stdout ----\npanicked\n\nfailures:\n%s\ntest result: FAILED. %d passed; %d failed; 0 ignored; 0 measured\n\n"
+                % (total, "".join("test %s ... FAILED\n" % b for b in bad), "".join("    %s\n" % b for b in bad), total - len(bad), len(bad))
+                + ("error: test failed, to rerun pass `-p one --lib`\nerror: 1 target failed:\n    `-p one --lib`\n" if cargo else ""))
+
+    def run_(self, cmd, log, cwd, env, timeout_s):
+        """cargo, or a shard's script with bash"""
+        text = Path(cmd[1]).read_text() if cmd[0] == "bash" else " ".join(cmd)
+        self.ran.append(text.splitlines()[-1])
+        name = text.split("--exact ", 1)[1].split() if "--exact" in text else []
+        if len(name) == 1:
+            rc = self.alone[name[0]].pop(0)
+            log.write_text(self.log_of(name if rc else [], total=1))
+            return rc, 1.0
+        bad = self.fails.get("shard" if cmd[0] == "bash" else cmd[cmd.index("-p") + 1], [])
+        log.write_text(bad if isinstance(bad, str) else self.log_of(bad, cargo=cmd[0] != "bash"))
+        return (101 if bad else 0), 1.0
+
+    def lane(self, head=None):
+        self.g(self.src, "update-ref", "refs/pull/7/head", head or self.old)
+        rc = self.smoke.lane(self.args)
+        return rc, self.posts[-1]
+
+    def alone_runs(self):
+        return [r for r in self.ran if "--exact" in r]
+
+    def test_a_repaired_test_that_passes_by_itself_is_green_named_and_the_rest_still_runs(self):
+        self.fails, self.alone = {"one": ["m::slow"]}, {"m::slow": [0]}
+        rc, (state, desc) = self.lane()
+        self.assertEqual((rc, state, self.queued), (0, "pending", [1]))   # on to the window phase
+        self.assertIn("; passed alone: slow (#11); real window queued", desc)
+        self.assertTrue(self.alone_runs()[0].endswith("cargo test -p one --lib --no-fail-fast -- --exact m::slow"), self.ran)
+        self.assertTrue(self.ran[-1].endswith("test -p two --lib --no-fail-fast"), self.ran)   # on to the next suite
+        self.assertEqual(self.json.loads((self.out / "smoke.json").read_text())["settled"],
+                         [{"crate": "one", "test": "m::slow", "pr": "#11", "runs": 1, "most": 1}])
+
+    def test_one_that_fails_by_itself_too_stays_red(self):
+        self.fails, self.alone = {"one": ["m::slow"]}, {"m::slow": [101, 0]}
+        rc, (state, desc) = self.lane()
+        self.assertEqual((rc, state, self.queued, len(self.alone_runs())), (1, "failure", [], 1))
+        self.assertIn("test-one (slow failed by itself too)", desc)
+
+    def test_a_test_that_may_run_three_times_says_how_many_it_took_and_is_red_after_three(self):
+        self.fails, self.alone = {"one": ["m::sound"]}, {"m::sound": [101, 0, 0]}
+        self.assertIn("passed alone: sound (#12, run 2 of 3)", self.lane()[1][1])
+        self.alone = {"m::sound": [101, 101, 101, 0]}
+        rc, (state, desc) = self.lane()
+        self.assertEqual((rc, state), (1, "failure"))
+        self.assertIn("sound failed by itself too, 3 times", desc)
+
+    def test_any_other_failed_test_keeps_the_suite_red_and_nothing_runs_again(self):
+        self.fails = {"one": ["m::other", "m::slow"]}
+        rc, (state, desc) = self.lane()
+        self.assertEqual((rc, state, self.alone_runs()), (1, "failure", []))
+        self.assertIn("FAIL test-one (", desc)
+
+    def test_the_same_test_in_another_crate_is_not_listed(self):
+        self.fails = {"two": ["m::slow"]}
+        self.assertEqual((self.lane()[0], self.alone_runs()), (1, []))
+
+    def test_a_branch_that_contains_the_repair_gets_no_second_run(self):
+        self.g(self.src, "checkout", "-q", "old")
+        self.g(self.src, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-edit", "develop")
+        self.fails = {"one": ["m::slow"]}
+        self.assertEqual((self.lane(self.g(self.src, "rev-parse", "HEAD"))[0], self.alone_runs()), (1, []))
+
+    def test_a_repair_that_is_not_on_develop_yet_counts_for_nothing(self):
+        self.g(self.src, "checkout", "-q", "-b", "later", "develop")
+        for commit in (self.commit("not merged"), "0" * 40):
+            self.listed(commit)
+            self.fails = {"one": ["m::slow"]}
+            self.assertEqual((self.lane()[0], self.alone_runs()), (1, []))
+
+    def test_a_failure_the_list_of_tests_does_not_explain_stays_red(self):
+        slow = self.log_of(["m::slow"])
+        for text in ("error: could not compile `one`\n",
+                     "running 3 tests\ntest m::slow ... FAILED\nerror: test failed\n\nCaused by:\n  process didn't exit successfully (signal: 11, SIGSEGV)\n",
+                     slow.replace("1 target failed:", "2 targets failed:"),   # another target failed without a result
+                     slow.split("error: 1 target")[0],                         # cut off before the last targets ran
+                     slow.replace("; 1 failed", "; 2 failed")):
+            self.fails = {"one": text}
+            self.assertEqual((self.lane()[0], self.alone_runs()), (1, []), text)
+
+    def test_a_shard_is_settled_with_its_own_binary_and_only_when_it_ran_every_test(self):
+        (self.out / "logs").mkdir(parents=True)
+        (self.tmp / "q/lanes").mkdir(parents=True)
+        self.g(self.wt, "fetch", "-q", "origin", "old")
+        (self.out / "x-s0.sh").write_text("exec lib --exact %s" % " ".join(self.NAMES))
+        h = {"crate": "one", "bad": [], "jobs": [("x-s0", list(self.NAMES))], "others": [], "pkg_dir": self.tmp, "queued_at": 0,
+             "script": lambda name, what, tests: "exec lib --exact %s" % " ".join(tests)}
+
+        def finish():
+            r = self.smoke.Repaired(self.wt, self.old, self.out)
+            return self.smoke.finish_sharded(h, self.wt, self.out, {}, self.smoke.time.time(), r), [s["test"] for s in r.settled]
+        self.fails, self.alone = {"shard": ["m::slow", "m::sound"]}, {"m::slow": [0], "m::sound": [0]}
+        self.assertEqual(finish(), ((3, []), ["m::slow", "m::sound"]))
+        self.assertEqual(self.alone_runs()[1:], ["exec lib --exact m::slow", "exec lib --exact m::sound"])
+        self.fails = {"shard": self.log_of(["m::slow"], cargo=False, total=2)}
+        self.assertEqual(finish(), ((2, ["x-s0 rc 101"]), []))
+
+    def test_the_status_keeps_its_numbers_in_githubs_140_characters(self):
+        s = [{"test": "m::" + "a_long_name_" * 7, "pr": "#2244", "runs": 1, "most": 1}, {"test": "m::" + "b_long_name_" * 7, "pr": "#2272", "runs": 3, "most": 3}]
+        for k in (1, 2):
+            text = "5012 tests + startup + RW smoke green in 45m10s" + self.smoke.settled_note(s[-k:])
+            self.assertLessEqual(len(text), 140, text)
+            self.assertIn("(#2272, run 3 of 3)", text)
+        text = "5012 tests + startup + RW smoke green in 45m10s" + self.smoke.settled_note(s[:1] * 4 + s[1:])
+        self.assertLessEqual(len(text), 140, text)
+        self.assertIn("(#2272, run 3 of 3)", text)
+
+    def test_the_list_itself_can_be_read(self):
+        import re
+        rows = [l.split() for l in (REPO / "scripts/gate/repaired_tests.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
+        for r in rows:
+            self.assertTrue((REPO / "crates" / r[0]).is_dir(), r)
+            self.assertRegex(" ".join(r[1:]), r"^\w+(::\w+)+ [0-9a-f]{40} #\d+( [23])?$")
+        self.assertEqual(len({tuple(r[:2]) for r in rows}), len(rows))
+
+
 class TipReportWorkflow(unittest.TestCase):
     def test_a_develop_tip_report_is_never_cancelled_by_a_newer_tip(self):
         text = (REPO / ".github/workflows/parity.yml").read_text()
