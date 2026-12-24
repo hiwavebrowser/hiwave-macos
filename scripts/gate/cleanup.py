@@ -127,23 +127,26 @@ def expand(text: str, name: str = "") -> str:
     return "\n".join(lines).replace("~/", str(Path.home()) + "/")
 
 
-def names(script: str, target: Path, sure: bool = False) -> bool:
-    """Whether an expanded script names this target: its path or its checkout's as a whole word. Unless `sure`, also its
-    folder's name alone, or a target path with a variable nobody could fill in that begins and ends as this one does."""
+def names(script: str, target: Path, sure: bool = False) -> str:
+    """How an expanded script names this target, "" when it does not. "path": its path or its checkout's as a whole word.
+    Unless `sure`, also "name": its folder's name alone, or "guess": a target path with a variable nobody could fill in
+    that begins and ends as this one does."""
     low = re.sub(r"/+", "/", script).lower()   # the disk ignores case: ~/Repos is ~/repos
     owner = target.parent if target.name == "target" else target
     for p in {target, owner}:
         if re.search(re.escape(str(p).lower()) + r"(?![\w.-])", low):
-            return True
+            return "path"
     if sure:
-        return False
+        return ""
+    word = owner.name if owner != artifacts() else target.name
+    if re.search(r"(?<![\w.-])" + re.escape(word.lower()) + r"(?![\w.-])", low):
+        return "name"
     path = str(target).lower()
     for m in re.finditer(r"(cargo_target_dir=|--target(?:-dir)?[ =])?[\"']?([^\s\"';]*\0[^\s\"';]*)", low):
         head, tail = m.group(2).split("\0", 1)[0], m.group(2).rsplit("\0", 1)[1].rstrip("/")
         if (m.group(1) or "target" in tail) and path.endswith(tail) and (not head.startswith("/") or path.startswith(head)):
-            return True
-    word = owner.name if owner != artifacts() else target.name
-    return bool(re.search(r"(?<![\w.-])" + re.escape(word.lower()) + r"(?![\w.-])", low))
+            return "guess"
+    return ""
 
 
 def scripts(but: str = "") -> dict[str, str]:
@@ -371,6 +374,7 @@ class SweepTooLong(BaseException):
     """The sweep's own time limit. Not an Exception: the code it interrupts ignores OSError in places, and must not ignore this."""
 
 
+GUESSED: dict[str, list[str]] = {}   # job: the idle folders this sweep kept only because a path in it cannot be resolved
 FAILED: list[str] = []   # what went wrong in this sweep; each is logged where it happens
 
 
@@ -391,7 +395,13 @@ def held(t: Path, idle_min: float, keep: set[str]) -> str | None:
         return "on the keep list"
     if age < idle_min:
         return "used %d min ago" % age
-    return next((j + " names it" for j, s in scripts().items() if names(s, t)), None) or keep_reason(t) or in_use(t)
+    named = {j: how for j, s in scripts().items() if (how := names(s, t))}
+    other = keep_reason(t) or in_use(t)
+    if named and not other and set(named.values()) == {"guess"}:
+        for j in named:
+            GUESSED.setdefault(j, []).append(str(t.relative_to(artifacts()) if artifacts() in t.parents else t))
+        return "%s may mean it: a path there cannot be resolved" % ", ".join(named)
+    return next((j + " names it" for j in named), None) or other
 
 
 def take(t: Path, idle_min: float, keep: set[str], dry: bool, why: str = "") -> int:
@@ -546,6 +556,8 @@ def daily_line(now: float | None = None) -> str:
         at, msg = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")), m.group(2)
         if msg.startswith("SWEEP OK"):
             ok, bad, over, seen = at, "", seen, ""
+        elif msg.startswith("SWEEP WARNING"):   # it ran, and the reader must see what it could not do
+            ok, bad, over, seen = at, msg, seen, ""
         elif msg.startswith("SWEEP FAILED"):
             bad, over, seen = msg, seen, ""
         elif msg.startswith("OVER BUDGET"):
@@ -561,10 +573,13 @@ def daily_line(now: float | None = None) -> str:
 
 
 def sweep(dry: bool = False) -> int:
-    """Every step, each on its own: one that fails is logged and the rest still run. Exit code 1 when anything failed."""
+    """Every step, each on its own: one that fails is logged and the rest still run. Exit code 1 when anything failed.
+    It ends as a WARNING, not OK, when it kept folders only for a path it cannot resolve, or freed nothing with little
+    space left: from 2026-12-21 to 24 it said OK every hour while two such jobs held every folder."""
     def too_long(*_):
         raise SweepTooLong("the sweep took over %d min" % (SWEEP_LIMIT_S // 60))
     FAILED.clear()
+    GUESSED.clear()
     signal.signal(signal.SIGALRM, too_long)
     signal.alarm(SWEEP_LIMIT_S)
     freed = 0
@@ -580,6 +595,11 @@ def sweep(dry: bool = False) -> int:
     finally:
         signal.alarm(0)
     end = "SWEEP FAILED in %d places (%s)" % (len(FAILED), ", ".join(FAILED)[:200]) if FAILED else "SWEEP OK"
+    doubts = ["%s holds %d folders by a path that cannot be resolved: %s" % (j, len(ts), ", ".join(ts[:3]) + (", .." if len(ts) > 3 else "")) for j, ts in GUESSED.items()]
+    if not freed and free_gb() < limits.get("DISK_SWEEP_EARLY_GB"):
+        doubts.append("under %d GB free and nothing to delete" % limits.get("DISK_SWEEP_EARLY_GB"))
+    if doubts and not FAILED:
+        end = "SWEEP WARNING (%s)" % "; ".join(doubts)[:600]
     (print if dry else log)("%s%s: %d MB, %d GB free now" % (end, " (dry run)" if dry else "", freed, free_gb()))
     return 1 if FAILED else 0
 

@@ -122,6 +122,31 @@ class AfterAJob(Bed):
         self.sweep()
         self.assertEqual([t.exists() for t in (old, live, window, closed, kept, stub, other)], [False, True, True, False, True, False, True])
 
+    def last(self):
+        return [l for l in (self.d / "cleanup.log").read_text().splitlines() if "] SWEEP " in l][-1].split("] ", 1)[1]
+
+    def test_a_folder_kept_only_for_a_path_nobody_can_resolve_makes_the_sweep_warn_and_names_the_job(self):
+        idle = [self.target("%s-target" % n, age=7200) for n in "abcd"]
+        fresh = self.target("e-target")
+        self.job("queued", "riddle", 'T=$GATE_ARTIFACT_DIR/$1-target\n')
+        with mock.patch.object(cleanup, "free_gb", lambda: 500):
+            self.sweep()
+            self.assertTrue(all(t.exists() for t in idle + [fresh]))
+            self.assertEqual(self.last(), "SWEEP WARNING (riddle.cmd holds 4 folders by a path that cannot be resolved: a-target, b-target, c-target, ..): 0 MB, 500 GB free now")
+            self.assertIn("riddle.cmd holds 4 folders", cleanup.daily_line())
+            self.assertNotIn("NOT WORKING", cleanup.daily_line())
+            for n in "abcd":   # named for sure as well: no doubt about these
+                self.job("queued", "plain-" + n, "ls %s-target\n" % n)
+            self.sweep()
+            self.assertTrue(self.last().startswith("SWEEP OK"), self.last())
+            self.assertNotIn("riddle", cleanup.daily_line())
+
+    def test_a_sweep_that_frees_nothing_with_little_space_left_warns(self):
+        for free, freed, want in ((59, 0, "SWEEP WARNING (under 60 GB free and nothing to delete)"), (60, 0, "SWEEP OK"), (59, 3, "SWEEP OK")):
+            with mock.patch.object(cleanup, "free_gb", lambda: free), mock.patch.object(cleanup, "sweep_targets", lambda *a: freed):
+                self.sweep()
+            self.assertTrue(self.last().startswith(want + ":"), self.last())
+
     def test_little_free_space_starts_the_sweep_before_its_hour(self):
         now, said = time.time(), []
         run = lambda cmd, **k: said.append(cmd) or mock.Mock(returncode=0)
