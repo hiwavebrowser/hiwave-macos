@@ -34,6 +34,7 @@ The profile is isolated by setting HOME for the app only: it reads its data
 directory from $HOME, so the person's own tabs and vault are not touched.
 """
 import argparse
+import datetime
 import hashlib
 import http.server
 import json
@@ -1713,15 +1714,21 @@ class Driver:
             self.hw("click", pid, w, y)
             done = self.app.wait_log(r"Download completed", 10, log_from)
             got = (folder / name).read_text() if (folder / name).is_file() else None
+            at_once = [d.get("status") for d in self.dl2_items()]
             self.expect(c, "%s saves its file" % what, bool(done) and got == text,
                         "%r in %s" % (got, sorted(p.name for p in folder.glob("*")) if folder.is_dir() else "no Downloads folder"))
         first = folder / "_dl1 by attribute.txt"
         mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", str(first)], capture_output=True, text=True).stdout
         self.expect(c, "the file is marked as come from the web", "HiWave" in mark, mark.strip())
         self.expect(c, "no part file is left", not list(folder.glob("*.hwdownload")))
+        # The log line is the download thread's. The app's main thread hears of it after that, and then writes the list to disk.
+        self.dl2_wait("completed", 2, count=3)
         state = json.loads(self.app.state_file.read_text())
-        self.expect(c, "the Downloads list has the three", [d.get("status") for d in state.get("downloads", [])] == ["completed"] * 3,
-                    json.dumps(state.get("downloads"))[:240])
+        listed = [d.get("status") for d in state.get("downloads", [])]
+        logged = re.findall(r"(\S+)Z\s+INFO rustkit_net::download: Download completed", self.app.log_text())
+        late = self.app.state_file.stat().st_ctime - datetime.datetime.fromisoformat(logged[-1] + "+00:00").timestamp() if logged else -1
+        self.expect(c, "the Downloads list has the three", listed == ["completed"] * 3,
+                    "%s; right after the log line %s; the list was written %d ms after it" % (listed, at_once, late * 1000))
         self.expect(c, "the tab is still on the page", any("dl1_links.html" in u for u in tab_urls(state)) and
                     not any("dl1_file" in u for u in tab_urls(state.get("shell"))), str(tab_urls(state.get("shell"))))
         self.capture(c, "after")
@@ -1751,14 +1758,14 @@ class Driver:
         except (FileNotFoundError, ValueError):
             return []
 
-    def dl2_wait(self, status, timeout=15):
-        """The list's newest item once it has `status`."""
+    def dl2_wait(self, status, timeout=15, count=1):
+        """The list's newest item once it has `status` and the list has `count` items."""
         end = time.time() + timeout
         while time.time() < end:
             items = self.dl2_items()
-            if items and items[-1].get("status") == status:
+            if len(items) >= count and items[-1].get("status") == status:
                 return items[-1]
-            time.sleep(0.2)
+            time.sleep(0.05)
         return None
 
     def dl3_direct(self):
