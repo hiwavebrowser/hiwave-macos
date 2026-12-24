@@ -34,9 +34,9 @@ fn run(case: &serde_json::Value, yielding: bool) -> String {
     let url = server.url(&format!("/{}", text("hash")));
     // As the app loads a page, and as a capture does.
     match yielding {
-        true => rt.block_on(engine.load_url_yielding(view, url)).expect("load"),
+        true => drop(rt.block_on(engine.load_url_yielding(view, url)).expect("load")),
         false => rt.block_on(engine.load_url(view, url)).expect("load"),
-    };
+    }
     let settle = |engine: &mut Engine| (0..12).for_each(|_| drop(rt.block_on(engine.pump_live(view, 20))));
     settle(&mut engine);
     if let Some(at) = case["click"].as_array() {
