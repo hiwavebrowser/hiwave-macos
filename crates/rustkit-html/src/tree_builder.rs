@@ -1370,8 +1370,8 @@ impl<S: TreeSink> TreeBuilder<S> {
         }
     }
 
-    /// The start tags "in body" that are not of blocks: most go into the
-    /// open formatting elements.
+    /// The rest of the start tags "in body": most first reopen the formatting
+    /// elements.
     fn start_inline(&mut self, tag: Tag) {
         match tag.name.as_str() {
             "button" => {
