@@ -619,6 +619,26 @@
    "name": "shopify-play",
    "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}#w{position:relative;z-index:10;overflow:hidden;width:358.7px;height:319.3px;margin:10px}#b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:10;margin:0;padding:0;border:0}button span{display:flex;align-items:center;justify-content:center;width:63px;height:63px;box-sizing:border-box;border:2px solid}button span div{width:19px;height:21px}</style></head><body><div id=w><button id=b><span><div></div></span></button></div></body></html>",
    "chrome_boxes": "w:10:10:359:319 b:10:10:359:319"
+  },
+  {
+   "name": "button-percent-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0}</style></head><body><div id=w><button id=b><div style=\"height:100%\"><i></i></div></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
+  },
+  {
+   "name": "button-align-self-center-percent-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;align-self:center}</style></head><body><div id=w><button id=b><div style=\"height:100%\"><i></i></div></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:139:360:63"
+  },
+  {
+   "name": "button-align-self-end-percent-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;align-self:end}</style></head><body><div id=w><button id=b><div style=\"height:100%\"><i></i></div></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:267:360:63"
+  },
+  {
+   "name": "button-fixed-align-self-center-percent-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:fixed;margin:0;padding:0;border:0;font-size:0;inset:0;align-self:center}</style></head><body><div id=w><button id=b><div style=\"height:100%\"><i></i></div></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:0:269:800:63"
   }
  ],
  "chrome": "148.0.7778.216"
