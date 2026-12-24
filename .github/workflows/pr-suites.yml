@@ -1,9 +1,9 @@
 name: PR suites
 
 # The check `pr-suites` on a pull request's head: green only when the suites of every crate the PR touches, and of the
-# crates that depend on those, ran on hosted Linux and passed. What needs macOS runs on aftermath; the check's line names it.
-# scripts/ci/pr_suites.py chooses and judges, remote-suites.yml runs them. Once per head, when an "R2 PASS @ <head>" review is there and the PR is not a draft; not
-# per push. A PR without a crate gets the check too, green at once. Every other event leaves no check of that name.
+# crates that depend on those, ran on hosted Linux and passed. What needs macOS runs on our own Mac; the check's line names it.
+# scripts/ci/pr_suites.py chooses and judges, remote-suites.yml runs them. Once per head, when an "R2 PASS @ <head>"
+# review is there and the PR is not a draft; not per push. A PR without a crate gets the check too, green at once. Every other event leaves no check of that name.
 # Read-only token, no secrets, never for forks. Anyone can review a PR of a public repository: only a review by the
 # repository's own people starts anything, and its text is compared here and in the script, never put in a command.
 #   again, after a machine was lost: gh run rerun <run id>
