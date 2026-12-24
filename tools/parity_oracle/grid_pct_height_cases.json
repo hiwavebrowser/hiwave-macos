@@ -4,32 +4,38 @@
   800
  ],
  "boxes": "xywh",
- "chrome": "",
+ "chrome": "148.0.7778.216",
  "about": "A child at height:100% inside a grid item whose row is sized by content (GitHub's header panels: Group__ at height 100% in a padded GroupCell). Written by grid_flexible_row_log.mjs --file grid_pct_height_cases.json --write.",
  "cases": [
   {
    "name": "github-header-panel-reduced",
-   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;grid-template-columns:5fr 3.5fr 3.5fr;width:1248px}.c{padding:40px 24px;min-width:0}.c:first-child{padding-left:0}.c:not(:first-child){padding-bottom:96px;padding-left:40px}.grp{display:flex;flex-direction:column;gap:24px;min-width:0;height:100%}.l{display:flex;flex-direction:column;gap:32px;margin:0;padding:0;list-style:none}.i{height:150px}.s{height:40px}.h{height:20px}</style></head><body><div id=g class=g><div id=c1 class=c><div id=g1 class=grp><ul id=l1 class=l><li id=i1 class=i></li><li class=i></li></ul></div></div><div id=c2 class=c><div id=g2 class=grp><div id=h2 class=h></div><ul id=l2 class=l><li class=s></li><li class=s></li><li class=s></li></ul></div></div><div id=c3 class=c><div id=g3 class=grp><div class=h></div><ul id=l3 class=l><li class=s></li><li class=s></li></ul></div></div></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;grid-template-columns:5fr 3.5fr 3.5fr;width:1248px}.c{padding:40px 24px;min-width:0}.c:first-child{padding-left:0}.c:not(:first-child){padding-bottom:96px;padding-left:40px}.grp{display:flex;flex-direction:column;gap:24px;min-width:0;height:100%}.l{display:flex;flex-direction:column;gap:32px;margin:0;padding:0;list-style:none}.i{height:150px}.s{height:40px}.h{height:20px}</style></head><body><div id=g class=g><div id=c1 class=c><div id=g1 class=grp><ul id=l1 class=l><li id=i1 class=i></li><li class=i></li></ul></div></div><div id=c2 class=c><div id=g2 class=grp><div id=h2 class=h></div><ul id=l2 class=l><li class=s></li><li class=s></li><li class=s></li></ul></div></div><div id=c3 class=c><div id=g3 class=grp><div class=h></div><ul id=l3 class=l><li class=s></li><li class=s></li></ul></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:1248:412 c1:0:0:520:412 g1:0:40:496:332 l1:0:40:496:332 i1:0:40:496:150 c2:520:0:364:412 g2:560:40:300:276 h2:560:40:300:20 l2:560:84:300:184 c3:884:0:364:412 g3:924:40:300:276 l3:924:84:300:112"
   },
   {
    "name": "grid-item-child-at-height-100-percent-holds-a-block",
-   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.k{height:100%}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.k{height:100%}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:380 c:0:0:400:380 k:40:40:320:300 b:40:40:320:300"
   },
   {
    "name": "grid-item-flex-column-child-at-height-100-percent",
-   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.k{height:100%;display:flex;flex-direction:column;gap:24px}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div><div id=b2 class=b></div></div></div></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.k{height:100%;display:flex;flex-direction:column;gap:24px}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div><div id=b2 class=b></div></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:704 c:0:0:400:704 k:40:40:320:624 b:40:40:320:300 b2:40:364:320:300"
   },
   {
    "name": "grid-item-child-at-height-100-percent-in-a-taller-row",
-   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;grid-template-columns:1fr 1fr;width:400px}.c{padding:40px}.k{height:100%}.b{height:100px}.t{height:500px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div><div id=t class=t></div></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;grid-template-columns:1fr 1fr;width:400px}.c{padding:40px}.k{height:100%}.b{height:100px}.t{height:500px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div><div id=t class=t></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:500 c:0:0:200:500 k:40:40:120:420 b:40:40:120:100 t:200:0:200:500"
   },
   {
    "name": "grid-item-child-without-a-height-control",
-   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k><div id=b class=b></div></div></div></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k><div id=b class=b></div></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:380 c:0:0:400:380 k:40:40:320:300 b:40:40:320:300"
   },
   {
    "name": "flex-row-item-child-at-height-100-percent",
-   "html": "<!doctype html><html><head><style>body{margin:0}.f{display:flex;width:400px}.c{padding:40px}.k{height:100%}.b{height:300px}</style></head><body><div id=f class=f><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0}.f{display:flex;width:400px}.c{padding:40px}.k{height:100%}.b{height:300px}</style></head><body><div id=f class=f><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div></div></body></html>",
+   "chrome_boxes": "f:0:0:400:380 c:0:0:80:380 k:40:40:0:300 b:40:40:0:300"
   }
  ]
 }
