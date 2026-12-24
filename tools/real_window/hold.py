@@ -36,7 +36,9 @@ ROWS = {
     "click_script": ("a real click whose handler sets location", (True, True)),
     "meta_refresh": ("<meta http-equiv=refresh>; the page was never touched", None),
     "redirect": ("a timer sets location to a URL the server redirects (302); never touched", (False, False)),
-    "typed": ("an address typed in the bar; the page was never touched", (False, False)),
+    # Chrome gives Cmd+L to the page first, and that alone makes the page one the user has touched.
+    "typed": ("Cmd+L and an address; the page was never clicked", (None, True)),
+    "typed_mouse": ("a click in the address bar and an address; the page was never touched", (False, False)),
     "typed_touched": ("an address typed in the bar, after a real click on the page", (None, True)),
     "reload": ("the Reload button", None),
     "back": ("the Back button", None),
@@ -190,6 +192,8 @@ class Hold(agree.Agree):
             do = go("alpha")
         elif row == "typed":
             do = lambda: self.type_address(B)  # noqa: E731
+        elif row == "typed_mouse":
+            do = lambda: self.type_address(B, mouse=True)  # noqa: E731
         elif row == "typed_touched":
             do = lambda: (self.click_page(), time.sleep(1), self.type_address(B))  # noqa: E731
         elif row == "reload":
