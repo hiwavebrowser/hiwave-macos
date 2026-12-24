@@ -92,6 +92,8 @@ struct Mask {
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Work {
     pub rasterized: u64,
+    /// Of those, made at less than their size.
+    pub rough: u64,
     pub texels: u64,
     /// What it cost, in the units of `WORK_PER_FRAME`.
     pub spent: u64,
@@ -202,6 +204,7 @@ impl PathMasks {
             };
             rasterize(shape, place, window, self.saved.max(WORK_FLOOR))
         }?;
+        self.work.rough += u64::from(raster.rough);
         // One too costly for all that can be saved up is not tried again.
         raster.rough &= self.saved < WORK_SAVED;
         self.saved = self.saved.saturating_sub(raster.work);

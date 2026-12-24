@@ -3246,7 +3246,9 @@ impl Renderer {
             }
         }
         let work = self.path_masks.work;
-        (self.stats.path_masks_rasterized, self.stats.path_mask_texels) = (work.rasterized, work.texels);
+        self.stats.path_masks_rasterized = work.rasterized;
+        self.stats.path_masks_rough = work.rough;
+        self.stats.path_mask_texels = work.texels;
     }
 
     /// Write the masks made since the last call to the atlas. A slot drawn from in this frame is never written
