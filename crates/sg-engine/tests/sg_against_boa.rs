@@ -934,6 +934,66 @@ fn a_static_field_on_a_frozen_class_throws() {
     assert_eq!(got.as_deref(), Ok("# throw TypeError\n"));
 }
 
+/// Private names: fields, methods and accessors, on an object and on the class, `#x in o`, a name that is new
+/// each time its class is made, and what a program can and cannot see of them.
+const PRIVATE_NAMES: &[&str] = &[
+    "class A { #x = 1; #y; get() { return this.#x; } set(v) { this.#x = v; return this; } y() { return this.#y; } } var a = new A(); print(a.get(), a.y(), a.set(5).get(), Object.keys(a).length, Object.getOwnPropertyNames(a).length, a.hasOwnProperty('#x'), '#x' in a, a['#x']);",
+    "class A { #m() { return this === a ? 'self' : 'other'; } #n(p, q) { return p + q; } call() { return this.#m() + this.#n(1, 2); } same(o) { return this.#m === o.#m; } kind() { return typeof this.#m; } write() { try { this.#m = 1; } catch (e) { return e.name; } return 'written'; } } var a = new A(); print(a.call(), a.same(new A()), a.kind(), a.write());",
+    "class A { #v = 1; get #g() { return this.#v; } set #g(x) { this.#v = x * 2; } get #ro() { return 'ro'; } set #wo(x) { this.#v = x; } run() { var out = [this.#g]; this.#g = 5; out.push(this.#g, this.#ro); try { this.#ro = 1; } catch (e) { out.push(e.name); } try { out.push(this.#wo); } catch (e) { out.push(e.name); } this.#wo = 9; out.push(this.#v); return out.join(); } } print(new A().run());",
+    "class A { static #count = 0; static #bump() { return ++A.#count; } static get #twice() { return A.#count * 2; } static set #twice(v) { A.#count = v / 2; } static run() { var out = [A.#bump(), A.#bump(), A.#twice]; A.#twice = 20; out.push(A.#count, this.#count); return out.join(); } } print(A.run(), Object.getOwnPropertyNames(A).join());",
+    "class A { #x = 1; static has(o) { return #x in o; } static read(o) { try { return o.#x; } catch (e) { return e.name; } } static write(o) { try { o.#x = 2; return 'written'; } catch (e) { return e.name; } } } print(A.has(new A()), A.has({}), A.has(A), A.read(new A()), A.read({}), A.write({}), A.read(Object.create(new A()))); try { A.has(1); } catch (e) { print(e.name); } try { A.read(null); } catch (e) { print(e.name); } try { A.read(1); } catch (e) { print(e.name); }",
+    "function make() { return class { #x = 1; static has(o) { return #x in o; } static read(o) { return o.#x; } }; } var A = make(), B = make(); var a = new A(); print(A.has(a), B.has(a), A.read(a)); try { B.read(a); } catch (e) { print(e.name); } var list = []; for (var i = 0; i < 3; i++) list.push(class { #v = i; static v(o) { return o.#v; } static has(o) { return #v in o; } }); var o1 = new list[1](); print(list[1].v(o1), list[0].has(o1), list[2].has(o1), list[1].has(o1));",
+    "class A { #x = 1; freeze() { Object.freeze(this); this.#x = 2; return this.#x; } bump() { this.#x += 10; this.#x++; ++this.#x; this.#x--; this.#x *= 2; return this.#x; } post() { return [this.#x++, this.#x--, this.#x].join(); } } var a = new A(); print(a.bump(), a.post(), a.freeze(), Object.isFrozen(a));",
+    "class A { #x = null; #y = 0; #z = 5; run() { this.#x ??= 'set'; this.#y ||= 'or'; this.#z &&= 'and'; this.#x ??= 'again'; return [this.#x, this.#y, this.#z].join(); } } print(new A().run());",
+    "function Base(o) { return o; } class A extends Base { #p = 5; static get(o) { return o.#p; } static has(o) { return #p in o; } } var plain = {}; new A(plain); print(A.get(plain), A.has(plain), Object.keys(plain).length); try { new A(plain); print('twice'); } catch (e) { print(e.name); } var arr = [1, 2]; new A(arr); print(A.get(arr), arr.length, Object.keys(arr).join()); var f = function () {}; new A(f); print(A.get(f));",
+    "function Base(o) { return o; } class A extends Base { #m() { return 'm'; } static call(o) { return o.#m(); } } var plain = {}; new A(plain); print(A.call(plain)); try { new A(plain); print('twice'); } catch (e) { print(e.name); }",
+    "class Outer { #x = 'outer'; static make() { return class Inner { #x = 'inner'; static read(o) { return o.#x; } static has(o) { return #x in o; } }; } static read(o) { return o.#x; } } var Inner = Outer.make(); var o = new Outer(), i = new Inner(); print(Outer.read(o), Inner.read(i), Inner.has(o)); try { Inner.read(o); } catch (e) { print(e.name); } try { Outer.read(i); } catch (e) { print(e.name); }",
+    "class Outer { #x = 'outer'; #y = 'y'; inner() { var self = this; return class { #y = 'inner y'; read() { return self.#x + ' ' + this.#y; } other() { try { return self.#y; } catch (e) { return e.name; } } }; } } var I = new Outer().inner(); print(new I().read(), new I().other());",
+    "class A { #x = 1; arrow() { return (() => this.#x)(); } nested() { var self = this; function f() { return self.#x; } return f(); } later() { var self = this; return function () { return self.#x += 1; }; } } var a = new A(); var later = a.later(); print(a.arrow(), a.nested(), later(), later());",
+    "var log = []; class A { #a = (log.push('a'), 1); b = (log.push('b'), this.#a + 1); #c = (log.push('c'), this.b + this.#a); static #s = (log.push('s'), 's'); read() { return [this.#a, this.b, this.#c].join(); } } log.push('made'); print(new A().read(), log.join());",
+    "class A { a = this.early(); #late = 1; early() { try { return this.#late; } catch (e) { return e.name; } } has() { return #late in this; } } var a = new A(); print(a.a, a.has());",
+    "class P { constructor() { this.seen = this.peek(); } peek() { return 'parent'; } } class C extends P { #own = 'ready'; peek() { try { return this.#own; } catch (e) { return e.name; } } } var c = new C(); print(c.seen, c.peek());",
+    "class P { #p = 'p'; readP() { return this.#p; } static hasP(o) { return #p in o; } } class C extends P { #c = 'c'; readC() { return this.#c + this.readP(); } static hasC(o) { return #c in o; } } var c = new C(), p = new P(); print(c.readC(), P.hasP(c), C.hasC(c), C.hasC(p), P.hasP(p));",
+    "class P { greet() { return 'hello'; } static greet() { return 'static hello'; } } class C extends P { #m() { return super.greet() + ' m'; } static #s() { return super.greet() + ' s'; } get #g() { return super.greet() + ' g'; } run() { return this.#m() + ', ' + this.#g; } static run() { return C.#s(); } } print(new C().run(), C.run());",
+    "class A { #m() {} get #g() { return 1; } set #g(v) {} static #s() {} #f = function () {}; #a = () => {}; #k = class {}; names() { var d = Object.getOwnPropertyDescriptor; return [this.#m.name, A.#s.name, this.#f.name, this.#a.name, this.#k.name].join(); } static s() { return A.#s.name; } } print(new A().names(), A.s());",
+    "class A { static #m() { return 'static m'; } static #f = 'static f'; static call() { return this.#m(); } static field() { return this.#f; } } class B extends A {} print(A.call(), A.field()); try { B.call(); } catch (e) { print(e.name); } try { B.field(); } catch (e) { print(e.name); }",
+    "var log = []; class A { #x = 1; static write(o) { try { o.#x = (log.push('value'), 2); } catch (e) { log.push(e.name); } } static call(o) { try { o.#m((log.push('argument'), 1)); } catch (e) { log.push(e.name); } } #m() {} static target() { try { (log.push('object'), null).#x; } catch (e) { log.push(e.name); } } } A.write({}); A.call({}); A.target(); print(log.join());",
+    "class A { #x = 7; static read(o) { return o?.#x; } static deep(o) { return o?.a?.#x; } static call(o) { return o?.#m(); } #m() { return 'called'; } } var a = new A(); print(A.read(a), A.read(null), A.read(undefined), A.deep({ a: a }), A.deep({}), A.call(a), A.call(null)); try { A.read({}); } catch (e) { print(e.name); }",
+    "class A { #m() { return this; } static pull(o) { return o.#m; } } var m = A.pull(new A()); print(m.call(5) === 5, typeof m, m.call('s'), (function () { 'use strict'; return m(); })());",
+    "class A { #x = 1; static swap(a, b) { var t = a.#x; a.#x = b.#x; b.#x = t; } static of(v) { var a = new A(); a.#x = v; return a; } get x() { return this.#x; } } var p = A.of('p'), q = A.of('q'); A.swap(p, q); print(p.x, q.x, new A().x);",
+    "class A { #x; constructor(x) { this.#x = x; } equals(o) { return #x in o && this.#x === o.#x; } } print(new A(1).equals(new A(1)), new A(1).equals(new A(2)), new A(1).equals({}));",
+    "class A { static #x = 1; static m() { return class B { static read() { return A.#x; } static #x = 2; static own() { return B.#x; } }; } } var B = A.m(); print(B.own()); try { print(B.read()); } catch (e) { print(e.name); }",
+    "class A { #a = 1; #b = 2; sum() { var t = 0; for (var i = 0; i < 100; i++) t += this.#a + this.#b; return t; } } print(new A().sum());",
+    "class A { #v = 1; get value() { return this.#v; } set value(n) { this.#v = n; } } var a = new A(); a.value = 3; var o = Object.create(a); try { o.value; } catch (e) { print(e.name); } print(a.value, Object.getOwnPropertyNames(A.prototype).join());",
+];
+
+#[test]
+fn private_names_answer_as_the_fork_does() {
+    same(PRIVATE_NAMES.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// Where the fork is wrong about a private name, with the answers of Chrome for Testing 148.0.7778.216: an object
+/// that cannot be extended still takes a private field (the fork throws), and a field that writes a private static
+/// of its class (the fork gives no answer).
+const PRIVATE_NAMES_AS_CHROME: &[(&str, &str)] = &[
+    (
+        "function Base(o) { return o; } class A extends Base { #p = 5; static has(o) { return #p in o; } } var fixed = Object.preventExtensions({}); try { new A(fixed); print('added', A.has(fixed)); } catch (e) { print(e.name, A.has(fixed)); } var frozen = Object.freeze({}); try { new A(frozen); print('added', A.has(frozen)); } catch (e) { print(e.name, A.has(frozen)); }",
+        "added true\nadded true\n# ok\n",
+    ),
+    (
+        "var A = class { static #made = 0; #id = ++A.#made; static count() { return A.#made; } id() { return this.#id; } }; var a = new A(), b = new A(); print(a.id(), b.id(), A.count());",
+        "1 2 2\n# ok\n",
+    ),
+];
+
+#[test]
+fn private_names_answer_as_chrome_does_where_the_fork_is_wrong() {
+    for (source, expected) in PRIVATE_NAMES_AS_CHROME {
+        let got = on_script_thread(move || SgEngine::new().try_run(source).map(|o| o.render()));
+        assert_eq!(got.as_deref(), Ok(*expected), "{source}");
+    }
+}
+
 /// The order an object's properties come in: every built-in object's own names, the global object's (the built-in
 /// globals, then `print`, then the program's functions and its `var`s as written), and what `for-in` and
 /// `Object.keys` make of a built-in property turned enumerable. The order is the fork's; Chrome keeps a function's
