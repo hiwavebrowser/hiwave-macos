@@ -5006,11 +5006,6 @@ impl Engine {
         }
     }
 
-    /// Preload an image (non-blocking).
-    pub fn preload_image(&self, url: Url) {
-        self.lctx.image_manager.preload(url);
-    }
-
     /// The decode threads' manager. It holds no page's images: [`Self::is_image_cached`] asks those.
     pub fn image_manager(&self) -> Arc<ImageManager> {
         self.lctx.image_manager.clone()
