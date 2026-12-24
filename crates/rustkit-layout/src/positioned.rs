@@ -1028,7 +1028,8 @@ impl LayoutBox {
     /// Lay out the absolute boxes in and under this one, each by its containing block, from the
     /// outside in: a containing block that is itself absolute has its place and size by then.
     pub(crate) fn lay_out_absolute_boxes(&mut self) {
-        if !RootWalks::come() {
+        // A fixed box that still waits has no size to hold them: `reanchor_fixed_boxes` walks it.
+        if !RootWalks::come() || self.awaits_containing_block {
             return;
         }
         if self.is_abspos_containing_block() {

@@ -1979,7 +1979,11 @@ impl layout_ctx::LayoutCtx {
             // other (CSS 2.1 §10.1), and its `min-height` counts: a footer at its bottom.
             if let Some(html) = html_style.as_ref().filter(|s| s.position != rustkit_css::Position::Static) {
                 root_box.style.position = rustkit_css::Position::Relative;
-                root_box.style.min_height = html.min_height.clone();
+                // A percentage is of the viewport; as `vh`, incremental layout can read it too.
+                root_box.style.min_height = match html.min_height {
+                    rustkit_css::Length::Percent(p) => rustkit_css::Length::Vh(p),
+                    ref other => other.clone(),
+                };
             }
             // Percentage heights on body resolve against html's height
             // (CSS 2.1 §10.5), which the anonymous root stands in for.

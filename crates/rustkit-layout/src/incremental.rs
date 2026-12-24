@@ -357,6 +357,7 @@ fn layout_at_old_position(
     nb.layout_with_collapse_in(&cb, &mut margins, &mut FloatContext::new(), None);
     nb.lay_out_absolute_boxes();
     drop(walks);
+    debug_assert!(!LayoutBox::any_awaits_containing_block(&nb), "an out-of-flow box was not laid out by its containing block");
     // The root pass's relative offsets, for what is under the box (its own
     // is in the old position it took).
     if !matches!(
