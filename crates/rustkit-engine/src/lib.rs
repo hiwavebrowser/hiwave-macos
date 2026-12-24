@@ -356,6 +356,9 @@ mod script_net_t7_tests;
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
 #[cfg(test)]
+#[path = "tests/frame_window_tests.rs"]
+mod frame_window_tests;
+#[cfg(test)]
 #[path = "tests/frames_stage2_tests.rs"]
 mod frames_stage2_tests;
 #[cfg(test)]
