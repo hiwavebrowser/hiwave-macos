@@ -2084,7 +2084,7 @@ impl DocState {
             }
         }
         let base = match &self.document {
-            Some(document) => document_base_url(document, self.url.as_ref()),
+            Some(document) => document_base_url(document, self.inherited_base.as_ref().or(self.url.as_ref())),
             None => self.url.clone(),
         };
         *self.base_url_cache.borrow_mut() = Some((generation, self.url.clone(), base.clone()));
@@ -2093,6 +2093,8 @@ impl DocState {
 }
 
 struct DocState {
+    /// The base an `about:blank` or `srcdoc` frame inherits from its page.
+    inherited_base: Option<Url>,
     url: Option<Url>,
     /// For a frame's document with no URL of its own (`about:`): the URL of the nearest document above it that
     /// has one, whose origin it has.
@@ -4344,6 +4346,7 @@ impl Engine {
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
+                inherited_base: None,
                 creator_url: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),

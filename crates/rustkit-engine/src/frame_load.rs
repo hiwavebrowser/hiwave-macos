@@ -194,6 +194,7 @@ impl Engine {
             }
             (child, document, width, height)
         };
+        let base = if blank { self.views.get(&id).and_then(|v| v.base_url()) } else { None };
         // The frame's own page state, offscreen, at its viewport.
         let bounds = Bounds { x: 0, y: 0, width: width.round().max(1.0) as u32, height: height.round().max(1.0) as u32 };
         let Ok(fid) = self.insert_offscreen_view(bounds) else {
@@ -220,6 +221,7 @@ impl Engine {
         if let Some(frame) = self.views.get_mut(&fid) {
             frame.canvases = Some(child.canvas_source());
             frame.doc.url = Some(target.clone());
+            frame.doc.inherited_base = base.clone();
             frame.doc.creator_url = creator_url;
             frame.doc.document = Some(document.clone());
             frame.doc.header_referrer_policy = headers
@@ -272,7 +274,7 @@ impl Engine {
             // The live turn's link check asks for them again.
             Err(e) => debug!(error = %e, "frames: the frame's stylesheets did not start"),
         }
-        let feed = if was_adopted { None } else { self.fetch_page_scripts(fid, &target, policy) };
+        let feed = if was_adopted { None } else { self.fetch_page_scripts(fid, base.as_ref().unwrap_or(&target), policy) };
         if let Some(frame) = self.views.get_mut(&fid) {
             frame.frame_load = Some(FrameLoad { feed, until, initial: request.initial, quiet: request.quiet });
         }
