@@ -1845,16 +1845,22 @@ class Driver:
                     and self.names(folder) == [], "%s %s" % (json.dumps(failed), self.names(folder)))
 
         folder = self.dl2_open(c, slow)
-        self.dl2_wait("in_progress")
+        arriving = self.dl2_wait("in_progress")
+        time.sleep(1.0)
+        self.capture(c, "before-quit")
         proc = self.app.proc
         # The app's menu, first after Apple's, and its Quit name the running program: "HiWave" in the app bundle, the binary here.
         _, bar = self.hw("menu", proc.pid, "?", "?")
         app_menu = next((m for m in bar.get("menus", []) if m and m != "Apple"), "HiWave")
         _, menu = self.hw("menu", proc.pid, app_menu, "?")
         quit_item = next((i for i in menu.get("items", []) if i.startswith("Quit")), "Quit HiWave")
+        # Looked at before the press: the app may be gone, and the file with it, when the press returns.
+        part = folder / "dl1_big.zip.hwdownload"
+        held, size = self.names(folder), part.stat().st_size if part.is_file() else 0
+        self.expect(c, "the file is still arriving when Quit is pressed", bool(arriving) and 0 < size < 50000000 and
+                    held == ["dl1_big.zip", "dl1_big.zip.hwdownload"], "%d bytes, %s" % (size, held))
         code, pressed = self.hw("menu", proc.pid, app_menu, quit_item)
-        self.expect(c, "the menu's Quit was pressed while the file arrives", code == 0 and
-                    self.names(folder) == ["dl1_big.zip", "dl1_big.zip.hwdownload"], "%s %s" % (pressed, self.names(folder)))
+        self.expect(c, "the menu's Quit was pressed", code == 0, str(pressed))
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
