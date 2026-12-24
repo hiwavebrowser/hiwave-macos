@@ -10,6 +10,7 @@ Run: python3 scripts/tests/test_gate_smoke_poll.py
 """
 import argparse
 import fcntl
+import json
 import os
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "gate"))
@@ -105,6 +107,8 @@ class Plan(unittest.TestCase):
         (q / "done" / "smoke4-cccccccc-w.cmd").write_text("")   # finished: moved after EXIT
         (q / "done" / "smoke4-cccccccc-w.log").write_text("x\nEXIT 0 2026-12-21 08:00:00\n")
         self.assertEqual(sp.ours(q)[1], {"smoke5-aaaaaaaa-w", "smoke6-bbbbbbbb-w"})
+        (q / "smoke7-cccccccc-w2.cmd").write_text("x")   # waiting again for a covered window: it still holds its build and its slot
+        self.assertIn("smoke7-cccccccc-w2", sp.ours(q)[1])
         queue, _ = sp.plan([pr(1, A)], lambda sha: False, *sp.ours(q), cap=2)
         self.assertEqual(queue, [])
 
@@ -253,6 +257,78 @@ class Poll(unittest.TestCase):
         self.assertEqual(got, [])   # too recent
         sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=now)
         self.assertEqual([(sha, state) for sha, state, _ in got], [(A, "error")])
+
+    def test_the_job_of_a_live_group_stands_for_its_members_own(self):
+        """On 2026-12-23 two members of a running group got "smoke job lost": their own checks had run before."""
+        sp.limits.get = lambda key: 10 ** 9
+        got, q = self.posted(), self.tmp / "q"
+        (q / "done").mkdir()
+        (self.tmp / "groups").mkdir()
+        (self.tmp / "groups/g1.json").write_text(json.dumps({"name": "g1", "members": [{"pr": 11, "kind": "full", "head": A}, {"pr": 13, "kind": "full", "head": C}]}))
+        own = q / "lanes" / (sp.job_name(11, A) + ".cmd.grouped")
+        now = sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0))
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+
+        def poll(said):
+            got.clear()
+            self.statuses[A] = [{"context": sp.CONTEXT, "state": "pending", "description": said, "updated_at": "2026-12-21T08:00:00Z"}]
+            sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=now)
+            return [(sha, state, desc) for sha, state, desc in got]
+        for ran_before in (False, True):
+            if ran_before:
+                (q / "done" / (sp.job_name(11, A) + ".log")).write_text("EXIT 1\n")
+            for job in ("lanes/smk-g1-aaaaaaaa.cmd", "lanes/running/smk-g1-aaaaaaaa.cmd", "lanes/running/smokeg1-aaaaaaaa-bbbbbbbb-rustkit-engine-s1.cmd",
+                        "lanes/smk-g1-aaaaaaaa-find.cmd", "smokeg1-aaaaaaaa-w.cmd", "lanes/smk-g1b-aaaaaaaa.cmd"):
+                (q / job).write_text("")
+                for said in ("queued on aftermath in group g1: #11 #13", "g1, 2 members: running: build and suites", "queued on aftermath"):
+                    self.assertEqual(poll(said), [], (job, said, ran_before))
+                (q / job).unlink()
+        # a reboot leaves the job in running/ with a dead pid: the lane runner queues it again, so it is not gone yet
+        left = [q / "lanes/running/smk-g1-aaaaaaaa.cmd", q / "lanes/running/smk-g1-aaaaaaaa.pid"]
+        left[0].write_text("")
+        left[1].write_text("1 %d\n" % dead.pid)
+        own.write_text("x")
+        self.assertEqual((poll("g1, 2 members: running: build and suites"), own.exists()), ([], True))
+        for f in left:
+            f.unlink()
+        # the job is gone: the member's own check goes back to the queue, or the head says that it has none
+        self.assertEqual(poll("g1, 2 members: running: build and suites"), [(A, "pending", "own check queued again; the job of g1 is gone")])
+        self.assertEqual((own.exists(), own.with_suffix("").exists()), (False, True))
+        own.with_suffix("").unlink()
+        self.assertEqual(poll("queued on aftermath in group g1: #11 #13"), [(A, "error", "not checked, queue it by itself: the job of g1 is gone")])
+        self.assertEqual([(state, desc[:14]) for _, state, desc in poll("queued on aftermath")], [("error", "smoke job lost")])   # its own check, as before
+
+    def test_a_held_job_waits_for_six_hours_and_is_lost_then(self):
+        """Someone set it aside as .cmd.held (2026-12-24: the poll took a held group for lost after 15 min)."""
+        sp.limits.get = lambda key: 10 ** 9
+        got, q = self.posted(), self.tmp / "q"
+        (q / "done").mkdir()
+        (self.tmp / "groups").mkdir()
+        (self.tmp / "groups/g1.json").write_text(json.dumps({"name": "g1", "members": [{"pr": 11, "kind": "full", "head": A}]}))
+        clock, said = sp.time.time, []
+
+        def poll(desc, hours):
+            got.clear()
+            said.clear()
+            self.statuses[A] = [{"context": sp.CONTEXT, "state": "pending", "description": desc, "updated_at": "2026-12-21T08:00:00Z"}]
+            with mock.patch.object(sp.time, "time", lambda: clock() + hours * 3600), mock.patch.object(sp, "say", said.append):
+                sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0)))
+            return [(state, d[:14]) for _, state, d in got]
+        for job, desc, lost in (("lanes/smk-g1-aaaaaaaa.cmd", "queued on aftermath in group g1: #11 #13", "not checked, q"),
+                                ("smokeg1-aaaaaaaa-w.cmd", "g1, 2 members: 9 tests green in 1m00s; real window queued", "not checked, q"),
+                                (sp.window_name(11, A) + ".cmd", "9 tests green in 1m00s; real window queued", "smoke job lost"),
+                                ("lanes/" + sp.job_name(11, A) + ".cmd", "queued on aftermath", "smoke job lost")):
+            with self.subTest(job):
+                f = q / job
+                f.write_text("")
+                os.utime(f, (0, 0))   # its place in the queue: older than any limit
+                held = f.rename(q / (job + ".held"))
+                self.assertEqual((poll(desc, 0), poll(desc, 5.9)), ([], []))
+                self.assertFalse(any(f.stem in n for n in sp.ours(q)[1]))   # no slot, and its PR is not busy
+                self.assertEqual(poll(desc, 6.1), [("error", lost)])
+                self.assertIn("held by hand for 6.1 h (limit 6)", " ".join(said))
+                held.unlink()
 
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
         sp.limits.get = lambda key: 10 ** 9

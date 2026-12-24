@@ -152,14 +152,14 @@ reproduced here.
 
 ## 3. Vendored and modified source
 
-`third_party/boa_engine`, `third_party/boa_parser`, `third_party/boa_ast` and
+`third_party/boa_engine`, `third_party/boa_parser`, `third_party/boa_ast`, `third_party/boa_string` and
 `third_party/boa_gc` started as the crates.io 0.22.0 releases of the Boa JavaScript engine (upstream
 `boa-dev/boa` at `337a3668`) and are wired in through `[patch.crates-io]`.
 
-**All four are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
+**All five are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
 in the source and each patch is described in
 `third_party/boa_engine/PATCHES.md` (which also covers the `boa_parser` and
-`boa_ast` changes) and `third_party/boa_gc/PATCHES.md`: a cross-thread interrupt and its follow-ups, recursion
+`boa_ast` changes), `third_party/boa_string/PATCHES.md` and `third_party/boa_gc/PATCHES.md`: a cross-thread interrupt and its follow-ups, recursion
 and native-stack limits, V8's sort order, evaluation-order and
 temporal-dead-zone fixes, interpreter statistics and performance paths, among
 others. They are not the software Boa published; do not report their
@@ -267,7 +267,7 @@ instead.
 - **boa_interner 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
 - **boa_macros 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **boa_parser 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_parser` and modified by HiWave, see section 3]
-- **boa_string 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
+- **boa_string 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_string` and modified by HiWave, see section 3]
 - **brotli-decompressor 6.1.0** (declared `BSD-3-Clause/MIT`). Copyright (c) 2016 Dropbox, Inc. <https://github.com/dropbox/rust-brotli-decompressor>
 - **bytemuck 1.25.2** (declared `Zlib OR Apache-2.0 OR MIT`). Copyright (c) 2019 Daniel "Lokathor" Gee. <https://github.com/Lokathor/bytemuck>
 - **bytemuck_derive 1.10.2** (declared `Zlib OR Apache-2.0 OR MIT`). Copyright (c) 2019 Daniel "Lokathor" Gee. <https://github.com/Lokathor/bytemuck> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]

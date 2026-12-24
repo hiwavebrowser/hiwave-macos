@@ -43,6 +43,7 @@ use crate::{
     lexer::{Error as LexError, InputElement, Token, TokenKind, token::EscapeSequence},
     parser::{
         AllowAwait, AllowReturn, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        cursor::Level,
         expression::{BindingIdentifier, Initializer, PropertyName},
     },
     source::ReadChar,
@@ -116,7 +117,17 @@ where
     type Output = ast::Statement;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Statement)?;
+        Ok(parsed)
+    }
+}
+
+impl Statement {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<ast::Statement> {
         // TODO: add BreakableStatement and divide Whiles, fors and so on to another place.
         let tok = cursor.peek(0, interner).or_abrupt()?;
 
@@ -422,7 +433,17 @@ where
     type Output = ast::StatementListItem;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Own)?;
+        Ok(parsed)
+    }
+}
+
+impl StatementListItem {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<ast::StatementListItem> {
         let tok = cursor.peek(0, interner).or_abrupt()?;
 
         match tok.kind().clone() {
@@ -516,7 +537,17 @@ where
     type Output = ObjectPattern;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Own)?;
+        Ok(parsed)
+    }
+}
+
+impl ObjectBindingPattern {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<ObjectPattern> {
         let start = cursor
             .expect(
                 TokenKind::Punctuator(Punctuator::OpenBlock),
@@ -765,7 +796,17 @@ where
     type Output = ArrayPattern;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Own)?;
+        Ok(parsed)
+    }
+}
+
+impl ArrayBindingPattern {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<ArrayPattern> {
         let start = cursor
             .expect(
                 TokenKind::Punctuator(Punctuator::OpenBracket),

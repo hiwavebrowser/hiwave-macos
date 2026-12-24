@@ -29,6 +29,9 @@ pub mod document_type;
 pub mod download;
 pub mod encoding;
 pub mod fetch_metadata;
+pub mod frame_policy;
+#[cfg(test)]
+mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
 mod mixed_content;
@@ -1495,6 +1498,10 @@ impl Drop for FetchTrace {
         note_fetch(&self.method, &self.url, "-", "cancelled");
     }
 }
+
+#[cfg(test)]
+#[path = "cookie_rules_tests.rs"]
+mod cookie_rules_tests;
 
 #[cfg(test)]
 mod tests {
