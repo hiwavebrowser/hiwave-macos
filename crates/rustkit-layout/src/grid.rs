@@ -2291,6 +2291,7 @@ fn layout_grid_container_in(
         lent_columns.clone(),
         lent_rows.clone(),
         &[],
+        &[],
     );
     // SUBGRID: a row subgrid's items measured taller than the estimates
     // its rows were sized from. Size the rows again with those heights as
@@ -2300,6 +2301,7 @@ fn layout_grid_container_in(
             SUBGRID_RERUNS.with(|n| n.set(n.get() + 1));
         }
         let _depth = pass.percent.then(PercentPassDepth::enter);
+        let reflow = std::mem::take(&mut pass.reflow);
         pass = layout_grid_pass(
             container,
             container_width,
@@ -2308,6 +2310,7 @@ fn layout_grid_container_in(
             lent_columns,
             lent_rows,
             &floors,
+            &reflow,
         );
     }
     if lends_rows {
@@ -2345,6 +2348,9 @@ struct GridPassReport {
     rerun_floors: Option<Vec<f32>>,
     /// The second pass is for a cyclic percentage (not only for subgrids).
     percent: bool,
+    /// The cyclic items a grid inside left its second pass in (`DEFERRED`):
+    /// the second pass lays their subtrees out again, whatever their width.
+    reflow: Vec<usize>,
 }
 
 /// One grid layout of `container` on `lent_*` tracks (SUBGRID), with
@@ -2357,6 +2363,7 @@ fn layout_grid_pass(
     lent_columns: Option<LentTracks>,
     lent_rows: Option<LentTracks>,
     row_floors: &[f32],
+    reflow_items: &[usize],
 ) -> GridPassReport {
     let style = &container.style;
 
@@ -2986,6 +2993,7 @@ fn layout_grid_pass(
     // out once more with its final rows.
     let mut percent_rerun = false;
     let mut cyclic_items: Vec<usize> = Vec::new();
+    let mut deferred_items: Vec<usize> = Vec::new();
     let _deferred_scope = DeferredScope::enter();
     let in_fixed_rows_of = |item_idx: usize| {
         row_spans.get(item_idx).is_some_and(|&(r0, r1)| {
@@ -3279,6 +3287,11 @@ fn layout_grid_pass(
                     grid_item_height, grid_item_y
                 );
 
+                // A grid inside a measured item leaves its second pass to
+                // the layout at the final size (`DEFERRED`); note which
+                // items it was in, for the second pass to lay out again.
+                let deferred_before = cyclic.then(|| DEFERRED.with(|d| d.replace(false)));
+                let reflow_subtree = reflow_items.contains(&item_idx);
                 for grandchild in &mut child.children {
                     // DEBUG: Mark that we've been here by setting a specific height
                     trace!("Phase 9: Processing grandchild with position={:?}", grandchild.position);
@@ -3534,8 +3547,13 @@ fn layout_grid_pass(
                     // rather than a wrong answer. Nothing here is guarded by a
                     // test, because every test written for it stayed green
                     // without it.
-                    let width_changed =
-                        (grandchild.dimensions.content.width - stale_width).abs() > 0.01;
+                    // In a second pass for a cyclic percentage the subtree a
+                    // grid deferred its own second pass in is laid out again
+                    // at the same width: without it the grid kept its
+                    // measured layout (a percentage child in it its content
+                    // height, not its row's).
+                    let width_changed = reflow_subtree
+                        || (grandchild.dimensions.content.width - stale_width).abs() > 0.01;
                     if width_changed
                         && !grandchild.children.is_empty()
                         && !grandchild.style.display.is_flex()
@@ -3687,6 +3705,13 @@ fn layout_grid_pass(
                         + grandchild.dimensions.padding.bottom + grandchild.dimensions.border_with_gutter().bottom;
                     seam_margins.reset();
                     seam_margins.add_margin(grandchild.dimensions.margin.bottom);
+                }
+                if let Some(before) = deferred_before {
+                    let deferred = DEFERRED.with(|d| d.get());
+                    if deferred {
+                        deferred_items.push(item_idx);
+                    }
+                    DEFERRED.with(|d| d.set(before || deferred));
                 }
                 // Record the item's real flowed content height for Phase 9.5.
                 // current_y now stops at the last border-box bottom; the last
@@ -4529,7 +4554,7 @@ fn layout_grid_pass(
                     .max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))
             })
             .collect();
-        return GridPassReport { row_needs, rerun_floors: None, percent: false };
+        return GridPassReport { row_needs, rerun_floors: None, percent: false, reflow: Vec::new() };
     }
     // Another pass changes something only where a row is short of what
     // the subgrids' items need, or where their estimate was over and set
@@ -4569,27 +4594,18 @@ fn layout_grid_pass(
         PERCENT_CAPPED.with(|n| n.set(n.get() + 1));
         PERCENT_CAPPED_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    // PROBE (to remove)
-    if std::env::var_os("RUSTKIT_GRID_PCT_TRACE").is_some() {
-        eprintln!(
-            "GRIDPCT w={:.0} h={:.0} floors={} cyclic={:?} deferred_inside={} measuring={} depth={} needed={}",
-            container.dimensions.content.width,
-            container.dimensions.content.height,
-            row_floors.len(),
-            cyclic_items,
-            deferred_inside,
-            MEASURING.with(|m| m.get()),
-            PERCENT_PASS_DEPTH.with(|d| d.get()),
-            needed
-        );
-    }
     let rerun_floors = if needed {
         PERCENT_RERUNS.with(|n| n.set(n.get() + 1));
         Some((0..grid.rows.len()).map(|i| grid.rows[i].size.max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))).collect())
     } else {
         (off && row_floors.is_empty()).then_some(subgrid_row_needs)
     };
-    GridPassReport { row_needs: Vec::new(), rerun_floors, percent: needed }
+    GridPassReport {
+        row_needs: Vec::new(),
+        rerun_floors,
+        percent: needed,
+        reflow: if needed { deferred_items } else { Vec::new() },
+    }
 }
 
 thread_local! {
