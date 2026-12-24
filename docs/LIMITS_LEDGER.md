@@ -38,6 +38,7 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | layout and geometry | A geometry read in the same task as a write still sees the layout from before the task. | #505 | Synchronous layout inside a task (option H in #476). | yes |
 | layout and geometry | A closed details with no summary child renders nothing instead of a default Details summary. | #508 | Render a default Details summary | yes |
 | layout and geometry | An open details whose summary is not its first child keeps DOM order instead of moving the summary to the top. | #508 | Move the summary to the top of an open details | yes |
+| layout and geometry | Percentage heights in grids nested more than 4 deep keep their auto height (the second pass for a cyclic percentage is capped at 4 nested passes). | #2332 | A grid layout whose cost does not grow with the square of the nesting, so the cap can go. | yes |
 | scrolling | scrollTop/scrollLeft setters and scrollIntoView/scrollTo are not provided. | #494 | Retired by #506 (window and element scroll for script). | yes |
 | scrolling | Element scroll offsets are stored and clamped but not rendered; the engine has no per-element scrolling. | #506 | Per-element scrolling in the engine. | yes |
 | scrolling | scrollIntoView scrolls the window only, not an enclosing scroll container. | #506 | Per-element scroll containers. | yes |

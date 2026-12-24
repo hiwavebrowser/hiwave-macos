@@ -3224,7 +3224,7 @@ fn layout_grid_pass(
                     && percent_base.is_some()
                     && matches!(child.style.height, Length::Auto)
                     && !in_fixed_rows_of(item_idx)
-                    && has_percent_height_child(child);
+                    && has_percent_sized_child(child);
                 percent_rerun |= cyclic;
                 if cyclic {
                     cyclic_items.push(item_idx);
@@ -4687,7 +4687,7 @@ fn percent_children_would_move(item: &LayoutBox) -> bool {
         if !([&s.height, &s.min_height, &s.max_height].into_iter().any(crate::flex::has_percentage)) {
             return false;
         }
-        if has_percent_height_child(c) {
+        if has_percent_sized_child(c) {
             return true;
         }
         let d = &c.dimensions;
@@ -4701,7 +4701,7 @@ fn percent_children_would_move(item: &LayoutBox) -> bool {
 
 /// Whether an in-flow child of `item` has a percentage `height`,
 /// `min-height` or `max-height`.
-fn has_percent_height_child(item: &LayoutBox) -> bool {
+fn has_percent_sized_child(item: &LayoutBox) -> bool {
     item.children.iter().any(|c| {
         c.is_in_flow_child()
             && [&c.style.height, &c.style.min_height, &c.style.max_height]
