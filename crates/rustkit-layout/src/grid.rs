@@ -2981,7 +2981,7 @@ fn layout_grid_pass(
     // out once more with its final rows.
     let mut percent_rerun = false;
     let mut cyclic_items: Vec<usize> = Vec::new();
-    let deferred_before = DEFERRED.with(|d| d.replace(false));
+    let _deferred_scope = DeferredScope::enter();
     let in_fixed_rows_of = |item_idx: usize| {
         row_spans.get(item_idx).is_some_and(|&(r0, r1)| {
             r0 < grid.rows.len() && (r0..r1.clamp(r0 + 1, grid.rows.len())).all(|r| track_is_fixed(&grid.rows[r]))
@@ -4523,9 +4523,6 @@ fn layout_grid_pass(
                     .max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))
             })
             .collect();
-        // A subgrid's rows are its parent's: a grid inside it that left its
-        // pass leaves it to the parent's.
-        DEFERRED.with(|d| d.set(d.get() || deferred_before));
         return GridPassReport { row_needs, rerun_floors: None };
     }
     // Another pass changes something only where a row is short of what
@@ -4557,7 +4554,6 @@ fn layout_grid_pass(
         needed = false;
         DEFERRED.with(|d| d.set(true));
     }
-    DEFERRED.with(|d| d.set(d.get() || deferred_before));
     let rerun_floors = if needed {
         PERCENT_RERUNS.with(|n| n.set(n.get() + 1));
         Some((0..grid.rows.len()).map(|i| grid.rows[i].size.max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))).collect())
@@ -4572,6 +4568,30 @@ thread_local! {
     static MEASURING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// A grid inside a measurement left its second pass to the final layout.
     static DEFERRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a grid item's children are being measured on this thread: a grid
+/// in them leaves its second pass to the layout at the final size, so the
+/// layout memo keeps such results apart from final ones.
+pub(crate) fn measuring() -> bool {
+    MEASURING.with(|m| m.get() > 0)
+}
+
+/// One grid pass's view of `DEFERRED`: it starts clear, and on drop (every
+/// return) what the pass saw is added back to its caller's.
+struct DeferredScope(bool);
+
+impl DeferredScope {
+    fn enter() -> Self {
+        DeferredScope(DEFERRED.with(|d| d.replace(false)))
+    }
+}
+
+impl Drop for DeferredScope {
+    fn drop(&mut self) {
+        let before = self.0;
+        DEFERRED.with(|d| d.set(d.get() || before));
+    }
 }
 
 /// While alive, a grid item's children are being measured (see `MEASURING`).
