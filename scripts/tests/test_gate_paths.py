@@ -441,6 +441,19 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(got, 1)
         self.assertIn("app panicked: h3.app.log; then stopped", self.posts[-1][1])
 
+    def test_a_window_test_that_skips_itself_where_there_is_a_display_is_red(self):
+        real = self.smoke.run
+        def fake(cmd, log, *a, **k):
+            if cmd[0] != "cargo":
+                return real(cmd, log, *a, **k)
+            Path(log).write_text("     Running tests/macos_w.rs (x/macos_w-1)\nskipped: no display in this session\n")
+            return 0, 1.0
+        self.smoke.run = fake
+        self.addCleanup(setattr, self.smoke, "run", real)
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        self.assertEqual(self.run_window_with([ok], window_tests=["test -p x --test macos_w"]), 1)
+        self.assertIn("macos_w skipped itself (skipped: no display in this session)", self.posts[-1][1])
+
     def test_failed_window_tests_are_not_lost_to_a_hid_stop(self):
         ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
         real = self.smoke.run

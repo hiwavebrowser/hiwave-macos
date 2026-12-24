@@ -5,8 +5,11 @@ the driver through HIWAVE_RW_CHECKS; a smoke pass is valid with every smoke chec
 Pure Python standard library only (script-guards CI lane). Run: python3 scripts/tests/test_gate_rw_smoke.py
 """
 import os
+import re
 import sys
+import types
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -14,8 +17,10 @@ sys.path.insert(0, str(GATE))
 sys.path.insert(0, str(GATE.parents[1] / "tools" / "real_window"))
 import config  # noqa: E402
 import driver  # noqa: E402
+import parse  # noqa: E402
 import stages  # noqa: E402
 
+ROOT = GATE.parents[1]
 SEAT = {"display_asleep": False, "screen_locked": False}
 
 
@@ -95,6 +100,74 @@ class Smoke(unittest.TestCase):
         finally:
             stages.rw_pass = orig
             os.environ.pop("HIWAVE_RW_CHECKS", None)
+
+    def tip_stage(self, cargo_text, build_rc=0, rc=0, rw="ok"):
+        """stage_realwindow of a tip run on this checkout, cargo and the driver replaced: (green, notes, commands)."""
+        notes, ran = [], []
+
+        class Ctx:
+            wt = ROOT
+            target = Path("/nonexistent/target")
+            store = types.SimpleNamespace(cargo="cargo")
+            note = log = staticmethod(lambda m, stamp=True: notes.append(m))
+
+            def __init__(self):
+                self.batch, self.logs = batch('rw_set = "smoke"'), {}
+                self.batch.members[0].tip = True
+
+            def cargo(self, name, args, timeout_s=0):
+                ran.append(name)
+                return build_rc
+
+            def sh(self, name, argv, timeout_s=0, env=None, wait=True):
+                ran.append(name)
+                assert not wait, "it would wait for the real-window lock its own pass holds"
+                self.logs[name] = cargo_text(re.findall(r"--test (\S+)", " ".join(argv)))
+                return rc
+
+            def logtext(self, name):
+                return self.logs.get(name, "")
+
+        def rw_pass(ctx, k, first=None):
+            if first and not rw.startswith("held"):
+                first()
+            ran.append("driver")
+            return rw
+        with mock.patch.object(stages, "rw_pass", rw_pass), mock.patch.dict(os.environ):
+            return stages.stage_realwindow(Ctx()), "\n".join(notes), ran
+
+    def test_a_tip_gate_runs_every_window_test_and_a_skip_there_is_red(self):
+        def log(skip="", lost=""):
+            return lambda names: "".join("     Running tests/%s.rs (target/debug/deps/%s-1)\n%s\n" % (
+                n, n, "skipped: no display in this session" if n == skip else "ok: it holds") for n in names if n != lost)
+        ok, notes, ran = self.tip_stage(log())
+        self.assertTrue(ok, notes)
+        self.assertEqual(ran, ["build-windowtests-rustkit-engine", "build-windowtests-rustkit-viewhost",
+                               "windowtests-rustkit-engine", "windowtests-rustkit-viewhost", "driver"])
+        on_disk = sorted(p.stem for c in ("rustkit-engine", "rustkit-viewhost") for p in (ROOT / "crates" / c / "tests").glob("macos_*.rs"))
+        self.assertEqual(sum(map(int, re.findall(r"rc 0, (\d+) tests", notes))), len(on_disk))
+        ok, notes, ran = self.tip_stage(log(skip="macos_live_click"))
+        self.assertFalse(ok)
+        self.assertIn("RED window tests: macos_live_click skipped itself (skipped: no display in this session)", notes)
+        self.assertIn("driver", ran)   # the rest of the window phase still runs
+        self.assertIn("RED window tests: macos_set_bounds did not run", self.tip_stage(log(lost="macos_set_bounds"))[1])
+        self.assertIn("RED window tests: rustkit-engine's do not build", self.tip_stage(log(), build_rc=101)[1])
+        failed = lambda names: log()(names) + "error: 1 target failed:\n    `-p rustkit-engine --test macos_live_click`\n"  # noqa: E731
+        self.assertIn("rc 101, failed: macos_live_click", self.tip_stage(failed, rc=101)[1])
+
+    def test_a_window_nobody_could_use_runs_neither_and_a_batch_does_not_run_them(self):
+        ok, notes, ran = self.tip_stage(lambda names: "", rw="held: the machine was in use for 30 min")
+        self.assertFalse(ok)
+        self.assertIn("HELD rw1", notes)
+        self.assertNotIn("RED window tests", notes)
+        self.assertEqual([r for r in ran if r.startswith("windowtests")], [])
+
+    def test_the_tests_own_words_for_a_skip_are_found_and_other_words_are_not(self):
+        for said in ("skipped: no display in this session", "SKIPPED canvas_gpu: no GPU adapter", "Skipping test: no engine (NoAdapter)",
+                     "SKIP: no GPU adapter", "HIWAVE_GC_POLICY is set: skipped (this test checks the default policy)"):
+            self.assertTrue(parse.SKIP.search(said), said)
+        for said in ("layout-skipped 4, chatter", "ok: clicks in a real window reach the link under them", "the skipper"):
+            self.assertFalse(parse.SKIP.search(said), said)
 
     def test_auto_is_the_smoke_set_and_an_explicit_choice_wins(self):
         for text, want in (("", "smoke"), ('rw_set = "smoke"', "smoke"), ('rw_set = "full"', "full")):
