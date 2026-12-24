@@ -404,11 +404,12 @@ fn dest_to_shield(dest: RequestDestination) -> hiwave_shield::ResourceType {
     use hiwave_shield::ResourceType as R;
     match dest {
         RequestDestination::Document => R::Document,
+        RequestDestination::Iframe => R::Subdocument,
         RequestDestination::Style => R::Stylesheet,
         RequestDestination::Script => R::Script,
         RequestDestination::Image => R::Image,
         RequestDestination::Font => R::Font,
-        RequestDestination::Other | RequestDestination::Iframe => R::Other,
+        RequestDestination::Other => R::Other,
         RequestDestination::Video | RequestDestination::Audio => R::Media,
         // Filter lists key script requests on `$xmlhttprequest`; fetch() is
         // the same class of request.
@@ -564,6 +565,8 @@ mod tests {
             referrer_policy: Default::default(),
             destination,
             mode: None,
+            container: Default::default(),
+            image_set: false,
             is_replay_proxied: false,
             user_activation: false,
         }
@@ -632,6 +635,31 @@ mod tests {
             dest_to_shield(RequestDestination::Xhr),
             hiwave_shield::ResourceType::Xhr
         ));
+    }
+
+    /// A frame's document is what the lists call `$subdocument`: such a rule applies to it, and one for another type or
+    /// one that leaves frames out does not.
+    #[test]
+    fn a_frames_document_is_filtered_as_a_subdocument() {
+        let shield = hiwave_shield::AdBlocker::with_rules(&[
+            "||frames-only.example^$subdocument",
+            "||no-frames.example^$~subdocument",
+            "||other-only.example^$other",
+            "||every-type.example^",
+            "@@||allowed.example/embed^$subdocument",
+            "||allowed.example^",
+        ]);
+        let page = Url::parse("https://news.example/").unwrap();
+        let blocked = |url: &str, dest| shield.should_block(&Url::parse(url).unwrap(), &page, dest_to_shield(dest));
+        use RequestDestination as D;
+        assert!(blocked("https://frames-only.example/ad", D::Iframe));
+        assert!(!blocked("https://frames-only.example/ad", D::Script));
+        assert!(!blocked("https://no-frames.example/player", D::Iframe));
+        assert!(blocked("https://no-frames.example/player", D::Script));
+        assert!(!blocked("https://other-only.example/x", D::Iframe));
+        assert!(blocked("https://every-type.example/x", D::Iframe));
+        assert!(!blocked("https://allowed.example/embed", D::Iframe), "an exception for frames");
+        assert!(blocked("https://allowed.example/embed", D::Script));
     }
 
     #[test]
@@ -714,8 +742,8 @@ mod tests {
             eprintln!("NOTE: no cached EasyList: this run proves the defaults-only fallback, not the union");
         }
         assert!(ask("https://doubleclick.net/pagead.js", R::Script).is_some(), "the bare floor host is blocked");
-        assert!(ask("https://www.google.com/recaptcha/api2/aframe", R::Other).is_none(), "a captcha frame is allowed");
-        assert!(ask("https://www.google.com/recaptcha/api2/anchor?k=1", R::Other).is_none(), "the reCAPTCHA anchor is allowed");
+        assert!(ask("https://www.google.com/recaptcha/api2/aframe", R::Subdocument).is_none(), "a captcha frame is allowed");
+        assert!(ask("https://www.google.com/recaptcha/api2/anchor?k=1", R::Subdocument).is_none(), "the reCAPTCHA anchor is allowed");
         assert!(ask("https://hcaptcha.com/1/api.js", R::Script).is_none(), "hCaptcha is allowed");
         assert!(ask("https://connect.facebook.net/en_US/sdk.js", R::Script).is_none(), "the Facebook SDK is allowed");
         assert!(ask("https://news.example/app.js", R::Script).is_none(), "a first-party script is allowed");

@@ -32,6 +32,10 @@ mod new_tab_focus_tests;
 mod session_storage_tab_tests;
 // Per-site shield exceptions from the shield button's panel.
 mod shield_panel_tests;
+// The toolbar's panels open under the toolbar, inside the window.
+mod toolbar_panel_tests;
+// COOKIE-LOCK: the bar about the saved cookies.
+mod cookie_notice_tests;
 
 /// chrome.html on a headless engine view, as the app's chrome view.
 struct HeadlessChrome {

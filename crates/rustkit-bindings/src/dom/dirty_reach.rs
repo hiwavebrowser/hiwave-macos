@@ -159,7 +159,7 @@ pub fn paint_property_reads(property: &str, old: Option<&str>, new: Option<&str>
         let establishes = |v: Option<&str>| {
             v.is_some_and(|v| {
                 let v = v.trim().to_ascii_lowercase();
-                !v.is_empty() && v != "none" && !v.contains("var(") && !v.contains("inherit") && !v.contains("unset")
+                !v.is_empty() && v != "none" && !v.contains("var(") && !v.contains("env(") && !v.contains("inherit") && !v.contains("unset")
                     && !v.contains("initial") && !v.contains("revert")
             })
         };

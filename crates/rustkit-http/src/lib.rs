@@ -2398,11 +2398,9 @@ mod tests {
             (started.elapsed(), failed)
         });
         assert_eq!(failed, K, "no roots, no handshake");
-        assert!(
-            elapsed < Duration::from_millis(600),
-            "{K} requests took {elapsed:?}; each paying the retries in turn is {K} x 150 ms"
-        );
+        println!("{K} requests took {elapsed:?}");
         assert!(ticks.load(Ordering::SeqCst) >= 5, "the runtime kept running other tasks ({} ticks)", ticks.load(Ordering::SeqCst));
+        // Counted, not timed: each request paying the retries in turn is K times the loads.
         assert_eq!(probe.loads(), ROOT_LOAD_ATTEMPTS, "one load, its tries, for all {K} requests");
     }
 

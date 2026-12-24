@@ -9,6 +9,7 @@ Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure
 3: started and not waited for (--no-wait). Hosted runners are shared with the PR checks: a new run cancels your
 branch's older queued run of the same suites, a branch has at most two runs queued, nothing starts while
 a PR check waits for an ubuntu runner or more than 10 suite runs are queued, and a suite on macOS needs --mac-reason. Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
+A job GitHub never found a machine for ("not acquired") is NO MACHINE, not a failure; it is started again once.
 """
 import argparse
 import calendar
@@ -31,26 +32,21 @@ ARGS = {"rustkit-engine": "--features headless --lib", "hiwave-app": "--features
         "rustkit-flight": "--features enabled"}
 MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustkit-viewhost", "rustkit-compositor",
        "rustkit-media", "parity-capture"}
-# Tests that fail on ubuntu, on a develop that is green on macOS (measured 2026-12-21). Reported apart
-# and not counted: ubuntu cannot judge them. By their names it is the fonts; a_system_face_is_probed_off_the_layout_thread
-# fails only in some runs, cause unknown. Tests under cfg(macos) do not exist there at all. Use <crate>@mac.
-UBUNTU_CANNOT_JUDGE = {"rustkit-layout": {
-    "inline_float_tests::a_long_first_run_keeps_its_last_line_open_for_the_next_sibling",
-    "inline_float_tests::a_selects_baseline_is_its_centred_text_line_not_its_bottom_less_the_descent",
-    "inline_float_tests::bare_control_widths_match_chrome",
-    "inline_float_tests::justified_wrapped_lines_fill_the_container_except_the_last",
-    "paint_list_tests::one_declared_side_does_not_drop_the_ua_part_of_the_other_sides",
-    "paint_list_tests::test_a_styled_drop_down_composes_its_arrow_well_with_author_padding",
-    "paint_list_tests::test_an_emoji_label_lifts_a_styled_buttons_line",
-    "paint_list_tests::test_negative_half_leading_inline_keeps_the_line_baseline",
-    "text::tests::apple_system_is_an_unknown_family_as_in_chrome",
-    "text::tests::the_initial_family_is_chromes_default_font",
-    "text_relayout_memo_tests::each_key_field_changed_alone_misses_and_answers_as_uncached",
-    "word_shape_cache_tests::a_run_longer_than_core_text_kerns_is_shaped_whole",
-    "word_shape_cache_tests::a_system_face_is_probed_off_the_layout_thread",
-    "word_shape_cache_tests::a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts",
-    "word_shape_cache_tests::a_web_font_under_a_family_name_has_its_own_words",
-}}
+# Tests ubuntu cannot judge; the file says why. Reported apart and not counted. Tests under cfg(macos) do not exist
+# there at all. Use <crate>@mac.
+NOT_JUDGED = Path(__file__).with_name("ubuntu_not_judged.txt")
+
+
+def not_judged():
+    """{crate: {test: fails on every run?}} from NOT_JUDGED: `<crate> <test> [sometimes]` a line, # comments."""
+    out = {}
+    for line in NOT_JUDGED.read_text(encoding="utf-8").splitlines():
+        words = line.split("#")[0].split()
+        if words:
+            out.setdefault(words[0], {})[words[1]] = words[2:] != ["sometimes"]
+    return out
+
+
 DRAWS = {"rustkit-engine", "parity-capture"}  # need a (software) GPU on ubuntu
 MAX_QUEUED, MAX_BRANCH_QUEUED, AUDIT_WAIT_MIN = 10, 2, 3
 POLL_S = 120  # every worker shares one API quota (5,000 calls an hour)
@@ -167,13 +163,45 @@ def cancel_replaced(label, key, new):
             print("cancelled your older queued run %s of the same suites" % run, flush=True)
 
 
+def no_machine(job):
+    """Whether GitHub gave this finished job up because no machine was free. It calls that `cancelled`, as it does a
+    job somebody stopped; only the annotation tells them apart."""
+    return job[2] != "success" and "not acquired by Runner" in gh(
+        "api", "repos/%s/check-runs/%s/annotations" % (REPO, job[3]), "--jq", ".[].message", fatal=False)
+
+
+def start_again(run, jobs):
+    """The ids of the jobs started again: those no machine took, once a run, and only if nothing else went wrong (a
+    rerun takes every job that did not succeed, and one that reached its tests is never repeated). None: not yet,
+    GitHub reruns only a run that has ended, and a cache job may still go on."""
+    lost = [j for j in jobs if j[2] != "success"]
+    if not lost or not all(no_machine(j) for j in lost):
+        return set()
+    attempt, status = gh("api", "repos/%s/actions/runs/%s" % (REPO, run), "--jq", '"\\(.run_attempt) \\(.status)"').split()
+    if attempt != "1":
+        return set()
+    if status != "completed":
+        return None
+    r = subprocess.run(["gh", "run", "rerun", str(run), "--failed", "-R", REPO], capture_output=True, text=True)
+    if r.returncode:
+        print("NO MACHINE for %s, and it could not be started again: %s" % (
+            ", ".join(j[0] for j in lost), r.stderr.strip()[:200]), flush=True)
+        return set()
+    print("NO MACHINE for %s: GitHub had none free, no test ran. Started again, once." % ", ".join(j[0] for j in lost),
+          flush=True)
+    return {j[3] for j in lost}
+
+
+def listed(text):
+    """The not-judged tests of this log's crate, {test: fails on every run?}; none for a macOS log."""
+    crate = re.search(r"(?m)^##RS os Linux crate (\S+)", text)
+    return not_judged().get(crate.group(1), {}) if crate else {}
+
+
 def parse(text):
     """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
     out = []
-    skip = set()
-    if "##RS os Linux" in text:
-        crate = re.search(r"(?m)^##RS os Linux crate (\S+)", text)
-        skip = UBUNTU_CANNOT_JUDGE.get(crate.group(1), set())
+    skip = listed(text)
     for part in re.split(r"(?m)^##RS commit ", text)[1:]:
         head, _, body = part.partition("\n")
         r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
@@ -183,11 +211,15 @@ def parse(text):
         sums = re.findall(r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", body)
         r["passed"], r["failed"], r["ignored"] = (sum(int(x[i]) for x in sums) for i in range(3))
         r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
-        # Only when every failure is a named test: a crash or an abort beside them is still RED.
+        # Only when every failure is a named test (101 is cargo's code for that) and every test program that started
+        # reported its result: a crash, an abort, a kill or a doctest that does not build beside them is still RED.
         r["unjudged"] = [n for n in r["names"] if n in skip]
+        r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if skip.get(n))
         r["names"] = [n for n in r["names"] if n not in skip]
-        complete = r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
-        if r["test_rc"] and r["unjudged"] and not r["names"] and complete:
+        started = len(re.findall(r"(?m)^ +(?:Running (?:unittests |tests/|benches/|examples/)|Doc-tests )", body))
+        complete = (r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
+                    and started == len(sums))
+        if r["test_rc"] == 101 and r["unjudged"] and not r["names"] and complete:
             r["test_rc"] = 0
         blocks = re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
         blocks = [b for b in blocks if b.split()[1] not in skip]
@@ -213,10 +245,13 @@ def verdict(r):
 
 
 def unmatched(text, commit):
-    """The filters of this log that ran no test at `commit`: one filter's tests must not stand in for another's."""
+    """The filters of this log that ran no test at `commit`, or none that ubuntu can judge: one filter's tests must
+    not stand in for another's."""
     filters = re.search(r"(?m)^##RS filter (.*)$", text)
     body = text.partition("##RS commit " + commit)[2].partition("##RS commit ")[0]
-    ran = [n for n, rest in re.findall(r"(?m)^test (?!result:)(\S+)(.*)$", body) if not rest.endswith("ignored") and "... ignored," not in rest]
+    skip = listed(text)
+    ran = [n for n, rest in re.findall(r"(?m)^test (?!result:)(\S+)(.*)$", body)
+           if not rest.endswith("ignored") and "... ignored," not in rest and not (n in skip and rest.endswith("FAILED"))]
     return [f for f in (filters.group(1).split() if filters else []) if not any(f in n for n in ran)]
 
 
@@ -241,6 +276,8 @@ def report(name, text, run, want, show):
         if r["unjudged"]:
             print("    NOT JUDGED: %d tests that also fail on ubuntu on a green develop; use @mac for them" %
                   len(r["unjudged"]))
+        if r["listed_passes"]:
+            print("    LISTED BUT PASSED, take off scripts/ci/%s: %s" % (NOT_JUDGED.name, " ".join(r["listed_passes"])))
         for d in r["detail"][:show]:
             print("    | " + d.replace("\n", "\n    | "))
         if len(r["detail"]) > show:
@@ -250,7 +287,7 @@ def report(name, text, run, want, show):
             name, sum(verdict(r)[:3] not in ("DID", "TIM") for r in runs), len(want)))
         return 2
     if not runs[-1]["build_rc"] and unmatched(text, want[-1]):
-        print("%-34s NO RESULT: no test ran for %s" % (name, ", ".join(unmatched(text, want[-1]))))
+        print("%-34s NO RESULT: no test ran, or none ubuntu can judge, for %s" % (name, ", ".join(unmatched(text, want[-1]))))
         return 2
     if red:
         filters = re.search(r"(?m)^##RS filter (.*)$", text)
@@ -275,6 +312,7 @@ def main():
     p.add_argument("--ref", default=os.environ.get("REMOTE_SUITES_REF", "develop"), help="branch the workflow is read from")
     a = p.parse_intermixed_args()
     expected = set()
+    job_of, again = {}, set()  # {suite: its job}; the ids of jobs that were started again and so have a newer one
     if a.attach:
         run = a.attach
     else:
@@ -282,7 +320,8 @@ def main():
             p.error("a branch and at least one crate")
         sha = lambda rev: gh("api", "repos/%s/commits/%s" % (REPO, rev), "--jq", ".sha").strip()  # noqa: E731
         jobs = plan(a.suites)
-        expected = {s["id"] for js in jobs.values() for j in js for s in j["suites"]}
+        job_of = {s["id"]: j["id"] for js in jobs.values() for j in js for s in j["suites"]}
+        expected = set(job_of)
         if a.red and not all(s["filter"] for js in jobs.values() for j in js for s in j["suites"]):
             p.error("--red needs <crate>:<test>")
         if jobs["mac"] and not a.mac_reason:
@@ -330,10 +369,13 @@ def main():
         die("run %s tests %s, not what was asked for" % (run, " ".join(want)))
     while True:
         jobs = [j for line in gh("api", "--paginate", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
-                                 "--jq", ".jobs[]|[.name,.status,.conclusion]|@json").splitlines()
+                                 "--jq", ".jobs[]|[.name,.status,.conclusion,.id]|@json").splitlines()
                 for j in [json.loads(line)] if not j[0].startswith("seed") and j[2] != "skipped"]
-        if jobs and all(j[1] == "completed" for j in jobs):
-            break
+        if jobs and all(j[1] == "completed" and j[3] not in again for j in jobs):
+            new = set() if again else start_again(run, jobs)
+            if new == set():
+                break
+            again = new or set()
         if not jobs and gh("api", "repos/%s/actions/runs/%s" % (REPO, run), "--jq", ".status").strip() == "completed":
             print("DID NOT RUN: %s" % (", ".join(sorted(expected)) or "no suite job in this run"))
             return 2
@@ -343,6 +385,7 @@ def main():
     out = Path(tempfile.mkdtemp(prefix="remote-suites-%s-" % run, dir=a.out))  # always new: never an older run's log
     gh("run", "download", run, "-R", REPO, "-D", str(out), fatal=False)  # a log that is missing is reported below
     worst = 0
+    unserved = {j[0] for j in jobs if no_machine(j)}
     logs = {}
     for log in out.glob("log-*/*.txt"):
         text = log.read_text(errors="replace")
@@ -355,10 +398,16 @@ def main():
         elif name in logs:
             worst = max(worst, report(name, logs[name], run, want, a.show))
         else:
-            print("%-34s DID NOT RUN (see the run)" % name)
+            print("%-34s %s" % (name, "NO MACHINE: it never started" if job_of.get(name) in unserved
+                                else "DID NOT RUN (see the run)"))
             worst = 2
-    lost = [j[0] for j in jobs if j[2] != "success"]  # with --attach the suites asked for are not known here
-    if lost or len(list(out.glob("log-*"))) < len(jobs):
+    if unserved:
+        print("NO MACHINE for %s: GitHub had none free. Not a failure and not a pass: run it later or on aftermath" %
+              ", ".join(sorted(unserved)))
+        worst = 2
+    # With --attach the suites asked for are not known here.
+    lost = [j[0] for j in jobs if j[2] != "success" and j[0] not in unserved]
+    if lost or len(list(out.glob("log-*"))) < len(jobs) - len(unserved):
         print("NO RESULT from every job: %s" % (", ".join(lost) or "a log is missing"))
         worst = 2
     print("logs: %s" % out)

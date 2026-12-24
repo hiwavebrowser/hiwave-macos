@@ -162,12 +162,30 @@ class Fixture:
                 url = urllib.parse.urlparse(self.path)
                 if url.path == "/beacon":
                     return self.send(200, "text/plain", fixture.reply)
+                if url.path.startswith("/dt1/"):
+                    kind = url.path[5:]
+                    ctype = {"text": "text/plain", "image": "image/png", "zip": "application/zip"}[kind]
+                    return self.send(200, ctype, flat_png((255, 0, 0)) if kind == "image" else b"<b>dt1</b>\n" * 40)
                 if url.path == "/e9_start":
                     # CH2.E9: the tab is restored here and lands on e9_final.
                     self.send_response(302)
                     self.send_header("Location", "/e9_final.html")
                     self.send_header("Content-Length", "0")
                     self.end_headers()
+                    return
+                if url.path == "/cookie_page":
+                    # COOKIE-LOCK: signs the browser in, and records whether it already was.
+                    signed = "rw_signed=in" in (self.headers.get("Cookie") or "")
+                    with fixture.lock:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/cookie_state?" + ("signed" if signed else "none")))
+                    body = b"<title>cookies</title><h1>%s</h1>" % (b"Signed in" if signed else b"Signing in")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Set-Cookie", "rw_signed=in; Max-Age=3600; Path=/")
+                    self.end_headers()
+                    self.wfile.write(body)
                     return
                 if url.path == "/slow":
                     ms = int(urllib.parse.parse_qs(url.query).get("ms", ["1000"])[0])
@@ -1612,6 +1630,37 @@ class Driver:
             time.sleep(0.2)
         self.expect(c, "the saved tab holds the URL the chrome asked for", target in urls, "tab urls %s" % urls)
 
+    def dt1_types(self):
+        """A click on a link to a text file shows its text and one to an image shows it; a link to a zip leaves the page, in this tab or a new one, and the app goes on working."""
+        c = "dt1_types"
+        for kind, target in [("text", ""), ("image", ""), ("zip", ""), ("zip", "_blank")]:
+            what = kind + (" in a new tab" if target else "")
+            self.close_page()
+            if not self.open_page(c, "dt1_link.html?kind=%s&target=%s" % (kind, target)):
+                return
+            self.fixture.wait("beacon?dt1-ready", 10, self.since)
+            if not self.can_input:
+                return self.not_run(c, "a click opens a link", self.why_not("Accessibility"))
+            time.sleep(1.5)
+            pid = self.app.proc.pid
+            w, h = self.centre()
+            self.hw("click", pid, w, h * 0.6)
+            self.expect(c, "%s: asked for" % what, self.fixture.wait("/dt1/" + kind, 10, self.since))
+            time.sleep(2)
+            shot = self.capture(c, kind + target)
+            if shot is None:
+                self.not_run(c, "%s: what the window shows" % what, self.why_not("Screen Recording"))
+            elif kind == "zip":
+                self.expect(c, "%s: the page with the link is still shown" % what, self.green_at(shot, w, h * 1.6))
+            else:
+                self.expect(c, "%s: the page is replaced" % what, not self.green_at(shot, w, h * 1.6))
+            urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
+            self.expect(c, "%s: tabs" % what, len(urls) == (2 if target else 1), str(urls))
+            if kind == "zip" and not target:
+                self.hw("click", pid, w, h * 1.6)
+                self.expect(c, "zip: the page still works", self.fixture.wait("beacon?dt1-other", 5, self.since))
+            self.expect(c, "%s: the app is running" % what, self.app.alive())
+
     def a2_chrome_typed_url(self):
         """CH3.A2 granted gate: RustKit chrome (the default), the tab strip and toolbar are painted, and a URL typed in the address bar navigates."""
         c = "a2_chrome_typed_url"
@@ -2004,10 +2053,8 @@ class Driver:
     def a3_dropdown_over_page(self):
         """CH3.A3: a chrome popup (the page context menu, opened at the toolbar) paints over the page, takes clicks there, and a page click outside closes it."""
         c = "a3_dropdown_over_page"
-        # The downloads and history panels are placed below the viewport by
-        # their own CSS (top: calc(100% + 6px) of the initial containing
-        # block), so the check opens the chrome's context menu, as a right
-        # click in the toolbar would, 6 s after boot and again at 14 s.
+        # The check opens the chrome's context menu, as a right click in the
+        # toolbar would, 6 s after boot and again at 14 s.
         ran_at = None
         if not self.a3_open(c, {"HIWAVE_RUSTKIT_CHROME_EVAL": self.A3_MENU_JS}):
             return
@@ -3946,9 +3993,49 @@ class Driver:
         self.note(c, "after closing %d" % (n - 1), "INFO", usage())
         self.expect(c, "the app is still running after the closes", self.app.alive())
 
+    def cookie_relaunch(self):
+        """COOKIE-LOCK: quit and open again at once and the restored page is still signed in; a second copy beside a
+        running one says that its cookies are not the saved ones, and takes them over when the first quits."""
+        c = "cookie_relaunch"
+        # The checks' own cookie key: a throwaway profile has no login Keychain (debug and test-hooks builds only).
+        env = {"HIWAVE_TEST_COOKIE_KEY": "1"}
+        if not self.can_input:
+            return self.not_run(c, "quit and open again", self.why_not("Accessibility"))
+        if not self.open_page(c, "cookie_page", env=env):
+            return
+        self.expect(c, "the first run is not signed in yet", self.fixture.seen("/cookie_state?none", self.since))
+        time.sleep(1)
+        first, profile, since = self.app, self.app.profile, self.fixture.mark()
+        self.hw("key", first.proc.pid, 12, "cmd")  # Cmd+Q
+        self.app = App(self.binary, profile, self.out / (c + ".second.log"), env).start()
+        try:
+            first.proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            pass
+        self.expect(c, "the first copy quit", not first.alive())
+        first.stop()
+        self.fixture.wait("/cookie_state?", 30, since)
+        states = self.fixture.seen("/cookie_state?", since)
+        self.expect(c, "opened again at once, its first page is signed in", states[:1] == ["/cookie_state?signed"], str(states))
+        self.expect(c, "nothing told the person about cookies", "Saved cookies: telling the person" not in self.app.log_text())
+
+        beside = App(self.binary, profile, self.out / (c + ".beside.log"), env).start()
+        try:
+            held = beside.wait_log(r'Saved cookies: telling the person what="held"', 30)
+            self.expect(c, "a copy beside a running one says whose the cookies are", bool(held))
+            # The bar is painted over the page column, which starts right of the sidebar (x > 0).
+            bar = beside.wait_log(r"RustKit chrome overlays count=[1-9]\d* rects=\[RegionRect \{ x: [1-9]", 10)
+            self.expect(c, "its bar is on the screen", bool(bar))
+            self.hw("activate", self.app.proc.pid)
+            self.hw("key", self.app.proc.pid, 12, "cmd")
+            free = beside.wait_log(r'Saved cookies: telling the person what="free"', 30)
+            self.expect(c, "it takes them over when the first quits", bool(free))
+        finally:
+            beside.stop()
+
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
-              "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
+              "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "a3_passthrough_click", "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
@@ -3960,7 +4047,7 @@ class Driver:
               "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",
-              "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs"]
+              "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs", "cookie_relaunch"]
 
     # ── T26: --record, one screen recording of the whole run ───────────────
 

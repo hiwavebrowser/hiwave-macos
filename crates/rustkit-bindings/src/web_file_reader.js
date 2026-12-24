@@ -60,11 +60,6 @@
             var init = { lengthComputable: true, loaded: loaded, total: total };
             reader.dispatchEvent(typeof g.ProgressEvent === 'function' ? new g.ProgressEvent(type, init) : new g.Event(type));
         };
-        var base64 = function (bytes) {
-            var s = '';
-            for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-            return g.btoa(s);
-        };
         var startRead = function (reader, method, blob, produce) {
             var s = st(reader);
             if (!(blob instanceof g.Blob)) {
@@ -106,7 +101,7 @@
         };
         FileReader.prototype.readAsDataURL = function readAsDataURL(blob) {
             startRead(this, 'readAsDataURL', blob, function (bytes, b) {
-                return 'data:' + (b.type || 'application/octet-stream') + ';base64,' + base64(bytes);
+                return 'data:' + (b.type || 'application/octet-stream') + ';base64,' + __rk.base64Encode(bytes);
             });
         };
         FileReader.prototype.readAsArrayBuffer = function readAsArrayBuffer(blob) {
@@ -116,9 +111,7 @@
         };
         FileReader.prototype.readAsBinaryString = function readAsBinaryString(blob) {
             startRead(this, 'readAsBinaryString', blob, function (bytes) {
-                var out = '';
-                for (var i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
-                return out;
+                return __rk.binaryDecode(bytes);
             });
         };
         FileReader.prototype.abort = function abort() {
