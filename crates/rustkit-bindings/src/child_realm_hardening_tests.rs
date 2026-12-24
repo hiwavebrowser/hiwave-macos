@@ -242,7 +242,7 @@ fn stopping_and_the_path_work_across_windows() {
 #[test]
 fn a_frames_page_reaches_none_of_the_engines_names() {
     let parent = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
-    let page = internal_names_tests::PAGE.replace("<div id=\"host\">", "<iframe id=\"f\"></iframe><div id=\"host\">");
+    let page = internal_names_tests::PAGE.replace("<div id=\"host\">", "<iframe id=\"frame\"></iframe><div id=\"host\">");
     let doc = Rc::new(Document::parse_html(&page).unwrap());
     parent.set_document(doc.clone()).unwrap();
     parent.set_location(&Url::parse("https://example.test/page").unwrap()).unwrap();
@@ -255,7 +255,8 @@ fn a_frames_page_reaches_none_of_the_engines_names() {
     child.set_location(&Url::parse("https://example.test/frame").unwrap()).unwrap();
     child.enable_frames().unwrap();
     child.enable_net_bridge().unwrap();
-    assert!(parent.attach_frame(doc.get_element_by_id("f").unwrap().id.raw(), &child).unwrap());
+    // Not `f`: the page's form has that id, and is first.
+    assert!(parent.attach_frame(doc.get_element_by_id("frame").unwrap().id.raw(), &child).unwrap());
     assert_eq!(ev(&child, internal_names_tests::WALK), "");
     // And from the parent, through the frame's window.
     assert_eq!(ev(&parent, internal_names_tests::WALK), "");

@@ -1,0 +1,85 @@
+{"input":"<z/0  <>","output":[["StartTag","z",{"0":"","<":""}]]}
+{"input":"<z x=<>","output":[["StartTag","z",{"x":"<"}]]}
+{"input":"<z z=z=z>","output":[["StartTag","z",{"z":"z=z"}]]}
+{"input":"<z =>","output":[["StartTag","z",{"=":""}]]}
+{"input":"<z ==>","output":[["StartTag","z",{"=":""}]]}
+{"input":"<z ===>","output":[["StartTag","z",{"=":"="}]]}
+{"input":"<z ====>","output":[["StartTag","z",{"=":"=="}]]}
+{"input":"<z z=\"&\">","output":[["StartTag","z",{"z":"&"}]]}
+{"input":"<z z=\"&'\">","output":[["StartTag","z",{"z":"&'"}]]}
+{"input":"<z z='&'>","output":[["StartTag","z",{"z":"&"}]]}
+{"input":"<z z='&\"'>","output":[["StartTag","z",{"z":"&\""}]]}
+{"input":"<z z='&xlink_xmlns;'>bar<z>","output":[["StartTag","z",{"z":"&xlink_xmlns;"}],["Character","bar"],["StartTag","z",{}]]}
+{"input":"<z z='&#x0020; foo'>bar<z>","output":[["StartTag","z",{"z":"  foo"}],["Character","bar"],["StartTag","z",{}]]}
+{"input":"<foo \"='bar'>","output":[["StartTag","foo",{"\"":"bar"}]]}
+{"input":"<foo '='bar'>","output":[["StartTag","foo",{"'":"bar"}]]}
+{"input":"<foo a\"b='bar'>","output":[["StartTag","foo",{"a\"b":"bar"}]]}
+{"input":"<foo a'b='bar'>","output":[["StartTag","foo",{"a'b":"bar"}]]}
+{"input":"<foo a=b'c>","output":[["StartTag","foo",{"a":"b'c"}]]}
+{"input":"<foo a=b\"c>","output":[["StartTag","foo",{"a":"b\"c"}]]}
+{"input":"<foo a=\"b\"c>","output":[["StartTag","foo",{"a":"b","c":""}]]}
+{"input":"<foo a='b'c>","output":[["StartTag","foo",{"a":"b","c":""}]]}
+{"input":"<br a='b'/>","output":[["StartTag","br",{"a":"b"},true]]}
+{"input":"<bar a='b'/>","output":[["StartTag","bar",{"a":"b"},true]]}
+{"input":"<!doctype html \r","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"<z\r","output":[]}
+{"input":"<z/","output":[]}
+{"input":"&#x0","output":[["Character","\ufffd"]]}
+{"input":"&#0","output":[["Character","\ufffd"]]}
+{"input":"&#x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041;","output":[["Character","A"]]}
+{"input":"&#000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000065;","output":[["Character","A"]]}
+{"input":"&#x &#X ","output":[["Character","&#x &#X "]]}
+{"input":"&#xZ","output":[["Character","&#xZ"]]}
+{"input":"&# &#; ","output":[["Character","&# &#; "]]}
+{"input":"&#A","output":[["Character","&#A"]]}
+{"input":"&#x10000;","output":[["Character","\ud800\udc00"]]}
+{"input":"&#X10FFFF;","output":[["Character","\udbff\udfff"]]}
+{"input":"&#x110000;","output":[["Character","\ufffd"]]}
+{"input":"&#x80000041;","output":[["Character","\ufffd"]]}
+{"input":"&#x100000041;","output":[["Character","\ufffd"]]}
+{"input":"&#4294967361;","output":[["Character","\ufffd"]]}
+{"input":"&#x10000000000000041;","output":[["Character","\ufffd"]]}
+{"input":"&#18446744073709551681;","output":[["Character","\ufffd"]]}
+{"input":"&#xD7FF;&#xD800;&#xD801;&#xDFFE;&#xDFFF;&#xE000;","output":[["Character","\ud7ff\ufffd\ufffd\ufffd\ufffd\ue000"]]}
+{"input":"<X>","output":[["StartTag","x",{}]]}
+{"input":"</X>","output":[["EndTag","x"]]}
+{"input":"<x X>","output":[["StartTag","x",{"x":""}]]}
+{"input":"<x@AZ[`az{ @AZ[`az{>","output":[["StartTag","x@az[`az{",{"@az[`az{":""}]]}
+{"input":"<x x=1 x=2 X=3>","output":[["StartTag","x",{"x":"1"}]]}
+{"input":"</x X>","output":[["EndTag","x"]]}
+{"input":"</x x x>","output":[["EndTag","x"]]}
+{"input":"<br/>","output":[["StartTag","br",{},true]]}
+{"input":"<xr/>","output":[["StartTag","xr",{},true]]}
+{"input":"</br/>","output":[["EndTag","br"]]}
+{"input":"<!DoCtYpE HtMl PuBlIc \"AbC\" \"XyZ\">","output":[["DOCTYPE","html","AbC","XyZ",true]]}
+{"input":"<!dOcTyPe hTmL pUbLiC \"aBc\" \"xYz\">","output":[["DOCTYPE","html","aBc","xYz",true]]}
+{"input":"<!DoCtYpE HtMl SyStEm \"XyZ\">","output":[["DOCTYPE","html",null,"XyZ",true]]}
+{"input":"<!dOcTyPe hTmL sYsTeM \"xYz\">","output":[["DOCTYPE","html",null,"xYz",true]]}
+{"input":"<!doc>\u0000","output":[["Comment","doc"],["Character","\u0000"]]}
+{"input":"<!doc\u0000","output":[["Comment","doc\ufffd"]]}
+{"input":"<!doc\u0080","output":[["Comment","doc\u0080"]]}
+{"input":"<!doc\ufdd1","output":[["Comment","doc\ufdd1"]]}
+{"input":"<!doc\ud83f\udfff","output":[["Comment","doc\ud83f\udfff"]]}
+{"input":"\r?","output":[["Character","\n?"]]}
+{"input":"\r","output":[["Character","\n"]]}
+{"input":"\n","output":[["Character","\n"]]}
+{"input":"\r\n","output":[["Character","\n"]]}
+{"input":"\r\r","output":[["Character","\n\n"]]}
+{"input":"\n\n","output":[["Character","\n\n"]]}
+{"input":"\n\r","output":[["Character","\n\n"]]}
+{"input":"text\r\r\rtext","output":[["Character","text\n\n\ntext"]]}
+{"input":"<!DOCTYPE html PUBLIK \"AbC\" \"XyZ\">","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"<!DOCTYPE html PUBLI","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"<!DOCTYPE html SISTEM \"AbC\">","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"<!DOCTYPE html SYS","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"<!DOCTYPE html x>text","output":[["DOCTYPE","html",null,null,false],["Character","text"]]}
+{"input":"<a a=aa`>","output":[["StartTag","a",{"a":"aa`"}]]}
+{"input":"<a","output":[]}
+{"input":"<a ","output":[]}
+{"input":"<a a","output":[]}
+{"input":"<a a ","output":[]}
+{"input":"<a a =","output":[]}
+{"input":"<a a =\"a","output":[]}
+{"input":"<a a ='a","output":[]}
+{"input":"<a a =a","output":[]}
+{"input":"<a a ='a'","output":[]}

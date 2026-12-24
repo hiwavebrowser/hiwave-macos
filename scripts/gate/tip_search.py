@@ -188,6 +188,13 @@ def newest(store) -> int | None:
     return max(runs, default=None)
 
 
+def short(found: dict) -> str:
+    """For the status: "since #7, probably #9"."""
+    named_ = [(r["found"].split()[0], bool(r.get("sometimes"))) for res in found.values() for r in res.values() if "found" in r]
+    prs = [p if (p, False) in named_ else "probably " + p for p in sorted({p for p, _ in named_})]
+    return "since " + ", ".join(prs) if prs else "no merge named"
+
+
 def main(argv=None) -> int:
     argv, store = sys.argv[1:] if argv is None else argv, Store()
     number = int(argv[0]) if argv else newest(store)
@@ -204,24 +211,23 @@ def main(argv=None) -> int:
         except BlockingIOError:
             tip.say("no search: another tip run holds the checkout")
             return 1
-        ctx = runner.Ctx(config.load(store.config(number)), store, rd)
         broke = ""
         try:
+            ctx = runner.Ctx(config.load(store.config(number)), store, rd)
             found = search(ctx, store, info, time.time() + SEARCH_S)
         except Exception as e:  # noqa: BLE001 - the run's own result stands; that nobody looked must show
             found, broke = {}, "the search broke: %s: %s" % (type(e).__name__, str(e)[:200])
     info["search"], info["search_broke"] = found, broke
     (rd / "tip.json").write_text(json.dumps(info, indent=1))
-    text = tip.report(rd, ctx.wt, info, info["solo"])
+    text = tip.report(rd, tip.checkout(), info, info["solo"])
     (rd / "report.md").write_text(text)
     (tip.state_dir() / "tip-latest.md").write_text(text)
     said = words(found) + ([broke] if broke else [])
     print("\n".join(said))
     with open(tip.state_dir() / "red.log", "a") as f:
         f.writelines("%s TIP %d %s\n" % (time.strftime("%F %T"), number, w) for w in said)
-    prs = sorted({r["found"].split()[0] for res in found.values() for r in res.values() if "found" in r})
     if "--no-post" not in argv:
-        tip.post_status(info["head"], "failure", "RED: %s; %s" % (", ".join(info["red"]), "since " + ", ".join(prs) if prs else "the search broke" if broke else "no merge named"))
+        tip.post_status(info["head"], "failure", "RED: %s; %s" % (", ".join(info["red"]), "the search broke" if broke else short(found)))
     return 0
 
 

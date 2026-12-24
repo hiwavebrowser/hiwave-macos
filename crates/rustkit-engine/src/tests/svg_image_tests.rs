@@ -14,11 +14,7 @@ fn cached_svg_supplies_natural_size_to_img_layout() {
     let engine = Engine::new(EngineConfig::default()).expect("engine");
     let svg = rustkit_svg::SvgDocument::parse(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"></svg>"#)
         .expect("parse svg");
-    engine
-        .lctx
-        .svg_cache
-        .borrow_mut()
-        .insert("https://example.com/logo.svg".to_string(), svg);
+    engine.lctx.viewless_images.keep_svgs(vec![("https://example.com/logo.svg".to_string(), svg)]);
 
     let mut attrs = rustkit_dom::AttrMap::new();
     attrs.insert("src".to_string(), "https://example.com/logo.svg".to_string());

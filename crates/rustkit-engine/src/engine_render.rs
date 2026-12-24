@@ -132,7 +132,7 @@ impl Engine {
             && !frame
                 .missing_images
                 .iter()
-                .any(|url| self.lctx.image_manager.is_cached(url))
+                .any(|url| self.images_of(id).manager.is_cached(url))
             && frame.at.elapsed() < PRESENTED_FRAME_MAX_AGE
     }
 
@@ -357,6 +357,7 @@ impl Engine {
                 modal_popup: view.lay.select_popup.borrow().is_some(),
                 // Installed for this view just above.
                 web_fonts: rustkit_layout::webfonts::current(),
+                images: Some(self.lctx.images_for(&view.lay).manager.clone()),
                 // Filled below when the commit is a frame to draw.
                 page_work: None,
             };
@@ -401,7 +402,7 @@ impl Engine {
                 self.views.get(&id).and_then(|view| view.presented.as_ref()),
             ) {
                 (Some(previous), Some(shown)) => {
-                    same_frame(previous, shown, &commit, |url| self.lctx.image_manager.is_cached(url))
+                    same_frame(previous, shown, &commit, |url| commit.has_image(url))
                 }
                 _ => false,
             };
@@ -480,7 +481,6 @@ impl Engine {
             id,
             viewhost_id,
             is_headless,
-            &self.lctx.image_manager,
         )?;
 
         if let (Some(presented), Some(view)) = (presented, self.views.get_mut(&id)) {
