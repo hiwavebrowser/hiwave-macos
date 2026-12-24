@@ -31,7 +31,7 @@ fn server() -> String {
 }
 
 /// `/once` and `/cut` answer their first request only (`once`: it has): then
-/// one says nothing more and the other hangs up.
+/// one says nothing more and the other hangs up. Nothing is kept in the cache.
 fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool) {
     let mut request = Vec::new();
     let mut buf = [0u8; 2048];
@@ -63,7 +63,7 @@ fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool)
         }
     };
     let length = body.len() + if stall { 5000 } else { 0 };
-    let _ = write!(stream, "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+    let _ = write!(stream, "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
     if stall {
         std::thread::sleep(Duration::from_secs(25));
     }
