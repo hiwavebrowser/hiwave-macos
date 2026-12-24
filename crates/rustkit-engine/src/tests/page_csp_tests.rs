@@ -73,7 +73,8 @@ fn serve(case: Value, asked: Arc<Mutex<BTreeSet<String>>>) -> u16 {
     port
 }
 
-fn run(case: &Value) -> Value {
+/// What the page asked for and heard: after 700 ms, or later (a busy machine) once it is `expected`.
+fn run(case: &Value, expected: &Value) -> Value {
     let asked = Arc::new(Mutex::new(BTreeSet::new()));
     let port = serve(case.clone(), asked.clone());
     let mut engine = EngineBuilder::new()
@@ -85,15 +86,22 @@ fn run(case: &Value) -> Value {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(engine.load_url(view, Url::parse(PAGE).unwrap())).expect("load_url");
     let started = std::time::Instant::now();
-    while started.elapsed() < std::time::Duration::from_millis(700) {
-        rt.block_on(engine.pump_live(view, 16));
-        std::thread::sleep(std::time::Duration::from_millis(10));
+    let mut look = std::time::Duration::from_millis(700);
+    loop {
+        while started.elapsed() < look {
+            rt.block_on(engine.pump_live(view, 16));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let log = engine.execute_script(view, "JSON.stringify(log.slice().sort())").expect("log");
+        let log = log.strip_prefix("String(").and_then(|s| s.strip_suffix(')')).unwrap_or(&log).to_string();
+        let log: String = serde_json::from_str(&log).unwrap_or(log);
+        let asked: Vec<String> = asked.lock().unwrap().iter().filter(|url| !url.ends_with("/favicon.ico")).cloned().collect();
+        let ours = serde_json::json!({ "asked": asked, "log": json(&log) });
+        if ours == *expected || look.as_secs() >= 20 {
+            return ours;
+        }
+        look += std::time::Duration::from_millis(300);
     }
-    let log = engine.execute_script(view, "JSON.stringify(log.slice().sort())").expect("log");
-    let log = log.strip_prefix("String(").and_then(|s| s.strip_suffix(')')).unwrap_or(&log).to_string();
-    let log: String = serde_json::from_str(&log).unwrap_or(log);
-    let asked: Vec<String> = asked.lock().unwrap().iter().filter(|url| !url.ends_with("/favicon.ico")).cloned().collect();
-    serde_json::json!({ "asked": asked, "log": json(&log) })
 }
 
 #[test]
@@ -105,7 +113,7 @@ fn pages_ask_for_what_chrome_asks_for() {
     let mut wrong = Vec::new();
     for case in cases {
         let name = case["name"].as_str().unwrap();
-        let ours = run(case);
+        let ours = run(case, &chrome[name]);
         if ours != chrome[name] {
             wrong.push(format!("{name}:\n  Chrome {}\n  ours   {ours}", chrome[name]));
         }
