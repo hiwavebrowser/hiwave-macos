@@ -37,3 +37,34 @@ fn a_percent_height_child_of_a_grid_item_lets_the_row_grow_as_in_chrome() {
     }
     assert!(wrong.is_empty(), "{} of the pages differ from Chrome:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// Grids nested in the `height: 100%` child of a grid item, `levels` deep.
+fn nested_percent_grids(levels: usize) -> String {
+    let open = "<div style='display:grid;grid-template-columns:1fr 1fr'><div style='padding:2px'><div style='height:100%;display:grid'>";
+    let close = "</div></div><div><p>side</p></div></div>";
+    format!("<html><body>{}<p>leaf</p>{}</body></html>", open.repeat(levels), close.repeat(levels))
+}
+
+/// The second layout a cyclic percentage takes must not double per level of
+/// nesting: twice the depth costs no more than about twice the boxes laid out.
+#[test]
+fn nested_percent_grids_cost_no_more_than_twice_as_much_at_twice_the_depth() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
+    let mut visits = |levels: usize| {
+        engine.load_html(id, &nested_percent_grids(1)).expect("load_html");
+        rustkit_layout::take_layout_visits();
+        let reruns = rustkit_layout::grid::percent_reruns_for_test();
+        engine.load_html(id, &nested_percent_grids(levels)).expect("load_html");
+        (rustkit_layout::take_layout_visits(), rustkit_layout::grid::percent_reruns_for_test() - reruns)
+    };
+    let mut over = Vec::new();
+    for half in [3, 4, 5] {
+        let ((a, ra), (b, rb)) = (visits(half), visits(half * 2));
+        println!("COUNTED {half} levels: {a} boxes, {ra} second passes; {} levels: {b} boxes, {rb} second passes", half * 2);
+        if b > a * 5 / 2 {
+            over.push(format!("{half} levels: {a} boxes laid out, {} levels: {b}", half * 2));
+        }
+    }
+    assert!(over.is_empty(), "\n{}", over.join("\n"));
+}
