@@ -276,6 +276,8 @@ pub struct TreeBuilder<S: TreeSink> {
     /// The mode "text" and "in table text" go back to.
     original_mode: Mode,
     open: Vec<Open<S::NodeId>>,
+    /// How many `p` elements are open: most start tags ask for one.
+    open_ps: usize,
     active: Vec<Formatting<S::NodeId>>,
     template_modes: Vec<Mode>,
     foster_parenting: bool,
@@ -306,6 +308,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             mode: Mode::Initial,
             original_mode: Mode::InBody,
             open: Vec::new(),
+            open_ps: 0,
             active: Vec::new(),
             template_modes: Vec::new(),
             foster_parenting: false,
@@ -525,6 +528,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     /// is now a fact about the content of the one below.
     fn close(&mut self, at: usize) -> Open<S::NodeId> {
         let entry = self.open.remove(at);
+        self.open_ps -= usize::from(entry.is("p"));
         if let Some(below) = at.checked_sub(1).and_then(|i| self.open.get_mut(i)) {
             below.wrapped = below.wrapped.max(entry.wrapped);
         }
@@ -582,7 +586,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn close_p_in_button_scope(&mut self) {
-        if self.scoped(Scope::Button, |e| e.is("p")) {
+        if self.open_ps > 0 && self.scoped(Scope::Button, |e| e.is("p")) {
             self.close_p();
         }
     }
@@ -734,6 +738,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         let class = classify(&name, namespace, html_annotation);
         let node = self.insert_element(name.clone(), namespace, attrs);
         self.open.push(Open { node: node.clone(), name, namespace, class, wrapped: 0 });
+        self.open_ps += usize::from(self.current_is("p"));
         node
     }
 

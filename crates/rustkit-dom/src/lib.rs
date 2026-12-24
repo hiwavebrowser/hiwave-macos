@@ -951,6 +951,9 @@ struct DocumentSink {
     /// or `document.write` parsing would need the merge applied at once,
     /// i.e. interior-mutable attributes.
     attr_merges: Vec<(NodeId, Vec<(String, String)>)>,
+    /// The whole text of each text node that was joined to, written into the
+    /// node once at the end: a node's data cannot grow in place.
+    grown: HashMap<NodeId, String>,
 }
 
 impl DocumentSink {
@@ -959,6 +962,7 @@ impl DocumentSink {
             doc: Document::new(),
             saw_declarative_shadow: false,
             attr_merges: Vec::new(),
+            grown: HashMap::new(),
         }
     }
 
@@ -1003,8 +1007,16 @@ impl DocumentSink {
     fn joined(&mut self, before: Option<Rc<Node>>, text: &str) -> bool {
         let Some(before) = before else { return false };
         let NodeType::Text(data) = &before.node_type else { return false };
-        self.doc.replace_node_data(before.id, NodeType::Text(format!("{data}{text}")));
+        self.grown.entry(before.id).or_insert_with(|| data.clone()).push_str(text);
         true
+    }
+
+    /// What waits until the parser has ended.
+    fn finish(&mut self) {
+        for (id, text) in std::mem::take(&mut self.grown) {
+            self.doc.replace_node_data(id, NodeType::Text(text));
+        }
+        self.apply_attr_merges();
     }
 }
 
@@ -1274,7 +1286,7 @@ impl Document {
 
         let mut sink = rustkit_html::parse(html, DocumentSink::new(), scripting);
         sink.doc.scripting.set(scripting);
-        sink.apply_attr_merges();
+        sink.finish();
 
         debug!(node_count = sink.doc.nodes.borrow().len(), "HTML parsed");
         // Declarative shadow DOM is a document-parser feature: the fragment
@@ -1706,7 +1718,8 @@ impl Document {
         scripting: bool,
     ) -> Result<Vec<Rc<Node>>, DomError> {
         context.quirks = self.quirks_mode.get();
-        let sink = rustkit_html::parse_fragment(html, DocumentSink::new(), context, scripting);
+        let mut sink = rustkit_html::parse_fragment(html, DocumentSink::new(), context, scripting);
+        sink.finish();
         Ok(sink
             .doc
             .root
