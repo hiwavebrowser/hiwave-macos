@@ -96,7 +96,7 @@
    "name": "resized by the frame",
    "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html width=300 height=100 style=''></iframe>",
    "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
-   "run": "document.getElementById('f').contentWindow.eval(\"parent.document.getElementById('f').style.height=document.body.scrollHeight+40+'px'\")",
+   "run": "document.getElementById('f').contentWindow.eval(\"document.body.style.lineHeight='18px';parent.document.getElementById('f').style.height=document.body.scrollHeight+40+'px'\")",
    "expect": "304x62 300x58 304 300x58 300 300x100,300x58"
   },
   {
