@@ -30,7 +30,7 @@ const OUT_OF_FLOW = [
   ['the same, straight in the block', p(`${out(NARROW)}xx`)],
   ['the same, then a break', p(`<span>${out(NARROW)}xx</span><br>xx`)],
   ['the same, centred', p(`<span>${out(NARROW)}xx</span>`, 'text-align:center')],
-  ['the same, in a block with a taller line', p(`<span style="font-size:8px">${out(NARROW)}xx</span>`, 'line-height:30px')],
+  ['the same, in a block with taller lines', p(`<span>${out(NARROW)}xx</span>`, 'line-height:40px')],
   ['two of them', p(`<span>${out(NARROW)}xx${out(NARROW)}</span>`)],
   ['an inline-block with lines of its own', p(`<span>${out('display:inline-block;width:40px')}xx</span>`)],
 ];

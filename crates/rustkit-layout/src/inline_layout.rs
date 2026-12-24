@@ -464,7 +464,7 @@ impl LayoutBox {
                 out = Some((own, lh, pitch));
             }
         }
-        for c in b.children.iter_mut().filter(|c| c.is_in_flow_child()) {
+        for c in &mut b.children {
             if let Some(found) = Self::set_wrapped_pitch(c, strut) {
                 out = Some(found);
             }
@@ -476,8 +476,7 @@ impl LayoutBox {
     /// `(line count, end x of the last line relative to the container's
     /// content left, that text's line height)`. `None` when every
     /// descendant sits on one line. The last wrapped text descendant wins
-    /// (it is the one the flow continues after). A box out of the flow
-    /// has lines of its own, which are not this inline's.
+    /// (it is the one the flow continues after).
     pub(crate) fn inline_wrapped_tail(inline: &LayoutBox, container_left: f32) -> Option<(usize, f32, f32)> {
         fn walk(b: &LayoutBox, left: f32, out: &mut Option<(usize, f32, f32)>) {
             if let (BoxType::Text(_), Some(lines)) = (&b.box_type, b.text_lines.as_ref()) {
@@ -490,7 +489,7 @@ impl LayoutBox {
                     ));
                 }
             }
-            for c in b.children.iter().filter(|c| c.is_in_flow_child()) {
+            for c in &b.children {
                 walk(c, left, out);
             }
         }

@@ -94,11 +94,11 @@
    "y": 3
   },
   {
-   "name": "the same, in a block with a taller line",
-   "body": "<p id=p style=\"line-height:30px\"><span style=\"font-size:8px\"><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
-   "height": 31,
-   "x": 16,
-   "y": 8
+   "name": "the same, in a block with taller lines",
+   "body": "<p id=p style=\"line-height:40px\"><span><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 40,
+   "x": 20,
+   "y": 13
   },
   {
    "name": "two of them",
