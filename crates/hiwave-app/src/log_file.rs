@@ -2,7 +2,7 @@
 //!
 //! Finder and the Dock give an app `/dev/null` as its output, so its log was lost. Only then is a
 //! file written: a terminal, a pipe or a file on stdout gets the log there, as before. People attach
-//! these files to reports, so unless `RUST_LOG` is set every line goes through [`scrub`] first.
+//! these files to reports, so unless `RUST_LOG` asks for a level every line goes through [`scrub`] first.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};

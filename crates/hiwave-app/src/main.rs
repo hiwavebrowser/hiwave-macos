@@ -3354,6 +3354,39 @@ mod rust_log_tests {
         assert_eq!(rust_log_filter(Some("warn")).max_level_hint(), Some(LevelFilter::WARN));
         assert_eq!(rust_log_filter(Some("info,rustkit_engine=debug")).max_level_hint(), Some(LevelFilter::DEBUG));
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_log_file_is_scrubbed_unless_rust_log_really_asks() {
+        for (rust_log, scrubbed) in [
+            (None, true),
+            (Some(""), true),
+            (Some("  "), true),
+            (Some("===bad==="), true),
+            (Some("debug"), false),
+        ] {
+            assert_eq!(super::file_filter(rust_log).1, scrubbed, "{rust_log:?}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_log_file_never_lists_requests() {
+        for rust_log in [None, Some("trace"), Some("off,rustkit_http::answers=debug")] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("log");
+            let file = std::sync::Mutex::new(std::fs::File::create(&path).unwrap());
+            let filter = super::file_filter(rust_log).0;
+            let subscriber = tracing_subscriber::fmt().with_env_filter(filter).with_writer(file).finish();
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::error!(target: "rustkit_http::answers", "200 GET www.example.com/a");
+                tracing::error!(target: "rustkit_http", "something else");
+            });
+            let log = std::fs::read_to_string(&path).unwrap();
+            assert!(!log.contains("example.com"), "{rust_log:?}: {log}");
+            assert_eq!(log.contains("something else"), !rust_log.is_some_and(|r| r.starts_with("off")), "{rust_log:?}");
+        }
+    }
 }
 
 /// The settings page's `save_settings` payload applied to `state` and written
@@ -3464,26 +3497,39 @@ mod settings_save_tests {
 /// Unset, blank, and unparseable values stay at info, which is what the
 /// app logged before `RUST_LOG` was read.
 fn rust_log_filter(rust_log: Option<&str>) -> EnvFilter {
-    match rust_log.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) => EnvFilter::try_new(value).unwrap_or_else(|_| EnvFilter::new("info")),
-        None => EnvFilter::new("info"),
-    }
+    asked_filter(rust_log).unwrap_or_else(|| EnvFilter::new("info"))
+}
+
+/// What `RUST_LOG` asks for; `None` if it is unset, blank or not a directive.
+fn asked_filter(rust_log: Option<&str>) -> Option<EnvFilter> {
+    let value = rust_log.map(str::trim).filter(|value| !value.is_empty())?;
+    EnvFilter::try_new(value).ok()
+}
+
+/// The log file's filter, and whether its lines are scrubbed: always, unless `RUST_LOG` really asks
+/// for something. The list of requests (rustkit-http) never goes to the file.
+#[cfg(target_os = "macos")]
+fn file_filter(rust_log: Option<&str>) -> (EnvFilter, bool) {
+    let no_requests = "rustkit_http::answers=off".parse().expect("a directive");
+    (rust_log_filter(rust_log).add_directive(no_requests), asked_filter(rust_log).is_none())
 }
 
 /// Sets up logging, with log compatibility. `RUST_LOG` selects the level when it is set; otherwise
 /// info. The log goes to stdout, or to a file when stdout goes nowhere (log_file.rs).
 fn init_logging() {
     tracing_log::LogTracer::init().expect("Failed to set log tracer");
-    let subscriber = FmtSubscriber::builder()
-        .with_env_filter(rust_log_filter(std::env::var("RUST_LOG").ok().as_deref()));
+    let rust_log = std::env::var("RUST_LOG").ok();
     #[cfg(target_os = "macos")]
-    if let Some(file) = log_file::open_if_unseen(std::env::var_os("RUST_LOG").is_none()) {
+    let (filter, scrubbed) = file_filter(rust_log.as_deref());
+    #[cfg(target_os = "macos")]
+    if let Some(file) = log_file::open_if_unseen(scrubbed) {
         file.record_panics();
-        let subscriber = subscriber.with_ansi(false).with_writer(move || file.clone()).finish();
+        let subscriber = FmtSubscriber::builder().with_env_filter(filter).with_ansi(false).with_writer(move || file.clone()).finish();
         tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
         return;
     }
-    tracing::subscriber::set_global_default(subscriber.finish()).expect("Failed to set subscriber");
+    let subscriber = FmtSubscriber::builder().with_env_filter(rust_log_filter(rust_log.as_deref())).finish();
+    tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
 }
 
 /// Stack size of the calling thread, as the OS reports it. Logged at startup
