@@ -33,6 +33,7 @@ CAP = int(os.environ.get("SMOKE_POLL_CAP", "2"))              # smoke lane jobs 
 PREFIX = "smk-pr"
 JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only; other smk-* jobs are not ours
 WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w\d*$")   # smoke.py's window phase (serial queue), any smoke's
+IN_GROUP = re.compile(r"^(?:queued on aftermath in group )?(g\d+[a-z]?)[:,] ")   # a pending that a group check (group.py) put there
 LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
 
 
@@ -232,11 +233,13 @@ def post_status(sha: str, state: str, desc: str, enabled: bool) -> bool:
 
 
 def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, post: bool, dry: bool, now: float,
-          gh=gh_json) -> None:
+          gh=gh_json, grouped: dict | None = None) -> None:
     """A head left `pending` by a job lost to a reboot or a kill: no lane job or window phase behind it, this
     poller's job did start (done/ has it), and nothing changed for LOST_S. It gets `error`. The job snapshot
     (`running`, `waiting`) is older than `status`, and the status is read again right before the post: a job that
-    finished during the poll has posted its result, which must not be overwritten."""
+    finished during the poll has posted its result, which must not be overwritten. `grouped`, {pr: group}, are the members
+    of the groups with a live job (of that same snapshot): theirs stands for the PR's own. A member of a group whose job is gone gets its own check back."""
+    import group
     for p in prs:
         st = status.get(p["sha"])
         if not st or st.get("state") != "pending":
@@ -244,7 +247,10 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         name, w = job_name(p["number"], p["sha"]), window_name(p["number"], p["sha"])
         if name in running or any(re.fullmatch(re.escape(w) + r"\d*", r) for r in running) or any(f.name == name + ".cmd" for f in waiting.get(p["number"], [])):
             continue
-        if not (q / "done" / (name + ".log")).exists():
+        if p["number"] in (grouped or {}):
+            continue
+        of = IN_GROUP.match(st.get("description") or "")
+        if not of and not (q / "done" / (name + ".log")).exists():
             continue   # not this poller's job
         try:
             age = now - calendar.timegm(time.strptime(st.get("updated_at", ""), "%Y-%m-%dT%H:%M:%SZ"))
@@ -253,24 +259,28 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         if age < LOST_S:
             continue
         again = status_of(p["sha"], gh)
-        if not again or again.get("state") != "pending":
+        if not again or again.get("state") != "pending" or again.get("description") != st.get("description"):
             continue
         say("%s: pending %d min with no live job behind it" % (name, age // 60))
-        if not dry:
+        if of and not dry:
+            group.back([{"pr": p["number"], "head": p["sha"]}], "the job of %s is gone" % of[1], post)
+        elif not dry:
             post_status(p["sha"], "error", "smoke job lost (no live job behind this pending); remove the status to rerun", post)
 
 
 def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: float | None = None) -> int:
+    import group   # it imports this module
     try:
         source = clone_source()
     except ValueError as e:
         say("not polling: %s" % e)
         return 2
     q = qdir()
+    grouped = group.grouped()
     waiting, running = ours(q)   # before the statuses: a job not live now cannot start during this poll (the lock)
     mine = [p for p in open_prs(gh) if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
     status = {p["sha"]: status_of(p["sha"], gh) for p in mine}
-    sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh)
+    sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh, grouped)
     prs = [p for p in mine if not (p["draft"] or "no-check" in p["labels"])]
     free = shutil.disk_usage(q).free // (1 << 30)
     floor = limits.get("DISK_SMOKE_MIN_GB")   # above the build floor: a smoke grows its target by ~7 GB

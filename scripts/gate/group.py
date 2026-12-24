@@ -54,11 +54,6 @@ def write(path: Path, d: dict) -> None:
     tmp.rename(path)
 
 
-def changed(wt: Path, base: str, head: str) -> list[str]:
-    """What the PR changes; a moved file counts at both its places."""
-    return smoke.git(wt, "diff", "--name-only", "--no-renames", "%s...%s" % (base, head)).splitlines()
-
-
 # ------------------------------------------------------------------ who may be in it
 
 def unfinished(p: dict, kind: str) -> str:
@@ -154,7 +149,7 @@ def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[
                 why = "its head moved just now"
         if not why:
             m = {**m, "head": head}
-            files = changed(wt, base, head)
+            files = paths.changed(wt, base, head)
             both = [(f, o["pr"]) for f in files for o in taken.get(f, []) if not (exempt(wt, base, head, f) and exempt(wt, base, o["head"], f))]
             code = [f for f in files if m["kind"] == "test" and not (TESTS.search(f) or f == MODULES and exempt(wt, base, head, f, tests_only=True))]
             new = None if both or code else merge(wt, at, head)
@@ -206,7 +201,8 @@ def drop_parked(m: dict) -> None:
 
 
 def live(name: str) -> bool:
-    """A job of this group, or of the rest of it (g7b), waits or runs: its check, its search, or its window phase."""
+    """A job of this group, or of the rest of it (g7b), waits or runs: its check, its search, or its window phase. A job
+    in running/ counts even when its process is dead: after a reboot the lane runner queues it again or closes it (adopt), and only then it is gone."""
     q, job = smoke.qdir_of(), re.compile(r"^(smk-|smoke)%s[a-z]?-.*\.cmd$" % re.escape(re.match(r"g\d+", name)[0]))
     return any(job.match(f.name) for d in (q, q / "lanes", q / "lanes/running") if d.is_dir() for f in d.iterdir())
 
@@ -353,8 +349,8 @@ def start(a, wt: Path) -> tuple[str, str] | None:
         a.posted_sha = None
         return None
     smoke.GROUP.update(members=ins, commit=commit, base=base, tree=smoke.git(wt, "rev-parse", commit + "^{tree}"),
-                       files=[f for f in changed(wt, base, commit) if not all(   # what must not have changed on develop at the merge
-                           f not in changed(wt, base, m["head"]) or exempt(wt, base, m["head"], f) for m in ins)],
+                       files=[f for f in paths.changed(wt, base, commit) if not all(   # what must not have changed on develop at the merge
+                           f not in paths.changed(wt, base, m["head"]) or exempt(wt, base, m["head"], f) for m in ins)],
                        dropped=[{"pr": m["pr"], "why": why} for m, why in outs])
     smoke.say("%s: develop %s + %s = tree %s" % (spec["name"], base[:8], label(smoke.GROUP), smoke.GROUP["tree"]))
     return commit, base

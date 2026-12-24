@@ -104,6 +104,31 @@ class PathMap(unittest.TestCase):
         self.assertTrue({"rustkit-engine", "rustkit-layout"} <= set(fx["edited"]))
         self.assertTrue(smoke.ran_nothing("rustkit-engine", 0, fx))
 
+    def test_a_file_moved_between_crates_runs_both_crates_suites(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d).resolve()
+            g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+            g("init", "-q", "-b", "develop")
+            for c in ("rustkit-dom", "rustkit-text"):
+                (repo / "crates" / c / "src").mkdir(parents=True)
+                (repo / "crates" / c / "Cargo.toml").write_text('[package]\nname = "%s"\n' % c)
+                (repo / "crates" / c / "src/lib.rs").write_text("// %s\n" % c)
+            (repo / "crates/rustkit-dom/src/moved.rs").write_text("".join("line %d\n" % i for i in range(30)))
+            g("add", "crates")
+            g("commit", "-q", "-m", "base")
+            base = g("rev-parse", "HEAD")
+            g("mv", "crates/rustkit-dom/src/moved.rs", "crates/rustkit-text/src/moved.rs")
+            g("commit", "-q", "-m", "move")
+            self.assertTrue(g("diff", "--name-status", "-M", base, "HEAD").startswith("R100"))
+            files = paths.changed(repo, base, "HEAD")
+            self.assertEqual(files, ["crates/rustkit-dom/src/moved.rs", "crates/rustkit-text/src/moved.rs"])
+            names = ("rustkit-dom", "rustkit-text", "rustkit-other")
+            meta = {"workspace_members": [n + " 0.1" for n in names],
+                    "packages": [{"name": n, "id": n + " 0.1", "dependencies": [], "targets": [{"name": n, "kind": ["lib"]}]} for n in names]}
+            self.assertEqual([s["crate"] for s in paths.plan(files, repo, metadata=meta)["suites"]], ["rustkit-dom", "rustkit-text"])
+
     def test_suites_run_the_touched_crate_and_its_workspace_reverse_dependencies(self):
         p = plan("crates/rustkit-layout/src/flex.rs", metadata=META)
         self.assertEqual([s["crate"] for s in p["suites"]], ["hiwave-app", "parity-capture", "rustkit-engine", "rustkit-layout"])
@@ -193,6 +218,29 @@ class SmokeHelpers(unittest.TestCase):
                             ["Notification Center", -2147483601, 1, 700, 218, 360, 180], ["Problem Reporter", 3, 1, 2100, 60, 400, 300]]), "")
         self.assertEqual(c([["Terminal", 0, 1, 488, 46, 860, 1150], self.DIALOG]), "UserNotificationCenter")
         self.assertEqual(c([["UserNotificationCenter", 0, 1, 1070, 260, 420, 430]]), "UserNotificationCenter")
+
+    def banner(self, w, h):
+        """The window list of 2026-12-23 22:40, front to back: one banner at the top right of a display of w x h points."""
+        return [["Window Server", 2147483630, 1, w - 24, 1, 28, 28], ["Window Server", 24, 1, 0, 0, w, 30], ["Notification Center", 23, 1, 0, 0, w, h],
+                ["Dock", 20, 1, 0, 0, w, h], ["Google Chrome for Testing", 0, 1, 200, 80, 1280, 832], ["Terminal", 0, 1, 488, 46, 860, 1150],
+                ["Notification Center", -2147483601, 1, 8, 218, 360, 180], ["Finder", -2147483603, 1, 0, 0, w, h],
+                ["WindowManager", -2147483624, 1, 0, 0, w, h], ["Window Server", -2147483626, 1, 0, 0, w, h]]
+
+    def test_a_banner_beside_the_test_area_does_not_cover_it(self):
+        c, wide = self.smoke.covered, self.banner(2560, 1440)
+        self.assertEqual(c(wide), "")
+        self.assertEqual(c(self.banner(1512, 982)), "Notification Center")   # the column reaches the test area
+        self.assertEqual(c([self.DIALOG] + wide), "UserNotificationCenter")
+        self.assertEqual(c(wide[:3] + [self.DIALOG] + wide[3:]), "UserNotificationCenter")
+        for owner in ("Problem Reporter", "UserNotificationCenter", "Some App"):   # as large as the display, but not a banner's window
+            self.assertEqual(c([[owner, 23, 1, 0, 0, 2560, 1440]] + wide), owner)
+        self.assertEqual(c([["Notification Center", 23, 1, 700, 200, 900, 600]] + wide), "Notification Center")   # not the display's size
+        self.assertEqual(c([w for w in wide if w[0] not in self.smoke.NOT_IN_THE_WAY and w[0] != "Finder"]), "Notification Center")   # display unknown
+
+    def test_hwdrive_does_not_stop_on_the_banners_window_either(self):
+        swift = (REPO / "tools/real_window/hwdrive.swift").read_text()
+        check = swift[swift.index("func ownerProblem("):]
+        self.assertIn("guard layer < 20, alpha > 0,", check[:check.index("\n}\n")])   # the banner's window is on layer 23
 
     def requeued(self):
         q = self.tmp / "q"

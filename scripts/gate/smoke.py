@@ -628,6 +628,7 @@ def wait_for(cond, what: str, until: float, every: int = 30) -> None:
 TEST_AREA = (600, 100, 1360, 940)   # x, y, w, h: where the driver's app window opens and is resized (points)
 COVER_TRIES = 12   # about four hours of a window nobody closes
 COVER_WAIT_S = int(os.environ.get("SMOKE_COVER_WAIT_S", "1200"))   # then the job goes to the back of the queue, build kept
+BANNER_COLUMN = 400   # points at the right of a display, where Notification Center shows its banners and its panel
 NOT_IN_THE_WAY = {"Window Server", "Dock", "WindowManager", "Control Center", "SystemUIServer", "Spotlight", "TextInputMenuAgent"}
 LIST_WINDOWS = """ObjC.import("CoreGraphics"); ObjC.import("Foundation");
 var a = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)), o = [];
@@ -647,9 +648,14 @@ def screen_windows() -> list:
 
 def covered(windows: list) -> str:
     """Who covers the test area with a window an ordinary one cannot go in front of (a system dialog, a crash report), or "".
-    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those."""
+    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those.
+    For one banner Notification Center puts up a transparent window as large as the display (the Dock and the desktop have
+    windows of that size too): only its right-hand column counts. hwdrive's own check leaves out layers from 20 up, so this one too."""
     x, y, w, h = TEST_AREA
+    displays = [b for owner, _, _, *b in windows if owner in NOT_IN_THE_WAY]
     for owner, layer, alpha, bx, by, bw, bh in windows:
+        if owner == "Notification Center" and [bx, by, bw, bh] in displays and bw > BANNER_COLUMN:
+            bx, bw = bx + bw - BANNER_COLUMN, BANNER_COLUMN
         over = bx < x + w and bx + bw > x and by < y + h and by + bh > y
         if over and alpha > 0 and owner not in NOT_IN_THE_WAY and (layer > 0 or owner == "UserNotificationCenter"):
             return owner
