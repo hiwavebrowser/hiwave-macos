@@ -22,6 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import limits  # noqa: E402
+import parse  # noqa: E402
 import paths  # noqa: E402
 
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
@@ -799,6 +800,9 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
         say("window tests `%s` rc %d, %d tests in %s" % (args, rc, n, mins(secs)))
         if rc or n == 0:
             failed.append("window tests %s" % args.split(" --test ", 1)[-1])
+        else:   # here is a display: a test that skips itself for want of one is no pass
+            failed += parse.window_test_faults((out / "logs" / ("window-test-%d.log" % i)).read_text(errors="replace"),
+                                               re.findall(r"--test (\S+)", args))
     rw = out / ("rw-%s" % run_id)   # this run's own dir: an older result.json cannot be read as this run's
     checks, unknown = known_checks(Path(a.wt), checks) if checks else ([], [])
     if unknown:

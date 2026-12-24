@@ -250,6 +250,9 @@ class Verdict(unittest.TestCase):
 
     def test_a_window_nobody_could_use_did_not_run_and_did_not_fail(self):
         self.assertEqual(tip.verdict(1, "HELD rw1: held: the machine was in use", ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+        # its window tests ran before the driver was stopped: their red stands
+        both = "RED window tests: macos_live_click did not run\nHELD rw1: held: HID"
+        self.assertEqual(tip.verdict(1, both, ["realwindow"], [])[0], "RED")
 
     def test_a_failed_check_in_a_tip_runs_real_window_is_red(self):
         body = Path(stages.__file__).read_text()
