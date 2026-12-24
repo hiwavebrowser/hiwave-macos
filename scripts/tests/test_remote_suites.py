@@ -312,9 +312,11 @@ class RemoteSuites(unittest.TestCase):
             aside = words == rs.NO_DECODER and system == "Linux"
             self.assertEqual("1 for want of a media decoder" in out, aside, out)
             self.assertEqual("FAILED new_media::plays" in out, not aside, out)
-        # The words elsewhere in a test's output (a page that logs them) excuse nothing.
-        text = log((HEAD, ["new_media::plays"]), job=job, crate=crate, filters="new_media").replace("boom", rs.NO_DECODER + ": x")
-        self.assertEqual(self.run_main(["b", "rustkit-engine:new_media"], {job: text})[0], 1)
+        # The words elsewhere in a test's output (a page that logs them), or from another thread, excuse nothing.
+        for boom in (rs.NO_DECODER + ": x", (said % rs.NO_DECODER).replace("'new_media::plays'", "'helper'"),
+                     (said % rs.NO_DECODER).replace("'new_media::plays'", "'<unnamed>'")):
+            text = log((HEAD, ["new_media::plays"]), job=job, crate=crate, filters="new_media").replace("boom", boom)
+            self.assertEqual(self.run_main(["b", "rustkit-engine:new_media"], {job: text})[0], 1, boom)
 
     def test_the_media_tests_and_the_script_use_the_same_words(self):
         rust = Path(__file__).resolve().parents[2] / "crates/rustkit-engine/src/tests/media_fetch_tests.rs"

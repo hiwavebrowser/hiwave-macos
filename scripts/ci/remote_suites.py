@@ -207,9 +207,9 @@ def listed(text):
 
 
 def undecoded(body):
-    """The failed tests of this output whose own panic is NO_DECODER."""
+    """The failed tests of this output whose own panic is NO_DECODER: said by the test's thread, not by another."""
     return {b.split()[1] for b in re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
-            if re.search(r"(?m)^thread '.*' .*panicked at .*:\n%s: " % NO_DECODER, b)}
+            if re.search(r"(?m)^thread '%s' .*panicked at .*:\n%s: " % (re.escape(b.split()[1]), NO_DECODER), b)}
 
 
 def parse(text):
