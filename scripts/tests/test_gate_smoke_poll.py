@@ -90,13 +90,13 @@ class Plan(unittest.TestCase):
         (self.tmp / "lanes" / "running" / "smk-pr2113.cmd").write_text("")
         self.assertEqual(sp.ours(self.tmp), ({}, set()))
 
-    def test_a_stale_jobs_slot_counts_only_when_it_is_dropped(self):
+    def test_over_the_cap_a_new_head_still_takes_its_old_ones_place_and_nothing_else_is_added(self):
+        """12 checks waited, put there by hand, with a cap of 10: two of them kept their old heads (#2263, #2123, 2026-12-24)."""
         (self.tmp / "lanes" / "running" / (sp.job_name(9, C) + ".cmd")).write_text("")
-        self.waiting(7, A)
-        self.waiting(8, A)
+        old = [self.waiting(7, A), self.waiting(8, A)]
         waiting, running = sp.ours(self.tmp)   # cap 2, three jobs hold slots: one over
-        queue, drop = sp.plan([pr(7, B), pr(8, B)], lambda sha: False, waiting, running, cap=2)
-        self.assertEqual((queue, drop), ([], []))   # each drop frees one slot, which the over-count already took
+        queue, drop = sp.plan([pr(6, B), pr(7, B), pr(8, B)], lambda sha: False, waiting, running, cap=2)
+        self.assertEqual(([(p["number"], p["sha"]) for p in queue], drop), ([(7, B), (8, B)], old))
 
     def test_a_smoke_waiting_for_its_window_phase_holds_a_slot(self):
         q = self.tmp

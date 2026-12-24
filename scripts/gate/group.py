@@ -210,6 +210,16 @@ def choose(wt: Path, base: str, members: list[dict], state: dict, share: list = 
     return ins, outs, at
 
 
+def unnamed(wt: Path, base: str, members: list[dict], share: list) -> dict:
+    """{file: PRs}: every file that two of them change and that only --share would let in, also between members that are out."""
+    by = {}
+    for m in members:
+        for f in paths.changed(wt, base, m["head"]):
+            if f not in share:
+                by.setdefault(f, []).append(m)
+    return {f: sorted(m["pr"] for m in ms) for f, ms in by.items() if len(ms) > 1 and not all(exempt(wt, base, m["head"], f) for m in ms)}
+
+
 def meet(wt: Path, base: str, members: list[dict], share: list) -> dict:
     """{a file of `share`: the members that change it}, where they are two or more"""
     by = {f: [m["pr"] for m in members if f in paths.changed(wt, base, m["head"])] for f in share}
@@ -350,6 +360,13 @@ def ended(name: str, why: str, enabled: bool) -> None:
             continue
         if (d.get("on") or {}).get("name") == name:
             void(g, d, enabled)
+
+
+def note_red(name: str, what: str) -> None:
+    """The group's file says what is red as soon as it is."""
+    f = folder() / (name + ".json")
+    d = json.loads(f.read_text())
+    write(f, {**d, "red": d.get("red", []) + [what]})
 
 
 def void(green: Path, d: dict, enabled: bool) -> None:
@@ -520,6 +537,9 @@ def cut(a) -> int:
     shared = meet(wt, base, ins, a.share)
     for f in a.share:
         print("SHARED %s: %s" % (f, " ".join("#%d" % n for n in shared[f]) if f in shared else "by no two of them"))
+    clash = [m for m, why in outs if why.startswith("touches ")]
+    for f, prs in (unnamed(wt, base, ins + clash, a.share) if clash else {}).items():
+        print("NEEDS --share %s: %s" % (f, " ".join("#%d" % n for n in prs)))
     if len(ins) < 2:
         print("fewer than two: no group")
         return 1

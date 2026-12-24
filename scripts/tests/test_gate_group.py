@@ -565,6 +565,39 @@ class Red(Bed):
         self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 5)
         self.assertTrue((self.lanes / ("smk-pr4-%s.superseded" % self.heads[4][:8])).exists())
 
+    def test_a_red_suite_is_said_when_it_happens_and_not_only_at_the_end(self):
+        self.broken = {"m::b": {"2.rs"}}
+        plan = smoke.paths.plan([])
+        plan["suites"] = [{"crate": c, "args": "test -p %s --lib" % c, "window_args": None} for c in ("one", "two")]
+        seen, real = [], self.run_
+
+        def run(cmd, log, *a):   # what everybody can see when the next suite starts
+            if "two" in cmd and not seen:
+                seen.append((self.last()[1], json.loads((self.tmp / "state/groups/g7.json").read_text()).get("red"), (self.tmp / "red.log").read_text()))
+            return real(cmd, log, *a)
+        with mock.patch.object(smoke, "run", run):
+            self.assertEqual(self.lane([1, 2]), 1)
+        (status, red, log), = seen
+        self.assertEqual(status, ("pending", "g7, 2 members: RED so far: test-one; the rest still runs"))
+        self.assertEqual(red, ["test-one: m::b"])
+        self.assertRegex(log, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d RED smokeg7-0123abcd test-one: m::b\n$")
+        self.assertIn("red, looking for the member: test-one", self.last()[1][1])   # and the end still has the last word
+
+    def test_a_lane_shards_red_is_said_while_the_checks_own_shard_still_runs(self):
+        done = self.tmp / "q/done"
+        done.mkdir()
+        listed = "failures:\n    m::x\n\ntest result: FAILED. 4 passed; 1 failed; 0 ignored\nEXIT 101 2026-12-24 05:00:00\n"
+        for name, text in (("s1", listed), ("s2", "test result: ok. 5 passed; 0 failed; 0 ignored\nEXIT 0 2026-12-24 05:00:00\n"), ("s3", listed)):
+            (done / (name + ".log")).write_text(text)
+        for known, want in (({}, ["s1", "s3"]), ({("one", "m::x"): ("#1", 1)}, [])):   # one whose repair is on develop runs again by itself first
+            reds = smoke.Reds(types.SimpleNamespace(post=True), self.out, "f" * 40)
+            with mock.patch.object(reds.over, "wait", lambda s: False), mock.patch.object(smoke, "post", lambda *a: self.posts.append(a[:3])):
+                reds.watch({"crate": "one", "jobs": [(n, []) for n in ("s0", "s1", "s2", "s3")]}, known)
+            self.assertEqual(reds.said, want)
+            reds.end()
+            reds.say("late", [])
+            self.assertEqual(reds.said, want)   # nothing is "pending" after the result
+
     def test_nobody_is_judged_when_no_single_member_explains_it(self):
         for broken, then, why in (({"m::b": {"1.rs", "3.rs"}}, None, "no single member fails it"), ({"m::b": set()}, None, "fails on develop too"),
                                   ({"m::b": {"1.rs"}}, {}, "passes on the second run")):
@@ -1028,6 +1061,7 @@ class Cut(Bed):
             self.github[n] = on_github(self.heads[n])
         self.assertEqual(self.cut(11, 12, 13, queue=False), 0)
         self.assertIn("OUT  #12 touches a.rs, as #11 does", self.said)
+        self.assertEqual([l for l in self.said if l.startswith("NEEDS")], ["NEEDS --share a.rs: #11 #12", "NEEDS --share b.rs: #12 #13"])   # all at once, also what #13, which is in, shares with #12
         self.assertEqual(self.cut(11, 12, 13, share=["a.rs"]), 0)   # the other file keeps the rule
         self.assertIn("OUT  #13 touches b.rs, as #12 does", self.said)
         self.assertIn("SHARED a.rs: #11 #12", self.said)
