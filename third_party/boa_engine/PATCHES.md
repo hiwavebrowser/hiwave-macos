@@ -30,6 +30,7 @@ on a stale index or a `## Patch` section here.
 - [call-path](patches/call-path.md): `return <expression>` is one opcode when nothing runs on the way out (`call-path`)
 - [catchable-stack-overflow](patches/catchable-stack-overflow.md): a catchable stack overflow (STR-10)
 - [class-element-eval](patches/class-element-eval.md): a direct eval in a class element keeps the bindings around the class (`class-element-eval`)
+- [class-field-borrow](patches/class-field-borrow.md): a class field's initializer may change its class (`class-field-borrow`)
 - [class-source-text](patches/class-source-text.md): a class constructor's `toString()` is the class's source text (`class-source-text`)
 - [computed-data](patches/computed-data.md): computed writes and reads in JavaScript loops
 - [computed-key-patterns](patches/computed-key-patterns.md): a computed key in a pattern that was read as an object literal (`computed-key-patterns`)
