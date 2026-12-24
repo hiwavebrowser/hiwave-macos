@@ -35,6 +35,7 @@ import smoke_poll  # noqa: E402
 
 NAME = re.compile(r"^g\d+[a-z]?$")
 MOST = 6
+KINDS = ("full", "squash", "test")   # for the merge tool: squash lands as one commit; test needs no r1-clear
 AGAIN_S = 10   # before a green status that GitHub did not take is sent again
 TESTS = re.compile(r"(^|/)tests?/|_tests?\.(rs|py)$|(^|/)test_[^/]*\.py$|^docs/")   # all that a PR:test may change
 NEED = ["script-guards (%d)" % i for i in range(4)] + ["f1-test-compile"]
@@ -244,6 +245,10 @@ def cut(a) -> int:
         print("%s: a new name such as g7, please" % a.name)
         return 2
     members = [{"pr": int(n), "kind": k or "full"} for n, _, k in (x.partition(":") for x in a.members)]
+    odd = [m["kind"] for m in members if m["kind"] not in KINDS]
+    if odd:
+        print("%s: a member is PR, or PR:%s" % (odd[0], ", PR:".join(KINDS)))
+        return 2
     smoke.git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
     base = smoke.git(wt, "rev-parse", "origin/develop")
     ins, outs, _ = choose(wt, base, members, ask([m["pr"] for m in members]))
@@ -501,7 +506,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("cut")
     c.add_argument("name")
-    c.add_argument("members", nargs="+", metavar="PR[:test]", help=":test = a tests-only PR, which needs no r1-clear")
+    c.add_argument("members", nargs="+", metavar="PR[:KIND]", help="full (the default), squash, or test: a tests-only PR, which needs no r1-clear")
     c.add_argument("--queue", action="store_true", help="queue the check (else only say who would be in)")
     c.add_argument("--post", action="store_true", help="post the statuses; without it a green group goes to groups/trial/")
     b = sub.add_parser("back")

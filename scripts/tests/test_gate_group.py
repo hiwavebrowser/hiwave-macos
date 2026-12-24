@@ -454,6 +454,11 @@ class Cut(Bed):
         self.assertEqual(group.give_back(a), 0)
         self.all_back([1, 2], "g7's job is gone")
 
+    def test_a_squash_member_keeps_its_kind_and_an_unknown_kind_is_refused(self):
+        self.assertEqual(self.cut(1, "2:squash"), 0)
+        self.assertEqual([m["kind"] for m in json.loads((self.tmp / "state/groups/g7.json").read_text())["members"]], ["full", "squash"])
+        self.assertEqual(self.cut(3, "4:sqash", name="g8"), 2)
+
     def test_a_tests_only_pr_changes_only_tests(self):
         self.heads.update({9: self.pr(9, "a_tests.rs"), 10: self.pr(10, "src.rs")})
         self.github.update({n: on_github(self.heads[n], labels=("r2-pass",)) for n in (9, 10)})
