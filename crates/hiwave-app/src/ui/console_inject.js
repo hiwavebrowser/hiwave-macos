@@ -165,23 +165,29 @@
         const stack = error.stack || '';
         const lines = stack.split('\n').slice(3); // Skip Error, getStackTrace, and intercepted call
 
+        // "at functionName (file:line:col)" or "at file:line:col"; null for another line.
+        function placeOf(line) {
+            const at = line.search(/at\s/);
+            if (at < 0) return null;
+            const rest = line.slice(at + 2).trimStart(), paren = rest.search(/\s\(/);
+            // The first `:line:col` after at least one character of a file name.
+            const numbers = /:(\d+):(\d+)/g;
+            const place = (from) => {
+                numbers.lastIndex = from + 1;
+                const found = numbers.exec(rest);
+                return found && { file: rest.slice(from, found.index), line: parseInt(found[1], 10), col: parseInt(found[2], 10) };
+            };
+            const named = paren > 0 ? place(paren + 2) : null;
+            if (named) return { fn: rest.slice(0, paren).trimEnd(), ...named };
+            const bare = place(0);
+            return bare && { fn: '<anonymous>', ...bare };
+        }
+
         // Filter out internal lines and format
         return lines
             .filter(line => !line.includes('console_inject.js'))
             .slice(0, 5)
-            .map(line => {
-                // Parse stack line format: "at functionName (file:line:col)" or "at file:line:col"
-                const match = line.match(/at\s+(?:(.+?)\s+\()?(.+?):(\d+):(\d+)\)?/);
-                if (match) {
-                    return {
-                        fn: match[1] || '<anonymous>',
-                        file: match[2],
-                        line: parseInt(match[3], 10),
-                        col: parseInt(match[4], 10)
-                    };
-                }
-                return { raw: line.trim() };
-            });
+            .map(line => placeOf(line) || { raw: line.trim() });
     }
 
     // Send console message to inspector

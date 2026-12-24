@@ -119,11 +119,17 @@
         return list.filter(function (t) { return /^en(-Latn)?(-US)?(-[A-Za-z0-9]-.*)?$/.test(t); });
     }
 
+    // Digits without the zeros at their end.
+    function withoutZeros(ds) {
+        var end = ds.length;
+        while (end > 0 && ds[end - 1] === '0') end--;
+        return ds.slice(0, end);
+    }
     // ---- exact decimal digits of a number: value = 0.ds * 10^pt
     function decimalOf(x) {
         if (typeof x === 'bigint') {
             var b = String(x < 0 ? -x : x).replace(/^0+/, '');
-            var t = b.replace(/0+$/, '');
+            var t = withoutZeros(b);
             return { ds: t, pt: t ? b.length : 0 };
         }
         // String(x) is the shortest round-trip form, which ICU also rounds from.
@@ -133,7 +139,7 @@
         var ip = dot < 0 ? s : s.slice(0, dot), fp = dot < 0 ? '' : s.slice(dot + 1);
         var ds = ip + fp, pt = ip.length + e, i = 0;
         while (i < ds.length && ds.charAt(i) === '0') { i++; pt--; }
-        ds = ds.slice(i).replace(/0+$/, '');
+        ds = withoutZeros(ds.slice(i));
         return { ds: ds, pt: ds ? pt : 0 };
     }
     // Keep `keep` leading digits, rounding half away from zero.
@@ -147,7 +153,7 @@
             if (i < 0) { a.unshift('1'); pt++; } else { a[i] = String.fromCharCode(a[i].charCodeAt(0) + 1); }
             head = a.join('');
         }
-        head = head.replace(/0+$/, '');
+        head = withoutZeros(head);
         return { ds: head, pt: head ? pt : 0 };
     }
     function zeros(n) { var s = ''; while (n-- > 0) s += '0'; return s; }

@@ -309,7 +309,7 @@
             if (i < 0) return;
             var name = propertyName(d.slice(0, i)), value = cssTrimValue(d.slice(i + 1));
             var important = /!\s*important$/i.test(value);
-            if (important) value = value.replace(/\s*!\s*important$/i, '');
+            if (important) value = value.slice(0, value.search(/!\s*important$/i)).trimEnd();
             if (!name || !value) return;
             if (hasBadUrl(value)) return;
             out = out.filter(function (x) { return x.name !== name; });
