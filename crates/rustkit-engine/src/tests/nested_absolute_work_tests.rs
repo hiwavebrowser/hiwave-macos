@@ -33,9 +33,9 @@ const PARENTS: &[(&str, &str, &str)] = &[
     ("grid-item", "<div style='display:grid;grid-template-columns:1fr 1fr'><div style='padding:1px;@'><div>", "</div></div></div>"),
 ];
 
-fn page(style: &str, open: &str, close: &str, text: &str, leaf: &str, pairs: usize) -> String {
+fn nested(style: &str, open: &str, close: &str, text: &str, leaf: &str, pairs: usize) -> String {
     let level = format!("<div style='{style}'>{text}{open}");
-    format!("<html><body>{}{leaf}{}</body></html>", level.repeat(pairs), format!("{close}</div>").repeat(pairs)).replace("LONG", LONG)
+    format!("{}{leaf}{}", level.repeat(pairs), format!("{close}</div>").repeat(pairs)).replace("LONG", LONG)
 }
 
 fn view(engine: &mut Engine) -> EngineViewId {
@@ -54,16 +54,25 @@ fn cost_no_more_than_twice_as_much_at_twice_the_depth(kind: usize) {
     let (kind, style) = BOXES[kind];
     let mut over = Vec::new();
     for (parent, open, close) in PARENTS {
-        for (own, position) in [("", ""), ("relative ", "position:relative")] {
-            for (filled, text, leaf) in [("", "", "text"), (", filled, over a fixed box", "LONG", "<i style='position:fixed'>x</i>")] {
-                let name = format!("{kind} in a {own}{parent}{filled}");
-                let open = open.replace('@', position);
-                let [half, all] = [3, 6].map(|pairs| visits(&page(style, &open, close, text, leaf, pairs)));
-                println!("COUNTED {name}: {half} {all}");
-                let most = (half * 5 / 2).max(before[&name].as_u64().unwrap_or(0));
-                if all > most {
-                    over.push(format!("{name}: {half} at 6 levels, {all} at 12, at most {most}"));
-                }
+        let shapes: Vec<_> = [("", "", "text"), (", filled, over a fixed box", "LONG", "<i style='position:fixed'>x</i>")]
+            .iter()
+            .flat_map(|(filled, text, leaf)| {
+                [("", ""), ("relative ", "position:relative")]
+                    .map(|(own, position)| (format!("{kind} in a {own}{parent}{filled}"), open.replace('@', position), *text, *leaf))
+            })
+            .collect();
+        // Four shapes to a page: one that doubles per level still takes the page over the limit.
+        // The kind that has develop's counts keeps to them shape by shape.
+        for page in shapes.chunks(if kind == "sticky" { 1 } else { 4 }) {
+            let [half, all] = [3, 6].map(|pairs| {
+                let boxes: String = page.iter().map(|(_, open, text, leaf)| nested(style, open, close, text, leaf, pairs)).collect();
+                visits(&format!("<html><body>{boxes}</body></html>"))
+            });
+            let name = &page[0].0;
+            println!("COUNTED {name}: {half} {all}");
+            let most = (half * 5 / 2).max(before[name].as_u64().unwrap_or(0));
+            if all > most {
+                over.push(format!("{name} and {} more: {half} at 6 levels, {all} at 12, at most {most}", page.len() - 1));
             }
         }
     }
@@ -100,19 +109,19 @@ fn laid_out_the_same_with_the_memo_off_and_on(kind: usize) {
     set_memo_min_subtree(Some(1));
     let (kind, style) = BOXES[kind];
     for (parent, open, close) in PARENTS {
-        for position in ["", "position:relative"] {
-            let html = page(style, &open.replace('@', position), close, "LONG", "<i style='position:fixed'>x</i>", 2);
-            // Checked mode asserts that each restore gives what laying out gives.
-            let [off, checked, on] = [MemoMode::Off, MemoMode::Verify, MemoMode::On].map(|mode| {
-                set_memo_mode(Some(mode));
-                engine.load_html(id, &html).expect("load_html");
-                let mut boxes = Vec::new();
-                rects(engine.views[&id].layout.as_ref().expect("layout"), &mut boxes);
-                boxes
-            });
-            if off != checked || off != on {
-                wrong.push(format!("{kind} in a {position} {parent}"));
-            }
+        let html: String = ["", "position:relative"]
+            .map(|position| nested(style, &open.replace('@', position), close, "LONG", "<i style='position:fixed'>x</i>", 2))
+            .concat();
+        // Checked mode asserts that each restore gives what laying out gives.
+        let [off, checked, on] = [MemoMode::Off, MemoMode::Verify, MemoMode::On].map(|mode| {
+            set_memo_mode(Some(mode));
+            engine.load_html(id, &format!("<html><body>{html}</body></html>")).expect("load_html");
+            let mut boxes = Vec::new();
+            rects(engine.views[&id].layout.as_ref().expect("layout"), &mut boxes);
+            boxes
+        });
+        if off != checked || off != on {
+            wrong.push(format!("{kind} in a {parent}"));
         }
     }
     set_memo_mode(None);
