@@ -1764,6 +1764,13 @@ fn layout_flex_container_at_run(
         }
     }
 
+    // A media element's controls fill its box, and the steps above may have given that box another size.
+    for child in &mut container.children {
+        if matches!(child.box_type, crate::BoxType::Image { .. }) {
+            child.layout_replaced_overlay();
+        }
+    }
+
     // 13. css-flexbox-1 §4.1: the STATIC POSITION of an out-of-flow child of a
     // flex container is where it would sit "as if it were the sole flex item"
     // — `justify-content` on the main axis, `align-self`/`align-items` on the
