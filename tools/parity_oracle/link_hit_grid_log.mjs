@@ -168,14 +168,14 @@ const rule = `(function () {
     var g = range.getClientRects()[0], mid = g && (g.top + g.bottom) / 2;
     if (g) letters.push({ l: g.left, r: g.right, t: mid - size / 2, b: mid + size / 2, id: n.parentNode.closest('[id]').id });
   }
-  var q = box(p), wrong = [], x, y;
+  var q = box(p), wrong = [], skipped = [], x, y;
   for (y = q.t - 13.75; y < q.b + 15; y += 2.5) for (x = q.l - 7.5; x <= q.l + 210; x += 5) {
     var e = document.elementFromPoint(x, y); e = e && e.closest('[id]'); e = e ? e.id : '.';
     var here = rects;
     if (unsure.some(function (u) { return Math.abs(y - u[3]) < 25 && (Math.abs(x - u[0]) < u[2] || Math.abs(x - u[1]) < u[2]); })) {
       // Where the edges are is not known here, but the letters and the icon are.
       here = rects.filter(function (r) { return r.id === 'i'; }).concat(letters);
-      if (!here.some(function (r) { return r.l <= x && x < r.r && r.t <= y && y < r.b; })) continue;
+      if (!here.some(function (r) { return r.l <= x && x < r.r && r.t <= y && y < r.b; })) { skipped.push((x - q.l) + ',' + (y - q.t)); continue; }
     }
     // Within a pixel of an edge either side will do: Chrome snaps edges to whole pixels.
     var at = function (dx, dy) {
@@ -188,7 +188,7 @@ const rule = `(function () {
     if (letters.some(function (r) { return r.id === e && r.l <= x && x < r.r && r.t <= y && y < r.b; })) by = e;
     if (by !== e) wrong.push((x - q.l) + ',' + (y - q.t) + ' ' + by + '>' + e);
   }
-  return wrong.length + ' not where it is drawn' + (wrong.length ? ': ' + wrong.slice(0, 12).join('; ') : '');
+  return wrong.length + ' not where it is drawn: ' + wrong.join('; ') + (skipped.length ? ' / ' + skipped.length + ' not judged: ' + skipped.join(' ') : '');
 })()`;
 
 const browser = await chromium.launch({ ...getDeterministicLaunchOptions(), executablePath: getPinnedExecutablePath() });
