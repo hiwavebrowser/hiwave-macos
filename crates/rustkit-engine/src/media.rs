@@ -964,6 +964,7 @@ impl MediaElements {
             kinds.push(("durationchange", e.state.clone()));
         }
         let mut seek_done = false;
+        let mut ready = false;
         if *metadata {
             e.state.buffered = buffered.clone();
             let t = e.state.current_time;
@@ -992,6 +993,7 @@ impl MediaElements {
                 }
                 kinds.push(("canplaythrough", e.state.clone()));
                 e.play.stalled = false;
+                ready = true;
             } else if !covered && e.state.ready_state > 1 && !e.play.stalled {
                 e.state.ready_state = 1;
             }
@@ -1014,6 +1016,9 @@ impl MediaElements {
                 e.play.stalled = false;
             }
             self.seeked(node);
+        }
+        if ready {
+            self.autoplay(node);
         }
         resized
     }
@@ -2105,10 +2110,18 @@ impl MediaElements {
             self.queue(node, "playing");
         }
         self.queue(node, "canplaythrough");
-        let e = self.elements.get_mut(&node).expect("there");
+        self.autoplay(node);
+    }
+
+    /// Start a ready element with `autoplay`, once a resource, if the autoplay policy
+    /// (web_media.rs) lets it: muted, or after a user activation. For a file and for a
+    /// MediaSource.
+    fn autoplay(&mut self, node: usize) {
+        let Some(e) = self.elements.get_mut(&node) else {
+            return;
+        };
         if e.play.autoplay && e.state.paused && !e.play.autoplay_tried {
             e.play.autoplay_tried = true;
-            // The autoplay policy (web_media.rs): muted, or after a user activation.
             if e.muted() || self.activated {
                 self.play(node);
             }
@@ -2282,6 +2295,8 @@ impl MediaElements {
             return;
         };
         e.play.wants_data = true;
+        // pause() ends the autoplay of this resource, on a paused element too.
+        e.play.autoplay_tried = true;
         if e.state.paused {
             return;
         }
