@@ -27,8 +27,8 @@ pub mod loader;
 
 pub use cache::*;
 pub use decode::*;
-/// Whether this build decodes AVIF (macOS): `Accept`, `<source type>` and the decoder agree.
-pub use rustkit_codecs::AVIF_DECODED;
+/// Whether this system decodes AVIF (macOS 13 and later): `Accept`, `<source type>` and the decoder agree.
+pub use rustkit_codecs::avif_decoded;
 pub use decode_pool::{DecodeNav, DecodePool, DecodeStats};
 pub use loader::*;
 

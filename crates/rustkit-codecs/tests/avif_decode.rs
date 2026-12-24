@@ -8,7 +8,7 @@
 // The pixel checks run on macOS only; elsewhere their helpers are unused.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
-use rustkit_codecs::{avif_dimensions, decode_any, decode_avif, detect_format, Decoded, ImageFormat, AVIF_DECODED};
+use rustkit_codecs::{avif_dimensions, decode_any, decode_avif, detect_format, Decoded, ImageFormat, avif_decoded};
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/avif/{name}.avif", env!("CARGO_MANIFEST_DIR"));
@@ -20,7 +20,7 @@ fn chrome() -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-const FILES: [&str; 8] = ["basic", "alpha", "alpha_premul", "orient6", "orient2", "anim", "icc_p3", "tall"];
+const FILES: [&str; 10] = ["basic", "alpha", "alpha_premul", "orient6", "orient2", "anim", "icc_p3", "tall", "deep10", "trail8"];
 
 /// Where `avif_log.mjs` samples: block centres, or two rows of the tall strip.
 fn points(name: &str) -> Vec<(usize, usize)> {
@@ -39,12 +39,12 @@ fn every_fixture_is_sniffed_as_avif() {
 }
 
 /// Decoded here; `alpha_premul` is not (below).
-const DECODED: [&str; 7] = ["basic", "alpha", "orient6", "orient2", "anim", "icc_p3", "tall"];
+const DECODED: [&str; 9] = ["basic", "alpha", "orient6", "orient2", "anim", "icc_p3", "tall", "deep10", "trail8"];
 
 /// The red test: each file decodes to Chrome's size and, at every sample, to Chrome's pixel within
 /// 3 per channel (straight alpha; a transparent pixel's colour is not compared). Orientation
-/// (`irot`, `imir`), alpha and an ICC profile all show in these numbers; a sequence gives its
-/// first frame, as Chrome shows at load.
+/// (`irot`, `imir`), alpha, 10 bit, an ICC profile and bytes after the last box all show in these
+/// numbers; a sequence gives its first frame, as Chrome shows at load.
 #[cfg(target_os = "macos")]
 #[test]
 fn avif_files_decode_to_chromes_pixels() {
@@ -109,21 +109,17 @@ fn broken_and_foreign_files_are_refused_cleanly() {
         seed as u8
     }));
     cases.push(("noise after the header", noise));
-    // `ispe` says 4096x4096; the coded picture is 64x36.
-    let mut wrong = basic.clone();
-    let at = wrong.windows(4).position(|w| w == b"ispe").expect("an ispe box") + 8;
-    wrong[at..at + 8].copy_from_slice(&[0, 0, 0x10, 0, 0, 0, 0x10, 0]);
-    cases.push(("a size that is not the picture's", wrong));
+    // `ispe` says 4096x4096, then 16384x16384 (past the one-pixel probe's bound); the coded
+    // picture is 64x36. Refused in the draw, the large one before its buffer is made.
+    for (what, side) in [("a false size", [0, 0, 0x10, 0]), ("a false size past the probe bound", [0, 0, 0x40, 0])] {
+        let mut wrong = basic.clone();
+        let at = wrong.windows(4).position(|w| w == b"ispe").expect("an ispe box") + 8;
+        wrong[at..at + 4].copy_from_slice(&side);
+        wrong[at + 4..at + 8].copy_from_slice(&side);
+        cases.push((what, wrong));
+    }
     for (what, bytes) in &cases {
-        let decoded = decode_avif(bytes, 1 << 28);
-        if *what == "a size that is not the picture's" {
-            // Refused, or decoded at a size within the limit: never a buffer from the false size.
-            if let Ok(img) = decoded {
-                assert!(u64::from(img.width()) * u64::from(img.height()) <= 4096 * 4096, "{what}");
-            }
-        } else {
-            assert!(decoded.is_err(), "{what}");
-        }
+        assert!(decode_avif(bytes, 1 << 28).is_err(), "{what}");
     }
     // A PNG is never handed to the AVIF path.
     let png = rustkit_codecs::encode_png(1, 1, &[1, 2, 3, 255]).unwrap();
@@ -131,15 +127,29 @@ fn broken_and_foreign_files_are_refused_cleanly() {
     assert!(avif_dimensions(&png).is_err());
 }
 
+/// Bytes after the last whole box are left alone, as Chrome 148 does (`trail8` in chrome-148.json):
+/// the picture is the same, whatever the extra bytes are.
+#[cfg(target_os = "macos")]
+#[test]
+fn bytes_after_the_last_box_are_ignored() {
+    let basic = fixture("basic");
+    let want = decode_avif(&basic, 1 << 28).unwrap();
+    for extra in [&[0u8; 3][..], &[0u8; 8][..], b"trailing junk"] {
+        let got = decode_avif(&[basic.as_slice(), extra].concat(), 1 << 28).unwrap_or_else(|e| panic!("{extra:?}: {e}"));
+        assert_eq!(got.data(), want.data(), "{extra:?}");
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn off_macos_avif_is_unsupported_as_before() {
-    assert!(!AVIF_DECODED);
+    assert!(!avif_decoded());
     assert!(matches!(decode_any(&fixture("basic")), Err(rustkit_codecs::CodecError::Unsupported(ImageFormat::Avif))));
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_decodes_avif() {
-    assert!(AVIF_DECODED);
+    // The runners are macOS 13 or later, where ImageIO lists AVIF.
+    assert!(avif_decoded());
 }

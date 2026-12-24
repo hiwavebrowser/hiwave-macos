@@ -52,13 +52,13 @@ pub fn mime_to_format(mime: &str) -> Option<ImageFormat> {
 }
 
 /// Whether an image of this MIME type decodes here: what a `<source type>` and every other type
-/// check answer. AVIF only where [`rustkit_codecs::AVIF_DECODED`]; SVG is not a raster type.
+/// check answer. AVIF only where [`rustkit_codecs::avif_decoded`]; BMP and ICO are not decoded
+/// (`decode_any` refuses them), so a `<picture>` falls back past them; SVG is not a raster type.
 pub fn decodes_type(mime: &str) -> bool {
     let mime = mime.trim().to_ascii_lowercase();
     match mime.as_str() {
-        "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" | "image/bmp" | "image/x-icon"
-        | "image/vnd.microsoft.icon" => true,
-        "image/avif" => rustkit_codecs::AVIF_DECODED,
+        "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" => true,
+        "image/avif" => rustkit_codecs::avif_decoded(),
         _ => false,
     }
 }

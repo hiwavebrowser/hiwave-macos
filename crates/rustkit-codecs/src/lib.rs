@@ -12,7 +12,7 @@
 use thiserror::Error;
 
 pub mod avif;
-pub use avif::{avif_dimensions, decode_avif, is_avif, AVIF_DECODED};
+pub use avif::{avif_decoded, avif_dimensions, decode_avif, is_avif};
 
 /// The most pixels [`decode_any`] decodes for an AVIF, as the engine's image limit.
 pub const AVIF_MAX_PIXELS: u64 = 16_384 * 16_384;

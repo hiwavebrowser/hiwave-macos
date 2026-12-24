@@ -248,7 +248,7 @@ fn negotiating_server(page: &'static str) -> (u16, Seen) {
 /// `image/avif`. With no AVIF decoder, and the CDNs answering that
 /// header with AVIF, 44 `<img>`s on microsoft, shopify and walmart
 /// failed as "Unknown image format" (2026-10-03 census). An image
-/// request names only what the engine decodes (AVIF on macOS only); the
+/// request names only what the engine decodes (AVIF on macOS 13 on); the
 /// navigation's header keeps its browser shape.
 #[test]
 fn an_image_request_accepts_only_formats_the_engine_decodes() {
@@ -283,7 +283,7 @@ div { width: 50px; height: 20px; background: url(/bg.jpg) no-repeat; }
         let accept = accept_of(path);
         assert_eq!(
             accept.contains("image/avif"),
-            cfg!(target_os = "macos"),
+            rustkit_image::avif_decoded(),
             "{path} advertises AVIF exactly where it is decoded: {accept:?}"
         );
         assert!(

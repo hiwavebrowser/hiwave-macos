@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import { getDeterministicLaunchOptions } from './deterministic.mjs';
 
 const DIR = new URL('../../crates/rustkit-codecs/tests/fixtures/avif/', import.meta.url);
-const FILES = ['basic', 'alpha', 'alpha_premul', 'orient6', 'orient2', 'anim', 'icc_p3', 'tall'];
+const FILES = ['basic', 'alpha', 'alpha_premul', 'orient6', 'orient2', 'anim', 'icc_p3', 'tall', 'deep10', 'trail8'];
 const PAGE = `<!doctype html><picture><source type="image/avif" srcset="basic.avif"><img id="pic" src="none.png"></picture>
 ${FILES.map((f) => `<img id="${f}" src="${f}.avif">`).join('')}`;
 

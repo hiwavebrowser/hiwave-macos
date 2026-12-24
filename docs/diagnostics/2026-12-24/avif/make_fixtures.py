@@ -11,9 +11,11 @@ at block centres and compared with Chrome 148's (tools/parity_oracle/avif_log.mj
   tall.avif         16x2000, for the size and timing checks
   icc_p3.avif       mid-tone blocks tagged with an ICC profile built here (Display P3 primaries,
                     gamma 2.2): the same numbers must come out as other sRGB colours
-10 bit is not made: neither Pillow nor this machine's ImageIO writes it.
+  deep10.avif       basic.avif's blocks, 10 bit 4:2:0, written by ffmpeg with libsvtav1 (Pillow and
+                    ImageIO write 8 bit only); skipped without ffmpeg
+  trail8.avif       basic.avif with 8 zero bytes after its last box
 """
-import struct, sys, pathlib
+import shutil, struct, subprocess, sys, pathlib
 from PIL import Image
 
 
@@ -82,3 +84,12 @@ blocks().convert("RGB").save(out / "anim.avif", "AVIF", save_all=True, append_im
 print("anim.avif", (out / "anim.avif").stat().st_size, "bytes")
 save(blocks(w=16, h=2000).convert("RGB"), "tall.avif")
 save(blocks(colours=MID).convert("RGB"), "icc_p3.avif", icc_profile=icc_matrix_profile(P3_D50, D50, 2.2))
+(out / "trail8.avif").write_bytes((out / "basic.avif").read_bytes() + bytes(8))
+print("trail8.avif", (out / "trail8.avif").stat().st_size, "bytes")
+if shutil.which("ffmpeg"):
+    src = out / "deep10-source.png"
+    blocks().convert("RGB").save(src)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(src), "-c:v", "libsvtav1", "-pix_fmt", "yuv420p10le",
+                    "-crf", "4", "-frames:v", "1", "-f", "avif", str(out / "deep10.avif")], check=True)
+    src.unlink()
+    print("deep10.avif", (out / "deep10.avif").stat().st_size, "bytes")

@@ -1,4 +1,5 @@
-//! AVIF stills: sniffed here, decoded by the system's ImageIO on macOS only.
+//! AVIF stills: sniffed here, decoded by the system's ImageIO on macOS, where it reads AVIF
+//! (macOS 13 and later; asked at run time, [`avif_decoded`]).
 //!
 //! ImageIO is handed only bytes that [`is_avif`] accepts, with the AVIF type hint, and the source
 //! must then say it is AVIF: it never decodes another format for a page. The size comes from the
@@ -7,8 +8,11 @@
 
 use crate::{CodecError, RgbaImage};
 
-/// Whether this build decodes AVIF. `Accept` and every type check follow it.
-pub const AVIF_DECODED: bool = cfg!(target_os = "macos");
+/// Whether this system decodes AVIF: ImageIO lists `public.avif` (macOS 13 and later), asked
+/// once. The image `Accept`, every type check and the decoder follow this one answer.
+pub fn avif_decoded() -> bool {
+    imp::supported()
+}
 
 /// An ISO-BMFF `ftyp` box whose major or a compatible brand is `avif` (still) or `avis` (sequence).
 pub fn is_avif(bytes: &[u8]) -> bool {
@@ -29,58 +33,97 @@ pub fn is_avif(bytes: &[u8]) -> bool {
 /// The width and height an AVIF declares (after its rotation), read before any pixel is decoded.
 pub fn avif_dimensions(bytes: &[u8]) -> Result<(u32, u32), CodecError> {
     checked(bytes)?;
+    if !avif_decoded() {
+        return Err(CodecError::Unsupported(crate::ImageFormat::Avif));
+    }
     imp::dimensions(bytes)
 }
 
 /// Decode an AVIF still (or a sequence's first frame) to RGBA8, refusing more than `max_pixels`
-/// before anything is decoded. Unsupported where [`AVIF_DECODED`] is false.
+/// before anything is decoded. Unsupported where [`avif_decoded`] is false.
 pub fn decode_avif(bytes: &[u8], max_pixels: u64) -> Result<RgbaImage, CodecError> {
     checked(bytes)?;
+    if !avif_decoded() {
+        return Err(CodecError::Unsupported(crate::ImageFormat::Avif));
+    }
     imp::decode(bytes, max_pixels)
 }
 
-/// What is checked before ImageIO sees the bytes: the brand, boxes that fill the file exactly (a
-/// truncated file is refused here), and no premultiplied alpha (`prem`), which ImageIO does not
-/// decode (no image, or a wrong one, by macOS version).
+/// What is checked before ImageIO sees the bytes: the brand, and no premultiplied alpha (`prem`,
+/// in the still's `meta` or a sequence's track), which ImageIO does not decode right (no image, a
+/// white one or a dark one, by macOS version and file). Bytes after the last whole box are
+/// left alone, as Chrome does; a cut file fails in the draw (see `imp::decode`).
 fn checked(bytes: &[u8]) -> Result<(), CodecError> {
     if !is_avif(bytes) {
         return Err(CodecError::Invalid("not an AVIF file".into()));
     }
-    let top = boxes(bytes).ok_or_else(|| CodecError::Invalid("a truncated or malformed AVIF".into()))?;
-    let premultiplied = top
-        .iter()
-        .filter(|(t, _)| t == b"meta")
-        .filter_map(|(_, meta)| boxes(meta.get(4..)?)) // FullBox: version and flags first
-        .flatten()
-        .filter(|(t, _)| t == b"iref")
-        .filter_map(|(_, iref)| boxes(iref.get(4..)?))
-        .flatten()
-        .any(|(t, _)| t == *b"prem");
+    let top = whole_boxes(bytes);
+    let still = refs(&top, &[(b"meta", true), (b"iref", true)]);
+    let track = refs(&top, &[(b"moov", false), (b"trak", false), (b"tref", false)]);
+    let premultiplied = still.chain(track).any(|t| t == *b"prem");
     if premultiplied {
         return Err(CodecError::Decode("AVIF with premultiplied alpha is not decoded here".into()));
     }
     Ok(())
 }
 
-/// The ISO-BMFF boxes that fill `data` exactly, as (type, payload); `None` when one runs past the end.
-fn boxes(mut data: &[u8]) -> Option<Vec<([u8; 4], &[u8])>> {
-    let mut out = Vec::new();
-    while !data.is_empty() {
-        let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as u64;
-        let kind: [u8; 4] = data.get(4..8)?.try_into().ok()?;
-        let (header, size) = match size {
-            0 => (8, data.len() as u64), // to the end
-            1 => (16, u64::from_be_bytes(data.get(8..16)?.try_into().ok()?)),
-            n => (8, n),
-        };
-        let size = usize::try_from(size).ok()?;
-        if size < header || size > data.len() {
-            return None;
-        }
-        out.push((kind, &data[header..size]));
-        data = &data[size..];
+/// The types of the boxes found by descending `path` (box type, and whether it is a FullBox whose
+/// payload starts with version and flags) from `top`.
+fn refs<'a>(top: &[([u8; 4], &'a [u8])], path: &[(&[u8; 4], bool)]) -> impl Iterator<Item = [u8; 4]> + 'a {
+    let mut level: Vec<([u8; 4], &'a [u8])> = top.to_vec();
+    for (kind, full) in path {
+        level = level
+            .into_iter()
+            .filter(|(t, _)| t == *kind)
+            .flat_map(|(_, payload)| whole_boxes(payload.get(if *full { 4 } else { 0 }..).unwrap_or(&[])))
+            .collect();
     }
-    Some(out)
+    level.into_iter().map(|(t, _)| t)
+}
+
+/// The whole boxes at the start of `data`, as (type, payload), up to the first that is cut or
+/// malformed.
+fn whole_boxes(data: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut out = Vec::new();
+    let mut rest = data;
+    while let Some((kind, payload, size)) = one_box(rest) {
+        out.push((kind, payload));
+        rest = &rest[size..];
+    }
+    out
+}
+
+/// The ISO-BMFF boxes that fill `data` exactly, as (type, payload); `None` when one runs past the end.
+#[cfg(test)]
+fn boxes(data: &[u8]) -> Option<Vec<([u8; 4], &[u8])>> {
+    let found = whole_boxes(data);
+    let used: usize = {
+        let mut rest = data;
+        let mut used = 0;
+        while let Some((_, _, size)) = one_box(rest) {
+            used += size;
+            rest = &rest[size..];
+        }
+        used
+    };
+    (used == data.len()).then_some(found)
+}
+
+/// The box at the start of `data`: (type, payload, whole size), or `None` when it is cut or
+/// malformed. Size 0 runs to the end; size 1 has a 64-bit size after the type.
+fn one_box(data: &[u8]) -> Option<([u8; 4], &[u8], usize)> {
+    let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as u64;
+    let kind: [u8; 4] = data.get(4..8)?.try_into().ok()?;
+    let (header, size) = match size {
+        0 => (8, data.len() as u64),
+        1 => (16, u64::from_be_bytes(data.get(8..16)?.try_into().ok()?)),
+        n => (8, n),
+    };
+    let size = usize::try_from(size).ok()?;
+    if size < header || size > data.len() {
+        return None;
+    }
+    Some((kind, &data[header..size], size))
 }
 
 /// Where the pixel at `(x, y)` of an oriented image comes from in the stored `w` x `h` image, for an
@@ -135,6 +178,10 @@ mod imp {
     use super::*;
     use crate::ImageFormat;
 
+    pub(super) fn supported() -> bool {
+        false
+    }
+
     pub(super) fn dimensions(_: &[u8]) -> Result<(u32, u32), CodecError> {
         Err(CodecError::Unsupported(ImageFormat::Avif))
     }
@@ -147,6 +194,7 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::*;
+    use core_foundation::array::{CFArray, CFArrayRef};
     use core_foundation::base::{CFType, CFTypeRef, TCFType};
     use core_foundation::boolean::CFBoolean;
     use core_foundation::data::{CFData, CFDataRef};
@@ -170,6 +218,7 @@ mod imp {
         static kCGImagePropertyPixelWidth: CFStringRef;
         static kCGImagePropertyPixelHeight: CFStringRef;
         static kCGImagePropertyOrientation: CFStringRef;
+        fn CGImageSourceCopyTypeIdentifiers() -> CFArrayRef;
         fn CGImageSourceCreateWithData(data: CFDataRef, options: CFDictionaryRef) -> CGImageSourceRef;
         fn CGImageSourceGetType(source: CGImageSourceRef) -> CFStringRef;
         fn CGImageSourceGetCount(source: CGImageSourceRef) -> usize;
@@ -192,6 +241,62 @@ mod imp {
     }
 
     const STATUS_COMPLETE: i32 = 0;
+
+    /// ImageIO lists `public.avif` among the types it reads (macOS 13 and later). Asked once.
+    pub(super) fn supported() -> bool {
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SUPPORTED.get_or_init(|| {
+            // SAFETY: no arguments; the array follows the create rule and is owned below when non-null.
+            let types = unsafe { CGImageSourceCopyTypeIdentifiers() };
+            if types.is_null() {
+                return false;
+            }
+            // SAFETY: non-null and owned (create rule); its items are CFStrings (ImageIO's UTIs).
+            let types: CFArray<CFString> = unsafe { CFArray::wrap_under_create_rule(types) };
+            types.iter().any(|t| t.to_string() == "public.avif")
+        })
+    }
+
+    /// Pictures larger than this are first drawn into one pixel, to see that they decode at all,
+    /// before their buffer is made; smaller ones are checked pixel by pixel after the draw.
+    const PROBE_ABOVE_PIXELS: usize = 16 * 1024 * 1024;
+
+    /// Premultiplied output can never hold this pixel (colour above alpha): any left after a
+    /// draw means ImageIO decoded nothing there (a draw that fails is silent).
+    const UNDRAWN: [u8; 4] = [255, 255, 255, 0];
+
+    /// Draw `image` scaled to `w` x `h` into `buf` (RGBA8, premultiplied), colour-managed into
+    /// sRGB, rows top first in memory. `Copy` replaces every pixel.
+    fn draw(image: &CGImage, buf: &mut [u8], w: usize, h: usize, space: &CGColorSpace) -> Result<(), CodecError> {
+        let stride = w * 4;
+        if buf.len() != stride * h {
+            return Err(decode_err("a buffer of the wrong size"));
+        }
+        // SAFETY: `buf` holds `stride * h` bytes and outlives the context, which is dropped at the
+        // end of the block below, before this function returns. The context follows the create rule.
+        let ctx = unsafe {
+            CGBitmapContextCreate(
+                buf.as_mut_ptr().cast(),
+                w,
+                h,
+                8,
+                stride,
+                space.as_ptr().cast(),
+                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+            )
+        };
+        if ctx.is_null() {
+            return Err(decode_err("no drawing context"));
+        }
+        {
+            // SAFETY: non-null and owned (create rule); released when `ctx` drops in this block.
+            let ctx = unsafe { CGContext::from_ptr(ctx.cast()) };
+            let rect = CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(w as CGFloat, h as CGFloat));
+            ctx.set_blend_mode(CGBlendMode::Copy);
+            ctx.draw_image(rect, image);
+        }
+        Ok(())
+    }
 
     /// An image source that is AVIF by ImageIO's own reading, with its stored size and orientation.
     struct Source {
@@ -304,41 +409,23 @@ mod imp {
             return Err(decode_err("the image is not the size its properties declare"));
         }
         let (w, h) = (s.width, s.height);
-        let stride = w * 4;
-        // Premultiplied output can never hold this pixel (colour above alpha): any left after the
-        // draw means ImageIO decoded nothing there (a draw that fails is silent).
-        const UNDRAWN: [u8; 4] = [255, 255, 255, 0];
-        let mut rgba = UNDRAWN.repeat(w * h);
         let space = CGColorSpace::create_with_name(
             // SAFETY: reading a linked CoreGraphics constant.
             unsafe { kCGColorSpaceSRGB },
         )
         .ok_or_else(|| decode_err("no sRGB colour space"))?;
-        // SAFETY: `rgba` holds `stride * h` bytes and outlives the context (dropped at the end of
-        // this function, before `rgba` is moved). The context follows the create rule.
-        let ctx = unsafe {
-            CGBitmapContextCreate(
-                rgba.as_mut_ptr().cast(),
-                w,
-                h,
-                8,
-                stride,
-                space.as_ptr().cast(),
-                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
-            )
-        };
-        if ctx.is_null() {
-            return Err(decode_err("no drawing context"));
+        let probe = w * h > PROBE_ABOVE_PIXELS;
+        if probe {
+            // A large declared size is only paid for (a buffer touched) once the picture decodes.
+            let mut one = UNDRAWN.to_vec();
+            draw(&image, &mut one, 1, 1, &space)?;
+            if one == UNDRAWN {
+                return Err(decode_err("ImageIO could not decode it"));
+            }
         }
-        {
-            // SAFETY: non-null and owned (create rule); released when `ctx` drops in this block.
-            let ctx = unsafe { CGContext::from_ptr(ctx.cast()) };
-            let rect = CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(w as CGFloat, h as CGFloat));
-            // Draws colour-managed into sRGB, rows top first in memory; `Copy` replaces every pixel.
-            ctx.set_blend_mode(CGBlendMode::Copy);
-            ctx.draw_image(rect, &image);
-        }
-        if rgba.chunks_exact(4).any(|px| px == UNDRAWN) {
+        let mut rgba = if probe { vec![0u8; w * h * 4] } else { UNDRAWN.repeat(w * h) };
+        draw(&image, &mut rgba, w, h, &space)?;
+        if !probe && rgba.chunks_exact(4).any(|px| px == UNDRAWN) {
             return Err(decode_err("ImageIO could not decode it"));
         }
         unpremultiply(&mut rgba);
@@ -389,6 +476,23 @@ mod tests {
         let file = |kind: &[u8; 4]| [bx(b"ftyp", b"avif\0\0\0\0avif"), bx(b"meta", &[[0u8; 4].as_slice(), &iref(kind)].concat())].concat();
         assert!(checked(&file(b"auxl")).is_ok());
         assert!(checked(&file(b"prem")).is_err());
+    }
+
+    #[test]
+    fn a_prem_reference_is_found_in_a_sequence_track() {
+        let tref = |kind: &[u8; 4]| bx(b"tref", &bx(kind, &[0, 0, 0, 1]));
+        let file = |kind: &[u8; 4]| {
+            [bx(b"ftyp", b"avis\0\0\0\0avis"), bx(b"moov", &bx(b"trak", &[bx(b"tkhd", &[0; 8]), tref(kind)].concat()))].concat()
+        };
+        assert!(checked(&file(b"auxl")).is_ok());
+        assert!(checked(&file(b"prem")).is_err());
+    }
+
+    #[test]
+    fn bytes_after_the_last_box_do_not_hide_it() {
+        let file = [bx(b"ftyp", b"avif\0\0\0\0avif"), bx(b"mdat", &[1, 2, 3]), vec![0, 0, 0]].concat();
+        assert_eq!(whole_boxes(&file).len(), 2);
+        assert!(checked(&file).is_ok());
     }
 
     #[test]

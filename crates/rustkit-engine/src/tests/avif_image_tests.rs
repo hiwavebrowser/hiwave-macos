@@ -62,7 +62,7 @@ fn run() -> (String, String, String) {
 #[test]
 fn a_preview_picture_sent_as_avif_shows_as_in_chrome() {
     let (img, pic, accept) = run();
-    if cfg!(target_os = "macos") {
+    if rustkit_image::avif_decoded() {
         assert_eq!(img, "true,64,36,load", "Chrome 148: the picture loads at its size");
         assert_eq!(pic, "pic.avif", "Chrome 148: a <picture> offering AVIF picks it");
         assert!(accept.starts_with("image/avif,"), "the request says AVIF as Chrome's does: {accept:?}");

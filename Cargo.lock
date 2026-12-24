@@ -5603,6 +5603,7 @@ dependencies = [
  "http",
  "mime",
  "mime_guess",
+ "rustkit-codecs",
  "rustkit-common",
  "rustkit-http",
  "serde",
