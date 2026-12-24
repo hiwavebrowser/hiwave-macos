@@ -1716,6 +1716,9 @@ mod zero_size_overflow_clip_tests;
 #[cfg(test)]
 #[path = "tests/table_engine_tests.rs"]
 mod table_engine_tests;
+#[cfg(test)]
+#[path = "tests/anonymous_table_tests.rs"]
+mod anonymous_table_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/ws_beside_block_replaced_tests.rs"]
 mod ws_beside_block_replaced_tests;
