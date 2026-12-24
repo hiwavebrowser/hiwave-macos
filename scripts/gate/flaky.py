@@ -27,7 +27,7 @@ ANY_RESULT = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed;")
 ROW = re.compile(r"^[A-Z][A-Z0-9.-]+$")
 RECUR_K, RECUR_N = 3, 5
 # cargo flags that take a value: the word after one is not a test-name filter
-VALUE_FLAGS = {"-p", "--package", "--features", "-F", "--bin", "--test", "--example", "--bench", "-j", "--jobs",
+VALUE_FLAGS = {"-p", "--package", "--features", "-F", "--bin", "--test", "--example", "--bench", "-j", "--jobs", "--exclude",
                "--target", "--target-dir", "--profile", "--manifest-path", "--color", "--message-format"}
 
 

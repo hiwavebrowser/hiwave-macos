@@ -178,7 +178,7 @@ def counts(times: str) -> dict:
 
 
 def suite_crates() -> dict:
-    return {n: re.search(r"-p (\S+)", a).group(1) for n, a, _ in stages.SUITES}
+    return {n: a.split()[2] for n, a, _ in stages.SUITES if a.startswith("test -p ")}
 
 
 def landings(wt, base: str, head: str, paths=()) -> list[str]:
