@@ -23,6 +23,11 @@ use std::time::{Duration, Instant};
 const CASES: &str = include_str!("../../../docs/diagnostics/2026-12-21/html_parser_depth_cases.json");
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-21/html_parser_depth_cft148.json");
 
+/// The SVG namespace. An element's namespace comes from the open element it was written inside,
+/// also when the bound puts it beside that element. (MathML elements are not counted: this parser
+/// does not give them their namespace at any depth, which is a separate gap.)
+const SVG: &str = "http://www.w3.org/2000/svg";
+
 /// What the Chrome script measures, measured here. A depth counts the element's element ancestors up
 /// to and not counting `<body>`; the walk keeps its own stack, so it is safe on a tree of any depth.
 fn measure(case: &Value) -> Value {
@@ -42,6 +47,7 @@ fn measure(case: &Value) -> Value {
         }
     }
     let (mut elements, mut depth, mut at_depth, mut after_depth) = (0u64, 0u64, 0u64, -1i64);
+    let mut svg_elements = 0u64;
     let (mut text_parent_depth, mut text_parent_children, mut comment_parent_depth) = (-1i64, -1i64, -1i64);
     let mut todo: Vec<(Rc<Node>, u64)> = vec![(body, 0)];
     while let Some((node, level)) = todo.pop() {
@@ -60,6 +66,9 @@ fn measure(case: &Value) -> Value {
                 after_depth = level as i64 + 1;
             } else {
                 elements += 1;
+                if matches!(&child.node_type, NodeType::Element { namespace, .. } if namespace == SVG) {
+                    svg_elements += 1;
+                }
                 match (level + 1).cmp(&depth) {
                     std::cmp::Ordering::Greater => (depth, at_depth) = (level + 1, 1),
                     std::cmp::Ordering::Equal => at_depth += 1,
@@ -77,6 +86,7 @@ fn measure(case: &Value) -> Value {
         "text_parent_children": text_parent_children,
         "comment_parent_depth": comment_parent_depth,
         "after_depth": after_depth,
+        "svg_elements": svg_elements,
     })
 }
 

@@ -83,6 +83,36 @@
   "n": 600,
   "fragment": false
  },
+ "svg_600": {
+  "open": "<svg>",
+  "close": "</svg>",
+  "n": 600,
+  "fragment": false
+ },
+ "svg_group_300": {
+  "open": "<svg><g>",
+  "close": "</g></svg>",
+  "n": 300,
+  "fragment": false
+ },
+ "svg_html_250": {
+  "open": "<svg><foreignObject><div>",
+  "close": "</div></foreignObject></svg>",
+  "n": 250,
+  "fragment": false
+ },
+ "math_600": {
+  "open": "<math>",
+  "close": "</math>",
+  "n": 600,
+  "fragment": false
+ },
+ "math_row_300": {
+  "open": "<math><mrow>",
+  "close": "</mrow></math>",
+  "n": 300,
+  "fragment": false
+ },
  "inner_div_511": {
   "open": "<div>",
   "close": "</div>",
