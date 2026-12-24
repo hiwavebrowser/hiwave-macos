@@ -236,7 +236,7 @@
 
         // While playing, the bar hides when the pointer is not over the element (Chrome 148:
         // the fade starts ~0.25 s in, opacity over 1 s, then display: none) and comes back
-        // when it is, or when play stops.
+        // when it is, or when play stops. Sound without a picture keeps its bar.
         var hovered = false, focusWithin = false, hideTimer = 0, goneTimer = 0, hidden = false;
         media.addEventListener('mouseover', function () { hovered = true; visibility(); });
         media.addEventListener('mouseout', function (e) {
@@ -246,7 +246,7 @@
         });
         function visibility() {
             if (!c.panel) return;
-            var hide = !media.paused && !hovered && !focusWithin;
+            var hide = !media.paused && !hovered && !focusWithin && media.videoWidth > 0;
             if (hide === hidden) return;
             hidden = hide;
             clearTimeout(hideTimer);
