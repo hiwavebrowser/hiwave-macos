@@ -27,7 +27,6 @@ impl PageCsp {
 
     /// The policies of a `document` that has no response (`about:blank`, `srcdoc`): its creator's, then its metas.
     /// `url`: the creator's, for a creator without policies.
-    #[allow(dead_code)] // For frames with a document of their own (#2174).
     pub(crate) fn inherited(creator: &PageCsp, url: &Url, document: &Document) -> Self {
         let csp = creator.policies.as_ref().map(|csp| csp.inherited());
         Self::over(csp.unwrap_or_else(|| Csp::from_headers(url, &Default::default())), document)

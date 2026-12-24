@@ -25,7 +25,7 @@ use tracing::{debug, trace};
 pub struct ShieldInterceptHandler {
     /// Whether blocking is enabled.
     enabled: Arc<AtomicBool>,
-    /// Counter for blocked requests.
+    /// Requests blocked on this view's current page: a committed top-level page starts it again.
     blocked_count: Arc<AtomicU64>,
     /// Per-destination attempted/blocked census.
     census: Arc<ShieldCensus>,
@@ -216,6 +216,9 @@ impl ShieldInterceptHandler {
 
 impl InterceptHandler for ShieldInterceptHandler {
     fn top_level_committed(&self, url: &Url) {
+        // The badge counts the shown page's blocks. Not at the request: a load that fails leaves
+        // the old page shown.
+        self.blocked_count.store(0, Ordering::Relaxed);
         if let Ok(mut site) = self.top_site.write() {
             *site = hiwave_shield::site_of_url(url);
         }
@@ -404,11 +407,12 @@ fn dest_to_shield(dest: RequestDestination) -> hiwave_shield::ResourceType {
     use hiwave_shield::ResourceType as R;
     match dest {
         RequestDestination::Document => R::Document,
+        RequestDestination::Iframe => R::Subdocument,
         RequestDestination::Style => R::Stylesheet,
         RequestDestination::Script => R::Script,
         RequestDestination::Image => R::Image,
         RequestDestination::Font => R::Font,
-        RequestDestination::Other | RequestDestination::Iframe => R::Other,
+        RequestDestination::Other => R::Other,
         RequestDestination::Video | RequestDestination::Audio => R::Media,
         // Filter lists key script requests on `$xmlhttprequest`; fetch() is
         // the same class of request.
@@ -637,6 +641,31 @@ mod tests {
         ));
     }
 
+    /// A frame's document is what the lists call `$subdocument`: such a rule applies to it, and one for another type or
+    /// one that leaves frames out does not.
+    #[test]
+    fn a_frames_document_is_filtered_as_a_subdocument() {
+        let shield = hiwave_shield::AdBlocker::with_rules(&[
+            "||frames-only.example^$subdocument",
+            "||no-frames.example^$~subdocument",
+            "||other-only.example^$other",
+            "||every-type.example^",
+            "@@||allowed.example/embed^$subdocument",
+            "||allowed.example^",
+        ]);
+        let page = Url::parse("https://news.example/").unwrap();
+        let blocked = |url: &str, dest| shield.should_block(&Url::parse(url).unwrap(), &page, dest_to_shield(dest));
+        use RequestDestination as D;
+        assert!(blocked("https://frames-only.example/ad", D::Iframe));
+        assert!(!blocked("https://frames-only.example/ad", D::Script));
+        assert!(!blocked("https://no-frames.example/player", D::Iframe));
+        assert!(blocked("https://no-frames.example/player", D::Script));
+        assert!(!blocked("https://other-only.example/x", D::Iframe));
+        assert!(blocked("https://every-type.example/x", D::Iframe));
+        assert!(!blocked("https://allowed.example/embed", D::Iframe), "an exception for frames");
+        assert!(blocked("https://allowed.example/embed", D::Script));
+    }
+
     #[test]
     fn top_level_documents_are_never_blocked() {
         // EasyList carries host rules that match ad-tech origins a user may
@@ -717,8 +746,8 @@ mod tests {
             eprintln!("NOTE: no cached EasyList: this run proves the defaults-only fallback, not the union");
         }
         assert!(ask("https://doubleclick.net/pagead.js", R::Script).is_some(), "the bare floor host is blocked");
-        assert!(ask("https://www.google.com/recaptcha/api2/aframe", R::Other).is_none(), "a captcha frame is allowed");
-        assert!(ask("https://www.google.com/recaptcha/api2/anchor?k=1", R::Other).is_none(), "the reCAPTCHA anchor is allowed");
+        assert!(ask("https://www.google.com/recaptcha/api2/aframe", R::Subdocument).is_none(), "a captcha frame is allowed");
+        assert!(ask("https://www.google.com/recaptcha/api2/anchor?k=1", R::Subdocument).is_none(), "the reCAPTCHA anchor is allowed");
         assert!(ask("https://hcaptcha.com/1/api.js", R::Script).is_none(), "hCaptcha is allowed");
         assert!(ask("https://connect.facebook.net/en_US/sdk.js", R::Script).is_none(), "the Facebook SDK is allowed");
         assert!(ask("https://news.example/app.js", R::Script).is_none(), "a first-party script is allowed");
@@ -916,5 +945,22 @@ mod tests {
         assert!(!blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "http://127.0.0.1:8000/"));
         interceptor.top_level_committed(&Url::parse("http://localhost:8000/").unwrap());
         assert!(blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "http://localhost:8000/"));
+    }
+
+    /// The count is the shown page's: only a committed top-level page starts it again, not the
+    /// navigation's request and not an iframe's document.
+    #[test]
+    fn a_committed_page_starts_the_blocked_count_again() {
+        let handler = ShieldInterceptHandler::with_counter(Arc::new(AtomicU64::new(0)));
+        let page = Some("https://news.example/");
+        let ad = test_request_with("https://doubleclick.net/a.js", RequestDestination::Script, page);
+        let _ = handler.intercept(&ad);
+        let _ = handler.intercept(&ad);
+        let _ = handler.intercept(&test_request_with("https://news.example/f", RequestDestination::Iframe, page));
+        let next = Url::parse("https://other.example/").unwrap();
+        let _ = handler.intercept(&test_request_with(next.as_str(), RequestDestination::Document, page));
+        assert_eq!(handler.blocked_count(), 2, "the old page is still shown");
+        handler.top_level_committed(&next);
+        assert_eq!(handler.blocked_count(), 0);
     }
 }

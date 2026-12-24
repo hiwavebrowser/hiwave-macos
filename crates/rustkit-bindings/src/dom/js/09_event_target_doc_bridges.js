@@ -941,6 +941,21 @@
         setImplicitSubmit: function (f) { implicitSubmit = f; },
         setPickOption: function (f) { pickOption = f; }
     };
+    // For web_validity.js, which deletes it.
+    g.__rkValidityInternals = {
+        dispatch: function (target, event) { return dispatchTo(target, event); },
+        value: function (el) { return controlValue(el); },
+        // Whether the user's typing, not script or the markup, last made the control's value.
+        userEdited: function (el) {
+            var s = currentSlot(el);
+            return !!s && N.userEdited(s.gen, s.id) === true;
+        },
+        // Show `message`, and `hint` under it, at the control.
+        report: function (el, message, hint) {
+            var s = currentSlot(el);
+            if (s) N.reportValidity(s.gen, s.id, String(message), String(hint || ''));
+        }
+    };
     // window.stop(): drops the navigations script has asked for and stops the load (the engine
     // takes the flag). The script goes on running. Defined over web_platform.js's no-op.
     Object.defineProperty(g, 'stop', { value: function stop() {
@@ -963,9 +978,12 @@
         fetch: function (el, url, inOrder) {
             var s = currentSlot(el);
             var co = el.getAttribute ? el.getAttribute('crossorigin') : null;
-            var said = function (name) { return String(el.getAttribute && el.getAttribute(name) || ''); };
-            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co), said('nonce'), said('integrity'));
+            var integrity = el.getAttribute ? el.getAttribute('integrity') : null;
+            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co), integrity === null ? null : String(integrity), String(el.getAttribute && el.getAttribute('nonce') || ''));
         },
+        // What to `import()` for a module script element: its `src`, which no import map changes, held to its
+        // `integrity` attribute (null when it has none).
+        moduleScript: function (url, integrity) { return N.moduleScript(String(url), integrity === null ? null : String(integrity)); },
         // `document.currentScript` while an inserted inline script runs;
         // answers what it was.
         current: function (el) { var was = currentScript; currentScript = el; return was; }

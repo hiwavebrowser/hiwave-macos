@@ -66,7 +66,7 @@
             if (!url || src === '') return fire(el, 'error');
             if (k === 'module') {
                 if (__rk.cspModule) __rk.cspModule(url, el.getAttribute('nonce') || '');
-                import(url).then(function () { fire(el, 'load'); }, function () { fire(el, 'error'); });
+                import(internals.moduleScript(url, el.getAttribute('integrity'))).then(function () { fire(el, 'load'); }, function () { fire(el, 'error'); });
                 return;
             }
             internals.fetch(el, url, !(el[FORCE] === true || el.hasAttribute('async')));

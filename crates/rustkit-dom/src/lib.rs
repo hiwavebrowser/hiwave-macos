@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
+pub mod slot_changes;
 mod svg_names;
 pub mod xml;
 
@@ -649,6 +650,7 @@ impl Node {
         // Add to children
         self.children.borrow_mut().push(child.clone());
         self.note_meta_referrer(&child);
+        slot_changes::note_inserted(self, &child);
     }
 
     /// META-REFERRER-STICKY: `inserted` (now under this node) sets its document's referrer policy
@@ -740,6 +742,7 @@ impl Node {
             }
         }
         if let Some(parent) = self.parent() {
+            slot_changes::note_removed(&parent, self);
             note_mutation();
             note_form_tree_change(self);
             parent.end_sheet();
@@ -792,6 +795,7 @@ impl Node {
             children.insert(idx, new_child.clone());
             drop(children);
             self.note_meta_referrer(&new_child);
+            slot_changes::note_inserted(self, &new_child);
         } else {
             // Reference not found, append at end
             drop(children);
@@ -1754,6 +1758,7 @@ impl Document {
         }
         note_mutation();
         note_form_data_change(&old.node_type, &node_type);
+        slot_changes::note_data(&old, &node_type);
         let new = Node::new(id, node_type);
         new.event_target.adopt_listeners(&old.event_target);
         *new.adopted_styles.borrow_mut() = std::mem::take(&mut *old.adopted_styles.borrow_mut());

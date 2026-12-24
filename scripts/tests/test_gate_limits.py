@@ -37,7 +37,7 @@ class Limits(unittest.TestCase):
 class LaneJobs(lanes_bed.LanesYieldToGate):
 
     def test_a_job_gets_the_limits_in_its_environment(self):
-        (self.tmp / "state" / "limits.env").write_text("DISK_BUILD_MIN_GB=77\n")
+        (self.tmp / "state" / "limits.env").write_text("LANES_START_GAP_S=0\nDISK_BUILD_MIN_GB=77\n")
         (self.queue / "lanes" / "lim.cmd").write_text('echo "floor $DISK_BUILD_MIN_GB $DISK_SMOKE_MIN_GB"\n')
         self.start()
         self.assertTrue(self.started(20), self.lanes_log())

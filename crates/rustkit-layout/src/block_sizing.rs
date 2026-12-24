@@ -37,6 +37,9 @@ pub(crate) fn auto_width_shrinks_to_fit(position: Position, offsets: &PositionOf
 /// apart on a relative unit.
 pub(crate) fn shrink_to_fit_content_width(layout_box: &LayoutBox, available: f32) -> f32 {
     let padding_border = crate::grid::horizontal_padding_border(&layout_box.style);
+    // The two widths are asked one after the other: one pass, so a table measures its columns
+    // once for the two.
+    let _pass = crate::table::MeasuringPass::enter();
     // No `.max(0.0)` on the floor, deliberately: `available` is non-negative
     // at every call site, so `.max(available)` already dominates a negative
     // preferred minimum and a clamp here could never change an answer. It was
