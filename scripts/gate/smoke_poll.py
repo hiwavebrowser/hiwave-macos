@@ -26,6 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import cleanup  # noqa: E402
 import limits  # noqa: E402
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
 CONTEXT = "aftermath-smoke"
@@ -295,7 +296,15 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
     q = qdir()
     grouped = group.grouped()
     waiting, running = ours(q)   # before the statuses: a job not live now cannot start during this poll (the lock)
-    mine = [p for p in open_prs(gh) if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
+    every = open_prs(gh)
+    if post and not dry:
+        try:
+            cleanup.mark_old_heads({p["number"]: p["sha"] for p in every})
+            if cleanup.sweep_early():
+                say("disk %d GB free: a sweep started now" % cleanup.free_gb())
+        except Exception as e:  # noqa: BLE001 - the checks go on without it
+            say("disk: %s: %s" % (type(e).__name__, str(e)[:200]))
+    mine = [p for p in every if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
     status = {p["sha"]: status_of(p["sha"], gh) for p in mine}
     sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh, grouped)
     prs = [p for p in mine if not (p["draft"] or "no-check" in p["labels"])]

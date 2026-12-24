@@ -121,6 +121,45 @@ class Worse(unittest.TestCase):
         self.assertEqual((rec["hiwave"]["loads"], rec["hiwave"]["flaky"], rec["crashes"]), (True, True, ["CRASH: exit -11"]))
 
 
+    def test_missing_words_are_checked_with_the_earlier_binary_and_then_once_more(self):
+        short, whole = {**OK, "words": 0.4, "readable": False}, {**OK, "words": 1.0, "readable": True}
+        for answers, called, new in (([short, short], ["new", "prev"], False), ([short, whole, short], ["new", "prev", "new"], True),
+                                     ([short, whole, whole], ["new", "prev", "new"], False)):
+            rec, calls = self.run_site(answers)
+            self.assertEqual((calls, ns.new_break(rec), ns.differs(rec)), (called, new, "first screen has 40% of Chrome's words"))
+        self.assertIsNone(ns.new_break(self.run_site([short], prev=None)[0]))
+        self.assertEqual(self.run_site([whole])[1], ["new"])
+
+    def test_an_earlier_binary_that_lost_scripts_gives_no_answer_unless_it_did_well(self):
+        short, whole = {**OK, "words": 0.4, "readable": False}, {**OK, "words": 1.0, "readable": True}
+        for answers, want in (([short, {**short, "refused": 9}], None), ([short, {**whole, "refused": 9}, short], True), ([BAD, BAD, {**BAD, "refused": 9}], None),
+                              ([BAD, BAD, {**OK, "refused": 9}], True), ([BAD, BAD, BAD], False)):
+            self.assertIs(ns.new_break(self.run_site(answers)[0]), want)
+
+
+class Differs(unittest.TestCase):
+    def test_a_site_differs_only_where_chrome_loads_it(self):
+        self.assertIsNone(ns.differs({"chrome": False, "hiwave": BAD}))
+        self.assertIsNone(ns.differs({"skipped": "time limit"}))
+        self.assertIsNone(ns.new_break({"chrome": False, "hiwave": BAD}))
+        self.assertIsNone(ns.new_break({"skipped": "time limit"}))
+        self.assertIs(ns.new_break({"chrome": True, "hiwave": {**OK, "readable": True}}), False)
+        self.assertIsNone(ns.differs({"chrome": True, "hiwave": {**OK, "readable": True}}))
+        self.assertEqual(ns.differs({"chrome": True, "hiwave": BAD}), "does not load")
+        self.assertEqual(ns.differs({"chrome": True, "hiwave": {**OK, "refused": 3}}), "3 scripts refused")
+
+    def test_the_gates_own_sites_are_known(self):
+        gate = ns.gate_domains()
+        for site, want in (("wikipedia.org", True), ("www.apple.com", True), ("a.example", False)):
+            self.assertEqual(ns.base_domain(site) in gate, want)
+
+    def test_the_report_names_a_new_break_the_gate_cannot_see(self):
+        row = {"rank": 1, "site": "a.example", "chrome": True, "crashes": [], "in_gate": False, "words_worse": True, "hiwave": {**OK, "words": 0.4, "readable": False}}
+        text = ns.report("2026-12-21", [row], [], Report.INFO)
+        self.assertIn("- a.example: first screen has 40% of Chrome's words (not one of the tip gate's sites)", text)
+        self.assertIn("## Sites that load without much of Chrome's first screen\n\n- 1 a.example: first screen has 40%", text)
+
+
 class RefusedAlone(unittest.TestCase):
     """A site that lost scripts while several ran at once is loaded once more, alone, and that load counts."""
 

@@ -221,6 +221,25 @@ class Poll(unittest.TestCase):
         self.assertEqual(sorted(f.name for f in (self.tmp / "q" / "lanes").iterdir() if f.is_file()),
                          [sp.job_name(11, A) + ".cmd"])
 
+    def test_only_a_poll_that_acts_marks_old_heads_and_a_failure_there_stops_no_check(self):
+        sp.limits.get = lambda key: 0
+        seen = []
+        self.posted()
+        real = sp.cleanup.mark_old_heads, sp.cleanup.sweep_early
+        self.addCleanup(lambda: (setattr(sp.cleanup, "mark_old_heads", real[0]), setattr(sp.cleanup, "sweep_early", real[1])))
+        sp.cleanup.mark_old_heads = seen.append
+
+        def broken():
+            raise OSError("no disk")
+        sp.cleanup.sweep_early = broken
+        sp.poll(post=False, dry=False, gh=self.gh, develop=C)
+        sp.poll(post=True, dry=True, gh=self.gh, develop=C)
+        self.assertEqual(seen, [])
+        (self.tmp / "q" / "lanes" / (sp.job_name(11, A) + ".cmd")).unlink()
+        sp.poll(post=True, dry=False, gh=self.gh, develop=C)
+        self.assertEqual(seen, [{11: A, 12: B}])   # a fork's PR too: its number is open
+        self.assertTrue((self.tmp / "q" / "lanes" / (sp.job_name(11, A) + ".cmd")).exists())
+
     def test_a_head_with_a_status_is_left_alone(self):
         sp.limits.get = lambda key: 0
         self.statuses[A] = [{"context": sp.CONTEXT, "state": "success"}]

@@ -299,48 +299,34 @@ impl<E> HeldChords<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
-    use std::thread;
 
-    /// The main thread's loop against a fake page thread that answers
-    /// after `after` (or never): page answers are taken as they come, and
-    /// the chord's wait runs out at its deadline. What the menu got, and
-    /// whether the page kept it.
+    /// The main thread's loop against a page that answers after `after` (or
+    /// never), a millisecond of a made-up clock a turn: page answers are
+    /// taken as they come, and the chord's wait runs out at its deadline.
+    /// What the menu got and when, and whether the page kept it. Nothing
+    /// here takes real time, so a busy machine cannot change the answer.
     fn drive(claimed: bool, after: Option<Duration>) -> (Vec<&'static str>, Vec<&'static str>, Duration) {
         let mut chords = HeldChords::new();
         let start = Instant::now();
         chords.hold(7, "cmd-l", start);
         let deadline = chords.deadline(7).expect("held");
-        let (tx, rx) = mpsc::channel::<(u64, bool)>();
-        thread::spawn(move || {
-            if let Some(after) = after {
-                thread::sleep(after);
-                let _ = tx.send((7, claimed));
-            } else {
-                thread::sleep(Duration::from_secs(2));
-            }
-        });
         let (mut menu, mut kept) = (Vec::new(), Vec::new());
         let mut menu_at = Duration::ZERO;
-        let end = start + after.unwrap_or_default().max(CHORD_ANSWER_TIMEOUT) + Duration::from_millis(150);
-        while Instant::now() < end {
-            while let Ok((token, claimed)) = rx.try_recv() {
-                match chords.answer(token, claimed, Instant::now()) {
-                    Some((ChordFate::ToMenu(e), _)) => {
+        let end = after.unwrap_or_default().max(CHORD_ANSWER_TIMEOUT) + Duration::from_millis(150);
+        let mut at = Duration::ZERO;
+        while at < end {
+            let answered = if after == Some(at) { chords.answer(7, claimed, start + at).map(|(fate, _)| fate) } else { None };
+            let ran_out = if start + at >= deadline { chords.expire(7) } else { None };
+            for fate in answered.into_iter().chain(ran_out) {
+                match fate {
+                    ChordFate::ToMenu(e) => {
                         menu.push(e);
-                        menu_at = start.elapsed();
+                        menu_at = at;
                     }
-                    Some((ChordFate::PageKept(e), _)) => kept.push(e),
-                    None => {}
+                    ChordFate::PageKept(e) => kept.push(e),
                 }
             }
-            if Instant::now() >= deadline {
-                if let Some(ChordFate::ToMenu(e)) = chords.expire(7) {
-                    menu.push(e);
-                    menu_at = start.elapsed();
-                }
-            }
-            thread::sleep(Duration::from_millis(1));
+            at += Duration::from_millis(1);
         }
         assert!(chords.is_empty(), "nothing left held");
         (menu, kept, menu_at)
@@ -351,7 +337,7 @@ mod tests {
         let (menu, kept, at) = drive(false, Some(Duration::from_millis(5)));
         assert_eq!(menu, ["cmd-l"]);
         assert!(kept.is_empty());
-        assert!(at < CHORD_ANSWER_TIMEOUT, "at the answer, not the deadline: {at:?}");
+        assert_eq!(at, Duration::from_millis(5), "at the answer, not the deadline");
     }
 
     #[test]
@@ -367,7 +353,8 @@ mod tests {
         let (menu, kept, at) = drive(false, None);
         assert_eq!(menu, ["cmd-l"]);
         assert!(kept.is_empty());
-        assert!(at >= CHORD_ANSWER_TIMEOUT && at < Duration::from_millis(250), "{at:?}");
+        assert_eq!(at, CHORD_ANSWER_TIMEOUT);
+        assert_eq!(CHORD_ANSWER_TIMEOUT, Duration::from_millis(100), "a longer wait is a slower Cmd+L on every busy page");
     }
 
     #[test]
@@ -375,7 +362,7 @@ mod tests {
         let (menu, kept, at) = drive(false, Some(Duration::from_millis(300)));
         assert_eq!(menu, ["cmd-l"], "once");
         assert!(kept.is_empty());
-        assert!(at < Duration::from_millis(250), "at the deadline, not the answer: {at:?}");
+        assert_eq!(at, CHORD_ANSWER_TIMEOUT, "at the deadline, not the answer");
     }
 
     #[test]
