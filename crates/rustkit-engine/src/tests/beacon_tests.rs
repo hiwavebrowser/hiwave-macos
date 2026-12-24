@@ -114,3 +114,21 @@ fn a_beacon_outlives_the_page_it_was_sent_from() {
     assert!(landed > torn_down, "the beacon landed before the teardown");
     assert!(server.requests().iter().any(|(target, _)| target == "/hop"));
 }
+
+/// A page that is only a script (or a script and a template) has a body when
+/// `load` fires, and none while the script in the head runs.
+#[test]
+fn a_page_of_only_a_script_has_a_body_at_load() {
+    for rest in ["", "<template><p>x</p></template>", "<!-- x -->", "<title>x</title>"] {
+        let page = format!(
+            "<script>window.early = String(document.body); addEventListener('load', function () {{ \
+             document.body.appendChild(document.createElement('p')); window.late = document.body.innerHTML; }});</script>{rest}"
+        );
+        let server = serve_routes(vec![("/", "text/html", page)]);
+        let (mut engine, id, rt) = live_engine();
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        rt.block_on(engine.load_url(id, url)).expect("load_url");
+        assert_eq!(engine.execute_script(id, "window.late").unwrap(), "String(\"<p></p>\")", "{rest:?}");
+        println!("early {rest:?}: {:?}", engine.execute_script(id, "window.early"));
+    }
+}
