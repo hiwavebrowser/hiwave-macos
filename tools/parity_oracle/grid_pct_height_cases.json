@@ -33,9 +33,39 @@
    "chrome_boxes": "g:0:0:400:380 c:0:0:400:380 k:40:40:320:300 b:40:40:320:300"
   },
   {
-   "name": "flex-row-item-child-at-height-100-percent",
-   "html": "<!doctype html><html><head><style>body{margin:0}.f{display:flex;width:400px}.c{padding:40px}.k{height:100%}.b{height:300px}</style></head><body><div id=f class=f><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div></div></body></html>",
-   "chrome_boxes": "f:0:0:400:380 c:0:0:80:380 k:40:40:0:300 b:40:40:0:300"
+   "name": "a-percent-grandchild",
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.k{height:100%}.m{height:50%}.b{height:200px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=m class=m><div id=b class=b></div></div></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:280 c:0:0:400:280 k:40:40:320:200 m:40:40:320:100 b:40:40:320:200"
+  },
+  {
+   "name": "a-min-height-percent-child",
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;grid-template-columns:1fr 1fr;width:400px}.c{padding:40px}.k{min-height:100%}.b{height:100px}.t{height:500px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div><div id=t class=t></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:500 c:0:0:200:500 k:40:40:120:420 b:40:40:120:100 t:200:0:200:500"
+  },
+  {
+   "name": "a-max-height-percent-child",
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.k{max-height:100%}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:380 c:0:0:400:380 k:40:40:320:300 b:40:40:320:300"
+  },
+  {
+   "name": "a-scroll-container-at-height-100-percent",
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:40px}.k{height:100%;overflow:auto}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:380 c:0:0:400:380 k:40:40:320:300 b:40:40:320:300"
+  },
+  {
+   "name": "an-image-at-height-100-percent-beside-a-taller-item",
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;grid-template-columns:1fr 1fr;width:400px}.c{padding:10px}.i{display:block;height:100%;width:50px}.t{height:200px}</style></head><body><div id=g class=g><div id=c class=c><img id=i class=i src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==\"></div><div id=t class=t></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:200 c:0:0:200:200 i:10:10:50:180 t:200:0:200:200"
+  },
+  {
+   "name": "a-fixed-row-does-not-move",
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;grid-template-rows:100px;width:400px}.c{padding:10px}.k{height:100%}.b{height:300px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=b class=b></div></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:100 c:0:0:400:100 k:10:10:380:80 b:10:10:380:300"
+  },
+  {
+   "name": "a-nested-grid-at-height-100-percent",
+   "html": "<!doctype html><html><head><style>body{margin:0}.g{display:grid;width:400px}.c{padding:20px}.k{display:grid;height:100%;grid-template-rows:auto 1fr}.p{padding:10px}.q{height:100%}.b{height:150px}.h{height:30px}</style></head><body><div id=g class=g><div id=c class=c><div id=k class=k><div id=h class=h></div><div id=p class=p><div id=q class=q><div id=b class=b></div></div></div></div></div></div></body></html>",
+   "chrome_boxes": "g:0:0:400:240 c:0:0:400:240 k:20:20:360:200 h:20:20:360:30 p:20:50:360:170 q:30:60:340:150 b:30:60:340:150"
   }
  ]
 }
