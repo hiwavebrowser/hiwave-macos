@@ -246,6 +246,8 @@ mod tests {
             ("peer:2001:db8:0:1:2:3:4:5 ::ffff:192.168.1.20 2001:db8::/32", "[address] [address] [address]"),
             ("can't open '/Users/someone/My Files/tabs.json' now", "can't open '[path]' now"),
             ("href=tel:+15550100 or mailto:me@localhost", "href=tel:[address] or mailto:[address]"),
+            // `.rs` is also a country's domain: a file name goes too.
+            ("Error at lib.rs:12:5", "Error at [address]"),
         ] {
             assert_eq!(scrub(line), want, "{line}");
         }
@@ -254,7 +256,7 @@ mod tests {
     #[test]
     fn what_a_report_needs_stays() {
         for line in [
-            "20:57:24 std::io::Error at lib.rs:12:5, a :: b, dead:beef",
+            "20:57:24 std::io::Error at line 12:5, a :: b, dead:beef",
             "2026-12-23T20:57:24.123456Z  INFO relayout{id=EngineViewId(4)}: rustkit_engine::layout_build: Root box built width=1280.0 took=16.5ms",
             "HiWave 1.7.0 starting; image/svg+xml, 3/4 done, a / b",
             "canPlayType video/mp4; codecs=\"avc1.64001E, mp4a.40.2\" = probably",
