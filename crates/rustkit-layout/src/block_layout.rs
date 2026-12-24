@@ -75,6 +75,20 @@ impl LayoutBox {
         }
     }
 
+    /// An inline-level box at its place on a line: the pen is in `line`, whose height is 0.
+    fn layout_on_line(
+        &mut self,
+        line: &Dimensions,
+        margins: &mut MarginCollapseContext,
+        floats: Option<&mut FloatContext>,
+        percent_height_base: Option<f32>,
+    ) {
+        match floats {
+            Some(floats) => self.layout_with_collapse_in(line, margins, floats, percent_height_base),
+            None => self.layout_with_percent_base(line, percent_height_base),
+        }
+    }
+
     /// `layout_with_collapse`, plus the containing block's DEFINITE content
     /// height for percentage resolution (see
     /// `definite_content_height_for_children`). `None` keeps the historical
@@ -1475,19 +1489,7 @@ impl LayoutBox {
                         pen: cursor_x,
                     });
                 }
-                if let Some((_, float_context, _)) = collapse.as_mut() {
-                    child.layout_with_collapse_in(
-                        &cb,
-                        &mut ib_margin_context,
-                        float_context,
-                        definite_height,
-                    );
-                } else {
-                    child.layout_with_percent_base(
-                        &cb,
-                        definite_height.or((cb.content.height > 0.0).then_some(cb.content.height)),
-                    );
-                }
+                child.layout_on_line(&cb, &mut ib_margin_context, collapse.as_mut().map(|c| &mut *c.1), definite_height);
 
                 let crate::Rect { width: mut child_width, height: mut child_height, .. } =
                     child.dimensions.margin_box();
@@ -1542,20 +1544,7 @@ impl LayoutBox {
                     );
                     cb.content.x = self.dimensions.content.x + line_left;
                     cb.content.y = self.dimensions.content.y + cursor_y;
-                    if let Some((_, float_context, _)) = collapse.as_mut() {
-                        child.layout_with_collapse_in(
-                            &cb,
-                            &mut ib_margin_context,
-                            float_context,
-                            definite_height,
-                        );
-                    } else {
-                        child.layout_with_percent_base(
-                            &cb,
-                            definite_height
-                                .or((cb.content.height > 0.0).then_some(cb.content.height)),
-                        );
-                    }
+                    child.layout_on_line(&cb, &mut ib_margin_context, collapse.as_mut().map(|c| &mut *c.1), definite_height);
                     // Without the space it would start with, it is narrower.
                     let laid = child.dimensions.margin_box();
                     (child_width, child_height) = (laid.width, laid.height);
@@ -1580,20 +1569,7 @@ impl LayoutBox {
                     if cursor_y != y0 {
                         cb.content.x = self.dimensions.content.x + line_left;
                         cb.content.y = self.dimensions.content.y + cursor_y;
-                        if let Some((_, float_context, _)) = collapse.as_mut() {
-                            child.layout_with_collapse_in(
-                                &cb,
-                                &mut ib_margin_context,
-                                float_context,
-                                definite_height,
-                            );
-                        } else {
-                            child.layout_with_percent_base(
-                                &cb,
-                                definite_height
-                                    .or((cb.content.height > 0.0).then_some(cb.content.height)),
-                            );
-                        }
+                        child.layout_on_line(&cb, &mut ib_margin_context, collapse.as_mut().map(|c| &mut *c.1), definite_height);
                     }
                 }
 
