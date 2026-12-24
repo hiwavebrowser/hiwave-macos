@@ -281,7 +281,7 @@ class Chrome(driver.App):
         argv = [str(self.binary), "--user-data-dir=" + self.dir, "--no-first-run", "--no-default-browser-check",
                 "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps",
                 "--disable-extensions", "--password-store=basic", "--use-mock-keychain", "--disable-breakpad", "--no-pings",
-                "--disable-features=Translate,OptimizationHints,MediaRouter,AutofillServerCommunication",
+                "--disable-features=Translate,OptimizationHints,MediaRouter,AutofillServerCommunication" + self.env.get("OFF", ""),
                 # Light, whatever the machine's setting: HiWave answers prefers-color-scheme with light.
                 "--blink-settings=preferredColorScheme=1", "--window-size=1280,832", "--window-position=200,80"]
         argv += ["--proxy-server=" + self.env["PROXY"], "--ignore-certificate-errors",
