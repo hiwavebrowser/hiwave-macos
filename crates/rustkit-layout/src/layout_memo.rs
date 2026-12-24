@@ -289,7 +289,9 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
     }
     let mut h = crate::hashers::fingerprint_hasher();
     let (mut roots, mut floats) = (Vec::new(), false);
-    walk(b, &mut h, &mut roots, &mut floats, crate::positioned::ContainingBlockWalk::comes());
+    let walk_comes = crate::positioned::ContainingBlockWalk::comes();
+    walk_comes.hash(&mut h);
+    walk(b, &mut h, &mut roots, &mut floats, walk_comes);
     floats.hash(&mut h);
     if floats {
         b.formatting_root.hash(&mut h);
