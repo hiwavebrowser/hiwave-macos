@@ -147,11 +147,7 @@ def lane(a) -> int:
     if not pl["smoke"]:
         post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
-    free = shutil.disk_usage(wt).free // (1 << 30)
-    floor = limits.get("DISK_BUILD_MIN_GB")
-    if free < floor:
-        post(sha, "failure", "not run: %d GB free < %d" % (free, floor), a.post)
-        return 2
+    wait_for(lambda: disk_low(wt), "disk", t0 + LANE_DEADLINE_S, 60)   # the runner checked it too, a moment ago
     window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]
     steps = [("app", shlex.split(APP_BUILD), None)] if window else []
@@ -204,6 +200,11 @@ def lane(a) -> int:
     save(out, st)
     post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
+
+
+def disk_low(path: Path) -> str:
+    free, floor = shutil.disk_usage(path).free // (1 << 30), limits.get("DISK_BUILD_MIN_GB")
+    return "disk %d GB free < %d" % (free, floor) if free < floor else ""
 
 
 def ran_nothing(crate: str, n: int, pl: dict) -> bool:
@@ -330,7 +331,7 @@ def stop_shards() -> list[str]:
             cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
         except (OSError, IndexError, ValueError):
             continue
-        if "/running/%s.cmd" % name in cmd or cmd.startswith(exe):
+        if "/running/%s.cmd" % name in cmd or cmd.startswith(exe):   # lane_job.sh passes the signal on
             try:
                 os.kill(pid, signal.SIGTERM)
                 said.append("%s pid %d stopped" % (name, pid))
@@ -482,11 +483,61 @@ def wait_for(cond, what: str, until: float, every: int = 30) -> None:
         if not why:
             return
         if time.time() >= until:
-            raise Deadline("%s: still %s after the %ds window wait" % (what, why, WINDOW_WAIT_S))
+            raise Deadline("%s: still waiting: %s" % (what, why))
         if why != said:
             say("waiting: %s" % why)
             said = why
         time.sleep(every)
+
+
+TEST_AREA = (600, 100, 1360, 940)   # x, y, w, h: where the driver's app window opens and is resized (points)
+COVER_TRIES = 12   # about four hours of a window nobody closes
+COVER_WAIT_S = int(os.environ.get("SMOKE_COVER_WAIT_S", "1200"))   # then the job goes to the back of the queue, build kept
+NOT_IN_THE_WAY = {"Window Server", "Dock", "WindowManager", "Control Center", "SystemUIServer", "Spotlight", "TextInputMenuAgent"}
+LIST_WINDOWS = """ObjC.import("CoreGraphics"); ObjC.import("Foundation");
+var a = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)), o = [];
+for (var i = 0; i < a.count; i++) { var w = ObjC.deepUnwrap(a.objectAtIndex(i)), b = w.kCGWindowBounds;
+  o.push([w.kCGWindowOwnerName || "?", w.kCGWindowLayer, w.kCGWindowAlpha, b.X, b.Y, b.Width, b.Height]); }
+JSON.stringify(o);"""
+
+
+def screen_windows() -> list:
+    """[[owner, layer, alpha, x, y, w, h]] of what is on screen, front to back; owner names need no permission."""
+    try:
+        r = subprocess.run(["osascript", "-l", "JavaScript", "-e", LIST_WINDOWS], capture_output=True, text=True, timeout=30)
+        return json.loads(r.stdout) if r.returncode == 0 else []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []   # the driver's own check still refuses to click through another window
+
+
+def covered(windows: list) -> str:
+    """Who covers the test area with a window an ordinary one cannot go in front of (a system dialog, a crash report), or "".
+    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those."""
+    x, y, w, h = TEST_AREA
+    for owner, layer, alpha, bx, by, bw, bh in windows:
+        over = bx < x + w and bx + bw > x and by < y + h and by + bh > y
+        if over and alpha > 0 and owner not in NOT_IN_THE_WAY and (layer > 0 or owner == "UserNotificationCenter"):
+            return owner
+    return ""
+
+
+def cover_reason() -> str:
+    who = covered(screen_windows())
+    return "a window of %s covers the test area; not touched" % who if who else ""
+
+
+class Covered(Exception):
+    """Another program's window is in the way: this is not the PR's failure."""
+
+
+def known_checks(wt: Path, checks: list) -> tuple[list, list]:
+    """(checks this checkout's driver has, those it has not). The list comes from develop's rw_smoke.txt; a PR cut before a
+    check was added has an older driver, which refuses the whole run (exit 2) on a name it does not know (#2228)."""
+    text = (wt / "tools/real_window/driver.py").read_text(errors="replace")
+    has = [c for c in checks if '"%s"' % c in text]
+    if STARTUP_CHECK not in has:   # not a list we can read: the driver judges the names itself
+        return checks, []
+    return has, [c for c in checks if c not in has]
 
 
 def window(a) -> int:
@@ -530,6 +581,11 @@ def window(a) -> int:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
         while True:
+            cover_until = min(until, time.time() + COVER_WAIT_S)
+            try:
+                wait_for(cover_reason, "test area", cover_until)
+            except Deadline as e:
+                raise Covered(str(e)) from None
             wait_for(busy, "lock", until)
             try:
                 store.lock.mkdir()
@@ -543,6 +599,15 @@ def window(a) -> int:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
         finally:
             store.lock.rmdir()
+    except Covered as e:
+        st["covered"] = st.get("covered", 0) + 1
+        save(out, st)
+        if st["covered"] > COVER_TRIES:
+            post(sha, "failure", "held, no check failed: %s (%d times)" % (e, COVER_TRIES), a.post)
+            return 3
+        post(sha, "pending", "waiting: %s" % e, a.post)
+        a.pr = st["pr"]
+        return queue_window(a, out)   # at the back, with its build: the jobs that need no window go on meanwhile
     finally:
         unmark(share, "smoke")
 
@@ -557,6 +622,9 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
         if rc or n == 0:
             failed.append("window tests %s" % args.split(" --test ", 1)[-1])
     rw = out / ("rw-%s" % run_id)   # this run's own dir: an older result.json cannot be read as this run's
+    checks, unknown = known_checks(Path(a.wt), checks) if checks else ([], [])
+    if unknown:
+        say("not in this PR's driver, not run: %s" % ",".join(unknown))
     if checks:
         shutil.rmtree(rw, ignore_errors=True)
         with open(out / "logs" / "rw.log", "w") as f:
@@ -583,6 +651,9 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
         except (OSError, ValueError):
             d = None
         stop = re.search(r"STOP \(HID safety\): *(.*)", (out / "logs" / "rw.log").read_text(errors="replace"))
+        if stop and "window is over the point" in stop.group(1) and not failed and not any(
+                x.get("status") == "FAIL" and x.get("kind") != "timing" for x in (d or {}).get("assertions") or []):
+            raise Covered("another program's window came over the test area: %s" % stop.group(1)[:100])
         if stop:   # the driver stopped itself: a person at the machine, or the app not in front (often the app's own fault)
             red = sorted({x.get("check") for x in (d or {}).get("assertions") or []
                           if x.get("status") == "FAIL" and x.get("kind") != "timing"})
@@ -615,6 +686,7 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
                 failed.append("real window FAIL %s%s%s" % (",".join(fails) or "-", "; missing %s" % ",".join(missing) if missing else "",
                                                           "; driver rc %d" % drc if rc_unexplained else ""))
     note = "; timing report-only: %s" % ",".join(timing) if timing else ""
+    note += "; not in this PR's driver: %s" % ",".join(unknown) if unknown else ""
     if failed:
         post(sha, "failure", "%s (%s)%s" % ("; ".join(failed), mins(total), note), a.post)
         return 1
