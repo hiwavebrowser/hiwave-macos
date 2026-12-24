@@ -287,7 +287,8 @@ fn a_flex_or_grid_video_carries_its_controls() {
 }
 
 /// Wherever the page puts the element, its controls are where Chrome has them, and a click on Chrome's play button plays.
-/// Boxes are page coordinates (tools/parity_oracle/media_controls_placement_log.mjs).
+/// Boxes are page coordinates (tools/parity_oracle/media_controls_placement_log.mjs). The time texts and the audio
+/// scrubber beside them are left out: their widths are the font's, and the tests above have them.
 #[test]
 fn the_controls_go_where_the_page_puts_the_element() {
     let receipt: serde_json::Value =
@@ -296,7 +297,7 @@ fn the_controls_go_where_the_page_puts_the_element() {
     let rect = |v: &serde_json::Value| [0, 1, 2, 3].map(|i| v[i].as_f64().unwrap());
     let mut failures = Vec::new();
     let cases = receipt["cases"].as_object().unwrap();
-    assert_eq!(cases.len(), 17);
+    assert_eq!(cases.len(), 19);
     for (label, case) in cases {
         let (mut engine, view) = load(&format!(
             "<!doctype html><style>html,body{{margin:0;background:#fff}}</style>{}<script>var played = 0; \
@@ -318,8 +319,13 @@ fn the_controls_go_where_the_page_puts_the_element() {
             .collect();
         let chrome: HashMap<String, [f64; 4]> =
             case["parts"].as_object().unwrap().iter().map(|(p, r)| (p.clone(), rect(r))).collect();
-        let wanted = if label.starts_with("audio") { AUDIO_PARTS } else { VIDEO_PARTS };
-        compare(label, &ours, &chrome, wanted, &mut failures);
+        let audio = label.starts_with("audio");
+        let wanted: Vec<&str> = (if audio { AUDIO_PARTS } else { VIDEO_PARTS })
+            .iter()
+            .copied()
+            .filter(|p| !p.ends_with("-display") && !(audio && p.ends_with("-timeline")))
+            .collect();
+        compare(label, &ours, &chrome, &wanted, &mut failures);
         let play = chrome["-webkit-media-controls-play-button"];
         engine.click_at_point(view, (play[0] + play[2] / 2.0) as f32, (play[1] + play[3] / 2.0) as f32);
         let played = script(&mut engine, view, "played");
