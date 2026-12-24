@@ -7,8 +7,7 @@
 use super::*;
 
 /// Pages that differ and why. One that starts to match fails the test.
-const GAPS: &[(&str, &str)] =
-    &[("line-height", "line-height takes no math that depends on the font size, `max(1em, 10px)` neither")];
+const GAPS: &[(&str, &str)] = &[];
 
 /// A computed length as pixels; Chrome keeps layout lengths in 1/64 px, so two within that are the same.
 fn px(value: &str) -> Option<f32> {

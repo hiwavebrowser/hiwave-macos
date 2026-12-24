@@ -4,6 +4,11 @@
 //! It wraps `rustkit_engine::Engine` and provides a WRY-like interface.
 
 
+mod tab_history;
+
+pub(crate) use tab_history::tab_closed;
+use tab_history::{Entry, TabHistories};
+
 use super::shield_adapter::create_shield_interceptor_for_view;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
@@ -63,6 +68,8 @@ pub struct ChromeUpdates {
     /// The last load asked for has replaced the document, or ended without
     /// doing so: an address shown while it was pending is over.
     pub settled: bool,
+    /// Where Back and Forward lead may have changed.
+    pub history: bool,
 }
 
 pub struct RustKitView {
@@ -156,10 +163,10 @@ pub struct RustKitView {
     /// Counter for blocked requests (shared with shield).
     #[allow(dead_code)]
     blocked_counter: Option<Arc<AtomicU64>>,
-    /// Navigation history stack.
-    history: RefCell<Vec<Url>>,
-    /// Current position in navigation history.
-    history_index: RefCell<usize>,
+    /// Where the tab on screen has been, and every other tab shown here.
+    history: RefCell<TabHistories>,
+    /// The view was asked to load a URL.
+    navigated: Cell<bool>,
     /// The next `wry_load_url` replaces the current history entry instead
     /// of adding one: the page's script asked for a replace navigation
     /// (`take_script_navigation`).
@@ -955,8 +962,8 @@ impl RustKitView {
             page_focused: std::cell::Cell::new(false),
             page_text_focused: std::cell::Cell::new(false),
             blocked_counter: counter_clone,
-            history: RefCell::new(Vec::new()),
-            history_index: RefCell::new(0),
+            history: RefCell::default(),
+            navigated: Cell::new(false),
             replace_next: Cell::new(false),
             live_clock: Cell::new(Instant::now()),
             next_turn_at: Cell::new(None),
@@ -1147,46 +1154,41 @@ impl RustKitView {
         self.submit(PageCmd::Render { every: render_every_wake() });
     }
 
-    /// Go back in this view's navigation history.
-    ///
-    /// Uses the view-local history Vec (every navigate() and load records
-    /// into it, including engine link clicks routed through
-    /// UserEvent::Navigate). NOT the SessionHistory-canonical shape from
-    /// the fleet pin — the full #81-style port is the named follow-up; this
-    /// makes the button work tonight without inventing a third stack.
+    /// Go back in the tab's history. Whether there was anywhere to go.
     pub fn nav_back(&self) -> bool {
-        let target = {
-            let mut index = self.history_index.borrow_mut();
-            if *index == 0 {
-                return false;
-            }
-            *index -= 1;
-            self.history.borrow()[*index].clone()
-        };
-        *self.current_url.borrow_mut() = Some(target.to_string());
-        self.load_url_blocking(target.as_str());
+        self.step_history(-1)
+    }
+
+    /// Go forward in the tab's history.
+    pub fn nav_forward(&self) -> bool {
+        self.step_history(1)
+    }
+
+    fn step_history(&self, delta: isize) -> bool {
+        let step = self.history.borrow().shown.step(delta, *self.loading.borrow());
+        let Some((entry, url)) = step else { return false };
+        *self.current_url.borrow_mut() = Some(url.to_string());
+        self.load_entry(entry, &url);
         true
     }
 
-    /// Go forward in this view's navigation history.
-    pub fn nav_forward(&self) -> bool {
-        let target = {
-            let mut index = self.history_index.borrow_mut();
-            let len = self.history.borrow().len();
-            if *index + 1 >= len {
-                return false;
-            }
-            *index += 1;
-            self.history.borrow()[*index].clone()
-        };
-        *self.current_url.borrow_mut() = Some(target.to_string());
-        self.load_url_blocking(target.as_str());
-        true
+    /// Load `url` and, once its page is there, put it in the tab's history.
+    fn load_entry(&self, entry: Entry, url: &Url) {
+        self.navigated.set(true);
+        self.load_url_blocking(url.as_str());
+        let mut history = self.history.borrow_mut();
+        if self.content.is_some() {
+            history.shown.expect(self.accepted_nav.get(), entry, url.clone());
+        } else {
+            // Flag off nothing reads the page's reports.
+            history.shown.apply(entry, url.clone());
+        }
+        self.chrome_updates.borrow_mut().history = true;
     }
 
     /// Whether this view was sent to any URL yet.
     pub fn has_navigated(&self) -> bool {
-        !self.history.borrow().is_empty()
+        self.navigated.get()
     }
 
     /// Reload the current page.
@@ -1195,6 +1197,9 @@ impl RustKitView {
         match url {
             Some(u) => {
                 self.load_url_blocking(&u);
+                let url = Url::parse(&u).map(String::from).unwrap_or(u);
+                self.history.borrow_mut().shown.asked_again(self.accepted_nav.get(), &url);
+                self.chrome_updates.borrow_mut().history = true;
                 true
             }
             None => false,
@@ -1228,7 +1233,9 @@ impl RustKitView {
     pub fn set_storage_tab(&self, tab: u64) -> bool {
         let before = self.page_tab.replace(Some(tab));
         self.submit_queued(PageCmd::SetStorageTab { tab });
-        if before.is_some_and(|before| before != tab) {
+        if let Some(before) = before.filter(|before| *before != tab) {
+            self.history.borrow_mut().switch(before, tab);
+            self.chrome_updates.borrow_mut().history = true;
             let mut latest = self.latest_commit.borrow_mut();
             *latest = latest.take().map(|frame| frame.emptied());
             self.emptied.set(true);
@@ -1871,29 +1878,8 @@ impl RustKitView {
 
         // Update cached URL
         *self.current_url.borrow_mut() = Some(url.to_string());
-
-        // Update navigation history
-        let mut history = self.history.borrow_mut();
-        let mut index = self.history_index.borrow_mut();
-
-        if self.replace_next.take() && *index < history.len() {
-            // A replace navigation from the page's script: same entry.
-            history[*index] = parsed;
-        } else {
-            // If we're in the middle of history (user went back), truncate forward history
-            if *index < history.len() {
-                history.truncate(*index + 1);
-            }
-
-            // Add new URL to history
-            history.push(parsed);
-            *index = history.len() - 1;
-        }
-
-        drop(history);
-        drop(index);
-
-        self.load_url_blocking(url);
+        let entry = self.history.borrow().shown.entry_for(&parsed, self.replace_next.take());
+        self.load_entry(entry, &parsed);
         Ok(())
     }
 
@@ -2053,6 +2039,7 @@ impl RustKitView {
     pub fn stop_load(&self) -> bool {
         if let Some(thread) = &self.content {
             thread.stop();
+            self.page_did_not_come();
             return self.loading.replace(false);
         }
         if self.is_loading() {
@@ -2064,6 +2051,14 @@ impl RustKitView {
         }
         let _ = self.ask(|reply| PageCmd::Stop { reply });
         true
+    }
+
+    /// The load on its way is over: where Back and Forward lead goes by the
+    /// page on screen again.
+    fn page_did_not_come(&self) {
+        if self.history.borrow().shown.waits() {
+            self.chrome_updates.borrow_mut().history = true;
+        }
     }
 
     /// Whether a flag-off load yielded after `DOMContentLoaded` and its
@@ -2277,7 +2272,17 @@ impl RustKitView {
                     }
                     *self.current_url.borrow_mut() = Some(url.to_string());
                 }
-                PageEvent::LoadState { state, .. } => {
+                PageEvent::LoadState { state, nav_id } => {
+                    if state == LoadState::Committed {
+                        // Its `Url` came just before.
+                        let url = self.current_url.borrow().as_deref().and_then(|url| Url::parse(url).ok());
+                        if url.is_some_and(|url| self.history.borrow_mut().shown.arrived(nav_id, &url)) {
+                            self.chrome_updates.borrow_mut().history = true;
+                        }
+                    }
+                    if matches!(state, LoadState::Complete | LoadState::Failed { .. }) {
+                        self.page_did_not_come();
+                    }
                     let mut updates = self.chrome_updates.borrow_mut();
                     match &state {
                         LoadState::Started => {
@@ -2719,27 +2724,7 @@ fn stale_nav(accepted: u64, nav_id: u64) -> bool {
 
 impl IWebContent for RustKitView {
     fn navigate(&mut self, url: &Url) -> HiWaveResult<()> {
-        // Update cached URL
-        *self.current_url.borrow_mut() = Some(url.to_string());
-
-        // Update navigation history
-        let mut history = self.history.borrow_mut();
-        let mut index = self.history_index.borrow_mut();
-
-        // If we're in the middle of history (user went back), truncate forward history
-        if *index < history.len() {
-            history.truncate(*index + 1);
-        }
-
-        // Add new URL to history
-        history.push(url.clone());
-        *index = history.len() - 1;
-
-        drop(history);
-        drop(index);
-
-        self.load_url_blocking(url.as_str());
-        Ok(())
+        self.wry_load_url(url.as_str()).map_err(hiwave_core::HiWaveError::WebView)
     }
 
     fn execute_script(&self, script: &str) -> HiWaveResult<String> {
@@ -2756,52 +2741,23 @@ impl IWebContent for RustKitView {
     }
 
     fn can_go_back(&self) -> bool {
-        *self.history_index.borrow() > 0
+        self.history.borrow().shown.step(-1, *self.loading.borrow()).is_some()
     }
 
     fn can_go_forward(&self) -> bool {
-        let index = *self.history_index.borrow();
-        let history_len = self.history.borrow().len();
-        index < history_len.saturating_sub(1)
+        self.history.borrow().shown.step(1, *self.loading.borrow()).is_some()
     }
 
     fn go_back(&mut self) -> HiWaveResult<()> {
-        if !self.can_go_back() {
-            return Err(hiwave_core::HiWaveError::WebView("Cannot go back".to_string()));
-        }
-
-        let mut index = self.history_index.borrow_mut();
-        *index -= 1;
-        let url = self.history.borrow()[*index].clone();
-        drop(index);
-
-        self.load_url_blocking(url.as_str());
-        *self.current_url.borrow_mut() = Some(url.to_string());
-        Ok(())
+        self.nav_back().then_some(()).ok_or_else(|| hiwave_core::HiWaveError::WebView("Cannot go back".to_string()))
     }
 
     fn go_forward(&mut self) -> HiWaveResult<()> {
-        if !self.can_go_forward() {
-            return Err(hiwave_core::HiWaveError::WebView("Cannot go forward".to_string()));
-        }
-
-        let mut index = self.history_index.borrow_mut();
-        *index += 1;
-        let url = self.history.borrow()[*index].clone();
-        drop(index);
-
-        self.load_url_blocking(url.as_str());
-        *self.current_url.borrow_mut() = Some(url.to_string());
-        Ok(())
+        self.nav_forward().then_some(()).ok_or_else(|| hiwave_core::HiWaveError::WebView("Cannot go forward".to_string()))
     }
 
     fn reload(&mut self) -> HiWaveResult<()> {
-        if let Some(url) = self.current_url.borrow().clone() {
-            self.load_url_blocking(&url);
-            Ok(())
-        } else {
-            Err(hiwave_core::HiWaveError::WebView("No URL to reload".to_string()))
-        }
+        self.nav_reload().then_some(()).ok_or_else(|| hiwave_core::HiWaveError::WebView("No URL to reload".to_string()))
     }
 }
 
