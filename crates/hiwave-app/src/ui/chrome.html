@@ -4346,6 +4346,13 @@
             }
         }
 
+        // A Back, Forward or Reload ends the search, as in Chrome 148.
+        function endFind() {
+            if (!findModalOpen) return;
+            closeFindModal(true);
+            performFind('reset');
+        }
+
         // Click outside modal to close
         if (findModal) {
             findModal.addEventListener('click', (e) => {
@@ -6234,7 +6241,10 @@
                 const shown = (url && !url.startsWith('hiwave://')) ? url : '';
                 urlBarPageUrl = shown;
                 if (document.activeElement === input && urlInputEdited) return;
-                if (input.value !== shown) input.value = shown;
+                if (input.value === shown) return;
+                input.value = shown;
+                // Nothing typed: the new URL is selected, as Chrome 148's is.
+                if (document.activeElement === input) input.select();
             },
 
             // Update active tab title
@@ -6702,6 +6712,19 @@
             if (typeof window.__hiwaveFlushState === 'function') window.__hiwaveFlushState();
             if (pageLoading) sendIpc('stop');
         }
+        // After Back or Forward: an address bar with the focus keeps it, with
+        // the page's URL selected in it (Chrome 148); otherwise the page has
+        // the keyboard.
+        function keepAddressBarOrFocusPage() {
+            if (document.activeElement !== urlInput) return sendIpc('focus_page');
+            urlInputEdited = false;
+            urlInput.value = urlBarPageUrl;
+            urlInput.select();
+        }
+        // A press on these buttons takes the focus from nothing (Chrome 148).
+        ['backBtn', 'forwardBtn', 'refreshBtn'].forEach((id) => {
+            document.getElementById(id).addEventListener('mousedown', (e) => e.preventDefault());
+        });
         urlInput.addEventListener('input', () => { urlInputEdited = true; });
         urlInput.addEventListener('blur', () => { urlInputEdited = false; });
         urlInput.addEventListener('keydown', (e) => {

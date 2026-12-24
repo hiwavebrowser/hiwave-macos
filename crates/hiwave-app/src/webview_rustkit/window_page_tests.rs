@@ -342,6 +342,21 @@ fn a_history_step_ends_an_address_on_its_way() {
     }
 }
 
+/// The person's own Reload gives the page the keyboard (`page_takes_keyboard`); a Back with nowhere to go gives it to
+/// nobody.
+#[test]
+fn a_step_that_starts_decides_who_has_the_keyboard() {
+    use crate::address_bar::{on_step_event, HistoryStep};
+    let mut w = Window::on_a();
+    w.read_chrome();
+    let released = |w: &Window| w.chrome.scripts.borrow().iter().any(|s| s == crate::RELEASE_ADDRESS_BAR_JS);
+    w.chrome.scripts.borrow_mut().clear();
+    on_step_event(&w.state, &w.chrome, &w.view, HistoryStep::Back);
+    assert!(w.chrome.scripts.borrow().is_empty(), "{:?}", w.chrome.scripts.borrow());
+    on_step_event(&w.state, &w.chrome, &w.view, HistoryStep::Reload);
+    assert!(released(&w));
+}
+
 #[test]
 fn an_address_that_is_no_url_leaves_the_page_and_its_address() {
     let mut w = Window::on_a();

@@ -13,6 +13,7 @@
 //! chrome posted.
 
 use super::App;
+use crate::address_bar::{keyboard_after_step, HistoryStep};
 use crate::internal_nav_tests::RecordingContent;
 use crate::ipc::{self, IpcMessage};
 use crate::tab_shortcuts::{select_tab, TabShortcut};
@@ -269,4 +270,101 @@ fn going_to_the_start_page_leaves_the_keyboard_with_the_bar() {
     let content = navigate(&app, crate::NEW_TAB_URL, crate::NavInitiator::Browser);
     assert_eq!(content.keyboard_taken.get(), 0);
     assert!(bar_focused(&app));
+}
+
+/// The messages the chrome posted since the last read, by name.
+fn posted_commands(app: &App) -> Vec<String> {
+    let json = app.chrome.read("window.__posted.splice(0).map(function (m) { return JSON.parse(m).cmd; }).join()");
+    json.split(',').filter(|c| !c.is_empty()).map(str::to_string).collect()
+}
+
+/// A Back, Forward or Reload of the person's own that started, as the event loop ends it (`on_step_event`): how often
+/// the page got the keyboard, the chrome's `focus_page` answered as the event loop answers it.
+fn after_step(app: &App, step: HistoryStep) -> usize {
+    let content = RecordingContent::default();
+    posted_commands(app);
+    keyboard_after_step(&app.state, &content, &app.chrome, step);
+    app.end_turn();
+    let asked = posted_commands(app).iter().filter(|c| *c == "focus_page").count();
+    content.keyboard_taken.get() + asked
+}
+
+fn focus_bar_and_type(app: &App, text: &str) {
+    app.chrome.eval(crate::FOCUS_ADDRESS_BAR_JS).expect("Cmd+L");
+    type_keys(app, text);
+    assert!(bar_focused(app));
+}
+
+/// Chrome 148, a real window (docs/diagnostics/2026-12-24/keyboard_after_load_cft148.json): the page hears the next key.
+#[test]
+fn a_step_gives_the_page_the_keyboard() {
+    for step in [HistoryStep::Back, HistoryStep::Forward, HistoryStep::Reload] {
+        let app = app_with_the_page_focused();
+        assert_eq!(after_step(&app, step), 1, "{step:?}");
+    }
+}
+
+/// With half an address typed: Reload takes the keyboard from the bar, Back and Forward leave it there. What was typed
+/// is gone either way, and the next key replaces the URL the bar shows.
+#[test]
+fn a_step_with_half_an_address_typed() {
+    for (step, to_page) in [(HistoryStep::Reload, 1), (HistoryStep::Back, 0), (HistoryStep::Forward, 0)] {
+        let app = app_with_the_page_focused();
+        focus_bar_and_type(&app, "zz");
+        assert_eq!(after_step(&app, step), to_page, "{step:?}");
+        assert_eq!(bar_focused(&app), to_page == 0, "{step:?}");
+        assert_eq!(bar_text(&app), "http://127.0.0.1/p0", "{step:?}");
+        if to_page == 0 {
+            // The page arrives with its URL after the step.
+            crate::chrome_url(&app.chrome, "http://127.0.0.1/before");
+            app.end_turn();
+            type_keys(&app, "b");
+            assert_eq!(bar_text(&app), "b", "{step:?}");
+        }
+    }
+}
+
+#[test]
+fn a_step_closes_the_find_bar() {
+    for step in [HistoryStep::Back, HistoryStep::Forward, HistoryStep::Reload] {
+        let app = app_with_the_page_focused();
+        app.chrome.eval("openFindModal();").expect("Cmd+F");
+        app.end_turn();
+        type_keys(&app, "w");
+        assert_eq!(app.chrome.read("findModalOpen + findInput.value"), "truew");
+        assert_eq!(after_step(&app, step), 1, "{step:?}");
+        assert_eq!(app.chrome.read("findModalOpen + findInput.value"), "false", "{step:?}");
+    }
+}
+
+/// The start page's address bar keeps the keyboard.
+#[test]
+fn reloading_the_start_page_leaves_the_keyboard_with_the_bar() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    assert_eq!(after_step(&app, HistoryStep::Reload), 0);
+    assert!(bar_focused(&app));
+}
+
+/// A press on Back, Forward or Reload takes the focus from nothing: the address bar still has it when the step asks.
+#[test]
+fn a_press_on_the_step_buttons_moves_no_focus() {
+    for button in ["backBtn", "forwardBtn", "refreshBtn"] {
+        let app = app_with_the_page_focused();
+        focus_bar_and_type(&app, "zz");
+        let at = |side: &str, size: &str| -> f32 {
+            let js = format!("(function (r) {{ return r.{side} + r.{size} / 2; }})(document.getElementById('{button}').getBoundingClientRect())");
+            app.chrome.read(&js).parse().expect("a number")
+        };
+        let (x, y) = (at("left", "width"), at("top", "height"));
+        assert!(!app.chrome.engine.borrow_mut().mouse_down_at_point(app.chrome.view, x, y), "{button}: the press is taken");
+        assert!(bar_focused(&app), "{button}");
+        assert_eq!(bar_text(&app), "zz", "{button}");
+    }
+}
+
+#[test]
+fn the_app_knows_focus_page() {
+    let message = serde_json::from_str::<IpcMessage>(r#"{"cmd":"focus_page"}"#);
+    assert!(matches!(message, Ok(IpcMessage::FocusPage)), "{message:?}");
 }

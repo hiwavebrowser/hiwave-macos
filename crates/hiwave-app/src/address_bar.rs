@@ -5,14 +5,14 @@
 use std::sync::{Arc, Mutex};
 
 use crate::content_webview_trait::ContentWebViewOps;
-use crate::AppState;
+use crate::{AppState, ChromeUi};
 #[cfg(target_os = "macos")]
 use crate::{
     chrome_title, chrome_url, sync_shield_to_chrome, sync_tabs_to_chrome, sync_workspaces_to_chrome, tab_views, webview_rustkit,
-    ChromeUi, UserEvent,
+    UserEvent,
 };
 #[cfg(target_os = "macos")]
-use tracing::error;
+use tracing::{error, info};
 
 /// The page loaded next is the active tab's, and so is its `sessionStorage`
 /// (#1839 R2): the content view is shared by every tab. Whether the view was
@@ -86,6 +86,64 @@ pub(crate) fn on_history_step(
         show_document_url(state, chrome, view.page_tab());
     }
     started
+}
+
+/// What the browser's own Back, Forward and Reload do, the buttons and the shortcuts.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum HistoryStep {
+    Back,
+    Forward,
+    Reload,
+}
+
+/// The person sent the tab somewhere or came back to it: what they type next is for its page. The address bar shows the
+/// page's URL and lets go of the focus.
+pub(crate) fn page_takes_keyboard(content: &impl ContentWebViewOps, chrome: &impl ChromeUi) {
+    let _ = chrome.eval(crate::RELEASE_ADDRESS_BAR_JS);
+    content.take_keyboard();
+}
+
+/// The keyboard after the person's own `step`, as in Chrome 148: an open find bar closes, and the page has it. The
+/// address bar loses it to a Reload, but keeps it for Back and Forward; only the chrome's page knows whether it has
+/// it, and answers `focus_page` when not (`UserEvent::FocusPage`). The start page's address bar keeps it.
+#[cfg(target_os = "macos")]
+pub(crate) fn keyboard_after_step(
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+    step: HistoryStep,
+) {
+    let _ = chrome.eval("endFind();");
+    let on_start_page = || state.lock().is_ok_and(|s| s.shell.get_active_tab().is_some_and(|t| crate::is_new_tab_url(t.url.as_str())));
+    match step {
+        HistoryStep::Reload if on_start_page() => {}
+        HistoryStep::Reload => page_takes_keyboard(content, chrome),
+        HistoryStep::Back | HistoryStep::Forward => {
+            let _ = chrome.eval("keepAddressBarOrFocusPage();");
+        }
+    }
+}
+
+/// `UserEvent::GoBack`, `GoForward` and `Reload`: the step ([`on_history_step`]) and the keyboard after it.
+#[cfg(target_os = "macos")]
+pub(crate) fn on_step_event(
+    state: &Arc<Mutex<AppState>>,
+    chrome: &impl ChromeUi,
+    view: &webview_rustkit::RustKitView,
+    step: HistoryStep,
+) {
+    info!("{step:?}");
+    let started = on_history_step(state, chrome, view, |v| match step {
+        HistoryStep::Back => v.nav_back(),
+        HistoryStep::Forward => v.nav_forward(),
+        HistoryStep::Reload => v.nav_reload(),
+    });
+    if started {
+        keyboard_after_step(state, view, chrome, step);
+    } else {
+        info!("{step:?}: nowhere to go");
+    }
 }
 
 /// Whether `kind` is the user using the page: a press or a key, not the pointer passing or a

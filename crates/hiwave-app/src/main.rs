@@ -79,7 +79,9 @@ mod tab_views;
 mod address_bar;
 use address_bar::claim_view;
 #[cfg(target_os = "macos")]
-use address_bar::{on_history_step, on_tab_page_update, page_update_events, show_document_url, uses_page};
+use address_bar::{on_step_event, on_tab_page_update, page_update_events, show_document_url, uses_page, HistoryStep};
+#[cfg(all(test, target_os = "macos"))]
+use address_bar::on_history_step;
 mod external_urls;
 
 use content_webview_trait::{ContentWebViewOps, Rect};
@@ -219,6 +221,8 @@ enum UserEvent {
     GoBack,
     GoForward,
     Reload,
+    /// The chrome's page: the address bar does not have the keyboard, so the page takes it.
+    FocusPage,
     Stop,
     NewTab,
     UpdateTitle(String),
@@ -1351,6 +1355,9 @@ fn handle_chrome_ipc(
             IpcMessage::Reload => {
                 let _ = chrome_proxy.send_event(UserEvent::Reload);
             }
+            IpcMessage::FocusPage => {
+                let _ = chrome_proxy.send_event(UserEvent::FocusPage);
+            }
             IpcMessage::Stop => {
                 let _ = chrome_proxy.send_event(UserEvent::Stop);
             }
@@ -2229,8 +2236,7 @@ fn on_navigate_event(
 ) {
     let to_page = initiator == NavInitiator::Browser && !is_new_tab_url(&url);
     if on_navigate(views, url, initiator, state, content, chrome) == NavOutcome::Followed && to_page {
-        let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
-        content.take_keyboard();
+        address_bar::page_takes_keyboard(content, chrome);
     }
 }
 
@@ -2364,8 +2370,7 @@ pub(crate) fn show_selected_tab_view(
         let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
         chrome.take_keyboard();
     } else {
-        let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
-        content.take_keyboard();
+        address_bar::page_takes_keyboard(content, chrome);
     }
 }
 
@@ -4784,13 +4789,10 @@ fn main() {
                         }
                     }
                     UserEvent::GoBack => {
-                        info!("Going back");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_back()) {
-                                info!("GoBack: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Back);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -4798,13 +4800,10 @@ fn main() {
                         }
                     }
                     UserEvent::GoForward => {
-                        info!("Going forward");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_forward()) {
-                                info!("GoForward: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Forward);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -4812,19 +4811,17 @@ fn main() {
                         }
                     }
                     UserEvent::Reload => {
-                        info!("Reloading");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_reload()) {
-                                info!("Reload: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Reload);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
                             let _ = content_for_events.evaluate_script("location.reload();");
                         }
                     }
+                    UserEvent::FocusPage => content_for_events.take_keyboard(),
                     UserEvent::Stop => {
                         info!("Stopping load");
                         #[cfg(target_os = "macos")]
