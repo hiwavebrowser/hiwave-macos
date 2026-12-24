@@ -403,3 +403,44 @@ fn no_snapshot_outlives_the_root_layout() {
         drop(engine);
     }
 }
+
+#[test]
+fn pre_pass_sweep() {
+    let d = |st: &str, inner: &str| format!("<div style=\"{st}\">{inner}</div>");
+    let mut pages: Vec<String> = Vec::new();
+    for v in ["display:flex;height:48px", "display:flex;width:48px;height:48px", "height:48px", "flex:1;display:flex;height:48px"] {
+        for r in ["display:flex", "display:flex;height:48px", "display:flex;height:48px;padding:0 8px"] {
+            let row = d(r, &d(v, "<div style=\"width:20px;height:20px\"></div>"));
+            for m in ["", "width:400px", "flex:1", "flex:1;display:flex"] {
+                let mid = if m.is_empty() { row.clone() } else { d(m, &row) };
+                for o in 0..6 {
+                    let col = "display:flex;flex-direction:column";
+                    let outer = match o {
+                        0 => d("position:absolute;display:flex;width:400px", &mid),
+                        1 => d(&format!("position:absolute;{col};width:400px;height:200px"), &mid),
+                        2 => d("display:flex;width:400px", &mid),
+                        3 => d(&format!("{col};width:400px;height:200px"), &mid),
+                        4 => d("position:relative;width:400px;height:200px", &d(&format!("position:absolute;inset:0;{col}"), &mid)),
+                        _ => d("display:flex;width:400px;height:200px", &d("flex:1;position:relative", &d(&format!("position:absolute;inset:0;{col}"), &mid))),
+                    };
+                    pages.push(outer.clone());
+                    pages.push(d("display:flex;width:700px", &d("flex:1", &outer)));
+                }
+            }
+        }
+    }
+    let total = pages.len();
+    let mut red: Vec<String> = pages
+        .into_iter()
+        .filter(|p| {
+            let html = format!("<html><body>{p}</body></html>");
+            std::thread::Builder::new().stack_size(64 << 20).spawn(move || { with_mode(&html, MemoMode::Verify); }).unwrap().join().is_err()
+        })
+        .collect();
+    red.sort_by_key(|p| p.len());
+    println!("SWEEP {} of {total} red", red.len());
+    for p in red.iter().take(12) {
+        println!("SWEEP {p}");
+    }
+    assert!(red.is_empty());
+}
