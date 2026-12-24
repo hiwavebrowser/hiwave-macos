@@ -143,7 +143,9 @@ impl Handle {
 }
 
 pub(crate) struct OpenElements<N> {
-    /// The last one is never empty.
+    /// The last one is never empty. A place closed in the middle stays empty
+    /// until all above it are closed, so there are at most as many as start
+    /// tags, fewer than the nodes made for them.
     places: Vec<Option<Open<N>>>,
     len: usize,
     next_id: u64,

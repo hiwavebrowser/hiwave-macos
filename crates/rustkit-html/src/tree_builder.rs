@@ -816,6 +816,15 @@ impl<S: TreeSink> TreeBuilder<S> {
         }
     }
 
+    /// Close the element at `at` and take it off the formatting list.
+    fn end_listed(&mut self, at: usize) {
+        let listed = self.open.get(at).filter(|e| e.listed).map(|e| e.handle(at));
+        if let Some(i) = listed.and_then(|element| self.active_index_of(element)) {
+            self.unlist(i);
+        }
+        self.close(at);
+    }
+
     fn clear_active_to_marker(&mut self) {
         while let Some(entry) = self.active.pop() {
             match entry {
@@ -944,9 +953,14 @@ impl<S: TreeSink> TreeBuilder<S> {
         let sinks = self.sinks(element_at, furthest_at, depth);
         let copy = if sinks.is_some() { self.copy_of(formatting) } else { None };
         let (Some(sinks), Some((name, attrs))) = (sinks, copy) else {
-            // Past a bound the element just ends.
+            // Past a bound the element just ends, and with it those between
+            // the two: the next end tag would walk past them again.
             self.unlist(formatting);
-            self.close(element_at);
+            let mut at = Some(element_at);
+            while let Some(here) = at.filter(|at| *at != furthest_at) {
+                at = self.open.above(here);
+                self.end_listed(here);
+            }
             return true;
         };
         self.sunk += sinks;
