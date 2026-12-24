@@ -2,10 +2,11 @@
 //!
 //! Where the language only asks for an approximation, the functions V8 has code of its own for (the logarithms and
 //! exponentials, the inverse circular functions, `tan`, `cbrt`, `hypot` and the hyperbolic functions but `tanh`) are
-//! computed by the same steps here, in [`crate::fdlibm`], so their results have Chrome's bits on every platform.
-//! `sin`, `cos`, `tanh` and `pow` still call the platform's mathematics, so their last digits can differ from
-//! Chrome's, and from one platform to the next: a known difference.
-use crate::{absent, fdlibm, global, Out};
+//! computed by the same steps here, in [`crate::fdlibm`], and `sin` and `cos`, which V8 takes from glibc, by glibc's
+//! steps in [`crate::glibc`], so their results have Chrome's bits on every platform. `tanh` and `pow` still call the
+//! platform's mathematics, so their last digits can differ from Chrome's, and from one platform to the next: a known
+//! difference.
+use crate::{absent, fdlibm, glibc, global, Out};
 use sg_vm::{Args, Attrs, Halt, Key, NativeFn, Scope, Store};
 use std::f64::consts;
 
@@ -109,7 +110,7 @@ unary! {
     atanh: fdlibm::atanh;
     cbrt: fdlibm::cbrt;
     ceil: f64::ceil;
-    cos: f64::cos;
+    cos: glibc::cos;
     cosh: fdlibm::cosh;
     exp: fdlibm::exp;
     expm1: fdlibm::expm1;
@@ -123,7 +124,7 @@ unary! {
     // A half goes up, also below zero, where `f64::round` goes away from zero.
     round: |n| if n.fract() == -0.5 { n.ceil() } else { n.round() };
     sign: |n| if n == 0.0 { n } else { n.signum() };
-    sin: f64::sin;
+    sin: glibc::sin;
     sinh: fdlibm::sinh;
     sqrt: f64::sqrt;
     tan: fdlibm::tan;
