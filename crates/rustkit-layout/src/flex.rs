@@ -3746,10 +3746,13 @@ fn aspect_ratio_cross(item: &FlexItem) -> Option<f32> {
     })
 }
 
-/// An image's natural width over its natural height, when it has both.
+/// An image's natural width over its natural height, when it has both. A `<video>` with no media yet
+/// has natural sizes and no ratio: Chrome 148 keeps it 150 tall at any width.
 fn natural_image_ratio(b: &crate::LayoutBox) -> Option<f32> {
-    match b.box_type {
-        crate::BoxType::Image { natural_width, natural_height, .. } if natural_width > 0.0 && natural_height > 0.0 => {
+    match &b.box_type {
+        crate::BoxType::Image { url, natural_width, natural_height }
+            if *natural_width > 0.0 && *natural_height > 0.0 && !crate::key_has_no_ratio(url) =>
+        {
             Some(natural_width / natural_height)
         }
         _ => None,
