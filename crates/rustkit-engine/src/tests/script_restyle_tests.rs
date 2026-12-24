@@ -756,8 +756,7 @@ fn settle_path(engine: &mut Engine, view: EngineViewId) -> usize {
         if engine.relayout_stats(view).expect("view").script_restyles > hits
             && engine.views[&view].lay.script_cooldown.get() == 0
         {
-            println!("PROBE settled after {} frames", i + 1);
-            return i + 1;
+            panic!("PROBE settled after {} frames; frame:hit/cooldown/miss {}", i + 1, seen.join(" "));
         }
     }
     panic!("the short path did not settle in 100 frames");
