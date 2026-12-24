@@ -275,6 +275,10 @@ fn a_frame_has_its_own_rules_and_import_map() {
         let html = serde_json::to_string(html).unwrap().replace("</script", "<\\/script");
         later(&format!("var f = document.createElement('iframe'); f.src = '/f?h=' + encodeURIComponent({html}); document.body.appendChild(f);"))
     };
+    let into_frame = |integrity: &str| {
+        let on_load = format!("f.onload = function () {{ var document = f.contentDocument; {} }}; document.body.appendChild(f);", insert(integrity));
+        frame("<p>x").replace("document.body.appendChild(f);", &on_load)
+    };
     let cases = [
         (format!("{STATIC}{}", frame(&bad)), "/v.js static ran |  "),
         (format!("{STATIC}{}", frame(&later(&insert(JS_SHA256)))), "/v.js static ran |  inserted error"),
@@ -286,12 +290,8 @@ fn a_frame_has_its_own_rules_and_import_map() {
         (frame(&bad.replace("/v.js", "\"&nbsp;/v.js\"")), "  |  "),
         (frame(&(bad.replace("/v.js", "\" /v.js \"") + STATIC)), "  |  "),
         // The page's script puts the element into the frame.
-        (
-            STATIC.to_string()
-                + &frame("<p>x")
-                    .replace("}, 50)", &format!("setTimeout(function () {{ var document = f.contentDocument; {} }}, 200); }}, 50)", insert(JS_SHA256))),
-            "/v.js static ran,inserted error |  ",
-        ),
+        (format!("{STATIC}{}", into_frame(JS_SHA256)), "/v.js static ran,inserted error |  "),
+        (format!("{STATIC}{}", into_frame("")), "/v.js static ran,inserted load | /v.js "),
     ];
     let differ = differing(&cases);
     assert!(differ.is_empty(), "{}", differ.join("\n"));
