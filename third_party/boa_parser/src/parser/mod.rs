@@ -125,11 +125,18 @@ pub struct Parser<'a, R> {
     cursor: Cursor<R>,
 }
 
-/// HIWAVE PATCH (native recursion): the longest left-nested chain (`1+1+1+...`, `a.b.c...`, `f()()()...`)
-/// the parser builds. The tree is dropped, scope-analysed and compiled recursively, which a 30 000-link
-/// chain overflowed a 2 MiB thread with; 10 000 did not (debug build). V8 answers at 200 000 links, so a
-/// page that long gets a RangeError here, not a crash.
-pub(crate) const MAX_CHAIN: usize = 8192;
+/// HIWAVE PATCH (expression-depth): the native stack that one link of a left-nested chain (`1+1`, `a.b`, `f()()`) may cost
+/// a recursive pass over the finished tree (drop, scope analysis, compile), in any build. `stack_per_level` in
+/// `crates/rustkit-js/tests/expression_depth.rs` measures it: up to 2,015 bytes in a release build, 819 in a debug one.
+pub(crate) const STACK_PER_LINK: usize = 2304;
+
+/// HIWAVE PATCH (expression-depth): the same for a level of any other nesting: up to 4,915 bytes (arrow functions) where a
+/// pass uses more than the parser did. Where it uses less (brackets, functions, classes) the parser's own check comes first.
+pub(crate) const STACK_PER_LEVEL: usize = 6144;
+
+/// HIWAVE PATCH (expression-depth): the most of it a tree may cost, on a thread whose stack budget is larger: 8,192 links.
+/// Parsing may use the whole budget and the passes start from there, but the stack is twice the budget.
+pub(crate) const MAX_HEIGHT: usize = 8192 * STACK_PER_LINK;
 
 impl<'a, R: ReadChar> Parser<'a, R> {
     /// Create a new `Parser` with a `Source` as the input to parse.

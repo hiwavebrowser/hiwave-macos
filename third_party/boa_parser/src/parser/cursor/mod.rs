@@ -4,7 +4,7 @@ mod buffered_lexer;
 use crate::{
     Error,
     lexer::{InputElement, Lexer, Token, TokenKind},
-    parser::{OrAbrupt, ParseResult},
+    parser::{MAX_HEIGHT, OrAbrupt, ParseResult, STACK_PER_LEVEL, STACK_PER_LINK},
     source::ReadChar,
 };
 use boa_ast::{LinearPosition, PositionGroup, Punctuator, Spanned};
@@ -16,6 +16,25 @@ use buffered_lexer::BufferedLexer;
 pub(super) enum SemicolonResult<'s> {
     Found(Option<&'s Token>),
     NotFound(&'s Token),
+}
+
+/// HIWAVE PATCH (expression-depth): the productions that recurse. All but `Own` pass through each other on the way to one
+/// operand, and count as a level only when they nest within themselves (`- - 1`, `new new f`, `1 ** 1 ** 1`, `if (a) if (b)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Level {
+    Own = 0,
+    Statement = 1,
+    Unary = 2,
+    Member = 4,
+    Exponentiation = 8,
+}
+
+/// What [`Cursor::enter`] put aside.
+#[derive(Debug)]
+#[must_use]
+pub(super) struct Before {
+    height: usize,
+    within: u8,
 }
 
 /// Token cursor.
@@ -43,6 +62,12 @@ pub(super) struct Cursor<R> {
 
     /// HIWAVE PATCH (parse-stack-budget): the caller's budget, in place of the probe's or the default.
     stack_budget: Option<usize>,
+
+    /// HIWAVE PATCH (expression-depth): see [`Self::enter`].
+    height: usize,
+    max_height: usize,
+    /// The levels, by [`Level`], passed since the last `Level::Own`.
+    within: u8,
 }
 
 impl<R> Cursor<R>
@@ -51,14 +76,18 @@ where
 {
     /// Creates a new cursor with the given reader.
     pub(super) fn new(reader: R) -> Self {
+        let stack_origin = crate::stack_addr();
         Self {
             buffered_lexer: Lexer::new(reader).into(),
             arrow: false,
             json_parse: false,
             identifier: 0,
             tagged_templates_count: 0,
-            stack_origin: crate::stack_addr(),
+            stack_origin,
             stack_budget: None,
+            height: 0,
+            max_height: crate::stack_budget(stack_origin).min(MAX_HEIGHT),
+            within: 0,
         }
     }
 
@@ -76,6 +105,60 @@ where
             None => crate::over_stack_budget(self.stack_origin),
         };
         if over {
+            return Err(Error::stack_overflow());
+        }
+        Ok(())
+    }
+
+    /// HIWAVE PATCH (expression-depth): one bound for total expression depth. `height` is the most native stack that a
+    /// recursive pass over any tree finished so far may use, by [`STACK_PER_LINK`] and [`STACK_PER_LEVEL`]. A production
+    /// that nests starts from none and then adds to the highest tree under it, so trees side by side do not add up.
+    ///
+    /// `enter` and `leave` stand around the productions that recurse: `leave` counts a level.
+    #[inline]
+    pub(super) fn enter(&mut self) -> ParseResult<Before> {
+        self.check_depth()?;
+        Ok(Before {
+            height: std::mem::take(&mut self.height),
+            within: std::mem::take(&mut self.within),
+        })
+    }
+
+    #[inline]
+    pub(super) fn leave(&mut self, before: Before, level: Level) -> ParseResult<()> {
+        let bit = level as u8;
+        // Parsing `1` passes through all of these productions, `(1)` twice; that is one level more, not four.
+        if level == Level::Own || self.within & bit != 0 {
+            self.height += STACK_PER_LEVEL;
+            self.check_height()?;
+        }
+        self.within = if level == Level::Own { before.within } else { before.within | self.within | bit };
+        self.height = self.height.max(before.height);
+        Ok(())
+    }
+
+    /// As `enter`, for a production that builds a left-nested chain (`1+1+...`, `a.b...`, `f()()...`) in a loop.
+    #[inline]
+    pub(super) fn begin_chain(&mut self) -> usize {
+        std::mem::take(&mut self.height)
+    }
+
+    /// Ends the production that [`Self::begin_chain`] began and that returned `before`.
+    #[inline]
+    pub(super) fn end_chain(&mut self, before: usize) {
+        self.height = self.height.max(before);
+    }
+
+    /// Adds a link on top of a chain of height `left` and of what was parsed since `left` was taken.
+    #[inline]
+    pub(super) fn link(&mut self, left: usize) -> ParseResult<()> {
+        self.height = self.height.max(left) + STACK_PER_LINK;
+        self.check_height()
+    }
+
+    #[inline]
+    fn check_height(&self) -> ParseResult<()> {
+        if self.height > self.max_height {
             return Err(Error::stack_overflow());
         }
         Ok(())
