@@ -66,7 +66,7 @@ impl BrowserShell {
             suspended: false,
         };
 
-        log::info!("Created workspace {:?}: {}", id, workspace.name);
+        log::info!("Created workspace {:?}", id);
         self.workspaces.insert(id, workspace);
         id
     }
@@ -79,7 +79,7 @@ impl BrowserShell {
         }
 
         if let Some(workspace) = self.workspaces.remove(&id) {
-            log::info!("Deleted workspace {:?}: {}", id, workspace.name);
+            log::info!("Deleted workspace {:?}", id);
 
             // Close all tabs in this workspace
             for tab_id in &workspace.tabs {
@@ -100,12 +100,7 @@ impl BrowserShell {
 
     pub fn rename_workspace(&mut self, id: WorkspaceId, new_name: String) -> HiWaveResult<()> {
         if let Some(workspace) = self.workspaces.get_mut(&id) {
-            log::info!(
-                "Renaming workspace {:?} from '{}' to '{}'",
-                id,
-                workspace.name,
-                new_name
-            );
+            log::info!("Renaming workspace {:?}", id);
             workspace.name = new_name;
             Ok(())
         } else {
