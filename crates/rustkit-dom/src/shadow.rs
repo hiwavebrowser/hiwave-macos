@@ -715,6 +715,27 @@ mod tests {
 
     // Ids inside a declarative root are not the document's: the engine's
     // id lookups (fragment scroll, label for) must not find them.
+    /// Nested declarative roots keep to the parser's depth, roots counted.
+    #[test]
+    fn declarative_roots_do_not_nest_past_the_parsers_depth() {
+        for unit in ["<div><template shadowrootmode=open>", "<b><div><template shadowrootmode=open></b>", "<table><div><template shadowrootmode=open>"] {
+            let html = unit.repeat(2_000);
+            let doc = Document::parse_html(&html).unwrap();
+            let options = crate::ParseOptions { scripting: false, declarative_shadow_roots: true };
+            let mut todo: Vec<_> = doc.parse_fragment_in(&html, crate::FragmentContext::new("div"), options);
+            todo.push(doc.root().clone());
+            let mut todo: Vec<_> = todo.into_iter().map(|n| (n, 0)).collect();
+            let (mut deepest, mut roots) = (0, 0);
+            while let Some((node, depth)) = todo.pop() {
+                deepest = deepest.max(depth);
+                roots += usize::from(node.shadow_root().is_some());
+                todo.extend(node.shadow_root().into_iter().chain(node.children()).map(|n| (n, depth + 1)));
+            }
+            assert!(roots > 200, "{unit}: {roots} roots");
+            assert!(deepest <= 513, "{unit}: {deepest} deep");
+        }
+    }
+
     #[test]
     fn ids_inside_a_declarative_root_leave_the_document_id_table() {
         let doc = Document::parse_html(

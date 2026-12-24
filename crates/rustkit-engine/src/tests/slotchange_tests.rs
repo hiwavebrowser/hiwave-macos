@@ -8,7 +8,6 @@ use super::*;
 
 /// Cases that differ and why. One that starts to match fails the test.
 const GAPS: &[(&str, &str)] = &[
-    ("declarative", "there is no Element.setHTMLUnsafe()"),
     (
         "an observer made after",
         "the microtask is queued at the first write once there is a shadow root, not at the first slot that changed, so when a \
