@@ -1,5 +1,6 @@
 """A recorded page in Chrome's real window stays on this machine, or the run ends (tools/real_window/agree.py)."""
 import json
+import os
 import pathlib
 import shutil
 import sys
@@ -14,7 +15,7 @@ NAMES = ["TCP_CONNECT_ATTEMPT", "UDP_BYTES_SENT", "UDP_SEND_ERROR", "HOST_RESOLV
 LOG = "import os,signal,sys,time\n" \
       "out=[a.split('=',1)[1] for a in sys.argv if a.startswith('--log-net-log=')]\n" \
       "def bye(*_):\n    time.sleep(%s)\n    [open(o,'w').write(%r) for o in out]\n    os._exit(0)\n" \
-      "signal.signal(signal.SIGTERM,bye)\nprint('up',flush=True)\nwhile True: time.sleep(0.1)\n"
+      "signal.signal(signal.SIGTERM,bye)\nprint('up',os.getpid(),flush=True)\nwhile True: time.sleep(0.1)\n"
 
 
 def net_log(*events):
@@ -35,7 +36,9 @@ class Offline(unittest.TestCase):
         fake.chmod(0o755)
         app = agree.Chrome(fake, self.dir, self.dir / "app.log", dict({"URL": "about:blank"}, **({"PROXY": proxy} if proxy else {})))
         app.start()
-        self.assertIsNotNone(app.wait_log("up", 20))
+        up = app.wait_log(r"up (\d+)", 20)
+        self.assertEqual(app.proc.pid, int(up.group(1)))       # the browser's own, not the script's
+        self.pid = app.proc.pid
         try:
             app.stop()
         finally:
@@ -61,6 +64,13 @@ class Offline(unittest.TestCase):
         self.addCleanup(setattr, agree.Chrome, "QUIT_S", was)
         with self.assertRaisesRegex(SystemExit, "wrote no network log"):
             self.close(net_log(), quits_after=30)
+        with self.assertRaises(ProcessLookupError):     # and nothing is left running
+            os.kill(self.pid, 0)
+
+    def test_no_chrome_says_so(self):
+        app = agree.Chrome(self.dir / "none", self.dir, self.dir / "app.log", {"URL": "about:blank"})
+        with self.assertRaisesRegex(SystemExit, "started no Chrome"):
+            app.start()
 
     def test_our_own_pages_are_quiet_but_not_logged(self):
         self.close("not read", proxy=None)

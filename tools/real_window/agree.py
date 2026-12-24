@@ -273,6 +273,7 @@ class OfflineApp(driver.App):
 
 
 STAY_OFFLINE = HERE.parent / "parity_oracle/stay_offline.mjs"
+CHROME_SH = HERE.parents[1] / "scripts/chrome.sh"
 
 
 def stay_offline(do: str, *args: str, text: str = ""):
@@ -307,6 +308,41 @@ def left_the_machine(net_log: pathlib.Path) -> str:
     return "the replay reached for the network: " + "; ".join(stray[:8]) if stray else ""
 
 
+class ByWrapper:
+    """Chrome started by scripts/chrome.sh, which gives it an empty profile and keeps it off the keychain. `pid` is
+    Chrome's own: its window is found and clicked by it. What ends Chrome lets the script delete the profile."""
+
+    def __init__(self, binary, args, log):
+        self.sh = subprocess.Popen(["/bin/bash", str(CHROME_SH), *args], stdout=log, stderr=subprocess.STDOUT,
+                                   env=dict(driver.os.environ, PARITY_CHROME_PATH=str(binary)))
+        self.pid, end = None, time.time() + 20
+        while self.pid is None and time.time() < end and self.sh.poll() is None:
+            rows = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines()
+            for pid, parent, command in (r.split(None, 2) for r in rows if len(r.split(None, 2)) == 3):
+                if parent == str(self.sh.pid) and " --user-data-dir=" in command:     # the script's own switch
+                    self.pid = int(pid)
+            time.sleep(0.05)
+        if self.pid is None:
+            self.sh.terminate()
+            raise SystemExit("STOP scripts/chrome.sh started no Chrome (exit code %s)" % self.sh.poll())
+
+    returncode = property(lambda self: self.sh.returncode)
+
+    def poll(self):
+        return self.sh.poll()
+
+    def wait(self, timeout=None):
+        return self.sh.wait(timeout=timeout)
+
+    def terminate(self):
+        self.sh.terminate()
+
+    def kill(self):
+        """Chrome, not the script: killed, the script would leave Chrome running."""
+        if self.sh.poll() is None:
+            driver.os.kill(self.pid, 9)
+
+
 class Chrome(driver.App):
     """The pinned Chrome in a real window, on a profile of its own; no keychain, no first-run or sign-in window."""
 
@@ -316,16 +352,13 @@ class Chrome(driver.App):
         self.dir = tempfile.mkdtemp(prefix="agree-chrome-")
         self.net_log = pathlib.Path(self.dir) / "net.json" if self.env.get("PROXY") else None
         self.log = open(self.log_path, "wb")
-        args = ["--user-data-dir=" + self.dir, "--no-first-run", "--no-default-browser-check",
-                "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps",
-                "--disable-extensions", "--password-store=basic", "--use-mock-keychain", "--disable-breakpad", "--no-pings",
+        args = ["--disable-default-apps", "--disable-extensions", "--no-pings",
                 "--disable-features=Translate,OptimizationHints,AutofillServerCommunication" + self.env.get("OFF", ""),
                 # Light, whatever the machine's setting: HiWave answers prefers-color-scheme with light.
                 "--blink-settings=preferredColorScheme=1", "--window-size=1280,832", "--window-position=200,80"]
         if self.net_log:
             args += ["--proxy-server=" + self.env["PROXY"], "--ignore-certificate-errors", "--proxy-bypass-list=<-loopback>"]
-        self.proc = subprocess.Popen([str(self.binary), *chrome_args(args, self.net_log), self.env["URL"]],
-                                     stdout=self.log, stderr=subprocess.STDOUT)
+        self.proc = ByWrapper(self.binary, [*chrome_args(args, self.net_log), self.env["URL"]], self.log)
         return self
 
     def stop(self):
