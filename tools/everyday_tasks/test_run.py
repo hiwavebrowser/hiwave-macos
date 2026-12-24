@@ -5,6 +5,8 @@ the gate's scripts stage), and by `python3 tools/everyday_tasks/test_run.py`.
 """
 import json
 import sys
+import tempfile
+import unittest.mock as mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -127,8 +129,38 @@ def test_the_pacer_keeps_a_gap_between_loads_of_one_host():
     assert slept == [1.5]
 
 
+def _touched(*a, **k):
+    raise AssertionError("the steps ran against a live site")
+
+
+def test_record_does_nothing_on_live_sites_without_the_owners_approval():
+    with mock.patch.multiple(run, run_chrome=_touched, run_hiwave=_touched):
+        assert run.main(["record", "--bin", "x", "--har-root", "/nonexistent"]) == 2
+
+
+def test_a_replay_with_no_replay_server_never_runs_the_steps():
+    import sweep
+    server = mock.Mock(proxy=None, **{"miss_count.return_value": 0})
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(sweep, "Replay", lambda *a: server), \
+            mock.patch.object(run, "run_hiwave", _touched), mock.patch.object(run, "wait_for_load", lambda limit: None):
+        h = Path(d) / "hars" / "google-suggest"
+        h.mkdir(parents=True)
+        (h / "rustkit.har.gz").write_bytes(b"")
+        assert run.main(["replay", "--bin", "x", "--har-root", d + "/hars", "--out", d + "/o", "--only", "google-suggest"]) == 0
+        row = json.loads((Path(d) / "o/results.json").read_text())["tasks"][0]
+    assert row["hiwave"]["pass"] is None and row["hiwave"]["why"] == "no replay server"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
             fn()
     print("ok")
+
+
+def test_a_chrome_replay_that_reached_for_the_network_says_so_in_its_row():
+    leak = "stay_offline: the replay reached for the network: UDP to 192.0.2.1:3478"
+    assert run.chrome_why({"pass": None, "error": leak}) == leak
+    assert run.chrome_why({"pass": None, "error": "TimeoutError: page.goto"}) == "error"
+    assert run.chrome_why({"pass": None}) == "check did not run"
+    assert run.chrome_why({"pass": False}) is None

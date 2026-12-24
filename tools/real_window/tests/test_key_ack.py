@@ -28,6 +28,12 @@ from test_resize_ack import stamp  # noqa: E402
 REQ = 1_800_000_050.0
 NEW_TAB = "while the script runs: a new tab (Cmd+T) is answered within 200 ms"
 CLOSE = "while the script runs: closing the tab (Cmd+W) is answered within 200 ms"
+NEW_TAB_DONE = "while the script runs: a new tab (Cmd+T) is answered"   # it happened: always gates
+CLOSE_DONE = "while the script runs: closing the tab (Cmd+W) is answered"
+
+
+def names(d, check):
+    return [r[1] for r in d.results if r[0] == check]
 
 
 def new_tab_line(t):
@@ -123,6 +129,8 @@ def test_a_slow_app_answer_still_fails_however_fast_the_subprocess(tmp_path, mon
     d.expect_controls("i0a_close", "while the script runs", close=True)
     got, detail = status(d, "i0a_close", NEW_TAB)
     assert got == "FAIL" and "app answered 230 ms after the key" in detail, detail
+    assert status(d, "i0a_close", NEW_TAB_DONE)[0] == "PASS"   # it happened, late: only the timing row fails
+    assert [r[5] for r in d.results if r[1] == NEW_TAB] == ["timing"]
     assert status(d, "i0a_close", CLOSE)[0] == "PASS"
 
 
@@ -132,16 +140,19 @@ def test_no_req_epoch_fails_closed(tmp_path, monkeypatch):
     log = new_tab_line(REQ + 0.010) + closed_line(REQ + 1.010)
     d = key_driver(tmp_path, monkeypatch, log, lambda code: {"key": code})
     d.expect_controls("i0a_close", "while the script runs", close=True)
-    for name in (NEW_TAB, CLOSE):
+    for name in (NEW_TAB_DONE, CLOSE_DONE):
         got, detail = status(d, "i0a_close", name)
         assert got == "FAIL" and "no req_epoch" in detail, detail
+    assert NEW_TAB not in names(d, "i0a_close") and CLOSE not in names(d, "i0a_close")   # nothing was timed
 
 
 def test_no_answer_line_fails(tmp_path, monkeypatch):
     d = key_driver(tmp_path, monkeypatch, closed_line(REQ + 1.010), both(REQ, REQ + 1.0))
     d.expect_controls("i0a_close", "while the script runs", close=True)
-    got, detail = status(d, "i0a_close", NEW_TAB)
+    got, detail = status(d, "i0a_close", NEW_TAB_DONE)
     assert got == "FAIL" and "no log line" in detail, detail
+    assert NEW_TAB not in names(d, "i0a_close"), "a tab that never opened is not a timing failure"
+    assert [r[5] for r in d.results if r[1] == NEW_TAB_DONE] == [None]
 
 
 def test_a_line_stamped_before_the_request_is_not_the_answer(tmp_path, monkeypatch):
@@ -150,4 +161,4 @@ def test_a_line_stamped_before_the_request_is_not_the_answer(tmp_path, monkeypat
     log = new_tab_line(REQ - 0.050) + closed_line(REQ + 1.010)
     d = key_driver(tmp_path, monkeypatch, log, both(REQ, REQ + 1.0))
     d.expect_controls("i0a_close", "while the script runs", close=True)
-    assert status(d, "i0a_close", NEW_TAB)[0] == "FAIL"
+    assert status(d, "i0a_close", NEW_TAB_DONE)[0] == "FAIL"

@@ -365,3 +365,22 @@ fn a_failed_multi_node_insert_inserts_none_of_them() {
         "HierarchyRequestError,2,1,true,null,false,HierarchyRequestError,2,null,<a></a>x<b></b>,<b></b>y<a></a>x"
     );
 }
+
+/// #805: what builds the fragment is not seen by a page that replaced the methods, and a Document among the nodes
+/// leaves the others with no parent. Chrome for Testing 148.0.7778.216 on the same calls.
+#[test]
+fn the_fragment_of_a_multi_node_insert_is_not_the_pages() {
+    let b = bound();
+    assert_eq!(
+        ev(
+            &b,
+            "var r = [], calls = 0, d = document.createElement('div'), p = document.createElement('p'); \
+             p.innerHTML = '<a></a><b></b>'; var a = p.firstChild, c = p.lastChild; \
+             try { d.append(a, document, c); r.push('no-throw'); } catch (e) { r.push(e.name); } \
+             r.push(a.parentNode === null, c.parentNode === null, d.childNodes.length); \
+             Node.prototype.appendChild = Document.prototype.createDocumentFragment = function () { calls++; }; \
+             d.append(a, c); r.push(calls, d.childNodes.length); r.join()"
+        ),
+        "HierarchyRequestError,true,true,0,0,2"
+    );
+}

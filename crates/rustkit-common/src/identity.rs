@@ -19,9 +19,11 @@ use std::sync::LazyLock;
 pub const CHROME_COMPAT_MAJOR: u32 = 148;
 
 /// HiWave's product version in the `HiWave/` token and the `HiWave` brand's
-/// full version: the last promoted release (V1.6.0). The release promotion
-/// PR bumps it.
-pub const HIWAVE_VERSION: &str = "1.6.0";
+/// full version: the workspace's Cargo version, the one version the app,
+/// Info.plist and the DMG carry. The release promotion PR bumps
+/// `[workspace.package] version` with CHANGELOG.md (a test checks they agree).
+/// The build's commit is not part of it: it is on the About page only.
+pub const HIWAVE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// `navigator.vendor`, as every Chromium-family browser reports it.
 pub const NAVIGATOR_VENDOR: &str = "Google Inc.";

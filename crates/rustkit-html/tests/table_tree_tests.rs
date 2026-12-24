@@ -1,225 +1,40 @@
 //! Table tree construction (HTML §13.2.6.4.9 to §13.2.6.4.15), asserted on
-//! the resulting element tree rather than on the event stream.
-//!
-//! `TreeSink` here builds a real tree with the same semantics as
-//! rustkit-dom's `DocumentSink`: `start_element` appends to the top of the
-//! sink's own stack and pushes, `end_element` pops, `text` appends a text
-//! node to the stack top, and `insert_before`/`append_child` do NOT detach
-//! the node first (this sink panics if asked to attach an attached node, so
-//! a tree builder that relies on implicit detaching fails loudly here).
+//! the resulting element tree.
 
-use rustkit_html::{parse, TreeSink};
+mod support;
 
-#[derive(Debug)]
-enum Kind {
-    Root,
-    Element(String),
-    Text(String),
-    Comment(String),
-}
+use support::{Kind, Tree};
 
-#[derive(Debug)]
-struct Node {
-    kind: Kind,
-    parent: Option<usize>,
-    children: Vec<usize>,
-}
-
-struct Sink {
-    nodes: Vec<Node>,
-    stack: Vec<usize>,
-}
-
-impl Sink {
-    fn new() -> Self {
-        Self {
-            nodes: vec![Node { kind: Kind::Root, parent: None, children: vec![] }],
-            stack: vec![],
+/// `node`'s children on one line. With `full`, whitespace-only text and
+/// comments are shown too.
+fn dump_children(tree: &Tree, node: usize, full: bool) -> String {
+    let mut parts = Vec::new();
+    for &child in &tree.nodes[node].children {
+        match &tree.nodes[child].kind {
+            Kind::Text(text) if full => parts.push(format!("{text:?}")),
+            Kind::Text(text) if text.trim().is_empty() => {}
+            Kind::Text(text) => parts.push(format!("{:?}", text.trim())),
+            Kind::Comment(text) if full => parts.push(format!("<!--{text}-->")),
+            Kind::Element(name, ..) => match dump_children(tree, child, full) {
+                inner if inner.is_empty() => parts.push(name.clone()),
+                inner => parts.push(format!("{name}({inner})")),
+            },
+            _ => {}
         }
     }
-
-    fn top(&self) -> usize {
-        self.stack.last().copied().unwrap_or(0)
-    }
-
-    fn new_node(&mut self, kind: Kind) -> usize {
-        self.nodes.push(Node { kind, parent: None, children: vec![] });
-        self.nodes.len() - 1
-    }
-
-    fn attach(&mut self, parent: usize, child: usize, before: Option<usize>) {
-        assert!(
-            self.nodes[child].parent.is_none(),
-            "node {:?} attached while still attached elsewhere",
-            self.nodes[child].kind
-        );
-        let idx = before
-            .and_then(|r| self.nodes[parent].children.iter().position(|&c| c == r))
-            .unwrap_or(self.nodes[parent].children.len());
-        self.nodes[parent].children.insert(idx, child);
-        self.nodes[child].parent = Some(parent);
-    }
-
-    fn name(&self, id: usize) -> Option<&str> {
-        match &self.nodes[id].kind {
-            Kind::Element(n) => Some(n),
-            _ => None,
-        }
-    }
-
-    fn find(&self, id: usize, tag: &str) -> Option<usize> {
-        if self.name(id) == Some(tag) {
-            return Some(id);
-        }
-        self.nodes[id].children.iter().find_map(|&c| self.find(c, tag))
-    }
-
-    /// Dump `id`'s children. Adjacent text nodes are merged (DocumentSink
-    /// does not merge them; the spec does). With `full`, whitespace-only
-    /// text and comments are shown too.
-    fn dump_children(&self, id: usize, full: bool) -> String {
-        let mut parts: Vec<String> = Vec::new();
-        let mut text = String::new();
-        let flush = |text: &mut String, parts: &mut Vec<String>| {
-            if !text.is_empty() {
-                if full || !text.trim().is_empty() {
-                    parts.push(format!("{:?}", if full { text.as_str() } else { text.trim() }));
-                }
-                text.clear();
-            }
-        };
-        for &c in &self.nodes[id].children {
-            match &self.nodes[c].kind {
-                Kind::Text(t) => text.push_str(t),
-                Kind::Comment(t) => {
-                    flush(&mut text, &mut parts);
-                    if full {
-                        parts.push(format!("<!--{}-->", t));
-                    }
-                }
-                Kind::Element(n) => {
-                    flush(&mut text, &mut parts);
-                    let inner = self.dump_children(c, full);
-                    if inner.is_empty() {
-                        parts.push(n.clone());
-                    } else {
-                        parts.push(format!("{}({})", n, inner));
-                    }
-                }
-                Kind::Root => unreachable!(),
-            }
-        }
-        flush(&mut text, &mut parts);
-        parts.join(", ")
-    }
-}
-
-impl TreeSink for Sink {
-    type NodeId = usize;
-
-    fn doctype(&mut self, _: String, _: String, _: String) {}
-
-    fn start_element(&mut self, name: String, _attrs: Vec<(String, String)>, self_closing: bool) -> usize {
-        let id = self.new_node(Kind::Element(name));
-        let parent = self.top();
-        self.attach(parent, id, None);
-        if !self_closing {
-            self.stack.push(id);
-        }
-        id
-    }
-
-    fn end_element(&mut self, _name: String) {
-        self.stack.pop();
-    }
-
-    fn text(&mut self, data: String) {
-        if !data.is_empty() {
-            let id = self.new_node(Kind::Text(data));
-            let parent = self.top();
-            self.attach(parent, id, None);
-        }
-    }
-
-    fn comment(&mut self, data: String) {
-        let id = self.new_node(Kind::Comment(data));
-        let parent = self.top();
-        self.attach(parent, id, None);
-    }
-
-    fn current_node(&self) -> Option<usize> {
-        self.stack.last().copied()
-    }
-
-    fn in_scope(&self, tag_name: &str) -> bool {
-        self.stack.iter().any(|&n| self.name(n) == Some(tag_name))
-    }
-
-    fn pop_until(&mut self, tag_name: &str) {
-        while let Some(n) = self.stack.pop() {
-            if self.name(n) == Some(tag_name) {
-                break;
-            }
-        }
-    }
-
-    // Same simplification as DocumentSink.
-    fn close_p_element_in_button_scope(&mut self) {
-        self.pop_until("p");
-    }
-
-    fn reconstruct_active_formatting_elements(&mut self) {}
-
-    fn create_element(&mut self, name: String, _attrs: Vec<(String, String)>) -> usize {
-        self.new_node(Kind::Element(name))
-    }
-
-    fn append_child(&mut self, parent: usize, child: usize) {
-        self.attach(parent, child, None);
-    }
-
-    fn remove_from_parent(&mut self, node: usize) {
-        if let Some(p) = self.nodes[node].parent.take() {
-            self.nodes[p].children.retain(|&c| c != node);
-        }
-    }
-
-    fn reparent_children(&mut self, from: usize, to: usize) {
-        for c in std::mem::take(&mut self.nodes[from].children) {
-            self.nodes[c].parent = None;
-            self.attach(to, c, None);
-        }
-    }
-
-    fn insert_before(&mut self, parent: usize, node: usize, reference: Option<usize>) {
-        self.attach(parent, node, reference);
-    }
-
-    fn get_parent(&self, node: usize) -> Option<usize> {
-        self.nodes[node].parent
-    }
-
-    fn get_tag_name(&self, node: usize) -> Option<String> {
-        self.name(node).map(str::to_string)
-    }
-}
-
-fn parse_sink(html: &str) -> Sink {
-    parse(html, Sink::new()).unwrap()
+    parts.join(", ")
 }
 
 /// Children of `<body>`: elements and non-whitespace text.
 fn body(html: &str) -> String {
-    let s = parse_sink(html);
-    let b = s.find(0, "body").expect("no body");
-    s.dump_children(b, false)
+    let tree = support::document(html);
+    dump_children(&tree, tree.find("body").expect("no body"), false)
 }
 
 /// Children of `<body>` including whitespace-only text and comments.
 fn body_full(html: &str) -> String {
-    let s = parse_sink(html);
-    let b = s.find(0, "body").expect("no body");
-    s.dump_children(b, true)
+    let tree = support::document(html);
+    dump_children(&tree, tree.find("body").expect("no body"), true)
 }
 
 // (a) The #621 repro: explicit tbody, newlines between rows.

@@ -1525,13 +1525,12 @@ pub(crate) const WORD_SHAPE_WARMUP_CHARS: usize = 40_000;
 /// longer run is shaped whole and comes out unkerned exactly as before; composing it would kern it.
 pub(crate) const WORD_COMPOSE_MAX_UNITS: usize = 10_240;
 
-/// The word shaper's switch, `RUSTKIT_WORD_SHAPE` (read once): `off` shapes every run whole (A/B);
-/// `verify` also shapes every run taken from the word store whole and panics if the two differ
-/// in any glyph, position or advance, so a capture's bytes cannot depend on when a face's
-/// off-thread probe answered.
+/// Word shaping is always on in production; unit tests can enable `Verify`
+/// mode per thread via `WORD_SHAPE_VERIFY` to cross-check composed runs
+/// against whole-run shaping.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 enum WordShapeMode {
-    Off,
     On,
     Verify,
 }
@@ -1546,12 +1545,7 @@ fn word_shape_mode() -> WordShapeMode {
     if WORD_SHAPE_VERIFY.with(|v| v.get()) {
         return WordShapeMode::Verify;
     }
-    static MODE: std::sync::OnceLock<WordShapeMode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("RUSTKIT_WORD_SHAPE").as_deref() {
-        Ok("off") | Ok("0") => WordShapeMode::Off,
-        Ok("verify") => WordShapeMode::Verify,
-        _ => WordShapeMode::On,
-    })
+    WordShapeMode::On
 }
 
 /// WORD-SHAPE-CACHE verify: `composed` (from the word store) must be `whole` exactly, every field
@@ -1817,10 +1811,10 @@ thread_local! {
         std::cell::RefCell::new(crate::pass_memo::PassMemo::new(&TEXT_PASS_MEMO_BUDGET));
 }
 
-/// `RUSTKIT_TEXT_PASS_MEMO`: `off` (or `0`) turns the pass wrap and line-run memos off (A/B);
-/// `verify` recomputes every hit uncached and panics, naming the field, when the two differ (a
-/// key that misses an input); anything else is on (the default). Read once.
+/// Pass wrap and line-run memos are always on in production; unit tests can
+/// override to `Off` or `Verify` per thread via `PASS_MEMO_OFF` / `PASS_MEMO_VERIFY`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum PassMemoMode {
     Off,
     On,
@@ -1837,12 +1831,7 @@ pub(crate) fn pass_memo_mode() -> PassMemoMode {
             return PassMemoMode::Verify;
         }
     }
-    static MODE: std::sync::OnceLock<PassMemoMode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("RUSTKIT_TEXT_PASS_MEMO").as_deref() {
-        Ok("off") | Ok("0") => PassMemoMode::Off,
-        Ok("verify") => PassMemoMode::Verify,
-        _ => PassMemoMode::On,
-    })
+    PassMemoMode::On
 }
 
 pub(crate) fn pass_memo_on() -> bool {
@@ -2458,7 +2447,6 @@ impl TextShaper {
             return Ok(None);
         }
         match word_shape_mode() {
-            WordShapeMode::Off => return Ok(None),
             WordShapeMode::On => {}
             WordShapeMode::Verify => {
                 // Every run taken from the store is also shaped whole and must be identical.
@@ -4507,8 +4495,11 @@ pub struct FontFaceRule {
     pub family: String,
     /// Font source URL.
     pub src: String,
-    /// Font weight (defaults to normal).
+    /// Font weight (defaults to normal); the low end of a declared range.
     pub weight: FontWeight,
+    /// The weight range the rule declares, if it declares one
+    /// (`webfonts::WebFontFace::weights`).
+    pub weights: Option<(u16, u16)>,
     /// Font style (defaults to normal).
     pub style: FontStyle,
     /// Font stretch (defaults to normal).
@@ -4590,6 +4581,7 @@ pub struct FontCacheKey {
     pub partition: TopLevelSite,
     pub family: String,
     pub weight: u16,
+    pub weights: Option<(u16, u16)>,
     /// Style/stretch stored as their debug discriminant strings: the CSS enums
     /// are not `Hash` in their own crate, and widening a shared type to satisfy
     /// one struct's derive is the wrong direction of change.
@@ -4607,6 +4599,7 @@ impl FontCacheKey {
             partition,
             family: rule.family.clone(),
             weight: rule.weight.0,
+            weights: rule.weights,
             style: format!("{:?}", rule.style),
             stretch: format!("{:?}", rule.stretch),
             src: rule.src.clone(),
@@ -4630,6 +4623,7 @@ pub struct FontLoader {
 struct LoadedFont {
     family: String,
     weight: u16,
+    weights: Option<(u16, u16)>,
     italic: bool,
     data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
@@ -4677,6 +4671,7 @@ impl FontLoader {
         let entry = LoadedFont {
             family: key.family.clone(),
             weight: key.weight,
+            weights: key.weights,
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
@@ -4712,14 +4707,15 @@ impl FontLoader {
         // HashMap order is arbitrary; a stable order keeps the installed set
         // (and its identity tag) the same across relayouts.
         faces.sort_by(|(a, _), (b, _)| {
-            (&a.family, a.weight, &a.style, &a.stretch, &a.src, &a.unicode_range)
-                .cmp(&(&b.family, b.weight, &b.style, &b.stretch, &b.src, &b.unicode_range))
+            (&a.family, a.weight, a.weights, &a.style, &a.stretch, &a.src, &a.unicode_range)
+                .cmp(&(&b.family, b.weight, b.weights, &b.style, &b.stretch, &b.src, &b.unicode_range))
         });
         faces
             .into_iter()
             .map(|(_, f)| rustkit_text::webfonts::WebFontFace {
                 family: f.family.clone(),
                 weight: f.weight,
+                weights: f.weights,
                 italic: f.italic,
                 data: f.data.clone(),
                 unicode_range: f.unicode_range.clone(),
@@ -5438,6 +5434,7 @@ mod tests {
             family: family.to_string(),
             src: src.to_string(),
             weight: FontWeight::NORMAL,
+            weights: None,
             style: FontStyle::Normal,
             stretch: FontStretch::Normal,
             unicode_range: None,
@@ -6557,6 +6554,7 @@ mod font_resolve_tests {
             &[rustkit_text::webfonts::WebFontFace {
                 family: "ShapeMemoTestFace".into(),
                 weight: 400,
+                weights: None,
                 italic: false,
                 data: std::sync::Arc::new(vec![0u8; 64]),
                 unicode_range: Vec::new(),
@@ -6635,6 +6633,7 @@ mod font_resolve_tests {
             &[rustkit_text::webfonts::WebFontFace {
                 family: "FontResolveCacheTestFace".into(),
                 weight: 400,
+                weights: None,
                 italic: false,
                 // Rejected by Core Graphics (as in rustkit-text's own
                 // garbage-bytes test); the set still changed.

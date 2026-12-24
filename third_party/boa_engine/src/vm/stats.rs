@@ -138,6 +138,20 @@ pub fn regexp_exec_result_counts() -> (u64, u64) {
     (REGEXP_EXEC_ALLOCATIONS.load(Ordering::Relaxed), REGEXP_EXEC_DEFINES.load(Ordering::Relaxed))
 }
 
+/// How many times a match has read the interrupt word in this process: once for every few thousand steps
+/// of the matcher. Always counted (a relaxed add at a read that is already rare). Read by tests.
+static REGEXP_POLLS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn count_regexp_poll() {
+    REGEXP_POLLS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// See `count_regexp_poll`.
+#[must_use]
+pub fn regexp_polls() -> u64 {
+    REGEXP_POLLS.load(Ordering::Relaxed)
+}
+
 /// Whether the counters are on in this process.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -336,6 +350,44 @@ pub fn opcode_count(name: &str) -> Option<u64> {
     }
     let byte = (0..=255u8).find(|b| crate::vm::opcode::Opcode::decode(*b).as_str() == name)?;
     Some(STATS.with(|s| s.borrow().ops[byte as usize]))
+}
+
+/// HIWAVE PATCH (sg-bench): every non-zero opcode count on this thread when counting is on
+/// (`RUSTKIT_WORK_COUNTERS=1` or `RUSTKIT_VM_STATS=1`); `None` when counters are off.
+#[must_use]
+pub fn opcodes_snapshot() -> Option<Vec<(&'static str, u64)>> {
+    if !counting() {
+        return None;
+    }
+    Some(STATS.with(|s| {
+        let s = s.borrow();
+        let mut out: Vec<(&'static str, u64)> = s
+            .ops
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(b, n)| (crate::vm::opcode::Opcode::decode(b as u8).as_str(), *n))
+            .collect();
+        out.sort_by_key(|(name, _)| *name);
+        out
+    }))
+}
+
+/// HIWAVE PATCH (sg-bench): inline-cache misses summed by site on this thread when
+/// `RUSTKIT_VM_STATS=1`; `None` when vm-stats is off.
+#[must_use]
+pub fn ic_misses_by_site() -> Option<Vec<(&'static str, u64)>> {
+    if !enabled() {
+        return None;
+    }
+    Some(STATS.with(|s| {
+        let s = s.borrow();
+        let mut by_site: std::collections::BTreeMap<&'static str, u64> = std::collections::BTreeMap::new();
+        for ((site, _cacheable), n) in &s.misses {
+            *by_site.entry(site.name()).or_insert(0) += *n;
+        }
+        by_site.into_iter().collect()
+    }))
 }
 
 /// The counters so far, as text; empty when `RUSTKIT_VM_STATS` is not set.

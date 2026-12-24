@@ -1,0 +1,1200 @@
+{
+ "chrome": "Chrome/148.0.7778.216",
+ "cases": {
+  "__Host-a bare": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Secure-a bare": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a=1"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__hOsT-a bare": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__hOsT-a=1"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__sEcUrE-a bare": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__sEcUrE-a=1"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host-a secure": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Secure"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Secure-a secure": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a=1; Secure"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Secure-a=1"
+  },
+  "__hOsT-a secure": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__hOsT-a=1; Secure"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__sEcUrE-a secure": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__sEcUrE-a=1; Secure"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__sEcUrE-a=1"
+  },
+  "__Host-a secure path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Host-a=1"
+  },
+  "__Secure-a secure path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Secure-a=1"
+  },
+  "__hOsT-a secure path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__hOsT-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__hOsT-a=1"
+  },
+  "__sEcUrE-a secure path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__sEcUrE-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__sEcUrE-a=1"
+  },
+  "__Host-a path only": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Secure-a path only": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a=1; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__hOsT-a path only": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__hOsT-a=1; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__sEcUrE-a path only": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__sEcUrE-a=1; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host-a secure deep path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Secure; Path=/shop"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Secure-a secure deep path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a=1; Secure; Path=/shop"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__hOsT-a secure deep path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__hOsT-a=1; Secure; Path=/shop"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__sEcUrE-a secure deep path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__sEcUrE-a=1; Secure; Path=/shop"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host-a secure path domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Secure; Path=/; Domain=b.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Secure-a secure path domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a=1; Secure; Path=/; Domain=b.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Secure-a=1"
+  },
+  "__hOsT-a secure path domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__hOsT-a=1; Secure; Path=/; Domain=b.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__sEcUrE-a secure path domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__sEcUrE-a=1; Secure; Path=/; Domain=b.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__sEcUrE-a=1"
+  },
+  "__Host-a secure path empty domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Secure; Path=/; Domain="
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Host-a=1"
+  },
+  "__Secure-a secure path empty domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a=1; Secure; Path=/; Domain="
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Secure-a=1"
+  },
+  "__hOsT-a secure path empty domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__hOsT-a=1; Secure; Path=/; Domain="
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__hOsT-a=1"
+  },
+  "__sEcUrE-a secure path empty domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__sEcUrE-a=1; Secure; Path=/; Domain="
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__sEcUrE-a=1"
+  },
+  "__Host-a domain then empty domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Secure; Path=/; Domain=b.test; Domain="
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Host-a=1"
+  },
+  "__Secure-a domain then empty domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a=1; Secure; Path=/; Domain=b.test; Domain="
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Secure-a=1"
+  },
+  "__hOsT-a domain then empty domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__hOsT-a=1; Secure; Path=/; Domain=b.test; Domain="
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__hOsT-a=1"
+  },
+  "__sEcUrE-a domain then empty domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__sEcUrE-a=1; Secure; Path=/; Domain=b.test; Domain="
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__sEcUrE-a=1"
+  },
+  "__Host- from a deep url without Path": {
+   "steps": [
+    [
+     "https://b.test/shop/cart",
+     "__Host-a=1; Secure"
+    ],
+    [
+     "https://b.test/shop/cart"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host- on the root url without Path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Secure"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host- from a subdomain for the parent": {
+   "steps": [
+    [
+     "https://sub.b.test/",
+     "__Host-a=1; Secure; Path=/; Domain=b.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Secure- from a subdomain for the parent": {
+   "steps": [
+    [
+     "https://sub.b.test/",
+     "__Secure-a=1; Secure; Path=/; Domain=b.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Secure-a=1"
+  },
+  "__Host- over http": {
+   "steps": [
+    [
+     "http://b.test/",
+     "__Host-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Secure- over http": {
+   "steps": [
+    [
+     "http://b.test/",
+     "__Secure-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host- over http, no Secure": {
+   "steps": [
+    [
+     "http://b.test/",
+     "__Host-a=1; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host- on http localhost": {
+   "steps": [
+    [
+     "http://localhost/",
+     "__Host-a=1; Secure; Path=/"
+    ],
+    [
+     "http://localhost/"
+    ]
+   ],
+   "sent": "__Host-a=1"
+  },
+  "__Secure- on http localhost": {
+   "steps": [
+    [
+     "http://localhost/",
+     "__Secure-a=1; Secure"
+    ],
+    [
+     "http://localhost/"
+    ]
+   ],
+   "sent": "__Secure-a=1"
+  },
+  "__Host- on http 127.0.0.1": {
+   "steps": [
+    [
+     "http://127.0.0.1/",
+     "__Host-a=1; Secure; Path=/"
+    ],
+    [
+     "http://127.0.0.1/"
+    ]
+   ],
+   "sent": "__Host-a=1"
+  },
+  "plain Secure on http localhost": {
+   "steps": [
+    [
+     "http://localhost/",
+     "a=1; Secure"
+    ],
+    [
+     "http://localhost/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "__Host- by script": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Secure; Path=/",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Host-a=1"
+  },
+  "__Host- by script, no Secure": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-a=1; Path=/",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "nameless __Host-a=1": {
+   "steps": [
+    [
+     "https://b.test/",
+     "=__Host-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "nameless __Secure-a": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Secure-a; Secure"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "nameless =__Secure-a": {
+   "steps": [
+    [
+     "https://b.test/",
+     "=__Secure-a; Secure"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "nameless with a space": {
+   "steps": [
+    [
+     "https://b.test/",
+     "= __Host-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "nameless =x=y": {
+   "steps": [
+    [
+     "https://b.test/",
+     "=x=y"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host- name with a space inside": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host -a=1; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Host -a=1"
+  },
+  "__Http- plain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Http-a=1"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Http- secure httponly": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Http-a=1; Secure; HttpOnly"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Http-a=1"
+  },
+  "__Http- by script": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Http-a=1; Secure",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host-Http- secure path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-Http-a=1; Secure; Path=/"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "__Host-Http- secure path httponly": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-Http-a=1; Secure; Path=/; HttpOnly"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "__Host-Http-a=1"
+  },
+  "__Host-Http- by script": {
+   "steps": [
+    [
+     "https://b.test/",
+     "__Host-Http-a=1; Secure; Path=/",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "http over secure, same": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "http://b.test/",
+     "a=2"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "http over secure, deleting": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "http://b.test/",
+     "a=; Max-Age=0"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "http over secure, script": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "http://b.test/",
+     "a=2",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "http beside secure, parent domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "http://b.test/",
+     "a=2; Domain=b.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "http beside secure, from a subdomain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure; Domain=b.test"
+    ],
+    [
+     "http://sub.b.test/",
+     "a=2"
+    ],
+    [
+     "https://sub.b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "http beside secure, secure on the subdomain": {
+   "steps": [
+    [
+     "https://sub.b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "http://b.test/",
+     "a=2; Domain=b.test"
+    ],
+    [
+     "https://sub.b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "http beside secure host-only on the parent": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "http://sub.b.test/",
+     "a=2; Domain=b.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "http beside secure, sibling": {
+   "steps": [
+    [
+     "https://x.b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "http://y.b.test/",
+     "a=2"
+    ],
+    [
+     "https://y.b.test/"
+    ]
+   ],
+   "sent": "a=2"
+  },
+  "http beside secure, deeper path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure; Path=/"
+    ],
+    [
+     "http://b.test/shop/",
+     "a=2; Path=/shop"
+    ],
+    [
+     "https://b.test/shop/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "http beside secure, higher path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure; Path=/shop"
+    ],
+    [
+     "http://b.test/",
+     "a=2; Path=/"
+    ],
+    [
+     "https://b.test/shop/"
+    ]
+   ],
+   "sent": "a=1; a=2"
+  },
+  "http beside secure, other name": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "http://b.test/",
+     "b=2"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1; b=2"
+  },
+  "http beside an expired secure": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure; Max-Age=1"
+    ],
+    [
+     "wait",
+     1500
+    ],
+    [
+     "http://b.test/",
+     "a=2"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=2"
+  },
+  "https without Secure over secure": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Secure"
+    ],
+    [
+     "https://b.test/",
+     "a=2"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=2"
+  },
+  "http localhost over secure": {
+   "steps": [
+    [
+     "http://localhost/",
+     "a=1; Secure"
+    ],
+    [
+     "http://localhost/",
+     "a=2"
+    ],
+    [
+     "http://localhost/"
+    ]
+   ],
+   "sent": "a=2"
+  },
+  "script over httponly": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; HttpOnly"
+    ],
+    [
+     "https://b.test/",
+     "a=2",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "script deletes httponly": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; HttpOnly"
+    ],
+    [
+     "https://b.test/",
+     "a=; Max-Age=0",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "script beside httponly, other path": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; HttpOnly; Path=/"
+    ],
+    [
+     "https://b.test/",
+     "a=2; Path=/shop",
+     "script"
+    ],
+    [
+     "https://b.test/shop/"
+    ]
+   ],
+   "sent": "a=2; a=1"
+  },
+  "script beside httponly, parent domain": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; HttpOnly"
+    ],
+    [
+     "https://b.test/",
+     "a=2; Domain=b.test",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=1; a=2"
+  },
+  "script over an expired httponly": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; HttpOnly; Max-Age=1"
+    ],
+    [
+     "wait",
+     1500
+    ],
+    [
+     "https://b.test/",
+     "a=2",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=2"
+  },
+  "script sets httponly": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; HttpOnly",
+     "script"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "response over httponly": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; HttpOnly"
+    ],
+    [
+     "https://b.test/",
+     "a=2"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": "a=2"
+  },
+  "Domain=co.uk": {
+   "steps": [
+    [
+     "https://a.co.uk/",
+     "a=1; Domain=co.uk"
+    ],
+    [
+     "https://a.co.uk/"
+    ]
+   ],
+   "sent": ""
+  },
+  "Domain=.github.io": {
+   "steps": [
+    [
+     "https://a.github.io/",
+     "a=1; Domain=.github.io"
+    ],
+    [
+     "https://a.github.io/"
+    ]
+   ],
+   "sent": ""
+  },
+  "Domain=github.io by script": {
+   "steps": [
+    [
+     "https://a.github.io/",
+     "a=1; Domain=github.io",
+     "script"
+    ],
+    [
+     "https://a.github.io/"
+    ]
+   ],
+   "sent": ""
+  },
+  "Domain=github.io on github.io": {
+   "steps": [
+    [
+     "https://github.io/",
+     "a=1; Domain=github.io"
+    ],
+    [
+     "https://a.github.io/"
+    ],
+    [
+     "https://github.io/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "__Host- with its own suffix as Domain": {
+   "steps": [
+    [
+     "https://github.io/",
+     "__Host-a=1; Secure; Path=/; Domain=github.io"
+    ],
+    [
+     "https://github.io/"
+    ]
+   ],
+   "sent": ""
+  },
+  "Domain=test": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Domain=test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "Domain=GITHUB.IO": {
+   "steps": [
+    [
+     "https://a.github.io/",
+     "a=1; Domain=GITHUB.IO"
+    ],
+    [
+     "https://a.github.io/"
+    ]
+   ],
+   "sent": ""
+  },
+  "Domain=github.io.": {
+   "steps": [
+    [
+     "https://a.github.io/",
+     "a=1; Domain=github.io."
+    ],
+    [
+     "https://a.github.io/"
+    ]
+   ],
+   "sent": ""
+  },
+  "Domain=..b.test": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Domain=..b.test"
+    ],
+    [
+     "https://sub.b.test/"
+    ]
+   ],
+   "sent": ""
+  },
+  "Domain=127.0.0.1": {
+   "steps": [
+    [
+     "http://127.0.0.1/",
+     "a=1; Domain=127.0.0.1"
+    ],
+    [
+     "http://127.0.0.1/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "Domain=0.0.1": {
+   "steps": [
+    [
+     "http://127.0.0.1/",
+     "a=1; Domain=0.0.1"
+    ],
+    [
+     "http://127.0.0.1/"
+    ]
+   ],
+   "sent": ""
+  },
+  "bad Domain then a good one": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Domain=c.test; Domain=b.test"
+    ],
+    [
+     "https://sub.b.test/"
+    ]
+   ],
+   "sent": "a=1"
+  },
+  "good Domain then a bad one": {
+   "steps": [
+    [
+     "https://b.test/",
+     "a=1; Domain=b.test; Domain=c.test"
+    ],
+    [
+     "https://b.test/"
+    ]
+   ],
+   "sent": ""
+  }
+ }
+}

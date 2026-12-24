@@ -1,0 +1,1590 @@
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"","output":[]}
+{"initialStates":["CDATA section state"],"input":"","output":[]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"\t","output":[["Character","\t"]]}
+{"initialStates":["CDATA section state"],"input":"\t","output":[["Character","\t"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"\n","output":[["Character","\n"]]}
+{"initialStates":["CDATA section state"],"input":"\n","output":[["Character","\n"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"\u000b","output":[["Character","\u000b"]]}
+{"initialStates":["CDATA section state"],"input":"\u000b","output":[["Character","\u000b"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"\f","output":[["Character","\f"]]}
+{"initialStates":["CDATA section state"],"input":"\f","output":[["Character","\f"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":" ","output":[["Character"," "]]}
+{"initialStates":["CDATA section state"],"input":" ","output":[["Character"," "]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"!","output":[["Character","!"]]}
+{"initialStates":["CDATA section state"],"input":"!","output":[["Character","!"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"\"","output":[["Character","\""]]}
+{"initialStates":["CDATA section state"],"input":"\"","output":[["Character","\""]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"%","output":[["Character","%"]]}
+{"initialStates":["CDATA section state"],"input":"%","output":[["Character","%"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"&","output":[["Character","&"]]}
+{"initialStates":["CDATA section state"],"input":"&","output":[["Character","&"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"'","output":[["Character","'"]]}
+{"initialStates":["CDATA section state"],"input":"'","output":[["Character","'"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":",","output":[["Character",","]]}
+{"initialStates":["CDATA section state"],"input":",","output":[["Character",","]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"-","output":[["Character","-"]]}
+{"initialStates":["CDATA section state"],"input":"-","output":[["Character","-"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":".","output":[["Character","."]]}
+{"initialStates":["CDATA section state"],"input":".","output":[["Character","."]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"/","output":[["Character","/"]]}
+{"initialStates":["CDATA section state"],"input":"/","output":[["Character","/"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"0","output":[["Character","0"]]}
+{"initialStates":["CDATA section state"],"input":"0","output":[["Character","0"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"1","output":[["Character","1"]]}
+{"initialStates":["CDATA section state"],"input":"1","output":[["Character","1"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"9","output":[["Character","9"]]}
+{"initialStates":["CDATA section state"],"input":"9","output":[["Character","9"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";","output":[["Character",";"]]}
+{"initialStates":["CDATA section state"],"input":";","output":[["Character",";"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";=","output":[["Character",";="]]}
+{"initialStates":["CDATA section state"],"input":";=","output":[["Character",";="]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";>","output":[["Character",";>"]]}
+{"initialStates":["CDATA section state"],"input":";>","output":[["Character",";>"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";?","output":[["Character",";?"]]}
+{"initialStates":["CDATA section state"],"input":";?","output":[["Character",";?"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";@","output":[["Character",";@"]]}
+{"initialStates":["CDATA section state"],"input":";@","output":[["Character",";@"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";A","output":[["Character",";A"]]}
+{"initialStates":["CDATA section state"],"input":";A","output":[["Character",";A"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";B","output":[["Character",";B"]]}
+{"initialStates":["CDATA section state"],"input":";B","output":[["Character",";B"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";Y","output":[["Character",";Y"]]}
+{"initialStates":["CDATA section state"],"input":";Y","output":[["Character",";Y"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";Z","output":[["Character",";Z"]]}
+{"initialStates":["CDATA section state"],"input":";Z","output":[["Character",";Z"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";`","output":[["Character",";`"]]}
+{"initialStates":["CDATA section state"],"input":";`","output":[["Character",";`"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";a","output":[["Character",";a"]]}
+{"initialStates":["CDATA section state"],"input":";a","output":[["Character",";a"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";b","output":[["Character",";b"]]}
+{"initialStates":["CDATA section state"],"input":";b","output":[["Character",";b"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";y","output":[["Character",";y"]]}
+{"initialStates":["CDATA section state"],"input":";y","output":[["Character",";y"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";z","output":[["Character",";z"]]}
+{"initialStates":["CDATA section state"],"input":";z","output":[["Character",";z"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";{","output":[["Character",";{"]]}
+{"initialStates":["CDATA section state"],"input":";{","output":[["Character",";{"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":";\udbc0\udc00","output":[["Character",";\udbc0\udc00"]]}
+{"initialStates":["CDATA section state"],"input":";\udbc0\udc00","output":[["Character",";\udbc0\udc00"]]}
+{"input":"<","output":[["Character","<"]]}
+{"input":"<\u0000","output":[["Character","<\u0000"]]}
+{"input":"<\t","output":[["Character","<\t"]]}
+{"input":"<\n","output":[["Character","<\n"]]}
+{"input":"<\u000b","output":[["Character","<\u000b"]]}
+{"input":"<\f","output":[["Character","<\f"]]}
+{"input":"< ","output":[["Character","< "]]}
+{"input":"<!","output":[["Comment",""]]}
+{"input":"<!\u0000","output":[["Comment","\ufffd"]]}
+{"input":"<!\t","output":[["Comment","\t"]]}
+{"input":"<!\n","output":[["Comment","\n"]]}
+{"input":"<!\u000b","output":[["Comment","\u000b"]]}
+{"input":"<!\f","output":[["Comment","\f"]]}
+{"input":"<! ","output":[["Comment"," "]]}
+{"input":"<! \u0000","output":[["Comment"," \ufffd"]]}
+{"input":"<!!","output":[["Comment","!"]]}
+{"input":"<!\"","output":[["Comment","\""]]}
+{"input":"<!&","output":[["Comment","&"]]}
+{"input":"<!'","output":[["Comment","'"]]}
+{"input":"<!-","output":[["Comment","-"]]}
+{"input":"<!--","output":[["Comment",""]]}
+{"input":"<!--\u0000","output":[["Comment","\ufffd"]]}
+{"input":"<!--\t","output":[["Comment","\t"]]}
+{"input":"<!--\n","output":[["Comment","\n"]]}
+{"input":"<!--\u000b","output":[["Comment","\u000b"]]}
+{"input":"<!--\f","output":[["Comment","\f"]]}
+{"input":"<!-- ","output":[["Comment"," "]]}
+{"input":"<!-- \u0000","output":[["Comment"," \ufffd"]]}
+{"input":"<!-- \t","output":[["Comment"," \t"]]}
+{"input":"<!-- \n","output":[["Comment"," \n"]]}
+{"input":"<!-- \u000b","output":[["Comment"," \u000b"]]}
+{"input":"<!-- \f","output":[["Comment"," \f"]]}
+{"input":"<!--  ","output":[["Comment","  "]]}
+{"input":"<!-- !","output":[["Comment"," !"]]}
+{"input":"<!-- \"","output":[["Comment"," \""]]}
+{"input":"<!-- &","output":[["Comment"," &"]]}
+{"input":"<!-- '","output":[["Comment"," '"]]}
+{"input":"<!-- ,","output":[["Comment"," ,"]]}
+{"input":"<!-- -","output":[["Comment"," "]]}
+{"input":"<!-- -\u0000","output":[["Comment"," -\ufffd"]]}
+{"input":"<!-- -\t","output":[["Comment"," -\t"]]}
+{"input":"<!-- -\n","output":[["Comment"," -\n"]]}
+{"input":"<!-- -\u000b","output":[["Comment"," -\u000b"]]}
+{"input":"<!-- -\f","output":[["Comment"," -\f"]]}
+{"input":"<!-- - ","output":[["Comment"," - "]]}
+{"input":"<!-- -!","output":[["Comment"," -!"]]}
+{"input":"<!-- -\"","output":[["Comment"," -\""]]}
+{"input":"<!-- -&","output":[["Comment"," -&"]]}
+{"input":"<!-- -'","output":[["Comment"," -'"]]}
+{"input":"<!-- -,","output":[["Comment"," -,"]]}
+{"input":"<!-- --","output":[["Comment"," "]]}
+{"input":"<!-- -.","output":[["Comment"," -."]]}
+{"input":"<!-- -/","output":[["Comment"," -/"]]}
+{"input":"<!-- -0","output":[["Comment"," -0"]]}
+{"input":"<!-- -1","output":[["Comment"," -1"]]}
+{"input":"<!-- -9","output":[["Comment"," -9"]]}
+{"input":"<!-- -<","output":[["Comment"," -<"]]}
+{"input":"<!-- -=","output":[["Comment"," -="]]}
+{"input":"<!-- ->","output":[["Comment"," ->"]]}
+{"input":"<!-- -?","output":[["Comment"," -?"]]}
+{"input":"<!-- -@","output":[["Comment"," -@"]]}
+{"input":"<!-- -A","output":[["Comment"," -A"]]}
+{"input":"<!-- -B","output":[["Comment"," -B"]]}
+{"input":"<!-- -Y","output":[["Comment"," -Y"]]}
+{"input":"<!-- -Z","output":[["Comment"," -Z"]]}
+{"input":"<!-- -`","output":[["Comment"," -`"]]}
+{"input":"<!-- -a","output":[["Comment"," -a"]]}
+{"input":"<!-- -b","output":[["Comment"," -b"]]}
+{"input":"<!-- -y","output":[["Comment"," -y"]]}
+{"input":"<!-- -z","output":[["Comment"," -z"]]}
+{"input":"<!-- -{","output":[["Comment"," -{"]]}
+{"input":"<!-- -\udbc0\udc00","output":[["Comment"," -\udbc0\udc00"]]}
+{"input":"<!-- .","output":[["Comment"," ."]]}
+{"input":"<!-- /","output":[["Comment"," /"]]}
+{"input":"<!-- 0","output":[["Comment"," 0"]]}
+{"input":"<!-- 1","output":[["Comment"," 1"]]}
+{"input":"<!-- 9","output":[["Comment"," 9"]]}
+{"input":"<!-- <","output":[["Comment"," <"]]}
+{"input":"<!-- =","output":[["Comment"," ="]]}
+{"input":"<!-- >","output":[["Comment"," >"]]}
+{"input":"<!-- ?","output":[["Comment"," ?"]]}
+{"input":"<!-- @","output":[["Comment"," @"]]}
+{"input":"<!-- A","output":[["Comment"," A"]]}
+{"input":"<!-- B","output":[["Comment"," B"]]}
+{"input":"<!-- Y","output":[["Comment"," Y"]]}
+{"input":"<!-- Z","output":[["Comment"," Z"]]}
+{"input":"<!-- `","output":[["Comment"," `"]]}
+{"input":"<!-- a","output":[["Comment"," a"]]}
+{"input":"<!-- b","output":[["Comment"," b"]]}
+{"input":"<!-- y","output":[["Comment"," y"]]}
+{"input":"<!-- z","output":[["Comment"," z"]]}
+{"input":"<!-- {","output":[["Comment"," {"]]}
+{"input":"<!-- \udbc0\udc00","output":[["Comment"," \udbc0\udc00"]]}
+{"input":"<!--!","output":[["Comment","!"]]}
+{"input":"<!--\"","output":[["Comment","\""]]}
+{"input":"<!--&","output":[["Comment","&"]]}
+{"input":"<!--'","output":[["Comment","'"]]}
+{"input":"<!--,","output":[["Comment",","]]}
+{"input":"<!---","output":[["Comment",""]]}
+{"input":"<!---\u0000","output":[["Comment","-\ufffd"]]}
+{"input":"<!---\t","output":[["Comment","-\t"]]}
+{"input":"<!---\n","output":[["Comment","-\n"]]}
+{"input":"<!---\u000b","output":[["Comment","-\u000b"]]}
+{"input":"<!---\f","output":[["Comment","-\f"]]}
+{"input":"<!--- ","output":[["Comment","- "]]}
+{"input":"<!---!","output":[["Comment","-!"]]}
+{"input":"<!---\"","output":[["Comment","-\""]]}
+{"input":"<!---&","output":[["Comment","-&"]]}
+{"input":"<!---'","output":[["Comment","-'"]]}
+{"input":"<!---,","output":[["Comment","-,"]]}
+{"input":"<!----","output":[["Comment",""]]}
+{"input":"<!----\u0000","output":[["Comment","--\ufffd"]]}
+{"input":"<!----\t","output":[["Comment","--\t"]]}
+{"input":"<!----\n","output":[["Comment","--\n"]]}
+{"input":"<!----\u000b","output":[["Comment","--\u000b"]]}
+{"input":"<!----\f","output":[["Comment","--\f"]]}
+{"input":"<!---- ","output":[["Comment","-- "]]}
+{"input":"<!---- -","output":[["Comment","-- "]]}
+{"input":"<!---- --","output":[["Comment","-- "]]}
+{"input":"<!---- -->","output":[["Comment","-- "]]}
+{"input":"<!----  -->","output":[["Comment","--  "]]}
+{"input":"<!---- a-->","output":[["Comment","-- a"]]}
+{"input":"<!----!","output":[["Comment",""]]}
+{"input":"<!----!>","output":[["Comment",""]]}
+{"input":"<!----! >","output":[["Comment","--! >"]]}
+{"input":"<!----!\n>","output":[["Comment","--!\n>"]]}
+{"input":"<!----!\r>","output":[["Comment","--!\n>"]]}
+{"input":"<!----!\r\n>","output":[["Comment","--!\n>"]]}
+{"input":"<!----!a","output":[["Comment","--!a"]]}
+{"input":"<!----!a-","output":[["Comment","--!a"]]}
+{"input":"<!----!a--","output":[["Comment","--!a"]]}
+{"input":"<!----!a-->","output":[["Comment","--!a"]]}
+{"input":"<!----!-","output":[["Comment","--!"]]}
+{"input":"<!----!--","output":[["Comment","--!"]]}
+{"input":"<!----!-->","output":[["Comment","--!"]]}
+{"input":"<!----\"","output":[["Comment","--\""]]}
+{"input":"<!----&","output":[["Comment","--&"]]}
+{"input":"<!----'","output":[["Comment","--'"]]}
+{"input":"<!----,","output":[["Comment","--,"]]}
+{"input":"<!-----","output":[["Comment","-"]]}
+{"input":"<!----.","output":[["Comment","--."]]}
+{"input":"<!----/","output":[["Comment","--/"]]}
+{"input":"<!----0","output":[["Comment","--0"]]}
+{"input":"<!----1","output":[["Comment","--1"]]}
+{"input":"<!----9","output":[["Comment","--9"]]}
+{"input":"<!----<","output":[["Comment","--<"]]}
+{"input":"<!----=","output":[["Comment","--="]]}
+{"input":"<!---->","output":[["Comment",""]]}
+{"input":"<!----?","output":[["Comment","--?"]]}
+{"input":"<!----@","output":[["Comment","--@"]]}
+{"input":"<!----A","output":[["Comment","--A"]]}
+{"input":"<!----B","output":[["Comment","--B"]]}
+{"input":"<!----Y","output":[["Comment","--Y"]]}
+{"input":"<!----Z","output":[["Comment","--Z"]]}
+{"input":"<!----`","output":[["Comment","--`"]]}
+{"input":"<!----a","output":[["Comment","--a"]]}
+{"input":"<!----b","output":[["Comment","--b"]]}
+{"input":"<!----y","output":[["Comment","--y"]]}
+{"input":"<!----z","output":[["Comment","--z"]]}
+{"input":"<!----{","output":[["Comment","--{"]]}
+{"input":"<!----\udbc0\udc00","output":[["Comment","--\udbc0\udc00"]]}
+{"input":"<!---.","output":[["Comment","-."]]}
+{"input":"<!---/","output":[["Comment","-/"]]}
+{"input":"<!---0","output":[["Comment","-0"]]}
+{"input":"<!---1","output":[["Comment","-1"]]}
+{"input":"<!---9","output":[["Comment","-9"]]}
+{"input":"<!---<","output":[["Comment","-<"]]}
+{"input":"<!---=","output":[["Comment","-="]]}
+{"input":"<!---?","output":[["Comment","-?"]]}
+{"input":"<!---@","output":[["Comment","-@"]]}
+{"input":"<!---A","output":[["Comment","-A"]]}
+{"input":"<!---B","output":[["Comment","-B"]]}
+{"input":"<!---Y","output":[["Comment","-Y"]]}
+{"input":"<!---Z","output":[["Comment","-Z"]]}
+{"input":"<!---`","output":[["Comment","-`"]]}
+{"input":"<!---a","output":[["Comment","-a"]]}
+{"input":"<!---b","output":[["Comment","-b"]]}
+{"input":"<!---y","output":[["Comment","-y"]]}
+{"input":"<!---z","output":[["Comment","-z"]]}
+{"input":"<!---{","output":[["Comment","-{"]]}
+{"input":"<!---\udbc0\udc00","output":[["Comment","-\udbc0\udc00"]]}
+{"input":"<!--.","output":[["Comment","."]]}
+{"input":"<!--/","output":[["Comment","/"]]}
+{"input":"<!--0","output":[["Comment","0"]]}
+{"input":"<!--1","output":[["Comment","1"]]}
+{"input":"<!--9","output":[["Comment","9"]]}
+{"input":"<!--<","output":[["Comment","<"]]}
+{"input":"<!--=","output":[["Comment","="]]}
+{"input":"<!--?","output":[["Comment","?"]]}
+{"input":"<!--@","output":[["Comment","@"]]}
+{"input":"<!--A","output":[["Comment","A"]]}
+{"input":"<!--B","output":[["Comment","B"]]}
+{"input":"<!--Y","output":[["Comment","Y"]]}
+{"input":"<!--Z","output":[["Comment","Z"]]}
+{"input":"<!--`","output":[["Comment","`"]]}
+{"input":"<!--a","output":[["Comment","a"]]}
+{"input":"<!--b","output":[["Comment","b"]]}
+{"input":"<!--y","output":[["Comment","y"]]}
+{"input":"<!--z","output":[["Comment","z"]]}
+{"input":"<!--{","output":[["Comment","{"]]}
+{"input":"<!--\udbc0\udc00","output":[["Comment","\udbc0\udc00"]]}
+{"input":"<!/","output":[["Comment","/"]]}
+{"input":"<!0","output":[["Comment","0"]]}
+{"input":"<!1","output":[["Comment","1"]]}
+{"input":"<!9","output":[["Comment","9"]]}
+{"input":"<!<","output":[["Comment","<"]]}
+{"input":"<!=","output":[["Comment","="]]}
+{"input":"<!>","output":[["Comment",""]]}
+{"input":"<!?","output":[["Comment","?"]]}
+{"input":"<!@","output":[["Comment","@"]]}
+{"input":"<!A","output":[["Comment","A"]]}
+{"input":"<!B","output":[["Comment","B"]]}
+{"input":"<!DOCTYPE","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE\u0000","output":[["DOCTYPE","\ufffd",null,null,false]]}
+{"input":"<!DOCTYPE\b","output":[["DOCTYPE","\b",null,null,false]]}
+{"input":"<!DOCTYPE\t","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE\n","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE\u000b","output":[["DOCTYPE","\u000b",null,null,false]]}
+{"input":"<!DOCTYPE\f","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE\r","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE\u001f","output":[["DOCTYPE","\u001f",null,null,false]]}
+{"input":"<!DOCTYPE ","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE \u0000","output":[["DOCTYPE","\ufffd",null,null,false]]}
+{"input":"<!DOCTYPE \b","output":[["DOCTYPE","\b",null,null,false]]}
+{"input":"<!DOCTYPE \t","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE \n","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE \u000b","output":[["DOCTYPE","\u000b",null,null,false]]}
+{"input":"<!DOCTYPE \f","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE \r","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE \u001f","output":[["DOCTYPE","\u001f",null,null,false]]}
+{"input":"<!DOCTYPE  ","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE !","output":[["DOCTYPE","!",null,null,false]]}
+{"input":"<!DOCTYPE \"","output":[["DOCTYPE","\"",null,null,false]]}
+{"input":"<!DOCTYPE &","output":[["DOCTYPE","&",null,null,false]]}
+{"input":"<!DOCTYPE '","output":[["DOCTYPE","'",null,null,false]]}
+{"input":"<!DOCTYPE -","output":[["DOCTYPE","-",null,null,false]]}
+{"input":"<!DOCTYPE /","output":[["DOCTYPE","/",null,null,false]]}
+{"input":"<!DOCTYPE 0","output":[["DOCTYPE","0",null,null,false]]}
+{"input":"<!DOCTYPE 1","output":[["DOCTYPE","1",null,null,false]]}
+{"input":"<!DOCTYPE 9","output":[["DOCTYPE","9",null,null,false]]}
+{"input":"<!DOCTYPE <","output":[["DOCTYPE","<",null,null,false]]}
+{"input":"<!DOCTYPE =","output":[["DOCTYPE","=",null,null,false]]}
+{"input":"<!DOCTYPE >","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE ?","output":[["DOCTYPE","?",null,null,false]]}
+{"input":"<!DOCTYPE @","output":[["DOCTYPE","@",null,null,false]]}
+{"input":"<!DOCTYPE A","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE B","output":[["DOCTYPE","b",null,null,false]]}
+{"input":"<!DOCTYPE Y","output":[["DOCTYPE","y",null,null,false]]}
+{"input":"<!DOCTYPE Z","output":[["DOCTYPE","z",null,null,false]]}
+{"input":"<!DOCTYPE [","output":[["DOCTYPE","[",null,null,false]]}
+{"input":"<!DOCTYPE `","output":[["DOCTYPE","`",null,null,false]]}
+{"input":"<!DOCTYPE a","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a\u0000","output":[["DOCTYPE","a\ufffd",null,null,false]]}
+{"input":"<!DOCTYPE a\b","output":[["DOCTYPE","a\b",null,null,false]]}
+{"input":"<!DOCTYPE a\t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a\n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a\u000b","output":[["DOCTYPE","a\u000b",null,null,false]]}
+{"input":"<!DOCTYPE a\f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a\r","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a\u001f","output":[["DOCTYPE","a\u001f",null,null,false]]}
+{"input":"<!DOCTYPE a ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \u000b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \r","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \u001f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a  ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a !","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \"","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a &","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a '","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a -","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a /","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a 0","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a 1","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a 9","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a <","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a =","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a >","output":[["DOCTYPE","a",null,null,true]]}
+{"input":"<!DOCTYPE a ?","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a @","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a A","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a B","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\u000b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\r","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\u001f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC!","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\u0000","output":[["DOCTYPE","a","\ufffd",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\t","output":[["DOCTYPE","a","\t",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\n","output":[["DOCTYPE","a","\n",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\u000b","output":[["DOCTYPE","a","\u000b",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\f","output":[["DOCTYPE","a","\f",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\" ","output":[["DOCTYPE","a"," ",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"!","output":[["DOCTYPE","a","!",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\"","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\"\u0000","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\" \u0000","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"#","output":[["DOCTYPE","a","#",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"&","output":[["DOCTYPE","a","&",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"'","output":[["DOCTYPE","a","'",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"-","output":[["DOCTYPE","a","-",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"/","output":[["DOCTYPE","a","/",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"0","output":[["DOCTYPE","a","0",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"1","output":[["DOCTYPE","a","1",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"9","output":[["DOCTYPE","a","9",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"<","output":[["DOCTYPE","a","<",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"=","output":[["DOCTYPE","a","=",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\">","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"?","output":[["DOCTYPE","a","?",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"@","output":[["DOCTYPE","a","@",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"A","output":[["DOCTYPE","a","A",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"B","output":[["DOCTYPE","a","B",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"Y","output":[["DOCTYPE","a","Y",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"Z","output":[["DOCTYPE","a","Z",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"`","output":[["DOCTYPE","a","`",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"a","output":[["DOCTYPE","a","a",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"b","output":[["DOCTYPE","a","b",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"y","output":[["DOCTYPE","a","y",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"z","output":[["DOCTYPE","a","z",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"{","output":[["DOCTYPE","a","{",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\"\udbc0\udc00","output":[["DOCTYPE","a","\udbc0\udc00",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC#","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC&","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'\u0000","output":[["DOCTYPE","a","\ufffd",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'\t","output":[["DOCTYPE","a","\t",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'\n","output":[["DOCTYPE","a","\n",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'\u000b","output":[["DOCTYPE","a","\u000b",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'\f","output":[["DOCTYPE","a","\f",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC' ","output":[["DOCTYPE","a"," ",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'!","output":[["DOCTYPE","a","!",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'\"","output":[["DOCTYPE","a","\"",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'&","output":[["DOCTYPE","a","&",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\u0000","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\b","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\t","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\n","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\u000b","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\f","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\r","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\u001f","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'' ","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''!","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\"","output":[["DOCTYPE","a","","",false]]}
+{"input":"<!DOCTYPE a PUBLIC''#","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''&","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'''","output":[["DOCTYPE","a","","",false]]}
+{"input":"<!DOCTYPE a PUBLIC''''\u0000","output":[["DOCTYPE","a","","",true]]}
+{"input":"<!DOCTYPE a PUBLIC''''x\u0000","output":[["DOCTYPE","a","","",true]]}
+{"input":"<!DOCTYPE a PUBLIC'''' \u0000","output":[["DOCTYPE","a","","",true]]}
+{"input":"<!DOCTYPE a PUBLIC'''' x\u0000","output":[["DOCTYPE","a","","",true]]}
+{"input":"<!DOCTYPE a PUBLIC''(","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''-","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''/","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''0","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''1","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''9","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''<","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''=","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''>","output":[["DOCTYPE","a","",null,true]]}
+{"input":"<!DOCTYPE a PUBLIC''?","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''@","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''A","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''B","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''Y","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''Z","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''`","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''a","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''b","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''y","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''z","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''{","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC''\udbc0\udc00","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'(","output":[["DOCTYPE","a","(",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'-","output":[["DOCTYPE","a","-",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'/","output":[["DOCTYPE","a","/",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'0","output":[["DOCTYPE","a","0",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'1","output":[["DOCTYPE","a","1",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'9","output":[["DOCTYPE","a","9",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'<","output":[["DOCTYPE","a","<",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'=","output":[["DOCTYPE","a","=",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'>","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'?","output":[["DOCTYPE","a","?",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'@","output":[["DOCTYPE","a","@",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'A","output":[["DOCTYPE","a","A",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'B","output":[["DOCTYPE","a","B",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'Y","output":[["DOCTYPE","a","Y",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'Z","output":[["DOCTYPE","a","Z",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'`","output":[["DOCTYPE","a","`",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'a","output":[["DOCTYPE","a","a",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'b","output":[["DOCTYPE","a","b",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'y","output":[["DOCTYPE","a","y",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'z","output":[["DOCTYPE","a","z",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'{","output":[["DOCTYPE","a","{",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC'\udbc0\udc00","output":[["DOCTYPE","a","\udbc0\udc00",null,false]]}
+{"input":"<!DOCTYPE a PUBLIC(","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC-","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC/","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC0","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC1","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC9","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC<","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC=","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC>","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC?","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC@","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLICA","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLICB","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLICY","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLICZ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC`","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLICa","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLICb","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLICy","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLICz","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC{","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a PUBLIC\udbc0\udc00","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM \u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM \u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\u000b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\r","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\u001f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM!","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\"","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"\u0000","output":[["DOCTYPE","a",null,"\ufffd",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"\t","output":[["DOCTYPE","a",null,"\t",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"\n","output":[["DOCTYPE","a",null,"\n",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"\u000b","output":[["DOCTYPE","a",null,"\u000b",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"\f","output":[["DOCTYPE","a",null,"\f",false]]}
+{"input":"<!DOCTYPE a SYSTEM\" ","output":[["DOCTYPE","a",null," ",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"!","output":[["DOCTYPE","a",null,"!",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"\"","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"#","output":[["DOCTYPE","a",null,"#",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"&","output":[["DOCTYPE","a",null,"&",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"'","output":[["DOCTYPE","a",null,"'",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"-","output":[["DOCTYPE","a",null,"-",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"/","output":[["DOCTYPE","a",null,"/",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"0","output":[["DOCTYPE","a",null,"0",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"1","output":[["DOCTYPE","a",null,"1",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"9","output":[["DOCTYPE","a",null,"9",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"<","output":[["DOCTYPE","a",null,"<",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"=","output":[["DOCTYPE","a",null,"=",false]]}
+{"input":"<!DOCTYPE a SYSTEM\">","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"?","output":[["DOCTYPE","a",null,"?",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"@","output":[["DOCTYPE","a",null,"@",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"A","output":[["DOCTYPE","a",null,"A",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"B","output":[["DOCTYPE","a",null,"B",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"Y","output":[["DOCTYPE","a",null,"Y",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"Z","output":[["DOCTYPE","a",null,"Z",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"`","output":[["DOCTYPE","a",null,"`",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"a","output":[["DOCTYPE","a",null,"a",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"b","output":[["DOCTYPE","a",null,"b",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"y","output":[["DOCTYPE","a",null,"y",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"z","output":[["DOCTYPE","a",null,"z",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"{","output":[["DOCTYPE","a",null,"{",false]]}
+{"input":"<!DOCTYPE a SYSTEM\"\udbc0\udc00","output":[["DOCTYPE","a",null,"\udbc0\udc00",false]]}
+{"input":"<!DOCTYPE a SYSTEM#","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM&","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM'","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM'\u0000","output":[["DOCTYPE","a",null,"\ufffd",false]]}
+{"input":"<!DOCTYPE a SYSTEM'\t","output":[["DOCTYPE","a",null,"\t",false]]}
+{"input":"<!DOCTYPE a SYSTEM'\n","output":[["DOCTYPE","a",null,"\n",false]]}
+{"input":"<!DOCTYPE a SYSTEM'\u000b","output":[["DOCTYPE","a",null,"\u000b",false]]}
+{"input":"<!DOCTYPE a SYSTEM'\f","output":[["DOCTYPE","a",null,"\f",false]]}
+{"input":"<!DOCTYPE a SYSTEM' ","output":[["DOCTYPE","a",null," ",false]]}
+{"input":"<!DOCTYPE a SYSTEM'!","output":[["DOCTYPE","a",null,"!",false]]}
+{"input":"<!DOCTYPE a SYSTEM'\"","output":[["DOCTYPE","a",null,"\"",false]]}
+{"input":"<!DOCTYPE a SYSTEM'&","output":[["DOCTYPE","a",null,"&",false]]}
+{"input":"<!DOCTYPE a SYSTEM''","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM''\u0000","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''\b","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''\t","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM''\n","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM''\u000b","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''\f","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM''\r","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM''\u001f","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM'' ","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM'' \u0000","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM'' x\u0000","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''!","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''\"","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''&","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM'''","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''-","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''/","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''0","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''1","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''9","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''<","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''=","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''>","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''?","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''@","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''A","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''B","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''Y","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''Z","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''`","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''a","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''b","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''y","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''z","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''{","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM''\udbc0\udc00","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPE a SYSTEM'(","output":[["DOCTYPE","a",null,"(",false]]}
+{"input":"<!DOCTYPE a SYSTEM'-","output":[["DOCTYPE","a",null,"-",false]]}
+{"input":"<!DOCTYPE a SYSTEM'/","output":[["DOCTYPE","a",null,"/",false]]}
+{"input":"<!DOCTYPE a SYSTEM'0","output":[["DOCTYPE","a",null,"0",false]]}
+{"input":"<!DOCTYPE a SYSTEM'1","output":[["DOCTYPE","a",null,"1",false]]}
+{"input":"<!DOCTYPE a SYSTEM'9","output":[["DOCTYPE","a",null,"9",false]]}
+{"input":"<!DOCTYPE a SYSTEM'<","output":[["DOCTYPE","a",null,"<",false]]}
+{"input":"<!DOCTYPE a SYSTEM'=","output":[["DOCTYPE","a",null,"=",false]]}
+{"input":"<!DOCTYPE a SYSTEM'>","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPE a SYSTEM'?","output":[["DOCTYPE","a",null,"?",false]]}
+{"input":"<!DOCTYPE a SYSTEM'@","output":[["DOCTYPE","a",null,"@",false]]}
+{"input":"<!DOCTYPE a SYSTEM'A","output":[["DOCTYPE","a",null,"A",false]]}
+{"input":"<!DOCTYPE a SYSTEM'B","output":[["DOCTYPE","a",null,"B",false]]}
+{"input":"<!DOCTYPE a SYSTEM'Y","output":[["DOCTYPE","a",null,"Y",false]]}
+{"input":"<!DOCTYPE a SYSTEM'Z","output":[["DOCTYPE","a",null,"Z",false]]}
+{"input":"<!DOCTYPE a SYSTEM'`","output":[["DOCTYPE","a",null,"`",false]]}
+{"input":"<!DOCTYPE a SYSTEM'a","output":[["DOCTYPE","a",null,"a",false]]}
+{"input":"<!DOCTYPE a SYSTEM'b","output":[["DOCTYPE","a",null,"b",false]]}
+{"input":"<!DOCTYPE a SYSTEM'y","output":[["DOCTYPE","a",null,"y",false]]}
+{"input":"<!DOCTYPE a SYSTEM'z","output":[["DOCTYPE","a",null,"z",false]]}
+{"input":"<!DOCTYPE a SYSTEM'{","output":[["DOCTYPE","a",null,"{",false]]}
+{"input":"<!DOCTYPE a SYSTEM'\udbc0\udc00","output":[["DOCTYPE","a",null,"\udbc0\udc00",false]]}
+{"input":"<!DOCTYPE a SYSTEM(","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM-","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM/","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM0","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM1","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM9","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM<","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM=","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM>","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM?","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM@","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEMA","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEMB","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEMY","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEMZ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM`","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEMa","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEMb","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEMy","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEMz","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM{","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a SYSTEM\udbc0\udc00","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a Y","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a Z","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a `","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a\u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a\t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a\n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a\u000b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a\f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a!","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a\"","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a&","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a'","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a-","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a/","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a0","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a1","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a9","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a<","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a=","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a>","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a?","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a@","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a aA","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a aB","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a aY","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a aZ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a`","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a aa","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a ab","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a ay","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a az","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a{","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a a\udbc0\udc00","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a y","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a z","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a {","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a \udbc0\udc00","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPE a!","output":[["DOCTYPE","a!",null,null,false]]}
+{"input":"<!DOCTYPE a\"","output":[["DOCTYPE","a\"",null,null,false]]}
+{"input":"<!DOCTYPE a&","output":[["DOCTYPE","a&",null,null,false]]}
+{"input":"<!DOCTYPE a'","output":[["DOCTYPE","a'",null,null,false]]}
+{"input":"<!DOCTYPE a-","output":[["DOCTYPE","a-",null,null,false]]}
+{"input":"<!DOCTYPE a/","output":[["DOCTYPE","a/",null,null,false]]}
+{"input":"<!DOCTYPE a0","output":[["DOCTYPE","a0",null,null,false]]}
+{"input":"<!DOCTYPE a1","output":[["DOCTYPE","a1",null,null,false]]}
+{"input":"<!DOCTYPE a9","output":[["DOCTYPE","a9",null,null,false]]}
+{"input":"<!DOCTYPE a<","output":[["DOCTYPE","a<",null,null,false]]}
+{"input":"<!DOCTYPE a=","output":[["DOCTYPE","a=",null,null,false]]}
+{"input":"<!DOCTYPE a>","output":[["DOCTYPE","a",null,null,true]]}
+{"input":"<!DOCTYPE a?","output":[["DOCTYPE","a?",null,null,false]]}
+{"input":"<!DOCTYPE a@","output":[["DOCTYPE","a@",null,null,false]]}
+{"input":"<!DOCTYPE aA","output":[["DOCTYPE","aa",null,null,false]]}
+{"input":"<!DOCTYPE aB","output":[["DOCTYPE","ab",null,null,false]]}
+{"input":"<!DOCTYPE aY","output":[["DOCTYPE","ay",null,null,false]]}
+{"input":"<!DOCTYPE aZ","output":[["DOCTYPE","az",null,null,false]]}
+{"input":"<!DOCTYPE a[","output":[["DOCTYPE","a[",null,null,false]]}
+{"input":"<!DOCTYPE a`","output":[["DOCTYPE","a`",null,null,false]]}
+{"input":"<!DOCTYPE aa","output":[["DOCTYPE","aa",null,null,false]]}
+{"input":"<!DOCTYPE ab","output":[["DOCTYPE","ab",null,null,false]]}
+{"input":"<!DOCTYPE ay","output":[["DOCTYPE","ay",null,null,false]]}
+{"input":"<!DOCTYPE az","output":[["DOCTYPE","az",null,null,false]]}
+{"input":"<!DOCTYPE a{","output":[["DOCTYPE","a{",null,null,false]]}
+{"input":"<!DOCTYPE a\udbc0\udc00","output":[["DOCTYPE","a\udbc0\udc00",null,null,false]]}
+{"input":"<!DOCTYPE b","output":[["DOCTYPE","b",null,null,false]]}
+{"input":"<!DOCTYPE y","output":[["DOCTYPE","y",null,null,false]]}
+{"input":"<!DOCTYPE z","output":[["DOCTYPE","z",null,null,false]]}
+{"input":"<!DOCTYPE {","output":[["DOCTYPE","{",null,null,false]]}
+{"input":"<!DOCTYPE \udbc0\udc00","output":[["DOCTYPE","\udbc0\udc00",null,null,false]]}
+{"input":"<!DOCTYPE!","output":[["DOCTYPE","!",null,null,false]]}
+{"input":"<!DOCTYPE\"","output":[["DOCTYPE","\"",null,null,false]]}
+{"input":"<!DOCTYPE&","output":[["DOCTYPE","&",null,null,false]]}
+{"input":"<!DOCTYPE'","output":[["DOCTYPE","'",null,null,false]]}
+{"input":"<!DOCTYPE-","output":[["DOCTYPE","-",null,null,false]]}
+{"input":"<!DOCTYPE/","output":[["DOCTYPE","/",null,null,false]]}
+{"input":"<!DOCTYPE0","output":[["DOCTYPE","0",null,null,false]]}
+{"input":"<!DOCTYPE1","output":[["DOCTYPE","1",null,null,false]]}
+{"input":"<!DOCTYPE9","output":[["DOCTYPE","9",null,null,false]]}
+{"input":"<!DOCTYPE<","output":[["DOCTYPE","<",null,null,false]]}
+{"input":"<!DOCTYPE=","output":[["DOCTYPE","=",null,null,false]]}
+{"input":"<!DOCTYPE>","output":[["DOCTYPE",null,null,null,false]]}
+{"input":"<!DOCTYPE?","output":[["DOCTYPE","?",null,null,false]]}
+{"input":"<!DOCTYPE@","output":[["DOCTYPE","@",null,null,false]]}
+{"input":"<!DOCTYPEA","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEB","output":[["DOCTYPE","b",null,null,false]]}
+{"input":"<!DOCTYPEY","output":[["DOCTYPE","y",null,null,false]]}
+{"input":"<!DOCTYPEZ","output":[["DOCTYPE","z",null,null,false]]}
+{"input":"<!DOCTYPE`","output":[["DOCTYPE","`",null,null,false]]}
+{"input":"<!DOCTYPEa","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa\u0000","output":[["DOCTYPE","a\ufffd",null,null,false]]}
+{"input":"<!DOCTYPEa\b","output":[["DOCTYPE","a\b",null,null,false]]}
+{"input":"<!DOCTYPEa\t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa\n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa\u000b","output":[["DOCTYPE","a\u000b",null,null,false]]}
+{"input":"<!DOCTYPEa\f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa\r","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa\u001f","output":[["DOCTYPE","a\u001f",null,null,false]]}
+{"input":"<!DOCTYPEa ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \u000b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \r","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \u001f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa  ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa !","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \"","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa &","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa '","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa -","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa /","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa 0","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa 1","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa 9","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa <","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa =","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa >","output":[["DOCTYPE","a",null,null,true]]}
+{"input":"<!DOCTYPEa ?","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa @","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa A","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa B","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\u000b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\r","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\u001f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC!","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"\u0000","output":[["DOCTYPE","a","\ufffd",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"\t","output":[["DOCTYPE","a","\t",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"\n","output":[["DOCTYPE","a","\n",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"\u000b","output":[["DOCTYPE","a","\u000b",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"\f","output":[["DOCTYPE","a","\f",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\" ","output":[["DOCTYPE","a"," ",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"!","output":[["DOCTYPE","a","!",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"\"","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"#","output":[["DOCTYPE","a","#",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"&","output":[["DOCTYPE","a","&",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"'","output":[["DOCTYPE","a","'",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"-","output":[["DOCTYPE","a","-",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"/","output":[["DOCTYPE","a","/",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"0","output":[["DOCTYPE","a","0",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"1","output":[["DOCTYPE","a","1",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"9","output":[["DOCTYPE","a","9",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"<","output":[["DOCTYPE","a","<",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"=","output":[["DOCTYPE","a","=",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\">","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"?","output":[["DOCTYPE","a","?",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"@","output":[["DOCTYPE","a","@",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"A","output":[["DOCTYPE","a","A",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"B","output":[["DOCTYPE","a","B",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"Y","output":[["DOCTYPE","a","Y",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"Z","output":[["DOCTYPE","a","Z",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"`","output":[["DOCTYPE","a","`",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"a","output":[["DOCTYPE","a","a",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"b","output":[["DOCTYPE","a","b",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"y","output":[["DOCTYPE","a","y",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"z","output":[["DOCTYPE","a","z",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"{","output":[["DOCTYPE","a","{",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\"\udbc0\udc00","output":[["DOCTYPE","a","\udbc0\udc00",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC#","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC&","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'\u0000","output":[["DOCTYPE","a","\ufffd",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'\t","output":[["DOCTYPE","a","\t",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'\n","output":[["DOCTYPE","a","\n",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'\u000b","output":[["DOCTYPE","a","\u000b",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'\f","output":[["DOCTYPE","a","\f",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC' ","output":[["DOCTYPE","a"," ",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'!","output":[["DOCTYPE","a","!",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'\"","output":[["DOCTYPE","a","\"",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'&","output":[["DOCTYPE","a","&",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\u0000","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\b","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\t","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\n","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\u000b","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\f","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\r","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\u001f","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'' ","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''!","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\"","output":[["DOCTYPE","a","","",false]]}
+{"input":"<!DOCTYPEa PUBLIC''#","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''&","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'''","output":[["DOCTYPE","a","","",false]]}
+{"input":"<!DOCTYPEa PUBLIC''(","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''-","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''/","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''0","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''1","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''9","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''<","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''=","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''>","output":[["DOCTYPE","a","",null,true]]}
+{"input":"<!DOCTYPEa PUBLIC''?","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''@","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''A","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''B","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''Y","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''Z","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''`","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''a","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''b","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''y","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''z","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''{","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC''\udbc0\udc00","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'(","output":[["DOCTYPE","a","(",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'-","output":[["DOCTYPE","a","-",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'/","output":[["DOCTYPE","a","/",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'0","output":[["DOCTYPE","a","0",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'1","output":[["DOCTYPE","a","1",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'9","output":[["DOCTYPE","a","9",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'<","output":[["DOCTYPE","a","<",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'=","output":[["DOCTYPE","a","=",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'>","output":[["DOCTYPE","a","",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'?","output":[["DOCTYPE","a","?",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'@","output":[["DOCTYPE","a","@",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'A","output":[["DOCTYPE","a","A",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'B","output":[["DOCTYPE","a","B",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'Y","output":[["DOCTYPE","a","Y",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'Z","output":[["DOCTYPE","a","Z",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'`","output":[["DOCTYPE","a","`",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'a","output":[["DOCTYPE","a","a",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'b","output":[["DOCTYPE","a","b",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'y","output":[["DOCTYPE","a","y",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'z","output":[["DOCTYPE","a","z",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'{","output":[["DOCTYPE","a","{",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC'\udbc0\udc00","output":[["DOCTYPE","a","\udbc0\udc00",null,false]]}
+{"input":"<!DOCTYPEa PUBLIC(","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC-","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC/","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC0","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC1","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC9","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC<","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC=","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC>","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC?","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC@","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLICA","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLICB","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLICY","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLICZ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC`","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLICa","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLICb","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLICy","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLICz","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC{","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa PUBLIC\udbc0\udc00","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\u000b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\r","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\u001f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM!","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\"","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"\u0000","output":[["DOCTYPE","a",null,"\ufffd",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"\t","output":[["DOCTYPE","a",null,"\t",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"\n","output":[["DOCTYPE","a",null,"\n",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"\u000b","output":[["DOCTYPE","a",null,"\u000b",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"\f","output":[["DOCTYPE","a",null,"\f",false]]}
+{"input":"<!DOCTYPEa SYSTEM\" ","output":[["DOCTYPE","a",null," ",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"!","output":[["DOCTYPE","a",null,"!",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"\"","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"#","output":[["DOCTYPE","a",null,"#",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"&","output":[["DOCTYPE","a",null,"&",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"'","output":[["DOCTYPE","a",null,"'",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"-","output":[["DOCTYPE","a",null,"-",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"/","output":[["DOCTYPE","a",null,"/",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"0","output":[["DOCTYPE","a",null,"0",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"1","output":[["DOCTYPE","a",null,"1",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"9","output":[["DOCTYPE","a",null,"9",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"<","output":[["DOCTYPE","a",null,"<",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"=","output":[["DOCTYPE","a",null,"=",false]]}
+{"input":"<!DOCTYPEa SYSTEM\">","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"?","output":[["DOCTYPE","a",null,"?",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"@","output":[["DOCTYPE","a",null,"@",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"A","output":[["DOCTYPE","a",null,"A",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"B","output":[["DOCTYPE","a",null,"B",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"Y","output":[["DOCTYPE","a",null,"Y",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"Z","output":[["DOCTYPE","a",null,"Z",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"`","output":[["DOCTYPE","a",null,"`",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"a","output":[["DOCTYPE","a",null,"a",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"b","output":[["DOCTYPE","a",null,"b",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"y","output":[["DOCTYPE","a",null,"y",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"z","output":[["DOCTYPE","a",null,"z",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"{","output":[["DOCTYPE","a",null,"{",false]]}
+{"input":"<!DOCTYPEa SYSTEM\"\udbc0\udc00","output":[["DOCTYPE","a",null,"\udbc0\udc00",false]]}
+{"input":"<!DOCTYPEa SYSTEM#","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM&","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM'","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM'\u0000","output":[["DOCTYPE","a",null,"\ufffd",false]]}
+{"input":"<!DOCTYPEa SYSTEM'\t","output":[["DOCTYPE","a",null,"\t",false]]}
+{"input":"<!DOCTYPEa SYSTEM'\n","output":[["DOCTYPE","a",null,"\n",false]]}
+{"input":"<!DOCTYPEa SYSTEM'\u000b","output":[["DOCTYPE","a",null,"\u000b",false]]}
+{"input":"<!DOCTYPEa SYSTEM'\f","output":[["DOCTYPE","a",null,"\f",false]]}
+{"input":"<!DOCTYPEa SYSTEM' ","output":[["DOCTYPE","a",null," ",false]]}
+{"input":"<!DOCTYPEa SYSTEM'!","output":[["DOCTYPE","a",null,"!",false]]}
+{"input":"<!DOCTYPEa SYSTEM'\"","output":[["DOCTYPE","a",null,"\"",false]]}
+{"input":"<!DOCTYPEa SYSTEM'&","output":[["DOCTYPE","a",null,"&",false]]}
+{"input":"<!DOCTYPEa SYSTEM''","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM''\u0000","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''\b","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''\t","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM''\n","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM''\u000b","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''\f","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM''\r","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM''\u001f","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM'' ","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM''!","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''\"","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''&","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM'''","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''-","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''/","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''0","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''1","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''9","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''<","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''=","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''>","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''?","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''@","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''A","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''B","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''Y","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''Z","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''`","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''a","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''b","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''y","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''z","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''{","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM''\udbc0\udc00","output":[["DOCTYPE","a",null,"",true]]}
+{"input":"<!DOCTYPEa SYSTEM'(","output":[["DOCTYPE","a",null,"(",false]]}
+{"input":"<!DOCTYPEa SYSTEM'-","output":[["DOCTYPE","a",null,"-",false]]}
+{"input":"<!DOCTYPEa SYSTEM'/","output":[["DOCTYPE","a",null,"/",false]]}
+{"input":"<!DOCTYPEa SYSTEM'0","output":[["DOCTYPE","a",null,"0",false]]}
+{"input":"<!DOCTYPEa SYSTEM'1","output":[["DOCTYPE","a",null,"1",false]]}
+{"input":"<!DOCTYPEa SYSTEM'9","output":[["DOCTYPE","a",null,"9",false]]}
+{"input":"<!DOCTYPEa SYSTEM'<","output":[["DOCTYPE","a",null,"<",false]]}
+{"input":"<!DOCTYPEa SYSTEM'=","output":[["DOCTYPE","a",null,"=",false]]}
+{"input":"<!DOCTYPEa SYSTEM'>","output":[["DOCTYPE","a",null,"",false]]}
+{"input":"<!DOCTYPEa SYSTEM'?","output":[["DOCTYPE","a",null,"?",false]]}
+{"input":"<!DOCTYPEa SYSTEM'@","output":[["DOCTYPE","a",null,"@",false]]}
+{"input":"<!DOCTYPEa SYSTEM'A","output":[["DOCTYPE","a",null,"A",false]]}
+{"input":"<!DOCTYPEa SYSTEM'B","output":[["DOCTYPE","a",null,"B",false]]}
+{"input":"<!DOCTYPEa SYSTEM'Y","output":[["DOCTYPE","a",null,"Y",false]]}
+{"input":"<!DOCTYPEa SYSTEM'Z","output":[["DOCTYPE","a",null,"Z",false]]}
+{"input":"<!DOCTYPEa SYSTEM'`","output":[["DOCTYPE","a",null,"`",false]]}
+{"input":"<!DOCTYPEa SYSTEM'a","output":[["DOCTYPE","a",null,"a",false]]}
+{"input":"<!DOCTYPEa SYSTEM'b","output":[["DOCTYPE","a",null,"b",false]]}
+{"input":"<!DOCTYPEa SYSTEM'y","output":[["DOCTYPE","a",null,"y",false]]}
+{"input":"<!DOCTYPEa SYSTEM'z","output":[["DOCTYPE","a",null,"z",false]]}
+{"input":"<!DOCTYPEa SYSTEM'{","output":[["DOCTYPE","a",null,"{",false]]}
+{"input":"<!DOCTYPEa SYSTEM'\udbc0\udc00","output":[["DOCTYPE","a",null,"\udbc0\udc00",false]]}
+{"input":"<!DOCTYPEa SYSTEM(","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM-","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM/","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM0","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM1","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM9","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM<","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM=","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM>","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM?","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM@","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEMA","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEMB","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEMY","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEMZ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM`","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEMa","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEMb","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEMy","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEMz","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM{","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa SYSTEM\udbc0\udc00","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa Y","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa Z","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa `","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a\u0000","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a\t","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a\n","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a\u000b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a\f","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a!","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a\"","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a&","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a'","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a-","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a/","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a0","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a1","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a9","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a<","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a=","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a>","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a?","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a@","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa aA","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa aB","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa aY","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa aZ","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a`","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa aa","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa ab","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa ay","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa az","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a{","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa a\udbc0\udc00","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa b","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa y","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa z","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa {","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa \udbc0\udc00","output":[["DOCTYPE","a",null,null,false]]}
+{"input":"<!DOCTYPEa!","output":[["DOCTYPE","a!",null,null,false]]}
+{"input":"<!DOCTYPEa\"","output":[["DOCTYPE","a\"",null,null,false]]}
+{"input":"<!DOCTYPEa&","output":[["DOCTYPE","a&",null,null,false]]}
+{"input":"<!DOCTYPEa'","output":[["DOCTYPE","a'",null,null,false]]}
+{"input":"<!DOCTYPEa-","output":[["DOCTYPE","a-",null,null,false]]}
+{"input":"<!DOCTYPEa/","output":[["DOCTYPE","a/",null,null,false]]}
+{"input":"<!DOCTYPEa0","output":[["DOCTYPE","a0",null,null,false]]}
+{"input":"<!DOCTYPEa1","output":[["DOCTYPE","a1",null,null,false]]}
+{"input":"<!DOCTYPEa9","output":[["DOCTYPE","a9",null,null,false]]}
+{"input":"<!DOCTYPEa<","output":[["DOCTYPE","a<",null,null,false]]}
+{"input":"<!DOCTYPEa=","output":[["DOCTYPE","a=",null,null,false]]}
+{"input":"<!DOCTYPEa>","output":[["DOCTYPE","a",null,null,true]]}
+{"input":"<!DOCTYPEa?","output":[["DOCTYPE","a?",null,null,false]]}
+{"input":"<!DOCTYPEa@","output":[["DOCTYPE","a@",null,null,false]]}
+{"input":"<!DOCTYPEaA","output":[["DOCTYPE","aa",null,null,false]]}
+{"input":"<!DOCTYPEaB","output":[["DOCTYPE","ab",null,null,false]]}
+{"input":"<!DOCTYPEaY","output":[["DOCTYPE","ay",null,null,false]]}
+{"input":"<!DOCTYPEaZ","output":[["DOCTYPE","az",null,null,false]]}
+{"input":"<!DOCTYPEa[","output":[["DOCTYPE","a[",null,null,false]]}
+{"input":"<!DOCTYPEa`","output":[["DOCTYPE","a`",null,null,false]]}
+{"input":"<!DOCTYPEaa","output":[["DOCTYPE","aa",null,null,false]]}
+{"input":"<!DOCTYPEab","output":[["DOCTYPE","ab",null,null,false]]}
+{"input":"<!DOCTYPEay","output":[["DOCTYPE","ay",null,null,false]]}
+{"input":"<!DOCTYPEaz","output":[["DOCTYPE","az",null,null,false]]}
+{"input":"<!DOCTYPEa{","output":[["DOCTYPE","a{",null,null,false]]}
+{"input":"<!DOCTYPEa\udbc0\udc00","output":[["DOCTYPE","a\udbc0\udc00",null,null,false]]}
+{"input":"<!DOCTYPEb","output":[["DOCTYPE","b",null,null,false]]}
+{"input":"<!DOCTYPEy","output":[["DOCTYPE","y",null,null,false]]}
+{"input":"<!DOCTYPEz","output":[["DOCTYPE","z",null,null,false]]}
+{"input":"<!DOCTYPE{","output":[["DOCTYPE","{",null,null,false]]}
+{"input":"<!DOCTYPE\udbc0\udc00","output":[["DOCTYPE","\udbc0\udc00",null,null,false]]}
+{"input":"<!Y","output":[["Comment","Y"]]}
+{"input":"<!Z","output":[["Comment","Z"]]}
+{"input":"<!`","output":[["Comment","`"]]}
+{"input":"<!a","output":[["Comment","a"]]}
+{"input":"<!b","output":[["Comment","b"]]}
+{"input":"<!y","output":[["Comment","y"]]}
+{"input":"<!z","output":[["Comment","z"]]}
+{"input":"<!{","output":[["Comment","{"]]}
+{"input":"<!\udbc0\udc00","output":[["Comment","\udbc0\udc00"]]}
+{"input":"<\"","output":[["Character","<\""]]}
+{"input":"<&","output":[["Character","<&"]]}
+{"input":"<'","output":[["Character","<'"]]}
+{"input":"<-","output":[["Character","<-"]]}
+{"input":"<.","output":[["Character","<."]]}
+{"input":"</","output":[["Character","</"]]}
+{"input":"</\u0000","output":[["Comment","\ufffd"]]}
+{"input":"</\t","output":[["Comment","\t"]]}
+{"input":"</\n","output":[["Comment","\n"]]}
+{"input":"</\u000b","output":[["Comment","\u000b"]]}
+{"input":"</\f","output":[["Comment","\f"]]}
+{"input":"</ ","output":[["Comment"," "]]}
+{"input":"</ \u0000","output":[["Comment"," \ufffd"]]}
+{"input":"</!","output":[["Comment","!"]]}
+{"input":"</\"","output":[["Comment","\""]]}
+{"input":"</&","output":[["Comment","&"]]}
+{"input":"</'","output":[["Comment","'"]]}
+{"input":"</-","output":[["Comment","-"]]}
+{"input":"<//","output":[["Comment","/"]]}
+{"input":"</0","output":[["Comment","0"]]}
+{"input":"</1","output":[["Comment","1"]]}
+{"input":"</9","output":[["Comment","9"]]}
+{"input":"</<","output":[["Comment","<"]]}
+{"input":"</=","output":[["Comment","="]]}
+{"input":"</>","output":[]}
+{"input":"</?","output":[["Comment","?"]]}
+{"input":"</@","output":[["Comment","@"]]}
+{"input":"</A>","output":[["EndTag","a"]]}
+{"input":"</B>","output":[["EndTag","b"]]}
+{"input":"</Y>","output":[["EndTag","y"]]}
+{"input":"</Z>","output":[["EndTag","z"]]}
+{"input":"</[","output":[["Comment","["]]}
+{"input":"</`","output":[["Comment","`"]]}
+{"input":"</a>","output":[["EndTag","a"]]}
+{"input":"</b>","output":[["EndTag","b"]]}
+{"input":"</y>","output":[["EndTag","y"]]}
+{"input":"</z>","output":[["EndTag","z"]]}
+{"input":"</{","output":[["Comment","{"]]}
+{"input":"</\udbc0\udc00","output":[["Comment","\udbc0\udc00"]]}
+{"input":"<0","output":[["Character","<0"]]}
+{"input":"<1","output":[["Character","<1"]]}
+{"input":"<9","output":[["Character","<9"]]}
+{"input":"<<","output":[["Character","<<"]]}
+{"input":"<=","output":[["Character","<="]]}
+{"input":"<>","output":[["Character","<>"]]}
+{"input":"<?","output":[["Comment","?"]]}
+{"input":"<?\u0000","output":[["Comment","?\ufffd"]]}
+{"input":"<?\t","output":[["Comment","?\t"]]}
+{"input":"<?\n","output":[["Comment","?\n"]]}
+{"input":"<?\u000b","output":[["Comment","?\u000b"]]}
+{"input":"<?\f","output":[["Comment","?\f"]]}
+{"input":"<? ","output":[["Comment","? "]]}
+{"input":"<? \u0000","output":[["Comment","? \ufffd"]]}
+{"input":"<?!","output":[["Comment","?!"]]}
+{"input":"<?\"","output":[["Comment","?\""]]}
+{"input":"<?&","output":[["Comment","?&"]]}
+{"input":"<?'","output":[["Comment","?'"]]}
+{"input":"<?-","output":[["Comment","?-"]]}
+{"input":"<?/","output":[["Comment","?/"]]}
+{"input":"<?0","output":[["Comment","?0"]]}
+{"input":"<?1","output":[["Comment","?1"]]}
+{"input":"<?9","output":[["Comment","?9"]]}
+{"input":"<?<","output":[["Comment","?<"]]}
+{"input":"<?=","output":[["Comment","?="]]}
+{"input":"<?>","output":[["Comment","?"]]}
+{"input":"<??","output":[["Comment","??"]]}
+{"input":"<?@","output":[["Comment","?@"]]}
+{"input":"<?A","output":[["Comment","?A"]]}
+{"input":"<?B","output":[["Comment","?B"]]}
+{"input":"<?Y","output":[["Comment","?Y"]]}
+{"input":"<?Z","output":[["Comment","?Z"]]}
+{"input":"<?`","output":[["Comment","?`"]]}
+{"input":"<?a","output":[["Comment","?a"]]}
+{"input":"<?b","output":[["Comment","?b"]]}
+{"input":"<?y","output":[["Comment","?y"]]}
+{"input":"<?z","output":[["Comment","?z"]]}
+{"input":"<?{","output":[["Comment","?{"]]}
+{"input":"<?\udbc0\udc00","output":[["Comment","?\udbc0\udc00"]]}
+{"input":"<@","output":[["Character","<@"]]}
+{"input":"<A>","output":[["StartTag","a",{}]]}
+{"input":"<B>","output":[["StartTag","b",{}]]}
+{"input":"<Y>","output":[["StartTag","y",{}]]}
+{"input":"<Z>","output":[["StartTag","z",{}]]}
+{"input":"<[","output":[["Character","<["]]}
+{"input":"<`","output":[["Character","<`"]]}
+{"input":"<a>","output":[["StartTag","a",{}]]}
+{"input":"<a\u0000>","output":[["StartTag","a\ufffd",{}]]}
+{"input":"<a\b>","output":[["StartTag","a\b",{}]]}
+{"input":"<a\t>","output":[["StartTag","a",{}]]}
+{"input":"<a\n>","output":[["StartTag","a",{}]]}
+{"input":"<a\u000b>","output":[["StartTag","a\u000b",{}]]}
+{"input":"<a\f>","output":[["StartTag","a",{}]]}
+{"input":"<a\r>","output":[["StartTag","a",{}]]}
+{"input":"<a\u001f>","output":[["StartTag","a\u001f",{}]]}
+{"input":"<a >","output":[["StartTag","a",{}]]}
+{"input":"<a \u0000>","output":[["StartTag","a",{"\ufffd":""}]]}
+{"input":"<a \b>","output":[["StartTag","a",{"\b":""}]]}
+{"input":"<a \t>","output":[["StartTag","a",{}]]}
+{"input":"<a \n>","output":[["StartTag","a",{}]]}
+{"input":"<a \u000b>","output":[["StartTag","a",{"\u000b":""}]]}
+{"input":"<a \f>","output":[["StartTag","a",{}]]}
+{"input":"<a \r>","output":[["StartTag","a",{}]]}
+{"input":"<a \u001f>","output":[["StartTag","a",{"\u001f":""}]]}
+{"input":"<a  >","output":[["StartTag","a",{}]]}
+{"input":"<a !>","output":[["StartTag","a",{"!":""}]]}
+{"input":"<a \">","output":[["StartTag","a",{"\"":""}]]}
+{"input":"<a #>","output":[["StartTag","a",{"#":""}]]}
+{"input":"<a &>","output":[["StartTag","a",{"&":""}]]}
+{"input":"<a '>","output":[["StartTag","a",{"'":""}]]}
+{"input":"<a (>","output":[["StartTag","a",{"(":""}]]}
+{"input":"<a ->","output":[["StartTag","a",{"-":""}]]}
+{"input":"<a .>","output":[["StartTag","a",{".":""}]]}
+{"input":"<a />","output":[["StartTag","a",{},true]]}
+{"input":"<a 0>","output":[["StartTag","a",{"0":""}]]}
+{"input":"<a 1>","output":[["StartTag","a",{"1":""}]]}
+{"input":"<a 9>","output":[["StartTag","a",{"9":""}]]}
+{"input":"<a <>","output":[["StartTag","a",{"<":""}]]}
+{"input":"<a =>","output":[["StartTag","a",{"=":""}]]}
+{"input":"<a >","output":[["StartTag","a",{}]]}
+{"input":"<a ?>","output":[["StartTag","a",{"?":""}]]}
+{"input":"<a @>","output":[["StartTag","a",{"@":""}]]}
+{"input":"<a A>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a B>","output":[["StartTag","a",{"b":""}]]}
+{"input":"<a Y>","output":[["StartTag","a",{"y":""}]]}
+{"input":"<a Z>","output":[["StartTag","a",{"z":""}]]}
+{"input":"<a [>","output":[["StartTag","a",{"[":""}]]}
+{"input":"<a `>","output":[["StartTag","a",{"`":""}]]}
+{"input":"<a a>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a\u0000>","output":[["StartTag","a",{"a\ufffd":""}]]}
+{"input":"<a a\b>","output":[["StartTag","a",{"a\b":""}]]}
+{"input":"<a a\t>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a\n>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a\u000b>","output":[["StartTag","a",{"a\u000b":""}]]}
+{"input":"<a a\f>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a\r>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a\u001f>","output":[["StartTag","a",{"a\u001f":""}]]}
+{"input":"<a a >","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a \u0000>","output":[["StartTag","a",{"a":"","\ufffd":""}]]}
+{"input":"<a a \b>","output":[["StartTag","a",{"a":"","\b":""}]]}
+{"input":"<a a \t>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a \n>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a \u000b>","output":[["StartTag","a",{"a":"","\u000b":""}]]}
+{"input":"<a a \f>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a \r>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a \u001f>","output":[["StartTag","a",{"a":"","\u001f":""}]]}
+{"input":"<a a  >","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a !>","output":[["StartTag","a",{"a":"","!":""}]]}
+{"input":"<a a \">","output":[["StartTag","a",{"a":"","\"":""}]]}
+{"input":"<a a #>","output":[["StartTag","a",{"a":"","#":""}]]}
+{"input":"<a a &>","output":[["StartTag","a",{"a":"","&":""}]]}
+{"input":"<a a '>","output":[["StartTag","a",{"a":"","'":""}]]}
+{"input":"<a a (>","output":[["StartTag","a",{"a":"","(":""}]]}
+{"input":"<a a ->","output":[["StartTag","a",{"a":"","-":""}]]}
+{"input":"<a a .>","output":[["StartTag","a",{"a":"",".":""}]]}
+{"input":"<a a />","output":[["StartTag","a",{"a":""},true]]}
+{"input":"<a a 0>","output":[["StartTag","a",{"a":"","0":""}]]}
+{"input":"<a a 1>","output":[["StartTag","a",{"a":"","1":""}]]}
+{"input":"<a a 9>","output":[["StartTag","a",{"a":"","9":""}]]}
+{"input":"<a a <>","output":[["StartTag","a",{"a":"","<":""}]]}
+{"input":"<a a =>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a >","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a ?>","output":[["StartTag","a",{"a":"","?":""}]]}
+{"input":"<a a @>","output":[["StartTag","a",{"a":"","@":""}]]}
+{"input":"<a a A>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a B>","output":[["StartTag","a",{"a":"","b":""}]]}
+{"input":"<a a Y>","output":[["StartTag","a",{"a":"","y":""}]]}
+{"input":"<a a Z>","output":[["StartTag","a",{"a":"","z":""}]]}
+{"input":"<a a [>","output":[["StartTag","a",{"a":"","[":""}]]}
+{"input":"<a a `>","output":[["StartTag","a",{"a":"","`":""}]]}
+{"input":"<a a a>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a b>","output":[["StartTag","a",{"a":"","b":""}]]}
+{"input":"<a a y>","output":[["StartTag","a",{"a":"","y":""}]]}
+{"input":"<a a z>","output":[["StartTag","a",{"a":"","z":""}]]}
+{"input":"<a a {>","output":[["StartTag","a",{"a":"","{":""}]]}
+{"input":"<a a \udbc0\udc00>","output":[["StartTag","a",{"a":"","\udbc0\udc00":""}]]}
+{"input":"<a a!>","output":[["StartTag","a",{"a!":""}]]}
+{"input":"<a a\">","output":[["StartTag","a",{"a\"":""}]]}
+{"input":"<a a#>","output":[["StartTag","a",{"a#":""}]]}
+{"input":"<a a&>","output":[["StartTag","a",{"a&":""}]]}
+{"input":"<a a'>","output":[["StartTag","a",{"a'":""}]]}
+{"input":"<a a(>","output":[["StartTag","a",{"a(":""}]]}
+{"input":"<a a->","output":[["StartTag","a",{"a-":""}]]}
+{"input":"<a a.>","output":[["StartTag","a",{"a.":""}]]}
+{"input":"<a a/>","output":[["StartTag","a",{"a":""},true]]}
+{"input":"<a a0>","output":[["StartTag","a",{"a0":""}]]}
+{"input":"<a a1>","output":[["StartTag","a",{"a1":""}]]}
+{"input":"<a a9>","output":[["StartTag","a",{"a9":""}]]}
+{"input":"<a a<>","output":[["StartTag","a",{"a<":""}]]}
+{"input":"<a a=>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=\u0000>","output":[["StartTag","a",{"a":"\ufffd"}]]}
+{"input":"<a a=\b>","output":[["StartTag","a",{"a":"\b"}]]}
+{"input":"<a a=\t>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=\n>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=\u000b>","output":[["StartTag","a",{"a":"\u000b"}]]}
+{"input":"<a a=\f>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=\r>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=\u001f>","output":[["StartTag","a",{"a":"\u001f"}]]}
+{"input":"<a a= >","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=!>","output":[["StartTag","a",{"a":"!"}]]}
+{"input":"<a a=\"\">","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=\"\u0000\">","output":[["StartTag","a",{"a":"\ufffd"}]]}
+{"input":"<a a=\"\t\">","output":[["StartTag","a",{"a":"\t"}]]}
+{"input":"<a a=\"\n\">","output":[["StartTag","a",{"a":"\n"}]]}
+{"input":"<a a=\"\u000b\">","output":[["StartTag","a",{"a":"\u000b"}]]}
+{"input":"<a a=\"\f\">","output":[["StartTag","a",{"a":"\f"}]]}
+{"input":"<a a=\" \">","output":[["StartTag","a",{"a":" "}]]}
+{"input":"<a a=\"!\">","output":[["StartTag","a",{"a":"!"}]]}
+{"input":"<a a=\"\">","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=\"#\">","output":[["StartTag","a",{"a":"#"}]]}
+{"input":"<a a=\"%\">","output":[["StartTag","a",{"a":"%"}]]}
+{"input":"<a a=\"&\">","output":[["StartTag","a",{"a":"&"}]]}
+{"input":"<a a=\"'\">","output":[["StartTag","a",{"a":"'"}]]}
+{"input":"<a a=\"-\">","output":[["StartTag","a",{"a":"-"}]]}
+{"input":"<a a=\"/\">","output":[["StartTag","a",{"a":"/"}]]}
+{"input":"<a a=\"0\">","output":[["StartTag","a",{"a":"0"}]]}
+{"input":"<a a=\"1\">","output":[["StartTag","a",{"a":"1"}]]}
+{"input":"<a a=\"9\">","output":[["StartTag","a",{"a":"9"}]]}
+{"input":"<a a=\"<\">","output":[["StartTag","a",{"a":"<"}]]}
+{"input":"<a a=\"=\">","output":[["StartTag","a",{"a":"="}]]}
+{"input":"<a a=\">\">","output":[["StartTag","a",{"a":">"}]]}
+{"input":"<a a=\"?\">","output":[["StartTag","a",{"a":"?"}]]}
+{"input":"<a a=\"@\">","output":[["StartTag","a",{"a":"@"}]]}
+{"input":"<a a=\"A\">","output":[["StartTag","a",{"a":"A"}]]}
+{"input":"<a a=\"B\">","output":[["StartTag","a",{"a":"B"}]]}
+{"input":"<a a=\"Y\">","output":[["StartTag","a",{"a":"Y"}]]}
+{"input":"<a a=\"Z\">","output":[["StartTag","a",{"a":"Z"}]]}
+{"input":"<a a=\"`\">","output":[["StartTag","a",{"a":"`"}]]}
+{"input":"<a a=\"a\">","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a=\"b\">","output":[["StartTag","a",{"a":"b"}]]}
+{"input":"<a a=\"y\">","output":[["StartTag","a",{"a":"y"}]]}
+{"input":"<a a=\"z\">","output":[["StartTag","a",{"a":"z"}]]}
+{"input":"<a a=\"{\">","output":[["StartTag","a",{"a":"{"}]]}
+{"input":"<a a=\"\udbc0\udc00\">","output":[["StartTag","a",{"a":"\udbc0\udc00"}]]}
+{"input":"<a a=#>","output":[["StartTag","a",{"a":"#"}]]}
+{"input":"<a a=%>","output":[["StartTag","a",{"a":"%"}]]}
+{"input":"<a a=&>","output":[["StartTag","a",{"a":"&"}]]}
+{"input":"<a a=''>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a='\u0000'>","output":[["StartTag","a",{"a":"\ufffd"}]]}
+{"input":"<a a='\t'>","output":[["StartTag","a",{"a":"\t"}]]}
+{"input":"<a a='\n'>","output":[["StartTag","a",{"a":"\n"}]]}
+{"input":"<a a='\u000b'>","output":[["StartTag","a",{"a":"\u000b"}]]}
+{"input":"<a a='\f'>","output":[["StartTag","a",{"a":"\f"}]]}
+{"input":"<a a=' '>","output":[["StartTag","a",{"a":" "}]]}
+{"input":"<a a='!'>","output":[["StartTag","a",{"a":"!"}]]}
+{"input":"<a a='\"'>","output":[["StartTag","a",{"a":"\""}]]}
+{"input":"<a a='%'>","output":[["StartTag","a",{"a":"%"}]]}
+{"input":"<a a='&'>","output":[["StartTag","a",{"a":"&"}]]}
+{"input":"<a a=''>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''\u0000>","output":[["StartTag","a",{"a":"","\ufffd":""}]]}
+{"input":"<a a=''\b>","output":[["StartTag","a",{"a":"","\b":""}]]}
+{"input":"<a a=''\t>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''\n>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''\u000b>","output":[["StartTag","a",{"a":"","\u000b":""}]]}
+{"input":"<a a=''\f>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''\r>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''\u001f>","output":[["StartTag","a",{"a":"","\u001f":""}]]}
+{"input":"<a a='' >","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''!>","output":[["StartTag","a",{"a":"","!":""}]]}
+{"input":"<a a=''\">","output":[["StartTag","a",{"a":"","\"":""}]]}
+{"input":"<a a=''&>","output":[["StartTag","a",{"a":"","&":""}]]}
+{"input":"<a a='''>","output":[["StartTag","a",{"a":"","'":""}]]}
+{"input":"<a a=''->","output":[["StartTag","a",{"a":"","-":""}]]}
+{"input":"<a a=''.>","output":[["StartTag","a",{"a":"",".":""}]]}
+{"input":"<a a=''/>","output":[["StartTag","a",{"a":""},true]]}
+{"input":"<a a=''0>","output":[["StartTag","a",{"a":"","0":""}]]}
+{"input":"<a a=''1>","output":[["StartTag","a",{"a":"","1":""}]]}
+{"input":"<a a=''9>","output":[["StartTag","a",{"a":"","9":""}]]}
+{"input":"<a a=''<>","output":[["StartTag","a",{"a":"","<":""}]]}
+{"input":"<a a=''=>","output":[["StartTag","a",{"a":"","=":""}]]}
+{"input":"<a a=''>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''?>","output":[["StartTag","a",{"a":"","?":""}]]}
+{"input":"<a a=''@>","output":[["StartTag","a",{"a":"","@":""}]]}
+{"input":"<a a=''A>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''B>","output":[["StartTag","a",{"a":"","b":""}]]}
+{"input":"<a a=''Y>","output":[["StartTag","a",{"a":"","y":""}]]}
+{"input":"<a a=''Z>","output":[["StartTag","a",{"a":"","z":""}]]}
+{"input":"<a a=''`>","output":[["StartTag","a",{"a":"","`":""}]]}
+{"input":"<a a=''a>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=''b>","output":[["StartTag","a",{"a":"","b":""}]]}
+{"input":"<a a=''y>","output":[["StartTag","a",{"a":"","y":""}]]}
+{"input":"<a a=''z>","output":[["StartTag","a",{"a":"","z":""}]]}
+{"input":"<a a=''{>","output":[["StartTag","a",{"a":"","{":""}]]}
+{"input":"<a a=''\udbc0\udc00>","output":[["StartTag","a",{"a":"","\udbc0\udc00":""}]]}
+{"input":"<a a='('>","output":[["StartTag","a",{"a":"("}]]}
+{"input":"<a a='-'>","output":[["StartTag","a",{"a":"-"}]]}
+{"input":"<a a='/'>","output":[["StartTag","a",{"a":"/"}]]}
+{"input":"<a a='0'>","output":[["StartTag","a",{"a":"0"}]]}
+{"input":"<a a='1'>","output":[["StartTag","a",{"a":"1"}]]}
+{"input":"<a a='9'>","output":[["StartTag","a",{"a":"9"}]]}
+{"input":"<a a='<'>","output":[["StartTag","a",{"a":"<"}]]}
+{"input":"<a a='='>","output":[["StartTag","a",{"a":"="}]]}
+{"input":"<a a='>'>","output":[["StartTag","a",{"a":">"}]]}
+{"input":"<a a='?'>","output":[["StartTag","a",{"a":"?"}]]}
+{"input":"<a a='@'>","output":[["StartTag","a",{"a":"@"}]]}
+{"input":"<a a='A'>","output":[["StartTag","a",{"a":"A"}]]}
+{"input":"<a a='B'>","output":[["StartTag","a",{"a":"B"}]]}
+{"input":"<a a='Y'>","output":[["StartTag","a",{"a":"Y"}]]}
+{"input":"<a a='Z'>","output":[["StartTag","a",{"a":"Z"}]]}
+{"input":"<a a='`'>","output":[["StartTag","a",{"a":"`"}]]}
+{"input":"<a a='a'>","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a='b'>","output":[["StartTag","a",{"a":"b"}]]}
+{"input":"<a a='y'>","output":[["StartTag","a",{"a":"y"}]]}
+{"input":"<a a='z'>","output":[["StartTag","a",{"a":"z"}]]}
+{"input":"<a a='{'>","output":[["StartTag","a",{"a":"{"}]]}
+{"input":"<a a='\udbc0\udc00'>","output":[["StartTag","a",{"a":"\udbc0\udc00"}]]}
+{"input":"<a a=(>","output":[["StartTag","a",{"a":"("}]]}
+{"input":"<a a=->","output":[["StartTag","a",{"a":"-"}]]}
+{"input":"<a a=/>","output":[["StartTag","a",{"a":"/"}]]}
+{"input":"<a a=0>","output":[["StartTag","a",{"a":"0"}]]}
+{"input":"<a a=1>","output":[["StartTag","a",{"a":"1"}]]}
+{"input":"<a a=9>","output":[["StartTag","a",{"a":"9"}]]}
+{"input":"<a a=<>","output":[["StartTag","a",{"a":"<"}]]}
+{"input":"<a a==>","output":[["StartTag","a",{"a":"="}]]}
+{"input":"<a a=>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a=?>","output":[["StartTag","a",{"a":"?"}]]}
+{"input":"<a a=@>","output":[["StartTag","a",{"a":"@"}]]}
+{"input":"<a a=A>","output":[["StartTag","a",{"a":"A"}]]}
+{"input":"<a a=B>","output":[["StartTag","a",{"a":"B"}]]}
+{"input":"<a a=Y>","output":[["StartTag","a",{"a":"Y"}]]}
+{"input":"<a a=Z>","output":[["StartTag","a",{"a":"Z"}]]}
+{"input":"<a a=`>","output":[["StartTag","a",{"a":"`"}]]}
+{"input":"<a a=a>","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a=a\u0000>","output":[["StartTag","a",{"a":"a\ufffd"}]]}
+{"input":"<a a=a\b>","output":[["StartTag","a",{"a":"a\b"}]]}
+{"input":"<a a=a\t>","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a=a\n>","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a=a\u000b>","output":[["StartTag","a",{"a":"a\u000b"}]]}
+{"input":"<a a=a\f>","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a=a\r>","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a=a\u001f>","output":[["StartTag","a",{"a":"a\u001f"}]]}
+{"input":"<a a=a >","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a=a!>","output":[["StartTag","a",{"a":"a!"}]]}
+{"input":"<a a=a\">","output":[["StartTag","a",{"a":"a\""}]]}
+{"input":"<a a=a#>","output":[["StartTag","a",{"a":"a#"}]]}
+{"input":"<a a=a%>","output":[["StartTag","a",{"a":"a%"}]]}
+{"input":"<a a=a&>","output":[["StartTag","a",{"a":"a&"}]]}
+{"input":"<a a=a'>","output":[["StartTag","a",{"a":"a'"}]]}
+{"input":"<a a=a(>","output":[["StartTag","a",{"a":"a("}]]}
+{"input":"<a a=a->","output":[["StartTag","a",{"a":"a-"}]]}
+{"input":"<a a=a/>","output":[["StartTag","a",{"a":"a/"}]]}
+{"input":"<a a=a0>","output":[["StartTag","a",{"a":"a0"}]]}
+{"input":"<a a=a1>","output":[["StartTag","a",{"a":"a1"}]]}
+{"input":"<a a=a9>","output":[["StartTag","a",{"a":"a9"}]]}
+{"input":"<a a=a<>","output":[["StartTag","a",{"a":"a<"}]]}
+{"input":"<a a=a=>","output":[["StartTag","a",{"a":"a="}]]}
+{"input":"<a a=a>","output":[["StartTag","a",{"a":"a"}]]}
+{"input":"<a a=a?>","output":[["StartTag","a",{"a":"a?"}]]}
+{"input":"<a a=a@>","output":[["StartTag","a",{"a":"a@"}]]}
+{"input":"<a a=aA>","output":[["StartTag","a",{"a":"aA"}]]}
+{"input":"<a a=aB>","output":[["StartTag","a",{"a":"aB"}]]}
+{"input":"<a a=aY>","output":[["StartTag","a",{"a":"aY"}]]}
+{"input":"<a a=aZ>","output":[["StartTag","a",{"a":"aZ"}]]}
+{"input":"<a a=a`>","output":[["StartTag","a",{"a":"a`"}]]}
+{"input":"<a a=aa>","output":[["StartTag","a",{"a":"aa"}]]}
+{"input":"<a a=ab>","output":[["StartTag","a",{"a":"ab"}]]}
+{"input":"<a a=ay>","output":[["StartTag","a",{"a":"ay"}]]}
+{"input":"<a a=az>","output":[["StartTag","a",{"a":"az"}]]}
+{"input":"<a a=a{>","output":[["StartTag","a",{"a":"a{"}]]}
+{"input":"<a a=a\udbc0\udc00>","output":[["StartTag","a",{"a":"a\udbc0\udc00"}]]}
+{"input":"<a a=b>","output":[["StartTag","a",{"a":"b"}]]}
+{"input":"<a a=y>","output":[["StartTag","a",{"a":"y"}]]}
+{"input":"<a a=z>","output":[["StartTag","a",{"a":"z"}]]}
+{"input":"<a a={>","output":[["StartTag","a",{"a":"{"}]]}
+{"input":"<a a=\udbc0\udc00>","output":[["StartTag","a",{"a":"\udbc0\udc00"}]]}
+{"input":"<a a>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a a?>","output":[["StartTag","a",{"a?":""}]]}
+{"input":"<a a@>","output":[["StartTag","a",{"a@":""}]]}
+{"input":"<a aA>","output":[["StartTag","a",{"aa":""}]]}
+{"input":"<a aB>","output":[["StartTag","a",{"ab":""}]]}
+{"input":"<a aY>","output":[["StartTag","a",{"ay":""}]]}
+{"input":"<a aZ>","output":[["StartTag","a",{"az":""}]]}
+{"input":"<a a[>","output":[["StartTag","a",{"a[":""}]]}
+{"input":"<a a`>","output":[["StartTag","a",{"a`":""}]]}
+{"input":"<a aa>","output":[["StartTag","a",{"aa":""}]]}
+{"input":"<a ab>","output":[["StartTag","a",{"ab":""}]]}
+{"input":"<a ay>","output":[["StartTag","a",{"ay":""}]]}
+{"input":"<a az>","output":[["StartTag","a",{"az":""}]]}
+{"input":"<a a{>","output":[["StartTag","a",{"a{":""}]]}
+{"input":"<a a\udbc0\udc00>","output":[["StartTag","a",{"a\udbc0\udc00":""}]]}
+{"input":"<a b>","output":[["StartTag","a",{"b":""}]]}
+{"input":"<a y>","output":[["StartTag","a",{"y":""}]]}
+{"input":"<a z>","output":[["StartTag","a",{"z":""}]]}
+{"input":"<a {>","output":[["StartTag","a",{"{":""}]]}
+{"input":"<a \udbc0\udc00>","output":[["StartTag","a",{"\udbc0\udc00":""}]]}
+{"input":"<a!>","output":[["StartTag","a!",{}]]}
+{"input":"<a\">","output":[["StartTag","a\"",{}]]}
+{"input":"<a&>","output":[["StartTag","a&",{}]]}
+{"input":"<a'>","output":[["StartTag","a'",{}]]}
+{"input":"<a->","output":[["StartTag","a-",{}]]}
+{"input":"<a.>","output":[["StartTag","a.",{}]]}
+{"input":"<a/>","output":[["StartTag","a",{},true]]}
+{"input":"<a/\u0000>","output":[["StartTag","a",{"\ufffd":""}]]}
+{"input":"<a/\t>","output":[["StartTag","a",{}]]}
+{"input":"<a/\n>","output":[["StartTag","a",{}]]}
+{"input":"<a/\u000b>","output":[["StartTag","a",{"\u000b":""}]]}
+{"input":"<a/\f>","output":[["StartTag","a",{}]]}
+{"input":"<a/ >","output":[["StartTag","a",{}]]}
+{"input":"<a/!>","output":[["StartTag","a",{"!":""}]]}
+{"input":"<a/\">","output":[["StartTag","a",{"\"":""}]]}
+{"input":"<a/&>","output":[["StartTag","a",{"&":""}]]}
+{"input":"<a/'>","output":[["StartTag","a",{"'":""}]]}
+{"input":"<a/->","output":[["StartTag","a",{"-":""}]]}
+{"input":"<a//>","output":[["StartTag","a",{},true]]}
+{"input":"<a/0>","output":[["StartTag","a",{"0":""}]]}
+{"input":"<a/1>","output":[["StartTag","a",{"1":""}]]}
+{"input":"<a/9>","output":[["StartTag","a",{"9":""}]]}
+{"input":"<a/<>","output":[["StartTag","a",{"<":""}]]}
+{"input":"<a/=>","output":[["StartTag","a",{"=":""}]]}
+{"input":"<a/>","output":[["StartTag","a",{},true]]}
+{"input":"<a/?>","output":[["StartTag","a",{"?":""}]]}
+{"input":"<a/@>","output":[["StartTag","a",{"@":""}]]}
+{"input":"<a/A>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a/B>","output":[["StartTag","a",{"b":""}]]}
+{"input":"<a/Y>","output":[["StartTag","a",{"y":""}]]}
+{"input":"<a/Z>","output":[["StartTag","a",{"z":""}]]}
+{"input":"<a/`>","output":[["StartTag","a",{"`":""}]]}
+{"input":"<a/a>","output":[["StartTag","a",{"a":""}]]}
+{"input":"<a/b>","output":[["StartTag","a",{"b":""}]]}
+{"input":"<a/y>","output":[["StartTag","a",{"y":""}]]}
+{"input":"<a/z>","output":[["StartTag","a",{"z":""}]]}
+{"input":"<a/{>","output":[["StartTag","a",{"{":""}]]}
+{"input":"<a/\udbc0\udc00>","output":[["StartTag","a",{"\udbc0\udc00":""}]]}
+{"input":"<a0>","output":[["StartTag","a0",{}]]}
+{"input":"<a1>","output":[["StartTag","a1",{}]]}
+{"input":"<a9>","output":[["StartTag","a9",{}]]}
+{"input":"<a<>","output":[["StartTag","a<",{}]]}
+{"input":"<a=>","output":[["StartTag","a=",{}]]}
+{"input":"<a>","output":[["StartTag","a",{}]]}
+{"input":"<a?>","output":[["StartTag","a?",{}]]}
+{"input":"<a@>","output":[["StartTag","a@",{}]]}
+{"input":"<aA>","output":[["StartTag","aa",{}]]}
+{"input":"<aB>","output":[["StartTag","ab",{}]]}
+{"input":"<aY>","output":[["StartTag","ay",{}]]}
+{"input":"<aZ>","output":[["StartTag","az",{}]]}
+{"input":"<a[>","output":[["StartTag","a[",{}]]}
+{"input":"<a`>","output":[["StartTag","a`",{}]]}
+{"input":"<aa>","output":[["StartTag","aa",{}]]}
+{"input":"<ab>","output":[["StartTag","ab",{}]]}
+{"input":"<ay>","output":[["StartTag","ay",{}]]}
+{"input":"<az>","output":[["StartTag","az",{}]]}
+{"input":"<a{>","output":[["StartTag","a{",{}]]}
+{"input":"<a\udbc0\udc00>","output":[["StartTag","a\udbc0\udc00",{}]]}
+{"input":"<b>","output":[["StartTag","b",{}]]}
+{"input":"<y>","output":[["StartTag","y",{}]]}
+{"input":"<z>","output":[["StartTag","z",{}]]}
+{"input":"<{","output":[["Character","<{"]]}
+{"input":"<\udbc0\udc00","output":[["Character","<\udbc0\udc00"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"=","output":[["Character","="]]}
+{"initialStates":["CDATA section state"],"input":"=","output":[["Character","="]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":">","output":[["Character",">"]]}
+{"initialStates":["CDATA section state"],"input":">","output":[["Character",">"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"?","output":[["Character","?"]]}
+{"initialStates":["CDATA section state"],"input":"?","output":[["Character","?"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"@","output":[["Character","@"]]}
+{"initialStates":["CDATA section state"],"input":"@","output":[["Character","@"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"A","output":[["Character","A"]]}
+{"initialStates":["CDATA section state"],"input":"A","output":[["Character","A"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"B","output":[["Character","B"]]}
+{"initialStates":["CDATA section state"],"input":"B","output":[["Character","B"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"Y","output":[["Character","Y"]]}
+{"initialStates":["CDATA section state"],"input":"Y","output":[["Character","Y"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"Z","output":[["Character","Z"]]}
+{"initialStates":["CDATA section state"],"input":"Z","output":[["Character","Z"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"`","output":[["Character","`"]]}
+{"initialStates":["CDATA section state"],"input":"`","output":[["Character","`"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"a","output":[["Character","a"]]}
+{"initialStates":["CDATA section state"],"input":"a","output":[["Character","a"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"b","output":[["Character","b"]]}
+{"initialStates":["CDATA section state"],"input":"b","output":[["Character","b"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"y","output":[["Character","y"]]}
+{"initialStates":["CDATA section state"],"input":"y","output":[["Character","y"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"z","output":[["Character","z"]]}
+{"initialStates":["CDATA section state"],"input":"z","output":[["Character","z"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"{","output":[["Character","{"]]}
+{"initialStates":["CDATA section state"],"input":"{","output":[["Character","{"]]}
+{"initialStates":["Data state","PLAINTEXT state","RCDATA state","RAWTEXT state","Script data state"],"input":"\udbc0\udc00","output":[["Character","\udbc0\udc00"]]}
+{"initialStates":["CDATA section state"],"input":"\udbc0\udc00","output":[["Character","\udbc0\udc00"]]}

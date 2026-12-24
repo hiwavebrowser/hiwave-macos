@@ -26,15 +26,17 @@ use crate::{
 use boa_gc::{Finalize, Gc, GcRefCell, Trace};
 
 /// What a stack's resources are disposed with.
+///
+/// HIWAVE PATCH (using-runtime): `using` declarations share this hint and resource record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Hint {
+pub(crate) enum Hint {
     Sync,
     Async,
 }
 
 /// A `DisposableResource` record.
-#[derive(Debug, Trace, Finalize)]
-struct Resource {
+#[derive(Debug, Clone, Trace, Finalize)]
+pub(crate) struct Resource {
     value: JsValue,
     method: Option<JsObject>,
 }
@@ -115,15 +117,16 @@ fn data_mut<T: StackData>(o: &JsObject) -> JsResult<impl std::ops::DerefMut<Targ
 /// `GetDisposeMethod ( V, hint )`.
 fn get_dispose_method(v: &JsValue, hint: Hint, context: &mut Context) -> JsResult<Option<JsObject>> {
     match hint {
-        Hint::Sync => v.get_method(JsSymbol::dispose(), context),
+        // HIWAVE PATCH (using-runtime): name the dispose symbol when it is not callable.
+        Hint::Sync => get_dispose_callable(v, JsSymbol::dispose(), context),
         Hint::Async => {
             // a. Let method be ? GetMethod(V, @@asyncDispose).
-            if let Some(method) = v.get_method(JsSymbol::async_dispose(), context)? {
+            if let Some(method) = get_dispose_callable(v, JsSymbol::async_dispose(), context)? {
                 return Ok(Some(method));
             }
             // b. If method is undefined, then
             //    i. Set method to ? GetMethod(V, @@dispose).
-            let Some(sync) = v.get_method(JsSymbol::dispose(), context)? else {
+            let Some(sync) = get_dispose_callable(v, JsSymbol::dispose(), context)? else {
                 return Ok(None);
             };
             //    ii. Let closure be a new Abstract Closure that calls method, and returns a promise
@@ -168,8 +171,28 @@ fn get_dispose_method(v: &JsValue, hint: Hint, context: &mut Context) -> JsResul
     }
 }
 
+/// HIWAVE PATCH (using-runtime): `GetMethod` that names the dispose symbol when it is not callable.
+fn get_dispose_callable(
+    v: &JsValue,
+    key: JsSymbol,
+    context: &mut Context,
+) -> JsResult<Option<JsObject>> {
+    let func = v.get_v(key.clone(), context)?;
+    if func.is_null_or_undefined() {
+        return Ok(None);
+    }
+    func.as_callable()
+        .map(Some)
+        .ok_or_else(|| js_error!(TypeError: "{} is not a function", key))
+}
+
 /// `AddDisposableResource ( disposeCapability, V, hint )` for `use`: `V` has no method yet.
-fn add_value(stack: &mut Vec<Resource>, v: &JsValue, hint: Hint, context: &mut Context) -> JsResult<()> {
+pub(crate) fn add_value(
+    stack: &mut Vec<Resource>,
+    v: &JsValue,
+    hint: Hint,
+    context: &mut Context,
+) -> JsResult<()> {
     // a. If V is either null or undefined and hint is sync-dispose, then return unused.
     if v.is_null_or_undefined() && hint == Hint::Sync {
         return Ok(());
@@ -202,8 +225,19 @@ fn chain(completion: Option<JsValue>, error: JsValue, context: &mut Context) -> 
 }
 
 /// `DisposeResources ( disposeCapability, completion )` for a sync stack, from a normal completion.
-fn dispose_sync(stack: Vec<Resource>, context: &mut Context) -> JsResult<JsValue> {
-    let mut completion: Option<JsValue> = None;
+pub(crate) fn dispose_sync(stack: Vec<Resource>, context: &mut Context) -> JsResult<JsValue> {
+    match dispose_sync_completion(stack, None, context)? {
+        Some(error) => Err(JsError::from_opaque(error)),
+        None => Ok(JsValue::undefined()),
+    }
+}
+
+/// HIWAVE PATCH (using-runtime): `DisposeResources` starting from an abrupt completion already pending.
+pub(crate) fn dispose_sync_completion(
+    stack: Vec<Resource>,
+    mut completion: Option<JsValue>,
+    context: &mut Context,
+) -> JsResult<Option<JsValue>> {
     for resource in stack.into_iter().rev() {
         let Some(method) = resource.method.clone() else { continue };
         if let Err(e) = method.call(&resource.value, &[], context) {
@@ -211,10 +245,7 @@ fn dispose_sync(stack: Vec<Resource>, context: &mut Context) -> JsResult<JsValue
             completion = Some(chain(completion.take(), error, context));
         }
     }
-    match completion {
-        Some(error) => Err(JsError::from_opaque(error)),
-        None => Ok(JsValue::undefined()),
-    }
+    Ok(completion)
 }
 
 /// The state of an `AsyncDisposableStack.prototype.disposeAsync` in flight.

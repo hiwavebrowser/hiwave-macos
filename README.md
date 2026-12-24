@@ -12,12 +12,11 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 - Loads and renders web pages with RustKit: HTML parsing, CSS, layout, text,
   and GPU drawing through wgpu. Page script, style, layout and loading run
   on a content thread, off the window's thread.
-- Draws its own UI (tabs, address bar, sidebar, panels) with RustKit by
-  default. `HIWAVE_RUSTKIT_CHROME=0` switches the UI back to the system
-  WebView (WRY). So does `HIWAVE_CONTENT_THREAD=0`, because the RustKit UI
-  needs the content thread.
+- Draws its own UI (tabs, address bar, sidebar, panels) with RustKit.
 - Blocks ads and trackers inside the engine (`hiwave-shield`, built on
-  Brave's `adblock-rust`). No extension needed.
+  Brave's `adblock-rust`). No extension needed. On a few sites that blank
+  the page when ads are blocked, it also keeps one script from running;
+  Settings > Shield lists them (`hiwave-shield/src/script_filters.rs`).
 - Sends referrers with `strict-origin-when-cross-origin` by default, as
   Chrome does.
 - Browser features: tabs, workspaces, the Shelf (parked tabs that age and
@@ -29,9 +28,6 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 ## What it does not do
 
 - **No DRM.** Encrypted Media Extensions are out of scope.
-- **No video or audio playback by default.** Players need the `media-avf`
-  build feature, which is off. Media Source Extensions are in progress and
-  depend on it.
 - **No embedded frames by default.** An `<iframe>` is laid out as an empty
   box and its document is not loaded. `HIWAVE_NESTED_CONTEXTS=1` loads
   same-origin frames, for testing only.
@@ -114,13 +110,11 @@ Build features of `hiwave-app`:
 
 | Feature | Default | What it does |
 |---|---|---|
-| `rustkit` | on | The RustKit engine and wgpu (macOS only) |
-| `media-avf` | off | `<video>` and `<audio>` players on AVFoundation |
+| `rustkit` | on | Compatibility no-op feature (RustKit is always enabled on macOS) |
 | `test-hooks` | off | Probes for the real-window checks; never in a shipped build |
 
-Runtime switches (environment variables): `HIWAVE_RUSTKIT_CHROME=0`,
-`HIWAVE_CONTENT_THREAD=0`, `HIWAVE_NESTED_CONTEXTS=1`,
-`HIWAVE_WEBASSEMBLY=1`.
+Runtime switches (environment variables): `HIWAVE_CONTENT_THREAD=0`,
+`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`.
 
 ## Tests
 

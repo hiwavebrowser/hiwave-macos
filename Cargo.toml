@@ -1,14 +1,16 @@
 [workspace]
 resolver = "2"
 # Vendored with a patch, not workspace members (see third_party/boa_engine/PATCHES.md,
-# third_party/regress/PATCHES.md and third_party/boa_gc/PATCHES.md).
-exclude = ["third_party/boa_engine", "third_party/regress", "third_party/boa_gc"]
+# third_party/regress/PATCHES.md, third_party/boa_gc/PATCHES.md and
+# third_party/boa_string/PATCHES.md).
+exclude = ["third_party/boa_engine", "third_party/regress", "third_party/boa_gc", "third_party/boa_string"]
 members = [
     "crates/hiwave-core",
     "crates/hiwave-shield",
     "crates/hiwave-shield-intercept",
     "crates/hiwave-vault",
     "crates/hiwave-profile",
+    "crates/hiwave-crash",
     "crates/hiwave-shell",
     "crates/hiwave-analytics",
     "crates/hiwave-app",
@@ -26,6 +28,7 @@ members = [
     "crates/rustkit-layout",
     "crates/rustkit-js",
     "crates/sg-engine",
+    "crates/sg-engine-api",
     "crates/sg-value",
     "crates/sg-heap",
     "crates/sg-object",
@@ -48,6 +51,7 @@ members = [
     "crates/rustkit-webgl",
     "crates/rustkit-wasm",
     "crates/rustkit-idb",
+    "crates/rustkit-storage",
     "crates/rustkit-sw",
     "crates/rustkit-worker",
     "crates/rustkit-media",
@@ -58,7 +62,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.7.0"
 edition = "2021"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
@@ -84,7 +88,8 @@ aes-gcm = "0.10"
 argon2 = "0.5"
 rand = "0.8"
 fuzzy-matcher = "0.3"
-url = "2.5"
+# hiwave-core stores URLs in the workspace state; url 2.5.9 no longer turns serde on by itself.
+url = { version = "2.5", features = ["serde"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 dirs = "5.0"
 rfd = "0.15"
@@ -96,6 +101,7 @@ hiwave-shield = { path = "crates/hiwave-shield" }
 hiwave-shield-intercept = { path = "crates/hiwave-shield-intercept" }
 hiwave-vault = { path = "crates/hiwave-vault" }
 hiwave-profile = { path = "crates/hiwave-profile" }
+hiwave-crash = { path = "crates/hiwave-crash" }
 hiwave-shell = { path = "crates/hiwave-shell" }
 hiwave-analytics = { path = "crates/hiwave-analytics" }
 hiwave-app = { path = "crates/hiwave-app" }
@@ -175,7 +181,9 @@ overflow-checks = false
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-strip = true
+# Function names stay, so a crash report from a person's computer says where it crashed. They are
+# names only: no paths, no line tables.
+strip = "debuginfo"
 
 # Pixel-measurement builds (parity-capture for boards, campaigns, A/B frames).
 # Pixels do not depend on optimisation level; build time does. codegen-units=1
@@ -197,3 +205,5 @@ boa_ast = { path = "third_party/boa_ast" }
 regress = { path = "third_party/regress" }
 # boa_gc 0.22.0 with a process-wide collection epoch (IC-MONO-V2). See third_party/boa_gc/PATCHES.md.
 boa_gc = { path = "third_party/boa_gc" }
+# boa_string 0.22.0: string building. See third_party/boa_string/PATCHES.md.
+boa_string = { path = "third_party/boa_string" }

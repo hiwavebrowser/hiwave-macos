@@ -52,27 +52,40 @@ mod stack_budget {
         std::ptr::from_ref(std::hint::black_box(&marker)) as usize
     }
 
-    /// Install the engine's "is the native stack over its budget" probe. The probe answers `None`
+    /// Install the engine's probe of the native stack: the bytes in use and the budget. The probe answers `None`
     /// when its thread has no outermost engine entry (a parse outside the engine's run), and the parse
     /// is then measured from its own start, as with no probe. The probe is process-wide; the entry is
     /// per thread, so a probe that answered "not over" without an entry let such a parse recurse
     /// unmeasured (#1099 R1).
-    pub fn set_stack_probe(probe: Option<fn() -> Option<bool>>) {
+    pub fn set_stack_probe(probe: Option<fn() -> Option<(usize, usize)>>) {
         let ptr = probe.map_or(std::ptr::null_mut(), |f| f as *mut ());
         PROBE.store(ptr, Ordering::Relaxed);
     }
 
+    /// The bytes of native stack in use and the budget for them.
     #[inline]
-    pub(crate) fn over_stack_budget(own_origin: usize) -> bool {
+    fn used_and_budget(own_origin: usize) -> (usize, usize) {
+        let own = || (own_origin.saturating_sub(stack_addr()), OWN_BUDGET);
         let ptr = PROBE.load(Ordering::Relaxed);
         if ptr.is_null() {
-            return own_origin.saturating_sub(stack_addr()) > OWN_BUDGET;
+            return own();
         }
-        // SAFETY: only `set_stack_probe` stores here, and it stores a `fn() -> Option<bool>`.
-        let probe: fn() -> Option<bool> =
-            unsafe { std::mem::transmute::<*mut (), fn() -> Option<bool>>(ptr) };
-        probe().unwrap_or_else(|| own_origin.saturating_sub(stack_addr()) > OWN_BUDGET)
+        // SAFETY: only `set_stack_probe` stores here, and it stores a `fn() -> Option<(usize, usize)>`.
+        let probe: fn() -> Option<(usize, usize)> =
+            unsafe { std::mem::transmute::<*mut (), fn() -> Option<(usize, usize)>>(ptr) };
+        probe().unwrap_or_else(own)
+    }
+
+    #[inline]
+    pub(crate) fn over_stack_budget(own_origin: usize) -> bool {
+        let (used, budget) = used_and_budget(own_origin);
+        used > budget
+    }
+
+    /// HIWAVE PATCH (expression-depth): the budget alone.
+    pub(crate) fn stack_budget(own_origin: usize) -> usize {
+        used_and_budget(own_origin).1
     }
 }
 pub use stack_budget::set_stack_probe;
-pub(crate) use stack_budget::{over_stack_budget, stack_addr};
+pub(crate) use stack_budget::{over_stack_budget, stack_addr, stack_budget};

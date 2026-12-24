@@ -79,9 +79,19 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::OpenCommandPalette => handle_open_command_palette(state),
         IpcMessage::CloseCommandPalette => handle_close_command_palette(state),
 
+        IpcMessage::DeleteCrashReports => {
+            let Ok(s) = state.lock() else { return IpcResponse::error("Failed to lock state") };
+            match hiwave_crash::Reports::open(&crate::crash_reports::dir(&s.config.data_dir)).delete_all() {
+                Ok(()) => IpcResponse::success(serde_json::json!({ "deleted": true })),
+                Err(e) => IpcResponse::error(format!("Failed to delete crash reports: {e}")),
+            }
+        }
+
         // Shield commands
         IpcMessage::GetShieldStats => handle_get_shield_stats(state),
         IpcMessage::ToggleShield { enabled } => handle_toggle_shield(state, enabled),
+        IpcMessage::SetShieldSiteException { site, allowed } => handle_set_shield_site_exception(state, &site, allowed),
+        IpcMessage::GetShieldExceptions => handle_get_shield_exceptions(state),
         IpcMessage::BlockAndClose { id } => handle_block_and_close(state, &id),
         IpcMessage::GetBlocklist => handle_get_blocklist(state),
         IpcMessage::UnblockDomain { domain } => handle_unblock_domain(state, &domain),
@@ -184,10 +194,13 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::ImportData { data, replace } => handle_import_data(state, &data, replace),
 
         // Data cleanup
+        // Cookies live in the content engine: the settings window's own
+        // path (`UserEvent::ClearBrowsingData`) clears them.
         IpcMessage::ClearBrowsingData {
             history,
             downloads,
             shelf,
+            ..
         } => handle_clear_browsing_data(state, history, downloads, shelf),
 
         // Cellar commands
@@ -409,7 +422,8 @@ fn handle_activate_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
     match state.shell.set_active_tab(tab_id) {
         Ok(Some(tab)) => {
             let url = tab.url.to_string();
-            info!("Activated tab: {:?}, navigating to {}", tab_id, crate::page_url_for_log(&url));
+            // Whether it loads is the event loop's call (`show_selected_tab_view` logs it).
+            info!("Tab selected: {:?}", tab_id);
             crate::tab_shortcuts::activation_landed(&mut state, tab_id);
             if changed {
                 state.tab_to_show = Some(tab_id);
@@ -975,12 +989,30 @@ fn handle_open_settings(_state: &Arc<Mutex<AppState>>) -> IpcResponse {
 
 fn handle_get_shield_stats(state: &Arc<Mutex<AppState>>) -> IpcResponse {
     let state = state.lock().unwrap();
-    let stats = state.shield.get_stats();
     IpcResponse::success(ShieldStats {
         enabled: state.shield.is_enabled(),
-        requests_blocked: stats.requests_blocked,
-        trackers_blocked: stats.trackers_blocked,
+        requests_blocked: state.page_blocked(),
     })
+}
+
+/// Answer: the normalized `site`, its state, whether the list `changed` (the caller reloads the
+/// tab then), and the whole list.
+fn handle_set_shield_site_exception(state: &Arc<Mutex<AppState>>, site: &str, allowed: bool) -> IpcResponse {
+    let mut state = state.lock().unwrap();
+    match state.set_shield_site_allowed(site, allowed) {
+        Ok((site, changed)) => IpcResponse::success(serde_json::json!({
+            "site": site,
+            "allowed": allowed,
+            "changed": changed,
+            "exceptions": state.user_settings.shield_site_exceptions,
+        })),
+        Err(e) => IpcResponse::error(format!("Shield exception not changed: {}", e)),
+    }
+}
+
+fn handle_get_shield_exceptions(state: &Arc<Mutex<AppState>>) -> IpcResponse {
+    let state = state.lock().unwrap();
+    IpcResponse::success(serde_json::json!({ "exceptions": state.user_settings.shield_site_exceptions }))
 }
 
 fn handle_toggle_shield(state: &Arc<Mutex<AppState>>, enabled: bool) -> IpcResponse {
@@ -1331,10 +1363,19 @@ fn handle_log(level: &str, message: &str) -> IpcResponse {
     IpcResponse::success(serde_json::json!({ "logged": true }))
 }
 
+/// A web or mail address, as the URL parser writes it. Nothing else goes to the system's opener,
+/// which would launch files and other apps' links too.
+fn external_address(url: &str) -> Option<String> {
+    Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https" | "mailto")).map(String::from)
+}
+
 fn handle_open_external(url: &str) -> IpcResponse {
     info!("Opening in external browser: {}", crate::page_url_for_log(&url));
+    let Some(address) = external_address(url) else {
+        return IpcResponse::error("Only web and mail addresses open in another app");
+    };
 
-    match platform().open_external(url) {
+    match platform().open_external(&address) {
         Ok(()) => IpcResponse::success(serde_json::json!({ "opened": true, "url": url })),
         Err(e) => IpcResponse::error(format!("Failed to open external browser: {}", e)),
     }
@@ -2145,5 +2186,77 @@ mod shield_toggle_tests {
         assert_eq!(shield(&state, &config), (true, true, true, true), "palette on");
         let _ = handle_execute_command(&state, "toggle_shield");
         assert_eq!(shield(&state, &config), (false, false, false, false), "palette off");
+    }
+}
+
+#[cfg(test)]
+mod open_external_tests {
+    use super::*;
+
+    #[test]
+    fn only_web_and_mail_addresses_go_to_the_systems_opener() {
+        assert_eq!(external_address("https://example.com/a b").as_deref(), Some("https://example.com/a%20b"));
+        assert_eq!(external_address("mailto:a@example.com").as_deref(), Some("mailto:a@example.com"));
+        for refused in ["file:///Applications/Calculator.app", "/etc/hosts", "-a", "ssh://host", "javascript:1", "hiwave://about", ""] {
+            assert_eq!(external_address(refused), None, "{refused}");
+        }
+        let refused = handle_open_external("file:///tmp");
+        assert!(matches!(refused, IpcResponse::Error { .. }), "and the opener is not called");
+    }
+}
+
+/// Per-site shield exceptions over IPC, as the chrome's shield panel and Settings send them.
+#[cfg(test)]
+mod shield_site_exception_tests {
+    use super::*;
+
+    fn state() -> (tempfile::TempDir, Arc<Mutex<AppState>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        (dir, Arc::new(Mutex::new(AppState::new(config).unwrap())))
+    }
+
+    fn send(state: &Arc<Mutex<AppState>>, body: &str) -> IpcResponse {
+        handle_message(state, serde_json::from_str::<IpcMessage>(body).expect("the page's message parses"))
+    }
+
+    fn data(response: IpcResponse) -> serde_json::Value {
+        match response {
+            IpcResponse::Success { data } => data,
+            other => panic!("an error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn allow_then_block_a_site_over_ipc() {
+        let (_dir, state) = state();
+        let allowed = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"https://www.yahoo.com/news","allowed":true}"#));
+        assert_eq!(allowed["site"], "yahoo.com");
+        assert_eq!(allowed["changed"], true);
+        assert_eq!(allowed["exceptions"], serde_json::json!(["yahoo.com"]));
+        let again = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"yahoo.com","allowed":true}"#));
+        assert_eq!(again["changed"], false, "no reload for a no-op");
+        let listed = data(send(&state, r#"{"cmd":"get_shield_exceptions"}"#));
+        assert_eq!(listed["exceptions"], serde_json::json!(["yahoo.com"]));
+        assert!(state.lock().unwrap().shield_exceptions().contains_site("yahoo.com"));
+
+        let blocked = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"finance.yahoo.com","allowed":false}"#));
+        assert_eq!(blocked["changed"], true);
+        assert_eq!(blocked["exceptions"], serde_json::json!([]));
+        assert!(!state.lock().unwrap().shield_exceptions().contains_site("yahoo.com"));
+    }
+
+    #[test]
+    fn a_page_that_is_not_a_web_site_is_refused() {
+        let (_dir, state) = state();
+        for site in ["", "hiwave://newtab", "about:blank", "two words"] {
+            let body = serde_json::json!({ "cmd": "set_shield_site_exception", "site": site, "allowed": true }).to_string();
+            assert!(matches!(send(&state, &body), IpcResponse::Error { .. }), "{site:?} accepted");
+        }
+        assert!(state.lock().unwrap().user_settings.shield_site_exceptions.is_empty());
     }
 }

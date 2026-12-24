@@ -87,7 +87,7 @@ pub(crate) struct InvalidationIndex {
     /// Some `style` attribute selector these cannot test (a namespace prefix): any write may.
     pub(crate) style_tests_unsure: bool,
     /// STYLE-PAINT-CHECK: what each custom property's uses in these sheets read.
-    pub(crate) var_uses: crate::style_paint_check::VarUses,
+    pub(crate) var_uses: std::rc::Rc<crate::style_paint_check::VarUses>,
     /// IDLE-RELAYOUT F3: some rule names `:defined` (a text test: any mention counts).
     pub(crate) defined: bool,
     /// Lowercased pseudo-class names, without the colon.
@@ -329,7 +329,8 @@ impl InvalidationIndex {
         self.style_tests_unsure |= part.style_tests_unsure;
         self.style_tests.extend(part.style_tests.iter().cloned());
         // `var_uses` is not merged: it follows declarations, which a part (keyed on selectors)
-        // does not, so `rule_index_from_parts` notes it over the whole sheet list.
+        // does not, so `rule_index_from_parts` takes it from its own per-sheet cache, keyed on
+        // declarations (VAR-USES-PER-SHEET).
     }
 
     /// Record one rule: its selector, and whether its declarations (`(property, value)`, lowercased
@@ -756,10 +757,15 @@ pub(crate) struct DirtySet {
     /// For `full == root_or_body`: the first write that did it, as `tag:kind:attribute` (shapes
     /// only: no value, no page text), so a hand-test log names the write.
     pub(crate) root_write: Option<String>,
+    /// For a child-list `root_write`: which way it was, `a` a `:has()` subject on html or body, `b` an
+    /// `:empty` rule, `c` a write that replaced the children (shapes only, for the hand-test log).
+    pub(crate) full_path: Option<&'static str>,
     /// The index in the log of the record being placed, for `root_write`.
     at: usize,
-    /// The record `mark` found a root or body change in.
-    root_at: Option<(usize, &'static str)>,
+    /// The record `mark` found a root or body change in, and the child-list path being placed then.
+    root_at: Option<(usize, &'static str, Option<&'static str>)>,
+    /// The child-list path `child_list` is placing marks for.
+    path: Option<&'static str>,
 }
 
 /// Past this many dirty nodes the set stops growing and is full.
@@ -773,8 +779,10 @@ impl DirtySet {
             undeclared: HashSet::new(),
             full: Some(reason),
             root_write: None,
+            full_path: None,
             at: 0,
             root_at: None,
+            path: None,
         }
     }
 
@@ -820,7 +828,7 @@ impl DirtySet {
         if let (true, Some(tag @ ("html" | "body"))) = (bits & (STYLE | SUBTREE_STYLE) != 0, node.tag_name()) {
             // Root and body changes take the full path (note §3.3).
             self.set_full("root_or_body");
-            self.root_at.get_or_insert((self.at, if tag == "html" { "html" } else { "body" }));
+            self.root_at.get_or_insert((self.at, if tag == "html" { "html" } else { "body" }, self.path));
             return;
         }
         if self.nodes.len() >= MAX_DIRTY_NODES {
@@ -987,6 +995,7 @@ impl DirtySet {
         };
         let mut set = DirtySet::default();
         let mut placed: HashMap<usize, Placed> = HashMap::new();
+        let mut kept = KeptChildren::new(log, index);
         // #2950: hosts whose flat subtree a `Tree` record restyles and builds whole. A write inside
         // their shadow trees is covered (and a tree attached since the last build has no index).
         let rebuilt: HashSet<usize> =
@@ -1005,6 +1014,13 @@ impl DirtySet {
             // IDLE-RELAYOUT F3: a write to a tree not in the rendered document (a component
             // built before it is inserted, its shadow tree included) changes nothing laid out.
             if !is_connected(document, &node) {
+                continue;
+            }
+            // SHADOW-UNMET-TREES: a write inside a tree no build has met (or inside one it is in)
+            // reaches nothing styled: its host, never styled, has no style or box to change, and
+            // `:has()` outside it cannot see into it. What later styles the host is a write on a
+            // styled element (or an insert), which the set places, and that build meets the tree.
+            if trees.is_some_and(|trees| in_unmet_tree(trees, &node)) {
                 continue;
             }
             // SHADOW-SCOPED-DIRTYSET: in a shadow scope, the tree's own rules place the write,
@@ -1049,7 +1065,9 @@ impl DirtySet {
                     set.apply_empty(index, &parent);
                 }
                 MutationKind::ChildList => {
-                    set.child_list(index, &node, (record.child, record.gap), &mut placed, document);
+                    let gone_sheet = record.old.is_some();
+                    let at = (record.child, record.gap);
+                    set.child_list(index, &node, at, gone_sheet, &mut placed, document, &mut kept);
                 }
                 // #2950: a shadow tree attached, or its sheets set: the host's flat subtree.
                 MutationKind::Tree => set.mark(&node, STYLE | SUBTREE_STYLE | BOX | LAYOUT),
@@ -1085,7 +1103,8 @@ impl DirtySet {
         if set.full.is_some() {
             set.nodes.clear();
         }
-        if let (Some("root_or_body"), Some((at, tag))) = (set.full, set.root_at) {
+        if let (Some("root_or_body"), Some((at, tag, path))) = (set.full, set.root_at) {
+            set.full_path = path;
             let record = &log.records[at];
             let kind = format!("{:?}", record.kind).to_ascii_lowercase();
             let attr = record.attr.as_deref().unwrap_or(if record.kind == MutationKind::Style { "style" } else { "-" });
@@ -1095,6 +1114,7 @@ impl DirtySet {
     }
 
     fn attribute(&mut self, index: &InvalidationIndex, document: &Document, node: &Rc<Node>, name: &str, old: Option<&str>) {
+        // `rel` is read after the write: a link that stops being a stylesheet is left to `sync_stylesheet_links`.
         if is_sheet_owner(node) {
             self.set_full("sheet");
             return;
@@ -1164,13 +1184,17 @@ impl DirtySet {
         index: &InvalidationIndex,
         parent: &Rc<Node>,
         (child, gap): (Option<usize>, Option<Gap>),
+        removed_sheet: bool,
         placed: &mut HashMap<usize, Placed>,
         document: &Document,
+        kept: &mut KeptChildren,
     ) {
         // The `:has()` subjects above the parent: an argument can match in
         // what was added or taken away.
         if index.has {
+            self.path = Some("a");
             self.has_subjects_from(index, parent, None, true);
+            self.path = None;
         }
         let child = child.and_then(|c| document.get_node(NodeId::new(c)));
         let replaced = child.is_none();
@@ -1178,12 +1202,19 @@ impl DirtySet {
             Some(c) => vec![c.clone()],
             None => parent.children(),
         };
-        if is_sheet_owner(parent) || subtree.iter().any(contains_sheet_owner) {
+        if removed_sheet || is_sheet_owner(parent) || subtree.iter().any(contains_sheet_owner) {
             self.set_full("sheet");
             return;
         }
         self.mark(parent, BOX | LAYOUT);
-        if replaced {
+        self.path = replaced.then_some("c");
+        if replaced && matches!(parent.tag_name(), Some("body")) {
+            // Every child is new, so each is restyled on its own: a SUBTREE_STYLE mark on body is
+            // the full path (BODY-CHILDLIST), and body's own style does not read its children.
+            for new in parent.children().iter().filter(|c| c.is_element()) {
+                self.mark(new, STYLE | SUBTREE_STYLE);
+            }
+        } else if replaced {
             // Every child is new.
             self.mark(parent, SUBTREE_STYLE);
         } else if let Some(child) =
@@ -1191,6 +1222,7 @@ impl DirtySet {
         {
             self.mark(&child, STYLE | SUBTREE_STYLE);
         }
+        self.path = None;
         // A text or comment node counts for no structural pseudo-class or sibling combinator.
         if index.positional && !replaced && child.as_ref().map_or(true, |c| c.is_element()) {
             let entry = placed.entry(parent.id.raw()).or_insert_with(|| Placed::new(parent));
@@ -1211,7 +1243,13 @@ impl DirtySet {
                 _ => {}
             }
         }
-        self.apply_empty(index, parent);
+        // `:empty` flips only when the parent had no child or has none: one this flush did not touch
+        // was there before and still is (BODY-CHILDLIST b).
+        self.path = Some("b");
+        if !kept.keeps_a_child(parent) {
+            self.apply_empty(index, parent);
+        }
+        self.path = None;
     }
 
     /// The parent's other element children, after a batch's inserts and removes under it: the ones
@@ -1254,6 +1292,45 @@ impl DirtySet {
     }
 }
 
+/// BODY-CHILDLIST (b): which parents kept a child element this flush's child-list writes did not
+/// touch, asked once per parent. Built only when a rule reads `:empty` (else it is never asked).
+struct KeptChildren {
+    /// Per parent: the children a record put there or took away; `usize::MAX` if a record replaced them all.
+    touched: HashMap<usize, HashSet<usize>>,
+    /// The parents already answered, with the answer.
+    answered: HashMap<usize, bool>,
+    enabled: bool,
+}
+
+impl KeptChildren {
+    fn new(log: &MutationLog, index: &InvalidationIndex) -> Self {
+        let enabled = index.pseudos.get("empty").copied().unwrap_or(0) != 0;
+        let mut touched: HashMap<usize, HashSet<usize>> = HashMap::new();
+        if enabled {
+            for record in log.records.iter().filter(|r| r.kind == MutationKind::ChildList) {
+                touched.entry(record.node).or_default().insert(record.child.unwrap_or(usize::MAX));
+            }
+        }
+        Self { touched, answered: HashMap::new(), enabled }
+    }
+
+    /// Whether `parent` has an element child no record of the flush put there or took away.
+    fn keeps_a_child(&mut self, parent: &Rc<Node>) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let id = parent.id.raw();
+        if let Some(&known) = self.answered.get(&id) {
+            return known;
+        }
+        let touched = self.touched.get(&id);
+        let keeps = !touched.is_some_and(|t| t.contains(&usize::MAX))
+            && parent.children().iter().any(|c| c.is_element() && !touched.is_some_and(|t| t.contains(&c.id.raw())));
+        self.answered.insert(id, keeps);
+        keeps
+    }
+}
+
 /// What a batch's child-list writes did under one parent: the element children it put there (once each),
 /// where its removes left from (the element before each gap), and which children left.
 struct Placed {
@@ -1272,9 +1349,9 @@ impl Placed {
 /// A `:has()` subject to look for: its compound, where it sits, and its argument's lead.
 type Subject = (super::AncestorCompound, u8, Option<char>);
 
-/// A `<style>` or `<link>`: a write to it changes the sheets themselves.
+/// A `<style>` or a `<link rel=stylesheet>`: a write to it changes the sheets themselves.
 fn is_sheet_owner(node: &Rc<Node>) -> bool {
-    matches!(node.tag_name().map(str::to_ascii_lowercase).as_deref(), Some("style" | "link"))
+    node.is_sheet_owner()
 }
 
 fn contains_sheet_owner(node: &Rc<Node>) -> bool {
@@ -1314,6 +1391,12 @@ pub(crate) trait TreeIndexes {
     /// The tokens the tree's host-side rules read: `:host(x)` and `:host-context(x)` arguments
     /// (on the host), `::slotted(x)` arguments (on slotted elements) and the slots they name.
     fn reach(&self, root: &Rc<Node>) -> Option<Rc<InvalidationIndex>>;
+    /// SHADOW-UNMET-TREES: no build since the document loaded has met the tree. Styling a host
+    /// reads its tree's `:host` rules (`OwnRules::install`), so its host has never been styled,
+    /// and nothing in the tree, or slotted through it, has a style or a box.
+    fn unmet(&self, _root: &Rc<Node>) -> bool {
+        false
+    }
 }
 
 /// Whether `ix` reads what an attribute write of `name` (from `old`) on `node` changed: the
@@ -1339,6 +1422,19 @@ fn reads_write(ix: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<
         _ => flags |= ix.attribute_state_flags(Some(name.as_str())),
     }
     flags
+}
+
+/// SHADOW-UNMET-TREES: whether `node` is inside a shadow tree no build has met, or inside one
+/// whose host is (any number of trees up).
+fn in_unmet_tree(trees: &dyn TreeIndexes, node: &Rc<Node>) -> bool {
+    let mut at = node.containing_shadow_root();
+    while let Some(root) = at {
+        if trees.unmet(&root) {
+            return true;
+        }
+        at = root.shadow_host().and_then(|host| host.containing_shadow_root());
+    }
+    false
 }
 
 /// Whether `node` is inside the shadow tree of a host in `rebuilt` (any number of trees up).
@@ -1403,6 +1499,11 @@ impl DirtySet {
         if let (MutationKind::Attribute | MutationKind::FormValue, Some(name)) = (record.kind, attr.as_deref()) {
             let reached = [node.shadow_root(), node.parent().and_then(|p| p.shadow_root())];
             for root in reached.into_iter().flatten() {
+                // SHADOW-UNMET-TREES: a tree no build has met styles nothing: its host was never
+                // styled, and what is slotted into it is drawn only through it.
+                if trees.unmet(&root) {
+                    continue;
+                }
                 let reach = trees.reach(&root).ok_or(FULL)?;
                 let flags = reads_write(&reach, node, name, record.old.as_deref());
                 if flags & ANYWHERE != 0 || reach.has {

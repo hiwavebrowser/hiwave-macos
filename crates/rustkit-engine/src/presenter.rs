@@ -63,6 +63,9 @@ pub struct FrameCommit {
     /// commit from a navigation the page has since left is still drawable,
     /// and still named.
     pub nav_generation: u64,
+    /// The navigation whose document `list` draws. While a load has not
+    /// replaced the document this is older than `nav_generation`.
+    pub document: u64,
     /// `None` before the view's first layout: the background is drawn.
     pub list: Option<Arc<DisplayList>>,
     /// Root scrollbar commands, drawn after the shared page in the same pass.
@@ -106,6 +109,24 @@ pub struct FrameCommit {
 }
 
 impl FrameCommit {
+    /// This frame with nothing on it: the view has left its document.
+    /// Every page's own frame differs from it.
+    pub fn emptied(&self) -> Self {
+        Self {
+            generation: u64::MAX,
+            list: Some(Arc::new(DisplayList::new())),
+            root_scrollbar: None,
+            wheel: Default::default(),
+            scroll_offset: (0.0, 0.0),
+            max_scroll_offset: (0.0, 0.0),
+            canvas: [1.0; 4],
+            modal_popup: false,
+            inputs: Vec::new(),
+            page_work: None,
+            ..self.clone()
+        }
+    }
+
     /// Only the drawing commands cross to the renderer. Equal commands
     /// can share a buffer without merging input, wheel regions or geometry.
     /// A pure scroll never compares the contents of two lists.
@@ -651,6 +672,7 @@ impl Presenter {
         let commit = self.commits.get(&id).cloned().unwrap_or(FrameCommit {
             generation: 0,
             nav_generation: 0,
+            document: 0,
             list: None,
             root_scrollbar: None,
             wheel: Default::default(),
@@ -1306,6 +1328,7 @@ mod present_choice_tests {
         FrameCommit {
             generation,
             nav_generation: nav,
+            document: nav,
             list: laid_out.then(|| Arc::new(DisplayList::new())),
             root_scrollbar: None,
             wheel: Default::default(),
