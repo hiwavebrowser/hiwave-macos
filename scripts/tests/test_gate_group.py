@@ -737,9 +737,10 @@ class After(Bed):
              "targets": [{"name": c, "kind": ["lib"], "test": True}], "features": {}} for c in ("one", "two", "three")]}
         for c in ("one", "two", "three"):
             put("crates/%s/Cargo.toml" % c, "[package]\nname = \"%s\"\n" % c)
-        old = self.g(self.src, "rev-parse", "HEAD").strip()
+        old = put("crates/one/src/matrix_tests.rs", 'include_str!("../../../docs/layout/NESTED_LAYOUT_MATRIX_2026-10.md")')
         every = {"one", "two", "three"}
         for f, want in (("tools/parity_oracle/flex_float_cases.json", every), ("docs/diagnostics/2026-12-23/gap.json", every), ("websuite/cases/a.html", every), ("baselines/x.json", every),
+                        ("docs/layout/NESTED_LAYOUT_MATRIX_2026-10.md", every),   # one's test includes it
                         ("docs/GATES.md", {"three"}), ("scripts/gate/tip.py", {"three"}), ("trench/plan.toml", {"three"}), (".github/workflows/x.yml", {"three"}),
                         ("crates/one/src/a.rs", every), ("crates/two/src/a.rs", {"two", "three"}), ("crates/two/tests/a.rs", {"two", "three"}), ("nobody/knows.txt", every)):
             with self.subTest(f):

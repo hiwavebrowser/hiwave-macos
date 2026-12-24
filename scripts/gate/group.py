@@ -254,7 +254,7 @@ def beneath(wt: Path, name: str, started: bool = True) -> tuple[str, str, dict]:
 # ------------------------------------------------------------------ a repair, after a red (--after)
 
 IN_TESTS = re.compile(r"^crates/([\w-]+)/tests/(?!macos_).+\.rs$")   # macos_*: they open a window
-NO_CRATE_READS = re.compile(r"\.md$|^(scripts|\.github|trench)/")   # files that no crate's test reads; the map says of the rest which suites they can change
+NO_CRATE_READS = re.compile(r"\.md$|^(scripts|\.github|trench)/")   # files that no crate's test reads, unless a source names them
 
 
 def former(name: str) -> dict:
@@ -287,16 +287,17 @@ def rebuilt(wt: Path, a: dict) -> None:
         raise RuntimeError("%s's tree %s cannot be built again" % (a["name"], a["tree"][:8]))
 
 
+def named(wt: Path, f: str, *less: str) -> bool:
+    """Does a source file name this one, as an include or a path it reads? Also yes when git cannot say."""
+    return subprocess.run(["git", "-C", str(wt), "grep", "-qF", f.rsplit("/", 1)[-1], "HEAD", "--", "*.rs", "*.toml", *less], capture_output=True).returncode != 1
+
+
 def own_tests(wt: Path, files: list[str]) -> set:
     """The crates whose own tests/ hold every one of these files, when no other source names a file of them; else none."""
     at = [IN_TESTS.match(f) for f in files]
     if not files or not all(at):
         return set()
-    for f, m in zip(files, at):
-        r = subprocess.run(["git", "-C", str(wt), "grep", "-lF", f.rsplit("/", 1)[-1], "HEAD", "--", "*.rs", "*.toml", ":!crates/%s/tests" % m[1]], capture_output=True, text=True)
-        if r.returncode != 1:   # 0: somebody includes it; else git could not say
-            return set()
-    return {m[1] for m in at}
+    return set() if any(named(wt, f, ":!crates/%s/tests" % m[1]) for f, m in zip(files, at)) else {m[1] for m in at}
 
 
 def rest(pl: dict, wt: Path, md: dict) -> dict:
@@ -307,7 +308,7 @@ def rest(pl: dict, wt: Path, md: dict) -> dict:
         raise RuntimeError("nothing differs from %s: that would only run its red suite until it passes" % a["name"])
     own = own_tests(wt, delta)
     reach = {f: {s["crate"] for s in paths.plan([f], wt, metadata=md)["suites"]} for f in delta}
-    odd = [] if own else [f for f, c in reach.items() if not c and not NO_CRATE_READS.search(f)]   # test data in tools/, docs/, websuite/: many suites read it, the map names none
+    odd = [] if own else [f for f, c in reach.items() if not c and (not NO_CRATE_READS.search(f) or named(wt, f))]   # test data in tools/, docs/, websuite/: many suites read it, the map names none
     crates = {s["crate"] for s in pl["suites"]} if odd else (own or set().union(*reach.values())) | set(a["red"])
     was = a.pop("args")
     suites = [s if s["crate"] in crates or s["crate"] not in a["suites"] or was.get(s["crate"]) != s["args"] else {**s, "args": None} for s in pl["suites"]]   # taken over: the very same command
