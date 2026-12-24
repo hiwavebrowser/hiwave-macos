@@ -1,5 +1,9 @@
 {
+ "empty/go": 577,
+ "empty_cross/go": 501,
  "half_body/go": 2946,
  "slow_css/go": 2079,
- "empty/go": 577
+ "slow_css_cross/go": 1854,
+ "slow_css_long/go": 3844,
+ "slow_css_long_cross/go": 4174
 }
