@@ -1640,6 +1640,18 @@ mod border_shorthand_no_style_tests;
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/absolute_last_pass_tests.rs"]
+mod absolute_last_pass_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/nested_absolute_work_tests.rs"]
+mod nested_absolute_work_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_containing_width_tests.rs"]
+mod abspos_containing_width_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_controls_tests.rs"]
+mod abspos_controls_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
 #[cfg(all(test, feature = "headless"))]

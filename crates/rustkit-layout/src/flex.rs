@@ -503,10 +503,15 @@ fn layout_flex_container_at_run(
     percent_min_inner_main: Option<f32>,
 ) {
     crate::count_flex_layout();
+    let _walk = crate::positioned::ContainingBlockWalk::inside(container);
     // A flex item is a formatting root (css-flexbox-1 §3): it encloses its
     // floats. Marked before anything lays an item out.
     for child in &mut container.children {
         child.formatting_root = true;
+        // Step 13 places it from here on, on an axis with no inset.
+        if child.awaits_containing_block {
+            child.dimensions.content = Rect::new(container_box.content.x, container_box.content.y, 0.0, 0.0);
+        }
     }
     // Resolved once, up front, and read by both the main-size choice below
     // and step 11d's redistribution: these take `&LayoutBox`, and from the
@@ -1910,34 +1915,29 @@ pub(crate) fn place_static_position_children(
         // `height: 100%` hero layer under `align-items: flex-end` at the
         // top of the padding box, not the content box.
         let free_main = used_inner_main - outer_main;
-        let main_start = match container_justify {
+        let main_share = match container_justify {
             JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
-            JustifyContent::FlexEnd => free_main,
+            JustifyContent::FlexEnd => 1.0,
             JustifyContent::Center
             | JustifyContent::SpaceAround
-            | JustifyContent::SpaceEvenly => free_main / 2.0,
+            | JustifyContent::SpaceEvenly => 0.5,
         };
         // `row-reverse`/`column-reverse` put main-start at the far edge.
-        let main_start = if reverse_main {
-            free_main - main_start
-        } else {
-            main_start
-        };
+        let main_share = if reverse_main { 1.0 - main_share } else { main_share };
+        let main_start = free_main * main_share;
 
         let free_cross = used_inner_cross - outer_cross;
         let align = resolved_align(child.style.align_self, container_align_items);
-        let cross_start = match align {
+        let cross_share = match align {
             // A static-position box is not stretched by `stretch`, and
             // `baseline` has no line to sit on: both align to cross-start.
             AlignItems::FlexStart | AlignItems::Stretch | AlignItems::Baseline => 0.0,
-            AlignItems::FlexEnd => free_cross,
-            AlignItems::Center => free_cross / 2.0,
+            AlignItems::FlexEnd => 1.0,
+            AlignItems::Center => 0.5,
         };
-        let cross_start = if reverse_cross {
-            free_cross - cross_start
-        } else {
-            cross_start
-        };
+        let cross_share = if reverse_cross { 1.0 - cross_share } else { cross_share };
+        let cross_start = free_cross * cross_share;
+        child.static_share_x = if main_is_horizontal { main_share } else { cross_share };
 
         let (target_x, target_y) = if main_is_horizontal {
             (content.x + main_start, content.y + cross_start)
@@ -3153,7 +3153,7 @@ fn distribute_lines(
 /// fixed overlay its parent's height and centres its items in the wrong box.
 /// The bare-unit-tree fallback (no viewport set) is that same code's
 /// fallback, not a new rule.
-fn inset_definite_used_main(container: &LayoutBox, containing_block: &Dimensions) -> Option<f32> {
+pub(crate) fn inset_definite_used_main(container: &LayoutBox, containing_block: &Dimensions) -> Option<f32> {
     if container.position == crate::Position::Fixed
         && container.viewport.0 > 0.0
         && container.viewport.1 > 0.0
