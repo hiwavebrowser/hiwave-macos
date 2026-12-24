@@ -371,6 +371,24 @@ fn number(s: &str) -> Option<f32> {
     Some(n.clamp(-(f32::MAX as f64), f32::MAX as f64) as f32)
 }
 
+/// A `<number>`, plain or as a math function of numbers (`calc(1.25 / .875)`,
+/// `max(1.2, 1.5)`). `None` for anything with a unit or a percentage.
+pub fn parse_number_value(value: &str) -> Option<f32> {
+    let value = value.trim().to_ascii_lowercase();
+    if let Some(n) = number(&value) {
+        return Some(n);
+    }
+    if !value.ends_with(')') || crate::nesting_depth(&value) > crate::MATH_MAX_NESTING {
+        return None;
+    }
+    match calc::eval(&value)? {
+        // NaN is 0 at the top level of a calculation (css-values-4 §10.9.1).
+        Arg::Number(n) if n.is_nan() => Some(0.0),
+        Arg::Number(n) => Some(n.clamp(-f32::MAX, f32::MAX)),
+        _ => None,
+    }
+}
+
 /// `calc()` and the math functions Chromium takes in a colour channel:
 /// `+ - * /`, parentheses, `calc() min() max() clamp() abs() sign()
 /// round(x[, step])` and `pi e infinity nan`. Sums need one kind; products

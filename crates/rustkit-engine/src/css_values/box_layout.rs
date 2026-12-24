@@ -878,9 +878,10 @@ pub(crate) fn flow_side(property: &'static str, flow: rustkit_css::LogicalFlow) 
     std::borrow::Cow::Owned(parts.join("-"))
 }
 
-/// `direction`, `writing-mode` or `-webkit-writing-mode`: the properties `logical_flow` follows.
+/// `direction`, `writing-mode` or `-webkit-writing-mode`: the properties `logical_flow`
+/// follows. `all` sets `writing-mode` too, but not `direction`.
 pub(crate) fn is_flow_property(property: &str) -> bool {
-    matches!(property, "direction" | "writing-mode" | "-webkit-writing-mode")
+    matches!(property, "all" | "direction" | "writing-mode" | "-webkit-writing-mode")
 }
 
 /// One cascaded `direction` / `writing-mode` declaration's part in `style.logical_flow`.
@@ -893,6 +894,9 @@ pub(crate) fn seed_logical_flow(
     property: &str,
     value: Option<&str>,
 ) {
+    if property == "all" && value.is_some_and(|v| crate::css_wide::CssWide::parse(v).is_none()) {
+        return;
+    }
     let from_parent = value.map_or(true, |v| {
         matches!(v.trim().to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert")
     });
@@ -939,19 +943,30 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "font-family"
             | "font-size"
             | "font-style"
+            | "font-stretch"
             | "font-weight"
+            | "font-smooth"
+            | "-webkit-font-smoothing"
             | "line-height"
             | "text-align"
-            | "text-decoration"
+            | "text-rendering"
             | "text-transform"
             | "letter-spacing"
             | "word-spacing"
             | "white-space"
+            | "word-break"
+            | "word-wrap"
+            | "overflow-wrap"
+            | "line-break"
             | "visibility"
             | "pointer-events"
             | "cursor"
+            | "scrollbar-color"
+            | "border-spacing"
+            | "border-collapse"
             | "direction"
             | "writing-mode"
+            | "-webkit-writing-mode"
     )
 }
 
@@ -1217,6 +1232,41 @@ pub(crate) fn is_flex_basis_value(token: &str) -> bool {
             .iter()
             .any(|f| lower.starts_with(f)))
         || parse_length(token).is_some()
+}
+
+pub(crate) fn flex_direction_keyword(value: &str) -> Option<rustkit_css::FlexDirection> {
+    use rustkit_css::FlexDirection;
+    Some(match value {
+        "row" => FlexDirection::Row,
+        "row-reverse" => FlexDirection::RowReverse,
+        "column" => FlexDirection::Column,
+        "column-reverse" => FlexDirection::ColumnReverse,
+        _ => return None,
+    })
+}
+
+pub(crate) fn flex_wrap_keyword(value: &str) -> Option<rustkit_css::FlexWrap> {
+    use rustkit_css::FlexWrap;
+    Some(match value {
+        "nowrap" => FlexWrap::NoWrap,
+        "wrap" => FlexWrap::Wrap,
+        "wrap-reverse" => FlexWrap::WrapReverse,
+        _ => return None,
+    })
+}
+
+/// `flex-flow`: one direction and one wrap at most, in any order; an omitted half is its initial
+/// value. Anything else in it drops the declaration.
+pub(crate) fn parse_flex_flow(value: &str) -> Option<(rustkit_css::FlexDirection, rustkit_css::FlexWrap)> {
+    let (mut direction, mut wrap) = (None, None);
+    for token in value.to_ascii_lowercase().split_whitespace() {
+        match (flex_direction_keyword(token), flex_wrap_keyword(token)) {
+            (Some(d), _) if direction.is_none() => direction = Some(d),
+            (_, Some(w)) if wrap.is_none() => wrap = Some(w),
+            _ => return None,
+        }
+    }
+    (direction.is_some() || wrap.is_some()).then(|| (direction.unwrap_or_default(), wrap.unwrap_or_default()))
 }
 
 /// `flex: none | [ <grow> <shrink>? || <basis> ]` (css-flexbox-1 §7.1.1).

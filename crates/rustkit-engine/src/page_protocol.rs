@@ -42,6 +42,10 @@ pub enum LoadState {
     Failed { error: String },
 }
 
+/// How long [`PageCmd::HoldUntil`] holds a page no test lets go.
+#[cfg(test)]
+const HOLD_GIVES_UP: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// What the window side asks the page to do.
 ///
 /// Commands that answer something carry a oneshot. On this PR the endpoint
@@ -180,6 +184,15 @@ pub enum PageCmd {
     /// meanwhile).
     #[cfg(test)]
     Block(u64),
+    /// Test hook: hold the page thread until the test lets it go, so "this call does not wait for the
+    /// page" is shown by the call returning at all, at any machine load. `held` hears once it is held.
+    /// A page never let go (the call did wait) goes on after [`HOLD_GIVES_UP`] and says so in `gave_up`.
+    #[cfg(test)]
+    HoldUntil {
+        held: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        gave_up: Arc<std::sync::atomic::AtomicBool>,
+    },
     /// Test hook: panic the page thread while it holds the view's
     /// Inspector lock (T6 R1 condition 2).
     #[cfg(test)]
@@ -890,6 +903,13 @@ impl EndpointSide {
             }
             #[cfg(test)]
             PageCmd::Block(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+            #[cfg(test)]
+            PageCmd::HoldUntil { held, release, gave_up } => {
+                let _ = held.send(());
+                if release.recv_timeout(HOLD_GIVES_UP) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    gave_up.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
             #[cfg(test)]
             PageCmd::PanicHoldingInspector => {
                 if let Some(inspector) = engine.inspector(self.view) {
@@ -1644,6 +1664,8 @@ impl EndpointSide {
                     // microsecond), otherwise the whole-millisecond wait (LINKS-SLOW).
                     let exact = exact_wait(turn.next_timer_ms, turn.next_timer_exact_us, self.visible);
                     let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
+                    #[cfg(test)]
+                    let wait = IDLE_WAIT.get().unwrap_or(wait);
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
                     // What ends this wait when no command or wake comes first: the page's next
@@ -1745,6 +1767,13 @@ impl EndpointSide {
             other => self.apply(engine, other, None),
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how long this thread's loop waits instead of [`content_turn_wait`]. A content thread takes
+    /// it from the thread that starts it.
+    pub(crate) static IDLE_WAIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// How long the content thread's loop waits after a turn that left no
@@ -2193,7 +2222,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,
         #[cfg(test)]
-        PageCmd::Block(_) | PageCmd::PanicHoldingInspector => false,
+        PageCmd::Block(_) | PageCmd::HoldUntil { .. } | PageCmd::PanicHoldingInspector => false,
     }
 }
 

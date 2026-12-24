@@ -581,6 +581,8 @@ impl Engine {
                         Self::sanitized_colour(&value)
                     } else if kind == "range" {
                         Self::sanitized_range(&value, &|k| attributes.get(k).cloned())
+                    } else if let Some(bindings) = view.live_bindings().filter(|_| kind == "email") {
+                        bindings.value_of_shown(&node, value)
                     } else {
                         value
                     };

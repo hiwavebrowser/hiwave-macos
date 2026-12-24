@@ -17,9 +17,8 @@ use rustkit_viewhost::Bounds;
 
 use crate::tab_views::{apply_page_update, Activation, FindState, TabViews};
 use crate::webview_rustkit::RustKitView;
+use crate::EVENT_LIMIT;
 use crate::UnifiedContentWebView;
-
-const WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy)]
 enum Mode {
@@ -63,7 +62,7 @@ fn page(name: &str) -> String {
 fn load(content: &UnifiedContentWebView, html: &str) {
     let view = rk(content);
     view.load_html_internal(html).expect("load");
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while view.step_load() {
         assert!(Instant::now() < deadline, "the page did not load");
     }
@@ -180,7 +179,7 @@ fn a_background_pages_title_reaches_its_own_tab() {
         .expect("tab A keeps a live view in the background");
     rk(&page_a).read_for_test("document.title = 'A renamed'; 'ok'");
 
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     let updates = loop {
         let updates = views.take_updates();
         if updates.iter().any(|(_, u)| u.title.as_deref() == Some("A renamed")) {
@@ -291,7 +290,7 @@ fn cookie_server() -> String {
 fn load_url(content: &UnifiedContentWebView, url: &str) {
     let view = rk(content);
     view.wry_load_url(url).expect("load");
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while view.step_load() {
         assert!(Instant::now() < deadline, "the page did not load");
     }
@@ -300,7 +299,7 @@ fn load_url(content: &UnifiedContentWebView, url: &str) {
 /// `expr` once it reads `want` (a content-thread page answers between its
 /// own turns, so the first read can come before the load ends).
 fn read_until(content: &UnifiedContentWebView, expr: &str, want: impl Fn(&str) -> bool) -> String {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     loop {
         let value = read(content, expr);
         if want(&value) || Instant::now() >= deadline {
@@ -407,7 +406,7 @@ fn words(name: &str, text: &str) -> String {
 
 /// Poll until `tab`'s search has been answered.
 fn answered(views: &mut TabViews, tab: TabId) {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while !views.poll_finds().contains(&tab) {
         assert!(Instant::now() < deadline, "the find was not answered");
         std::thread::sleep(Duration::from_millis(5));
@@ -528,7 +527,7 @@ fn a_tab_hidden_mid_load_hears_it() {
     view.wry_load_url(&format!("{base}/slow")).expect("load");
     assert!(view.step_load(), "the load is still in progress");
     view.set_tab_shown(false);
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while view.step_load() {
         assert!(Instant::now() < deadline, "the page did not load");
     }
@@ -663,7 +662,7 @@ fn click_post_form(form: &Arc<UnifiedContentWebView>, base: &str, case: &str) ->
     let (x, y): (f32, f32) = (x.parse().unwrap(), y.parse().unwrap());
     rk(form).mouse_down_at_point(x, y);
     rk(form).click_at_point(x, y);
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     let mut opened = loop {
         let opened = rk(form).take_open_requests();
         if !opened.is_empty() || Instant::now() >= deadline {
@@ -806,7 +805,7 @@ fn a_post_for_a_new_tab_is_sent_once_through_the_app_path() {
                 let chrome = QuietChrome;
                 let turn = || crate::reconcile_tab_views(&views, &state, || Some(make(mode)), &chrome);
                 let settle = |shown: &UnifiedContentWebView| {
-                    let deadline = Instant::now() + WAIT;
+                    let deadline = Instant::now() + EVENT_LIMIT;
                     while rk(shown).step_load() {
                         assert!(Instant::now() < deadline, "{what}: the page did not load");
                     }
