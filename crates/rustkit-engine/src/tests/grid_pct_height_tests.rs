@@ -81,20 +81,31 @@ fn nested_percent_grids_cost_no_more_than_twice_as_much_at_twice_the_depth() {
     let mut visits = |levels: usize, nest: Nest| {
         engine.load_html(id, &nested_percent_grids(1, nest)).expect("load_html");
         rustkit_layout::take_layout_visits();
+        rustkit_layout::layout_memo::take_memo_counters();
         let reruns = rustkit_layout::grid::percent_reruns_for_test();
         engine.load_html(id, &nested_percent_grids(levels, nest)).expect("load_html");
-        (rustkit_layout::take_layout_visits(), rustkit_layout::grid::percent_reruns_for_test() - reruns)
+        let hits = rustkit_layout::layout_memo::take_memo_counters().hits;
+        (rustkit_layout::take_layout_visits(), rustkit_layout::grid::percent_reruns_for_test() - reruns, hits)
     };
     let mut over = Vec::new();
-    for nest in [Nest::Fits, Nest::Grows, Nest::Beside] {
-        for half in [3, 4, 5, 6] {
-            let ((a, ra), (b, rb)) = (visits(half, nest), visits(half * 2, nest));
-            println!("COUNTED {nest:?} {half} levels: {a} boxes, {ra} second passes; {} levels: {b} boxes, {rb} second passes", half * 2);
-            if b > a * 5 / 2 {
-                over.push(format!("{nest:?} {half} levels: {a} boxes laid out, {} levels: {b}", half * 2));
+    // With the memo off too: a page whose inputs change between the passes
+    // gets no restores, and must not double per level either.
+    for memo in [rustkit_layout::layout_memo::MemoMode::On, rustkit_layout::layout_memo::MemoMode::Off] {
+        rustkit_layout::layout_memo::set_memo_mode(Some(memo));
+        for nest in [Nest::Fits, Nest::Grows, Nest::Beside] {
+            for half in [3, 4, 5, 6] {
+                let ((a, ra, ha), (b, rb, hb)) = (visits(half, nest), visits(half * 2, nest));
+                println!(
+                    "COUNTED memo {memo:?} {nest:?} {half} levels: {a} boxes, {ra} second passes, {ha} memo hits; {} levels: {b} boxes, {rb} second passes, {hb} memo hits",
+                    half * 2
+                );
+                if b > a * 5 / 2 {
+                    over.push(format!("memo {memo:?} {nest:?} {half} levels: {a} boxes laid out, {} levels: {b}", half * 2));
+                }
             }
         }
     }
+    rustkit_layout::layout_memo::set_memo_mode(None);
     assert!(over.is_empty(), "\n{}", over.join("\n"));
 }
 
@@ -109,5 +120,5 @@ fn nested_percent_grids_fill_their_rows_at_every_level() {
         .execute_script(id, "Array.prototype.map.call(document.querySelectorAll('[style*=\"height:100%\"]'), function (e) { return Math.round(e.getBoundingClientRect().height); }).join(' ')")
         .expect("script");
     // Sides 160, 130, 100, 70 from the outside in; each item has 2px padding.
-    assert!(heights.contains("156 126 96 66"), "heights of the percentage children, outside in: {heights}");
+    assert_eq!(heights, "String(\"156 126 96 66\")", "heights of the percentage children, outside in");
 }
