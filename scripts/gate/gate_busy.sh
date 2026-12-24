@@ -234,6 +234,7 @@ _gt_why() {   # why the machine is not quiet for a timed run; empty = quiet
 # How long a timed run may hold or wait for the machine (coordinator, 2026-12-24; docs/GATES.md "Timed runs"):
 #   - with the lanes open it only waits: gate.handed goes up when no CI job runs and every running lane job should end within
 #     GATE_TIMED_LANES_S (lane_time.py). It makes way (76) for a job in the serial queue that is not a timed one, and gives up after 30 min (75);
+#   - its first run does not begin in the 20 min before a fixed run of the tip gate (GATE_TIMED_FIXED), nor before that one is queued;
 #   - gate.handed up and the machine not quiet GATE_TIMED_GIVE_UP_S later (and the time the quiet takes): marker down, "not run" (75);
 #   - a job's runs end GATE_TIMED_HOLD_MAX_S after its first one began. GATE_TIMED_KEEP=1 keeps the lanes closed between them;
 #   - right after a tip gate (timed_queue.sh, GATE_TIMED_AFTER_TIP=<epoch s it ends>) the lanes are closed already; it measures when their
@@ -248,8 +249,16 @@ _gt_stop() {   # code reason
   if type gate_timed_not_run >/dev/null 2>&1; then gate_timed_not_run "$2"; return "$1"; fi
   exit "$1"
 }
+_gt_fixed_run() {   # the fixed run of the tip gate (tip.py SLOTS) that is due within 20 min, or was within the last 10: it may not be queued yet
+  local s now; now=$(date +%H:%M)
+  for s in ${GATE_TIMED_FIXED-05:00 09:00 13:00 17:00 21:00}; do
+    [ $(( ((10#${s%:*} - 10#${now%:*}) * 60 + 10#${s#*:} - 10#${now#*:} + 1450) % 1440 )) -le 30 ] && { echo "$s"; return 0; }
+  done
+  return 1
+}
 _gt_lanes_wait() {   # why a timed run should not close the lanes now; empty = every lane job should end in time
-  local l; l=$(python3 "${GATE_LANE_TIME:-$_GT_HERE/lane_time.py}" 2>/dev/null) || l="unknown: no lane times"
+  local l; l=$(_gt_fixed_run) && { echo "the tip gate's $l run comes first"; return; }
+  l=$(python3 "${GATE_LANE_TIME:-$_GT_HERE/lane_time.py}" 2>/dev/null) || l="unknown: no lane times"
   case $l in
     ''|*[!0-9]*) echo "lanes: ${l:-unknown}" ;;
     *) [ "$l" -le "${GATE_TIMED_LANES_S:-300}" ] || echo "lanes: about $l s left" ;;

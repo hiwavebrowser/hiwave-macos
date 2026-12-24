@@ -2,6 +2,7 @@
 """When a timed run may close the lanes, and what it does when it cannot measure: scripts/gate/gate_busy.sh (gate_timed_begin),
 lane_time.py, timed_queue.sh. No cargo, no browser. Run: python3 scripts/tests/test_timed_runs.py"""
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -82,7 +83,7 @@ class Begin(unittest.TestCase):
         env.update(GATE_BUSY_ENV=os.devnull, GATE_BUSY_DIR=str(self.share), HOME=str(self.d), GATE_QUEUE_DIR=str(self.q),
                    GATE_LANE_TIME=str(self.d / "lane_time.py"), GATE_BUSY_QUIET="1", GATE_BUSY_SETTLE="0", GATE_BUSY_POLL="1",
                    GATE_TIMED_PATTERN="nothing-of-%d-runs" % os.getpid(), GATE_TIMED_GIVE_UP_S="3", GATE_TIMED_ASIDE_S="1",
-                   GATE_TIMED_OPEN_MAX_S="3")
+                   GATE_TIMED_OPEN_MAX_S="3", GATE_TIMED_FIXED="")
         env.update({k: str(v) for k, v in kw.items()})
         script = '. "%s"; marks() { (cd "%s"; ls gate.* 2>/dev/null | tr "\\n" " "; echo "$1"); }; %s' % (GATE / "gate_busy.sh", self.share, body)
         p = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=40)
@@ -118,6 +119,29 @@ class Begin(unittest.TestCase):
         p = self.sh("gate_timed_begin a")
         self.assertEqual(p.returncode, 75, p.stdout)
         self.assertNotIn("makes way", p.stdout)
+
+    def test_none_begins_just_before_a_fixed_run_of_the_tip_gate(self):
+        at = lambda minutes: time.strftime("%H:%M", time.localtime(time.time() + 60 * minutes))
+        for minutes, runs in ((18, False), (2, False), (-5, False), (22, True), (-12, True), (300, True)):   # a minute may pass meanwhile
+            with self.subTest(minutes):
+                p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_FIXED="%s %s" % (at(600), at(minutes)))
+                self.assertEqual("MEASURED" in p.stdout, runs, p.stdout + p.stderr)
+                self.assertEqual("the tip gate's %s run comes first" % at(minutes) in p.stdout, not runs, p.stdout)
+        near = {"GATE_TIMED_FIXED": at(10), "GATE_TIMED_OPEN_MAX_S": 30}
+        p = self.sh("gate_timed_begin a", GATE_TIMED_AFTER_TIP=int(time.time()) + 60, **near)
+        self.assertEqual(p.returncode, 75, p.stdout)
+        p = self.sh("_GT_FIRST=$(date +%s); gate_timed_begin a; echo MEASURED", **near)   # a job that measures already goes on
+        self.assertIn("MEASURED", p.stdout)
+        p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_FIRST_BY=int(time.time()) + 20, **near)   # and so does the nightly
+        self.assertIn("MEASURED", p.stdout)
+        (self.q / "a-gate-tip-20261224-1700-day.cmd").write_text("tip.py run --day\nbash timed_queue.sh after-tip\n")
+        p = self.sh("gate_timed_begin a", **near)
+        self.assertEqual(p.returncode, 76, p.stdout)   # and gives it the queue
+
+    def test_the_fixed_runs_are_the_timers(self):
+        import tip
+        text = (GATE / "gate_busy.sh").read_text()
+        self.assertEqual(re.search(r"\$\{GATE_TIMED_FIXED-([^}]*)\}", text)[1].split(), sorted(hm for hm, kind in tip.SLOTS.items() if kind != "periodic"))
 
     def test_a_live_lane_job_is_not_quiet_whatever_it_runs(self):
         run = self.q / "lanes" / "running"
