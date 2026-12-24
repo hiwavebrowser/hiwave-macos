@@ -14,6 +14,7 @@ import http.client
 import json
 import os
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -28,6 +29,18 @@ from wpt_testharness import run_page
 
 HTTP, HTTPS, WS, WSS = [18000, 18001], [18443, 18444], 18002, 18445
 TLS = ssl._create_unverified_context()  # WPT's own certificate, on loopback
+
+
+def port_in_use():
+    """A port of ours that something answers on: another copy's servers, whose pages would be taken for this
+    checkout's. Asked by connecting, as a bind also fails on the closed connections of a run just before."""
+    for port in (*HTTP, *HTTPS, WS, WSS):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=2).close()
+            return port
+        except OSError:
+            pass
+    return None
 
 
 def start_wpt(root):
@@ -55,10 +68,14 @@ def start_wpt(root):
 def stop_wpt(server, config):
     try:
         os.killpg(server.pid, signal.SIGTERM)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):  # it ended by itself (macOS answers with the second)
         pass
     server.wait()
     os.unlink(config)
+    for _ in range(50):  # its processes end a moment after it, and the next run asks for free ports
+        if not port_in_use():
+            break
+        time.sleep(0.2)
 
 
 def ask(url, method="GET", headers=(), body=None):
@@ -105,7 +122,8 @@ class Proxy(BaseHTTPRequestHandler):
         for name, value in headers:
             if name.lower() not in ("content-length", "transfer-encoding", "connection"):
                 self.send_header(name, value)
-        self.send_header("Content-Length", str(len(body)))
+        length = dict((name.lower(), value) for name, value in headers).get("content-length") if self.command == "HEAD" else None
+        self.send_header("Content-Length", length or str(len(body)))
         self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
@@ -134,11 +152,17 @@ def main():
     pages = args.pages + (args.list.read_text(encoding="utf-8").split() if args.list else [])
     if not args.serve and not (pages and args.host and args.output):
         parser.error("--host, --output and pages, or --serve")
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    port = port_in_use()
+    if port:
+        sys.exit(f"port {port} is in use: another copy of this script, or servers one left behind")
+    for name in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
+        signal.signal(name, lambda *_: sys.exit(1))
     server, config = start_wpt(root)
     try:
         ready = urlsplit(url_of("/resources/testharness.js"))
         for _ in range(120):
+            if server.poll() is not None:
+                sys.exit(f"wpt serve did not start: it ended with {server.returncode}")
             if (ask(ready) or [0])[0] == 200 and (ask(urlsplit(url_of("/resources/.https.")))):
                 break
             time.sleep(0.5)
