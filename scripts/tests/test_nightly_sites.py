@@ -130,11 +130,20 @@ class Worse(unittest.TestCase):
         self.assertIsNone(ns.new_break(self.run_site([short], prev=None)[0]))
         self.assertEqual(self.run_site([whole])[1], ["new"])
 
+    def test_an_earlier_binary_that_lost_scripts_gives_no_answer_unless_it_did_well(self):
+        short, whole = {**OK, "words": 0.4, "readable": False}, {**OK, "words": 1.0, "readable": True}
+        for answers, want in (([short, {**short, "refused": 9}], None), ([short, {**whole, "refused": 9}, short], True), ([BAD, BAD, {**BAD, "refused": 9}], None),
+                              ([BAD, BAD, {**OK, "refused": 9}], True), ([BAD, BAD, BAD], False)):
+            self.assertIs(ns.new_break(self.run_site(answers)[0]), want)
+
 
 class Differs(unittest.TestCase):
     def test_a_site_differs_only_where_chrome_loads_it(self):
         self.assertIsNone(ns.differs({"chrome": False, "hiwave": BAD}))
         self.assertIsNone(ns.differs({"skipped": "time limit"}))
+        self.assertIsNone(ns.new_break({"chrome": False, "hiwave": BAD}))
+        self.assertIsNone(ns.new_break({"skipped": "time limit"}))
+        self.assertIs(ns.new_break({"chrome": True, "hiwave": {**OK, "readable": True}}), False)
         self.assertIsNone(ns.differs({"chrome": True, "hiwave": {**OK, "readable": True}}))
         self.assertEqual(ns.differs({"chrome": True, "hiwave": BAD}), "does not load")
         self.assertEqual(ns.differs({"chrome": True, "hiwave": {**OK, "refused": 3}}), "3 scripts refused")
