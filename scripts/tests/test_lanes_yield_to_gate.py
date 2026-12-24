@@ -92,6 +92,24 @@ class LanesYieldToGate(unittest.TestCase):
         p = self.queue / "lanes" / "lanes.log"
         return p.read_text() if p.exists() else ""
 
+    def test_a_running_full_check_is_named_for_the_ci_runners_and_a_worker_job_is_not(self):
+        share = self.tmp / "share"
+        share.mkdir()
+        self.start()
+        self.assertTrue(self.started(15))
+        self.assertFalse((share / "gate.full").exists())
+        (self.queue / "lanes" / "smk-pr1-0123abcd.cmd").write_text("sleep 8\n")
+        end = time.time() + 30
+        while time.time() < end and not (share / "gate.full").exists():
+            time.sleep(0.2)
+        name, _, pid = (share / "gate.full").read_text().split()
+        self.assertEqual(name, "smk-pr1-0123abcd")
+        os.kill(int(pid), 0)   # what the hook looks for
+        end = time.time() + 30
+        while time.time() < end and (share / "gate.full").exists():
+            time.sleep(0.2)
+        self.assertFalse((share / "gate.full").exists())
+
     def test_no_lane_job_starts_while_the_smokes_window_holds_gate_smoke(self):
         share = self.tmp / "share"
         share.mkdir()
@@ -111,6 +129,35 @@ class LanesYieldToGate(unittest.TestCase):
             f.write("EXIT 0 2026-12-18 11:53:35\n")
         self.serial("done a-gate256 rc=0")
         self.assertTrue(self.started(15), "the lane job did not start after the gate ended")
+
+    def test_no_lane_job_starts_while_a_fixed_tip_run_is_due_and_an_idle_one_holds_nothing(self):
+        """The due run waits behind another serial job; the lanes start nothing until it has run (owner 2026-12-24)."""
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run viz-1")
+        due = self.queue / "a-gate-tip-20261224-1700-day.cmd"
+        due.write_text("true\n")
+        self.start()
+        self.assertFalse(self.started(8), "a lane job started while a tip run was due")
+        self.assertIn("holding: a-gate-tip-20261224-1700-day is due", self.lanes_log())
+        due.rename(self.queue / "a-gate-tip-20261224-1750-idle.cmd")
+        self.assertTrue(self.started(15), "the lane job did not start beside a waiting idle run")
+
+    def test_the_running_checks_shards_start_while_a_tip_run_waits_for_it(self):
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate-tip-20261224-1700-day")
+        (self.queue / "done" / "a-gate-tip-20261224-1700-day.log").write_text("[2026-12-24 17:00:00] waits for smk-pr1-0123abcd\n")
+        shard = "smoke1-0123abcd-01234567-rustkit-engine-s0"
+        (self.queue / "lanes" / (shard + ".cmd")).write_text("true\n")
+        self.start()
+        deadline = time.time() + 15
+        while time.time() < deadline and not (self.queue / "done" / (shard + ".log")).exists():
+            time.sleep(0.2)
+        self.assertTrue((self.queue / "done" / (shard + ".log")).exists(), self.lanes_log())
+        self.assertFalse(self.started(4), "a worker job started beside a tip run")
+
+    def test_a_due_tip_run_nobody_can_start_does_not_hold_the_lanes(self):
+        self.serial("runner start pid 999999 (tty none)")
+        (self.queue / "a-gate-tip-20261224-1700-day.cmd").write_text("true\n")
+        self.start()
+        self.assertTrue(self.started(15), "a dead serial runner's queue held the lanes")
 
     def test_the_whole_log_is_read_once_however_many_polls_a_hold_lasts(self):
         # Delta R2 6414930895 on #2056: each poll reads the last 200 lines; the runner's start line, when older,
