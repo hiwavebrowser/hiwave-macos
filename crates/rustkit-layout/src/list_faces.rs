@@ -279,6 +279,10 @@ impl ListFaces {
     }
 
     fn system(&self, cluster: &[char], primary: &CTFont) -> Option<Vec<ListedGlyph>> {
+        // The system answers with the font itself for a letter it has.
+        if glyph_for(primary, cluster[0]).is_some() {
+            return None;
+        }
         let (font, _) = rustkit_text::macos::fallback_face_for(primary, cluster[0])?;
         glyphs_in(&font, cluster, |_| true)?;
         let size = f32::from_bits(self.key.size);
