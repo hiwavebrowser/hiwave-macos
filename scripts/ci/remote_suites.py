@@ -25,6 +25,8 @@ import time
 import uuid
 from pathlib import Path
 
+from test_programs import cut_short
+
 REPO = "hiwavebrowser/hiwave-macos"
 WORKFLOW = "remote-suites.yml"
 # The gate's arguments for crates whose plain `cargo test -p` is not the suite (scripts/gate/stages.py).
@@ -309,6 +311,8 @@ def parse(text):
                 r["short"] = "the parts ran %d tests, the list has %s" % (ran, " and ".join(numbers))
             elif len(set(sums)) > 1:
                 r["short"] = "the parts had different lists of %d tests" % ran
+        # A program that ended with exit code 0 before its result: cargo reports success, with tests missing.
+        r["short"] = "; ".join([r["short"]] * bool(r["short"]) + cut_short(body) * (r["test_rc"] is not None))
         r["passed"] -= len(r["skipped"])
         no_gpu = [n for n, why in r["skipped"].items() if re.search(r"(?i)gpu|adapter|no engine", why)]
         if linux and no_gpu and not r["short"]:
