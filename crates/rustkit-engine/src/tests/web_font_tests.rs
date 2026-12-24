@@ -838,7 +838,8 @@ fn a_declared_web_font_is_the_face_the_text_is_measured_in() {
 /// `line-height: normal` is the web font's once it has arrived, not the fallback's the first layout
 /// measured. Chrome 148 at 20px: 20 for Ahem (0.8 + 0.2), 32 for TallProbe (1.2 + 0.4); Times, the
 /// fallback, is 23. A line with two faces holds both: Ahem beside TallProbe 32, and Ahem with an
-/// emoji only Apple Color Emoji has 29.
+/// emoji only Apple Color Emoji has 29. macOS: Linux has one flat line height for every font.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_normal_line_height_is_the_web_fonts_once_it_arrives() {
     use crate::script_net_tests::serve_byte_routes;
@@ -866,10 +867,8 @@ p { margin: 0; font-size: 20px; font-family: LineAhem, serif; }
     };
     let web = heights("['a','t','both']");
     assert!(web.contains("20,32,32"), "Chrome 148: 20,32,32; ours {web}");
-    if cfg!(target_os = "macos") {
-        let emoji = heights("['emoji']");
-        assert!(emoji.contains("29"), "Chrome 148: 29; ours {emoji}");
-    }
+    let emoji = heights("['emoji']");
+    assert!(emoji.contains("29"), "Chrome 148: 29; ours {emoji}");
 }
 
 /// A variable web face is drawn at the weight asked for, held to the range its rule declares.
