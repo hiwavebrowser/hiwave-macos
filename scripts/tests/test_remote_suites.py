@@ -233,12 +233,12 @@ class RemoteSuites(unittest.TestCase):
         p = rs.plan(["rustkit-css", "rustkit-net", "rustkit-engine:a", "rustkit-engine:b::c", "rustkit-css",
                      "rustkit-engine", "hiwave-app"])
         self.assertEqual([[s["id"] for s in j["suites"]] for j in p["linux"]],
-                         [["rustkit-css", "rustkit-net", "rustkit-engine-a+b-c"], ["rustkit-engine.1of2"], ["rustkit-engine.2of2"]])
-        self.assertEqual([s["part"] for j in p["linux"][1:] for s in j["suites"]], ["1/2", "2/2"])
+                         [["rustkit-css", "rustkit-net", "rustkit-engine-a+b-c"], ["rustkit-engine.1of3"], ["rustkit-engine.2of3"], ["rustkit-engine.3of3"]])
+        self.assertEqual([s["part"] for j in p["linux"][1:] for s in j["suites"]], ["1/3", "2/3", "3/3"])
         (alone,) = rs.plan(["rustkit-engine@mac"])["mac"]
         self.assertNotIn("part", alone["suites"][0])
         self.assertEqual(p["linux"][0]["suites"][2]["filter"], "a b::c")
-        self.assertEqual([j["draws"] for j in p["linux"]], [True] * 3)
+        self.assertEqual([j["draws"] for j in p["linux"]], [True] * 4)
         self.assertEqual([[s["id"] for s in j["suites"]] for j in p["mac"]], [["hiwave-app"]])
         self.assertFalse(rs.plan(["rustkit-css"])["linux"][0]["draws"])
 
@@ -379,6 +379,7 @@ class RemoteSuites(unittest.TestCase):
         # A failure is not hidden behind a suite that has no result.
         self.assertEqual(self.judged({js: log((HEAD, ["a"]), job=js, crate=js)}, both), "RED rustkit-css: no result; rustkit-js: 1 failed")
 
+    @mock.patch.object(rs, "PARTS", 2)
     @mock.patch.object(rs, "not_judged", dict)  # these logs have none of the listed tests
     def test_a_suite_in_parts_is_one_suite_and_every_listed_test_ran_in_one_of_them(self):
         engine = "rustkit-engine"
@@ -452,6 +453,56 @@ class RemoteSuites(unittest.TestCase):
         self.assertEqual(got.stdout, "running 4 tests\ntest m::a ... ok\ntest m::b ... ok\ntest m::c ... FAILED\ntest m::d ... ok\n\n"
                          "##RS skipped m::a SKIPPED canvas_gpu: no GPU adapter\n##RS skipped m::d HIWAVE_GC_POLICY is set: skipped (x)\n"
                          + said[said.index("failures:"):])
+
+    def workflow_step(self):
+        """(the shell of the workflow's Run step, {the programs in its env})"""
+        lines = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8").splitlines()
+        lines = lines[next(i for i, l in enumerate(lines) if l == "      - name: Run"):]
+
+        def block(head):
+            at = next(i for i, l in enumerate(lines) if l.strip() == head)
+            deep = len(lines[at]) - len(lines[at].lstrip()) + 2
+            end = next(i for i in range(at + 1, len(lines)) if lines[i].strip() and not lines[i].startswith(" " * deep))
+            return [line[deep:] for line in lines[at + 1:end]]
+        return "\n".join(block("run: |")), {name: " ".join(block(name + ": >-")) for name in ("GUARD", "SKIPS")}
+
+    def test_a_suite_past_its_limit_is_stopped_and_names_the_tests_that_ran(self):
+        shell, programs = self.workflow_step()
+        self.assertIn("stop=$((SECONDS + 55 * 60))", shell)
+        cargo = """#!/bin/bash
+case "$*" in *--no-run*) exit 0;; *--list*) for t in a b c d e f g h i j k l; do echo "m::$t: test"; done;;
+*) echo '     Running unittests src/lib.rs (x)'; echo 'test m::a ... ok'; echo 'test m::c ... FAILED'; [ -z "$SLOW" ] || echo "test m::d has been running for over 60 seconds"
+   [ -z "$FLOOD" ] || yes chatter | head -200; [ -z "$DONE" ] || exit 0; sleep 60 & sleep 60;; esac"""
+        two = {"TIME": "2", "SLOW": ""}
+        full = "MemTotal: 16000000 kB\nMemAvailable: %d kB\nSwapTotal: 4000000 kB\nSwapFree: %d kB\n"
+        for what, env, why, running in (
+                ("its time is over", two, "timed out", "m::b m::d m::e"),
+                ("a test cargo called slow comes first", dict(two, SLOW="1"), "timed out", "m::d"),
+                ("the machine is full", {"TIME": "50", "MEM": full % (900000, 200000)}, "out of memory", "m::b m::d m::e"),
+                ("the memory is full and the swap is not", dict(two, MEM=full % (900000, 3000000)), "timed out", "m::b m::d m::e"),
+                ("a test writes without end", {"TIME": "50", "FLOOD": "1", "MEM": full % (9000000, 0)}, "too much output", "m::b m::d m::e"),
+                ("it ends by itself", {"TIME": "50", "DONE": "1", "MEM": full % (9000000, 0)}, None, None)):
+            with tempfile.TemporaryDirectory() as d:
+                for name, text in (("git", "#!/bin/bash"), ("nproc", "#!/bin/bash\necho 3"), ("cargo", cargo)):
+                    (Path(d) / name).write_text(text + "\n")
+                    (Path(d) / name).chmod(0o755)
+                (Path(d) / "mem").write_text(env.get("MEM", ""))
+                job = {"id": "x", "suites": [{"id": "rustkit-css", "crate": "rustkit-css", "args": "", "filter": "", "part": None}]}
+                got = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", shell.replace("55 * 60", env["TIME"])], cwd=d, capture_output=True, text=True, timeout=30,
+                    env={"PATH": d + ":/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin", "RUNNER_TEMP": d, "JOB": json.dumps(job), "RED": "", "SHA": HEAD, "OLD": "200001010000",
+                         "GITHUB_RUN_ID": RUN, "RUNNER_OS": "Linux", "GITHUB_STEP_SUMMARY": "/dev/null", "MEMINFO": d + "/mem",
+                         "SLOW": env.get("SLOW", ""), "FLOOD": env.get("FLOOD", ""), "DONE": env.get("DONE", ""),
+                         **programs, "GUARD": programs["GUARD"].replace("3e8", "1000")})
+                self.assertEqual(got.returncode, 0, got.stderr)
+                code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": (Path(d) / "out" / "rustkit-css.txt").read_text()})
+                self.assertEqual("##RS memory and swap least" in got.stdout, "MEM" in env, what)
+            if why:
+                self.assertEqual(self.posted, {("hosted rustkit-css", HEAD): ("failure", "%s; running then: %s" % (why, running))}, what + text)
+                self.assertEqual(code, 2, text)
+                self.assertIn("    FAILED m::c\n    STOPPED, %s; running then: %s\n" % (why, running), text)
+            else:
+                self.assertNotIn("STOPPED", text)
 
     def test_the_workflow_gives_each_listed_name_to_one_part(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8")
