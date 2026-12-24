@@ -3598,7 +3598,16 @@ fn layout_grid_pass(
                         // one, against the item's definite height; `auto`
                         // when the item has none (the arm below).
                         l if percent_resolved => {
-                            grandchild.length_to_px(l, grid_item_height).max(0.0)
+                            let h = grandchild.length_to_px(l, grid_item_height).max(0.0);
+                            // `box-sizing: border-box`: the percentage is the
+                            // border box (a padded `height: 100%` child of a
+                            // 40px row is 40 tall in Chrome 148, not 60).
+                            if grandchild.style.box_sizing == BoxSizing::BorderBox {
+                                let d = &grandchild.dimensions;
+                                (h - (d.padding.top + d.padding.bottom + d.border.top + d.border_with_gutter().bottom)).max(0.0)
+                            } else {
+                                h
+                            }
                         }
                         rustkit_css::Length::Px(h) => *h,
                         // For auto height, the height its children gave it.

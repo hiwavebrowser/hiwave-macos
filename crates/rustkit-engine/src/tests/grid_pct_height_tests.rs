@@ -135,12 +135,13 @@ fn the_second_pass_keeps_the_rows_of_the_first_as_in_chrome() {
 /// on the ratio:
 /// - percentage children that already have their height (`Fits`) and the chain
 ///   beside the percentage child (`Beside`): no extra work (within 5%);
-/// - children that must grow at every level (`Grows`): at most 1.5 times;
-/// - second passes nested in one another (`Deep`): at most 5 times, and the
-///   ratio stops growing once the nesting reaches the cap of 4 (from 10 to 12
-///   levels it grows by no more than 15%). Each nested second pass lays its
-///   subtree out once more, so without the cap the ratio would grow with the
-///   depth.
+/// - children that must grow at every level (`Grows`, whose `display: grid`
+///   percentage children are measured as `auto` grids, so their second passes
+///   nest too) and second passes nested in one another (`Deep`): at most 5
+///   times, and the ratio stops growing once the nesting reaches the cap of 4
+///   (from 10 to 12 levels it grows by no more than 15%). Each nested second
+///   pass lays its subtree out once more, so without the cap the ratio would
+///   grow with the depth.
 #[test]
 fn nested_percent_grids_cost_a_bounded_share_of_the_page_without_the_second_pass() {
     use rustkit_layout::grid::{percent_passes_capped_for_test, percent_reruns_for_test, set_percent_second_pass_for_test};
@@ -166,8 +167,7 @@ fn nested_percent_grids_cost_a_bounded_share_of_the_page_without_the_second_pass
         for nest in [Nest::Fits, Nest::Grows, Nest::Beside, Nest::Deep] {
             let bound = match nest {
                 Nest::Fits | Nest::Beside => 1.05,
-                Nest::Grows => 1.5,
-                Nest::Deep => 5.0,
+                Nest::Grows | Nest::Deep => 5.0,
             };
             let mut ratios = Vec::new();
             for levels in [3, 6, 10, 12] {
@@ -183,8 +183,8 @@ fn nested_percent_grids_cost_a_bounded_share_of_the_page_without_the_second_pass
                 ratios.push((levels, ratio));
             }
             let at = |l: usize| ratios.iter().find(|r| r.0 == l).map_or(0.0, |r| r.1);
-            if matches!(nest, Nest::Deep) && at(12) > at(10) * 1.15 {
-                over.push(format!("memo {memo:?} Deep: {:.2}x at 10 levels, {:.2}x at 12: the cap does not hold the ratio", at(10), at(12)));
+            if matches!(nest, Nest::Grows | Nest::Deep) && at(12) > at(10) * 1.15 {
+                over.push(format!("memo {memo:?} {nest:?}: {:.2}x at 10 levels, {:.2}x at 12: the cap does not hold the ratio", at(10), at(12)));
             }
         }
     }
