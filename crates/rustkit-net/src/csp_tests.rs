@@ -216,6 +216,20 @@ fn an_inherited_policy_is_a_copy() {
     assert_eq!((parent.len(), child.len()), (2, 2));
 }
 
+#[test]
+fn frame_ancestors_is_every_enforced_policys_to_refuse() {
+    let says = |headers: &[(&'static str, &str)], ancestors: &[&str]| {
+        let ancestors: Vec<Option<Url>> = ancestors.iter().map(|a| Url::parse(a).ok()).collect();
+        csp("http://page.test/", headers).frame_ancestors(&ancestors)
+    };
+    let (enforced, reported) = ("content-security-policy", "content-security-policy-report-only");
+    assert_eq!(says(&[(enforced, "img-src 'none'"), (reported, "frame-ancestors 'none'")], &["http://a.test/"]), None);
+    assert_eq!(says(&[(enforced, "frame-ancestors a.test")], &["http://a.test/deep/page?q"]), Some(true));
+    assert_eq!(says(&[(enforced, "frame-ancestors a.test")], &["http://a.test/", "http://b.test/"]), Some(false));
+    assert_eq!(says(&[(enforced, "frame-ancestors *, frame-ancestors b.test")], &["http://a.test/"]), Some(false));
+    assert_eq!(says(&[(enforced, "frame-ancestors *")], &["opaque"]), Some(false));
+}
+
 mod loading {
     use super::*;
     use crate::{LoaderConfig, NetError, Request, ResourceLoader};

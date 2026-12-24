@@ -199,6 +199,20 @@ impl Csp {
         self.note_script(url, &element);
     }
 
+    /// What `frame-ancestors` says of a response from this document's URL in a frame whose ancestors are at
+    /// `ancestors` (`None`: an opaque origin): every enforced policy that has it has to match each of them.
+    /// `None` when no enforced policy has it, and `X-Frame-Options` is to be asked.
+    pub fn frame_ancestors(&self, ancestors: &[Option<Url>]) -> Option<bool> {
+        let policies = self.policies();
+        let mut lists = policies.iter().filter(|p| !p.report_only).filter_map(|p| p.list(&["frame-ancestors"])).peekable();
+        lists.peek()?;
+        // An ancestor is matched as its origin, whose path is "/".
+        let origin = |url: &Url| url.join("/").unwrap_or_else(|_| url.clone());
+        Some(lists.all(|list| {
+            ancestors.iter().all(|a| a.as_ref().is_some_and(|url| list.names(&origin(url), false, &self.page)))
+        }))
+    }
+
     /// Whether every enforced policy lets `url` be asked for as `directive`. `redirected`: this is a later
     /// hop, whose path is not compared.
     pub fn check(
@@ -293,6 +307,11 @@ impl SourceList {
                 return !element.parser_inserted;
             }
         }
+        self.names(url, redirected, page)
+    }
+
+    /// Whether `*`, `'self'` or a scheme or host of the list matches `url`.
+    fn names(&self, url: &Url, redirected: bool, page: &Url) -> bool {
         if self.any && (matches!(url.scheme(), "http" | "https" | "ws" | "wss") || url.scheme() == page.scheme()) {
             return true;
         }
