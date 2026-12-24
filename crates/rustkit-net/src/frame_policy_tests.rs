@@ -48,7 +48,8 @@ fn every_header_case_is_shown_or_refused_as_in_chrome() {
         let values = |wanted: &str| -> Vec<&str> {
             headers.iter().filter(|(n, _)| n == wanted).map(|(_, v)| v.as_str()).collect()
         };
-        let got = frame_embedding(&origin(leaf), &ancestors, &values("content-security-policy"), &values("x-frame-options"));
+        let (parent, above) = ancestors.split_first().expect("a framed document has a parent");
+        let got = frame_embedding(&origin(leaf), parent, above, &values("content-security-policy"), &values("x-frame-options"));
         let chrome = case["loaded"].as_bool().expect("loaded");
         if chrome { shown += 1 } else { refused += 1 }
         if got.is_allowed() != chrome {
@@ -63,11 +64,10 @@ fn every_header_case_is_shown_or_refused_as_in_chrome() {
 #[test]
 fn the_refusing_header_is_named() {
     let (a, b) = (origin("a.test"), origin("b.test"));
-    let up = [a.clone()];
-    assert_eq!(frame_embedding(&b, &up, &[], &["DENY"]), FrameEmbedding::RefusedByXFrameOptions);
-    assert_eq!(frame_embedding(&b, &up, &["frame-ancestors 'none'"], &[]), FrameEmbedding::RefusedByFrameAncestors);
-    assert_eq!(frame_embedding(&b, &up, &["frame-ancestors 'none'"], &["DENY"]), FrameEmbedding::RefusedByFrameAncestors);
-    assert_eq!(frame_embedding(&b, &up, &[], &[]), FrameEmbedding::Allowed);
+    assert_eq!(frame_embedding(&b, &a, &[], &[], &["DENY"]), FrameEmbedding::RefusedByXFrameOptions);
+    assert_eq!(frame_embedding(&b, &a, &[], &["frame-ancestors 'none'"], &[]), FrameEmbedding::RefusedByFrameAncestors);
+    assert_eq!(frame_embedding(&b, &a, &[], &["frame-ancestors 'none'"], &["DENY"]), FrameEmbedding::RefusedByFrameAncestors);
+    assert_eq!(frame_embedding(&b, &a, &[], &[], &[]), FrameEmbedding::Allowed);
 }
 
 /// An ancestor with an opaque origin (a sandboxed or `data:` document) matches no source, and is
@@ -75,9 +75,76 @@ fn the_refusing_header_is_named() {
 #[test]
 fn an_opaque_ancestor_matches_no_source() {
     let b = origin("b.test");
-    let opaque = [Origin::Opaque("sandbox".into())];
-    assert!(!frame_embedding(&b, &opaque, &["frame-ancestors *"], &[]).is_allowed());
-    assert!(!frame_embedding(&b, &opaque, &["frame-ancestors 'self'"], &[]).is_allowed());
-    assert!(!frame_embedding(&b, &opaque, &[], &["SAMEORIGIN"]).is_allowed());
-    assert!(frame_embedding(&b, &opaque, &[], &[]).is_allowed());
+    let opaque = Origin::Opaque("sandbox".into());
+    assert!(!frame_embedding(&b, &opaque, &[], &["frame-ancestors *"], &[]).is_allowed());
+    assert!(!frame_embedding(&b, &opaque, &[], &["frame-ancestors 'self'"], &[]).is_allowed());
+    assert!(!frame_embedding(&b, &opaque, &[], &[], &["SAMEORIGIN"]).is_allowed());
+    assert!(frame_embedding(&b, &opaque, &[], &[], &[]).is_allowed());
+}
+
+fn at(url: &str) -> Origin {
+    Origin::from_url(&Url::parse(url).expect("url"))
+}
+
+/// A source's scheme and port are matched together. Each row is one of the oracle file's `tls-*`,
+/// `plain-*` and `mixed-*` cases (Chrome 148), written out so a failure names the row.
+#[test]
+fn a_scheme_and_a_port_are_upgraded_together_or_not_at_all() {
+    // (response, ancestor, source, shown)
+    let rows = [
+        ("https://b.test", "https://a.test:8443", "http://a.test:8443", false),
+        ("https://b.test", "https://a.test:8443", "https://a.test:8443", true),
+        ("https://b.test", "https://a.test:8443", "http://a.test", false),
+        ("https://b.test", "https://a.test:8443", "http://a.test:*", true),
+        ("https://b.test", "https://a.test:8443", "a.test", false),
+        ("https://b.test", "https://a.test", "http://a.test:443", false),
+        ("https://b.test", "https://a.test", "http://a.test:80", true),
+        ("https://b.test", "https://a.test", "http://a.test", true),
+        ("https://b.test", "https://a.test", "http://a.test:*", true),
+        ("https://b.test", "https://a.test", "https://a.test:80", false),
+        ("https://b.test", "https://a.test", "a.test:80", false),
+        ("https://b.test", "https://a.test", "a.test:443", true),
+        ("http://b.test", "http://a.test", "https://a.test", false),
+        ("http://b.test", "http://a.test", "a.test:443", false),
+        ("http://b.test", "http://a.test", "http://a.test:80", true),
+        // A source without a scheme takes the response's, here `http`.
+        ("http://a.test", "https://a.test", "a.test", true),
+        ("http://a.test", "https://a.test", "a.test:80", true),
+        ("http://a.test", "https://a.test", "a.test:443", false),
+        ("http://a.test:8080", "https://a.test:8443", "a.test", false),
+        // `'self'` is the response's origin as a source.
+        ("http://a.test", "https://a.test", "'self'", true),
+        ("http://a.test:8443", "https://a.test:8443", "'self'", false),
+        ("https://b.test", "https://a.test", "'self'", false),
+        ("https://a.test", "https://a.test", "'self'", true),
+    ];
+    let mut wrong = Vec::new();
+    for (response, ancestor, source, shown) in rows {
+        let policy = format!("frame-ancestors {source}");
+        let got = frame_embedding(&at(response), &at(ancestor), &[], &[&policy], &[]);
+        if got.is_allowed() != shown {
+            wrong.push(format!("{response} under {ancestor} with `{source}`: {got:?}, Chrome {}", if shown { "shows it" } else { "refuses it" }));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `X-Frame-Options: SAMEORIGIN` compares origins exactly: no upgrade from `http` to `https`.
+#[test]
+fn x_frame_options_sameorigin_takes_no_upgrade() {
+    assert!(!frame_embedding(&at("http://a.test"), &at("https://a.test"), &[], &[], &["SAMEORIGIN"]).is_allowed());
+    assert!(frame_embedding(&at("https://a.test"), &at("https://a.test"), &[], &[], &["SAMEORIGIN"]).is_allowed());
+    // A trailing comma adds an empty token, and `sameorigin` beside another token refuses.
+    assert!(!frame_embedding(&at("https://a.test"), &at("https://a.test"), &[], &[], &["SAMEORIGIN,"]).is_allowed());
+}
+
+/// Every ancestor is checked: the parent and each document above it.
+#[test]
+fn the_parent_and_every_document_above_it_must_match() {
+    let (a, b, c) = (at("https://a.test"), at("https://b.test"), at("https://c.test"));
+    let policy = ["frame-ancestors https://b.test"];
+    assert!(frame_embedding(&c, &b, &[], &policy, &[]).is_allowed());
+    assert!(!frame_embedding(&c, &b, &[a.clone()], &policy, &[]).is_allowed());
+    assert!(!frame_embedding(&c, &a, &[b.clone()], &policy, &[]).is_allowed());
+    assert!(frame_embedding(&c, &b, &[b.clone()], &policy, &[]).is_allowed());
 }

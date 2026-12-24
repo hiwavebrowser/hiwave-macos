@@ -19,6 +19,13 @@
 //!   `sameorigin` or `allowall` refuse; `sameorigin` needs every ancestor to
 //!   be same-origin with the response; anything else (`ALLOW-FROM`, an
 //!   unknown word) allows.
+//! - A source's scheme and port are matched together, as Chrome's
+//!   `CheckCSPSource` does: `http` covers an `https` ancestor only where the
+//!   port can follow it (no port, `*`, or 80 against 443), and port 80 covers
+//!   443 only where the scheme is upgraded too. `'self'` is the response's
+//!   origin read as such a source, so an `http` response on port 80 may be
+//!   framed by the `https` document of its host on 443. `X-Frame-Options`
+//!   compares origins exactly.
 
 use crate::security::Origin;
 
@@ -40,25 +47,28 @@ impl FrameEmbedding {
     }
 }
 
-/// Whether a response from `response` may be shown in a frame whose ancestors
-/// are `ancestors` (the parent first, the top-level document last).
+/// Whether a response from `response` may be shown in a frame of the document
+/// `parent`, whose own ancestors are `above` (nearest first, the top-level
+/// document last; empty when the parent is the top-level document).
 ///
 /// `csp` holds the value of every `Content-Security-Policy` header of the
 /// response (not the report-only ones); `x_frame_options` the value of every
 /// `X-Frame-Options` header.
 pub fn frame_embedding(
     response: &Origin,
-    ancestors: &[Origin],
+    parent: &Origin,
+    above: &[Origin],
     csp: &[&str],
     x_frame_options: &[&str],
 ) -> FrameEmbedding {
+    let ancestors = || std::iter::once(parent).chain(above);
     let mut has_frame_ancestors = false;
     for policy in csp.iter().flat_map(|value| value.split(',')) {
         let Some(sources) = frame_ancestors_of(policy) else {
             continue;
         };
         has_frame_ancestors = true;
-        if !ancestors.iter().all(|a| sources.iter().any(|s| s.matches(a, response))) {
+        if !ancestors().all(|a| sources.iter().any(|s| s.matches(a, response))) {
             return FrameEmbedding::RefusedByFrameAncestors;
         }
     }
@@ -80,7 +90,7 @@ pub fn frame_embedding(
     if tokens.len() > 1 && (has("sameorigin") || has("allowall")) {
         return FrameEmbedding::RefusedByXFrameOptions;
     }
-    if has("sameorigin") && !ancestors.iter().all(|a| a.same_origin(response)) {
+    if has("sameorigin") && !ancestors().all(|a| a.same_origin(response)) {
         return FrameEmbedding::RefusedByXFrameOptions;
     }
     FrameEmbedding::Allowed
@@ -142,10 +152,62 @@ fn default_port(scheme: &str) -> Option<u16> {
     }
 }
 
-/// Whether a source's scheme `wanted` covers a URL's scheme `actual`: the
-/// same scheme, or the secure form of it (`http` covers `https`).
-fn scheme_covers(wanted: &str, actual: &str) -> bool {
-    wanted == actual || matches!((wanted, actual), ("http", "https") | ("ws", "wss") | ("ws", "https") | ("ws", "http") | ("wss", "https"))
+/// How a source's scheme or port covers a URL's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    No,
+    /// The same scheme, or the port the source names.
+    Exact,
+    /// The secure form of the source's: `http` for `https`, `ws` for `wss`, port 80 for 443.
+    Upgrade,
+    /// A port the source leaves open: `*`, or none where the URL is on its scheme's default port.
+    AnyPort,
+}
+
+/// How a source's scheme `wanted` covers a URL's scheme `actual`.
+fn scheme_cover(wanted: &str, actual: &str) -> Cover {
+    if wanted == actual {
+        Cover::Exact
+    } else if matches!((wanted, actual), ("http", "https") | ("ws", "wss")) {
+        Cover::Upgrade
+    } else {
+        Cover::No
+    }
+}
+
+/// How a source's port covers a URL's port `actual`. `source_scheme` is the
+/// scheme the source itself names, if any: with no port, its default port is
+/// the source's.
+fn port_cover(port: PortPattern, source_scheme: Option<&str>, actual: Option<u16>, actual_scheme: &str) -> Cover {
+    let actual = actual.or_else(|| default_port(actual_scheme));
+    let named = match port {
+        PortPattern::Any => return Cover::AnyPort,
+        PortPattern::Number(n) => Some(n),
+        PortPattern::Default => None,
+    };
+    if named.is_some() && named == actual {
+        return Cover::Exact;
+    }
+    if named.is_none() && actual == default_port(actual_scheme) {
+        return Cover::AnyPort;
+    }
+    let named = named.or_else(|| source_scheme.and_then(default_port));
+    if named == Some(80) && actual == Some(443) {
+        return Cover::Upgrade;
+    }
+    Cover::No
+}
+
+/// Whether a scheme and a port cover a URL together: an upgraded scheme needs
+/// a port that can follow it, and an upgraded port an upgraded scheme.
+fn covers_together(scheme: Cover, port: Cover) -> bool {
+    if scheme == Cover::No || port == Cover::No {
+        return false;
+    }
+    if scheme == Cover::Upgrade && port == Cover::Exact {
+        return false;
+    }
+    !(port == Cover::Upgrade && scheme != Cover::Upgrade)
 }
 
 fn is_scheme(s: &str) -> bool {
@@ -219,19 +281,30 @@ impl AncestorSource {
             Origin::Opaque(_) => None,
         };
         match self {
-            AncestorSource::SelfOrigin => ancestor.same_origin(own),
+            // The response's origin, read as a source with its scheme, host and port.
+            AncestorSource::SelfOrigin => {
+                let Origin::Tuple { scheme, host, port } = own else {
+                    return false;
+                };
+                let Some(port) = port.or_else(|| default_port(scheme)) else {
+                    return ancestor.same_origin(own);
+                };
+                host.eq_ignore_ascii_case(a_host)
+                    && covers_together(
+                        scheme_cover(scheme, a_scheme),
+                        port_cover(PortPattern::Number(port), Some(scheme), *a_port, a_scheme),
+                    )
+            }
             AncestorSource::Star => {
                 matches!(a_scheme.as_str(), "http" | "https" | "ws" | "wss") || own_scheme == Some(a_scheme.as_str())
             }
-            AncestorSource::Scheme(scheme) => scheme_covers(scheme, a_scheme),
+            AncestorSource::Scheme(scheme) => scheme_cover(scheme, a_scheme) != Cover::No,
             AncestorSource::Host { scheme, host, port, path } => {
                 // The source's scheme, or the response's own when it names none.
-                let scheme_ok = match (scheme.as_deref(), own_scheme) {
-                    (Some(wanted), _) => scheme_covers(wanted, a_scheme),
-                    (None, Some(own)) => scheme_covers(own, a_scheme),
-                    (None, None) => false,
+                let Some(wanted) = scheme.as_deref().or(own_scheme) else {
+                    return false;
                 };
-                if !scheme_ok {
+                if !covers_together(scheme_cover(wanted, a_scheme), port_cover(*port, scheme.as_deref(), *a_port, a_scheme)) {
                     return false;
                 }
                 let a_host = a_host.to_ascii_lowercase();
@@ -244,16 +317,8 @@ impl AncestorSource {
                             && a_host.as_bytes()[a_host.len() - parent.len() - 1] == b'.'
                     }
                 };
-                if !host_ok {
-                    return false;
-                }
-                let port_ok = match port {
-                    PortPattern::Any => true,
-                    PortPattern::Number(n) => *a_port == Some(*n),
-                    PortPattern::Default => *a_port == default_port(a_scheme),
-                };
                 // An ancestor is matched as its origin, whose path is "/".
-                port_ok && (path.is_empty() || path == "/")
+                host_ok && (path.is_empty() || path == "/")
             }
         }
     }
