@@ -1273,6 +1273,12 @@ impl RustKitView {
         shift: bool,
         alt: bool,
     ) -> bool {
+        self.handle_text_key_with(key_code, key, (ctrl, shift, alt, false))
+    }
+
+    /// [`Self::handle_text_key`] with Cmd told apart from Ctrl: `mods` is (ctrl, shift, alt, meta).
+    pub fn handle_text_key_with(&self, key_code: u32, key: &str, mods: (bool, bool, bool, bool)) -> bool {
+        let (ctrl, shift, alt, meta) = mods;
         if self.content.is_some() {
             // The page scrolls an unhandled key itself. Returning before
             // the reply arrives tells the window not to scroll as well.
@@ -1283,6 +1289,7 @@ impl RustKitView {
                 ctrl,
                 shift,
                 alt,
+                meta,
                 reply,
             }));
             return true;
@@ -1294,6 +1301,7 @@ impl RustKitView {
                 ctrl,
                 shift,
                 alt,
+                meta,
                 reply,
             })
         })
@@ -1339,13 +1347,14 @@ impl RustKitView {
     /// and this is the URL to navigate to when its form submits. `None`
     /// when there is no form, a listener cancelled, or the form is not a
     /// GET.
-    pub fn form_submit_url(&self, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
+    pub fn form_submit_url(&self, mods: (bool, bool, bool, bool)) -> Option<String> {
         if self.content.is_some() {
             // Enter is a key. The page submits the focused form and emits
             // NavigateRequested; this does not wait for that URL.
             return None;
         }
-        self.ask(|reply| PageCmd::Input(PageInput::FormSubmit { ctrl, shift, alt, reply }))
+        let (ctrl, shift, alt, meta) = mods;
+        self.ask(|reply| PageCmd::Input(PageInput::FormSubmit { ctrl, shift, alt, meta, reply }))
             .flatten()
     }
 

@@ -101,13 +101,13 @@ impl Engine {
     /// form, a listener cancelled, or the form is not a GET to this view.
     /// A page without script submits as before.
     pub fn submit_focused_form(&mut self, id: EngineViewId) -> Option<String> {
-        self.submit_focused_form_with(id, false, false, false)
+        self.submit_focused_form_with(id, (false, false, false, false))
     }
 
-    /// [`Self::submit_focused_form`] with the modifiers held with Enter:
-    /// its `keydown` and `keypress` carry them, so a page reading
+    /// [`Self::submit_focused_form`] with the modifiers held with Enter
+    /// (ctrl, shift, alt, meta): its `keydown` and `keypress` carry them, so a page reading
     /// `e.shiftKey` sees Shift+Enter (#990: the find bar steps back on it).
-    pub fn submit_focused_form_with(&mut self, id: EngineViewId, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
+    pub fn submit_focused_form_with(&mut self, id: EngineViewId, mods: (bool, bool, bool, bool)) -> Option<String> {
         let _hold = wgate::hold("submit");
         // Enter in an open `<select>` drop-down picks an option
         // (`handle_text_key`); it submits nothing.
@@ -115,12 +115,12 @@ impl Engine {
             return None;
         }
         let focused = self.views.get(&id)?.lay.focused_node.get()?.raw();
-        if !self.fire_key(id, Some(focused), "keydown", 0x0D, "", ctrl, shift, alt) {
+        if !self.fire_key_mods(id, Some(focused), "keydown", 0x0D, "", mods) {
             return None;
         }
         // Enter is a character key: its `keypress` follows, and cancelling
         // that stops the submission too.
-        if !self.fire_key(id, Some(focused), "keypress", 0x0D, "", ctrl, shift, alt) {
+        if !self.fire_key_mods(id, Some(focused), "keypress", 0x0D, "", mods) {
             return None;
         }
         let Some(bindings) = self.views.get(&id)?.live_bindings() else {

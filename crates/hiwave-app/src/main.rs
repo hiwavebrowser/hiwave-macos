@@ -2698,7 +2698,7 @@ fn dispatch_view_input(
                 return;
             }
             if vk == 0x0D && target == InputTarget::Page {
-                if let Some(url) = view.form_submit_url(key.ctrl, key.shift, key.alt) {
+                if let Some(url) = view.form_submit_url((key.ctrl, key.shift, key.alt, key.cmd)) {
                     info!(url = %crate::page_url_for_log(&url), "Form submitted");
                     let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                     return;
@@ -4217,6 +4217,7 @@ fn main() {
                         // wiring); mapping here keeps that model untouched.
                         if view.has_focused_element() {
                             let mods = modifiers.get();
+                            let held = (mods.control_key(), mods.shift_key(), mods.alt_key(), mods.super_key());
                             let (vk, text) = match &key_event.logical_key {
                                 Key::ArrowLeft => (0x25u32, String::new()),
                                 Key::ArrowRight => (0x27, String::new()),
@@ -4232,9 +4233,6 @@ fn main() {
                                 Key::End => (0x23, String::new()),
                                 Key::Backspace => (0x08, String::new()),
                                 Key::Delete => (0x2E, String::new()),
-                                // Cmd+Enter is a menu chord, as in the native key
-                                // path; the page would see it as Ctrl+Enter.
-                                Key::Enter if mods.super_key() => return,
                                 Key::Enter => {
                                     // Enter in a form field submits it. Done
                                     // before the edit model sees the key: the
@@ -4242,9 +4240,7 @@ fn main() {
                                     // navigate, and swallowing Enter into a
                                     // single-line field would do nothing
                                     // visible at all.
-                                    if let Some(url) =
-                                        view.form_submit_url(mods.control_key(), mods.shift_key(), mods.alt_key())
-                                    {
+                                    if let Some(url) = view.form_submit_url(held) {
                                         info!(url = %crate::page_url_for_log(&url), "Form submitted");
                                         let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                                         return;
@@ -4255,13 +4251,7 @@ fn main() {
                                 _ => (0, String::new()),
                             };
                             if vk != 0 || !text.is_empty() {
-                                if view.handle_text_key(
-                                    vk,
-                                    &text,
-                                    mods.control_key() || mods.super_key(),
-                                    mods.shift_key(),
-                                    mods.alt_key(),
-                                ) {
+                                if view.handle_text_key_with(vk, &text, held) {
                                     // The edit lives in engine state, so
                                     // nothing else would repaint it.
                                     view.relayout();
