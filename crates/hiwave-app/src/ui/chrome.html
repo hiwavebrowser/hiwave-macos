@@ -2622,7 +2622,7 @@
             display: flex;
             flex-direction: column;
             gap: 8px;
-            z-index: 220;
+            z-index: 230;
         }
 
         .history-panel {
@@ -2639,7 +2639,7 @@
             display: flex;
             flex-direction: column;
             gap: 8px;
-            z-index: 220;
+            z-index: 230;
         }
 
         .history-panel-header {
@@ -3883,6 +3883,36 @@
                 <button class="toolbar-menu-btn" id="toolbarMenuBtn" title="Menu">&#9776;</button>
             </div>
 
+            <!-- The panels are in the toolbar because they are placed from it: the page around it is the window. -->
+            <div class="downloads-panel shield-panel hidden" id="shieldPanel">
+                <div class="downloads-panel-header">
+                    <span>Shield</span>
+                </div>
+                <div class="shield-panel-site" id="shieldPanelSite"></div>
+                <button type="button" class="shield-panel-btn" id="shieldSiteBtn"></button>
+                <button type="button" class="shield-panel-btn" id="shieldGlobalBtn"></button>
+            </div>
+
+            <div class="downloads-panel hidden" id="downloadsPanel">
+                <div class="downloads-panel-header">
+                    <span>Downloads</span>
+                    <button id="clearDownloadsBtn" title="Clear downloads">Clear</button>
+                </div>
+                <div class="downloads-list" id="downloadsList">
+                    <div class="download-empty">No downloads yet</div>
+                </div>
+            </div>
+            <div class="history-panel hidden" id="historyPanel">
+                <div class="history-panel-header">
+                    <span>History</span>
+                    <button id="clearHistoryBtn" title="Clear visit history">Clear</button>
+                </div>
+                <input type="search" class="history-search" id="historySearch" placeholder="Search history..." autocomplete="off" spellcheck="false">
+                <div class="history-list" id="historyList">
+                    <div class="history-empty">No history recorded yet</div>
+                </div>
+            </div>
+
             <div class="loading-indicator" id="loadingIndicator"></div>
             <div class="toolbar-notices">
                 <div class="crash-notice hidden" id="crashNotice" role="status">
@@ -3935,35 +3965,6 @@
                 </button>
             </div>
             <button type="button" class="tab-actions-close" id="tabActionsPanelClose" title="Close panel">&times;</button>
-        </div>
-
-        <div class="downloads-panel shield-panel hidden" id="shieldPanel">
-            <div class="downloads-panel-header">
-                <span>Shield</span>
-            </div>
-            <div class="shield-panel-site" id="shieldPanelSite"></div>
-            <button type="button" class="shield-panel-btn" id="shieldSiteBtn"></button>
-            <button type="button" class="shield-panel-btn" id="shieldGlobalBtn"></button>
-        </div>
-
-        <div class="downloads-panel hidden" id="downloadsPanel">
-            <div class="downloads-panel-header">
-                <span>Downloads</span>
-                <button id="clearDownloadsBtn" title="Clear downloads">Clear</button>
-            </div>
-            <div class="downloads-list" id="downloadsList">
-                <div class="download-empty">No downloads yet</div>
-            </div>
-        </div>
-        <div class="history-panel hidden" id="historyPanel">
-            <div class="history-panel-header">
-                <span>History</span>
-                <button id="clearHistoryBtn" title="Clear visit history">Clear</button>
-            </div>
-            <input type="search" class="history-search" id="historySearch" placeholder="Search history..." autocomplete="off" spellcheck="false">
-            <div class="history-list" id="historyList">
-                <div class="history-empty">No history recorded yet</div>
-            </div>
         </div>
 
     </div>

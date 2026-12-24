@@ -379,6 +379,9 @@ mod script_error_detail;
 #[path = "tests/window_error_event_tests.rs"]
 mod window_error_event_tests;
 #[cfg(test)]
+#[path = "tests/focus_shown_tests.rs"]
+mod focus_shown_tests;
+#[cfg(test)]
 #[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
 #[cfg(test)]
@@ -1335,6 +1338,9 @@ mod clipboard_edit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/app_bridge_tests.rs"]
 mod app_bridge_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/deep_markup_tests.rs"]
+mod deep_markup_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/deep_relayout_cost_tests.rs"]
 mod deep_relayout_cost_tests;

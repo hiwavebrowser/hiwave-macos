@@ -86,6 +86,9 @@ TARGET_DIR_ENV_LINE = 'echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"'
 MAX_USED_GB = 80
 MAX_TOTAL_GB = 200
 MIN_FREE_GB = 150
+# rustc processes per runner: the runners share the machine with the gate's lanes.
+CARGO_JOBS = 4
+CARGO_JOBS_ENV_LINE = 'echo "CARGO_BUILD_JOBS=$cargo_jobs" >> "$GITHUB_ENV"'
 
 # The swarm jobs are the routed jobs that need node and Python. On the
 # self-hosted runner they take them from Homebrew instead of the setup actions.
@@ -260,7 +263,7 @@ def lane_run_steps(job):
     The suite guards hold their lane to ONE run step (the one that runs the
     suites and writes the receipt). The target-dir step and the rustup-path
     step are further `run`s that do not run on GitHub's runners at all; on the
-    self-hosted one the first writes one line to $GITHUB_ENV and the second
+    self-hosted one the first writes two lines to $GITHUB_ENV and the second
     one line to $GITHUB_PATH. Both are matched line by line, so no other step
     can hide here.
     """

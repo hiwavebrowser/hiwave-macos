@@ -111,6 +111,92 @@ def tests_run(log: Path) -> int:
     return n
 
 
+FAILED_LIST = re.compile(r"^failures:\n((?:    \S+\n)+)\n*test result: FAILED\. \d+ passed; (\d+) failed", re.M)
+FAILED_TARGETS = re.compile(r"^error: (\d+) targets? failed:$", re.M)   # cargo's last word with --no-fail-fast
+
+
+def failed_tests(text: str, cargo: bool) -> list[str]:
+    """The tests that failed, when they explain the whole failure; [] when anything else may have gone wrong (no build, a
+    crash, a target without a result, output that is cut). cargo: a `cargo test --no-fail-fast` log, else one test binary's."""
+    lists = [(names.split(), int(n)) for names, n in FAILED_LIST.findall(text)]
+    results, red = len(RESULT.findall(text)), len(re.findall(r"^test result: FAILED", text, re.M))
+    ended = FAILED_TARGETS.findall(text) == [str(red)] if cargo else results == 1
+    if not lists or len(lists) != red or not ended or any(len(names) != n for names, n in lists):
+        return []
+    return sorted({t for names, _ in lists for t in names})
+
+
+HELD_UP = re.compile(r"^thread '(\S+)'(?: \(\d+\))? panicked at \S*test_gpu\.rs:\d+:\d+:\nGPU test guard: waited \d+s for `(\S+)` to finish with the "
+                     r"GPU; that test is hung or kept a GPU engine alive while waiting on a helper thread$", re.M)
+HELD_UP_MAX = 40   # more than this is a hung GPU, not one slow test
+
+
+def held_up(text: str) -> dict[str, str]:
+    """{test: the test it waited for}: failed tests whose one panic is the engine's GPU guard (tests/test_gpu.rs) giving up
+    on a test that failed too or was slow (libtest names it after 60 s) in this same log."""
+    out = {}
+    for test, part in re.findall(r"^---- (\S+) stdout ----\n(.*?)(?=^---- \S+ stdout ----$|^failures:$)", text, re.M | re.S):
+        said = HELD_UP.findall(part)
+        if len(said) == 1 and part.count("panicked at") == 1 and said[0][0] == test:
+            by = said[0][1]
+            if re.search(r"^test %s (\.\.\. FAILED|has been running for over \d+ seconds)$" % re.escape(by), text, re.M):
+                out[test] = by
+    return out
+
+
+class Repaired:
+    """repaired_tests.txt for one PR head: the tests whose repair is on develop and not yet in this branch. When they alone
+    failed in a suite, each runs again by itself, once unless its line allows more; all pass: the suite is green and the status names them. Tests that gave up waiting for a listed one count with it (held_up)."""
+
+    def __init__(self, wt: Path, sha: str, out: Path):
+        self.wt, self.out, self.settled, self.open = wt, out, [], {}
+        for line in (HERE / "repaired_tests.txt").read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                crate, test, commit, pr, *runs = line.split()
+                if self.has("origin/develop", commit) and not self.has(sha, commit):
+                    self.open[(crate, test)] = (pr, int(runs[0]) if runs else 1)
+
+    def has(self, ref: str, commit: str) -> bool:
+        return subprocess.run(["git", "-C", str(self.wt), "merge-base", "--is-ancestor", commit, ref], capture_output=True).returncode == 0
+
+    def settle(self, crate: str, tests: list, alone, held: dict | None = None) -> str | None:
+        """None when every one of `tests` is listed, or held up by a listed one, and passes by itself; else what to add to the failure.
+        alone(test, log) runs that one test and returns the exit code."""
+        held = {t: by for t, by in (held or {}).items() if t in tests and (crate, t) not in self.open and (crate, by) in self.open}
+        if not tests or any((crate, t) not in self.open and t not in held for t in tests):
+            return ""
+        if len(held) > HELD_UP_MAX:
+            return " (%d tests held up, more than %d)" % (len(held), HELD_UP_MAX)
+        done = []
+        for t in sorted(tests, key=lambda t: t in held):   # the listed ones first
+            pr, most = self.open[(crate, t)] if t not in held else (self.open[(crate, held[t])][0], 1)
+            for i in range(1, most + 1):
+                log = self.out / "logs" / ("alone-%s-%d.log" % (crate, len(list((self.out / "logs").glob("alone-*.log")))))
+                rc = alone(t, log)
+                ran = PASSED.findall(log.read_text(errors="replace"))
+                ok = rc == 0 and sum(int(p) for p, _ in ran) >= 1 and not any(int(f) for _, f in ran)
+                say("%s %s; repaired on develop by %s; by itself, run %d of at most %d: %s" % (
+                    t, "was held up by " + held[t] if t in held else "failed", pr, i, most, "passed" if ok else "FAILED (rc %d)" % rc))
+                if ok:
+                    break
+            else:
+                return " (%s failed by itself too%s)" % (t.rsplit("::", 1)[-1][:50], ", %d times" % most if most > 1 else "")
+            done.append({"crate": crate, "test": t, "pr": pr, "runs": i, "most": most, **({"held_up_by": held[t]} if t in held else {})})
+        self.settled += done
+        return None
+
+
+def settled_note(settled: list) -> str:
+    """For the status, short enough for its 140 characters: the tests a run by itself settled. Full names: log and smoke.json."""
+    waits = [s["held_up_by"].rsplit("::", 1)[-1] for s in settled if "held_up_by" in s]
+    settled = [s for s in settled if "held_up_by" not in s]
+    cut = 44 // max(1, len(settled) + len(set(waits)))   # three or more: the PRs only
+    short = [(n if len(n) <= cut else n[:cut - 2] + ".." if cut > 20 else "", s["pr"] + (", run %d of %d" % (s["runs"], s["most"]) if s["most"] > 1 else "")) for s in settled for n in [s["test"].rsplit("::", 1)[-1]]]
+    said = [("%s (%s)" % s).strip() for s in short]
+    said += ["%d held up by %s" % (waits.count(w), w if len(w) <= max(cut, 20) else w[:max(cut, 20) - 2] + "..") for w in sorted(set(waits))]
+    return "; passed alone: " + ", ".join(said) if said else ""
+
+
 def metadata(wt: Path, env: dict) -> dict:
     r = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=str(wt), env=env,
                        capture_output=True, text=True, timeout=300)
@@ -147,17 +233,15 @@ def lane(a) -> int:
     if not pl["smoke"]:
         post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
-    free = shutil.disk_usage(wt).free // (1 << 30)
-    floor = limits.get("DISK_BUILD_MIN_GB")
-    if free < floor:
-        post(sha, "failure", "not run: %d GB free < %d" % (free, floor), a.post)
-        return 2
+    wait_for(lambda: disk_low(wt), "disk", t0 + LANE_DEADLINE_S, 60)   # the runner checked it too, a moment ago
     window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]
     steps = [("app", shlex.split(APP_BUILD), None)] if window else []
-    steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
+    # --no-fail-fast: a suite goes on past a failed target, so a repaired test does not hide the targets after it
+    steps += [("test-%s" % s["crate"], shlex.split(s["args"]) + ["--no-fail-fast"], s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
-    failed, total = [], 0
+    failed, total, repaired = [], 0, Repaired(wt, sha, out)
+    st["settled"] = repaired.settled
     sharded = [start_sharded(s, wt, out, env, t0, st["run_id"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
     for name, cmd, crate in steps:
         left = LANE_DEADLINE_S - (time.time() - t0)
@@ -170,13 +254,16 @@ def lane(a) -> int:
         save(out, st)
         say("%s rc %d in %s%s" % (name, rc, mins(secs), "" if n is None else ", %d tests" % n))
         if rc:
-            failed.append(name)
+            why = repaired.settle(crate, failed_tests(log.read_text(errors="replace"), cargo=True), lambda t, to: run(
+                ["nice", "-n", "10", "cargo", *cmd, "--", "--exact", t], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]) if crate else ""
+            if why is not None:
+                failed.append(name + why)
         elif crate and ran_nothing(crate, n, pl):
             failed.append("%s (0 tests ran)" % name)
         total += n or 0
     for h in sharded:   # heavy suites: their lane shards ran while the steps above did (docs/GATES.md)
         ts = time.time()
-        n, bad = finish_sharded(h, wt, out, env, t0)
+        n, bad = finish_sharded(h, wt, out, env, t0, repaired)
         st["results"].append({"step": "test-%s" % h["crate"], "sharded": True, "tests": n, "failed": bad,
                               "wall_s": round(time.time() - ts)})
         save(out, st)
@@ -190,8 +277,8 @@ def lane(a) -> int:
         post(sha, "failure", "FAIL %s (%s)" % (", ".join(failed), mins(time.time() - t0)), a.post)
         return 1
     if not window and not window_tests:
-        post(sha, "success", "%d tests green in %s; tip gate: %s" % (
-            total, mins(time.time() - t0), ", ".join(pl["tip_gate"]) or "none"), a.post)
+        post(sha, "success", "%d tests green in %s%s; tip gate: %s" % (
+            total, mins(time.time() - t0), settled_note(repaired.settled), ", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
     if window:
         bins = out / "bins"
@@ -202,8 +289,13 @@ def lane(a) -> int:
     st["target"] = env["CARGO_TARGET_DIR"]
     st["lane_s"], st["lane_tests"] = round(time.time() - t0), total
     save(out, st)
-    post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
+    post(sha, "pending", "%d tests green in %s%s; real window queued" % (total, mins(st["lane_s"]), settled_note(repaired.settled)), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
+
+
+def disk_low(path: Path) -> str:
+    free, floor = shutil.disk_usage(path).free // (1 << 30), limits.get("DISK_BUILD_MIN_GB")
+    return "disk %d GB free < %d" % (free, floor) if free < floor else ""
 
 
 def ran_nothing(crate: str, n: int, pl: dict) -> bool:
@@ -277,11 +369,14 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: st
     q = qdir_of() / "lanes"
     renv = cargo_env(wt) + "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
     jobs, sha = [], git(wt, "rev-parse", "HEAD")
+
+    def script(name: str, what: str, filt: list) -> str:
+        return "#!/bin/bash\n# %s: %s of %s's lib tests for the pre-merge smoke (smoke.py)\n%scd %s || exit 4\n%sexec %s --exact %s\n" % (
+            name, what, crate, shard_preflight(name, wt, sha, lib_bin), shlex.quote(str(pkg_dir)), renv,
+            shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
     for i, filt in enumerate(parts):
         name = shard_name(out, run_id, crate, i)
-        body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\n%scd %s || exit 4\n%sexec %s --exact %s\n" % (
-            name, i + 1, len(parts), crate, shard_preflight(name, wt, sha, lib_bin), shlex.quote(str(pkg_dir)), renv,
-            shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
+        body = script(name, "shard %d/%d" % (i + 1, len(parts)), filt)
         (out / (name + ".sh")).write_text(body)
         if i:
             tmp = q / (name + ".cmd.tmp")
@@ -291,7 +386,8 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: st
         jobs.append((name, filt))
     say("%s: %d lib tests in %d shards (%s); %d other test targets here" % (
         crate, len(names), len(parts), ", ".join(str(len(f)) for _, f in jobs), len(others)))
-    return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time()}
+    return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time(),
+            "script": script}
 
 
 def shard_name(out: Path, run_id: str, crate: str, i: int) -> str:
@@ -330,7 +426,7 @@ def stop_shards() -> list[str]:
             cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
         except (OSError, IndexError, ValueError):
             continue
-        if "/running/%s.cmd" % name in cmd or cmd.startswith(exe):
+        if "/running/%s.cmd" % name in cmd or cmd.startswith(exe):   # lane_job.sh passes the signal on
             try:
                 os.kill(pid, signal.SIGTERM)
                 said.append("%s pid %d stopped" % (name, pid))
@@ -340,7 +436,7 @@ def stop_shards() -> list[str]:
     return said
 
 
-def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int, list[str]]:
+def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float, repaired: Repaired | None = None) -> tuple[int, list[str]]:
     """Run shard 0 and the other test targets here, take back shards no lane started, collect the rest."""
     if h["bad"]:
         return 0, h["bad"]
@@ -396,7 +492,14 @@ def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[
         say("%s rc %d in %s, %d of %d tests%s" % (name, rc, mins(max(secs, 0)), got, want, " (here)" if name in local else " (lane)"))
         n += got
         if rc:
-            bad.append("%s rc %d" % (name, rc))
+            def alone(t: str, to: Path) -> int:   # the same binary and environment as the shard
+                f = to.with_suffix(".sh")
+                f.write_text(h["script"](to.stem, "one", [t]))
+                return run(["bash", str(f)], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]
+            text = (out / "logs" / (name + ".log")).read_text(errors="replace")
+            why = repaired.settle(crate, failed_tests(text, cargo=False), alone, held_up(text)) if repaired and rc == 101 and got == want else ""
+            if why is not None:
+                bad.append("%s rc %d%s" % (name, rc, why))
         elif got != want:
             bad.append("%s ran %d of %d tests" % (name, got, want))
     return n, bad
@@ -410,10 +513,11 @@ def rw_smoke_checks() -> list[str]:
     return [l.split()[0] for l in (HERE / "rw_smoke.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
 
 
-def queue_window(a, out: Path) -> int:
-    """The window phase as a serial-queue job: the real window never runs in a lane."""
+def queue_window(a, out: Path, again: int = 0) -> int:
+    """The window phase as a serial-queue job: the real window never runs in a lane. Each further try has a name of its own
+    (`-w2`, ...): the serial runner moves a job's file to done/ by name when the job ends, a new one under that name included."""
     q = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
-    name = "%s-w" % out.name
+    name = "%s-w%s" % (out.name, again + 1 if again else "")
     body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for #%d (scripts/gate/smoke.py)\n" % (name, a.pr)
     body += "export PATH=%s\n" % shlex.quote(os.environ.get("PATH", ""))
     body += "cd %s && %s %s window --out %s --wt %s%s%s\n" % (
@@ -482,11 +586,71 @@ def wait_for(cond, what: str, until: float, every: int = 30) -> None:
         if not why:
             return
         if time.time() >= until:
-            raise Deadline("%s: still %s after the %ds window wait" % (what, why, WINDOW_WAIT_S))
+            raise Deadline("%s: still waiting: %s" % (what, why))
         if why != said:
             say("waiting: %s" % why)
             said = why
         time.sleep(every)
+
+
+TEST_AREA = (600, 100, 1360, 940)   # x, y, w, h: where the driver's app window opens and is resized (points)
+COVER_TRIES = 12   # about four hours of a window nobody closes
+COVER_WAIT_S = int(os.environ.get("SMOKE_COVER_WAIT_S", "1200"))   # then the job goes to the back of the queue, build kept
+NOT_IN_THE_WAY = {"Window Server", "Dock", "WindowManager", "Control Center", "SystemUIServer", "Spotlight", "TextInputMenuAgent"}
+LIST_WINDOWS = """ObjC.import("CoreGraphics"); ObjC.import("Foundation");
+var a = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)), o = [];
+for (var i = 0; i < a.count; i++) { var w = ObjC.deepUnwrap(a.objectAtIndex(i)), b = w.kCGWindowBounds;
+  o.push([w.kCGWindowOwnerName || "?", w.kCGWindowLayer, w.kCGWindowAlpha, b.X, b.Y, b.Width, b.Height]); }
+JSON.stringify(o);"""
+
+
+def screen_windows() -> list:
+    """[[owner, layer, alpha, x, y, w, h]] of what is on screen, front to back; owner names need no permission."""
+    try:
+        r = subprocess.run(["osascript", "-l", "JavaScript", "-e", LIST_WINDOWS], capture_output=True, text=True, timeout=30)
+        return json.loads(r.stdout) if r.returncode == 0 else []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []   # the driver's own check still refuses to click through another window
+
+
+def covered(windows: list) -> str:
+    """Who covers the test area with a window an ordinary one cannot go in front of (a system dialog, a crash report), or "".
+    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those."""
+    x, y, w, h = TEST_AREA
+    for owner, layer, alpha, bx, by, bw, bh in windows:
+        over = bx < x + w and bx + bw > x and by < y + h and by + bh > y
+        if over and alpha > 0 and owner not in NOT_IN_THE_WAY and (layer > 0 or owner == "UserNotificationCenter"):
+            return owner
+    return ""
+
+
+def cover_reason() -> str:
+    who = covered(screen_windows())
+    return "a window of %s covers the test area; not touched" % who if who else ""
+
+
+class Covered(Exception):
+    """Another program's window is in the way: this is not the PR's failure."""
+
+
+def dropped_checks(wt: Path, base: str, unknown: list) -> list:
+    """Of the checks the PR's driver has not, those it had where the PR began and that the PR still lists in rw_smoke.txt:
+    the PR took away a check it does not say it retires. A check newer than the PR is in neither."""
+    def at(ref, path):
+        r = subprocess.run(["git", "-C", str(wt), "show", "%s:%s" % (ref, path)], capture_output=True, text=True, timeout=30)
+        return r.stdout if r.returncode == 0 else ""
+    before, listed = at(base, "tools/real_window/driver.py"), at("HEAD", "scripts/gate/rw_smoke.txt").split()
+    return [c for c in unknown if '"%s"' % c in before and c in listed]
+
+
+def known_checks(wt: Path, checks: list) -> tuple[list, list]:
+    """(checks this checkout's driver has, those it has not). The list comes from develop's rw_smoke.txt; a PR cut before a
+    check was added has an older driver, which refuses the whole run (exit 2) on a name it does not know (#2228)."""
+    text = (wt / "tools/real_window/driver.py").read_text(errors="replace")
+    has = [c for c in checks if '"%s"' % c in text]
+    if STARTUP_CHECK not in has:   # not a list we can read: the driver judges the names itself
+        return checks, []
+    return has, [c for c in checks if c not in has]
 
 
 def window(a) -> int:
@@ -530,6 +694,11 @@ def window(a) -> int:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
         while True:
+            cover_until = min(until, time.time() + COVER_WAIT_S)
+            try:
+                wait_for(cover_reason, "test area", cover_until)
+            except Deadline as e:
+                raise Covered(str(e)) from None
             wait_for(busy, "lock", until)
             try:
                 store.lock.mkdir()
@@ -543,6 +712,15 @@ def window(a) -> int:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
         finally:
             store.lock.rmdir()
+    except Covered as e:
+        st["covered"] = st.get("covered", 0) + 1
+        save(out, st)
+        if st["covered"] > COVER_TRIES:
+            post(sha, "failure", "held, no check failed: %s (%d times)" % (e, COVER_TRIES), a.post)
+            return 3
+        post(sha, "pending", "waiting: %s" % e, a.post)
+        a.pr = st["pr"]
+        return queue_window(a, out, st["covered"])   # at the back, with its build: the jobs that need no window go on meanwhile
     finally:
         unmark(share, "smoke")
 
@@ -557,6 +735,12 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
         if rc or n == 0:
             failed.append("window tests %s" % args.split(" --test ", 1)[-1])
     rw = out / ("rw-%s" % run_id)   # this run's own dir: an older result.json cannot be read as this run's
+    checks, unknown = known_checks(Path(a.wt), checks) if checks else ([], [])
+    if unknown:
+        say("not in this PR's driver, not run: %s" % ",".join(unknown))
+        gone = dropped_checks(Path(a.wt), st.get("base", ""), unknown)
+        if gone:
+            failed.append("the PR removes window checks its rw_smoke.txt still lists: %s" % ",".join(gone))
     if checks:
         shutil.rmtree(rw, ignore_errors=True)
         with open(out / "logs" / "rw.log", "w") as f:
@@ -593,6 +777,8 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
             if red:   # checks failed before the stop: a result, not an interruption (#2116, 2026-12-21)
                 post(sha, "failure", "%s; then stopped: %s" % ("; ".join(red), stop.group(1)[:60]), a.post)
                 return 1
+            if "window is over the point" in stop.group(1):   # only now: nothing failed and nothing panicked before it
+                raise Covered("another program's window came over the test area: %s" % stop.group(1)[:100])
             post(sha, "failure", "held, no check failed: real window stopped: %s; not retried" % stop.group(1)[:80], a.post)
             return 3
         if drc is None:
@@ -614,7 +800,9 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
             if fails or missing or (d.get("tally") or {}).get("NOT RUN") or rc_unexplained:
                 failed.append("real window FAIL %s%s%s" % (",".join(fails) or "-", "; missing %s" % ",".join(missing) if missing else "",
                                                           "; driver rc %d" % drc if rc_unexplained else ""))
-    note = "; timing report-only: %s" % ",".join(timing) if timing else ""
+    note = settled_note(st.get("settled") or [])
+    note += "; timing report-only: %s" % ",".join(timing) if timing else ""
+    note += "; not in this PR's driver: %s" % ",".join(unknown) if unknown else ""
     if failed:
         post(sha, "failure", "%s (%s)%s" % ("; ".join(failed), mins(total), note), a.post)
         return 1
