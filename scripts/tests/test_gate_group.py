@@ -565,6 +565,79 @@ class Red(Bed):
         self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 5)
         self.assertTrue((self.lanes / ("smk-pr4-%s.superseded" % self.heads[4][:8])).exists())
 
+    def test_a_red_suite_is_said_when_it_happens_and_not_only_at_the_end(self):
+        self.broken = {"m::b": {"2.rs"}}
+        plan = smoke.paths.plan([])
+        plan["suites"] = [{"crate": c, "args": "test -p %s --lib" % c, "window_args": None} for c in ("one", "two")]
+        seen, real = [], self.run_
+
+        def run(cmd, log, *a):   # what everybody can see when the next suite starts
+            if "two" in cmd and not seen:
+                seen.append((self.last()[1], json.loads((self.tmp / "state/groups/g7.json").read_text()).get("red"), (self.tmp / "red.log").read_text()))
+            return real(cmd, log, *a)
+        with mock.patch.object(smoke, "run", run):
+            self.assertEqual(self.lane([1, 2]), 1)
+        (status, red, log), = seen
+        self.assertEqual(status, ("pending", "g7, 2 members: RED so far: test-one; the rest still runs"))
+        self.assertEqual(red, ["test-one: m::b"])
+        self.assertRegex(log, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d RED smokeg7-0123abcd test-one: m::b\n$")
+        self.assertIn("red, looking for the member: test-one", self.last()[1][1])   # and the end still has the last word
+
+    def test_a_lane_shards_red_is_said_while_the_checks_own_shard_still_runs(self):
+        done = self.tmp / "q/done"
+        done.mkdir()
+        listed = "failures:\n    m::x\n\ntest result: FAILED. 4 passed; 1 failed; 0 ignored\nEXIT 101 2026-12-24 05:00:00\n"
+        for name, text in (("s1", listed), ("s2", "test result: ok. 5 passed; 0 failed; 0 ignored\nEXIT 0 2026-12-24 05:00:00\n"), ("s3", listed)):
+            (done / (name + ".log")).write_text(text)
+        for known, want in (({}, ["s1", "s3"]), ({("one", "m::x"): ("#1", 1)}, [])):   # one whose repair is on develop runs again by itself first
+            reds = smoke.Reds(types.SimpleNamespace(post=True), self.out, "f" * 40)
+            with mock.patch.object(reds.over, "wait", lambda s: False), mock.patch.object(smoke, "post", lambda *a: self.posts.append(a[:3])):
+                reds.watch({"crate": "one", "jobs": [(n, []) for n in ("s0", "s1", "s2", "s3")]}, known)
+            self.assertEqual(reds.said, want)
+            reds.end()
+            reds.say("late", [])
+            self.assertEqual(reds.said, want)   # nothing is "pending" after the result
+
+    def test_a_test_that_waited_for_a_listed_one_is_not_said_either(self):
+        open_ = {("one", "m::x"): ("#1", 1)}
+        for tests, held, want in ((["m::x"], {}, True), (["m::x", "m::w"], {"m::w": "m::x"}, True), (["m::x", "m::w"], {}, False),
+                                  (["m::x", "m::w"], {"m::w": "m::other"}, False), ([], {}, False),
+                                  (["w%d" % i for i in range(smoke.HELD_UP_MAX + 1)], {"w%d" % i: "m::x" for i in range(smoke.HELD_UP_MAX + 1)}, False)):
+            self.assertEqual(smoke.may_be_settled(open_, "one", tests, held), want, (tests, held))
+
+    def test_a_red_that_cannot_be_noted_does_not_end_the_check(self):
+        reds = smoke.Reds(types.SimpleNamespace(post=True), self.out, "f" * 40)
+        posts = []
+        with mock.patch.object(smoke, "GROUP", {"name": "gone"}), mock.patch.object(smoke, "post", lambda *a: posts.append(a[2])):
+            reds.say("s1", ["m::b"])
+            reds.say("s2", [])
+        self.assertEqual(posts, ["RED so far: s1; the rest still runs", "RED so far: s1, s2; the rest still runs"])
+
+    def test_window_tests_that_fail_under_a_system_window_are_not_the_prs_failure(self):
+        (self.out / "logs").mkdir(parents=True, exist_ok=True)
+        st = {"sha": "f" * 40, "target": str(self.tmp), "window_tests": ["test -p one --test macos_a"], "start": 0}
+        args = (types.SimpleNamespace(wt=str(self.tmp), post=False), self.out, st, None, [], "r1", 0, 0)
+        posts = []
+        with mock.patch.object(smoke, "run", lambda *a: (101, 1)), mock.patch.object(smoke, "tests_run", lambda f: 1), \
+                mock.patch.object(smoke, "post", lambda *a: posts.append(a[1:3])):
+            with mock.patch.object(smoke, "cover_reason", lambda: "a window of X covers the test area; not touched"):
+                self.assertRaisesRegex(smoke.Covered, "of X covers.*seen before that: window tests macos_a", smoke.run_window, *args)
+            self.assertEqual(posts, [])
+            with mock.patch.object(smoke, "cover_reason", lambda: ""):
+                self.assertEqual(smoke.run_window(*args), 1)
+                self.assertEqual(posts[-1][0], "failure")
+                # nothing in the way, but somebody at the machine: the failure is said, not waited away
+                with mock.patch("runner.hid_idle_s", lambda: 5), mock.patch.object(smoke, "wait_for", lambda *a: self.fail("it waited")), \
+                        mock.patch.object(smoke.subprocess, "Popen", lambda *a, **k: self.fail("the driver started")), \
+                        mock.patch.object(smoke, "known_checks", lambda wt, c: (c, [])):
+                    self.assertEqual(smoke.run_window(*args[:4], ["a1"], *args[5:]), 1)
+                self.assertEqual(posts[-1], ("failure", "window tests macos_a; then stopped: the machine is in use"))
+            # they passed, and somebody is at the machine for the whole wait: the phase goes back to the queue
+            with mock.patch.object(smoke, "run", lambda *a: (0, 1)), mock.patch.object(smoke.parse, "window_test_faults", lambda *a: []), \
+                    mock.patch("runner.hid_idle_s", lambda: 5), mock.patch.object(smoke, "wait_for", mock.Mock(side_effect=smoke.Deadline("in use"))):
+                (self.out / "logs/window-test-0.log").write_text("")
+                self.assertRaisesRegex(smoke.Covered, "in use", smoke.run_window, *args[:4], ["a1"], *args[5:])
+
     def test_nobody_is_judged_when_no_single_member_explains_it(self):
         for broken, then, why in (({"m::b": {"1.rs", "3.rs"}}, None, "no single member fails it"), ({"m::b": set()}, None, "fails on develop too"),
                                   ({"m::b": {"1.rs"}}, {}, "passes on the second run")):
@@ -1014,6 +1087,22 @@ class Cut(Bed):
         self.assertIn("IN   #9 " + self.heads[9], self.said)
         self.assertIn("OUT  #10 is not tests only (src.rs): it needs r1-clear", self.said)
 
+    def test_a_member_that_changes_a_crate_without_a_test_is_named_but_stays_in(self):
+        with mock.patch.object(smoke.paths, "testless", lambda wt, head, files: ["bare"] if head == self.heads[2] and files == ["2.rs"] else []):
+            self.assertEqual(self.cut(1, 2, 3), 0)
+            self.assertEqual([l for l in self.said if l.startswith("WARNING")], ["WARNING #2 changes bare, which has no test: 0 tests ran is red, and then so is the whole group"])
+            self.assertIn("IN   #2 " + self.heads[2], self.said)
+            self.assertEqual(smoke.guarded(smoke.lane, self.args("lane", group=str(self.tmp / "state/groups/g7.json"))), 0)
+        self.assertEqual(self.cut(4, 5, name="g8", queue=False), 0)
+        self.assertEqual([l for l in self.said if l.startswith("WARNING")], [])
+
+    def test_a_check_says_at_its_start_that_a_crate_without_a_test_will_make_it_red(self):
+        said = []
+        with mock.patch.object(smoke.paths, "testless", lambda wt, sha, files: ["bare", "none"] if (sha, files) == (self.heads[2], ["2.rs"]) else []), \
+                mock.patch.object(smoke, "post", lambda sha, state, desc, on: said.append(desc)):
+            smoke.guarded(smoke.lane, self.args("lane", pr=2, sha=self.heads[2]))
+        self.assertEqual(said[:2], ["running: build and suites", "running: build and suites; will end red: no test in bare, none"])
+
     def test_members_may_change_a_file_that_is_named_and_everyone_hears_who_does(self):
         text = lambda top, end: "%s\n%send%s\n" % (top, "x\n" * 20, end)
         self.commit("a.rs", text("", ""))
@@ -1028,6 +1117,7 @@ class Cut(Bed):
             self.github[n] = on_github(self.heads[n])
         self.assertEqual(self.cut(11, 12, 13, queue=False), 0)
         self.assertIn("OUT  #12 touches a.rs, as #11 does", self.said)
+        self.assertEqual([l for l in self.said if l.startswith("NEEDS")], ["NEEDS --share a.rs: #11 #12", "NEEDS --share b.rs: #12 #13"])   # all at once, also what #13, which is in, shares with #12
         self.assertEqual(self.cut(11, 12, 13, share=["a.rs"]), 0)   # the other file keeps the rule
         self.assertIn("OUT  #13 touches b.rs, as #12 does", self.said)
         self.assertIn("SHARED a.rs: #11 #12", self.said)

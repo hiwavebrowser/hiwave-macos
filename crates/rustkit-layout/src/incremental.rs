@@ -1150,7 +1150,7 @@ fn classify_ancestor(a: &LayoutBox, parent: Option<&LayoutBox>) -> Ancestor {
     // not read its content makes it a boundary.
     let fixed_height = match &s.height {
         Length::Auto | Length::FitContent => false,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => false,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => false,
         l if percent(l) => {
             !a.percent_height_computes_to_auto()
                 && matches!(s.height, Length::Percent(_))
@@ -1176,7 +1176,7 @@ fn classify_ancestor(a: &LayoutBox, parent: Option<&LayoutBox>) -> Ancestor {
     let keyword = |l: &Length| {
         matches!(
             l,
-            Length::FitContent | Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+            Length::FitContent | Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)
         )
     };
     if percent(&s.min_height)

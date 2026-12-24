@@ -662,7 +662,7 @@ def capture_flags(archive, app_budget=False):
 # (a page that needs more script than that is a slow page). The app gives content views more; a site
 # whose capture ran a script over budget is captured again at the app's budget, so a page the user sees
 # whole and the board sees cut off (microsoft.com, 2026-12-06) is told apart from one broken for both.
-APP_BUDGET_SOURCE = REPO / "crates" / "hiwave-app" / "src" / "webview_rustkit.rs"
+APP_BUDGET_SOURCE = REPO / "crates" / "rustkit-engine" / "src" / "script_budget.rs"   # `as_the_app`
 
 
 def app_budget_ms():

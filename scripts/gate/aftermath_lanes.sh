@@ -259,11 +259,12 @@ free_slot() { local s; for s in $(seq 1 "$N"); do [ -z "${PID_OF[$s]:-}" ] && { 
 
 . "$HERE/one_instance.sh" || { log "missing one_instance.sh"; exit 1; }
 one_instance lanes "$L"
+# before the start is logged: a stop that comes while the runner still looks around is an orderly one too
+trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; one_instance_end lanes; exit 0' INT TERM
 log "lanes start pid $$ slots $N load_max $LOAD_MAX nofile $(ulimit -n)"
 . "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
 legacy_queue_link
 adopt
-trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; one_instance_end lanes; exit 0' INT TERM
 said=""
 while :; do
   legacy_queue_check

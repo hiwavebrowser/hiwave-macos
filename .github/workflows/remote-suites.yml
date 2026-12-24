@@ -107,7 +107,8 @@ jobs:
               filter=(--exact "${filter[@]}")
             fi
             # One thread: Ubuntu's Vulkan loader crashes when one test uses a device while another opens or closes one.
-            one=(); case "$RUNNER_OS $CRATE" in "Linux rustkit-renderer"|"Linux rustkit-compositor") one=(--test-threads=1);; esac
+            # The engine's own tests need no entry: they take turns with the GPU.
+            one=(); case "$RUNNER_OS $CRATE" in "Linux rustkit-renderer"|"Linux rustkit-compositor"|"Linux parity-capture") one=(--test-threads=1);; esac
             # A test that finds no GPU returns early and counts as passed; what it said is only in its output. The log
             # gets a line for each, and none of the other output of passed tests.
             t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-fail-fast -- --show-output ${one[@]+"${one[@]}"} ${filter[@]+"${filter[@]}"} 2>&1 | perl -ne "$SKIPS" | tee -a "$log"; rc=$?

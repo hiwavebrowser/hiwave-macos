@@ -27,6 +27,26 @@ fn assert_cases_match_chromium(cases: &str) {
     assert!(wrong.is_empty(), "{} of {} wrong:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
 }
 
+/// `inherit`, `initial`, `unset`, `revert` and `all` (`css_wide`).
+#[test]
+fn css_wide_keywords_match_chromium() {
+    assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_wide_cases.json"));
+}
+
+/// The same keywords with `!important`, and the flow they reset. The file is
+/// written but not measured until its `oracle` names a Chromium: nothing is
+/// compared before that, and every case is after.
+#[test]
+fn css_wide_important_keywords_match_chromium() {
+    let cases = include_str!("../../../../tools/parity_oracle/css_wide_important_cases.json");
+    let doc: serde_json::Value = serde_json::from_str(cases).expect("cases");
+    if doc["oracle"] == "" {
+        eprintln!("NOT MEASURED: css_wide_important_cases.json has no Chromium answers yet");
+        return;
+    }
+    assert_cases_match_chromium(cases);
+}
+
 /// Unitless `calc()` in `line-height`, `em` and `%` inherited as lengths, and
 /// lengths past what layout can hold.
 #[test]
@@ -66,4 +86,12 @@ fn line_height_unset_inherits_and_needs_a_viewport_for_vw() {
 #[test]
 fn css_text_paint_matches_chromium() {
     assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_text_paint_cases.json"));
+}
+
+/// Wrapped text in a box out of the flow, deep inside an inline box, makes no
+/// line there: `#header { display: inline }` around a fixed menu with a hidden
+/// panel took three lines, and the page started that much lower.
+#[test]
+fn out_of_flow_text_in_an_inline_takes_no_line() {
+    assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/inline_out_of_flow_text_cases.json"));
 }

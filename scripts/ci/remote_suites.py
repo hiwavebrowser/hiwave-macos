@@ -25,6 +25,8 @@ import time
 import uuid
 from pathlib import Path
 
+from test_programs import cut_short
+
 REPO = "hiwavebrowser/hiwave-macos"
 WORKFLOW = "remote-suites.yml"
 # The gate's arguments for crates whose plain `cargo test -p` is not the suite (scripts/gate/stages.py).
@@ -273,6 +275,7 @@ def parse(text):
     """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
     out = []
     known, linux = listed(text), re.search(r"(?m)^##RS os Linux ", text)
+    filters = " ".join(re.findall(r"(?m)^##RS filter (.*)$", text)[:1]).split()
     for part in re.split(r"(?m)^##RS commit ", text)[1:]:
         head, _, body = part.partition("\n")
         r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
@@ -292,6 +295,8 @@ def parse(text):
         r["unjudged"] = [n for n in r["names"] if n in skip]
         r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if known.get(n) and n not in r["skipped"])
         r["names"] = [n for n in r["names"] if n not in skip]
+        ran = set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. (?:ok|FAILED)", body)) - set(r["skipped"])
+        r["absent"] = sorted(n for n in known if n not in ran and (not filters or any(f in n for f in filters)))
         started = len(re.findall(r"(?m)^ +(?:Running (?:unittests |tests/|benches/|examples/)|Doc-tests )", body))
         complete = (r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
                     and started == len(sums))
@@ -306,6 +311,8 @@ def parse(text):
                 r["short"] = "the parts ran %d tests, the list has %s" % (ran, " and ".join(numbers))
             elif len(set(sums)) > 1:
                 r["short"] = "the parts had different lists of %d tests" % ran
+        # A program that ended with exit code 0 before its result: cargo reports success, with tests missing.
+        r["short"] = "; ".join([r["short"]] * bool(r["short"]) + cut_short(body) * (r["test_rc"] is not None))
         r["passed"] -= len(r["skipped"])
         no_gpu = [n for n, why in r["skipped"].items() if re.search(r"(?i)gpu|adapter|no engine", why)]
         if linux and no_gpu and not r["short"]:
@@ -333,6 +340,13 @@ def verdict(r):
     if r["test_rc"]:
         return "RED"
     return "green" if r["passed"] else "DID NOT RUN (no test matched)"
+
+
+def aside(r):
+    """What a suite's verdict leaves out, in words: listed tests that failed, or that did not run at all."""
+    failed, absent = len(r["unjudged"]), len(r["absent"])
+    return ", ".join(["%d known Linux failure%s not judged" % (failed, "s" * (failed != 1))] * bool(failed)
+                     + ["%d listed test%s did not run" % (absent, "s" * (absent != 1))] * bool(absent))
 
 
 def unmatched(text, commit):
@@ -368,6 +382,9 @@ def report(name, text, run, want, show):
         if r["unjudged"]:
             print("    NOT JUDGED: %d tests ubuntu cannot run (%d for want of a media decoder, %d on the list); use @mac"
                   " for them" % (len(r["unjudged"]), len(r["undecoded"]), len(r["unjudged"]) - len(r["undecoded"])))
+        if r["absent"] and r["test_rc"] is not None:
+            print("    LISTED BUT DID NOT RUN, see scripts/ci/%s: %d tests: %s" % (NOT_JUDGED.name, len(r["absent"]), " ".join(
+                r["absent"][:5]) + (" ..." if len(r["absent"]) > 5 else "")))
         if r["skipped"]:
             print("    SKIPPED THEMSELVES, not counted as passed: %d tests: %s" % (len(r["skipped"]), "; ".join(
                 "%s (%s)" % kv for kv in list(r["skipped"].items())[:5]) + (" ..." if len(r["skipped"]) > 5 else "")))
@@ -403,11 +420,12 @@ def in_words(name, text, run, want):
     if [r["commit"] for r in runs] != want:
         return False, "no result"
     last, what = runs[-1], verdict(runs[-1])
+    also = "; " + aside(last) if aside(last) else ""
     if what == "RED":
-        return False, "%d failed" % len(last["names"]) if last["names"] else last["short"] or "failed"
+        return False, ("%d failed" % len(last["names"]) if last["names"] else last["short"] or "failed") + also
     if what == "green" and unmatched(text, want[-1]):
         return False, "no test judged"
-    return what == "green", what.lower()
+    return what == "green", what.lower() + also * (what == "green")
 
 
 def judge(folder, linux, mac, run, want):
@@ -419,16 +437,23 @@ def judge(folder, linux, mac, run, want):
     for name, asked in {suite_of(s["id"]): s.get("filter") or "" for j in linux + mac for s in j.get("suites") or [j]}.items():
         text = logs.get(name)
         if text and asked not in re.findall(r"(?m)^##RS filter (.*)$", text)[:1]:
-            bad.append("%s: ran other tests than asked" % name)
+            bad.append(("%s: ran other tests than asked" % name, ""))
             red = True
             continue
         if text and not report(name, text, run, want, 0):
-            good.append(name)
+            good.append((name, in_words(name, text, run, want)[1].partition("; ")[2]))
             continue
         ok, what = in_words(name, text, run, want)
-        bad.append("%s: %s" % (name, "red-then-green not proven" if ok else what))
+        what, _, also = what.partition("; ")
+        bad.append(("%s: %s" % (name, "red-then-green not proven" if ok else what), also))
         red = red or ok or not what.startswith(NOT_JUDGED_WORDS)
-    line = ("RED " if red else "NO RESULT ") + "; ".join(bad) if bad else "green " + ", ".join(good) if good else "NO RESULT nothing ran"
+    word, between, said = ("RED" if red else "NO RESULT", "; ", bad) if bad else ("green", ", ", good)
+    if not said:
+        return "NO RESULT nothing ran"
+    line = word + " " + between.join(suite + (" (%s)" % also if also else "") for suite, also in said)
+    if len(line) > 200:  # the suites come first: one number for all of them instead of each one's words
+        left_out = sum(int(n) for _, also in said for n in re.findall(r"\d+", also))
+        line = word + (" (%d listed tests not judged) " % left_out if left_out else " ") + between.join(suite for suite, _ in said)
     return line if len(line) <= 200 else line[:197] + "..."
 
 

@@ -93,6 +93,8 @@ pub struct ViewControl {
     /// none. Until `loading_nav` commits, the word belongs to the previous
     /// document's script, which a cancel of the new load must not stop.
     committed_nav: AtomicU64,
+    /// [`ViewControl::cleared_nav`].
+    cleared_nav: AtomicU64,
     /// Held while `loading_nav` is read or written together with the
     /// interrupt word, so a cancel for a load that just ended cannot set
     /// [`ALL`] on the next document after it cleared the word.
@@ -116,6 +118,7 @@ impl ViewControl {
             nav: AtomicU64::new(0),
             loading_nav: AtomicU64::new(0),
             committed_nav: AtomicU64::new(0),
+            cleared_nav: AtomicU64::new(0),
             nav_lock: Mutex::new(()),
             nav_epoch: AtomicU64::new(0),
             setter_tag: AtomicU8::new(SETTER_NONE),
@@ -218,6 +221,23 @@ impl ViewControl {
         } else {
             self.clear_all();
         }
+    }
+
+    /// The navigation whose document the view has; 0 before the first.
+    pub fn committed_nav(&self) -> u64 {
+        self.committed_nav.load(Ordering::SeqCst)
+    }
+
+    /// `nav_id`, which commits next, does not keep the picture of the page
+    /// before it. Called by the page thread, before the commit.
+    pub fn clear_picture(&self, nav_id: u64) {
+        self.cleared_nav.store(nav_id, Ordering::SeqCst);
+    }
+
+    /// The newest navigation that did not keep the picture of the page
+    /// before it; 0 if none.
+    pub fn cleared_nav(&self) -> u64 {
+        self.cleared_nav.load(Ordering::SeqCst)
     }
 
     /// Whether `nav_id`'s document has replaced the view's.

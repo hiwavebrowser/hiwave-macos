@@ -22,6 +22,12 @@ static LOCATION_HOOK: std::sync::atomic::AtomicPtr<()> =
 /// `url`, `replace` (`location.replace` / reload).
 pub type LocationDiag = fn(&str, bool);
 
+/// Tell the JS engine's Intl the host's default locale (Chrome's rule: `rustkit_common::locale::host_intl_locale`). The engine
+/// calls this once at start, before the first page or worker realm; until it does, Intl answers `en-US`.
+pub fn set_host_intl_default_locale() {
+    rustkit_js::set_intl_default_locale(&rustkit_common::locale::host_intl_locale());
+}
+
 pub fn set_location_armed(on: bool) {
     LOCATION_ARMED.with(|cell| cell.set(on));
 }
@@ -173,6 +179,8 @@ mod document_all_tests;
 mod document_members_tests;
 #[cfg(test)]
 mod web_intl_tests;
+#[cfg(test)]
+mod web_intl_native_tests;
 mod web_intl_likely;
 #[cfg(test)]
 mod web_match_media_tests;
@@ -208,6 +216,8 @@ mod web_named_access_tests;
 mod child_realm_tests;
 #[cfg(test)]
 mod child_realm_hardening_tests;
+#[cfg(test)]
+mod node_slot_tests;
 #[cfg(test)]
 mod node_table_release_tests;
 #[cfg(test)]
@@ -652,7 +662,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pageFocus", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "nodeSlot", "now", "observersTick", "pageFocus", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
@@ -2810,6 +2820,7 @@ impl DomBindings {
         // global added after them made every page load measurably slower
         // (two app tests 1.4 s -> 3.0 s).
         runtime.reserve_host_slots(HOST_SLOTS)?;
+        runtime.define_private_symbols(&["nodeSlot"])?;
         runtime.reserve_shared_slots(SHARED_SLOTS)?;
         // Promise rejections are announced to the page (`__rk.fireRejection`,
         // dom.rs): `unhandledrejection` and `rejectionhandled` at the Window.
@@ -4555,6 +4566,12 @@ impl DomBindings {
             .borrow_mut()
             .evaluate_script_named(script, path)
             .map_err(Into::into)
+    }
+
+    /// Keep the page's scripts whose text contains one of `texts` from running (see
+    /// [`JsRuntime::set_script_filter`]).
+    pub fn set_script_filter(&self, texts: Vec<String>) {
+        self.runtime.borrow_mut().set_script_filter(texts);
     }
 
     /// Show this page's alerts, confirms and prompts, and its frames', with
