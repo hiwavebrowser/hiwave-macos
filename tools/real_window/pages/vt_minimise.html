@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>VT minimise and restore</title>
+<style>html, body { margin: 0; background: #ffffff; }</style>
+<!-- VT2 (R2 on #2128): a minimised window's page is hidden as in Chrome 148: timers on 1 s
+     wakes, no animation frames; restored, a frame at once and timers at full rate. A fetch
+     made while hidden still completes. -->
+<p>Minimise and restore the window.</p>
+<script>
+  function beacon(what) { return fetch('/beacon?vtmin-' + what).catch(function () {}); }
+  var ticks = 0, frames = 0, at = null;
+  setInterval(function () { ticks++; }, 10);
+  (function frame() { frames++; requestAnimationFrame(frame); })();
+  document.addEventListener('visibilitychange', function () {
+    var now = performance.now();
+    if (document.hidden) {
+      at = { ticks: ticks, frames: frames, t: now };
+      beacon('hidden');
+      // A request made while hidden: its answer arrives while hidden.
+      setTimeout(function () {
+        beacon('net-asked').then(function () { if (document.hidden) beacon('net-done-hidden'); });
+      }, 0);
+      return;
+    }
+    if (!at) return;
+    var shown = now, t0 = ticks;
+    beacon('visible-ticks=' + (ticks - at.ticks) + '-frames=' + (frames - at.frames) +
+           '-ms=' + Math.round(now - at.t));
+    requestAnimationFrame(function () { beacon('frame-ms=' + Math.round(performance.now() - shown)); });
+    setTimeout(function () { beacon('after-ticks=' + (ticks - t0)); }, 1000);
+  });
+  beacon('ready');
+</script>
