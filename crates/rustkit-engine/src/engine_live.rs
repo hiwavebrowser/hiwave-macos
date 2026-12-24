@@ -768,7 +768,11 @@ impl Engine {
             child.set_media_playback(self.media_backend.is_some());
             // The images its canvases draw: what the frame's own image loads
             // put in the engine's image store, as for a top-level page.
-            child.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            child.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                self.lctx.image_manager.clone(),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&fid).map(|view| view.lay.clone()),
+            )));
             // What a top-level page's bindings are given at load, for the
             // frame's: the engine's selector matcher (without it script's
             // `querySelector` fell back to the bindings' own, which does not
@@ -789,6 +793,7 @@ impl Engine {
             self.attach_editing(fid, &child);
             if let Some(frame) = self.views.get_mut(&fid) {
                 frame.canvases = Some(child.canvas_source());
+                frame.blob_urls = Some(child.blob_urls());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());
                 frame.doc.script_policy = policy.clone();

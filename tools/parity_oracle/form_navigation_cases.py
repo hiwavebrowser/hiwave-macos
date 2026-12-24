@@ -47,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
 def landed(chrome, url):
     try:
         out = subprocess.run(
-            [chrome, '--headless=new', '--disable-gpu', '--no-first-run', '--virtual-time-budget=3000',
+            [chrome, '--headless=new', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--no-first-run', '--virtual-time-budget=3000',
              '--dump-dom', url],
             capture_output=True, text=True, timeout=60).stdout
     except subprocess.TimeoutExpired:

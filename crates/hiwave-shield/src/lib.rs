@@ -3,6 +3,7 @@
 //! Uses Brave's adblock-rust engine for high-performance ad and tracker blocking.
 
 pub mod filter_lists;
+pub mod script_filters;
 pub mod site_exceptions;
 
 use adblock::lists::ParseOptions;
