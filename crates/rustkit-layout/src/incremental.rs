@@ -256,7 +256,7 @@ pub fn relayout(
     Ok(out)
 }
 
-/// The fresh build's element numbers and identities, onto the laid-out
+/// The fresh build's element numbers, identities and taken edge spaces, onto the laid-out
 /// tree (same shape by now): the diff ignores them, the painted tree must
 /// carry the current ones.
 fn refresh_labels(laid: &mut LayoutBox, fresh: &LayoutBox) {
@@ -266,6 +266,7 @@ fn refresh_labels(laid: &mut LayoutBox, fresh: &LayoutBox) {
     if laid.identity != fresh.identity {
         laid.identity = fresh.identity.clone();
     }
+    laid.edge_spaces_taken = fresh.edge_spaces_taken;
     for (l, f) in laid.children.iter_mut().zip(&fresh.children) {
         refresh_labels(l, f);
     }
@@ -723,6 +724,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         // before a box renumbers it): layout reads only the tag. The
         // incremental result takes the fresh build's (`refresh_labels`).
         element_id: _,
+        // What the build took from the text, which is compared: also refreshed.
+        edge_spaces_taken: _,
         identity,
         link_href,
         focused_caret,

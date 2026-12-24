@@ -342,6 +342,7 @@ fn classify_every_field(b: &LayoutBox) {
         stacking_context: _,
         containing_block_index: _,
         pseudo_animation_key: _,
+        edge_spaces_taken: _,
         // Written by layout and held in `BoxOutputs`.
         dimensions: _,
         text_lines: _,
