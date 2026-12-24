@@ -119,6 +119,7 @@ def tests_run(log: Path) -> int:
 
 
 FAILED_LIST = re.compile(r"^failures:\n((?:    \S+\n)+)\n*test result: FAILED\. \d+ passed; (\d+) failed", re.M)
+OWN_RESULT = re.compile(r"^test result: FAILED\. \d+ passed; (\d+) failed(?:; \d+ ignored)?$", re.M)   # media_host (no libtest) prints no list; older branches: no "ignored"
 FAILED_TARGETS = re.compile(r"^error: (\d+) targets? failed:$", re.M)   # cargo's last word with --no-fail-fast
 
 
@@ -126,6 +127,8 @@ def failed_tests(text: str, cargo: bool) -> list[str]:
     """The tests that failed, when they explain the whole failure; [] when anything else may have gone wrong (no build, a
     crash, a target without a result, output that is cut). cargo: a `cargo test --no-fail-fast` log, else one test binary's."""
     lists = [(names.split(), int(n)) for names, n in FAILED_LIST.findall(text)]
+    lists += [(re.findall(r"^test (\S+) \.\.\. FAILED$", part, re.M), int(n)) for part in re.split(r"^ +Running ", text, flags=re.M) if not FAILED_LIST.search(part)
+              for n in OWN_RESULT.findall(part)]
     results, red = len(RESULT.findall(text)), len(re.findall(r"^test result: FAILED", text, re.M))
     ended = FAILED_TARGETS.findall(text) == [str(red)] if cargo else results == 1
     if not lists or len(lists) != red or not ended or any(len(names) != n for names, n in lists):
