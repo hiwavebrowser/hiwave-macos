@@ -18,7 +18,9 @@ fn document_origin(entry: &str) -> Origin {
 /// The origin a response came from, which a sandboxed frame does not change.
 fn origin(entry: &str) -> Origin {
     let host = entry.trim_start_matches("sandbox:");
-    Origin::from_url(&Url::parse(&format!("http://{host}:{PORT}/")).expect("url"))
+    // An entry written as an origin is that origin; a host alone is `http` on the oracle server's port.
+    let url = if host.contains("://") { format!("{host}/") } else { format!("http://{host}:{PORT}/") };
+    Origin::from_url(&Url::parse(&url).expect("url"))
 }
 
 /// Every case of the oracle file answers as Chrome 148 did: the leaf document
@@ -28,7 +30,7 @@ fn every_header_case_is_shown_or_refused_as_in_chrome() {
     let file: serde_json::Value = serde_json::from_str(CASES).expect("cases json");
     assert_eq!(file["chrome"], "148.0.7778.216");
     let cases = file["cases"].as_array().expect("cases");
-    assert!(cases.len() >= 80, "the oracle file has its cases ({})", cases.len());
+    assert!(cases.len() >= 140, "the oracle file has its cases ({})", cases.len());
     let mut wrong = Vec::new();
     let (mut shown, mut refused) = (0, 0);
     for case in cases {

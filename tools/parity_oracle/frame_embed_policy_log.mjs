@@ -9,14 +9,27 @@
 // in the frame; a refused one is Chrome's error document.
 //
 // A chain entry is a host, `sandbox:<host>` (framed with a sandbox attribute) or
-// `data:` (a data: document); the last two have an opaque origin.
+// `data:` (a data: document); the last two have an opaque origin. A host alone
+// is `http://<host>:PORT`. An entry may also be written as an origin,
+// `https://a.test` or `http://a.test:8443`: the server answers both protocols
+// on its one port and every port of a `.test` host is mapped to it, so default
+// and other ports can be told apart. The certificate is made for the run and
+// its errors are ignored. An `http` document inside an `https` one is mixed
+// content, which Chrome blocks before it reads any header; those cases run
+// with `--allow-running-insecure-content`, and `mixed-no-headers` shows that
+// the document then loads.
 //
 // Header values are written with PORT for the server's port, so the file does
 // not depend on the port of one run. Writes frame_embed_policy_cases.json.
 //
 //   PARITY_CHROME_PATH=<pinned Chrome for Testing> node frame_embed_policy_log.mjs [--write]
 import { createServer } from 'node:http';
-import { writeFileSync } from 'node:fs';
+import { createServer as createSecureServer } from 'node:https';
+import { createServer as createSocketServer } from 'node:net';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { getDeterministicLaunchOptions } from './deterministic.mjs';
 
@@ -25,6 +38,9 @@ const CSP = 'Content-Security-Policy';
 const CSPRO = 'Content-Security-Policy-Report-Only';
 const AB = ['a.test', 'b.test'];
 const AA = ['a.test', 'a.test'];
+const SB = ['https://a.test', 'https://b.test'];
+const SPB = ['https://a.test:8443', 'https://b.test'];
+const MIX = ['https://a.test', 'http://a.test'];
 
 // [name, chain of hosts, headers of the leaf]
 const cases = [
@@ -140,18 +156,69 @@ const cases = [
   ['sandboxed-leaf-xfo-sameorigin', ['a.test', 'sandbox:a.test'], [[XFO, 'SAMEORIGIN']]],
 
   ['fa-nested-self-and-parent', ['a.test', 'b.test', 'a.test'], [[CSP, "frame-ancestors 'self' http://b.test:PORT"]]],
+  ['xfo-sameorigin-trailing-comma', AA, [[XFO, 'SAMEORIGIN,']]],
+
+  // an https ancestor on the default port: an http source covers it only where the port can be upgraded too
+  ['tls-no-headers', SB, []],
+  ['tls-http-source', SB, [[CSP, 'frame-ancestors http://a.test']]],
+  ['tls-http-source-any-port', SB, [[CSP, 'frame-ancestors http://a.test:*']]],
+  ['tls-http-source-port-80', SB, [[CSP, 'frame-ancestors http://a.test:80']]],
+  ['tls-http-source-port-443', SB, [[CSP, 'frame-ancestors http://a.test:443']]],
+  ['tls-https-source', SB, [[CSP, 'frame-ancestors https://a.test']]],
+  ['tls-https-source-port-443', SB, [[CSP, 'frame-ancestors https://a.test:443']]],
+  ['tls-https-source-port-80', SB, [[CSP, 'frame-ancestors https://a.test:80']]],
+  ['tls-host-only', SB, [[CSP, 'frame-ancestors a.test']]],
+  ['tls-host-port-443', SB, [[CSP, 'frame-ancestors a.test:443']]],
+  ['tls-host-port-80', SB, [[CSP, 'frame-ancestors a.test:80']]],
+  ['tls-scheme-http', SB, [[CSP, 'frame-ancestors http:']]],
+  ['tls-scheme-https', SB, [[CSP, 'frame-ancestors https:']]],
+  ['tls-star', SB, [[CSP, 'frame-ancestors *']]],
+  ['tls-self-cross', SB, [[CSP, "frame-ancestors 'self'"]]],
+  ['tls-self-same', ['https://a.test', 'https://a.test'], [[CSP, "frame-ancestors 'self'"]]],
+  ['tls-xfo-sameorigin-same', ['https://a.test', 'https://a.test'], [[XFO, 'SAMEORIGIN']]],
+  // an https ancestor on another port
+  ['tls-port-http-source-same-port', SPB, [[CSP, 'frame-ancestors http://a.test:8443']]],
+  ['tls-port-https-source-same-port', SPB, [[CSP, 'frame-ancestors https://a.test:8443']]],
+  ['tls-port-http-source', SPB, [[CSP, 'frame-ancestors http://a.test']]],
+  ['tls-port-https-source', SPB, [[CSP, 'frame-ancestors https://a.test']]],
+  ['tls-port-http-source-any-port', SPB, [[CSP, 'frame-ancestors http://a.test:*']]],
+  ['tls-port-host-same-port', SPB, [[CSP, 'frame-ancestors a.test:8443']]],
+  ['tls-port-host-only', SPB, [[CSP, 'frame-ancestors a.test']]],
+  // an http ancestor on the default port
+  ['plain-http-source', ['http://a.test', 'http://b.test'], [[CSP, 'frame-ancestors http://a.test']]],
+  ['plain-http-source-port-80', ['http://a.test', 'http://b.test'], [[CSP, 'frame-ancestors http://a.test:80']]],
+  ['plain-https-source', ['http://a.test', 'http://b.test'], [[CSP, 'frame-ancestors https://a.test']]],
+  ['plain-host-only', ['http://a.test', 'http://b.test'], [[CSP, 'frame-ancestors a.test']]],
+  ['plain-host-port-443', ['http://a.test', 'http://b.test'], [[CSP, 'frame-ancestors a.test:443']]],
+  // an http response under an https ancestor: the source takes the response's scheme, and 'self' is a source too
+  ['mixed-no-headers', MIX, []],
+  ['mixed-self', MIX, [[CSP, "frame-ancestors 'self'"]]],
+  ['mixed-host-only', MIX, [[CSP, 'frame-ancestors a.test']]],
+  ['mixed-host-port-80', MIX, [[CSP, 'frame-ancestors a.test:80']]],
+  ['mixed-host-port-443', MIX, [[CSP, 'frame-ancestors a.test:443']]],
+  ['mixed-xfo-sameorigin', MIX, [[XFO, 'SAMEORIGIN']]],
+  ['mixed-port-no-headers', ['https://a.test:8443', 'http://a.test:8443'], []],
+  ['mixed-port-self', ['https://a.test:8443', 'http://a.test:8443'], [[CSP, "frame-ancestors 'self'"]]],
+  ['mixed-port-host-only', ['https://a.test:8443', 'http://a.test:8080'], [[CSP, 'frame-ancestors a.test']]],
+  ['mixed-other-host-only', ['https://a.test', 'http://b.test'], [[CSP, 'frame-ancestors a.test']]],
+  ['mixed-other-host-port-80', ['https://a.test', 'http://b.test'], [[CSP, 'frame-ancestors a.test:80']]],
 ];
 
 const byName = new Map(cases.map(c => [c[0], c]));
 let PORT = 0;
+// The origin a chain entry names: its own when it is written as one, else `http` on the server's port.
+function originOf(entry) {
+  const host = entry.replace('sandbox:', '');
+  return host.includes('://') ? host : 'http://' + host + ':' + PORT;
+}
 // The iframe for the document at `depth`: `sandbox:host` is sandboxed, `data:` is a data: URL that frames the one below it.
 function frameFor(name, chain, depth) {
   if (chain[depth] === 'data:') return '<iframe src="data:text/html,' + encodeURIComponent('<!doctype html><body>' + frameFor(name, chain, depth + 1)) + '"></iframe>';
   const sandboxed = chain[depth].startsWith('sandbox:');
-  const url = 'http://' + chain[depth].replace('sandbox:', '') + ':' + PORT + '/chain?case=' + encodeURIComponent(name) + '&depth=' + depth;
+  const url = originOf(chain[depth]) + '/chain?case=' + encodeURIComponent(name) + '&depth=' + depth;
   return '<iframe' + (sandboxed ? ' sandbox="allow-scripts"' : '') + ' src="' + url + '"></iframe>';
 }
-const server = createServer((req, res) => {
+const answer = (req, res) => {
   const u = new URL(req.url, 'http://x');
   const c = byName.get(u.searchParams.get('case'));
   const depth = Number(u.searchParams.get('depth') || 0);
@@ -166,18 +233,33 @@ const server = createServer((req, res) => {
   }
   res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
   res.end('<!doctype html><body>' + frameFor(c[0], chain, depth + 1) + '</body>');
+};
+// One port for both protocols: a TLS connection starts with a handshake record (0x16).
+const keys = mkdtempSync(join(tmpdir(), 'frame-embed-'));
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=test', '-keyout', join(keys, 'key.pem'), '-out', join(keys, 'cert.pem')], { stdio: 'ignore' });
+const plain = createServer(answer);
+const secure = createSecureServer({ key: readFileSync(join(keys, 'key.pem')), cert: readFileSync(join(keys, 'cert.pem')) }, answer);
+rmSync(keys, { recursive: true });
+const server = createSocketServer(socket => {
+  socket.once('data', first => {
+    socket.pause();
+    socket.unshift(first);
+    (first[0] === 0x16 ? secure : plain).emit('connection', socket);
+    process.nextTick(() => socket.resume());
+  });
+  socket.on('error', () => {});
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 PORT = server.address().port;
 
 const launch = getDeterministicLaunchOptions();
-launch.args = [...launch.args, '--host-resolver-rules=MAP *.test 127.0.0.1'];
+launch.args = [...launch.args, '--host-resolver-rules=MAP *.test 127.0.0.1:' + PORT, '--ignore-certificate-errors', '--allow-running-insecure-content'];
 const browser = await chromium.launch({ ...launch, headless: true });
 console.log('chrome ' + browser.version());
 const out = { chrome: browser.version(), cases: [] };
 for (const [name, chain, headers] of cases) {
   const p = await browser.newPage();
-  await p.goto('http://' + chain[0] + ':' + PORT + '/chain?case=' + encodeURIComponent(name) + '&depth=0', { waitUntil: 'load' });
+  await p.goto(originOf(chain[0]) + '/chain?case=' + encodeURIComponent(name) + '&depth=0', { waitUntil: 'load' });
   // The leaf is the frame at the chain's depth.
   let frame = p.mainFrame();
   for (let d = 1; d < chain.length && frame; d++) frame = frame.childFrames()[0];

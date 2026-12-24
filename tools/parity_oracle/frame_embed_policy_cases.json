@@ -1454,6 +1454,565 @@
     ]
    ],
    "loaded": true
+  },
+  {
+   "name": "xfo-sameorigin-trailing-comma",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN,"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-no-headers",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "tls-http-source",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-http-source-any-port",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:*"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-http-source-port-80",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:80"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-http-source-port-443",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:443"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-https-source",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-https-source-port-443",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test:443"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-https-source-port-80",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test:80"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-host-only",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-host-port-443",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:443"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-host-port-80",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:80"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-scheme-http",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http:"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-scheme-https",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https:"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-star",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-self-cross",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-self-same",
+   "chain": [
+    "https://a.test",
+    "https://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-xfo-sameorigin-same",
+   "chain": [
+    "https://a.test",
+    "https://a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-port-http-source-same-port",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:8443"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-port-https-source-same-port",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test:8443"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-port-http-source",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-port-https-source",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-port-http-source-any-port",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:*"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-port-host-same-port",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:8443"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-port-host-only",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "plain-http-source",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "plain-http-source-port-80",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:80"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "plain-https-source",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "plain-host-only",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "plain-host-port-443",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:443"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-no-headers",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "mixed-self",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "mixed-host-only",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "mixed-host-port-80",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:80"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "mixed-host-port-443",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:443"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-xfo-sameorigin",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-port-no-headers",
+   "chain": [
+    "https://a.test:8443",
+    "http://a.test:8443"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "mixed-port-self",
+   "chain": [
+    "https://a.test:8443",
+    "http://a.test:8443"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-port-host-only",
+   "chain": [
+    "https://a.test:8443",
+    "http://a.test:8080"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-other-host-only",
+   "chain": [
+    "https://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "mixed-other-host-port-80",
+   "chain": [
+    "https://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:80"
+    ]
+   ],
+   "loaded": true
   }
  ]
 }
