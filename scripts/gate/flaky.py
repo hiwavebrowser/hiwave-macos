@@ -32,6 +32,7 @@ ANY_RESULT = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed;")
 ROW = re.compile(r"^[A-Z][A-Z0-9.-]+$")
 RECUR_K, RECUR_N = 3, 5
 AGAIN_RUNS = 5       # on the tip: how often the failed tests run again
+AGAIN_S = 600        # one of those runs; a test that hangs must not cost the suite's whole limit five times
 AGAIN_MAX = 100      # more failed tests than this are not a few that a loaded machine cut off
 AGAIN_ROW = 3        # needed in so many tip runs in a row: a person has to look
 # cargo flags that take a value: the word after one is not a test-name filter
@@ -84,6 +85,7 @@ def clear(ctx, name: str):
     side = _sidecar(ctx, name)
     if side is not None:
         side.unlink(missing_ok=True)
+        (side.parent / (name + ".again.json")).unlink(missing_ok=True)
 
 
 def _recoveries_path(ctx) -> Path | None:
@@ -169,7 +171,7 @@ def rerun_on_tip(ctx, name: str, args: str, load: str, timeout_s: int) -> bool:
     base += "" if "--no-fail-fast" in base.split() else " --no-fail-fast"
     for i in range(1, AGAIN_RUNS + 1):
         log = "%s-again%d" % (name, i)
-        rc = ctx.cargo(log, "%s -- --exact %s" % (base, " ".join(tests)), timeout_s=timeout_s)
+        rc = ctx.cargo(log, "%s -- --exact %s" % (base, " ".join(tests)), timeout_s=min(timeout_s, AGAIN_S))
         said = ctx.logtext(log)
         if rc and not failed_tests(said, cargo=True):   # a crash or no build: this run says nothing good about any of them
             continue

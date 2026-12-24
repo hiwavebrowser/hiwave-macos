@@ -167,6 +167,13 @@ class OnTheTip(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(len(ctx.calls), 1)
 
+    def test_an_earlier_attempts_reruns_are_forgotten_when_the_suite_starts_again(self):
+        red = (101, cargo_log(["m::a"], ["m::b"]))
+        _, ctx = self.go(red, [red] * 5)
+        self.assertEqual(tip.again(ctx.dir, "s"), {"m::b": "0 of 5"})
+        self.go((101, "error: could not compile `x`\n"), [])
+        self.assertEqual(tip.again(ctx.dir, "s"), {})
+
     def test_a_further_run_that_crashes_or_runs_no_test_is_no_pass(self):
         good = (0, cargo_log(["m::b"]))
         for bad in ((101, cargo_log(["m::b"]) + "error: 1 target failed:\n"), (101, "error: could not compile `x`\n"), (0, cargo_log([]))):
