@@ -2334,8 +2334,13 @@ impl RustKitView {
             restarts.retain(|at| at.elapsed() < RESTART_WINDOW);
             restarts.len()
         };
+        let asked = self.recovery.asked_url.borrow().clone();
+        // The tab is at the page that failed, not at the one before it: Back and Reload go by that.
+        if asked.as_deref().and_then(|url| Url::parse(url).ok()).is_some_and(|url| self.history.borrow_mut().shown.broke(&url)) {
+            self.chrome_updates.borrow_mut().history = true;
+        }
         let url = self.recovery.failed_url.borrow().clone();
-        let url = url.or_else(|| self.recovery.asked_url.borrow().clone()).or_else(|| self.current_url.borrow().clone());
+        let url = url.or(asked).or_else(|| self.current_url.borrow().clone());
         if recent >= RESTARTS_MAX || !self.restart_page(failure) {
             // Left alone. Its load is over; said once, though every wake finds the failed thread.
             let asked = self.recovery.asked_url.borrow_mut().take().is_some();
