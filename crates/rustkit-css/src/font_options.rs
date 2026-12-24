@@ -5,13 +5,27 @@
 //! named). Every cache of shaped text, metrics and glyphs is keyed by the list, so none can answer
 //! text of one setting with another's; text that sets none of these pays nothing.
 
-/// Starts the options' entry in a family list. A CSS family name cannot hold it: the list is built
-/// from parsed names, and [`FontOptions::entry`] is the only writer.
+use std::borrow::Cow;
+
+/// Starts the options' entry in a family list. [`FontOptions::entry`] is its only writer: every list
+/// a page writes goes through [`family_text`].
 pub const OPTIONS_MARK: char = '\u{1}';
+
+/// The most settings one value keeps, and the most axes read from one font.
+pub const MAX_FONT_AXES: usize = 64;
+
+/// Family names a page wrote, without the character that starts the options' entry.
+pub fn family_text(names: &str) -> Cow<'_, str> {
+    if names.contains(OPTIONS_MARK) {
+        Cow::Owned(names.replace(OPTIONS_MARK, "\u{FFFD}"))
+    } else {
+        Cow::Borrowed(names)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FontOptions {
-    /// `font-variation-settings`: axis tag and value.
+    /// `font-variation-settings`: axis tag and value, in tag order.
     pub variations: Vec<([u8; 4], f32)>,
     /// `font-optical-sizing: auto`.
     pub optical_sizing: bool,
@@ -81,17 +95,40 @@ impl FontOptions {
 }
 
 /// `font-variation-settings`: `normal` (no settings) or `"wght" 650, "GRAD" 88`. The last value of
-/// a repeated axis counts, and they are kept in tag order, as Chrome 148 reads them back. None when
-/// invalid.
+/// a repeated axis counts, and they are kept in tag order, as Chrome 148 reads them back; past
+/// [`MAX_FONT_AXES`] tags the rest are dropped. None when invalid.
 pub fn parse_font_variation_settings(value: &str) -> Option<Vec<([u8; 4], f32)>> {
     let mut settings: Vec<([u8; 4], f32)> = Vec::new();
     for (tag, rest) in tagged_settings(value)? {
         let number = rest.parse().ok().or_else(|| crate::parse_number_expression(rest)).filter(|n: &f32| n.is_finite())?;
-        settings.retain(|(t, _)| *t != tag);
         settings.push((tag, number));
     }
-    settings.sort_by_key(|(tag, _)| *tag);
+    // Stable: values of one tag stay in the order written.
+    settings.sort_by(|a, b| {
+        count_look();
+        a.0.cmp(&b.0)
+    });
+    settings.dedup_by(|later, kept| {
+        count_look();
+        let same = later.0 == kept.0;
+        if same {
+            kept.1 = later.1;
+        }
+        same
+    });
+    settings.truncate(MAX_FONT_AXES);
     Some(settings)
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts the settings a parse looks at, for the test of its cost.
+fn count_look() {
+    #[cfg(test)]
+    LOOKS.with(|looks| looks.set(looks.get() + 1));
 }
 
 /// Whether `value` is not one the font axis property `name` takes. False for any other property, and
@@ -202,6 +239,45 @@ mod tests {
         for bad in ["", "wght 650", "\"wgh\" 1", "\"wght\"", "\"wght\" 1,", "\"wght\" on", "\"wght\" 9px", "\"wght\" 9, normal"] {
             assert_eq!(parse(bad), None, "{bad:?}");
         }
+    }
+
+    fn many(tags: usize) -> String {
+        // Falling tags, each twice: 1, then the value that counts.
+        let item = |i: usize| {
+            let digit = |n: usize| (b'a' + (n % 26) as u8) as char;
+            let tag: String = [i / 17576, i / 676, i / 26, i].map(digit).iter().collect();
+            format!("'{tag}' 1, '{tag}' {i}")
+        };
+        (0..tags).rev().map(item).collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn a_long_value_is_parsed_in_proportion_to_its_length() {
+        let looks = |tags| {
+            let value = many(tags);
+            LOOKS.with(|looks| looks.set(0));
+            assert!(parse_font_variation_settings(&value).is_some());
+            LOOKS.with(|looks| looks.get())
+        };
+        let (short, long) = (looks(1_000), looks(8_000));
+        assert!(short > 0 && long < 16 * short, "1,000 tags: {short}, 8,000 tags: {long}");
+    }
+
+    #[test]
+    fn a_value_keeps_a_bounded_number_of_settings() {
+        let kept = parse_font_variation_settings(&many(200)).expect("valid");
+        assert_eq!(kept.len(), MAX_FONT_AXES);
+        assert_eq!((kept[1], kept[63]), ((*b"aaab", 1.0), (*b"aacl", 63.0)), "the first in tag order, last values");
+        assert_eq!(parse_font_variation_settings(&many(64)).expect("valid").len(), 64);
+    }
+
+    #[test]
+    fn a_name_cannot_start_the_options() {
+        let list = family_text("Inter, a\u{1}v77676874=900;");
+        assert_eq!(list, "Inter, a\u{FFFD}v77676874=900;");
+        assert!(FontOptions::of_list(&list).is_none());
+        assert_eq!(FontOptions::strip(&list), list);
+        assert!(matches!(family_text("Inter"), Cow::Borrowed("Inter")));
     }
 
     #[test]
