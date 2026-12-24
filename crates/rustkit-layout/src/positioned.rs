@@ -317,16 +317,11 @@ impl LayoutBox {
     /// against its real containing block: the viewport, or the padding box
     /// of the nearest ancestor that `holds_fixed_boxes` (`holder`).
     ///
-    /// A fixed box is first placed against the viewport while its parent is
-    /// laid out, at the parent's position of that moment. Every later move
-    /// of an ancestor (an absolute box going from its static position to
-    /// its insets, a flex or grid item being placed, a relative offset)
-    /// carries the whole subtree, the fixed box with it: one inside
-    /// `position: absolute; left: 400px; top: 10px` whose static position
-    /// was (0, 20) ended up (400, -10) away from its own `left` / `top`.
-    /// So the insets are applied again once nothing above moves. An axis
-    /// with no inset keeps the static position, which does move with the
-    /// ancestors.
+    /// The flow gives a fixed box its static position only
+    /// (`await_containing_block`), which every later move of an ancestor (an
+    /// absolute box going to its insets, a flex or grid item being placed, a
+    /// relative offset) carries with it. It is laid out here, once nothing
+    /// above moves. An axis with no inset keeps the static position.
     /// A `position: fixed` box somewhere under this one.
     pub(crate) fn has_fixed_box_below(&self) -> bool {
         self.children.iter().any(|c| c.position == Position::Fixed || c.has_fixed_box_below())
@@ -335,6 +330,7 @@ impl LayoutBox {
     pub(crate) fn reanchor_fixed_boxes(&mut self, holder: Option<&Dimensions>) {
         let own = self.holds_fixed_boxes().then(|| self.abspos_containing_block());
         let holder = own.as_ref().or(holder);
+        self.place_static_flex_children(&self.dimensions.clone());
         for child in &mut self.children {
             if child.position == Position::Fixed {
                 let containing_block = match holder {
@@ -345,27 +341,17 @@ impl LayoutBox {
                     }),
                 };
                 if let Some(containing_block) = containing_block {
-                    // Laid out against the viewport; a holder may be narrower or wider.
-                    let relaid = holder.is_some() && child.relayout_in_containing_block(&containing_block);
-                    if relaid {
+                    if child.anchor_out_of_flow(&containing_block, true) {
                         let inner = child.dimensions.clone();
-                        child.reanchor_absolute_children();
                         for below in &mut child.children {
                             Self::shift_relative_subtree(below, &inner);
-                        }
-                    }
-                    let (x, y) = (child.dimensions.content.x, child.dimensions.content.y);
-                    child.apply_position_offsets_absolute(&containing_block);
-                    let (dx, dy) = (child.dimensions.content.x - x, child.dimensions.content.y - y);
-                    if dx != 0.0 || dy != 0.0 {
-                        for below in &mut child.children {
-                            Self::shift_subtree(below, dx, dy);
                         }
                     }
                 }
             }
             child.reanchor_fixed_boxes(holder);
         }
+        self.place_static_flex_children(&self.dimensions.clone());
     }
 
     /// Offsets with percent values resolved against the containing block.
@@ -558,20 +544,14 @@ impl LayoutBox {
                 // in a 600px viewport whose content ended at 320). Falls
                 // back to the passed block only when no viewport has been
                 // set (bare unit trees).
-                // Read by a block only; it must not outlive this layout.
-                self.abspos_cb_hint = None;
-                let viewport = self.fixed_containing_block();
-                let real = viewport.as_ref().unwrap_or(containing_block);
-                self.apply_position_offsets_absolute(real);
-                // Its height is known only now: a `fixed; inset: 0; display: flex` layer centres
-                // its items in it (as `reanchor_absolute` does for an absolute one).
-                if self.needs_flex_in(real) {
-                    let (x, y) = (self.dimensions.content.x, self.dimensions.content.y);
-                    for child in &mut self.children {
-                        crate::flex::translate_subtree(child, x - origin_x, y - origin_y);
-                    }
-                    crate::flex::layout_flex_container_in(self, &self.dimensions.clone(), Some(real));
-                    return;
+                if self.viewport.0 > 0.0 && self.viewport.1 > 0.0 {
+                    let viewport_cb = Dimensions {
+                        content: Rect::new(0.0, 0.0, self.viewport.0, self.viewport.1),
+                        ..Default::default()
+                    };
+                    self.apply_position_offsets_absolute(&viewport_cb);
+                } else {
+                    self.apply_position_offsets_absolute(containing_block);
                 }
             }
             Position::Sticky => {
@@ -609,32 +589,25 @@ impl LayoutBox {
         }
     }
 
-    /// The containing block of a `position: fixed` box, the viewport; `None` for any other box
-    /// and with no viewport set (bare unit trees). A holder (`holds_fixed_boxes`) takes its
-    /// place in `reanchor_fixed_boxes`.
-    pub(crate) fn fixed_containing_block(&self) -> Option<Dimensions> {
-        let (width, height) = self.viewport;
-        (self.position == Position::Fixed && width > 0.0 && height > 0.0).then(|| Dimensions {
-            content: Rect::new(0.0, 0.0, width, height),
-            ..Default::default()
-        })
-    }
-
-    /// What an out-of-flow box is laid out in: its static position in `flow` with the width of
-    /// `containing_block`, whose height it is given beside it (`abspos_cb_hint`).
-    pub(crate) fn stand_in_for(&mut self, containing_block: &Dimensions, flow: &Dimensions) -> Dimensions {
-        self.abspos_cb_hint = Some(containing_block.content);
-        let mut stand_in = flow.clone();
-        stand_in.content.width = containing_block.content.width;
-        stand_in
+    /// Whether the walk of a containing block outside lays this box out, not the flow: for an
+    /// absolute box its containing block's (`reanchor_absolute`), for a fixed one the root's
+    /// last (`reanchor_fixed_boxes`).
+    pub(crate) fn is_left_to_a_walk(&self) -> bool {
+        match self.position {
+            Position::Absolute => ContainingBlockWalk::comes(),
+            Position::Fixed => crate::FIXED_WALK.with(std::cell::Cell::get),
+            _ => false,
+        }
     }
 
     /// Leave this box to its containing block's walk, with its static position at the flow
-    /// cursor of `flow`. `false` for a box the walk is laying out now (it has its
-    /// `abspos_cb_hint`), and where no walk comes.
+    /// cursor of `flow`. `false` for a box in the flow, and for one where no walk comes.
     pub(crate) fn await_containing_block(&mut self, flow: &Dimensions) -> bool {
-        if self.position != Position::Absolute || self.abspos_cb_hint.is_some() || !ContainingBlockWalk::comes() {
+        if !self.is_left_to_a_walk() {
             return false;
+        }
+        if self.position == Position::Fixed {
+            FIXED_BOXES_PLACED.with(|n| n.set(n.get().wrapping_add(1)));
         }
         self.dimensions = Dimensions {
             content: Rect::new(flow.content.x, flow.content.y + flow.content.height, 0.0, 0.0),
@@ -673,8 +646,18 @@ impl LayoutBox {
         let base = Some(containing_block.content.height);
         let before = self.dimensions.clone();
         let origin = before.margin_box();
+        // At its static position in an aligned flex container the box has the room around the
+        // point it is aligned to (Chrome 148); as an inset this is what the room leaves.
+        let cb = containing_block.content;
+        let share = self.static_share_x;
+        let point = origin.x + origin.width * share;
+        let x = match share {
+            s if s <= 0.0 => origin.x,
+            s if s < 1.0 => cb.right() - 2.0 * (point - cb.x).min(cb.right() - point),
+            _ => cb.right() - (point - cb.x),
+        };
         let stand_in = Dimensions {
-            content: Rect::new(origin.x, origin.y, containing_block.content.width, 0.0),
+            content: Rect::new(x, origin.y, cb.width, 0.0),
             ..Default::default()
         };
         match &self.box_type {
@@ -799,9 +782,14 @@ impl LayoutBox {
     /// `final_width`: `containing_block` is the real one, not a static parent standing in until
     /// the real one's own walk comes; the box is laid out again where that changes its width.
     pub(crate) fn reanchor_absolute(&mut self, containing_block: &Dimensions, final_width: bool) {
-        if self.position != Position::Absolute {
-            return;
+        if self.position == Position::Absolute {
+            self.anchor_out_of_flow(containing_block, final_width);
         }
+    }
+
+    /// Size and place this out-of-flow box in `containing_block`. Whether what it holds was laid
+    /// out again.
+    fn anchor_out_of_flow(&mut self, containing_block: &Dimensions, final_width: bool) -> bool {
         let relaid_at_width = final_width && self.relayout_in_containing_block(containing_block);
         let (origin_x, origin_y) = (self.dimensions.content.x, self.dimensions.content.y);
         let (origin_w, origin_h) = (
@@ -863,7 +851,7 @@ impl LayoutBox {
         );
         if dx != 0.0 || dy != 0.0 {
             for child in &mut self.children {
-                crate::flex::translate_subtree(child, dx, dy);
+                Self::shift_subtree(child, dx, dy);
             }
         }
         // On the block path this is where an inset-stretched box's used height
@@ -924,6 +912,7 @@ impl LayoutBox {
         {
             self.reanchor_absolute_children();
         }
+        relaid
     }
 
     /// The content height an absolutely positioned box will be given against
@@ -1012,6 +1001,7 @@ impl LayoutBox {
         if !deep && ContainingBlockWalk::comes() {
             return;
         }
+        self.place_static_flex_children(&cb);
         for child in &mut self.children {
             child.reanchor_absolute(&cb, deep);
             if deep {
@@ -1037,6 +1027,8 @@ impl LayoutBox {
         self.reanchor_absolute_in_flow(&cb);
     }
 
+    /// Before its out-of-flow children are laid out, for the point they are aligned to, and
+    /// after, for their size.
     fn place_static_flex_children(&mut self, cb: &Dimensions) {
         // A flex container's out-of-flow children take their static
         // position as the sole flex item (Flexbox 1 §4.1). Step 13 placed
@@ -1075,6 +1067,7 @@ impl LayoutBox {
         if self.is_abspos_containing_block() || matches!(self.box_type, BoxType::Image { .. }) {
             return;
         }
+        self.place_static_flex_children(cb);
         for child in &mut self.children {
             child.reanchor_absolute(cb, true);
             child.reanchor_absolute_in_flow(cb);

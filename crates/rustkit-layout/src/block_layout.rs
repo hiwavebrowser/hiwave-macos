@@ -64,17 +64,19 @@ impl LayoutBox {
     ) {
         layout_memo::bump_epoch();
         let fixed_before = FIXED_BOXES_PLACED.with(std::cell::Cell::get);
+        let outer_walk = crate::FIXED_WALK.with(|w| w.replace(self.viewport.0 > 0.0 && self.viewport.1 > 0.0));
         {
             let _walk = ContainingBlockWalk::set(self.viewport.1 > 0.0);
             self.layout_flow_box(containing_block, margin_context, float_context, None, false);
         }
         self.reanchor_to_initial_containing_block(containing_block);
-        debug_assert!(!Self::any_awaits_containing_block(self), "an absolute box was not laid out by its containing block");
         self.apply_relative_offsets(containing_block);
         // Only a tree that placed a fixed box has one to place again.
         if FIXED_BOXES_PLACED.with(std::cell::Cell::get) != fixed_before {
             self.reanchor_fixed_boxes(None);
         }
+        crate::FIXED_WALK.with(|w| w.set(outer_walk));
+        debug_assert!(!Self::any_awaits_containing_block(self), "an out-of-flow box was not laid out by its containing block");
         // The memo is per root layout: its snapshots must not stay on the tree (LAT21, R1 on #1073).
         if layout_memo::memo_mode() != layout_memo::MemoMode::Off {
             layout_memo::clear_memos(self);
@@ -109,10 +111,6 @@ impl LayoutBox {
         if self.await_containing_block(containing_block) {
             return;
         }
-        let fixed_cb = self.fixed_containing_block();
-        let percent_height_base = fixed_cb.as_ref().map_or(percent_height_base, |cb| Some(cb.content.height));
-        let stand_in = fixed_cb.map(|cb| self.stand_in_for(&cb, containing_block));
-        let containing_block = stand_in.as_ref().unwrap_or(containing_block);
         // Handle clear property
         if self.clear != Clear::None {
             let clear_y = float_context.clear(self.clear);

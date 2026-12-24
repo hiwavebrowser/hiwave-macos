@@ -313,18 +313,20 @@ fn wrapping_text_and_floats_at_shifting_origins_restore_exactly() {
     assert!(c.hits > 0, "the memo never hit on the rich page: {c:?}");
 }
 
-/// Risk 2: a descendant placed against state outside its subtree (a fixed box: the viewport; a
-/// sticky one: a scroll container) is never memoised, and the page lays out as without the memo.
+/// Risk 2: a sticky box is placed against a scroll container outside the subtree and is never
+/// memoised. A fixed one is laid out by the root when all else is placed, so the subtree that
+/// holds it is. Both lay out as without the memo.
 #[test]
-fn subtrees_with_fixed_or_sticky_descendants_are_never_memoised() {
-    for (name, style) in [("fixed", "position:fixed;top:0;left:0"), ("sticky", "position:sticky;top:0")] {
+fn subtrees_with_sticky_descendants_are_never_memoised_and_those_with_fixed_ones_are() {
+    for (name, style) in [("fixed", "position:fixed;top:0;left:0"), ("fixed, no insets", "position:fixed"), ("sticky", "position:sticky;top:0")] {
         let mut inner = format!("<div style=\"{style}\">x</div>");
         for _ in 0..6 {
             inner = format!("<div style=\"display:flex;position:relative\"><span>w</span><div>{inner}</div></div>");
         }
         let html = format!("<html><body>{inner}</body></html>");
         let c = assert_same_in_every_mode(name, &html);
-        assert!(c.refused > 0, "{name}: a subtree with a {name} descendant was memoised: {c:?}");
+        assert_eq!(c.refused > 0, name == "sticky", "{name}: {c:?}");
+        assert_eq!(c.hits > 0, name != "sticky", "{name}: {c:?}");
     }
 }
 
