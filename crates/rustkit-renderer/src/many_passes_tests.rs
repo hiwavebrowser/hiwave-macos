@@ -157,3 +157,21 @@ fn an_ordinary_frame_is_one_submit() {
     assert_eq!(parts, 1);
     assert!(want == got);
 }
+
+/// 256 groups inside each other: a layer each, recorded once the list has
+/// been walked, so the frame's own pass comes after the first part.
+#[test]
+fn nested_groups_are_submitted_in_parts() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIPPED: no wgpu adapter");
+        return;
+    };
+    let n = MAX_OPACITY_LAYERS;
+    let mut list = page(n, |k| vec![PushOpacity(0.999), SolidColor(c(k + 1, 1.0), at(k))]);
+    list.extend((0..n).map(|_| PopOpacity));
+    let (want, _) = draw(&gpu, &list, true);
+    let (got, parts) = draw(&gpu, &list, false);
+    assert_eq!(parts, 2, "a pass for each of {n} layers, and one for the frame");
+    let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
+    assert_eq!(differ, 0, "bytes that differ from a submit per pass");
+}
