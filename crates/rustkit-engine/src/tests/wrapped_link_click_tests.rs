@@ -20,22 +20,27 @@ fn page(css: &str, body: &str) -> (Engine, EngineViewId) {
     (engine, view)
 }
 
+fn cases() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../../tools/parity_oracle/wrapped_link_click_cases.json")).unwrap()
+}
+
+/// What `script` answers on each page of `group`, with the page.
+fn answers(data: &serde_json::Value, group: &str, script: &str) -> Vec<(serde_json::Value, String)> {
+    let answer = |case: &serde_json::Value| {
+        let (mut engine, view) = page(data["css"].as_str().unwrap(), case["body"].as_str().unwrap());
+        let got = engine.execute_script(view, script).expect("ask");
+        (case.clone(), got.trim_start_matches("String(").trim_end_matches(')').trim_matches('"').to_string())
+    };
+    data[group]["cases"].as_array().unwrap().iter().map(answer).collect()
+}
+
 fn same_as_chrome(group: &str) {
-    let data: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../tools/parity_oracle/wrapped_link_click_cases.json")).unwrap();
-    let (css, ask) = (data["css"].as_str().unwrap(), data[group]["ask"].as_str().unwrap());
-    let cases = data[group]["cases"].as_array().unwrap();
-    let mut wrong = Vec::new();
-    for case in cases {
-        let (mut engine, view) = page(css, case["body"].as_str().unwrap());
-        let got = engine.execute_script(view, ask).expect("ask");
-        let got = got.trim_start_matches("String(").trim_end_matches(')').trim_matches('"').to_string();
-        let chrome = case["chrome"].as_str().unwrap();
-        if got != chrome {
-            wrong.push(format!("{}\n  chrome {chrome}\n  here   {got}", case["name"]));
-        }
-    }
-    assert!(wrong.is_empty(), "{} of {} pages wrong\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    let data = cases();
+    let all = answers(&data, group, data[group]["ask"].as_str().unwrap());
+    let wrong: Vec<_> = (all.iter().filter(|(case, got)| case["chrome"] != got.as_str()))
+        .map(|(case, got)| format!("{}\n  chrome {}\n  here   {got}", case["name"], case["chrome"].as_str().unwrap()))
+        .collect();
+    assert!(wrong.is_empty(), "{} of {} pages wrong\n{}", wrong.len(), all.len(), wrong.join("\n"));
 }
 
 #[test]
@@ -47,6 +52,32 @@ fn a_click_along_a_wrapped_link_lands_as_in_chrome() {
 #[cfg(target_os = "macos")]
 fn a_click_between_the_lines_of_a_wrapped_link_lands_as_in_chrome() {
     same_as_chrome("between");
+}
+
+/// Also on the pages whose lines we place elsewhere than Chrome.
+#[test]
+fn a_click_lands_where_the_letters_are() {
+    let data = cases();
+    let mut wrong = Vec::new();
+    for group in ["lines", "elsewhere", "between"] {
+        for (case, got) in answers(&data, group, data["match"].as_str().unwrap()) {
+            if case["match"] != got.as_str() {
+                wrong.push(format!("{}: chrome {}, here {got}", case["name"], case["match"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} pages wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Known gaps, each with its reason (`why`): one that is right by now belongs in the first list.
+#[test]
+fn the_pages_with_lines_elsewhere_are_still_known_gaps() {
+    let data = cases();
+    let right: Vec<_> = (answers(&data, "elsewhere", data["elsewhere"]["ask"].as_str().unwrap()).into_iter())
+        .filter(|(case, got)| case["chrome"] == got.as_str())
+        .map(|(case, _)| format!("{} ({})", case["name"], case["why"]))
+        .collect();
+    assert!(right.is_empty(), "as in Chrome now, move to PAGES: {}", right.join("; "));
 }
 
 /// The link to follow, the cursor and a double click's word go by the same lines.
