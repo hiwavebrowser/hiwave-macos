@@ -1366,6 +1366,14 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.insert_html(tag);
                 self.next_state = Some(TextState::PlainText);
             }
+            _ => self.start_inline(tag),
+        }
+    }
+
+    /// The start tags "in body" that are not of blocks: most go into the
+    /// open formatting elements.
+    fn start_inline(&mut self, tag: Tag) {
+        match tag.name.as_str() {
             "button" => {
                 if self.in_scope("button") {
                     self.generate_implied_end_tags("");
