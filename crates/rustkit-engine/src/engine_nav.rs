@@ -762,30 +762,58 @@ impl Engine {
             return Ok(());
         }
 
-        // A server's error page is a page: the body of a 403 or a 404 is
-        // shown like any other document. Only an error response with
-        // nothing in it fails the navigation.
-        let mut response = Some(response);
+        // What the response is shown as. Its type mostly says; a body without one is read first.
+        let headers = response.headers.clone();
         let mut received = received;
-        let mut error_page = None;
+        let mut shown = DocumentType::from_headers(&headers, |t| self.plays(t));
+        let mut response = Some(response);
+        let mut body = None;
+        if shown.is_none() || !status.is_success() {
+            let read = response.take().map(|response| response.bytes());
+            if let Some(read) = read {
+                let Some(bytes) = watch.unless_cancelled(read).await else {
+                    debug!(?id, %url, "Navigation cancelled while its body was read");
+                    return Ok(());
+                };
+                let bytes = match bytes {
+                    Ok(bytes) => bytes,
+                    Err(_) if !status.is_success() => Default::default(),
+                    Err(e) => {
+                        if let Some(received) = received.take() {
+                            received.fail(FailureStage::Decode, "body could not be read");
+                        }
+                        return Err(e.into());
+                    }
+                };
+                if let Some(received) = received.take() {
+                    received.read(bytes.len());
+                }
+                if self.nav_superseded(id, generation) {
+                    debug!(?id, %url, "Navigation abandoned after the body was read");
+                    return Ok(());
+                }
+                shown = Some(DocumentType::of(&headers, &bytes, |t| self.plays(t)));
+                body = Some(bytes);
+            }
+        }
+        let shown = shown.unwrap_or(DocumentType::File);
+        // A file is no document: the page on screen stays, as for a 204.
+        if shown == DocumentType::File && status.is_success() {
+            info!(?id, url = %url_for_log(&url), "Navigation answered with a file; the page stays");
+            if let Some(received) = received {
+                received.read(0);
+            }
+            if let Some(view) = self.views.get_mut(&id) {
+                let _ = view.navigation.fail_navigation("a file, not a page".into());
+            }
+            return Ok(());
+        }
+
+        // A server's error page is a page: the body of a 403 or a 404 is shown by its type like any other
+        // document. Only an error response with nothing to show fails the navigation.
         if !status.is_success() {
-            let body = match response.take() {
-                // Decoded like any document (NAV-UTF8-REFUSED): a strict UTF-8 read
-                // turned a windows-1252 403 page into '' and failed the load.
-                Some(response) => match watch.unless_cancelled(response.html_text()).await {
-                    Some(text) => text.map(|(text, _)| text).unwrap_or_default(),
-                    None => return Ok(()),
-                },
-                None => String::new(),
-            };
-            if let Some(received) = received.take() {
-                received.read(body.len());
-            }
-            if self.nav_superseded(id, generation) {
-                debug!(?id, %url, "Navigation abandoned after the body of an error response");
-                return Ok(());
-            }
-            if body.trim().is_empty() {
+            let body = if shown == DocumentType::File { &[][..] } else { body.as_deref().unwrap_or_default() };
+            if body.trim_ascii().is_empty() {
                 let error = format!("HTTP {status}");
                 let view = self
                     .views
@@ -809,7 +837,6 @@ impl Engine {
                 return Err(EngineError::NavigationError("HTTP error".into()));
             }
             warn!(?id, url = %url_for_log(&url), %status, bytes = body.len(), "Showing the body of an error response as the page");
-            error_page = Some(body);
         }
 
         // Commit navigation
@@ -829,24 +856,18 @@ impl Engine {
             url: url.clone(),
         });
 
-        // Parse HTML
-        let html = match (error_page, response) {
+        let body = match (body, response) {
             (Some(body), _) => body,
-            // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
-            // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
-            (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
+            (None, Some(response)) => match watch.unless_cancelled(response.bytes()).await {
                 None => {
                     debug!(?id, %url, "Navigation cancelled while its body was read");
                     return Ok(());
                 }
-                Some(Ok((text, encoding))) => {
-                    if encoding != "UTF-8" {
-                        debug!(?id, encoding, "Document decoded from a legacy encoding");
-                    }
+                Some(Ok(body)) => {
                     if let Some(received) = received.take() {
-                        received.read(text.len());
+                        received.read(body.len());
                     }
-                    text
+                    body
                 }
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
@@ -855,8 +876,12 @@ impl Engine {
                     return Err(e.into());
                 }
             },
-            (None, None) => String::new(),
+            (None, None) => Default::default(),
         };
+        // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8: a windows-1251 or GBK
+        // page failed the load (NAV-UTF8-REFUSED).
+        let text = if shown.needs_text() { shown.text(&headers, &body) } else { String::new() };
+        let html = shown.markup(text, &url);
 
         drop(doc_fetch);
         // Body fully read — still current?
@@ -1039,7 +1064,7 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            let page_policy = FetchPolicy::for_page(url.clone(), None);
+            let page_policy = FetchPolicy::for_page(url.clone(), None).held_to(self.subresource_referrer(id).document);
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
             // comes with each request (`NetRequest::document_referrer_policy`).

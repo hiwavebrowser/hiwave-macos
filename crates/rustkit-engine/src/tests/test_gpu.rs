@@ -8,19 +8,31 @@ pub(crate) const MAX_WAIT: Duration = Duration::from_secs(120);
 static HOLDER: Mutex<Option<String>> = Mutex::new(None);
 static RELEASED: Condvar = Condvar::new();
 
+/// A hold longer than this is named in the test log: a test to split before [`MAX_WAIT`] meets it on a
+/// loaded machine. It fails nothing: how long a hold lasts depends on the load.
+const LONG_HOLD: Duration = Duration::from_secs(30);
+
 /// Dropped when the owning thread exits; that is the release.
-struct Token;
+struct Token(std::time::Instant);
 
 impl Drop for Token {
     fn drop(&mut self) {
         let mut holder = HOLDER.lock().unwrap_or_else(|e| e.into_inner());
-        *holder = None;
+        let name = holder.take();
         RELEASED.notify_all();
+        drop(holder);
+        if let Some(line) = long_hold(name.as_deref().unwrap_or("?"), self.0.elapsed()) {
+            eprintln!("{line}");
+        }
     }
 }
 
 thread_local! {
     static TOKEN: RefCell<Option<Token>> = const { RefCell::new(None) };
+}
+
+fn long_hold(name: &str, held: Duration) -> Option<String> {
+    (held > LONG_HOLD).then(|| format!("GPU test guard: `{name}` held it {:.0} s", held.as_secs_f64()))
 }
 
 fn this_thread() -> String {
@@ -41,7 +53,7 @@ pub(crate) fn hold_for_this_test() {
     let mut holder = wait_until_free(&HOLDER, &RELEASED, MAX_WAIT);
     *holder = Some(me);
     drop(holder);
-    TOKEN.with(|t| *t.borrow_mut() = Some(Token));
+    TOKEN.with(|t| *t.borrow_mut() = Some(Token(std::time::Instant::now())));
 }
 
 /// Wait until nothing holds the guard, and return it locked. Panics,
@@ -81,6 +93,12 @@ fn wait_until_free<'a>(
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn only_a_long_hold_is_named() {
+        assert_eq!(long_hold("t", LONG_HOLD), None);
+        assert_eq!(long_hold("t", Duration::from_secs(64)).as_deref(), Some("GPU test guard: `t` held it 64 s"));
+    }
 
     /// In a full run on a loaded machine the GPU tests queue for longer
     /// than the limit although none of them holds the GPU for long. A
