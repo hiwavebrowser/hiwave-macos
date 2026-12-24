@@ -144,6 +144,24 @@ fn a_flex_row_is_the_same_after_either_block_pre_pass() {
 }
 
 #[test]
+fn pre_pass_page_a() {
+    let c = assert_same_in_every_mode("page a", "<html><body><div style=\"position:absolute;display:flex;width:400px\"><div style=\"width:400px\"><div style=\"display:flex;height:48px\"><div style=\"flex:1;display:flex\"><div style=\"display:flex;width:48px;height:48px\"><div style=\"width:20px;height:20px\"></div></div></div></div></div></div></body></html>");
+    assert!(c.hits > 0, "{c:?}");
+}
+
+#[test]
+fn pre_pass_page_b() {
+    let c = assert_same_in_every_mode("page b", "<html><body><div style=\"position:absolute;display:flex;width:400px\"><div style=\"width:400px\"><div style=\"display:flex;flex-direction:column;height:150px\"><div style=\"display:flex;height:48px\"><div style=\"display:flex;width:48px;height:48px\"><div style=\"width:20px;height:20px\"></div></div></div></div></div></div></body></html>");
+    assert!(c.hits > 0, "{c:?}");
+}
+
+#[test]
+fn pre_pass_page_c() {
+    let c = assert_same_in_every_mode("page c", "<html><body><div style=\"display:flex;width:700px\"><div style=\"flex:1\"><div style=\"display:flex;height:320px\"><div style=\"flex:1;position:relative\"><div style=\"position:absolute;inset:0;display:flex;flex-direction:column\"><div style=\"flex:1\"></div><div style=\"display:flex;height:48px\"><div style=\"display:flex;width:48px;height:48px\"><div style=\"width:20px;height:20px\"></div></div></div></div></div></div></div></div></body></html>");
+    assert!(c.hits > 0, "{c:?}");
+}
+
+#[test]
 fn forced_mutations_on_plain_blocks_do_not_snapshot_the_whole_tree() {
     fn changed(mode: MemoMode) -> (Vec<String>, u64) {
         set_memo_mode(Some(mode));
