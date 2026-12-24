@@ -397,7 +397,9 @@ fn a_border_shorthand_with_an_unresolved_colour_keeps_width_and_style() {
         ("border", "1px solid hsl(210 40% 96%)", rustkit_css::Color::new(241, 245, 249, 1.0)),
         ("border", "1px solid hwb(0 0% 0%)", rustkit_css::Color::new(255, 0, 0, 1.0)),
         ("border", "1px solid color(srgb 0 0 1)", rustkit_css::Color::new(0, 0, 255, 1.0)),
-        ("border", "1px solid oklch(0 0.1 200 / 50%)", rustkit_css::Color::new(0, 0, 0, 0.5)),
+        // Lightness 0 is not black while there is chroma: Chromium 148 paints
+        // the opaque one 0, 0, 1.
+        ("border", "1px solid oklch(0 0.1 200 / 50%)", rustkit_css::Color::new(0, 0, 1, 0.5)),
     ] {
         let mut s = ComputedStyle::default();
         e.lctx.apply_style_property(&mut s, property, "4px dashed red");
