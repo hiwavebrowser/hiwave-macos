@@ -841,10 +841,18 @@ impl<S: TreeSink> TreeBuilder<S> {
         }
     }
 
+    /// Where `element` is in the formatting list after the last marker. What
+    /// is asked for is a formatting element found there, or open above one.
     fn active_index_of(&self, element: Handle) -> Option<usize> {
-        let at = self.active.iter().rposition(|e| matches!(e, Formatting::Element(e) if e.element.same(element)));
-        step(self.active.len() - at.unwrap_or(0));
-        at
+        for (i, entry) in self.active.iter().enumerate().rev() {
+            step(1);
+            match entry {
+                Formatting::Marker => return None,
+                Formatting::Element(entry) if entry.element.same(element) => return Some(i),
+                _ => {}
+            }
+        }
+        None
     }
 
     /// The last active element named `name` after the last marker.
@@ -908,6 +916,15 @@ impl<S: TreeSink> TreeBuilder<S> {
         let content = depth + between + 1;
         let sinks = content.saturating_sub(self.open.get(furthest_at)?.depth);
         (self.deepest.max(content) + self.sunk + sinks <= MAX_DEPTH || sinks == 0).then_some(sinks)
+    }
+
+    /// Put a copy in the place of the open element at `at`, the formatting
+    /// element at `i`.
+    fn replace(&mut self, at: usize, copy: S::NodeId, i: usize) {
+        let handle = self.open.replace(at, copy);
+        if let (Some(handle), Some(Formatting::Element(entry))) = (handle, self.active.get_mut(i)) {
+            entry.element = handle;
+        }
     }
 
     /// The adoption agency algorithm (§13.2.6.4.7) for an end tag `subject`.
@@ -986,9 +1003,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                 continue;
             };
             let clone = self.sink.create_element(name, Namespace::Html, attrs);
-            if let Some(entry) = self.open.get_mut(at) {
-                entry.node = clone.clone();
-            }
+            self.replace(at, clone.clone(), i);
             if self.sink.same_node(&last, &furthest) {
                 bookmark = i + 1;
             }
@@ -1001,6 +1016,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         let clone = self.sink.create_element(name, Namespace::Html, attrs);
         self.sink.reparent_children(&furthest, &clone);
         self.sink.append(&furthest, clone.clone());
+        self.replace(element_at, clone, formatting);
 
         // In the list the clone goes to the bookmark, on the stack to just
         // above the furthest block.
@@ -1019,9 +1035,6 @@ impl<S: TreeSink> TreeBuilder<S> {
                     entry.element = handle;
                 }
             }
-        }
-        if let Some(entry) = places.last().and_then(|at| self.open.get_mut(*at)) {
-            entry.node = clone;
         }
         let entry = self.active.remove(formatting);
         bookmark -= usize::from(formatting < bookmark);

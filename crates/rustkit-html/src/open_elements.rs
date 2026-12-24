@@ -207,6 +207,17 @@ impl<N> OpenElements<N> {
         self.get(at).map(|e| e.stack.above).filter(|at| *at != NONE)
     }
 
+    /// Put a copy in the place of the element at `at`. It is another element:
+    /// a handle to the one before no longer finds it.
+    pub fn replace(&mut self, at: usize, node: N) -> Option<Handle> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let entry = self.get_mut(at)?;
+        entry.node = node;
+        entry.id = id;
+        Some(entry.handle(at))
+    }
+
     /// Where the element of `handle` is, if it is still open.
     pub fn find(&self, handle: Handle) -> Option<usize> {
         self.get(handle.at).is_some_and(|e| e.id == handle.id).then_some(handle.at)

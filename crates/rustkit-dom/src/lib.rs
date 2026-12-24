@@ -969,7 +969,7 @@ struct DocumentSink {
     /// runs during `Document::parse_html` (scripts run after it). Streaming
     /// or `document.write` parsing would need the merge applied at once,
     /// i.e. interior-mutable attributes.
-    attr_merges: Vec<(NodeId, Vec<(String, String)>)>,
+    attr_merges: HashMap<NodeId, Vec<(String, String)>>,
     /// The whole text of each text node that was joined to, written into the
     /// node once at the end: a node's data cannot grow in place.
     grown: HashMap<NodeId, String>,
@@ -980,7 +980,7 @@ impl DocumentSink {
         Self {
             doc: Document::new(),
             saw_declarative_shadow: false,
-            attr_merges: Vec::new(),
+            attr_merges: HashMap::new(),
             grown: HashMap::new(),
         }
     }
@@ -994,14 +994,13 @@ impl DocumentSink {
                 continue;
             };
             let mut merged = attributes.clone();
-            let mut changed = false;
+            let mut names: HashSet<String> = attributes.keys().cloned().collect();
             for (name, value) in attrs {
-                if !merged.contains_key(&name) {
+                if names.insert(name.clone()) {
                     merged.insert(name, value);
-                    changed = true;
                 }
             }
-            if changed {
+            if merged.len() > attributes.len() {
                 let data = NodeType::Element {
                     tag_name: tag_name.clone(),
                     namespace: namespace.clone(),
@@ -1032,8 +1031,19 @@ impl DocumentSink {
 
     /// What waits until the parser has ended.
     fn finish(&mut self) {
-        for (id, text) in std::mem::take(&mut self.grown) {
-            self.doc.replace_node_data(id, NodeType::Text(text));
+        // One pass over the children of each parent: there can be many joined
+        // texts beside each other.
+        let mut grown = std::mem::take(&mut self.grown);
+        let parents: HashMap<NodeId, Rc<Node>> =
+            grown.keys().filter_map(|id| self.doc.get_node(*id)?.parent()).map(|p| (p.id, p)).collect();
+        for parent in parents.values() {
+            for (at, child) in parent.children().into_iter().enumerate() {
+                #[cfg(test)]
+                CHILD_VISITS.with(|v| v.set(v.get() + 1));
+                if let Some(text) = grown.remove(&child.id) {
+                    self.doc.replace_child_data(child, Some(at), NodeType::Text(text));
+                }
+            }
         }
         self.apply_attr_merges();
     }
@@ -1130,7 +1140,7 @@ impl rustkit_html::TreeSink for DocumentSink {
 
     fn add_attrs_if_missing(&mut self, target: &Rc<Node>, attrs: Vec<(String, String)>) {
         if !attrs.is_empty() {
-            self.attr_merges.push((target.id, attrs));
+            self.attr_merges.entry(target.id).or_default().extend(attrs);
         }
     }
 }
@@ -1621,6 +1631,13 @@ impl Document {
         if Rc::ptr_eq(&old, &self.root) {
             return None;
         }
+        let at = old.parent().and_then(|p| child_index(&p.children.borrow(), &old));
+        Some(self.replace_child_data(old, at, node_type))
+    }
+
+    /// `replace_node_data` for `old`, which is its parent's child `at`.
+    fn replace_child_data(&self, old: Rc<Node>, at: Option<usize>, node_type: NodeType) -> Rc<Node> {
+        let id = old.id;
         note_mutation();
         note_form_data_change(&old.node_type, &node_type);
         slot_changes::note_data(&old, &node_type);
@@ -1670,13 +1687,9 @@ impl Document {
 
         let parent = old.parent.borrow_mut().take();
         if let Some(p) = parent.as_ref().and_then(|w| w.upgrade()) {
-            for slot in p.children.borrow_mut().iter_mut() {
-                #[cfg(test)]
-                CHILD_VISITS.with(|v| v.set(v.get() + 1));
-                if Rc::ptr_eq(slot, &old) {
-                    *slot = new.clone();
-                    break;
-                }
+            let mut siblings = p.children.borrow_mut();
+            if let Some(slot) = at.and_then(|at| siblings.get_mut(at)) {
+                *slot = new.clone();
             }
         }
         *new.parent.borrow_mut() = parent;
@@ -1722,7 +1735,7 @@ impl Document {
                 }
             }
         }
-        Some(new)
+        new
     }
 
     /// Parse `html` as the contents of a `context` element (the HTML
