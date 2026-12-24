@@ -5,6 +5,9 @@
 //! (tools/parity_oracle/avif_log.mjs). Video sites serve their preview pictures as AVIF whatever the
 //! request's `Accept` says; without a decoder every one failed as "Unknown image format".
 
+// The pixel checks run on macOS only; elsewhere their helpers are unused.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
+
 use rustkit_codecs::{avif_dimensions, decode_any, decode_avif, detect_format, Decoded, ImageFormat, AVIF_DECODED};
 
 fn fixture(name: &str) -> Vec<u8> {
