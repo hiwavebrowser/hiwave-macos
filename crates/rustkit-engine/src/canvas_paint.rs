@@ -69,9 +69,17 @@ pub(crate) type CanvasSvgs =
 /// The image cache as canvas `drawImage`/`createPattern` reads it: an
 /// `<img>`'s decoded pixels by URL (its first frame), `None` when the
 /// image is not decoded. An SVG image is rasterized at `size` (its natural
-/// size for `(0, 0)`), as Chrome rasterizes it at the size it is drawn.
-pub(crate) fn image_loader(images: std::sync::Arc<rustkit_image::ImageManager>, svgs: CanvasSvgs) -> rustkit_bindings::CanvasImageLoader {
+/// size for `(0, 0)`), as Chrome rasterizes it at the size it is drawn. A
+/// `blob:` image is there only if the store of `lay`'s document had it.
+pub(crate) fn image_loader(
+    images: std::sync::Arc<rustkit_image::ImageManager>,
+    svgs: CanvasSvgs,
+    lay: Option<std::rc::Rc<crate::layout_ctx::ViewLayout>>,
+) -> rustkit_bindings::CanvasImageLoader {
     Box::new(move |url: &str, size: (u32, u32)| {
+        if crate::blob_images::is_blob_url(url) && !lay.as_ref().is_some_and(|lay| lay.blob_images.borrow().had.contains(url)) {
+            return None;
+        }
         let doc = svgs.lock().ok().and_then(|m| m.get(url).cloned());
         let url = url::Url::parse(url).ok()?;
         let hops = images.response_urls(&url);

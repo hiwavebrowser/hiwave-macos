@@ -201,3 +201,18 @@ fn a_thousand_reads_of_missing_names_walk_the_document_at_most_once() {
     let walks = crate::dom::named_walks() - before;
     assert!(walks <= 1, "1000 named-access misses with no change to the document walked it {walks} times");
 }
+
+/// What a page's `Object.prototype.toString.call(window)` check reads (Chrome 148).
+#[test]
+fn the_window_has_its_own_tag() {
+    let b = bound();
+    assert_eq!(
+        ev(&b, "[window, Window.prototype, Object.getPrototypeOf(Window.prototype)].map(function (o) { return Object.prototype.toString.call(o); }).join()"),
+        "[object Window],[object Window],[object WindowProperties]"
+    );
+    assert_eq!(ev(&b, "String(window)"), "[object Window]");
+    assert_eq!(
+        ev(&b, "JSON.stringify(Object.getOwnPropertyDescriptor(Window.prototype, Symbol.toStringTag))"),
+        r#"{"value":"Window","writable":false,"enumerable":false,"configurable":true}"#
+    );
+}

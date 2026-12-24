@@ -96,7 +96,12 @@ def run(cmd: list, log: Path, cwd: Path, env: dict, timeout_s: int) -> tuple[int
             if isinstance(e, subprocess.TimeoutExpired):
                 raise Deadline("%s passed its %ds limit" % (" ".join(cmd[:4]), timeout_s)) from None
             raise
-    return rc, time.time() - t0
+    cut = parse.cut_short(log.read_text(errors="replace")) if rc == 0 else []
+    if cut:   # cargo calls a test program that ended with exit code 0 in the middle of its suite a success
+        say("RED %s: %s" % (log.stem, "; ".join(cut)))
+        with open(log, "a") as f:
+            f.write("error: test failed: %s\n" % "; ".join(cut))
+    return rc or 101 * bool(cut), time.time() - t0
 
 
 def mins(s: float) -> str:
@@ -133,7 +138,7 @@ def failed_tests(text: str, cargo: bool) -> list[str]:
               for n in OWN_RESULT.findall(part)]
     results, red = len(RESULT.findall(text)), len(re.findall(r"^test result: FAILED", text, re.M))
     ended = FAILED_TARGETS.findall(text) == [str(red)] if cargo else results == 1
-    if not lists or len(lists) != red or not ended or any(len(names) != n for names, n in lists):
+    if not lists or len(lists) != red or not ended or parse.cut_short(text) or any(len(names) != n for names, n in lists):
         return []
     return sorted({t for names, _ in lists for t in names})
 
@@ -318,6 +323,9 @@ def lane(a) -> int:
     st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "edited", "suites")}
     save(out, st)
     say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))
+    if bare := paths.testless(wt, sha, paths.changed(wt, base, sha)):   # known now, not after half an hour (ran_nothing)
+        say("WARNING: this changes %s, which has no test: 0 tests ran is red" % ", ".join(bare))
+        post(sha, "pending", "running: build and suites; will end red: no test in %s" % ", ".join(bare), a.post)
     if not pl["smoke"]:
         post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
