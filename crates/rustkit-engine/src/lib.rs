@@ -1155,6 +1155,9 @@ mod css_transitions_svg_paint_tests;
 #[path = "tests/media_box_tests.rs"]
 mod media_box_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_video_tests.rs"]
+mod flex_video_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_controls_tests.rs"]
 mod media_controls_tests;
 #[cfg(all(test, feature = "headless"))]
