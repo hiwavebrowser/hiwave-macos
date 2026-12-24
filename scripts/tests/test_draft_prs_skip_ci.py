@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DRAFT-CI (2026-12-21): a draft PR skips f1-test-compile and script-guards, and can never look checked.
+"""DRAFT-CI (2026-12-21): a draft PR runs one job, the one that says it was not checked, and never looks checked.
 
 GitHub shows a skipped job as passing. So a draft's run also has a job that fails, and marking the PR ready
 starts a new run with every check. Without that trigger, or without the failing job, a PR marked ready would
@@ -14,7 +14,8 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-SKIPPED_ON_DRAFTS = ("f1-test-compile", "script-guards")
+SKIPPED_ON_DRAFTS = (("parity.yml", "f1-test-compile"), ("parity.yml", "script-guards"), ("parity.yml", "selector-key"),
+                     ("baseline-audit.yml", "audit"))
 MARKER = "draft-not-checked"
 
 
@@ -25,7 +26,7 @@ def _load(name="parity.yml"):
 
 def _runs(job, event, draft=None, ref="refs/heads/x"):
     """Evaluate a job's `if` for one event (only the operators these jobs use)."""
-    cond = str(job.get("if", "true"))
+    cond = str(job.get("if", "true")).removeprefix("${{").removesuffix("}}").strip()
     for name, value in (("github.event.pull_request.draft", draft), ("github.event_name", event), ("github.ref", ref)):
         cond = re.sub(re.escape(name) + r"(?![\w.])", repr(value), cond)
     cond = cond.replace("&&", " and ").replace("||", " or ")
@@ -34,25 +35,34 @@ def _runs(job, event, draft=None, ref="refs/heads/x"):
 
 
 def test_a_draft_skips_the_expensive_jobs_and_a_ready_pr_runs_them():
-    jobs = _load()[0]["jobs"]
-    for name in SKIPPED_ON_DRAFTS:
-        assert not _runs(jobs[name], "pull_request", draft=True), f"{name} runs on a draft"
-        assert _runs(jobs[name], "pull_request", draft=False), f"{name} does not run on a ready PR"
+    for file, name in SKIPPED_ON_DRAFTS:
+        job = _load(file)[0]["jobs"][name]
+        assert not _runs(job, "pull_request", draft=True), f"{name} runs on a draft"
+        assert _runs(job, "pull_request", draft=False), f"{name} does not run on a ready PR"
+
+
+def test_a_draft_runs_only_the_job_that_says_so():
+    # Every hosted runner a draft takes is one a ready PR waits for.
+    on_draft = [name for file in ("parity.yml", "baseline-audit.yml") for name, job in _load(file)[0]["jobs"].items()
+                if _runs(job, "pull_request", draft=True)]
+    assert on_draft == [MARKER], on_draft
 
 
 def test_events_without_a_pull_request_are_unchanged():
     jobs = _load()[0]["jobs"]
     for event in ("schedule", "workflow_dispatch"):
-        for name in SKIPPED_ON_DRAFTS:
-            assert _runs(jobs[name], event), f"{name} no longer runs on {event}"
+        for file, name in SKIPPED_ON_DRAFTS:
+            assert _runs(_load(file)[0]["jobs"][name], event), f"{name} no longer runs on {event}"
+    assert _runs(_load("baseline-audit.yml")[0]["jobs"]["audit"], "push", ref="refs/heads/master")
     assert _runs(jobs["f1-test-compile"], "push", ref="refs/heads/master")
     assert not _runs(jobs["f1-test-compile"], "push", ref="refs/heads/develop")
 
 
 def test_marking_a_pr_ready_starts_a_new_run():
-    types = (_load()[1]["pull_request"] or {}).get("types")
-    # Naming any type drops the defaults, so they are named too.
-    assert set(types or ()) >= {"opened", "synchronize", "reopened", "ready_for_review"}, types
+    for file in ("parity.yml", "baseline-audit.yml"):
+        types = (_load(file)[1]["pull_request"] or {}).get("types")
+        # Naming any type drops the defaults, so they are named too.
+        assert set(types or ()) >= {"opened", "synchronize", "reopened", "ready_for_review"}, (file, types)
 
 
 def test_a_drafts_run_fails_and_only_a_drafts():
