@@ -69,6 +69,23 @@ class NeverLive(unittest.TestCase):
                     app.start()
                 self.assertIsNone(app.proc)
 
+    @unittest.skipUnless(sys.platform == "darwin", "sandbox-exec is macOS's")
+    def test_a_finished_app_on_a_local_site_starts_and_reaches_this_machine_only(self):
+        import socket
+        import tempfile
+        here = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(here.close)
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d) / "app"
+            app.write_text("#!%s\nimport socket\nfor a in (('127.0.0.1', %d), ('192.0.2.1', 9)):\n    try:\n        "
+                           "socket.create_connection(a, 3); print('reached', a[0], flush=True)\n    except OSError as e:\n        "
+                           "print(type(e).__name__, a[0], flush=True)\n" % (sys.executable, here.getsockname()[1]))
+            app.chmod(0o755)
+            run = agree.OfflineApp(app, Path(d), Path(d) / "log", {"OFFLINE": "1"}).start()
+            run.proc.wait(20)
+            run.log.close()
+            self.assertEqual((Path(d) / "log").read_text().splitlines(), ["reached 127.0.0.1", "PermissionError 192.0.2.1"])
+
 
 @unittest.skipIf(Image is None, "Pillow or numpy is not installed")
 class Compare(unittest.TestCase):
@@ -140,6 +157,16 @@ class Known(unittest.TestCase):
     def test_a_step_ours_cannot_do_fails_until_it_is_known(self):
         self.assertTrue(tour.verdict("a/menu", None, None))
         self.assertEqual(tour.verdict("a/menu", None, {"done": False, "why": "no zoom", "owner": "zoom"}), [])
+
+
+    def test_what_the_older_app_shows_too_is_not_new_and_anything_worse_still_fails(self):
+        at = lambda **v: {m: 0.0 for m in pictures.MARGIN} | {"says": {}, "dead": False} | v
+        known = tour.with_old({"a/rest": {"accepted": {"missing": 2.0}}}, {"a/rest": at(moved=30.0), "a/typed": None})
+        self.assertEqual(tour.verdict("a/rest", at(moved=31.0, missing=2.0), known["a/rest"]), [])
+        self.assertTrue(tour.verdict("a/rest", at(moved=60.0), known["a/rest"]))
+        self.assertTrue(tour.verdict("a/rest", at(faint=50.0), known["a/rest"]))
+        self.assertEqual(tour.verdict("a/typed", None, known["a/typed"]), [])
+        self.assertTrue(tour.verdict("a/typed", None, None))
 
 
 class Flash(unittest.TestCase):

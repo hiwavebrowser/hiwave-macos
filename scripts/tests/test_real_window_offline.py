@@ -29,12 +29,12 @@ class Offline(unittest.TestCase):
         self.dir = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
 
-    def close(self, text, quits_after=0, proxy="http://127.0.0.1:1"):
+    def close(self, text, quits_after=0, proxy="http://127.0.0.1:1", **env):
         """Start and stop a stand-in browser that writes `text` as its network log while it quits."""
         fake = self.dir / "browser"
         fake.write_text("#!%s\n" % sys.executable + LOG % (quits_after, text))
         fake.chmod(0o755)
-        app = agree.Chrome(fake, self.dir, self.dir / "app.log", dict({"URL": "about:blank"}, **({"PROXY": proxy} if proxy else {})))
+        app = agree.Chrome(fake, self.dir, self.dir / "app.log", dict({"URL": "about:blank"}, **({"PROXY": proxy} if proxy else {}), **env))
         app.start()
         up = app.wait_log(r"up (\d+)", 20)
         self.assertEqual(app.proc.pid, int(up.group(1)))       # the browser's own, not the script's
@@ -51,6 +51,11 @@ class Offline(unittest.TestCase):
     def test_a_replay_that_left_ends_the_run(self):
         with self.assertRaisesRegex(SystemExit, r"reached for the network: connection to 192\.0\.2\.1:443"):
             self.close(net_log(("TCP_CONNECT_ATTEMPT", "192.0.2.1:443")))
+
+    def test_a_recording_served_as_a_local_site_is_checked_too(self):
+        self.close(net_log(("TCP_CONNECT_ATTEMPT", "127.0.0.1:8080")), proxy=None, OFFLINE="1")
+        with self.assertRaisesRegex(SystemExit, "reached for the network"):
+            self.close(net_log(("TCP_CONNECT_ATTEMPT", "192.0.2.1:443")), proxy=None, OFFLINE="1")
 
     def test_a_log_cut_short_ends_the_run(self):
         with self.assertRaisesRegex(SystemExit, "^STOP Error: stay_offline: the network log was cut short"):

@@ -258,10 +258,11 @@ def honours_replay(binary: pathlib.Path) -> bool:
 
 
 class OfflineApp(driver.App):
-    """HiWave on a recording: refused without the replay reader, and cut off from the network."""
+    """HiWave on a recording, cut off from the network: through the replay proxy, refused where the app would not read
+    it, or (OFFLINE) on a recording served as a local site, which any app can open."""
 
     def start(self):
-        if not self.env.get("HIWAVE_REPLAY_PROXY") or not honours_replay(self.binary):
+        if not self.env.get("OFFLINE") and not (self.env.get("HIWAVE_REPLAY_PROXY") and honours_replay(self.binary)):
             raise SystemExit("%s does not read HIWAVE_REPLAY_PROXY (built without test-hooks): not run, it would load the "
                              "live site" % self.binary)
         env = dict(driver.os.environ, HOME=str(self.profile), HIWAVE_TEST_HOOKS="1", HIWAVE_TEST_SIDEBAR="open")
@@ -350,13 +351,14 @@ class Chrome(driver.App):
 
     def start(self):
         self.dir = tempfile.mkdtemp(prefix="agree-chrome-")
-        self.net_log = pathlib.Path(self.dir) / "net.json" if self.env.get("PROXY") else None
+        recorded = self.env.get("PROXY") or self.env.get("OFFLINE")
+        self.net_log = pathlib.Path(self.dir) / "net.json" if recorded else None
         self.log = open(self.log_path, "wb")
         args = ["--disable-default-apps", "--disable-extensions", "--no-pings",
                 "--disable-features=Translate,OptimizationHints,AutofillServerCommunication" + self.env.get("OFF", ""),
                 # Light, whatever the machine's setting: HiWave answers prefers-color-scheme with light.
                 "--blink-settings=preferredColorScheme=1", "--window-size=1280,832", "--window-position=200,80"]
-        if self.net_log:
+        if self.env.get("PROXY"):
             args += ["--proxy-server=" + self.env["PROXY"], "--ignore-certificate-errors", "--proxy-bypass-list=<-loopback>"]
         self.proc = ByWrapper(self.binary, [*chrome_args(args, self.net_log), self.env["URL"]], self.log)
         return self
@@ -413,7 +415,7 @@ class Agree(driver.Driver):
             shutil.copytree(seed, profile, symlinks=True)
             state = json.loads(self.template)
             driver.set_tab_urls(state, url)
-            kind = OfflineApp if "HIWAVE_REPLAY_PROXY" in (env or {}) else driver.App
+            kind = OfflineApp if {"HIWAVE_REPLAY_PROXY", "OFFLINE"} & set(env or {}) else driver.App
             app = kind(self.binary, profile, self.out / (c + ".app.log"), env)
             app.state_file.write_text(json.dumps(state))
             self.app = app.start()

@@ -1,13 +1,15 @@
 """A person's tour of recorded pages in the real app window, each step held against Chrome 148's picture of the same step.
 
     tour.py take --app <hiwave | Chrome binary> --hars DIR --out DIR [--pages wikipedia,...]
-    tour.py judge --ours DIR --chrome DIR --accepted tour_accepted.json [--learn]
+    tour.py judge --ours DIR --chrome DIR --accepted tour_accepted.json [--old DIR] [--learn]
 
 `take` replays a recording offline (tools/replay/server.py; a request it does not hold is answered 404, never sent on),
+or, with --local, serves it as a local site (local_copy.py) for a finished app, which has no replay proxy; it then
 drives the window with hwdrive as a person does and keeps one picture of the page area per step, plus the pictures taken
 while it scrolls. Targets are found by the words on screen, so a step only works when its text can be read. `judge`
 compares (pictures.py) and writes, for each step that got worse: ours, Chrome's, a marked diff, and a sentence. Chrome's
-pictures change only when the recording, the steps or Chrome change, so a merge check takes ours alone.
+pictures change only when the recording, the steps or Chrome change, so a merge check takes ours alone. --old names a run
+of an earlier app: what that one shows as well is not a new fault.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ import pictures  # noqa: E402
 
 VIEW = (1200, 700)      # the page area both browsers get, in points
 SERVER = HERE.parent / "replay" / "server.py"
+LOCAL = SERVER.with_name("local_copy.py")
 
 HOLD = re.compile(r"Content thread hold .*?entry=\S* ?ms=(?:[5-9]\d|\d{3,})\b")
 LOADED = re.compile(r"Navigation finished")
@@ -61,7 +64,9 @@ PAGES = {
 
 
 class Replay:
-    def __init__(self, har_gz: pathlib.Path, work: pathlib.Path, scale="0"):
+    """The recording, answered through a proxy, or (local) as a site of this machine; `home` is the page to open."""
+
+    def __init__(self, har_gz: pathlib.Path, work: pathlib.Path, scale="0", local=False):
         self.har = work / "site.har"
         with gzip.open(har_gz, "rt", encoding="utf-8") as f:
             text = f.read()
@@ -71,14 +76,16 @@ class Replay:
                          and "html" in (e["response"].get("content", {}).get("mimeType") or ""))
         self.misses = work / "misses.txt"
         self.misses.unlink(missing_ok=True)
-        self.proc = subprocess.Popen([sys.executable, str(SERVER), str(self.har), "--port", "0", "--time-scale", scale,
-                                      "--miss-log", str(self.misses)], stdout=subprocess.PIPE,
+        how = [str(LOCAL), str(self.har)] if local else [str(SERVER), str(self.har), "--time-scale", scale]
+        self.proc = subprocess.Popen([sys.executable, *how, "--port", "0", "--miss-log", str(self.misses)], stdout=subprocess.PIPE,
                                      stderr=open(work / "server.log", "w"), text=True, cwd=str(SERVER.parent))
-        m = re.search(r"(http://127\.0\.0\.1:\d+)", self.proc.stdout.readline())
+        m = re.search(r"(http://127\.0\.0\.1:\d+)(\S*)", self.proc.stdout.readline())
         if not m:       # without the proxy the page would load live
             self.close()
             raise RuntimeError("the replay server did not start; see %s" % (work / "server.log"))
-        self.proxy = m.group(1)
+        self.proxy = None if local else m.group(1)
+        if local:
+            self.home = m.group(0)
 
     def close(self):
         self.proc.terminate()
@@ -92,6 +99,7 @@ class Tour(agree.Agree):
     def __init__(self, args):
         super().__init__(args)
         self.hars = pathlib.Path(args.hars).expanduser()
+        self.local = args.local
         self.area = None
         self.taken = {}
 
@@ -130,6 +138,8 @@ class Tour(agree.Agree):
     def start(self, c, url, proxy):
         env = {"PROXY" if self.is_chrome else "HIWAVE_REPLAY_PROXY": proxy} if proxy else {}
         env["HIWAVE_TEST_SIDEBAR"] = "closed"
+        if self.local:
+            env["OFFLINE"] = "1"        # Chrome: no address but this machine's, and its network log is read afterwards
         self.settled = lambda: True
         if not self.open_url(c, url, env):
             return False
@@ -264,7 +274,7 @@ class Tour(agree.Agree):
         har, url, steps = PAGES[name]
         work = self.out / ("replay-" + name)
         work.mkdir(exist_ok=True)
-        rep = Replay(self.hars / har, work) if har else None
+        rep = Replay(self.hars / har, work, local=self.local) if har else None
         try:
             if not self.start(c, rep.home if rep else self.pages.url(url[:-5]), rep and rep.proxy):
                 return
@@ -374,6 +384,23 @@ def verdict(k: str, now: dict | None, known: dict | None) -> list:
     return why
 
 
+def with_old(known: dict, old: dict) -> dict:
+    """The accepted numbers, and for an app of an older line also what its predecessor shows: the worse of the two."""
+    out = {k: dict(v) for k, v in known.items()}
+    for k, o in old.items():
+        v = out.setdefault(k, {})
+        acc = v.get("accepted", {})
+        if o is None:
+            v["done"] = False
+        else:
+            v["accepted"] = {m: max(acc.get(m, 0), o[m]) for m in pictures.MARGIN}
+            v["dead"] = bool(v.get("dead") or o.get("dead"))
+        if o is None or v["dead"] or any(v["accepted"][m] > max(acc.get(m, 0), pictures.MARGIN[m]) for m in pictures.MARGIN):
+            v.setdefault("why", "the older app shows it too")
+            v.setdefault("owner", "--old")
+    return out
+
+
 def blind(known: dict | None) -> bool:
     """The step already differs so much that a new break in it could go unseen: it guards nothing until that is fixed."""
     return bool(known) and (known.get("done") is False or known.get("accepted", {}).get("missing", 0) >= 40)
@@ -383,6 +410,8 @@ def judge(a) -> int:
     runs = [measure(pathlib.Path(o), pathlib.Path(a.chrome), a.pages.split(",")) for o in a.ours.split(",")]
     acc = pathlib.Path(a.accepted)
     known = json.loads(acc.read_text()) if acc.exists() else {}
+    if a.old:
+        known = with_old(known, measure(pathlib.Path(a.old), pathlib.Path(a.chrome), a.pages.split(",")))
     if a.learn:
         new = learn(runs)
         for k, v in new.items():        # reasons and owners written by hand stay
@@ -415,10 +444,12 @@ def main():
     t.add_argument("--out", required=True)
     t.add_argument("--pages", default=",".join(PAGES))
     t.add_argument("--hwdrive")
+    t.add_argument("--local", action="store_true", help="serve recordings as a local site: for a finished app, and for Chrome beside it")
     j = sub.add_parser("judge")
     j.add_argument("--ours", required=True)
     j.add_argument("--chrome", required=True)
     j.add_argument("--accepted", default=str(HERE / "tour_accepted.json"))
+    j.add_argument("--old", help="a run of an earlier app: what it shows as well is not a new fault")
     j.add_argument("--pages", default=",".join(PAGES), help="the pages the run took")
     j.add_argument("--learn", action="store_true", help="write --accepted from the runs in --ours (comma-separated, one build)")
     a = ap.parse_args()
