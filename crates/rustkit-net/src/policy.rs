@@ -969,9 +969,6 @@ impl FetchPolicy {
             if cross && req.mode == RequestMode::SameOrigin {
                 return Err(Denial::SameOriginOnly);
             }
-            if is_data && req.mode == RequestMode::SameOrigin {
-                return Err(Denial::SameOriginOnly);
-            }
 
             let origin_header = if hop.tainted {
                 Some("null".to_string())

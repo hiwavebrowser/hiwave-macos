@@ -182,6 +182,20 @@ fn clear_removes_every_persistent_cookie_from_the_owner() {
     assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite), None);
 }
 
+/// A saved cookie whose name promises what it does not keep is left out, and its owner told to drop it.
+#[test]
+fn restore_leaves_out_a_name_whose_promise_is_not_kept() {
+    let jar = CookieJar::new();
+    let good = PersistentCookie { secure: true, ..kept("__Host-a", "1", hour(), 1) };
+    let bad = PersistentCookie { host_only: false, ..good.clone() };
+    let other = kept("plain", "1", hour(), 2);
+    let nameless = kept("", "x=y", hour(), 3);
+    assert_eq!(jar.restore(vec![bad, other.clone(), nameless]), [key("__Host-a", "example.com", "/")]);
+    assert_eq!(jar.header_for(&url("https://example.com/"), false, SiteAccess::SameSite).as_deref(), Some("plain=1; x=y"), "nothing else is lost");
+    assert!(jar.restore(vec![good, other]).is_empty());
+    assert_eq!(jar.header_for(&url("https://example.com/"), false, SiteAccess::SameSite).as_deref(), Some("__Host-a=1; plain=1; x=y"));
+}
+
 /// The jar after a late restore of `saved`, and what its owner was told to change on disk.
 fn restored_late(jar: &CookieJar, saved: Vec<PersistentCookie>) -> Vec<CookieChange> {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -274,4 +288,42 @@ fn a_clear_before_a_late_restore_leaves_no_saved_cookie() {
     assert_eq!(changes[0], CookieChange::Remove(key("old", "example.com", "/")));
     jar.set(&u, "later=1; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
     assert_eq!(changes.len(), 2);
+}
+
+/// A cookie plain http set before the saved ones could be read does not stand beside a saved `Secure` one: not for
+/// the parent domain, nor on a deeper path. A page over https, and another name, are not affected.
+#[test]
+fn a_late_restore_leaves_no_http_cookie_beside_a_secure_one() {
+    let jar = CookieJar::new();
+    jar.await_saved();
+    let http = url("http://www.example.com/shop/");
+    jar.set(&http, "tok=parent; Domain=example.com; Path=/; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&http, "tok=deeper; Path=/shop", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&http, "other=1; Path=/", CookieSource::Http, SiteAccess::SameSite);
+    let https = url("https://www.example.com/shop/");
+    jar.set(&https, "sid=new; Domain=example.com; Path=/", CookieSource::Http, SiteAccess::SameSite);
+    let secure = |name: &str| PersistentCookie { secure: true, domain: "www.example.com".into(), ..kept(name, "saved", hour(), 1) };
+    let changes = restored_late(&jar, vec![secure("tok"), secure("sid")]);
+    let sent = jar.header_for(&https, false, SiteAccess::SameSite).unwrap_or_default();
+    let mut sent: Vec<&str> = sent.split("; ").collect();
+    sent.sort();
+    assert_eq!(sent, ["other=1", "sid=new", "sid=saved", "tok=saved"]);
+    assert_eq!(changes, [], "none of it reaches the file");
+
+    // One that has expired protects nothing.
+    let jar = CookieJar::new();
+    jar.await_saved();
+    jar.set(&http, "tok=mine; Path=/shop", CookieSource::Http, SiteAccess::SameSite);
+    restored_late(&jar, vec![PersistentCookie { expires: SystemTime::now() - Duration::from_secs(1), ..secure("tok") }]);
+    assert_eq!(jar.header_for(&https, false, SiteAccess::SameSite).as_deref(), Some("tok=mine"));
+}
+
+/// A saved cookie whose name promises what it does not keep is left out of a late restore too.
+#[test]
+fn a_late_restore_leaves_out_a_name_whose_promise_is_not_kept() {
+    let jar = CookieJar::new();
+    jar.await_saved();
+    let changes = restored_late(&jar, vec![kept("__Host-a", "1", hour(), 1), kept("plain", "1", hour(), 2)]);
+    assert_eq!(jar.header_for(&url("https://example.com/"), false, SiteAccess::SameSite).as_deref(), Some("plain=1"));
+    assert_eq!(changes, [CookieChange::Remove(key("__Host-a", "example.com", "/"))]);
 }

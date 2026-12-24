@@ -359,6 +359,9 @@ mod script_net_t7_tests;
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
 #[cfg(test)]
+#[path = "tests/frame_window_tests.rs"]
+mod frame_window_tests;
+#[cfg(test)]
 #[path = "tests/frames_stage2_tests.rs"]
 mod frames_stage2_tests;
 #[cfg(test)]
@@ -413,6 +416,9 @@ mod inspector_network_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/parser_script_event_tests.rs"]
+mod parser_script_event_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_lifecycle_tests.rs"]
 mod script_lifecycle_tests;
@@ -769,6 +775,9 @@ mod fixed_zindex_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/lifted_clip_tests.rs"]
 mod lifted_clip_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/clip_stacking_tests.rs"]
+mod clip_stacking_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/hit_test_cost_tests.rs"]
 mod hit_test_cost_tests;
@@ -1147,6 +1156,9 @@ mod media_mse_attach_tests;
 #[path = "tests/media_mse_audio_tests.rs"]
 mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_autoplay_tests.rs"]
+mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_decode_error_tests.rs"]
 mod media_mse_decode_error_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1155,6 +1167,9 @@ mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_play_tests.rs"]
 mod media_mse_play_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_start_gap_tests.rs"]
+mod media_mse_start_gap_tests;
 // macOS only: it reads the AVFoundation audio output (`mse_audio`, macOS-only).
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/media_mse_switch_tests.rs"]
@@ -1162,6 +1177,9 @@ mod media_mse_switch_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_play_tests.rs"]
 mod media_play_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_tracks_tests.rs"]
+mod text_tracks_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/replaced_float_avoid_tests.rs"]
 mod replaced_float_avoid_tests;
@@ -1552,6 +1570,9 @@ mod grid_flexible_row_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/css_env_tests.rs"]
+mod css_env_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_block_axis_align_tests.rs"]
 mod grid_block_axis_align_tests;
@@ -1582,6 +1603,9 @@ mod grid_justify_content_auto_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_sparse_step1_tests.rs"]
 mod grid_sparse_step1_tests;
+#[cfg(test)]
+#[path = "tests/grid_track_limit_tests.rs"]
+mod grid_track_limit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/unitless_zero_tests.rs"]
 mod unitless_zero_tests;
@@ -1693,6 +1717,9 @@ mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/shadow_focus_nav_tests.rs"]
 mod shadow_focus_nav_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/slotchange_tests.rs"]
+mod slotchange_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/shadow_tree_tests.rs"]
 mod shadow_tree_tests;

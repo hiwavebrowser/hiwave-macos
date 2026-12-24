@@ -108,15 +108,18 @@ impl Page {
     }
 
     /// Run an oracle case (an async function body taking `AV`) to its result, pumping the
-    /// live loop for up to 10 s.
+    /// live loop for up to a minute (a case that never ends fails; a slow machine does not).
     pub(crate) fn case(&mut self, body: &str) -> serde_json::Value {
-        self.case_within(body, 10)
+        self.case_within(body, 60)
     }
 
-    /// [`Page::case`], pumping for up to `secs`.
+    /// [`Page::case`], pumping for up to `secs`. Every turn moves the page's clock, on which its timers
+    /// and its media run, 16 ms, however long the turn took: a slow machine changes nothing the page can
+    /// time with them. `performance.now()` is real time and says nothing about the media here;
+    /// `window.__clock_ms` is the page time given so far.
     pub(crate) fn case_within(&mut self, body: &str, secs: u64) -> serde_json::Value {
         let script = format!(
-            "window.__out = undefined; (async (AV) => {{ {body} }})({AV:?}).then(\
+            "window.__out = undefined; window.__clock_ms = 0; (async (AV) => {{ {body} }})({AV:?}).then(\
              (r) => {{ window.__out = JSON.stringify(r); }}, \
              (e) => {{ window.__out = JSON.stringify({{ failed: String(e) }}); }}); 0"
         );
@@ -124,7 +127,10 @@ impl Page {
             .execute_script(self.view, &script)
             .expect("case");
         let started = std::time::Instant::now();
+        let mut clock_ms = 0;
         while started.elapsed() < std::time::Duration::from_secs(secs) {
+            clock_ms += 16;
+            self.read(&format!("window.__clock_ms = {clock_ms}"));
             self.rt.block_on(self.engine.pump_live(self.view, 16));
             if self.read("window.__out !== undefined") == "true" {
                 let out = self.read("window.__out");
@@ -366,4 +372,116 @@ fn an_attached_media_source_refuses_a_second_element() {
     let want = chrome("src_object");
     assert_eq!(ours["second"], want["second_element"]);
     assert_eq!(ours["after"], want["revoked_after"]);
+}
+
+/// What the element reads at each step of `case` in Chrome, and its events up to `loadedmetadata`.
+/// `rs` above HAVE_METADATA and the `readyState` right after an append are its pipeline's timing.
+fn metadata_as_chrome(case: &str, body: &str) -> serde_json::Value {
+    let mut page = Page::open();
+    let ours = page.case(&format!(
+        "const V = 'video/mp4; codecs=\"avc1.42E01E\"', A = 'audio/mp4; codecs=\"mp4a.40.2\"';
+         const r = new Rig(); window.__rig = r;
+         await r.open();
+         const steps = {{}};
+         {body}
+         return {{ log: r.log, steps, threw: steps.threw || null }};"
+    ));
+    let want = chrome(case);
+    assert_eq!(ours["threw"], want["threw"], "{case}");
+    for (step, value) in want["steps"].as_object().expect("steps") {
+        for key in ["sb", "v", "ms_duration", "v_duration", "rs", "w", "h", "ms_state"] {
+            assert_eq!(ours["steps"][step][key], value[key], "{case}: {key} at {step}");
+        }
+    }
+    let element = |l: &serde_json::Value| -> Vec<String> {
+        log(l).into_iter().filter(|x| x.starts_with("v:")).collect()
+    };
+    assert_eq!(element(&ours["log"]), element(&want["log"]), "{case}");
+    ours
+}
+
+/// Audio first: no metadata, and no 0x0 video, until the video's initialization segment is in.
+#[test]
+fn the_metadata_waits_for_the_video_when_the_audio_comes_first() {
+    let ours = metadata_as_chrome(
+        "init_audio_first",
+        "r.add(V); r.add(A);
+         await r.append(1, '/a/init.mp4');
+         await r.append(1, '/a/seg1.m4s');
+         await sleep(200);
+         steps.a_only = r.state();
+         await r.append(0, '/v64/init.mp4');
+         await sleep(100);
+         steps.both = r.state();
+         await r.append(0, '/v64/seg1.m4s');
+         await sleep(200);
+         steps.end = r.state();",
+    );
+    assert_eq!((&ours["steps"]["a_only"]["rs"], &ours["steps"]["both"]["w"]), (&0.into(), &64.into()));
+}
+
+#[test]
+fn the_metadata_waits_for_the_audio_when_the_video_comes_first() {
+    metadata_as_chrome(
+        "init_video_first",
+        "r.add(V); r.add(A);
+         await r.append(0, '/v64/init.mp4');
+         await r.append(0, '/v64/seg1.m4s');
+         await sleep(200);
+         steps.v_only = r.state();
+         await r.append(1, '/a/init.mp4');
+         await sleep(100);
+         steps.both = r.state();
+         await r.append(1, '/a/seg1.m4s');
+         await sleep(200);
+         steps.end = r.state();",
+    );
+}
+
+#[test]
+fn an_audio_only_media_source_has_its_metadata_at_once() {
+    metadata_as_chrome(
+        "init_audio_only",
+        "r.add(A);
+         await r.append(0, '/a/init.mp4');
+         await r.append(0, '/a/seg1.m4s');
+         await sleep(200);
+         steps.end = r.state();",
+    );
+}
+
+/// Once the metadata is in, Chrome takes no further SourceBuffer; the metadata stays.
+#[test]
+fn a_source_buffer_added_after_the_metadata_is_refused() {
+    let ours = metadata_as_chrome(
+        "init_added_later",
+        "r.add(V);
+         await r.append(0, '/v64/init.mp4');
+         await r.append(0, '/v64/seg1.m4s');
+         await sleep(200);
+         steps.v = r.state();
+         try { r.add(A); } catch (e) { steps.threw = e.name; }
+         await sleep(100);
+         steps.added = r.state();
+         steps.end = r.state();",
+    );
+    assert_eq!(ours["threw"], "QuotaExceededError");
+}
+
+#[test]
+fn removing_the_source_buffer_it_waits_for_answers_as_chrome() {
+    metadata_as_chrome(
+        "init_other_removed",
+        "r.add(V); r.add(A);
+         await r.append(0, '/v64/init.mp4');
+         await r.append(0, '/v64/seg1.m4s');
+         await sleep(200);
+         steps.before = r.state();
+         r.ms.removeSourceBuffer(r.sbs.pop());
+         await sleep(200);
+         steps.removed = r.state();
+         await r.append(0, '/v64/seg2.m4s');
+         await sleep(200);
+         steps.end = r.state();",
+    );
 }

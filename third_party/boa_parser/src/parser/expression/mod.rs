@@ -83,30 +83,30 @@ macro_rules! expression {
                     cursor.set_goal($goal.unwrap());
                 }
 
+                let before = cursor.begin_chain(); // HIWAVE PATCH (expression-depth)
                 let lhs = $lower::new($( self.$low_param ),*).parse(cursor, interner)?;
                 let FormalParameterListOrExpression::Expression(mut lhs) = lhs else {
+                    cursor.end_chain(before);
                     return Ok(lhs);
                 };
 
-                let mut chain = 0usize;
                 while let Some(tok) = cursor.peek(0, interner)? {
-                    chain += 1; // HIWAVE PATCH (native recursion): a left-nested chain this long
-                    if chain > crate::parser::MAX_CHAIN {
-                        return Err(crate::Error::stack_overflow());
-                    }
                     match *tok.kind() {
                         TokenKind::Punctuator(op) if $( op == $op )||* => {
                             cursor.advance(interner);
+                            let left = cursor.begin_chain();
                             lhs = Binary::new(
                                 op.as_binary_op().expect("Could not get binary operation."),
                                 lhs,
                                 $lower::new($( self.$low_param ),*).parse(cursor, interner)?.try_into_expression()?
                             ).into();
+                            cursor.link(left)?;
                         }
                         _ => break
                     }
                 }
 
+                cursor.end_chain(before);
                 Ok(lhs.into())
             }
         }
@@ -151,30 +151,29 @@ where
     type Output = ast::Expression;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
+        let before = cursor.begin_chain(); // HIWAVE PATCH (expression-depth)
         let mut lhs = AssignmentExpression::new(self.allow_in, self.allow_yield, self.allow_await)
             .parse(cursor, interner)?;
-        let mut chain = 0usize;
         while let Some(tok) = cursor.peek(0, interner)? {
-            chain += 1; // HIWAVE PATCH (native recursion): a left-nested chain this long
-            if chain > crate::parser::MAX_CHAIN {
-                return Err(Error::stack_overflow());
-            }
             match *tok.kind() {
                 TokenKind::Punctuator(Punctuator::Comma) => {
                     if cursor.peek(1, interner).or_abrupt()?.kind()
                         == &TokenKind::Punctuator(Punctuator::CloseParen)
                     {
+                        cursor.end_chain(before);
                         return Ok(lhs);
                     }
 
                     if cursor.peek(1, interner).or_abrupt()?.kind()
                         == &TokenKind::Punctuator(Punctuator::Spread)
                     {
+                        cursor.end_chain(before);
                         return Ok(lhs);
                     }
 
                     cursor.advance(interner);
 
+                    let left = cursor.begin_chain();
                     lhs = Binary::new(
                         Punctuator::Comma
                             .as_binary_op()
@@ -188,11 +187,13 @@ where
                         .parse(cursor, interner)?,
                     )
                     .into();
+                    cursor.link(left)?;
                 }
                 _ => break,
             }
         }
 
+        cursor.end_chain(before);
         Ok(lhs)
     }
 }
@@ -263,21 +264,18 @@ where
     type Output = FormalParameterListOrExpression;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
+        let before = cursor.begin_chain(); // HIWAVE PATCH (expression-depth)
         let current_node =
             BitwiseORExpression::new(self.allow_in, self.allow_yield, self.allow_await)
                 .parse(cursor, interner)?;
         let FormalParameterListOrExpression::Expression(mut current_node) = current_node else {
+            cursor.end_chain(before);
             return Ok(current_node);
         };
 
         let mut previous = self.previous;
 
-        let mut chain = 0usize;
         while let Some(tok) = cursor.peek(0, interner)? {
-            chain += 1; // HIWAVE PATCH (native recursion): a left-nested chain this long
-            if chain > crate::parser::MAX_CHAIN {
-                return Err(Error::stack_overflow());
-            }
             match tok.kind() {
                 TokenKind::Punctuator(Punctuator::BoolAnd) => {
                     if previous == PreviousExpr::Coalesce {
@@ -290,6 +288,7 @@ where
                     }
                     cursor.advance(interner);
                     previous = PreviousExpr::Logical;
+                    let left = cursor.begin_chain();
                     let rhs =
                         BitwiseORExpression::new(self.allow_in, self.allow_yield, self.allow_await)
                             .parse(cursor, interner)?
@@ -297,6 +296,7 @@ where
 
                     current_node =
                         Binary::new(BinaryOp::Logical(LogicalOp::And), current_node, rhs).into();
+                    cursor.link(left)?;
                 }
                 TokenKind::Punctuator(Punctuator::BoolOr) => {
                     if previous == PreviousExpr::Coalesce {
@@ -309,6 +309,7 @@ where
                     }
                     cursor.advance(interner);
                     previous = PreviousExpr::Logical;
+                    let left = cursor.begin_chain();
                     let rhs = Self::with_previous(
                         self.allow_in,
                         self.allow_yield,
@@ -319,6 +320,7 @@ where
                     .try_into_expression()?;
                     current_node =
                         Binary::new(BinaryOp::Logical(LogicalOp::Or), current_node, rhs).into();
+                    cursor.link(left)?;
                 }
                 TokenKind::Punctuator(Punctuator::Coalesce) => {
                     if previous == PreviousExpr::Logical {
@@ -331,6 +333,7 @@ where
                     }
                     cursor.advance(interner);
                     previous = PreviousExpr::Coalesce;
+                    let left = cursor.begin_chain();
                     let rhs =
                         BitwiseORExpression::new(self.allow_in, self.allow_yield, self.allow_await)
                             .parse(cursor, interner)?
@@ -338,10 +341,12 @@ where
                     current_node =
                         Binary::new(BinaryOp::Logical(LogicalOp::Coalesce), current_node, rhs)
                             .into();
+                    cursor.link(left)?;
                 }
                 _ => break,
             }
         }
+        cursor.end_chain(before);
         Ok(current_node.into())
     }
 }
@@ -577,18 +582,15 @@ where
             }
         }
 
+        let before = cursor.begin_chain(); // HIWAVE PATCH (expression-depth)
         let lhs =
             ShiftExpression::new(self.allow_yield, self.allow_await).parse(cursor, interner)?;
         let FormalParameterListOrExpression::Expression(mut lhs) = lhs else {
+            cursor.end_chain(before);
             return Ok(lhs);
         };
 
-        let mut chain = 0usize;
         while let Some(tok) = cursor.peek(0, interner)? {
-            chain += 1; // HIWAVE PATCH (native recursion): a left-nested chain this long
-            if chain > crate::parser::MAX_CHAIN {
-                return Err(Error::stack_overflow());
-            }
             match *tok.kind() {
                 TokenKind::Punctuator(op)
                     if op == Punctuator::LessThan
@@ -597,6 +599,7 @@ where
                         || op == Punctuator::GreaterThanOrEq =>
                 {
                     cursor.advance(interner);
+                    let left = cursor.begin_chain();
                     lhs = Binary::new(
                         op.as_binary_op().expect("Could not get binary operation."),
                         lhs,
@@ -605,6 +608,7 @@ where
                             .try_into_expression()?,
                     )
                     .into();
+                    cursor.link(left)?;
                 }
                 TokenKind::Keyword((Keyword::InstanceOf | Keyword::In, true)) => {
                     return Err(Error::general(
@@ -617,6 +621,7 @@ where
                         || (op == Keyword::In && self.allow_in == AllowIn(true)) =>
                 {
                     cursor.advance(interner);
+                    let left = cursor.begin_chain();
                     lhs = Binary::new(
                         op.as_binary_op().expect("Could not get binary operation."),
                         lhs,
@@ -625,11 +630,13 @@ where
                             .try_into_expression()?,
                     )
                     .into();
+                    cursor.link(left)?;
                 }
                 _ => break,
             }
         }
 
+        cursor.end_chain(before);
         Ok(lhs.into())
     }
 }
