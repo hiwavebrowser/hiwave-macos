@@ -320,10 +320,18 @@ def stage_members(ctx) -> bool:
 def suite(name, args, secs):
     def run(ctx) -> bool:
         flaky.clear(ctx, name)
-        rc = ctx.cargo(name, args, timeout_s=secs)
+        cmd, _, rest = args.partition(" -- ")
+        if flaky.on_tip(ctx):   # every test program runs, or a rerun could make a suite green whose later ones never did
+            cmd += " --no-fail-fast"
+        before = load1()
+        rc = ctx.cargo(name, cmd + (" -- " + rest if rest else ""), timeout_s=secs)
+        load = "%.0f at the start, %.0f at the end" % (before, load1())
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
-        return rc == 0 or flaky.rerun(ctx, name, args)
+        if rc == 0 and flaky.on_tip(ctx) and not flaky.count_passed(ctx, name):
+            ctx.log("RED %s: NO TESTS ran" % name)
+            return False
+        return rc == 0 or flaky.rerun(ctx, name, args, at_load=load)
     return run
 
 

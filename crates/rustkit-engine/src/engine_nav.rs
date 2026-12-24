@@ -657,7 +657,7 @@ impl Engine {
                     i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
                 })
             });
-        let request = match armed {
+        let mut request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
                 if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
@@ -684,6 +684,7 @@ impl Engine {
             },
         }
         .destination(RequestDestination::Document);
+        request.cache_site = rustkit_http::fetch_site::site(&url);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let guard = view
             .inspector
@@ -949,6 +950,7 @@ impl Engine {
         // The tab shows the new page's title from here, not once its load ends. Empty: it has none yet.
         let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title: title.unwrap_or_default() });
         let inspector = view.inspector.clone();
+        self.settle_page_images(id);
 
         // Initialize JavaScript if enabled
         let mut script_policy: Option<Arc<FetchPolicy>> = None;
@@ -1001,7 +1003,11 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                &self.images_of(id),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&id).map(|view| view.lay.clone()),
+            )));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -1014,6 +1020,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings
@@ -1070,7 +1077,9 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            let page_policy = FetchPolicy::for_page(url.clone(), None).held_to(self.subresource_referrer(id).document);
+            let page_policy = FetchPolicy::for_page(url.clone(), None)
+                .with_cache_site(self.cache_site(id))
+                .held_to(self.subresource_referrer(id).document);
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
             // comes with each request (`NetRequest::document_referrer_policy`).
@@ -1089,8 +1098,10 @@ impl Engine {
                 if let Some(policy) = script_policy.clone() {
                     let loader = self.loader.clone();
                     let inspector = inspector.clone();
+                    let control = self.views.get(&id).map(|view| view.control.clone());
                     bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
-                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                        let left = || control.as_ref().is_some_and(|control| control.stops_all());
+                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone(), left)
                     })));
                 }
             }
@@ -1504,6 +1515,7 @@ impl Engine {
         console_log::doc("navigation-commit", "url=about:blank status=-");
         view.inspector.emit(InspectorEvent::NavigationCommit { url: None, status: None });
         let inspector = view.inspector.clone();
+        self.settle_page_images(id);
 
         // Initialize JavaScript if enabled
         if self.config.javascript_enabled {
@@ -1553,7 +1565,11 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                &self.images_of(id),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&id).map(|view| view.lay.clone()),
+            )));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -1566,6 +1582,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings

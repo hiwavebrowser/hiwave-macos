@@ -118,6 +118,8 @@ pub(crate) struct ImagePlan {
     /// one pass ([`IMAGE_PASS_START_BUDGETS`] budgets from planning).
     pub(crate) start_by: tokio::time::Instant,
     pub(crate) referrer: SubresourceReferrer,
+    /// What is behind each `blob:` URL of the pass; each goes with its image's own job.
+    pub(crate) blobs: std::collections::HashMap<Url, (bytes::Bytes, String)>,
     pub(crate) loader: Arc<ResourceLoader>,
     pub(crate) image_manager: Arc<ImageManager>,
     /// The navigation the decodes belong to.
@@ -132,9 +134,9 @@ pub(crate) struct ImagePlan {
 }
 
 impl ImagePlan {
-    /// Nothing to fetch.
+    /// Nothing to fetch and nothing to lay out for.
     pub(crate) fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.svg_urls.is_empty()
+        self.pending.is_empty() && self.svg_urls.is_empty() && self.already_loaded == 0
     }
 }
 
@@ -580,28 +582,14 @@ impl Engine {
         attributes: &rustkit_dom::AttrMap,
         env: &image_source::Env,
     ) -> Option<image_source::Pick> {
-        // The `<source>` elements before the `<img>` in its `<picture>`.
-        let mut owned: Vec<(Option<String>, Option<String>, Option<String>, Option<String>)> = Vec::new();
-        if let Some(parent) = node.parent() {
-            if parent.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("picture")) {
-                for child in parent.children() {
-                    if child.id.raw() == node.id.raw() {
-                        break;
-                    }
-                    if child.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("source")) {
-                        owned.push((
-                            child.get_attribute("srcset").map(str::to_string),
-                            child.get_attribute("sizes").map(str::to_string),
-                            child.get_attribute("media").map(str::to_string),
-                            child.get_attribute("type").map(str::to_string),
-                        ));
-                    }
-                }
-            }
-        }
+        let elements = Self::picture_sources(node);
+        let owned: Vec<_> = elements
+            .iter()
+            .map(|el| ["srcset", "sizes", "media", "type"].map(|name| el.get_attribute(name).map(str::to_string)))
+            .collect();
         let sources: Vec<image_source::SourceAttrs<'_>> = owned
             .iter()
-            .map(|(srcset, sizes, media, mime)| image_source::SourceAttrs {
+            .map(|[srcset, sizes, media, mime]| image_source::SourceAttrs {
                 srcset: srcset.as_deref(),
                 sizes: sizes.as_deref(),
                 media: media.as_deref(),
@@ -617,6 +605,34 @@ impl Engine {
             src: attributes.get("src").map(String::as_str),
         };
         image_source::select_source(&img, &sources, env)
+    }
+
+    /// The `<source>` elements before the `<img>` `node` in its `<picture>`.
+    fn picture_sources(node: &Node) -> Vec<Rc<Node>> {
+        let picture = node.parent().filter(|p| p.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("picture")));
+        let Some(picture) = picture else { return Vec::new() };
+        let before = picture.children().into_iter().take_while(|child| child.id.raw() != node.id.raw());
+        before.filter(|child| child.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("source"))).collect()
+    }
+
+    /// The `width` or `height` (`name`) an `<img>` gets from attributes, as a CSS length. A chosen `<source>` with either of the two
+    /// stands in for the `<img>`: the one it lacks is not given. One it has that is no number leaves the `<img>`'s (Chrome 148).
+    pub(crate) fn image_dimension(
+        node: &Node,
+        attributes: &rustkit_dom::AttrMap,
+        pick: Option<&image_source::Pick>,
+        name: &str,
+    ) -> Option<rustkit_css::Length> {
+        let length = |v: &str| html_dimension(v, false).and_then(|v| rustkit_css::parse_length(&v));
+        let own = attributes.get(name).and_then(|v| length(v));
+        let source = pick
+            .and_then(|p| p.source)
+            .and_then(|place| Self::picture_sources(node).into_iter().nth(place))
+            .filter(|el| el.get_attribute("width").is_some() || el.get_attribute("height").is_some());
+        match source {
+            Some(el) => el.get_attribute(name).and_then(|v| length(v).or(own)),
+            None => own,
+        }
     }
 
     /// The viewport and DPR an image source is selected for in `view`.
@@ -638,11 +654,11 @@ impl Engine {
     }
 
     /// The `poster` of every `<video>` that names one: a video with no media is sized by it.
-    pub(crate) fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(String, Url)> {
+    pub(crate) fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(usize, String, Url)> {
         let mut posters = Vec::new();
         for video in document.get_elements_by_tag_name_shadow_including("video") {
             let NodeType::Element { attributes, .. } = &video.node_type else { continue };
-            posters.extend(Self::video_poster_target(attributes, base_url));
+            posters.extend(Self::video_poster_target(attributes, base_url).map(|(src, url)| (video.id.raw(), src, url)));
         }
         posters
     }
@@ -734,10 +750,12 @@ impl Engine {
         let fetches = requests
             .into_iter()
             .map(|request| {
+                let mut get = referrer.get_for(request.url.clone(), RequestDestination::Style);
+                get.blob = self.blob_of(id, &request.url);
                 let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = Box::pin(Self::fetch_stylesheet(
                     self.loader.clone(),
                     view.inspector.clone(),
-                    referrer.get_for(request.url.clone(), RequestDestination::Style),
+                    get,
                     request.clone(),
                     deadline,
                     view.url.clone(),
@@ -877,6 +895,8 @@ impl Engine {
         };
         let inspector = view.inspector.clone();
         let page = view.url.clone();
+        let unseen = links.iter().chain(preloads.iter()).map(|link| &link.request).filter(|request| !view.sheet_urls_seen.contains(request));
+        let blobs = self.blobs_of(id, unseen.map(|request| &request.url));
         let Some(view) = self.views.get_mut(&id) else {
             return false;
         };
@@ -887,10 +907,12 @@ impl Engine {
                 continue;
             }
             info!(url = %url_for_log(&request.url), "Fetching a stylesheet a script inserted");
+            let mut get = referrer.get_for(request.url.clone(), RequestDestination::Style);
+            get.blob = blobs.get(&request.url).cloned();
             let fetch = Self::fetch_stylesheet(
                 loader.clone(),
                 inspector.clone(),
-                referrer.get_for(request.url.clone(), RequestDestination::Style),
+                get,
                 request.clone(),
                 deadline,
                 page.clone(),
@@ -1126,7 +1148,12 @@ impl Engine {
         // The URLs the document itself shows, when an `<img>` outside it
         // asks for one too (E54): what only such an element asks for is
         // fetched, and no layout follows its arrival.
-        let detached = Self::detached_img_elements(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &elements, &env);
+        let mut detached =
+            Self::detached_img_elements(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &elements, &env);
+        let (mut no_blob, mut answered) = self.ask_for_blobs(id, &mut elements);
+        let (more, of_detached) = self.ask_for_blobs(id, &mut detached);
+        no_blob.extend(more);
+        answered += of_detached;
         let shown: std::collections::HashSet<Url> = match detached.is_empty() {
             true => Default::default(),
             false => elements.iter().map(|(_, _, url)| url.clone()).collect(),
@@ -1139,6 +1166,7 @@ impl Engine {
         }
         // An `<img>` showing a loaded image it has not heard `load` for
         // (E54): events are due. One that has heard costs a map lookup.
+        let page = self.images_of(id);
         {
             let mut loaded = view.lay.loaded_images.borrow_mut();
             if !loaded.due {
@@ -1146,7 +1174,7 @@ impl Engine {
                 loaded.due = elements.iter().any(|(node, _, url)| {
                     loaded.heard.get(node) != Some(&layout_ctx::LoadedImages::key(url.as_str()))
                         && !failed.urls.contains(url.as_str())
-                        && (self.lctx.image_manager.is_cached(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
+                        && (page.holds(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
                 });
             }
         }
@@ -1155,7 +1183,7 @@ impl Engine {
         {
             let nothing = Self::img_naming_nothing(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &env);
             let mut failed = view.lay.failed_images.borrow_mut();
-            if nothing.iter().any(|node| !failed.nothing_heard.contains(node)) {
+            if nothing.iter().chain(&no_blob).any(|node| !failed.nothing_heard.contains(node)) {
                 failed.due = true;
             }
         }
@@ -1203,7 +1231,9 @@ impl Engine {
         for (_, url) in &backgrounds {
             offscreen.remove(url);
         }
-        let posters = Self::video_posters(document.as_ref(), base_url);
+        let mut posters = Self::video_posters(document.as_ref(), base_url);
+        answered += self.ask_for_blobs(id, &mut posters).1;
+        let posters: Vec<(String, Url)> = posters.into_iter().map(|(_, src, url)| (src, url)).collect();
         for (_, url) in backgrounds.iter().chain(&posters) {
             image_sets.remove(url);
         }
@@ -1222,14 +1252,13 @@ impl Engine {
             view.images_attempted.extend(discovered);
         }
 
-        let image_manager = self.lctx.image_manager.clone();
-
         let mut pending = Vec::new();
         let mut svg_urls = Vec::new();
-        let mut loaded = 0;
+        // An image whose picture was there before the store's answer paints it (or stops to) with a layout.
+        let mut loaded = answered;
         let mut requested = std::collections::HashSet::new();
         for (_src, url) in images {
-            if image_manager.is_cached(&url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()) {
+            if page.holds(&url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()) {
                 debug!(%url, "Image already cached");
                 // The layout that found a script-added image already drew
                 // it from the cache; it is not a reason to lay out again.
@@ -1287,6 +1316,7 @@ impl Engine {
             }
         }
 
+        let blobs = self.blobs_of(id, pending.iter().chain(&svg_urls));
         let budget = std::time::Duration::from_millis(self.config.subresource_budget_ms);
         let now = tokio::time::Instant::now();
         Ok(Some(ImagePlan {
@@ -1298,8 +1328,9 @@ impl Engine {
             wait_until: now + budget,
             start_by: now + budget * IMAGE_PASS_START_BUDGETS,
             referrer: self.subresource_referrer(id),
+            blobs,
             loader: self.loader.clone(),
-            image_manager,
+            image_manager: page.manager.clone(),
             nav: self.decode_nav(id),
             inspector,
             initiator: if only_new { "script" } else { "parser" },
@@ -1564,6 +1595,7 @@ impl Engine {
             wait_until: _,
             start_by,
             referrer,
+            mut blobs,
             loader,
             image_manager,
             nav,
@@ -1582,6 +1614,7 @@ impl Engine {
         let svgs = svg_urls.into_iter().map(|url| (url, true));
         let rasters = pending.into_iter().map(|url| (url, false));
         for (url, svg) in svgs.chain(rasters) {
+            let blob = blobs.remove(&url);
             let from_set = image_sets.contains(&url);
             let job = ImageJob {
                 initiator: if css_urls.contains(&url) { "css" } else { initiator },
@@ -1590,7 +1623,10 @@ impl Engine {
                 slots: slots.clone(),
                 start_by,
                 budget,
-                referrer: if from_set { of_sets.clone() } else { referrer.clone() },
+                referrer: match (if from_set { &of_sets } else { &referrer }, blob) {
+                    (referrer, None) => referrer.clone(),
+                    (referrer, blob) => Arc::new(SubresourceReferrer { blob, ..(**referrer).clone() }),
+                },
                 loader: loader.clone(),
                 image_manager: image_manager.clone(),
                 nav,
@@ -1806,13 +1842,7 @@ impl Engine {
                 view.lay.loaded_images.borrow_mut().due = true;
             }
         }
-        if let Ok(mut svgs) = self.lctx.canvas_svgs.lock() {
-            svgs.extend(fetched.svgs.iter().map(|(k, v)| (k.clone(), std::sync::Arc::new(v.clone()))));
-        }
-        if !fetched.svgs.is_empty() {
-            self.lctx.svg_images.set(self.lctx.svg_images.get() + 1);
-        }
-        self.lctx.svg_cache.borrow_mut().extend(fetched.svgs);
+        self.images_of(id).keep_svgs(fetched.svgs);
         if !fetched.gave_up.is_empty() {
             // Not failures: the elements keep what they paint and hear no
             // event; only a `decode()` waiting on them is settled (E54 R1).
@@ -1980,7 +2010,9 @@ impl Engine {
         };
         let mut loaded = view.lay.loaded_images.borrow_mut();
         let mut failed = view.lay.failed_images.borrow_mut();
+        let mut blobs = view.lay.blob_images.borrow_mut();
         for raw in writes {
+            blobs.asked.remove(&raw);
             loaded.heard.remove(&raw);
             loaded.gave_up_heard.remove(&raw);
             failed.heard.remove(&raw);
@@ -1999,16 +2031,18 @@ impl Engine {
 
     /// An image's own size once it is in: the decoded raster, or an SVG's
     /// width and height. `None` while it is not loaded.
-    pub(crate) fn loaded_image_size(&self, url: &Url) -> Option<(u32, u32)> {
-        if let Some(image) = self.lctx.image_manager.get_cached(url) {
+    pub(crate) fn loaded_image_size(&self, id: EngineViewId, url: &Url) -> Option<(u32, u32)> {
+        let page = self.images_of(id);
+        if let Some(image) = page.manager.get_cached(url) {
             return Some((image.natural_width as u32, image.natural_height as u32));
         }
-        if let Some(svg) = self.lctx.svg_cache.borrow().get(url.as_str()) {
+        let (shared, fetched) = (self.lctx.svg_cache.borrow(), page.svgs());
+        if let Some(svg) = shared.get(url.as_str()).or_else(|| fetched.get(url.as_str())) {
             let (width, height) = svg.get_size(300.0, 150.0);
             return Some((width.round() as u32, height.round() as u32));
         }
         if url.scheme() == "data" {
-            let image = self.lctx.image_manager.load_blocking(url.clone()).ok()?;
+            let image = page.manager.load_blocking(url.clone()).ok()?;
             return Some((image.natural_width as u32, image.natural_height as u32));
         }
         None
@@ -2074,6 +2108,8 @@ impl Engine {
         // The images with something to load now; a detached one not among them (its `src`
         // cleared, empty or no URL) has no load out.
         let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();
+        // One whose store had nothing hears `error`, below; one that has not been asked for hears later.
+        let no_blob = view.lay.blob_images.borrow().keep_answered(&mut elements);
         let mut still_failed = std::collections::HashSet::new();
         let mut still_loaded = std::collections::HashSet::new();
         let mut still_gave_up = std::collections::HashSet::new();
@@ -2096,7 +2132,7 @@ impl Engine {
                 }
             } else if loaded.heard.get(&node) == Some(&layout_ctx::LoadedImages::key(&name)) {
                 still_loaded.insert(node);
-            } else if let Some((width, height)) = self.loaded_image_size(&url) {
+            } else if let Some((width, height)) = self.loaded_image_size(id, &url) {
                 // IMG1: `naturalWidth`/`naturalHeight` are the density-
                 // corrected size (HTML §4.8.4.4): a 400px image picked for
                 // a 150px slot is 150 wide, a `2x` one half its pixels.
@@ -2122,8 +2158,10 @@ impl Engine {
         }
         // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing hears `error`
         // once for it; it has no load out, so it leaves the detached list.
-        let nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
-        failed.nothing_heard.retain(|node| nothing.contains(node));
+        let mut nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
+        nothing.extend(no_blob);
+        let named: HashSet<usize> = nothing.iter().copied().collect();
+        failed.nothing_heard.retain(|node| named.contains(node));
         for node in nothing {
             still_failed.insert(node);
             if failed.nothing_heard.insert(node) {
@@ -2276,9 +2314,21 @@ impl Engine {
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            site: self.cache_site(id),
+            blob: None,
             // A frame inside an https page is held to it, whatever its own URL (`about:blank`, `data:`).
             document: self.frame_ancestry_urls(id).into_iter().flatten().find(|url| url.scheme() == "https").or_else(|| view.url.clone()),
             image_set: false,
+        }
+    }
+
+    /// What view `id`'s loads are cached under: the site of the top-level page it belongs to, marked for a frame of
+    /// another site (`fetch_site::framed_site`); `None` when that page has none (`about:`, `file:`).
+    pub(crate) fn cache_site(&self, id: EngineViewId) -> Option<String> {
+        let view = self.views.get(&id)?;
+        match &view.framed_in {
+            Some(site) => site.clone(),
+            None => view.url.as_ref().and_then(rustkit_http::fetch_site::site),
         }
     }
 
@@ -2369,7 +2419,7 @@ impl Engine {
         let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
         let rules = self.view_font_face_rules(id);
         let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        let local_fonts = self.load_local_web_fonts_from(base, &rules);
+        let local_fonts = self.load_local_web_fonts_from(&self.font_site(id), base, &rules);
         let Some(remote_fonts) =
             nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
         else {

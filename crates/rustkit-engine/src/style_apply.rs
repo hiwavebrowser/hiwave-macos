@@ -432,31 +432,39 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "padding" => {
-                // Shorthand: padding can have 1-4 values
-                if let Some((t, r, b, l)) = parse_shorthand_4(value) {
-                    style.padding_top = t;
-                    style.padding_right = r;
-                    style.padding_bottom = b;
-                    style.padding_left = l;
+                // Shorthand: 1-4 values, split outside parentheses, none of them negative.
+                let sides: Option<Vec<rustkit_css::Length>> = split_top_level_whitespace(value).into_iter().map(padding_length).collect();
+                let four = match sides.as_deref() {
+                    Some([a]) => Some((a, a, a, a)),
+                    Some([tb, lr]) => Some((tb, lr, tb, lr)),
+                    Some([t, lr, b]) => Some((t, lr, b, lr)),
+                    Some([t, r, b, l]) => Some((t, r, b, l)),
+                    _ => None,
+                };
+                if let Some((t, r, b, l)) = four {
+                    style.padding_top = t.clone();
+                    style.padding_right = r.clone();
+                    style.padding_bottom = b.clone();
+                    style.padding_left = l.clone();
                 }
             }
             "padding-top" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = padding_length(value) {
                     style.padding_top = length;
                 }
             }
             "padding-right" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = padding_length(value) {
                     style.padding_right = length;
                 }
             }
             "padding-bottom" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = padding_length(value) {
                     style.padding_bottom = length;
                 }
             }
             "padding-left" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = padding_length(value) {
                     style.padding_left = length;
                 }
             }
@@ -1160,8 +1168,8 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "inset" => {
-                // Shorthand: inset: top right bottom left (or 1-4 values)
-                let parts: Vec<&str> = value.split_whitespace().collect();
+                // Shorthand: inset: top right bottom left (or 1-4 values), split outside parentheses.
+                let parts = split_top_level_whitespace(value);
                 match parts.len() {
                     1 => {
                         if let Some(length) = parse_length(parts[0]) {
@@ -1749,4 +1757,19 @@ impl layout_ctx::LayoutCtx {
     pub(crate) fn apply_initial_value(&self, style: &mut ComputedStyle, property: &str) {
         self.apply_css_wide(style, None, property, css_wide::CssWide::Initial);
     }
+}
+
+/// A padding value: a negative length makes the declaration invalid, while a
+/// math function that comes out negative is clamped to 0 (css-box-4 §3,
+/// css-values-4 §10.12; Chrome 148 keeps `5px` for `padding: -12px` and gives
+/// `0px` for `calc(-1 * 12px)`).
+fn padding_length(value: &str) -> Option<rustkit_css::Length> {
+    use rustkit_css::Length::*;
+    let length = parse_length(value)?;
+    let negative = matches!(length, Px(v) | Em(v) | Rem(v) | Percent(v) | Vw(v) | Vh(v) | Vmin(v) | Vmax(v) if v < 0.0);
+    if !negative {
+        return Some(length);
+    }
+    let math = ["calc(", "min(", "max(", "clamp("].iter().any(|f| value.trim_start().to_ascii_lowercase().starts_with(f));
+    math.then_some(Zero)
 }

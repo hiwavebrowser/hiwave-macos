@@ -277,10 +277,13 @@ async fn a_cache_hit_is_held_to_its_redirects() {
             redirect_chain: chain.clone(),
             any_address: false,
         };
-        loader.cache().put(crate::CacheKey::new(&start), cached);
+        for cookies in [false, true] {
+            loader.cache().put(crate::CacheKey::new(&start, "https://page.test", cookies), cached.clone());
+        }
         for (destination, may) in [(RequestDestination::Script, script_may), (RequestDestination::Image, true)] {
             // Refused, it is loaded for itself, and `.invalid` has no server.
-            let answered = loader.fetch(asks(start.as_str(), destination)).await.is_ok_and(|r| r.from_cache);
+            let request = asks(start.as_str(), destination).cached_for("https://page.test");
+            let answered = loader.fetch(request).await.is_ok_and(|r| r.from_cache);
             assert_eq!(answered, may, "{destination:?} by way of {chain:?} from {end}");
         }
     }

@@ -294,8 +294,9 @@ fn a_slow_image_added_by_a_script_does_not_hold_the_live_turn() {
     );
     let images: Vec<String> = (1..=3).map(|n| format!("http://127.0.0.1:{}/gate{n}.svg", server.port)).collect();
     let kept = |engine: &Engine| {
-        let cache = engine.lctx.svg_cache.borrow();
-        images.iter().filter(|image| cache.contains_key(*image)).count()
+        let page = engine.images_of(view);
+        let svgs = page.svgs();
+        images.iter().filter(|image| svgs.contains_key(*image)).count()
     };
     let append = |engine: &mut Engine, what: &str| {
         engine

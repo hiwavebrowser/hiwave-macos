@@ -678,7 +678,9 @@ impl Engine {
             let (html, target) = if blank {
                 ("<html><head></head><body></body></html>".to_string(), target)
             } else {
-                let fetched = loader.fetch(referrer.get_for(target.clone(), RequestDestination::Iframe)).await;
+                let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
+                asked.cache_site = rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
+                let fetched = loader.fetch(asked).await;
                 let page_origin = page_url.as_ref().map(|page| page.origin());
                 let ours = |url: &Url| page_origin.as_ref().is_some_and(|origin| *origin == url.origin());
                 match fetched {
@@ -767,8 +769,17 @@ impl Engine {
             child.set_media_can_play(Some(Box::new(media::can_play_type)));
             child.set_media_playback(self.media_backend.is_some());
             // The images its canvases draw: what the frame's own image loads
-            // put in the engine's image store, as for a top-level page.
-            child.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            // put in its page's store, as for a top-level page.
+            let frame_site = rustkit_http::fetch_site::framed_site(self.cache_site(id).as_deref(), &target);
+            let images = self.images_of(id).for_frame(&self.lctx.image_manager, &frame_site);
+            child.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                &images,
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&fid).map(|view| view.lay.clone()),
+            )));
+            if let Some(frame) = self.views.get(&fid) {
+                *frame.lay.images.borrow_mut() = Some(images);
+            }
             // What a top-level page's bindings are given at load, for the
             // frame's: the engine's selector matcher (without it script's
             // `querySelector` fell back to the bindings' own, which does not
@@ -788,7 +799,9 @@ impl Engine {
             }
             self.attach_editing(fid, &child);
             if let Some(frame) = self.views.get_mut(&fid) {
+                frame.framed_in = Some(frame_site);
                 frame.canvases = Some(child.canvas_source());
+                frame.blob_urls = Some(child.blob_urls());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());
                 frame.doc.script_policy = policy.clone();
