@@ -38,7 +38,7 @@ fn content_view() -> RustKitView {
 /// Turn the loop for `view` as the event loop does (load slices, the
 /// page's clock, the report page's reads) until `done` or the deadline.
 fn turn_until(view: &RustKitView, state: &Arc<Mutex<AppState>>, what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + crate::EVENT_LIMIT;
     loop {
         if !view.step_load() {
             view.process_events();
@@ -157,7 +157,7 @@ fn an_answer_for_the_report_page_does_not_reach_the_web_page_that_replaced_it() 
     with_three_trackers(&state);
     let view = content_view();
     load_report_page(&view);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + crate::EVENT_LIMIT;
     let (nav_id, body) = loop {
         if !view.step_load() {
             view.process_events();

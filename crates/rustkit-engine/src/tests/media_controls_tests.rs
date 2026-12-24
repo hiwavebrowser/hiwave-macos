@@ -286,6 +286,89 @@ fn a_flex_or_grid_video_carries_its_controls() {
     }
 }
 
+/// Wherever the page puts the element, its controls are where Chrome has them, and a click on Chrome's play button plays.
+/// Boxes are page coordinates (tools/parity_oracle/media_controls_placement_log.mjs). The time texts and the audio
+/// scrubber beside them are left out: their widths are the font's, and the tests above have them.
+#[test]
+fn the_controls_go_where_the_page_puts_the_element() {
+    let receipt: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_placement_cft148.json")).unwrap();
+    assert_eq!(receipt["chrome"], "148.0.7778.216");
+    let rect = |v: &serde_json::Value| [0, 1, 2, 3].map(|i| v[i].as_f64().unwrap());
+    let mut failures = Vec::new();
+    let cases = receipt["cases"].as_object().unwrap();
+    assert_eq!(cases.len(), 21);
+    for (label, case) in cases {
+        let (mut engine, view) = load(&format!(
+            "<!doctype html><style>html,body{{margin:0;background:#fff}}</style>{}<script>var played = 0; \
+             HTMLMediaElement.prototype.play = function () {{ played++; return Promise.resolve(); }};</script>",
+            case["markup"].as_str().unwrap()
+        ));
+        let v = engine.views.get(&view).unwrap();
+        let host = v.document.clone().unwrap().get_element_by_id("m").unwrap();
+        let layout = v.layout.clone().expect("layout");
+        let host_box = find_box(&layout, host.id.raw()).expect("#m has a box");
+        let (b, content) = (host_box.dimensions.border_box(), host_box.dimensions.content);
+        let (got, want) = ([b.x, b.y, b.width, b.height].map(f64::from), rect(&case["element"]));
+        if got.iter().zip(&want).any(|(a, b)| (a - b).abs() > 0.5) {
+            failures.push(format!("{label}: the element {got:?}, Chrome {want:?}"));
+        }
+        let ours: Vec<_> = our_parts(&engine, view)
+            .into_iter()
+            .map(|(p, r)| (p, [r[0] + content.x as f64, r[1] + content.y as f64, r[2], r[3]]))
+            .collect();
+        let chrome: HashMap<String, [f64; 4]> =
+            case["parts"].as_object().unwrap().iter().map(|(p, r)| (p.clone(), rect(r))).collect();
+        let audio = label.starts_with("audio");
+        let wanted: Vec<&str> = (if audio { AUDIO_PARTS } else { VIDEO_PARTS })
+            .iter()
+            .copied()
+            .filter(|p| !p.ends_with("-display") && !(audio && p.ends_with("-timeline")))
+            .collect();
+        compare(label, &ours, &chrome, &wanted, &mut failures);
+        let play = chrome["-webkit-media-controls-play-button"];
+        engine.click_at_point(view, (play[0] + play[2] / 2.0) as f32, (play[1] + play[3] / 2.0) as f32);
+        let played = script(&mut engine, view, "played");
+        if !played.contains('1') {
+            failures.push(format!("{label}: a click on Chrome's play button did not play ({played})"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The flex pass lays the controls out again at the item's final size. The layout memo's checked mode panics if a
+/// recorded layout differs from a fresh one, so a video in nested flex boxes runs through all three modes.
+#[test]
+fn the_controls_in_nested_flex_boxes_are_the_same_in_every_memo_mode() {
+    use rustkit_layout::layout_memo::{set_memo_min_subtree, set_memo_mode, take_memo_counters, MemoMode};
+    let receipt: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_placement_cft148.json")).unwrap();
+    let html = format!(
+        "<!doctype html><style>html,body{{margin:0}}</style>{}",
+        receipt["cases"]["flex, nested"]["markup"].as_str().unwrap()
+    );
+    let laid = |mode| {
+        set_memo_mode(Some(mode));
+        set_memo_min_subtree(Some(1));
+        take_memo_counters();
+        let (engine, view) = load(&html);
+        let counters = take_memo_counters();
+        set_memo_mode(None);
+        set_memo_min_subtree(None);
+        // A restored layout is a fresh one to within f32 rounding.
+        let parts: Vec<_> = our_parts(&engine, view).into_iter().map(|(p, r)| (p, r.map(|v| (v * 100.0).round()))).collect();
+        (parts, counters)
+    };
+    let (off, _) = laid(MemoMode::Off);
+    let (checked, v) = laid(MemoMode::Verify);
+    let (on, c) = laid(MemoMode::On);
+    assert!(!off.is_empty());
+    assert!(v.verified > 0, "nothing was checked: {v:?}");
+    assert!(c.hits > 0, "the memo restored nothing: {c:?}");
+    assert_eq!(off, checked);
+    assert_eq!(off, on);
+}
+
 fn script(engine: &mut Engine, view: EngineViewId, js: &str) -> String {
     engine.execute_script(view, js).unwrap()
 }
@@ -685,4 +768,51 @@ fn space_plays_and_pauses_the_focused_video() {
         script(&mut engine, view, "String(log.join())"),
         "String(\"play\")"
     );
+}
+
+fn mouse_receipt() -> serde_json::Value {
+    let r: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_mouse_cft148.json")).unwrap();
+    assert_eq!(r["chrome"], "148.0.7778.216");
+    r
+}
+
+/// The bar of a playing video hides when the mouse leaves after it was clicked; reached with the
+/// keyboard it stays, also when it had been clicked before.
+#[test]
+fn a_clicked_bar_hides_and_one_reached_by_keyboard_stays() {
+    let r = mouse_receipt();
+    let tab = |e: &mut Engine, v| {
+        e.handle_text_key(v, 0x09, "", false, false, false);
+        e.handle_key_up(v, 0x09, "", false, false, false);
+    };
+    let mut failures = Vec::new();
+    for (case, clicks, tabs) in [("click", 2, 0), ("key", 0, 2), ("key on", 0, 2), ("click then key", 2, 1)] {
+        let (mut engine, view) = load(&page(&format!("<button id=b style='position:absolute;top:500px'>b</button>{STUB}{VIDEO_480}")));
+        script(&mut engine, view, "var m = document.getElementById('m'); document.getElementById('b').focus()");
+        engine.mouse_move_at_point(view, 24.0, 312.0);
+        script(&mut engine, view, "m.play()");
+        for _ in 0..clicks {
+            // The press moves the focus; the release clicks.
+            engine.mouse_down_at_point(view, 24.0, 312.0);
+            engine.click_at_point(view, 24.0, 312.0);
+        }
+        for _ in 0..tabs {
+            tab(&mut engine, view);
+        }
+        // The clicks reached the button.
+        let calls = if clicks == 2 { "play pause play" } else { "play" };
+        assert_eq!(script(&mut engine, view, "log.join(' ')"), format!("String(\"{calls}\")"), "{case}");
+        engine.mouse_move_at_point(view, 700.0, 550.0);
+        pump_ms(&mut engine, view, 1500);
+        if case == "key on" {
+            tab(&mut engine, view);
+            pump_ms(&mut engine, view, 1500);
+        }
+        let shown = part_box(&engine, view, "-webkit-media-controls-panel").is_some();
+        if shown != (r["cases"][case]["away"]["panel"]["display"] != "none") {
+            failures.push(format!("{case}: shown {shown}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

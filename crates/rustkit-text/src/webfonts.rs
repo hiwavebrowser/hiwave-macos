@@ -526,7 +526,7 @@ mod imp {
     impl ListedFace {
         /// The face at `size` px, the size it was matched for.
         pub fn font(&self, size: f32) -> CTFont {
-            crate::macos::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &self.axes)
+            crate::macos_axes::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &self.axes)
         }
     }
 
@@ -582,7 +582,7 @@ mod imp {
         }
 
         fn font(&self, request: &FaceRequest, size: f32) -> CTFont {
-            crate::macos::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &self.axis_values(request, size))
+            crate::macos_axes::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &self.axis_values(request, size))
         }
 
         /// The file and where its axes stand: two weights of one file are two faces.

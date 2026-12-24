@@ -11,8 +11,7 @@ use std::time::{Duration, Instant};
 use rustkit_viewhost::Bounds;
 
 use crate::webview_rustkit::RustKitView;
-
-const WAIT: Duration = Duration::from_secs(30);
+use crate::EVENT_LIMIT;
 
 /// A local server: `/set` sets a cookie; any other path shows the `Cookie`
 /// header it got ("none" without one), titled with its path.
@@ -66,7 +65,7 @@ fn read(view: &RustKitView, expr: &str) -> String {
 /// the content thread loads on its own, so `step_load` does not wait.
 fn load_url(view: &RustKitView, url: &str, title: &str) {
     view.wry_load_url(url).expect("load");
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while view.step_load() {
         assert!(Instant::now() < deadline, "the page did not load");
     }

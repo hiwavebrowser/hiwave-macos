@@ -389,6 +389,15 @@ fn main() {
         .window_handle()
         .expect("Failed to get window handle")
         .as_raw();
+    // The Windows view host takes the parent HWND. The Tao window
+    // stays alive for the event loop and owns the native handle.
+    #[cfg(target_os = "windows")]
+    let window_handle = match window_handle {
+        raw_window_handle::RawWindowHandle::Win32(win32) => {
+            rustkit_viewhost::WindowHandle { 0: win32.hwnd.get() as *mut _ }
+        }
+        _ => panic!("Expected a Win32 parent window"),
+    };
 
     // Use actual window size for content bounds (important for fullscreen)
     let content_bounds = Bounds {
