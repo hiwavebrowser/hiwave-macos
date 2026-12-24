@@ -52,6 +52,25 @@ class Shared(unittest.TestCase):
         self.assertLess(abs(first - time.time()), 60)
         self.assertLess(second, 1000000000)   # the same content: not built again
 
+    def test_a_changed_file_put_back_with_an_old_date_is_built_again_too(self):
+        r = self.job('at %s; echo y > f; run true; git checkout -q f; touch -t 200001010000 f; run true; stat -c %%Y f 2>/dev/null || stat -f %%m f' % self.shas[0])
+        self.assertLess(abs(int(r.stdout.splitlines()[-1]) - time.time()), 60, r.stdout)
+
+    def test_only_a_full_sha_is_taken(self):
+        """A name stayed on the clone's commit after the branch had moved (R2 on #2367)."""
+        for name in ("develop", self.shas[1][:9], "HEAD"):
+            r = self.job('at %s; echo "rc $?"; run true; echo "rc $?"' % name)
+            self.assertEqual(r.stdout.splitlines(), ["at: the full 40 characters, not '%s'" % name, "rc 2", "at <commit> first", "rc 97"])
+
+    def test_nothing_of_the_last_job_stays_ignored_files_and_a_killed_checkouts_lock_included(self):
+        (self.up / ".gitignore").write_text("*.db\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "3")
+        sha = self.git("rev-parse", "HEAD")
+        self.job("at %s; echo x > left.db; mkdir -p sub; git init -q sub/repo; touch .git/index.lock" % sha)
+        r = self.job("at %s; ls -A" % self.shas[1] + "; at %s; ls -A" % sha)
+        self.assertEqual(r.stdout.splitlines(), ["##### " + self.shas[1], ".git", "f", "##### " + sha, ".git", ".gitignore", "f"], r.stderr)
+
     def test_no_commit_no_run(self):
         r = self.job('at 0123456789012345678901234567890123456789; echo "rc $?"; run true; echo "rc $?"')
         self.assertIn("no commit 0123", r.stdout)

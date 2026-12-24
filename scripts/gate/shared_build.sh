@@ -1,7 +1,7 @@
 # One checkout and one build folder that the workers' lane jobs use in turn, instead of a tree of 7 to 20 GB each. Source it:
 #
 #   . "$HOME/repos/gate-tools/scripts/gate/shared_build.sh" engine     # or: app
-#   at <commit>                                  # the checkout stands there, clean
+#   at <full sha>                                # the checkout stands there, clean of everything but what was built
 #   run cargo test -p rustkit-engine --lib --features headless -- some_tests
 #
 # engine: tests of the engine and the crates below it. app: hiwave-app, its tests and builds. The job stands in the checkout then ($S).
@@ -22,7 +22,10 @@ shared_take() {   # 30 minutes at most: the lanes run one build at a time, so no
   until ( set -C; echo "$$ $(shared_born $$)" > "$SHARED/holder" ) 2>/dev/null; do
     who=$(cat "$SHARED/holder" 2>/dev/null)
     if [ -n "$who" ] && [ "$(shared_born "${who%% *}")" != "${who#* }" ]; then   # its job is gone
-      mv "$SHARED/holder" "$SHARED/holder.$$" 2>/dev/null && rm -f "$SHARED/holder.$$"
+      mv "$SHARED/holder" "$SHARED/holder.$$" 2>/dev/null || continue
+      # another one that waited was faster and this is its claim: it goes back
+      [ "$(cat "$SHARED/holder.$$")" = "$who" ] || mv -n "$SHARED/holder.$$" "$SHARED/holder"
+      rm -f "$SHARED/holder.$$"
       continue
     fi
     [ $SECONDS -lt $end ] || { echo "shared build ($SHARED_KIND): still in use by pid ${who%% *}"; return 1; }
@@ -30,10 +33,13 @@ shared_take() {   # 30 minutes at most: the lanes run one build at a time, so no
   done
 }
 
-at() {   # commit
+at() {   # the full sha: a name would be what the clone took it for, not what it is by now
+  SHARED_AT=""
+  [[ $1 =~ ^[0-9a-f]{40}$ ]] || { echo "at: the full 40 characters, not '$1'"; return 2; }
+  rm -f "$S/.git/index.lock"   # of a job that was killed: the checkout is ours now
   git -C "$S" fetch -q origin "$1" 2>/dev/null || git -C "$S" cat-file -e "$1^{commit}" 2>/dev/null || { echo "no commit $1"; return 2; }
-  git -C "$S" checkout -q -f --detach "$1" && git -C "$S" clean -qfd || return 2
-  SHARED_AT=$(git -C "$S" rev-parse HEAD) SHARED_SEEN=""
+  git -C "$S" checkout -q -f --detach "$1" && git -C "$S" clean -qffdx || { echo "no checkout of $1"; return 2; }
+  SHARED_AT=$(git -C "$S" rev-parse HEAD) SHARED_SEEN="" SHARED_FILES=""
   echo "##### $SHARED_AT"
 }
 
@@ -42,9 +48,9 @@ run() {   # a command that builds and tests, right here
   [ -n "${SHARED_AT:-}" ] || { echo "at <commit> first"; return 97; }
   files=$(git -C "$S" status --porcelain -uall | cut -c4-)
   now=$(git -C "$S" diff HEAD | shasum; echo "$files")
-  if [ "$now" != "$SHARED_SEEN" ]; then   # a file unpacked with an old date would pass for one that is built already
-    [ -z "$files" ] || (cd "$S" && while IFS= read -r f; do [ ! -e "$f" ] || touch "$f"; done <<< "$files")
-    SHARED_SEEN=$now
+  if [ "$now" != "$SHARED_SEEN" ]; then   # a file unpacked or put back with an old date would pass for one that is built already
+    (cd "$S" && while IFS= read -r f; do [ -z "$f" ] || [ ! -e "$f" ] || touch "$f"; done <<< "$files"$'\n'"$SHARED_FILES")
+    SHARED_SEEN=$now SHARED_FILES=$files
   fi
   echo "== at $(git -C "$S" rev-parse --short=9 HEAD)${files:+, changed: $(echo $files)}: $*"
   "$@"; rc=$?
