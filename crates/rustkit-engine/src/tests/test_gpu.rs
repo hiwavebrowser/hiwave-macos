@@ -233,10 +233,12 @@ mod tests {
 
     /// A hang ends the test run, red and in bounded time, with the hung test's name: this test
     /// binary is run again for `a_hung_holder_child` alone, which must exit with 101 and that line.
+    /// The child captures its tests' output as every suite does (no `--nocapture`): the line must
+    /// get out all the same, for libtest never prints what it captured from a run that ends early.
     #[test]
     fn a_hung_holder_ends_the_test_run_red_naming_it() {
         let mut child = std::process::Command::new(std::env::current_exe().expect("this test binary"))
-            .args(["--exact", "test_gpu::tests::a_hung_holder_child", "--ignored", "--nocapture", "--test-threads=1"])
+            .args(["--exact", "test_gpu::tests::a_hung_holder_child", "--ignored", "--test-threads=1"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
