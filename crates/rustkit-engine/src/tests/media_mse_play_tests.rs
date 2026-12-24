@@ -137,10 +137,10 @@ const PLAY_THROUGH: &str = r#"
     r.ms.endOfStream();
     await sleep(100);
     r.mark('play()');
-    const t0 = performance.now();
+    const t0 = window.__clock_ms;
     await r.v.play();
     const ended = await r.until('ended', 8000);
-    const took = +((performance.now() - t0) / 1000).toFixed(1);
+    const took = (window.__clock_ms - t0) / 1000;
     await sleep(100);
     return { log: r.log, ended, took_s: took, t: +r.v.currentTime.toFixed(4), paused: r.v.paused, final: r.state() };
 "#;
@@ -159,12 +159,11 @@ fn it_plays_through_to_the_end_of_stream() {
         assert_eq!(got[key], want[key], "{key}: {got:#}");
     }
     assert!(timeupdate_before_pause(&got["log"]), "{got:#}");
-    // 4.05 s of media at rate 1 (Chrome 4.1 s) is not played faster than that. How much
-    // slower is the machine's part: the events and the end position above are the media's, and
-    // `ended` has to come within 8 s of page time (so half speed fails).
+    // 4.05 s of media at rate 1 (Chrome 4.1 s), on the page's own clock: how fast the
+    // machine is has no part in it, so both limits are close.
     let took = got["took_s"].as_f64().unwrap();
     println!("4.05 s of media took {took} s");
-    assert!(took >= 3.8, "took {took} s");
+    assert!((3.8..4.5).contains(&took), "took {took} s");
 }
 
 const PLAY_STARVE: &str = r#"

@@ -113,12 +113,13 @@ impl Page {
         self.case_within(body, 60)
     }
 
-    /// [`Page::case`], pumping for up to `secs`. Each turn gives the page the real time since the last,
-    /// as the app does. With a fixed 16 ms a turn the media fell behind `performance.now()`, which is real
-    /// time, on a busy machine: 4 s of media took 8.7 s, and 35.7 s with 35 ms added to each turn.
+    /// [`Page::case`], pumping for up to `secs`. Every turn moves the page's clock, on which its timers
+    /// and its media run, 16 ms, however long the turn took: a slow machine changes nothing the page can
+    /// time with them. `performance.now()` is real time and says nothing about the media here;
+    /// `window.__clock_ms` is the page time given so far.
     pub(crate) fn case_within(&mut self, body: &str, secs: u64) -> serde_json::Value {
         let script = format!(
-            "window.__out = undefined; (async (AV) => {{ {body} }})({AV:?}).then(\
+            "window.__out = undefined; window.__clock_ms = 0; (async (AV) => {{ {body} }})({AV:?}).then(\
              (r) => {{ window.__out = JSON.stringify(r); }}, \
              (e) => {{ window.__out = JSON.stringify({{ failed: String(e) }}); }}); 0"
         );
@@ -126,10 +127,11 @@ impl Page {
             .execute_script(self.view, &script)
             .expect("case");
         let started = std::time::Instant::now();
-        let mut clock = crate::page_protocol::LiveClock::new(started);
+        let mut clock_ms = 0;
         while started.elapsed() < std::time::Duration::from_secs(secs) {
-            let elapsed = clock.turn(std::time::Instant::now());
-            self.rt.block_on(self.engine.pump_live_real(self.view, elapsed));
+            clock_ms += 16;
+            self.read(&format!("window.__clock_ms = {clock_ms}"));
+            self.rt.block_on(self.engine.pump_live(self.view, 16));
             if self.read("window.__out !== undefined") == "true" {
                 let out = self.read("window.__out");
                 return serde_json::from_str(&out).expect("case result");
