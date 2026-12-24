@@ -3221,6 +3221,7 @@ fn layout_grid_pass(
                 // flex column was pinned to the estimate, so the row never
                 // grew; Chrome 148 sizes it from the content).
                 let cyclic = row_floors.is_empty()
+                    && PERCENT_SECOND_PASS.with(|on| on.get())
                     && percent_base.is_some()
                     && matches!(child.style.height, Length::Auto)
                     && !in_fixed_rows_of(item_idx)
@@ -4582,6 +4583,18 @@ thread_local! {
     static MEASURING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// A grid inside a measurement left its second pass to the final layout.
     static DEFERRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+    /// Off only in tests that measure what the cyclic percentage costs (develop's layout).
+    static PERCENT_SECOND_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Turn the cyclic percentage (and its second pass) off or on on this thread, for tests
+/// that compare the work with and without it.
+#[doc(hidden)]
+pub fn set_percent_second_pass_for_test(on: bool) {
+    PERCENT_SECOND_PASS.with(|c| c.set(on));
 }
 
 /// See `PERCENT_PASS_DEPTH`: the second passes nested in one another that still run.
