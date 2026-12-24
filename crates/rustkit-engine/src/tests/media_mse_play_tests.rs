@@ -223,8 +223,10 @@ const PLAY_PAUSE_FRAME: &str = r#"
     await sleep(600);
     r.mark('pause()');
     r.v.pause();
+    await sleep(20);
+    const held = r.v.currentTime;
     await sleep(200);
-    return { log: r.log, t: +r.v.currentTime.toFixed(4), pixel: r.centre() };
+    return { log: r.log, held, later: r.v.currentTime, t: +r.v.currentTime.toFixed(4), pixel: r.centre() };
 "#;
 
 #[test]
@@ -246,6 +248,7 @@ fn a_paused_video_shows_the_frame_at_its_position() {
     let t = got["t"].as_f64().unwrap();
     // 600 ms of play (Chrome 0.5551); room for a loaded runner.
     assert!((0.4..1.5).contains(&t), "paused at {t}");
+    assert_eq!(got["held"], got["later"], "the page's currentTime moved after pause()");
     // The video at (8, 8) (the body's margin), 64x48: its centre, presented.
     let pixel = page.pixel(40, 32);
     assert_eq!(nearest(pixel), frame_at(t), "at {t}: pixel {pixel:?}");
