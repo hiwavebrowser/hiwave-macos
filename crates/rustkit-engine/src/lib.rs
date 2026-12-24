@@ -1034,6 +1034,9 @@ mod aspect_ratio_tests;
 #[path = "tests/relative_offset_tests.rs"]
 mod relative_offset_tests;
 #[cfg(test)]
+#[path = "tests/svg_aspect_tests.rs"]
+mod svg_aspect_tests;
+#[cfg(test)]
 #[path = "tests/checked_sibling_tests.rs"]
 mod checked_sibling_tests;
 #[cfg(all(test, feature = "headless"))]
