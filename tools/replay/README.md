@@ -161,3 +161,9 @@ event only one side recorded is skipped when both sides executed that script.
 ```bash
 python3 tools/replay/test_replay.py
 ```
+
+## Staying off the network
+
+A proxy or a HAR route carries HTTP only; a page's WebRTC goes around both. Launch a replay in Chrome with
+`replayLaunch` from `tools/parity_oracle/stay_offline.mjs` and call its `finish()` after `browser.close()`: it
+throws if anything was sent, connected or looked up outside this machine. For live pages use `quietLaunch`.
