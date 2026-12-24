@@ -152,7 +152,8 @@ impl Write for LogFile {
 }
 
 /// `text` without addresses: a URL keeps its scheme only; a word with a host name, an e-mail or IP
-/// address or a file name in it, and a path, are replaced whole. It errs towards taking too much.
+/// address or a file name in it, a path, and names a page gives (a web font, a `--property`) are
+/// replaced whole. It errs towards taking too much.
 pub fn scrub(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -163,7 +164,13 @@ pub fn scrub(text: &str) -> String {
             continue;
         }
         let word = &rest[..rest.find(ends_word).unwrap_or(rest.len())];
-        let taken = if let Some((scheme, whole)) = url_start(word) {
+        let taken = if let Some(end) = font_name_end(rest) {
+            out.push_str("family=[name]");
+            end
+        } else if word.len() > 2 && word.starts_with("--") {
+            out.push_str("[name]");
+            word.len()
+        } else if let Some((scheme, whole)) = url_start(word) {
             // A data: URL's payload may hold spaces and quotes.
             let end = if whole { rest.find('\n').unwrap_or(rest.len()) } else { address_end(&out, rest) };
             out.push_str(scheme);
@@ -199,6 +206,14 @@ fn address_end(before: &str, rest: &str) -> usize {
     let closes = |(at, q): &(usize, &str)| !line[at + q.len()..].starts_with(char::is_alphanumeric);
     let quote = ["\"", "'", "`"].into_iter().find(|q| before.ends_with(q));
     end.max(quote.and_then(|q| line.match_indices(q).find(closes)).map_or(0, |(at, _)| at))
+}
+
+/// The end of a `family=` field at the start of `rest`. A site's own font can bear its name, and it
+/// may hold spaces: it goes up to the field that follows it in the engine's lines (engine_fonts.rs).
+fn font_name_end(rest: &str) -> Option<usize> {
+    let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
+    line.strip_prefix("family=")?;
+    Some([" url=", " src=", " path="].iter().filter_map(|field| line.find(field)).min().unwrap_or(line.len()))
 }
 
 /// The start of an e-mail address like `o'neil@example.com`, which was taken for a word of its own.
@@ -262,7 +277,7 @@ mod tests {
 
     #[test]
     fn a_line_keeps_what_happened_and_loses_where() {
-        for (line, want) in [
+        let lines = [
             ("Navigating content to: https://user:pw@news.example.com/a/b?q=secret#x", "Navigating content to: https://[address]"),
             ("Activated tab: TabId(4) (loading https://example.com/a)", "Activated tab: TabId(4) (loading https://[address]"),
             ("Request blocked url=https://ads.example.net list=easylist", "Request blocked url=https://[address] list=easylist"),
@@ -289,9 +304,12 @@ mod tests {
             ("from o'neil@example.com", "from [address]"),
             // `.rs` is also a country's domain: a file name goes too.
             ("Error at lib.rs:12:5", "Error at [address]"),
-        ] {
-            assert_eq!(scrub(line), want, "{line}");
-        }
+            ("Loading web font family=Example Sans, Bold url=https://example.com/a", "Loading web font family=[name] url=https://[address]"),
+            ("source not loadable family=Example's src=\"x\"\nfamily=Example Two", "source not loadable family=[name] src=\"x\"\nfamily=[name]"),
+            ("animated_props=opacity,--example-tint animated_elements=1 -- a", "animated_props=opacity,[name] animated_elements=1 -- a"),
+        ];
+        let wrong: Vec<_> = lines.iter().map(|(line, want)| (scrub(line), want)).filter(|(got, want)| got != *want).collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
