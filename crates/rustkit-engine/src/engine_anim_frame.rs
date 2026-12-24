@@ -41,6 +41,7 @@ impl Engine {
         let _span = tracing::info_span!("relayout", ?id).entered();
         let _hold = wgate::hold("relayout");
         let started = std::time::Instant::now();
+        self.settle_field_scroll(id);
 
         // A pending pointer restyle is covered by this build, whoever asked.
         let mut pointer_restyle = None;

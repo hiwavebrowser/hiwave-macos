@@ -385,6 +385,8 @@ fn controls_fingerprint(lay: &ViewLayout) -> u64 {
         .collect();
     values.sort_unstable();
     values.hash(&mut h);
+    let scroll = lay.field_scroll.get();
+    (scroll.node, scroll.x.to_bits()).hash(&mut h);
     h.finish()
 }
 

@@ -357,6 +357,7 @@ pub(crate) fn repaint(laid: &mut LayoutBox, fresh: &LayoutBox) -> bool {
     laid.identity = fresh.identity.clone();
     laid.focused_caret = fresh.focused_caret;
     laid.focused_selection = fresh.focused_selection;
+    laid.focused_scroll = fresh.focused_scroll;
     laid.children
         .iter_mut()
         .zip(&fresh.children)

@@ -423,6 +423,8 @@ pub enum DisplayCommand {
         /// The value's letter-spacing, word-spacing and text-transform; the
         /// caret and selection indices stay in `value`'s characters.
         spacing: crate::forms::TextInputSpacing,
+        /// How far a one-line field's text is scrolled to the left, px.
+        scroll_x: f32,
     },
     /// Draw a list box (`<select>` with `size > 1` or `multiple`): one row
     /// per option inside the frame, the selected rows highlighted, rows past

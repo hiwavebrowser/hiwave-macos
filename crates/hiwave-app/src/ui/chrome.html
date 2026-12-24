@@ -6995,7 +6995,8 @@
             if (isCtrl && !isShift && (e.key === 'l' || e.key === 'L')) {
                 e.preventDefault();
                 urlInput.focus();
-                urlInput.select();
+                // All of it, the moving end at the start: a long address shows its beginning.
+                urlInput.setSelectionRange(0, urlInput.value.length, 'backward');
                 return;
             }
 

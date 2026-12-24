@@ -362,25 +362,13 @@ impl Engine {
         viewport_y: f32,
     ) -> Option<usize> {
         let view = self.views.get(&id)?;
-        let frame = control.dimensions.border_box();
-        let command = view.display_list.as_ref()?.commands.iter().find_map(|c| match c {
-            rustkit_layout::DisplayCommand::TextInput {
-                rect, value: drawn, font_size, text_color, border_width, font_family, font_weight, padding, kind, spacing, ..
-            } if *kind != rustkit_layout::TextControlKind::MenuList
-                && (rect.x - frame.x).abs() < 0.5
-                && (rect.y - frame.y).abs() < 0.5 =>
-            {
-                Some((*rect, drawn, *font_size, *text_color, *border_width, font_family, *font_weight, *padding, *spacing))
-            }
-            _ => None,
-        })?;
-        let (rect, drawn, font_size, color, border_width, family, weight, padding, spacing) = command;
+        let field = crate::field_scroll::painted_field(view.display_list.as_ref()?, control.dimensions.border_box())?;
+        let (drawn, font_size) = (field.value, field.font_size);
         if drawn.chars().count() != value.chars().count() {
             return None;
         }
-        let text_x = rustkit_renderer::text_control_origin_x(rect, border_width, padding);
-        let (_, starts, advances) =
-            rustkit_renderer::text_control_run(drawn, spacing, text_x, color, font_size, family, weight);
+        let (starts, advances) = field.run(drawn);
+        let text_x = field.text_x(&advances);
         let (x, y) = (viewport_x + view.scroll_offset.0, viewport_y + view.scroll_offset.1);
         let lines = drawn.split('\n').count();
         let line = if lines > 1 {
@@ -571,6 +559,8 @@ impl Engine {
                     (before.start, before.end) != (s, e)
                 };
                 if moved {
+                    // The end that is dragged stays in view.
+                    self.reveal_field_char(id, node, rustkit_layout::forms::Reveal::Nearest, at);
                     if let Err(e) = self.relayout_for(id, RelayoutCause::HoverOrFocus) {
                         debug!(?id, error = %e, "relayout after a drag in a text control failed");
                     }

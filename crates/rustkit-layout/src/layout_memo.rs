@@ -338,6 +338,7 @@ fn classify_every_field(b: &LayoutBox) {
         link_href: _,
         focused_caret: _,
         focused_selection: _,
+        focused_scroll: _,
         root_element_height: _,
         table_span: _,
         offsets: _,

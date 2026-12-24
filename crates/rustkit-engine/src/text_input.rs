@@ -61,6 +61,7 @@ impl Engine {
             view.script_log.push(stopped);
         }
         if action != "state" {
+            self.reveal_field_caret(id, rustkit_layout::forms::Reveal::Nearest);
             if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
                 debug!(?id, error = %e, "relayout after composition failed");
             }
@@ -176,10 +177,12 @@ impl Engine {
                     padding,
                     text_color,
                     spacing,
+                    kind,
+                    scroll_x,
                     ..
                 } => Some(control_caret(
                     *rect, value, *pos, *font_size, *border_width, *padding, font_family, *font_weight, *text_color,
-                    *spacing,
+                    *spacing, *kind, *scroll_x,
                 )),
                 _ => None,
             })
@@ -300,9 +303,9 @@ impl Engine {
 /// 1.2, the renderer's seat; close enough for an IME's candidate window,
 /// which is all this is for.
 ///
-/// Best effort (#918 R1 nit 8): it ignores the field's own horizontal or
-/// `<textarea>` scroll, `text-align` and page zoom, so the window can sit
-/// off the caret in those fields.
+/// Best effort (#918 R1 nit 8): it ignores a `<textarea>`'s scroll,
+/// `text-align` and page zoom, so the window can sit off the caret in those
+/// fields.
 #[allow(clippy::too_many_arguments)]
 fn control_caret(
     rect: rustkit_layout::Rect,
@@ -315,6 +318,8 @@ fn control_caret(
     font_weight: u16,
     color: rustkit_css::Color,
     spacing: rustkit_layout::forms::TextInputSpacing,
+    kind: rustkit_layout::TextControlKind,
+    scroll_x: f32,
 ) -> TextInputCaret {
     // IME-CARET-ONE-RUN: the run paint draws (`text_control_run`: spacing,
     // transform, paint's faces), from the x paint starts at, summed from
@@ -329,8 +334,10 @@ fn control_caret(
     let drawn = |i: usize| starts[i].min(advances.len());
     let width: f32 = advances[drawn(line_start)..drawn(pos).max(drawn(line_start))].iter().sum();
     let height = font_size * 1.2;
+    let scroll = rustkit_renderer::text_field_clip(rect, border_width, padding, kind)
+        .map_or(0.0, |clip| rustkit_renderer::text_field_scroll(scroll_x, &advances, clip.width));
     TextInputCaret {
-        x: text_x + width,
+        x: text_x + width - scroll,
         y: rect.y + border_width + padding[0] + line * height,
         height,
     }

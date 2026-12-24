@@ -675,6 +675,7 @@ impl layout_ctx::LayoutCtx {
                     if self.building_focus() == Some(node.id) {
                         b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
+                        b.focused_scroll = self.field_scroll_x(node.id.raw());
                     }
                     return b;
                 }
@@ -782,6 +783,7 @@ impl layout_ctx::LayoutCtx {
                     if self.building_focus() == Some(node.id) {
                         b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
+                        b.focused_scroll = self.field_scroll_x(node.id.raw());
                     }
                     return b;
                 }
@@ -852,6 +854,7 @@ impl layout_ctx::LayoutCtx {
                     if self.building_focus() == Some(node.id) {
                         b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
+                        b.focused_scroll = self.field_scroll_x(node.id.raw());
                     }
                     return b;
                 }
@@ -930,6 +933,7 @@ impl layout_ctx::LayoutCtx {
                 if self.building_focus() == Some(node.id) {
                     layout_box.focused_caret = self.edit_caret(node.id.raw());
                     layout_box.focused_selection = self.edit_selection(node.id.raw());
+                    layout_box.focused_scroll = self.field_scroll_x(node.id.raw());
                 }
 
                 // Links carry their RAW href so a hit test can navigate

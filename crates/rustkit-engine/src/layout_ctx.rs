@@ -577,6 +577,8 @@ impl LayoutCtx {
 pub(crate) struct ViewLayout {
     /// Currently focused DOM node.
     pub(crate) focused_node: Cell<Option<rustkit_dom::NodeId>>,
+    /// How far the focused text field's text is scrolled (`field_scroll.rs`).
+    pub(crate) field_scroll: Cell<crate::field_scroll::FieldScroll>,
     /// The element the pointer is over and the elements above it (raw
     /// NodeIds): what `:hover` matches in this view's next build.
     pub(crate) hover_chain: RefCell<Vec<usize>>,

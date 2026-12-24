@@ -758,7 +758,13 @@ impl Engine {
         self.set_focus(id, control);
         // The cascade follows the page's focus, a button's too (CH2.E22).
         let restyles = self.note_page_focus(id, moved);
-        restyles || before != self.views.get(&id).and_then(|v| v.lay.focused_node.get())
+        let changed = before != self.views.get(&id).and_then(|v| v.lay.focused_node.get());
+        // Script's `focus()` shows the caret; a press and Tab have moved the
+        // engine's focus themselves by now, and scroll nothing.
+        if changed {
+            self.reveal_field_caret(id, rustkit_layout::forms::Reveal::Centre);
+        }
+        restyles || changed
     }
 
     /// Make a form control (raw NodeId and tag) the focused node, or
@@ -1968,6 +1974,11 @@ impl Engine {
             );
             (result, state.value())
         };
+        match &result {
+            KeyHandleResult::ValueChanged => self.reveal_field_caret(id, rustkit_layout::forms::Reveal::Nearest),
+            KeyHandleResult::SelectionChanged => self.reveal_field_caret(id, rustkit_layout::forms::Reveal::Centre),
+            _ => {}
+        }
         if matches!(result, KeyHandleResult::ValueChanged) {
             // Script reads `value` from the bindings; keep it current,
             // then tell the page.
@@ -2025,6 +2036,9 @@ impl Engine {
         let stopped = end_live_turn(&self.config, armed, bindings, "event:input");
         if let (Some(stopped), Some(view)) = (stopped, self.views.get_mut(&id)) {
             view.script_log.push(stopped);
+        }
+        if outcome.changed {
+            self.reveal_field_caret(id, rustkit_layout::forms::Reveal::Nearest);
         }
         if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
             debug!(?id, error = %e, "relayout after edit command failed");

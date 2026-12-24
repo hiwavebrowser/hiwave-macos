@@ -31,6 +31,7 @@ pub(crate) fn color_only(laid: &LayoutBox, fresh: &LayoutBox) -> bool {
             && a.style == b.style
             && a.focused_caret == b.focused_caret
             && a.focused_selection == b.focused_selection
+            && a.focused_scroll == b.focused_scroll
             && a.children.len() == b.children.len()
             && a.children
                 .iter()
@@ -41,6 +42,7 @@ pub(crate) fn color_only(laid: &LayoutBox, fresh: &LayoutBox) -> bool {
         || laid.box_type != fresh.box_type
         || laid.focused_caret != fresh.focused_caret
         || laid.focused_selection != fresh.focused_selection
+        || laid.focused_scroll != fresh.focused_scroll
         || laid.style.background_color == fresh.style.background_color
         || laid.children.len() != fresh.children.len()
         || !laid

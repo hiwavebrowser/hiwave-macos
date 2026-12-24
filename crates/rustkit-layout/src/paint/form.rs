@@ -226,6 +226,7 @@ impl DisplayList {
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
                     spacing: text_input_spacing(&layout_box.style, font_size),
+                    scroll_x: if layout_box.focused_caret.is_some() { layout_box.focused_scroll } else { 0.0 },
                 });
             }
             FormControlType::TextArea {
@@ -258,6 +259,7 @@ impl DisplayList {
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
                     spacing: text_input_spacing(&layout_box.style, font_size),
+                    scroll_x: 0.0,
                 });
             }
             FormControlType::Button { label, .. } => {
@@ -425,6 +427,7 @@ impl DisplayList {
                     caret_position: None,
                     selection: None,
                     spacing: crate::forms::TextInputSpacing::default(),
+                    scroll_x: 0.0,
                 });
             }
         }

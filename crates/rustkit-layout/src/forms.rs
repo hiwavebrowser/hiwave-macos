@@ -285,6 +285,30 @@ pub fn value_index_at(value: &str, starts: &[usize], advances: &[f32], line: usi
     }
 }
 
+/// How a text field brings its caret into view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reveal {
+    /// Typing and deleting: as little as needed.
+    Nearest,
+    /// Moving the caret, and script's `focus()`: a caret out of view lands in the middle.
+    Centre,
+}
+
+/// How far a one-line text field's text, `text` px wide, is scrolled in the
+/// `room` px it has: `x` before, the caret `caret` px into the text. Whole
+/// pixels (Chrome 148).
+pub fn field_scroll(x: f32, reveal: Option<Reveal>, caret: f32, text: f32, room: f32) -> f32 {
+    const CARET: f32 = 1.0;
+    let (before, after) = (caret < x, caret + CARET > x + room);
+    let x = match reveal {
+        Some(Reveal::Centre) if before || after => caret + CARET / 2.0 - room / 2.0,
+        Some(Reveal::Nearest) if before => caret,
+        Some(Reveal::Nearest) if after => caret + CARET - room,
+        _ => x,
+    };
+    x.min(text - room).max(0.0).round()
+}
+
 /// `calculate_selection_rects` over the advance each character of `text`
 /// was painted at (CARET-ONE-RUN: a text control's selection is placed on
 /// the advances its value is drawn with, so the highlight ends where the
@@ -661,6 +685,34 @@ fn lighten_color(color: &Color, factor: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chrome 148, 20px Courier (12.002 px a letter), 240 px of room, 60 letters: `scrollLeft` after each step.
+    #[test]
+    fn a_field_scrolls_as_chrome_does() {
+        use Reveal::{Centre, Nearest};
+        let at = |x, reveal, caret: usize, letters: usize| field_scroll(x, reveal, caret as f32 * 12.002, letters as f32 * 12.002, 240.0);
+        let steps = [
+            ("19 right", 0.0, Some(Centre), 19, 60, 0.0),
+            ("20 right, the edge", 0.0, Some(Centre), 20, 60, 121.0),
+            ("30 right, in view", 121.0, Some(Centre), 30, 60, 121.0),
+            ("the end", 0.0, Some(Centre), 60, 60, 480.0),
+            ("back to 11, out on the left", 133.0, Some(Centre), 11, 60, 13.0),
+            ("typed at 19", 0.0, Some(Nearest), 20, 61, 1.0),
+            ("typed once more", 1.0, Some(Nearest), 21, 62, 13.0),
+            ("10 deleted at the end", 480.0, Some(Nearest), 50, 50, 360.0),
+            ("a shorter value, no caret move", 480.0, None, 50, 50, 360.0),
+            ("a value that fits", 480.0, None, 5, 5, 0.0),
+            ("select(): nothing moves", 0.0, None, 60, 60, 0.0),
+        ];
+        let wrong: Vec<String> = steps
+            .iter()
+            .filter_map(|(what, x, reveal, caret, letters, want)| {
+                let got = at(*x, *reveal, *caret, *letters);
+                (got != *want).then(|| format!("{what}: {got}, Chrome {want}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 
     /// TEXTINPUT-HITTEST-LINEAR: one hit test reads each advance of the
     /// line a bounded number of times, whatever the line's length. It

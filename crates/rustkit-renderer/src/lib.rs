@@ -3321,6 +3321,7 @@ impl Renderer {
                 kind,
                 selection,
                 spacing,
+                scroll_x,
             } => {
                 self.draw_text_input(
                     *rect,
@@ -3340,6 +3341,7 @@ impl Renderer {
                     *kind,
                     *selection,
                     *spacing,
+                    *scroll_x,
                 );
             }
 
@@ -5491,6 +5493,7 @@ impl Renderer {
         kind: rustkit_layout::TextControlKind,
         selection: Option<(usize, usize)>,
         spacing: rustkit_layout::forms::TextInputSpacing,
+        scroll_x: f32,
     ) {
         let menu_list = kind == rustkit_layout::TextControlKind::MenuList;
 
@@ -5536,6 +5539,13 @@ impl Renderer {
         } else {
             text_control_run(value, spacing, text_x, text_color, font_size, font_family, font_weight)
         };
+        // A one-line field shows its text only between its paddings, and
+        // above and below only inside its border (Chrome 148).
+        let field = text_field_clip(rect, border_width, padding, kind);
+        let text_x = match field {
+            Some(clip) => text_x - text_field_scroll(scroll_x, &advances, clip.width),
+            None => text_x,
+        };
         // TEXTINPUT-PLACEHOLDER-SPACING: an empty field's placeholder is
         // drawn as its value would be, with the field's spacing and
         // transform (Chrome 148).
@@ -5559,6 +5569,10 @@ impl Renderer {
         // in the run's weight and face, and the caret drifted from the last
         // letter with every character typed.
         let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len());
+
+        if let Some(clip) = field {
+            self.push_clip(clip);
+        }
 
         // The selected part of the value, behind the text, measured as the
         // caret is so the highlight ends at it.
@@ -5607,8 +5621,14 @@ impl Renderer {
         if focused {
             if let Some(pos) = caret_position {
                 let caret_x = text_x + advances.iter().take(drawn(pos)).sum::<f32>();
+                // At the end of a full field the caret stays inside it.
+                let caret_x = field.map_or(caret_x, |clip| caret_x.min(clip.x + clip.width - CARET_WIDTH).max(clip.x));
                 self.draw_caret(caret_x, text_top, ascent + descent, text_color);
             }
+        }
+
+        if field.is_some() {
+            self.pop_clip();
         }
     }
     
@@ -5810,7 +5830,7 @@ impl Renderer {
         #[cfg(test)]
         self.caret_probe.push(x);
         self.draw_solid_rect(
-            Rect::new(x, y, 2.0, height),
+            Rect::new(x, y, CARET_WIDTH, height),
             color,
         );
     }
@@ -7877,6 +7897,30 @@ fn invert_matrix_2d(m: [f32; 6]) -> Option<[f32; 6]> {
 /// the engine's click-to-caret starts from the same x paint does.
 pub fn text_control_origin_x(rect: Rect, border_width: f32, padding: [f32; 4]) -> f32 {
     rect.x + border_width + padding[3]
+}
+
+/// The width a text field's caret is drawn at.
+const CARET_WIDTH: f32 = 2.0;
+
+/// The part of a one-line text field its text shows in: between its left and
+/// right padding, and from the top border to the bottom one. `None` for the
+/// controls that are not one: a `<textarea>`, a drop-down's label.
+pub fn text_field_clip(rect: Rect, border_width: f32, padding: [f32; 4], kind: rustkit_layout::TextControlKind) -> Option<Rect> {
+    use rustkit_layout::TextControlKind::{Password, Text};
+    matches!(kind, Text | Password).then(|| {
+        Rect::new(
+            rect.x + border_width + padding[3],
+            rect.y + border_width,
+            (rect.width - 2.0 * border_width - padding[1] - padding[3]).max(0.0),
+            (rect.height - 2.0 * border_width).max(0.0),
+        )
+    })
+}
+
+/// How far a field's text, drawn at `advances` in `room` px, is scrolled:
+/// `scroll_x`, less when the text or the room has changed since.
+pub fn text_field_scroll(scroll_x: f32, advances: &[f32], room: f32) -> f32 {
+    rustkit_layout::forms::field_scroll(scroll_x, None, 0.0, advances.iter().sum(), room)
 }
 
 /// CARET-ONE-RUN: the pen advance of each character of a text control's

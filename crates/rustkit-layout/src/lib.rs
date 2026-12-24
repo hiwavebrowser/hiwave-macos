@@ -863,6 +863,8 @@ pub struct LayoutBox {
     /// value, when its selection is not collapsed. Set with `focused_caret`;
     /// the painter fills them with the selection colour behind the text.
     pub focused_selection: Option<(usize, usize)>,
+    /// How far the FOCUSED text field's text is scrolled to the left, px. Set with `focused_caret`.
+    pub focused_scroll: f32,
     /// For a text run: which DOM text nodes its characters came from (see
     /// [`TextSource`]). Empty for every other box. Mouse selection maps a
     /// point in the run back to a node and offset through it, and painting
@@ -1027,6 +1029,7 @@ impl LayoutBox {
             link_href: None,
             focused_caret: None,
             focused_selection: None,
+            focused_scroll: 0.0,
             text_sources: Vec::new(),
             node_id: None,
             text_lines: None,

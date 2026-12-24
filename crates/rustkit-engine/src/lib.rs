@@ -117,6 +117,7 @@ mod relayout_cause;
 mod selection;
 mod focus_pseudo;
 mod text_input;
+mod field_scroll;
 pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
 #[path = "tests/selection_tests.rs"]

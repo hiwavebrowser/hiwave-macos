@@ -727,6 +727,7 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         link_href,
         focused_caret,
         focused_selection,
+        focused_scroll,
         text_sources,
         node_id,
         text_lines,
@@ -774,6 +775,7 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         && *link_href == b.link_href
         && *focused_caret == b.focused_caret
         && *focused_selection == b.focused_selection
+        && *focused_scroll == b.focused_scroll
         && *text_sources == b.text_sources
         && *node_id == b.node_id
         && *text_flow_first_offset == b.text_flow_first_offset

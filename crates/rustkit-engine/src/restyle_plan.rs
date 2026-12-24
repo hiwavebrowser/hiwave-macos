@@ -1697,6 +1697,7 @@ pub(crate) fn copy_all_paint(laid: &mut LayoutBox, fresh: &LayoutBox) {
     }
     laid.focused_caret = fresh.focused_caret;
     laid.focused_selection = fresh.focused_selection.clone();
+    laid.focused_scroll = fresh.focused_scroll;
     for (laid, fresh) in laid.children.iter_mut().zip(&fresh.children) {
         copy_all_paint(laid, fresh);
     }
@@ -1863,6 +1864,7 @@ pub(crate) fn copy_changed_paint(laid: &mut LayoutBox, kept: &LayoutBox, fresh: 
     }
     laid.focused_caret = fresh.focused_caret;
     laid.focused_selection = fresh.focused_selection.clone();
+    laid.focused_scroll = fresh.focused_scroll;
     for ((laid, kept), fresh) in laid.children.iter_mut().zip(&kept.children).zip(&fresh.children) {
         copy_changed_paint(laid, kept, fresh);
     }
@@ -1878,7 +1880,7 @@ pub(crate) fn count_tree_differences(kept: &LayoutBox, fresh: &LayoutBox, differ
                 (&b.box_type, &b.dimensions, &b.position, &b.offsets, &b.float, &b.clear),
                 (b.z_index, &b.stacking_context, &b.viewport, &b.sticky_state, &b.element_id),
                 (&b.identity, &b.link_href, &b.focused_caret, &b.node_id, &b.text_lines),
-                (&b.focused_selection, &b.text_sources),
+                (&b.focused_selection, &b.focused_scroll, &b.text_sources),
                 (&b.text_flow_first_offset, &b.root_element_height, b.children.len()),
             )
         )
