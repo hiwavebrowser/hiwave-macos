@@ -1299,10 +1299,12 @@ pub struct StackEntry<'a> {
 }
 
 impl StackEntry<'_> {
-    /// `(lifts, reached)` for this box's own children: it lifts when it is a stacking context; its
-    /// children were taken by the context above when it is not one, does not clip, and was reached.
+    /// `(lifts, reached)` for this box's own children: it lifts when it is a stacking context, or clips
+    /// (the context above takes nothing from under a clip, so the box orders what it holds itself); its
+    /// children were taken by the context above when it is neither and was reached.
     pub(crate) fn child_flags(&self, passes_lift: bool) -> (bool, bool) {
-        (self.context, !self.context && !self.b.clips_for_stacking() && (self.lifted || passes_lift))
+        let lifts = self.context || self.b.clips_for_stacking();
+        (lifts, !lifts && (self.lifted || passes_lift))
     }
 }
 

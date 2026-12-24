@@ -109,7 +109,9 @@ jobs:
   # whole before the build when it holds more than 80 GB, when all the
   # $HOME/ci-target-* directories together hold more than 200 GB, or when the
   # volume has under 150 GB free. It never deletes another runner's directory.
-  # A wipe costs the next job on that runner one cold build.
+  # A wipe costs the next job on that runner one cold build. The same script
+  # sets CARGO_BUILD_JOBS=4 for the job: the runners share the machine with the
+  # gate's lanes. GitHub's runners keep cargo's default.
   #
   # The self-hosted runner's rustup is Homebrew's. dtolnay/rust-toolchain sees
   # rustup on PATH, skips its own install and the PATH line that goes with it,

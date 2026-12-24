@@ -1689,6 +1689,7 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         rustkit_css::LineHeight::Normal => "normal".to_string(),
         rustkit_css::LineHeight::Number(n) => css_px(n * font_px),
         rustkit_css::LineHeight::Px(p) => css_px(p),
+        rustkit_css::LineHeight::Relative { em, px } => css_px(em * font_px + px),
     };
     let letter_spacing = match &s.letter_spacing {
         rustkit_css::Length::Zero => "normal".to_string(),

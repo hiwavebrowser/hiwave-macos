@@ -791,11 +791,10 @@ fn render_every_wake() -> bool {
     *EVERY_WAKE.get_or_init(|| std::env::var("HIWAVE_RENDER_EVERY_WAKE").is_ok_and(|v| v == "1"))
 }
 
-/// What a content view's shield shares with the app: the blocked-request counter, the Settings
-/// "shield" switch and the per-site exception list.
+/// What a content view's shield shares with the app: the Settings "shield" switch and the per-site
+/// exception list. The blocked-request counter is each view's own.
 #[derive(Clone)]
 pub struct ContentShield {
-    pub counter: Arc<AtomicU64>,
     pub switch: Arc<AtomicBool>,
     pub exceptions: hiwave_shield::SiteExceptions,
 }
@@ -821,7 +820,7 @@ impl RustKitView {
         builder: EngineBuilder,
         shield: Option<ContentShield>,
     ) -> HiWaveResult<Self> {
-        let blocked_counter = shield.as_ref().map(|shield| shield.counter.clone());
+        let blocked_counter = shield.as_ref().map(|_| Arc::new(AtomicU64::new(0)));
         info!("Creating RustKit view");
 
         // Get raw window handle from TAO window
@@ -834,9 +833,9 @@ impl RustKitView {
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
-        if let Some(shield) = shield {
+        if let Some((shield, counter)) = shield.zip(blocked_counter) {
             info!("RustKit engine with shield ad-blocking enabled");
-            let interceptor = create_shield_interceptor_for_view(shield.counter, shield.switch, shield.exceptions);
+            let interceptor = create_shield_interceptor_for_view(counter, shield.switch, shield.exceptions);
             builder = builder.request_interceptor(interceptor);
         }
 
@@ -1379,6 +1378,22 @@ impl RustKitView {
             self.harvest();
         }
         std::mem::take(&mut *self.chrome_updates.borrow_mut())
+    }
+
+    /// How many requests the shield has blocked on the page this view shows
+    /// (the shield badge). 0 on a view with no shield.
+    pub fn blocked_on_page(&self) -> u64 {
+        self.blocked_counter.as_ref().map_or(0, |n| n.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// A headless content view with the shield a real one has (tests).
+    #[cfg(test)]
+    pub(crate) fn headless_shielded(bounds: Bounds, shield: ContentShield) -> Self {
+        let counter = Arc::new(AtomicU64::new(0));
+        let interceptor = create_shield_interceptor_for_view(counter.clone(), shield.switch, shield.exceptions);
+        let mut view = Self::headless_content_with(content_view_builder().request_interceptor(interceptor), bounds);
+        view.blocked_counter = Some(counter);
+        view
     }
 
     /// The viewhost id the input of this view's NSView is tagged with.

@@ -312,7 +312,9 @@ def test_the_target_dir_script_pins_its_path_its_limits_and_its_one_rm():
     assert lines.count(f"max_used_gb={routing.MAX_USED_GB}") == 1, f"the size cap is not {routing.MAX_USED_GB} GB"
     assert lines.count(f"min_free_gb={routing.MIN_FREE_GB}") == 1, f"the free-space floor is not {routing.MIN_FREE_GB} GB"
     assert lines.count(f"max_total_gb={routing.MAX_TOTAL_GB}") == 1, f"the total cap is not {routing.MAX_TOTAL_GB} GB"
-    for variable in ("max_used_gb=", "max_total_gb=", "min_free_gb=", "runner=", "target="):
+    assert lines.count(f"cargo_jobs={routing.CARGO_JOBS}") == 1, f"the job limit is not {routing.CARGO_JOBS}"
+    assert lines.count(routing.CARGO_JOBS_ENV_LINE) == 1, "the script does not pass the job limit on"
+    for variable in ("max_used_gb=", "max_total_gb=", "min_free_gb=", "cargo_jobs=", "runner=", "target="):
         assigned = [line for line in lines if line.startswith(variable)]
         assert len(assigned) == 1, f"`{variable}` is assigned {len(assigned)} times: {assigned}"
     assert routing.TARGET_DIR_ASSIGNMENT in lines, f"the target dir is not `{routing.TARGET_DIR_ASSIGNMENT}`"
@@ -444,7 +446,7 @@ def _run_target_dir_script(home="real", used_kb=13 * GB_KB, free_kb=400 * GB_KB,
 
 def _assert_chose_the_target_dir_and_printed_no_path(label, result):
     assert result["rc"] == 0, f"{label}: the script failed (rc={result['rc']})\n{result['out']}"
-    assert result["env"] == [f"CARGO_TARGET_DIR={result['target']}"], f"{label}: $GITHUB_ENV got {result['env']}"
+    assert result["env"] == [f"CARGO_BUILD_JOBS={routing.CARGO_JOBS}", f"CARGO_TARGET_DIR={result['target']}"], f"{label}: $GITHUB_ENV got {result['env']}"
     assert result["target"].startswith(result["home"] + "/ci-target-"), result["target"]
     assert result["sibling_exists"], f"{label}: something beside this runner's target dir was deleted"
     assert result["home"] not in result["out"] and "ci-target" not in result["out"], (
@@ -537,8 +539,8 @@ def test_each_runner_gets_its_own_target_dir():
         second = _run_target_dir_script(runner="aftermath-2.b_c")
         for label, result in (("first runner", first), ("second runner", second)):
             _assert_chose_the_target_dir_and_printed_no_path(label, result)
-        assert first["env"][0].endswith(f"/ci-target-{RUNNER}"), first["env"]
-        assert second["env"][0].endswith("/ci-target-aftermath-2.b_c"), second["env"]
+        assert first["env"][-1].endswith(f"/ci-target-{RUNNER}"), first["env"]
+        assert second["env"][-1].endswith("/ci-target-aftermath-2.b_c"), second["env"]
     except NoBash as exc:
         _skip_or_raise(exc)
 
