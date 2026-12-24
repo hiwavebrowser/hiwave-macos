@@ -1,6 +1,6 @@
 //! A variable font's axes.
 
-use crate::webfonts::{be16, be32};
+use crate::be::{be16, be32};
 
 /// A variation axis, from a font's `fvar` table.
 #[derive(Debug, PartialEq)]
