@@ -7,7 +7,7 @@
 use super::*;
 
 /// Wider than the view, so an auto width takes all the room there is.
-const LONG: &str = "words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room";
+const LONG: &str = "words that fill the room and then need a second line of it";
 
 const BOXES: &[(&str, &str)] = &[
     ("absolute", "position:absolute;padding:1px"),
@@ -38,36 +38,51 @@ fn page(style: &str, open: &str, close: &str, text: &str, leaf: &str, pairs: usi
     format!("<html><body>{}{leaf}{}</body></html>", level.repeat(pairs), format!("{close}</div>").repeat(pairs)).replace("LONG", LONG)
 }
 
-#[test]
-fn nested_boxes_of_every_kind_cost_no_more_than_twice_as_much_at_twice_the_depth() {
+fn view(engine: &mut Engine) -> EngineViewId {
+    engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view")
+}
+
+fn cost_no_more_than_twice_as_much_at_twice_the_depth(kind: usize) {
     let before: serde_json::Value = serde_json::from_str(include_str!("../../../../tools/parity_oracle/nested_absolute_work.json")).expect("json");
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let id = engine.create_headless_view(Bounds { x: 0, y: 0, width: 1200, height: 800 }).expect("view");
+    let id = view(&mut engine);
     let mut visits = |html: &str| {
         rustkit_layout::take_layout_visits();
         engine.load_html(id, html).expect("load_html");
         rustkit_layout::take_layout_visits()
     };
-    let (mut counted, mut over) = (serde_json::Map::new(), Vec::new());
-    for (kind, style) in BOXES {
-        for (parent, open, close) in PARENTS {
-            for (own, position) in [("", ""), ("relative ", "position:relative")] {
-                for (filled, text) in [("", ""), (", filled", "LONG")] {
-                    // The memo keeps no result that holds a fixed box.
-                    for (last, leaf) in [("", "text"), (", over a fixed box", "<i style='position:fixed'>x</i>")] {
-                        let name = format!("{kind} in a {own}{parent}{filled}{last}");
-                        let open = open.replace('@', position);
-                        let [half, all] = [3, 6].map(|pairs| visits(&page(style, &open, close, text, leaf, pairs)));
-                        let most = (half * 5 / 2).max(before[&name].as_u64().unwrap_or(0));
-                        if all > most {
-                            over.push(format!("{name}: {half} at 6 levels, {all} at 12, at most {most}"));
-                        }
-                        counted.insert(name, all.into());
+    let (kind, style) = BOXES[kind];
+    let mut over = Vec::new();
+    for (parent, open, close) in PARENTS {
+        for (own, position) in [("", ""), ("relative ", "position:relative")] {
+            for (filled, text) in [("", ""), (", filled", "LONG")] {
+                // The memo keeps no result that holds a fixed box.
+                for (last, leaf) in [("", "text"), (", over a fixed box", "<i style='position:fixed'>x</i>")] {
+                    let name = format!("{kind} in a {own}{parent}{filled}{last}");
+                    let open = open.replace('@', position);
+                    let [half, all] = [3, 6].map(|pairs| visits(&page(style, &open, close, text, leaf, pairs)));
+                    println!("COUNTED {name}: {half} {all}");
+                    let most = (half * 5 / 2).max(before[&name].as_u64().unwrap_or(0));
+                    if all > most {
+                        over.push(format!("{name}: {half} at 6 levels, {all} at 12, at most {most}"));
                     }
                 }
             }
         }
     }
-    println!("COUNTED {}", serde_json::Value::Object(counted.clone()));
-    assert!(over.is_empty(), "{} of {} shapes:\n{}", over.len(), counted.len(), over.join("\n"));
+    assert!(over.is_empty(), "\n{}", over.join("\n"));
 }
+
+macro_rules! each_kind {
+    ($($name:ident $kind:literal),*) => { $(
+        #[test]
+        fn $name() {
+            cost_no_more_than_twice_as_much_at_twice_the_depth($kind);
+        }
+    )* };
+}
+each_kind!(
+    nested_absolute_boxes 0, nested_absolute_boxes_with_a_left 1, nested_absolute_boxes_in_insets 2,
+    nested_absolute_flex_boxes_in_insets 3, nested_absolute_boxes_of_full_width 4, nested_fixed_boxes 5,
+    nested_fixed_flex_boxes_in_insets 6, nested_sticky_boxes 7
+);
