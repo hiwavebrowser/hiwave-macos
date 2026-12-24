@@ -4,7 +4,7 @@
 // Rust-backed DOM wrappers, the interface objects and the timer queue exist.
 //
 // A message is a task, never a synchronous call: each delivery is queued
-// through the setTimeout(…, 0) captured here (the page lifecycle's virtual
+// through `__rk.queueTask`, the timer queue's zero-delay task (the page lifecycle's virtual
 // clock queue), so it runs after the posting script and its microtasks, in
 // post order, and interleaves with setTimeout(0) by when each was queued.
 // React's scheduler drives its work loop through MessageChannel when it
@@ -22,6 +22,8 @@
     var Event = g.Event, EventTarget = g.EventTarget;
     if (typeof Event !== 'function' || typeof EventTarget !== 'function') return;
     var post = g.setTimeout, cancel = g.clearTimeout;
+    // A delivery is a task, not a timer: a hidden page's timer alignment never holds it.
+    var task = __rk.queueTask;
 
     function hide(obj, name, value) {
         Object.defineProperty(obj, name, { value: value, writable: true, configurable: true, enumerable: false });
@@ -89,7 +91,7 @@
         var s = PORTS.get(port);
         while (s.started && !s.closed && s.scheduled < s.queue.length) {
             s.scheduled++;
-            post(function () { deliver(port); }, 0);
+            task(function () { deliver(port); });
         }
     }
     function deliver(port) {
@@ -224,13 +226,13 @@
         }
         var ports = transferPorts(transfer, null);
         var data = serialize(message, ports);
-        post(function () {
+        task(function () {
             var own = g.location ? String(g.location.origin) : 'null';
             if (origin !== null && (own === 'null' || origin !== own)) return;
             var event = __rk.make('MessageEvent', 'message', { data: data, origin: own, lastEventId: '', source: g, ports: ports });
             __rk.trust(event);
             __rk.dispatchTo(g, event);
-        }, 0);
+        });
     });
 
     // ---- requestIdleCallback (Cooperative Scheduling §4). Replaces the

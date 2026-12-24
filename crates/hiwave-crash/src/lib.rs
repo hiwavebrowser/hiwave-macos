@@ -90,6 +90,11 @@ pub fn install(dir: &Path, build: Build) {
     native::install(dir, &build);
 }
 
+/// A panic's message without what it may quote from a page or a person, for any other log.
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    redact::panic_message(payload, false)
+}
+
 fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
     let Some(installed) = INSTALLED.get() else { return };
     let at = info

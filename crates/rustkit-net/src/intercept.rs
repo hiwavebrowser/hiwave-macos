@@ -137,6 +137,7 @@ pub enum RuleAction {
 }
 
 /// Request interceptor with configurable rules.
+#[derive(Clone)]
 pub struct RequestInterceptor {
     allowed_origin: Option<url::Origin>,
     rules: Vec<InterceptRule>,
