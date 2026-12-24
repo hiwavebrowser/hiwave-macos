@@ -12,6 +12,7 @@ use crate::{
     lexer::{Error as LexError, TokenKind},
     parser::{
         AllowAwait, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        cursor::Level,
         expression::{
             FormalParameterListOrExpression, await_expr::AwaitExpression, update::UpdateExpression,
         },
@@ -62,7 +63,17 @@ where
     type Output = FormalParameterListOrExpression;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Unary)?;
+        Ok(parsed)
+    }
+}
+
+impl UnaryExpression {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<FormalParameterListOrExpression> {
         let tok = cursor.peek(0, interner).or_abrupt()?;
         let token_start = tok.span().start();
         match tok.kind() {

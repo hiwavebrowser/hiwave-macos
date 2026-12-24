@@ -607,6 +607,29 @@ impl LayoutBox {
             && self.style.pointer_events == rustkit_css::PointerEvents::Auto
     }
 
+    /// Whether this box has a corner to round. A run of text can carry its
+    /// parent's style, but not its corners.
+    fn has_rounded_corner(&self) -> bool {
+        let s = &self.style;
+        let square = rustkit_css::CornerRadius::default();
+        !matches!(self.box_type, BoxType::Text(_) | BoxType::LineBreak | BoxType::AnonymousBlock)
+            && [
+                &s.border_top_left_radius,
+                &s.border_top_right_radius,
+                &s.border_bottom_right_radius,
+                &s.border_bottom_left_radius,
+            ]
+            .iter()
+            .any(|corner| **corner != square)
+    }
+
+    /// Whether the point is on this box: in its border box, and not in what a
+    /// rounded corner cuts off (CSS Backgrounds 3 §5.3).
+    fn border_edge_contains(&self, x: f32, y: f32) -> bool {
+        self.dimensions.border_box().contains(x, y)
+            && (!self.has_rounded_corner() || DisplayList::for_hit_test().rounded_border_contains(self, x, y))
+    }
+
     /// The fixed boxes under this one that the scroll does not move (the
     /// ones `hit_test_held_fixed` tests), in tree order, each as the child
     /// indices that lead to it from here. The engine asks once per layout
@@ -959,7 +982,7 @@ impl LayoutBox {
         // No child was hit, so we are the target, if we can be one: a
         // see-through overlay or a closed menu leaves the point to
         // whatever is under it.
-        if !inside || clipped.0 || !self.is_hit_target() {
+        if !inside || clipped.0 || !self.is_hit_target() || !self.border_edge_contains(x, y) {
             return None;
         }
 
@@ -1050,25 +1073,27 @@ impl LayoutBox {
         }
 
         // Add this element
-        results.push(HitTestResult {
-            box_type: self.box_type.clone(),
-            border_box,
-            content_box: self.dimensions.content,
-            padding_box: self.dimensions.padding_box(),
-            local_x: x - border_box.x,
-            local_y: y - border_box.y,
-            depth,
-            ancestors: Vec::new(),
-            z_index: self.z_index,
-            position: self.position,
-            is_scrollable: false,
-            link_href: self.link_href.clone(),
-            node_id: self.node_id,
-            cursor: self.style.cursor,
-            viewport_fixed: false,
-            scrollers: Vec::new(),
-            scroller_gap: ScrollerGap::None,
-        });
+        if self.border_edge_contains(x, y) {
+            results.push(HitTestResult {
+                box_type: self.box_type.clone(),
+                border_box,
+                content_box: self.dimensions.content,
+                padding_box: self.dimensions.padding_box(),
+                local_x: x - border_box.x,
+                local_y: y - border_box.y,
+                depth,
+                ancestors: Vec::new(),
+                z_index: self.z_index,
+                position: self.position,
+                is_scrollable: false,
+                link_href: self.link_href.clone(),
+                node_id: self.node_id,
+                cursor: self.style.cursor,
+                viewport_fixed: false,
+                scrollers: Vec::new(),
+                scroller_gap: ScrollerGap::None,
+            });
+        }
 
         // Check all children
         let scroll = self.element_scroll.get();
@@ -1274,10 +1299,12 @@ pub struct StackEntry<'a> {
 }
 
 impl StackEntry<'_> {
-    /// `(lifts, reached)` for this box's own children: it lifts when it is a stacking context; its
-    /// children were taken by the context above when it is not one, does not clip, and was reached.
+    /// `(lifts, reached)` for this box's own children: it lifts when it is a stacking context, or clips
+    /// (the context above takes nothing from under a clip, so the box orders what it holds itself); its
+    /// children were taken by the context above when it is neither and was reached.
     pub(crate) fn child_flags(&self, passes_lift: bool) -> (bool, bool) {
-        (self.context, !self.context && !self.b.clips_for_stacking() && (self.lifted || passes_lift))
+        let lifts = self.context || self.b.clips_for_stacking();
+        (lifts, !lifts && (self.lifted || passes_lift))
     }
 }
 

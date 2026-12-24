@@ -75,11 +75,13 @@ fn a_page_that_chains_zero_delay_timers_gets_turns_of_one_slice() {
     let rt = runtime();
     let mut elapsed = 60_000;
     let mut longest = std::time::Duration::ZERO;
+    let mut most = 0;
     let mut turns = 0;
     while turns < 2_000 {
         let started = std::time::Instant::now();
         let pump = rt.block_on(engine.pump_live(view, elapsed));
         longest = longest.max(started.elapsed());
+        most = most.max(pump.timers_ran);
         turns += 1;
         elapsed = started.elapsed().as_millis() as u64;
         if pump.timers_ran > 0 && number(&mut engine, view, "window.ran") < f64::from(CHAIN) {
@@ -93,14 +95,17 @@ fn a_page_that_chains_zero_delay_timers_gets_turns_of_one_slice() {
     }
     assert_eq!(over_budget(&engine, view), Vec::<String>::new(), "the watchdog never fires");
     assert_eq!(number(&mut engine, view, "window.ran"), f64::from(CHAIN), "after {turns} turns");
-    // The slice and one callback past it, with room for a debug build's
-    // layout and bookkeeping; the cap alone made this ~1000 ms (stopped).
+    // The slice and one callback past it. Each callback spins until `Date.now()` is 2 ms on,
+    // so for more than 1 ms, and a slice holds no more of them than it has milliseconds, on
+    // any machine: a slow one runs fewer. Twice that leaves room for the clocks' rounding;
+    // the cap alone let 1000 run (~1000 ms, stopped). A limit on the turn's time (166 ms)
+    // failed on a busy machine at 205 ms.
     assert!(
-        longest < std::time::Duration::from_millis(LIVE_FRAME_MS) + std::time::Duration::from_millis(150),
-        "longest turn {longest:?} over {turns} turns"
+        u64::from(most) <= 2 * LIVE_FRAME_MS,
+        "{most} callbacks in one turn (longest turn {longest:?} over {turns} turns)"
     );
     assert!(turns > 50, "{turns} turns: the slice cut none of them");
-    eprintln!("{CHAIN} callbacks in {turns} turns, longest {longest:?}");
+    eprintln!("{CHAIN} callbacks in {turns} turns, at most {most} in one, longest {longest:?}");
 }
 
 /// The shape of a React-style scheduler: one task per message, and the

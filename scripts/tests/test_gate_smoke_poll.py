@@ -10,6 +10,7 @@ Run: python3 scripts/tests/test_gate_smoke_poll.py
 """
 import argparse
 import fcntl
+import json
 import os
 import shutil
 import subprocess
@@ -105,6 +106,8 @@ class Plan(unittest.TestCase):
         (q / "done" / "smoke4-cccccccc-w.cmd").write_text("")   # finished: moved after EXIT
         (q / "done" / "smoke4-cccccccc-w.log").write_text("x\nEXIT 0 2026-12-21 08:00:00\n")
         self.assertEqual(sp.ours(q)[1], {"smoke5-aaaaaaaa-w", "smoke6-bbbbbbbb-w"})
+        (q / "smoke7-cccccccc-w2.cmd").write_text("x")   # waiting again for a covered window: it still holds its build and its slot
+        self.assertIn("smoke7-cccccccc-w2", sp.ours(q)[1])
         queue, _ = sp.plan([pr(1, A)], lambda sha: False, *sp.ours(q), cap=2)
         self.assertEqual(queue, [])
 
@@ -198,7 +201,7 @@ class Poll(unittest.TestCase):
     def tearDown(self):
         for k, v in self.env.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-        sp.DISK_FLOOR_GB = 170
+        sp.limits.get = lambda key: 170
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def gh(self, path):
@@ -212,19 +215,19 @@ class Poll(unittest.TestCase):
         raise AssertionError(path)
 
     def test_a_poll_queues_the_new_same_repo_head_only(self):
-        sp.DISK_FLOOR_GB = 0
+        sp.limits.get = lambda key: 0
         sp.poll(post=False, dry=False, gh=self.gh, develop=C)
         self.assertEqual(sorted(f.name for f in (self.tmp / "q" / "lanes").iterdir() if f.is_file()),
                          [sp.job_name(11, A) + ".cmd"])
 
     def test_a_head_with_a_status_is_left_alone(self):
-        sp.DISK_FLOOR_GB = 0
+        sp.limits.get = lambda key: 0
         self.statuses[A] = [{"context": sp.CONTEXT, "state": "success"}]
         sp.poll(post=False, dry=False, gh=self.gh, develop=C)
         self.assertEqual([f for f in (self.tmp / "q" / "lanes").iterdir() if f.is_file()], [])
 
     def test_under_the_disk_floor_nothing_is_queued(self):
-        sp.DISK_FLOOR_GB = 10 ** 9
+        sp.limits.get = lambda key: 10 ** 9
         sp.poll(post=False, dry=False, gh=self.gh, develop=C)
         self.assertEqual([f for f in (self.tmp / "q" / "lanes").iterdir() if f.is_file()], [])
 
@@ -236,7 +239,7 @@ class Poll(unittest.TestCase):
         return got
 
     def test_a_pending_with_no_live_job_behind_it_is_swept_to_error(self):
-        sp.DISK_FLOOR_GB = 10 ** 9   # the sweep runs even when nothing can be queued
+        sp.limits.get = lambda key: 10 ** 9   # the sweep runs even when nothing can be queued
         got = self.posted()
         q = self.tmp / "q"
         (q / "done").mkdir()
@@ -254,8 +257,49 @@ class Poll(unittest.TestCase):
         sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=now)
         self.assertEqual([(sha, state) for sha, state, _ in got], [(A, "error")])
 
+    def test_the_job_of_a_live_group_stands_for_its_members_own(self):
+        """On 2026-12-23 two members of a running group got "smoke job lost": their own checks had run before."""
+        sp.limits.get = lambda key: 10 ** 9
+        got, q = self.posted(), self.tmp / "q"
+        (q / "done").mkdir()
+        (self.tmp / "groups").mkdir()
+        (self.tmp / "groups/g1.json").write_text(json.dumps({"name": "g1", "members": [{"pr": 11, "kind": "full", "head": A}, {"pr": 13, "kind": "full", "head": C}]}))
+        own = q / "lanes" / (sp.job_name(11, A) + ".cmd.grouped")
+        now = sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0))
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+
+        def poll(said):
+            got.clear()
+            self.statuses[A] = [{"context": sp.CONTEXT, "state": "pending", "description": said, "updated_at": "2026-12-21T08:00:00Z"}]
+            sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=now)
+            return [(sha, state, desc) for sha, state, desc in got]
+        for ran_before in (False, True):
+            if ran_before:
+                (q / "done" / (sp.job_name(11, A) + ".log")).write_text("EXIT 1\n")
+            for job in ("lanes/smk-g1-aaaaaaaa.cmd", "lanes/running/smk-g1-aaaaaaaa.cmd", "lanes/running/smokeg1-aaaaaaaa-bbbbbbbb-rustkit-engine-s1.cmd",
+                        "lanes/smk-g1-aaaaaaaa-find.cmd", "smokeg1-aaaaaaaa-w.cmd", "lanes/smk-g1b-aaaaaaaa.cmd"):
+                (q / job).write_text("")
+                for said in ("queued on aftermath in group g1: #11 #13", "g1, 2 members: running: build and suites", "queued on aftermath"):
+                    self.assertEqual(poll(said), [], (job, said, ran_before))
+                (q / job).unlink()
+        # a reboot leaves the job in running/ with a dead pid: the lane runner queues it again, so it is not gone yet
+        left = [q / "lanes/running/smk-g1-aaaaaaaa.cmd", q / "lanes/running/smk-g1-aaaaaaaa.pid"]
+        left[0].write_text("")
+        left[1].write_text("1 %d\n" % dead.pid)
+        own.write_text("x")
+        self.assertEqual((poll("g1, 2 members: running: build and suites"), own.exists()), ([], True))
+        for f in left:
+            f.unlink()
+        # the job is gone: the member's own check goes back to the queue, or the head says that it has none
+        self.assertEqual(poll("g1, 2 members: running: build and suites"), [(A, "pending", "own check queued again; the job of g1 is gone")])
+        self.assertEqual((own.exists(), own.with_suffix("").exists()), (False, True))
+        own.with_suffix("").unlink()
+        self.assertEqual(poll("queued on aftermath in group g1: #11 #13"), [(A, "error", "not checked, queue it by itself: the job of g1 is gone")])
+        self.assertEqual([(state, desc[:14]) for _, state, desc in poll("queued on aftermath")], [("error", "smoke job lost")])   # its own check, as before
+
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
-        sp.DISK_FLOOR_GB = 10 ** 9
+        sp.limits.get = lambda key: 10 ** 9
         got = self.posted()
         q = self.tmp / "q"
         (q / "done").mkdir()
@@ -281,7 +325,7 @@ class Poll(unittest.TestCase):
         self.assertEqual(got, [])
 
     def test_a_pending_on_a_pr_turned_draft_is_swept_too(self):
-        sp.DISK_FLOOR_GB = 10 ** 9
+        sp.limits.get = lambda key: 10 ** 9
         got = self.posted()
         q = self.tmp / "q"
         (q / "done").mkdir()
@@ -293,7 +337,7 @@ class Poll(unittest.TestCase):
         self.assertEqual([(sha, state) for sha, state, _ in got], [(A, "error")])
 
     def test_an_old_job_a_lane_started_first_is_not_replaced(self):
-        sp.DISK_FLOOR_GB = 0
+        sp.limits.get = lambda key: 0
         got = self.posted()
         gone = self.tmp / "q" / "lanes" / (sp.job_name(11, C) + ".cmd")   # listed, then moved to running/ by a lane
         real = sp.ours
@@ -306,7 +350,7 @@ class Poll(unittest.TestCase):
         self.assertEqual(got, [])
 
     def test_a_dropped_job_is_renamed_away_and_its_head_gets_error(self):
-        sp.DISK_FLOOR_GB = 0
+        sp.limits.get = lambda key: 0
         got = self.posted()
         old = self.tmp / "q" / "lanes" / (sp.job_name(11, C) + ".cmd")
         old.write_text("x --sha %s\n" % C)

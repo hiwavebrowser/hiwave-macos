@@ -673,6 +673,9 @@ pub struct Renderer {
     /// reference the one-submit frame is compared against.
     #[cfg(test)]
     immediate_submits: bool,
+    /// Tests: the passes recorded into frame encoders since last taken (`recorded`).
+    #[cfg(test)]
+    passes: frame_stats::SubmitCounter,
     /// Tests: the x of every caret drawn, in order.
     #[cfg(test)]
     caret_probe: Vec<f32>,
@@ -971,6 +974,8 @@ impl Renderer {
             arena: std::sync::Mutex::new(DrawArena::default()),
             #[cfg(test)]
             immediate_submits: false,
+            #[cfg(test)]
+            passes: Default::default(),
             #[cfg(test)]
             caret_probe: Vec::new(),
             #[cfg(test)]
@@ -1488,6 +1493,8 @@ impl Renderer {
     /// a time (`per_pass`) submits it at once, as tests can have every
     /// frame do (`immediate_submits`).
     fn recorded(&self) {
+        #[cfg(test)]
+        self.passes.bump();
         if self.per_pass {
             self.submit_frame();
             return;
@@ -3676,13 +3683,10 @@ impl Renderer {
                 faces,
             } => {
                 // Glyph quads are alpha-textured and tinted per VERTEX, so
-                // gradient text needs no offscreen mask: each glyph's left
-                // and right vertex pairs take the gradient color sampled at
-                // those x positions and the GPU interpolates between them.
-                // The sweep is sampled horizontally across `rect` — the
-                // vertical component of an angled gradient is ignored, an
-                // approximation that is exact for to-right/to-left and close
-                // for the diagonal hero-text cases this feature serves.
+                // gradient text needs no offscreen mask: each corner takes
+                // the gradient's colour at its point in `rect` and the GPU
+                // interpolates between them. Radial and conic gradients are
+                // swept from left to right, an approximation.
                 // (This replaces a hardcoded PURPLE debug fallback that
                 // painted every background-clip:text run violet.)
                 self.draw_text_gradient(
@@ -5844,10 +5848,19 @@ impl Renderer {
             return;
         }
 
+        // The gradient line (css-images-3 §3.1): `t` is 0..1 along it, and
+        // `span` its length.
+        let (sin, cos) = match gradient {
+            rustkit_css::Gradient::Linear(g) => g.direction.to_degrees().to_radians().sin_cos(),
+            _ => (1.0, 0.0),
+        };
+        let span = (rect.width * sin.abs() + rect.height * cos.abs()).max(1.0);
+        let (mid_x, mid_y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        let along = |x: f32, y: f32| ((x - mid_x) * sin - (y - mid_y) * cos) / span + 0.5;
+
         // Resolve stop positions to 0..1: explicit values kept (pixels
-        // normalized by the sweep width), first/last default to 0/1, and
+        // normalized by the line's length), first/last default to 0/1, and
         // runs of None distribute evenly between resolved neighbors.
-        let span = rect.width.max(1.0);
         let n = stops.len();
         let mut pos: Vec<Option<f32>> = stops
             .iter()
@@ -5972,8 +5985,8 @@ impl Renderer {
                 let glyph_w = (entry.tex_coords[2] - entry.tex_coords[0]) * atlas_size;
                 let glyph_h = (entry.tex_coords[3] - entry.tex_coords[1]) * atlas_size;
 
-                let c_left = sample((glyph_x - rect.x) / span);
-                let c_right = sample((glyph_x + glyph_w - rect.x) / span);
+                let (right, bottom) = (glyph_x + glyph_w, glyph_y + glyph_h);
+                let corner = |x: f32, y: f32| sample(along(x, y));
 
                 let (x0, y0) = self.transform_point(glyph_x, glyph_y);
                 let (x1, y1) = self.transform_point(glyph_x + glyph_w, glyph_y);
@@ -5985,22 +5998,22 @@ impl Renderer {
                     TextureVertex {
                         position: [x0, y0],
                         tex_coords: [entry.tex_coords[0], entry.tex_coords[1]],
-                        color: c_left,
+                        color: corner(glyph_x, glyph_y),
                     },
                     TextureVertex {
                         position: [x1, y1],
                         tex_coords: [entry.tex_coords[2], entry.tex_coords[1]],
-                        color: c_right,
+                        color: corner(right, glyph_y),
                     },
                     TextureVertex {
                         position: [x2, y2],
                         tex_coords: [entry.tex_coords[2], entry.tex_coords[3]],
-                        color: c_right,
+                        color: corner(right, bottom),
                     },
                     TextureVertex {
                         position: [x3, y3],
                         tex_coords: [entry.tex_coords[0], entry.tex_coords[3]],
-                        color: c_left,
+                        color: corner(glyph_x, bottom),
                     },
                 ]);
                 self.texture_indices.extend_from_slice(&[
