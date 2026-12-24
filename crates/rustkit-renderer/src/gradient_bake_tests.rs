@@ -322,6 +322,14 @@ fn gradient_bake_gradients_that_touch_share_a_pass() {
         image(100.0, 60.0, 30.0, 30.0),
         text("text", 100.0, 150.0, c(255, 255, 255, 1.0)),
         lin(Rect::new(80.0, 140.0, 40.0, 40.0), 90.0, opaque(), false, 0.0),
+        fill(200.0, 180.0, 60.0, 60.0, c(10, 200, 10, 1.0)),
+        lin(Rect::new(220.0, 200.0, 60.0, 60.0), 90.0, opaque(), false, 0.0),
+        fill(240.0, 220.0, 20.0, 60.0, c(10, 10, 200, 0.5)),
+        DisplayCommand::PushClipRounded { rect: Rect::new(300.0, 100.0, 80.0, 80.0), radius: BorderRadius::uniform(30.0) },
+        lin(Rect::new(300.0, 100.0, 40.0, 80.0), 180.0, opaque(), false, 0.0),
+        lin(Rect::new(340.0, 100.0, 40.0, 80.0), 180.0, opaque(), false, 0.0),
+        fill(330.0, 130.0, 20.0, 20.0, c(255, 255, 255, 1.0)),
+        DisplayCommand::PopClip,
     ]);
     let got = draw(&gpu, &mut r, &list, (0.0, 0.0));
     let past = past(&reference(&gpu, &list, (0.0, 0.0)), &got, 1);
