@@ -37,6 +37,7 @@ use crate::builtins::intl::date_time_format::{
     FormatDefaults, FormatType, create_date_time_format, format_timestamp_with_dtf,
 };
 
+mod formats;
 pub(crate) mod utils;
 
 #[cfg(test)]
@@ -1698,7 +1699,7 @@ impl Date {
         // 6. Return the string-concatenation of TimeString(t) and TimeZoneString(tv).
         Ok(JsValue::from(js_string!(
             &time_string(t),
-            &time_zone_string(t, context.host_hooks().as_ref())
+            &time_zone_string(tv, context.host_hooks().as_ref())
         )))
     }
 

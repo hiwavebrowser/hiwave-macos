@@ -180,3 +180,117 @@ fn clear_removes_every_persistent_cookie_from_the_owner() {
     );
     assert_eq!(jar.header_for(&u, false), None);
 }
+
+/// A saved cookie whose name promises what it does not keep is left out, and its owner told to drop it.
+#[test]
+fn restore_leaves_out_a_name_whose_promise_is_not_kept() {
+    let jar = CookieJar::new();
+    let good = PersistentCookie { secure: true, ..kept("__Host-a", "1", hour(), 1) };
+    let bad = PersistentCookie { host_only: false, ..good.clone() };
+    let other = kept("plain", "1", hour(), 2);
+    let nameless = kept("", "x=y", hour(), 3);
+    assert_eq!(jar.restore(vec![bad, other.clone(), nameless]), [key("__Host-a", "example.com", "/")]);
+    assert_eq!(jar.header_for(&url("https://example.com/"), false).as_deref(), Some("plain=1; x=y"), "nothing else is lost");
+    assert!(jar.restore(vec![good, other]).is_empty());
+    assert_eq!(jar.header_for(&url("https://example.com/"), false).as_deref(), Some("__Host-a=1; plain=1; x=y"));
+}
+
+/// The jar after a late restore of `saved`, and what its owner was told to change on disk.
+fn restored_late(jar: &CookieJar, saved: Vec<PersistentCookie>) -> Vec<CookieChange> {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    jar.restore_late(saved, Box::new(move |c| sink.lock().unwrap().push(c)));
+    let changes = seen.lock().unwrap().clone();
+    changes
+}
+
+/// COOKIE-LOCK: the saved cookies come after pages used the jar. What this run did wins; the rest
+/// comes back.
+#[test]
+fn a_late_restore_keeps_what_this_run_set_and_deleted() {
+    let jar = CookieJar::new();
+    let u = url("https://example.com/");
+    jar.await_saved();
+    jar.set(&u, "login=new; Max-Age=3600", CookieSource::Http);
+    jar.set(&u, "out=; Max-Age=0", CookieSource::Http);
+    jar.set(&u, "now-session=1", CookieSource::Http);
+    let saved = ["login", "out", "now-session", "theme"];
+    let changes = restored_late(&jar, saved.iter().zip(5000..).map(|(n, i)| kept(n, "saved", hour(), i)).collect());
+    assert_eq!(jar.header_for(&u, false).as_deref(), Some("theme=saved; login=new; now-session=1"));
+    for gone in ["login", "out", "now-session"] {
+        assert!(changes.contains(&CookieChange::Remove(key(gone, "example.com", "/"))), "{gone}: {changes:?}");
+    }
+    let written: Vec<_> = changes.iter().filter_map(|c| match c { CookieChange::Upsert(c) => Some((c.name.as_str(), c.value.as_str())), _ => None }).collect();
+    assert_eq!(written, [("login", "new")], "written after its old row is removed");
+    assert!(matches!(changes.last(), Some(CookieChange::Upsert(_))));
+}
+
+/// COOKIE-LOCK: a script does not get to replace a saved `HttpOnly` cookie, nor plain http a
+/// `Secure` one, by being early.
+#[test]
+fn a_late_restore_protects_http_only_and_secure_cookies() {
+    let jar = CookieJar::new();
+    jar.await_saved();
+    jar.set(&url("https://example.com/"), "sid=script; Max-Age=3600", CookieSource::Script);
+    jar.set(&url("http://example.com/"), "tok=plain; Max-Age=3600", CookieSource::Http);
+    let mut sid = kept("sid", "saved", hour(), 1);
+    sid.http_only = true;
+    let mut tok = kept("tok", "saved", hour(), 2);
+    tok.secure = true;
+    let changes = restored_late(&jar, vec![sid, tok]);
+    assert_eq!(jar.header_for(&url("https://example.com/"), false).as_deref(), Some("sid=saved; tok=saved"));
+    assert_eq!(changes, [], "the file already matches");
+}
+
+/// COOKIE-LOCK: clearing cookies before the saved ones could be read clears those too.
+#[test]
+fn a_clear_before_a_late_restore_leaves_no_saved_cookie() {
+    let jar = CookieJar::new();
+    let u = url("https://example.com/");
+    jar.await_saved();
+    jar.clear();
+    jar.set(&u, "after=1; Max-Age=3600", CookieSource::Http);
+    let changes = restored_late(&jar, vec![kept("old", "saved", hour(), 1)]);
+    assert_eq!(jar.header_for(&u, false).as_deref(), Some("after=1"));
+    assert_eq!(changes[0], CookieChange::Remove(key("old", "example.com", "/")));
+    jar.set(&u, "later=1; Max-Age=3600", CookieSource::Http);
+    assert_eq!(changes.len(), 2);
+}
+
+/// A cookie plain http set before the saved ones could be read does not stand beside a saved `Secure` one: not for
+/// the parent domain, nor on a deeper path. A page over https, and another name, are not affected.
+#[test]
+fn a_late_restore_leaves_no_http_cookie_beside_a_secure_one() {
+    let jar = CookieJar::new();
+    jar.await_saved();
+    let http = url("http://www.example.com/shop/");
+    jar.set(&http, "tok=parent; Domain=example.com; Path=/; Max-Age=3600", CookieSource::Http);
+    jar.set(&http, "tok=deeper; Path=/shop", CookieSource::Http);
+    jar.set(&http, "other=1; Path=/", CookieSource::Http);
+    let https = url("https://www.example.com/shop/");
+    jar.set(&https, "sid=new; Domain=example.com; Path=/", CookieSource::Http);
+    let secure = |name: &str| PersistentCookie { secure: true, domain: "www.example.com".into(), ..kept(name, "saved", hour(), 1) };
+    let changes = restored_late(&jar, vec![secure("tok"), secure("sid")]);
+    let sent = jar.header_for(&https, false).unwrap_or_default();
+    let mut sent: Vec<&str> = sent.split("; ").collect();
+    sent.sort();
+    assert_eq!(sent, ["other=1", "sid=new", "sid=saved", "tok=saved"]);
+    assert_eq!(changes, [], "none of it reaches the file");
+
+    // One that has expired protects nothing.
+    let jar = CookieJar::new();
+    jar.await_saved();
+    jar.set(&http, "tok=mine; Path=/shop", CookieSource::Http);
+    restored_late(&jar, vec![PersistentCookie { expires: SystemTime::now() - Duration::from_secs(1), ..secure("tok") }]);
+    assert_eq!(jar.header_for(&https, false).as_deref(), Some("tok=mine"));
+}
+
+/// A saved cookie whose name promises what it does not keep is left out of a late restore too.
+#[test]
+fn a_late_restore_leaves_out_a_name_whose_promise_is_not_kept() {
+    let jar = CookieJar::new();
+    jar.await_saved();
+    let changes = restored_late(&jar, vec![kept("__Host-a", "1", hour(), 1), kept("plain", "1", hour(), 2)]);
+    assert_eq!(jar.header_for(&url("https://example.com/"), false).as_deref(), Some("plain=1"));
+    assert_eq!(changes, [CookieChange::Remove(key("__Host-a", "example.com", "/"))]);
+}

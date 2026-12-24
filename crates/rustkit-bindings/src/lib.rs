@@ -89,6 +89,8 @@ mod web_dialogs_tests;
 #[cfg(test)]
 mod inline_style_cost_tests;
 #[cfg(test)]
+mod storage_value_cost_tests;
+#[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
 mod proto_name_registry_tests;
@@ -155,6 +157,8 @@ mod svg_transform_dom_tests;
 mod rejection_event_tests;
 #[cfg(test)]
 mod event_target_ctor_tests;
+#[cfg(test)]
+mod style_in_tests;
 #[cfg(test)]
 mod legacy_tests;
 #[cfg(test)]
@@ -233,6 +237,8 @@ mod web_broadcast_tests;
 mod web_canvas_tests;
 #[cfg(test)]
 mod web_canvas_raster_tests;
+#[cfg(test)]
+mod web_validity_tests;
 mod web_crypto;
 mod web_dialogs;
 mod web_match_media;
@@ -285,6 +291,16 @@ pub enum BindingError {
 
     #[error("Invalid argument: {0}")]
     InvalidArgument(String),
+}
+
+/// A control that must show its validation message ([`DomBindings::take_validity_report`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidityReport {
+    /// The control's raw NodeId.
+    pub node: usize,
+    pub message: String,
+    /// Its `title`, when what it breaks is its `pattern`; else empty.
+    pub hint: String,
 }
 
 /// An external classic script that script inserted
@@ -586,16 +602,14 @@ pub struct HiddenStyles {
 /// The Web API members the bindings report as unimplemented when page
 /// script reaches them (`__rk.unsupported` in the bindings' scripts, a
 /// native page script cannot reach). Nothing else is ever reported.
-pub const UNSUPPORTED_MEMBERS: [(&str, &str); 11] = [
+pub const UNSUPPORTED_MEMBERS: [(&str, &str); 9] = [
     ("Element", "animate(pseudoElement)"),
     ("CSSAnimation", "currentTime"),
     ("CSSAnimation", "playbackRate"),
     ("CSSTransition", "pause"),
     ("XMLHttpRequest", "send(sync, Blob or FormData body)"),
-    ("XMLHttpRequest", "responseXML"),
     ("CustomElementRegistry", "define(extends)"),
     ("ReadableStream", "getReader(byob)"),
-    ("DOMParser", "parseFromString(XML)"),
     ("Window", "named access (iframe name)"),
     ("URL", "createObjectURL (blob store full)"),
 ];
@@ -636,18 +650,22 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "now", "observersTick", "pageFocus", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
+    // STYLE-IN: the parsed CSS property list and the declarations' traps, shared with web_cssom.js.
+    "parsedCssProperty", "styleTraps",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
     // Installed only with nested browsing contexts on (web_frames.js).
     "frames",
     // The frame tree's shared state, which the runtime puts there itself.
     "shared",
+    "flatParent", "isFocusable",
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
+    "formState", "makeValidity", "validationMessage", "validity",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state
@@ -2175,35 +2193,42 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     var raw = g.__rustkit_storage;
     delete g.__rustkit_storage;
     // Rust strings cannot hold a lone surrogate, so one crosses as MARK + 4 hex digits (and MARK
-    // itself, U+10FFFF, as MARK MARK); answers are decoded on the way back.
-    var MARK = '\uDBFF\uDFFF', SURROGATE = /[\uD800-\uDFFF]/;
+    // itself, U+10FFFF, as MARK MARK); answers are decoded on the way back. Both copy whole pieces:
+    // a page's value can be a megabyte, and `out += c` copies all of `out` each time.
+    var MARK = '\uDBFF\uDFFF', uncurry = Function.prototype.bind.bind(Function.prototype.call), P = String.prototype;
+    var indexOf = uncurry(P.indexOf), slice = uncurry(P.slice), codeAt = uncurry(P.charCodeAt), wellFormed = uncurry(P.isWellFormed);
+    var create = Object.create, join = uncurry(Array.prototype.join), fromCode = String.fromCharCode, parse = parseInt, hex = uncurry(Number.prototype.toString);
+    // No prototype: a page's setter for `0` on Array.prototype is not run.
+    function pieces() { var list = create(null); list.length = 0; return list; }
     function enc(s) {
-        if (typeof s !== 'string' || !SURROGATE.test(s)) return s;
-        var out = '';
-        for (var i = 0; i < s.length; i++) {
-            var c = s.charCodeAt(i), d = s.charCodeAt(i + 1);
-            if (c >= 0xD800 && c <= 0xDBFF && d >= 0xDC00 && d <= 0xDFFF) {
-                var pair = s.charAt(i) + s.charAt(i + 1);
-                out += pair === MARK ? MARK + MARK : pair;
-                i++;
-            } else if (c >= 0xD800 && c <= 0xDFFF) {
-                out += MARK + c.toString(16);
-            } else {
-                out += s.charAt(i);
+        if (typeof s !== 'string' || (indexOf(s, MARK) < 0 && wellFormed(s))) return s;
+        var out = pieces(), from = 0, n = s.length;
+        for (var i = 0; i < n; i++) {
+            var c = codeAt(s, i);
+            if (c < 0xD800 || c > 0xDFFF) continue;
+            var d = c <= 0xDBFF && i + 1 < n ? codeAt(s, i + 1) : 0, pair = d >= 0xDC00 && d <= 0xDFFF;
+            if (!pair || (c === 0xDBFF && d === 0xDFFF)) {
+                out[out.length++] = slice(s, from, i);
+                out[out.length++] = MARK + (pair ? MARK : hex(c, 16));
+                from = i + (pair ? 2 : 1);
             }
+            if (pair) i++;
         }
-        return out;
+        out[out.length++] = slice(s, from);
+        return join(out, '');
     }
     function dec(s) {
-        if (typeof s !== 'string' || s.indexOf(MARK) < 0) return s;
-        var out = '';
-        for (var i = 0; i < s.length; i++) {
-            if (s.substr(i, 2) !== MARK) { out += s.charAt(i); continue; }
-            if (s.substr(i + 2, 2) === MARK) { out += MARK; i += 3; continue; }
-            out += String.fromCharCode(parseInt(s.substr(i + 2, 4), 16));
-            i += 5;
+        if (typeof s !== 'string') return s;
+        var out = pieces(), from = 0, i;
+        while ((i = indexOf(s, MARK, from)) >= 0) {
+            var mark = slice(s, i + 2, i + 4) === MARK;
+            out[out.length++] = slice(s, from, i);
+            out[out.length++] = mark ? MARK : fromCode(parse(slice(s, i + 2, i + 6), 16));
+            from = i + (mark ? 4 : 6);
         }
-        return out;
+        if (!from) return s;
+        out[out.length++] = slice(s, from);
+        return join(out, '');
     }
     function host(area, op, key, value) {
         var answer = raw(area, op, enc(key), enc(value));
@@ -2843,7 +2868,7 @@ impl DomBindings {
         // XPath 1.0: document.evaluate, XPathEvaluator, XPathExpression, XPathResult (web_xpath.js).
         runtime.install_with_host(include_str!("web_xpath.js"))?;
         // FileReader over web_blob.js's Blob (web_file_reader.js); an EventTarget.
-        runtime.install_script(include_str!("web_file_reader.js"))?;
+        runtime.install_with_host(include_str!("web_file_reader.js"))?;
         // A constructible DataTransfer and the drag data store the engine's drag and
         // drop drives (web_dnd.js); replaces web_interfaces.js's interface-only one.
         runtime.install_with_host(include_str!("web_dnd.js"))?;
@@ -2894,6 +2919,9 @@ impl DomBindings {
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();
         web_scroll::install(&mut *runtime, &scroll, &dom_host, &dirty)?;
+        // Constraint validation: validity, checkValidity, reportValidity (web_validity.js); needs web_forms.js
+        // and scrollIntoView.
+        runtime.install_with_host(include_str!("web_validity.js"))?;
         // canvas.getContext('2d'), CanvasRenderingContext2D and canvas.width/height,
         // recorded by rustkit-canvas for the engine to paint (web_canvas.js).
         let canvases = web_canvas::SharedCanvases::default();
@@ -3252,6 +3280,28 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_checked_writes()
     }
 
+    /// The control `reportValidity()` or a stopped submission focused last since the last call, with the
+    /// message to show at it.
+    pub fn take_validity_report(&self) -> Option<ValidityReport> {
+        self.dom_host.borrow_mut().take_validity_report()
+    }
+
+    /// Whether a click, a pick in a select or script changed a control's value or checkedness since the last call.
+    /// Typing is not counted: the engine makes that change itself.
+    pub fn take_controls_changed(&self) -> bool {
+        self.dom_host.borrow_mut().take_controls_changed()
+    }
+
+    /// The message the control `node` would show now: empty once it is valid. The page's `pattern` runs in it, so
+    /// the caller sets the limit, as for a listener.
+    pub fn validation_message(&self, node: usize) -> Result<String, BindingError> {
+        let source = format!("return __rk.validationMessage({node});");
+        match self.runtime.borrow_mut().evaluate_host_turn(&source, &[])? {
+            JsValue::String(message) => Ok(message),
+            _ => Ok(String::new()),
+        }
+    }
+
     /// The forms whose `submit` event ran uncancelled since the last call,
     /// as (the form's raw NodeId, the submitting button's). The engine
     /// builds the submission; nothing navigates until it does.
@@ -3574,6 +3624,12 @@ impl DomBindings {
     /// reads the edit state's text rather than the default.
     pub fn sync_control_value(&self, node: usize, value: String) {
         self.dom_host.borrow_mut().sync_value(node, value);
+    }
+
+    /// The value of the control `node`, which shows `shown`, as script reads it: an email address the user typed
+    /// has its domain in ASCII.
+    pub fn value_of_shown(&self, node: &rustkit_dom::Node, shown: String) -> String {
+        self.dom_host.borrow().value_of_shown(node, shown)
     }
 
     /// Inject global JavaScript objects.
@@ -4882,6 +4938,14 @@ impl DomBindings {
         Ok(())
     }
 
+    /// The focused element hears its tab hidden or shown again (`__rk.pageFocus`).
+    pub fn fire_page_focus(&self, shown: bool) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("__rk.pageFocus && __rk.pageFocus({shown});"))?;
+        Ok(())
+    }
+
     /// Whether script has registered a `wheel` listener: only then does
     /// the engine dispatch `wheel` before a scroll (`fire_wheel_event`).
     pub fn wants_wheel(&self) -> bool {
@@ -6182,11 +6246,11 @@ mod tests {
             .unwrap();
         assert!(matches!(seen, JsValue::String(ref s) if s == "undefined,undefined,undefined"), "{seen:?}");
         bindings
-            .evaluate("try { new DOMParser().parseFromString('<a/>', 'text/xml'); } catch (e) {}")
+            .evaluate("try { new ReadableStream().getReader({ mode: 'byob' }); } catch (e) {}")
             .unwrap();
         let apis = bindings.take_unsupported_apis();
         assert_eq!(apis.len(), 1);
-        assert_eq!((apis[0].0.as_str(), apis[0].1.as_str(), apis[0].2), ("DOMParser", "parseFromString(XML)", 1));
+        assert_eq!((apis[0].0.as_str(), apis[0].1.as_str(), apis[0].2), ("ReadableStream", "getReader(byob)", 1));
     }
 
     #[test]

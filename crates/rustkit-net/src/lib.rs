@@ -25,21 +25,27 @@ use tracing::{debug, info, trace, warn};
 use url::Url;
 
 pub mod cache;
+pub mod document_type;
 pub mod download;
 pub mod encoding;
 pub mod fetch_metadata;
+pub mod frame_policy;
+#[cfg(test)]
+mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
+mod mixed_content;
 pub mod policy;
 pub mod security;
 
+pub use mixed_content::{mixed_content, Container, MixedContent};
 pub use rustkit_http::CookieJar;
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
 pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
 pub use security::{
-    check_mixed_content, ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
-    CspDirective, CspSource, HashAlgorithm, MixedContentResult, MixedContentType, Origin,
+    ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
+    CspDirective, CspSource, HashAlgorithm, Origin,
     ReferrerPolicy, SameSite, SandboxFlags, SecurityContext, SecurityError,
 };
 
@@ -148,6 +154,80 @@ fn cors_hop_check(request: &Request) -> Option<rustkit_http::HopCheck> {
     }))
 }
 
+/// Whether the request may go out at all, and to which URL. Every request of a page passes here, whoever makes it.
+fn admit(request: &mut Request) -> Result<(), NetError> {
+    // The replay proxy's leg of a request that passed; a navigation, which has no document over it.
+    if request.is_replay_proxied || request.destination == RequestDestination::Document {
+        return Ok(());
+    }
+    let document = match &request.container {
+        Container::Unstated => {
+            warn!(url = %origin_for_log(&request.url), destination = ?request.destination, "A request with no container stated");
+            return Err(NetError::NoContainer);
+        }
+        Container::Browser | Container::Document(None) => return Ok(()),
+        Container::Document(Some(document)) => document,
+    };
+    match mixed_content(document, &request.url, request.destination, false) {
+        // Blocked, not upgraded, as Chrome does with these.
+        MixedContent::Upgraded(_) if request.image_set => {
+            warn!(url = %url_for_log(&request.url), "Mixed content blocked: an image set");
+            Err(NetError::MixedContent)
+        }
+        MixedContent::Allowed => Ok(()),
+        MixedContent::Upgraded(url) => {
+            debug!(url = %url_for_log(&url), "Mixed content upgraded to https");
+            request.url = url;
+            Ok(())
+        }
+        MixedContent::Blocked => {
+            warn!(url = %url_for_log(&request.url), destination = ?request.destination, "Mixed content blocked");
+            Err(NetError::MixedContent)
+        }
+    }
+}
+
+/// Whether a redirect of the request may lead to `next`.
+fn admit_hop(request: &Request, next: &Url) -> Result<(), NetError> {
+    let Container::Document(Some(document)) = &request.container else { return Ok(()) };
+    match mixed_content(document, next, request.destination, true) {
+        MixedContent::Blocked => {
+            warn!(url = %url_for_log(next), destination = ?request.destination, "Mixed content blocked at a redirect");
+            Err(NetError::MixedContent)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The checks a redirect passes before its target is asked: the CORS check on the hop that answered, then
+/// [`admit_hop`] on its target, whose refusal goes to `refused`.
+fn hop_check(request: &Request, refused: &Arc<std::sync::Mutex<Option<NetError>>>) -> Option<rustkit_http::HopCheck> {
+    let cors = cors_hop_check(request);
+    if !matches!(request.container, Container::Document(Some(_))) || request.destination == RequestDestination::Document {
+        return cors;
+    }
+    let mut asked = request.clone();
+    (asked.body, asked.headers) = (None, HeaderMap::new());
+    let refused = refused.clone();
+    Some(Arc::new(move |url: &Url, sent: &HeaderMap, response: &HeaderMap| {
+        if let Some(cors) = &cors {
+            cors(url, sent, response)?;
+        }
+        let next = response.get(http::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| url.join(to).ok());
+        next.map_or(Ok(()), |next| admit_hop(&asked, &next)).map_err(|why| {
+            let text = why.to_string();
+            *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
+            text
+        })
+    }))
+}
+
+/// Where the redirects of a cached response led, the final URL last: another request followed them.
+fn hops_of(hit: &CachedResponse) -> impl Iterator<Item = &Url> {
+    let last = hit.url.iter().filter(|_| !hit.redirect_chain.is_empty());
+    hit.redirect_chain.iter().skip(1).map(|(url, _)| url).chain(last)
+}
+
 fn referer_for(request: &Request) -> Option<HeaderValue> {
     request
         .referrer
@@ -197,6 +277,14 @@ pub enum NetError {
 
     #[error("Request cancelled")]
     Cancelled,
+
+    /// A secure document's request for a URL that is not, before the request or at a redirect.
+    #[error("Mixed content")]
+    MixedContent,
+
+    /// The request does not say what holds the thing it loads ([`Request::container`]).
+    #[error("A request with no container stated")]
+    NoContainer,
 
     /// Refused by the interceptor (the shield), with its list and rule
     /// when the handler gave them.
@@ -285,6 +373,11 @@ pub struct Request {
     /// never sent as-is.
     pub referrer: Option<Url>,
     pub referrer_policy: ReferrerPolicy,
+    /// The document that holds what is loaded, which every request but a navigation has to say. Not who asked:
+    /// that is `referrer`.
+    pub container: Container,
+    /// An image picked from a `srcset` or a `<picture>`.
+    pub image_set: bool,
     /// Whether this request has already been rewritten to a replay proxy.
     pub is_replay_proxied: bool,
     /// A top-level navigation a document started (`referrer` set) with a user gesture: a link the user
@@ -308,9 +401,17 @@ impl Request {
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
             mode: None,
+            container: Container::Unstated,
+            image_set: false,
             is_replay_proxied: false,
             user_activation: false,
         }
+    }
+
+    /// A GET for no document.
+    #[cfg(test)]
+    pub(crate) fn unprompted(url: Url) -> Self {
+        Self::get(url).container(Container::Browser)
     }
 
     /// Create a POST request.
@@ -327,6 +428,8 @@ impl Request {
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
             mode: None,
+            container: Container::Unstated,
+            image_set: false,
             is_replay_proxied: false,
             user_activation: false,
         }
@@ -347,6 +450,12 @@ impl Request {
     /// Set referrer.
     pub fn referrer(mut self, referrer: Url) -> Self {
         self.referrer = Some(referrer);
+        self
+    }
+
+    /// Say which document holds what is loaded.
+    pub fn container(mut self, container: Container) -> Self {
+        self.container = container;
         self
     }
 
@@ -772,6 +881,15 @@ impl ResourceLoader {
         self.cache.stats()
     }
 
+    /// The view's top-level document committed at `url` (after redirects): handed to the
+    /// interceptor's handlers ([`InterceptHandler::top_level_committed`]). Sync so inline-HTML
+    /// loads can call it; only `set_interceptor` (`&mut self`) writes the lock, so a read never waits.
+    pub fn top_level_committed(&self, url: &Url) {
+        if let Some(Ok(interceptor)) = self.interceptor.as_ref().map(|i| i.try_read()) {
+            interceptor.top_level_committed(url);
+        }
+    }
+
     /// Set the request interceptor.
     pub fn set_interceptor(&mut self, interceptor: RequestInterceptor) {
         self.interceptor = Some(Arc::new(RwLock::new(interceptor)));
@@ -883,10 +1001,11 @@ impl ResourceLoader {
 
     async fn fetch_with(
         &self,
-        request: Request,
+        mut request: Request,
         client: &HttpClient,
         use_cache: bool,
     ) -> Result<Response, NetError> {
+        admit(&mut request)?;
         let mut trace = FetchTrace::begin(&request);
         let began = std::time::Instant::now();
         let recorded = har::recording().then(|| request.clone());
@@ -1031,6 +1150,7 @@ impl ResourceLoader {
                                 check(&current.url, &sent, &response.headers)
                                     .map_err(|why| NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))?;
                             }
+                            admit_hop(&request, &next_url)?;
                             // Each hop keeps the origin restriction (the WPT harness): before hops were
                             // followed here, the address policy refused a foreign one (R1 on #1683).
                             if let Some(interceptor) = &self.interceptor {
@@ -1067,6 +1187,7 @@ impl ResourceLoader {
                             current.destination = request.destination;
                             current.mode = request.mode;
                             current.referrer = request.referrer.clone();
+                            current.container = request.container.clone();
                             current.referrer_policy = request.referrer_policy;
                             current.headers.insert("sec-fetch-site", HeaderValue::from_static(next_site));
                         }
@@ -1098,7 +1219,14 @@ impl ResourceLoader {
         let cors = request.headers.contains_key(http::header::ORIGIN);
         let cache_key = if use_cache && !cors && request.method == Method::GET && self.cache.enabled() {
             let key = CacheKey::new(&request.url);
-            if let Some(cached) = self.cache.get(&key) {
+            // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
+            // gets the redirect, and one that vets addresses connects.
+            let hit = self.cache.get(&key).filter(|hit| {
+                (hit.redirect_chain.is_empty() || client.follows_redirects())
+                    && (!hit.any_address || client.reaches_any_address())
+                    && hops_of(hit).all(|hop| admit_hop(&request, hop).is_ok())
+            });
+            if let Some(cached) = hit {
                 debug!(url = %request.url, "Serving from cache");
                 
                 // Parse content type
@@ -1109,15 +1237,15 @@ impl ResourceLoader {
                 
                 return Ok(Response {
                     request_id: request.id,
-                    url: request.url.clone(),
+                    url: cached.url.unwrap_or_else(|| request.url.clone()),
                     status: cached.status,
                     headers: cached.headers,
                     content_type,
                     content_length: Some(cached.body.len() as u64),
                     from_cache: true,
                     encoded_body_size: None,
-                    redirect_chain: Vec::new(),
-                    redirect_headers: Vec::new(),
+                    redirect_chain: cached.redirect_chain,
+                    redirect_headers: cached.redirect_headers,
                     body: ResponseBody::Full(cached.body),
                 });
             }
@@ -1157,7 +1285,8 @@ impl ResourceLoader {
             .map(|referrer| std::sync::Arc::new(move |to: &Url| policy.compute_referrer(&referrer, to)) as _);
 
         // Execute request using rustkit-http
-        let http_response = client
+        let refused = Arc::new(std::sync::Mutex::new(None));
+        let sent = client
             .request_with_hooks(
                 request.method.clone(),
                 request.url.as_str(),
@@ -1165,12 +1294,20 @@ impl ResourceLoader {
                 request.body.clone(),
                 rustkit_http::RedirectHooks {
                     referer: rule,
-                    check: cors_hop_check(&request),
+                    check: hop_check(&request, &refused),
                     cookies: cookies_per_hop(&request),
                     cors: fetch_metadata::mode(&request) == "cors",
                 },
             )
-            .await?;
+            .await;
+        // The check's own reason, not the transport's word for it.
+        let http_response = match sent {
+            Ok(response) => response,
+            Err(e) => {
+                let why = refused.lock().unwrap_or_else(|e| e.into_inner()).take();
+                return Err(why.unwrap_or(NetError::HttpError(e)));
+            }
+        };
 
         let url = http_response.url.clone();
 
@@ -1251,6 +1388,10 @@ impl ResourceLoader {
                                 cached_at: Instant::now(),
                                 expires_at: Instant::now() + ttl,
                                 size: http_response.body.len(),
+                                url: Some(url.clone()),
+                                redirect_chain: http_response.redirect_chain.clone(),
+                                redirect_headers: http_response.redirect_headers.clone(),
+                                any_address: client.reaches_any_address(),
                             };
                             self.cache.put(key, cached);
                         }
@@ -1273,82 +1414,6 @@ impl ResourceLoader {
             body: ResponseBody::Full(http_response.body),
         })
     }
-
-    /// Start a download.
-    pub async fn start_download(
-        &self,
-        url: Url,
-        destination: PathBuf,
-    ) -> Result<DownloadId, NetError> {
-        let request = Request::get(url);
-        self.download_manager
-            .start(request, destination, &self.client)
-            .await
-    }
-}
-
-/// Fetch API for JavaScript compatibility.
-pub struct FetchApi {
-    loader: Arc<ResourceLoader>,
-}
-
-impl FetchApi {
-    /// Create a new fetch API.
-    pub fn new(loader: Arc<ResourceLoader>) -> Self {
-        Self { loader }
-    }
-
-    /// Fetch with options similar to JavaScript fetch().
-    pub async fn fetch(&self, url: &str, options: FetchOptions) -> Result<Response, NetError> {
-        let url = Url::parse(url).map_err(|e| NetError::InvalidUrl(e.to_string()))?;
-
-        let mut request = match options.method.as_deref() {
-            Some("POST") => Request::post(url, options.body.unwrap_or_default()),
-            Some("PUT") => {
-                let mut req = Request::get(url);
-                req.method = Method::PUT;
-                req.body = options.body;
-                req
-            }
-            Some("DELETE") => {
-                let mut req = Request::get(url);
-                req.method = Method::DELETE;
-                req
-            }
-            _ => Request::get(url),
-        };
-
-        // Add headers
-        for (name, value) in options.headers {
-            if let (Ok(n), Ok(v)) = (
-                HeaderName::try_from(name.as_str()),
-                HeaderValue::try_from(value.as_str()),
-            ) {
-                request.headers.insert(n, v);
-            }
-        }
-
-        // Set credentials
-        request.credentials = match options.credentials.as_deref() {
-            Some("omit") => CredentialsMode::Omit,
-            Some("include") => CredentialsMode::Include,
-            _ => CredentialsMode::SameOrigin,
-        };
-
-        self.loader.fetch(request).await
-    }
-}
-
-/// Options for fetch API.
-#[derive(Debug, Default)]
-pub struct FetchOptions {
-    pub method: Option<String>,
-    pub headers: HashMap<String, String>,
-    pub body: Option<Bytes>,
-    pub credentials: Option<String>,
-    pub mode: Option<String>,
-    pub cache: Option<String>,
-    pub redirect: Option<String>,
 }
 
 /// `method`, `url`, `status` (`-` when unknown), `disposition`
@@ -1435,13 +1500,17 @@ impl Drop for FetchTrace {
 }
 
 #[cfg(test)]
+#[path = "cookie_rules_tests.rs"]
+mod cookie_rules_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_request_builder() {
         let url = Url::parse("https://example.com").unwrap();
-        let request = Request::get(url.clone())
+        let request = Request::unprompted(url.clone())
             .header(
                 HeaderName::from_static("accept"),
                 HeaderValue::from_static("application/json"),
@@ -1465,7 +1534,7 @@ mod tests {
         // EasyList `$script`/`$image`/… options classify correctly.
         let url = Url::parse("https://cdn.example/a.js").unwrap();
         let referrer = Url::parse("https://news.example/").unwrap();
-        let request = Request::get(url)
+        let request = Request::unprompted(url)
             .destination(RequestDestination::Script)
             .referrer(referrer.clone());
         assert_eq!(request.destination, RequestDestination::Script);
@@ -1502,19 +1571,19 @@ mod tests {
         let same = Url::parse("https://news.example/api").unwrap();
         let cross = Url::parse("https://tracker.example/pixel").unwrap();
 
-        let mut omit = Request::get(same.clone());
+        let mut omit = Request::unprompted(same.clone());
         omit.credentials = CredentialsMode::Omit;
         omit.destination = RequestDestination::Document;
         omit.referrer = Some(page.clone());
         assert!(!sends_cookies(&omit), "Omit never sends, even for a navigation");
 
-        let mut include = Request::get(cross.clone());
+        let mut include = Request::unprompted(cross.clone());
         include.credentials = CredentialsMode::Include;
         include.destination = RequestDestination::Image;
         include.referrer = Some(page.clone());
         assert!(sends_cookies(&include), "Include always sends");
 
-        let mut nav = Request::get(cross.clone());
+        let mut nav = Request::unprompted(cross.clone());
         nav.credentials = CredentialsMode::SameOrigin;
         nav.destination = RequestDestination::Document;
         nav.referrer = Some(page.clone());
@@ -1523,13 +1592,13 @@ mod tests {
             "a Document navigation sends cookies even when the next hop is cross-origin"
         );
 
-        let mut same_origin = Request::get(same.clone());
+        let mut same_origin = Request::unprompted(same.clone());
         same_origin.credentials = CredentialsMode::SameOrigin;
         same_origin.destination = RequestDestination::Script;
         same_origin.referrer = Some(page.clone());
         assert!(sends_cookies(&same_origin), "SameOrigin + matching referrer");
 
-        let mut cross_sub = Request::get(cross);
+        let mut cross_sub = Request::unprompted(cross);
         cross_sub.credentials = CredentialsMode::SameOrigin;
         cross_sub.destination = RequestDestination::Script;
         cross_sub.referrer = Some(page);
@@ -1538,7 +1607,7 @@ mod tests {
             "SameOrigin must not leak cookies to a foreign origin"
         );
 
-        let mut no_referrer = Request::get(same);
+        let mut no_referrer = Request::unprompted(same);
         no_referrer.credentials = CredentialsMode::SameOrigin;
         no_referrer.destination = RequestDestination::Other;
         no_referrer.referrer = None;
@@ -1679,7 +1748,7 @@ mod data_url_tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
         let url = Url::parse("data:text/css;base64,Ym9keXtjb2xvcjpyZWR9").unwrap();
-        let resp = rt.block_on(loader.fetch(Request::get(url))).expect("data: fetch");
+        let resp = rt.block_on(loader.fetch(Request::unprompted(url))).expect("data: fetch");
         assert!(resp.ok());
         assert_eq!(resp.content_type.as_ref().map(|m| m.essence_str().to_string()), Some("text/css".into()));
         assert_eq!(rt.block_on(resp.text()).unwrap(), "body{color:red}");
@@ -1695,7 +1764,7 @@ mod data_url_tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let loader = ResourceLoader::new(LoaderConfig::default()).expect("a loader without the roots");
         let url = Url::parse("data:text/plain,hello").unwrap();
-        let resp = rt.block_on(loader.fetch(Request::get(url))).expect("data: fetch");
+        let resp = rt.block_on(loader.fetch(Request::unprompted(url))).expect("data: fetch");
         assert_eq!(rt.block_on(resp.text()).unwrap(), "hello");
         assert_eq!(probe.loads(), 0, "a data: load never touches the platform roots");
     }
@@ -1720,7 +1789,7 @@ mod data_url_tests {
             ("data:text/javascript,window.STICKY_CANARY=%22on%22", "window.STICKY_CANARY=\"on\""),
             ("data:text/javascript;base64,bGV0IGE9MTs=", "let a=1;"),
         ] {
-            let mut request = Request::get(Url::parse(url).unwrap());
+            let mut request = Request::unprompted(Url::parse(url).unwrap());
             request.destination = RequestDestination::Script;
             let resp = rt.block_on(loader.fetch(request)).expect("data: is answered, not blocked");
             assert_eq!(rt.block_on(resp.text()).unwrap(), want);
@@ -1813,7 +1882,7 @@ mod replay_proxy_tests {
         let loader = ResourceLoader::new(config).unwrap();
         let page = Url::parse("https://a.test/page?q=1").unwrap();
         for url in ["https://a.test/img.png", "https://b.test/x.js", "http://c.test/y.js"] {
-            let mut request = Request::get(Url::parse(url).unwrap()).referrer(page.clone());
+            let mut request = Request::unprompted(Url::parse(url).unwrap()).referrer(page.clone());
             // A caller-set Referer never says more than the policy allows, under replay too.
             request.headers.insert("referer", HeaderValue::from_static("https://a.test/secret"));
             loader.fetch(request).await.expect("replayed");
@@ -1866,7 +1935,7 @@ mod replay_proxy_tests {
         let mut config = LoaderConfig::default();
         config.replay_proxy = Some(proxy);
         let loader = ResourceLoader::new(config).unwrap();
-        let mut script = Request::get(Url::parse("http://a.test/").unwrap());
+        let mut script = Request::unprompted(Url::parse("http://a.test/").unwrap());
         script.destination = RequestDestination::Script;
         script.referrer = Some(Url::parse("http://a.test/page").unwrap());
         let response = loader.fetch(script).await.expect("replayed");
@@ -1930,7 +1999,7 @@ mod replay_proxy_tests {
         config.replay_proxy = Some(proxy);
         let loader = ResourceLoader::new(config).unwrap();
         let script = |url: &str, policy: ReferrerPolicy| {
-            let mut r = Request::get(Url::parse(url).unwrap()).referrer_policy(policy);
+            let mut r = Request::unprompted(Url::parse(url).unwrap()).referrer_policy(policy);
             r.destination = RequestDestination::Script;
             r.mode = Some(policy::RequestMode::Cors);
             r.referrer = Some(Url::parse("http://a.test/page?x=1").unwrap());
@@ -2033,7 +2102,7 @@ mod replay_proxy_tests {
             seen.lock().unwrap().clear();
             for code in [301, 302, 303, 307, 308] {
                 let mut post =
-                    Request::post(Url::parse(&format!("http://a.test/r{code}")).unwrap(), Bytes::from_static(b"a=1"));
+                    Request::post(Url::parse(&format!("http://a.test/r{code}")).unwrap(), Bytes::from_static(b"a=1")).container(Container::Browser);
                 post.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
                 post.headers.insert(http::header::ORIGIN, HeaderValue::from_static(page));
                 post.mode = Some(policy::RequestMode::Cors); // a script's fetch()
@@ -2065,7 +2134,7 @@ mod replay_proxy_tests {
         let mut config = LoaderConfig::default();
         config.replay_proxy = Some(proxy);
         let loader = ResourceLoader::new(config).unwrap();
-        let response = loader.fetch(Request::get(Url::parse("http://a.test/").unwrap())).await.expect("the hop is replayed");
+        let response = loader.fetch(Request::unprompted(Url::parse("http://a.test/").unwrap())).await.expect("the hop is replayed");
         assert_eq!(response.status, StatusCode::OK);
         assert_eq!(response.url.as_str(), "http://www.a.test/home");
         assert_eq!(response.redirect_chain.len(), 1);
@@ -2084,7 +2153,7 @@ mod replay_proxy_tests {
         let page = proxy.join("/redir").unwrap();
         interceptor.restrict_origin(page.origin());
         let loader = ResourceLoader::with_interceptor(config, Some(interceptor)).unwrap();
-        let hop = loader.fetch(Request::get(page.clone())).await;
+        let hop = loader.fetch(Request::unprompted(page.clone())).await;
         assert!(matches!(hop, Err(NetError::Blocked(_))), "{hop:?}");
         assert_eq!(*seen.lock().unwrap(), vec![page.to_string()], "the foreign hop never reaches the proxy");
     }
@@ -2098,10 +2167,10 @@ mod replay_proxy_tests {
         let mut interceptor = RequestInterceptor::new();
         interceptor.block(crate::intercept::UrlPattern::prefix("http://tracker.test/"));
         let loader = ResourceLoader::with_interceptor(config, Some(interceptor)).unwrap();
-        let blocked = loader.fetch(Request::get(Url::parse("http://tracker.test/t.js").unwrap())).await;
+        let blocked = loader.fetch(Request::unprompted(Url::parse("http://tracker.test/t.js").unwrap())).await;
         assert!(matches!(blocked, Err(NetError::Blocked(_))), "{blocked:?}");
         assert!(seen.lock().unwrap().is_empty(), "a blocked request never reaches the proxy");
-        let allowed = loader.fetch(Request::get(Url::parse("http://fine.test/x").unwrap())).await.expect("allowed");
+        let allowed = loader.fetch(Request::unprompted(Url::parse("http://fine.test/x").unwrap())).await.expect("allowed");
         assert_eq!(allowed.status, StatusCode::OK);
         assert_eq!(allowed.url.as_str(), "http://fine.test/x", "the response names the original URL, not the proxy");
     }
@@ -2175,7 +2244,7 @@ mod blocked_request_log_tests {
         interceptor.add_handler(Arc::new(Refuse));
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let loader = ResourceLoader::with_interceptor(LoaderConfig::default(), Some(interceptor)).unwrap();
-        let request = Request::get(Url::parse("https://tracker.example/pixel/u123abc?session=s3cr3t#frag9").unwrap());
+        let request = Request::unprompted(Url::parse("https://tracker.example/pixel/u123abc?session=s3cr3t#frag9").unwrap());
         let text = logged(|| {
             let err = rt.block_on(loader.fetch(request)).err().expect("blocked");
             assert!(matches!(err, NetError::Blocked(_)));
@@ -2229,7 +2298,7 @@ mod partial_content_cache_tests {
     }
 
     fn ranged(url: &Url) -> Request {
-        Request::get(url.clone()).header(http::header::RANGE, HeaderValue::from_static("bytes=0-3"))
+        Request::unprompted(url.clone()).header(http::header::RANGE, HeaderValue::from_static("bytes=0-3"))
     }
 
     #[test]
@@ -2242,7 +2311,7 @@ mod partial_content_cache_tests {
             let part = loader.fetch(ranged(&url)).await.expect("ranged fetch");
             assert_eq!(part.status, http::StatusCode::PARTIAL_CONTENT);
             assert_eq!(part.text().await.unwrap(), &WHOLE[0..4]);
-            let whole = loader.fetch(Request::get(url.clone())).await.expect("whole fetch");
+            let whole = loader.fetch(Request::unprompted(url.clone())).await.expect("whole fetch");
             assert!(!whole.from_cache, "the 206 answered a request for the whole resource from the cache");
             assert_eq!(whole.status, http::StatusCode::OK);
             assert_eq!(whole.text().await.unwrap(), WHOLE);
@@ -2286,11 +2355,11 @@ mod unsafe_method_invalidates_cache_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let url = Url::parse(&format!("{}/page", server.uri())).unwrap();
             let client = loader.client.clone();
-            loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("first").text().await.unwrap();
-            assert!(loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("second").from_cache, "the premise: a repeat GET is served from the cache");
-            let post = Request::post(url.clone(), bytes::Bytes::from_static(b"a=1"));
+            loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("first").text().await.unwrap();
+            assert!(loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("second").from_cache, "the premise: a repeat GET is served from the cache");
+            let post = Request::post(url.clone(), bytes::Bytes::from_static(b"a=1")).container(Container::Browser);
             loader.fetch_with(post, &client, true).await.expect("post");
-            assert!(!loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("after the post").from_cache, "the GET after a POST came from the cache");
+            assert!(!loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("after the post").from_cache, "the GET after a POST came from the cache");
         });
     }
 }
@@ -2325,7 +2394,7 @@ mod accept_language_tests {
         let mut config = LoaderConfig::default();
         config.replay_proxy = Some(Url::parse(&format!("http://127.0.0.1:{port}")).unwrap());
         let loader = ResourceLoader::new(config).unwrap();
-        loader.fetch(Request::get(Url::parse("http://a.test/").unwrap())).await.expect("fetched");
+        loader.fetch(Request::unprompted(Url::parse("http://a.test/").unwrap())).await.expect("fetched");
         rustkit_common::locale::set_host_languages(None);
         assert_eq!(*seen.lock().unwrap(), vec!["fr-fr,fr;q=0.9".to_string()]);
     }
@@ -2366,15 +2435,94 @@ mod cors_request_cache_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let url = Url::parse(&format!("{}/s.js", server.uri())).unwrap();
             let client = loader.client.clone();
-            loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("no-cors").text().await.unwrap();
+            loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("no-cors").text().await.unwrap();
             assert!(
-                loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("again").from_cache,
+                loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("again").from_cache,
                 "the premise: a repeat GET is served from the cache"
             );
-            let cors = Request::get(url.clone()).header(http::header::ORIGIN, HeaderValue::from_static("https://a.test"));
+            let cors = Request::unprompted(url.clone()).header(http::header::ORIGIN, HeaderValue::from_static("https://a.test"));
             let response = loader.fetch_with(cors, &client, true).await.expect("cors");
             assert!(!response.from_cache, "a CORS request was answered from the cache");
             assert_eq!(response.headers.get("access-control-allow-origin").map(|v| v.to_str().unwrap()), Some("*"));
+        });
+    }
+}
+
+/// A cache hit says whose response it is, and a client with checks of its own is not given one it has not checked.
+#[cfg(test)]
+mod cache_hit_checks_tests {
+    use super::*;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn server() -> (MockServer, ResourceLoader) {
+        let server = MockServer::start().await;
+        let to = ResponseTemplate::new(302).insert_header("location", "/end.css");
+        Mock::given(path("/start.css")).respond_with(to).mount(&server).await;
+        let end = ResponseTemplate::new(200).insert_header("cache-control", "max-age=600").set_body_string("end");
+        Mock::given(path("/end.css")).respond_with(end).mount(&server).await;
+        (server, ResourceLoader::new(LoaderConfig::default()).unwrap())
+    }
+
+    fn run(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test);
+    }
+
+    #[test]
+    fn a_response_with_the_longest_age_is_cached() {
+        run(async {
+            let server = MockServer::start().await;
+            let age = format!("max-age={}", u64::MAX);
+            let answer = ResponseTemplate::new(200).insert_header("cache-control", age.as_str()).set_body_string("kept");
+            Mock::given(path("/kept.css")).respond_with(answer).mount(&server).await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/kept.css", server.uri())).unwrap();
+            for from_cache in [false, true] {
+                assert_eq!(loader.fetch(Request::unprompted(url.clone())).await.unwrap().from_cache, from_cache);
+            }
+        });
+    }
+
+    #[test]
+    fn a_hit_keeps_the_final_url_and_the_redirects() {
+        run(async {
+            let (server, loader) = server().await;
+            let url = |p: &str| Url::parse(&format!("{}{p}", server.uri())).unwrap();
+            for from_cache in [false, true] {
+                let r = loader.fetch(Request::unprompted(url("/start.css"))).await.unwrap();
+                assert_eq!((r.from_cache, &r.url), (from_cache, &url("/end.css")));
+                assert_eq!(r.redirect_chain, vec![(url("/start.css"), StatusCode::FOUND)]);
+                assert_eq!(r.redirect_headers.len(), 1);
+            }
+        });
+    }
+
+    #[test]
+    fn a_client_that_follows_no_redirects_gets_the_redirect() {
+        run(async {
+            let (server, loader) = server().await;
+            let url = Url::parse(&format!("{}/start.css", server.uri())).unwrap();
+            loader.fetch(Request::unprompted(url.clone())).await.unwrap();
+            let client = loader.client.clone().with_follow_redirects(false);
+            let r = loader.fetch_with(Request::unprompted(url), &client, true).await.unwrap();
+            assert_eq!((r.status, r.from_cache), (StatusCode::FOUND, false));
+        });
+    }
+
+    #[test]
+    fn a_client_that_vets_addresses_connects_for_itself() {
+        run(async {
+            let (server, loader) = server().await;
+            let url = Url::parse(&format!("{}/end.css", server.uri())).unwrap();
+            loader.fetch(Request::unprompted(url.clone())).await.unwrap();
+            let allows = |yes: bool| rustkit_http::AddressPolicy::Custom(Arc::new(move |_: &std::net::SocketAddr| yes));
+            let refused = loader.client.clone().with_address_policy(allows(false));
+            assert!(loader.fetch_with(Request::unprompted(url.clone()), &refused, true).await.is_err());
+            // Its own answer is kept for the next one.
+            let vetted = loader.client.clone().with_address_policy(allows(true));
+            for from_cache in [false, true] {
+                assert_eq!(loader.fetch_with(Request::unprompted(url.clone()), &vetted, true).await.unwrap().from_cache, from_cache);
+            }
         });
     }
 }
@@ -2391,7 +2539,7 @@ mod cors_hop_stop_tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn cors(url: Url) -> Request {
-        let mut r = Request::get(url).header(http::header::ORIGIN, HeaderValue::from_static("http://a.test"));
+        let mut r = Request::unprompted(url).header(http::header::ORIGIN, HeaderValue::from_static("http://a.test"));
         r.mode = Some(policy::RequestMode::Cors);
         r.destination = RequestDestination::Script;
         r
@@ -2478,7 +2626,7 @@ mod cookies_per_hop_tests {
             // One host, two ports: the cookie goes to both origins (cookies ignore the port).
             loader.cookie_jar().unwrap().set(&page, "sid=1; Path=/", rustkit_http::CookieSource::Http);
             let script = |credentials: CredentialsMode| {
-                let mut r = Request::get(Url::parse(&format!("{}/redir", a.uri())).unwrap())
+                let mut r = Request::unprompted(Url::parse(&format!("{}/redir", a.uri())).unwrap())
                     .header(http::header::ORIGIN, HeaderValue::from_str(&a.uri()).unwrap());
                 r.mode = Some(policy::RequestMode::Cors);
                 r.destination = RequestDestination::Script;

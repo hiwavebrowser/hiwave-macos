@@ -498,13 +498,9 @@ impl Engine {
             .url
             .clone()
             .unwrap_or_else(|| Url::parse("about:blank").expect("about:blank parses"));
-        let title = view.title.clone();
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
         view.inspector
             .emit_with(|inspector| InspectorEvent::LoadFinished {
                 url: Some(inspector.url(&url)),
@@ -693,17 +689,19 @@ impl Engine {
                         }
                         continue;
                     }
+                    // No content: a blank document, whatever type it names.
+                    Ok(response) if matches!(response.status.as_u16(), 204 | 205) => (String::new(), response.url.clone()),
                     Ok(response) if response.ok() => {
-                        let url = response.url.clone();
-                        let essence = response.content_type.as_ref().map(|m| m.essence_str().to_ascii_lowercase());
-                        let kind = FrameDocumentKind::of(essence.as_deref());
-                        if kind == FrameDocumentKind::Download {
+                        let (url, headers) = (response.url.clone(), response.headers.clone());
+                        let body = response.bytes().await.unwrap_or_default();
+                        let kind = DocumentType::of(&headers, &body, |t| self.plays(t));
+                        if kind == DocumentType::File {
                             // Chrome downloads it: the frame keeps its
                             // initial document and hears no `load`.
                             continue;
                         }
-                        let body = response.text().await.unwrap_or_default();
-                        (kind.markup(body, &url), url)
+                        let text = if kind.needs_text() { kind.text(&headers, &body) } else { String::new() };
+                        (kind.markup(text, &url), url)
                     }
                     Ok(response) => (String::new(), response.url.clone()),
                     // No response to decide on (the loader refused a
@@ -1138,7 +1136,8 @@ impl Engine {
     /// tree's turn is on one clock, so its frames' turns take the same.
     pub(crate) async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         self.spread_retirement(id);
-        let out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        let mut out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        self.validity_bubble_turn(id, &mut out);
         // A panic in this view's turn retires the views that share its runtime now, not at the next
         // pump: an input event into a frame in between must not run script in the panicked runtime.
         self.spread_retirement(id);

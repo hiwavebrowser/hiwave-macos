@@ -28,8 +28,12 @@ pub trait ContentWebViewOps {
     /// click on it does. A view that is not RustKit: nothing.
     fn take_keyboard(&self) {}
     /// #1839 R2: the next page loaded here is the app's tab `tab`'s, so its
-    /// `sessionStorage` is that tab's. A view that is not RustKit: nothing.
-    fn set_storage_tab(&self, _tab: u64) {}
+    /// `sessionStorage` is that tab's; a view that showed another tab is
+    /// emptied. Whether the view was not `tab`'s until now. A view that is
+    /// not RustKit: nothing.
+    fn set_storage_tab(&self, _tab: u64) -> bool {
+        false
+    }
 }
 
 // Implement for RustKitView
@@ -63,7 +67,7 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
         self.grab_keyboard()
     }
 
-    fn set_storage_tab(&self, tab: u64) {
+    fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
     }
 }
@@ -99,7 +103,7 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
         self.grab_keyboard()
     }
 
-    fn set_storage_tab(&self, tab: u64) {
+    fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
     }
 }
@@ -135,7 +139,7 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
         (**self).take_keyboard()
     }
 
-    fn set_storage_tab(&self, tab: u64) {
+    fn set_storage_tab(&self, tab: u64) -> bool {
         (**self).set_storage_tab(tab)
     }
 }

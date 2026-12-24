@@ -315,8 +315,79 @@
             el = host;
         }
     }
-    // HTML §6.6.2 "focusable area", for the cases a page reaches by script.
-    function isFocusable(el) {
+    // HTML §6.6.2 "focusable area", for the cases a page reaches by script. What the page does not show, or keeps
+    // from the user, takes no focus (Chrome 148: docs/diagnostics/2026-12-22/focus_shown_cft148.json). The boxes
+    // and styles are current: reading them lays out what the script has just changed.
+    function isFocusable(el) { return mayFocus(el) && !isBlocked(el) && isShown(el); }
+    __rk.isFocusable = isFocusable;
+    // The node above `n` in the tree the page shows: a slotted element's is its slot. `false` for one that is in no
+    // slot of its host's shadow tree, or is the fallback of a slot in use.
+    function parentOf(n) {
+        var f = __rk.flatParent;
+        return typeof f === 'function' ? f(n) : n.parentNode;
+    }
+    // An `inert` element at or above it, or for a control a disabled <fieldset> it is in outside that fieldset's
+    // first <legend> (the engine's `focus_blocked`, which Tab and a click ask).
+    function isBlocked(el) {
+        for (var n = el; n; n = parentOf(n)) if (n.nodeType === 1 && n.hasAttribute('inert')) return true;
+        if (!/^(input|select|textarea|button)$/.test(el.localName)) return false;
+        for (var below = el, f = el.parentElement; f; below = f, f = f.parentElement) {
+            if (f.localName === 'fieldset' && f.hasAttribute('disabled') && below !== firstChild(f, 'legend')) return true;
+        }
+        return false;
+    }
+    function firstChild(el, name) {
+        for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (c.localName === name) return c;
+        return null;
+    }
+    var rectsOf = Element.prototype.getClientRects, styleOf = g.getComputedStyle;
+    // HTML "being rendered", and visible.
+    function isShown(el) {
+        // A canvas's fallback content is rendered, unseen, and its elements take the focus for the drawing. The
+        // engine gives it neither boxes nor styles: its own `hidden` and `style` say, and the canvas.
+        var canvas = el.parentElement && el.parentElement.closest('canvas');
+        if (canvas) {
+            for (var n = el; n !== canvas; n = n.parentElement) {
+                if (n.hasAttribute('hidden') || n.style && n.style.display === 'none') return false;
+            }
+            return isShown(canvas);
+        }
+        if (!rectsOf.call(el).length && !isRendered(el)) return false;
+        var visibility = styleOf.call(g, el).visibility;
+        return visibility !== 'hidden' && visibility !== 'collapse';
+    }
+    // For an element without a box, which the engine also has for some that are rendered (an empty inline, a table
+    // column, an SVG shape): the styles at and above it say.
+    var NEVER_RENDERED = 'defs, symbol, clipPath, mask, marker, pattern, linearGradient, radialGradient, datalist';
+    var CONTENTS_NOT_RENDERED = 'select, video, audio, iframe, object';
+    function isRendered(el) {
+        // Before the first layout nothing has a box, so nothing is ruled out.
+        if (!rectsOf.call(g.document.documentElement).length) return true;
+        if (el.localName === 'area') return isMapShown(el.closest('map'));
+        var above = el.parentElement;
+        if (above && above.closest(CONTENTS_NOT_RENDERED)) return false;
+        if (el.closest(NEVER_RENDERED) || styleOf.call(g, el).display === 'contents') return false;
+        for (var n = el, p; n && n.nodeType !== 9; n = p) {
+            p = parentOf(n);
+            if (p === false) return false;
+            if (n.nodeType !== 1) continue;
+            if (styleOf.call(g, n).display === 'none') return false;
+            if (p && p.localName === 'details' && !p.hasAttribute('open') && n !== firstChild(p, 'summary')) return false;
+        }
+        return true;
+    }
+    // An image map is rendered as the images that use it are.
+    function isMapShown(map) {
+        var name = map && map.getAttribute('name');
+        if (!name) return false;
+        var images = g.document.querySelectorAll('img[usemap]');
+        for (var i = 0; i < images.length; i++) {
+            if (images[i].getAttribute('usemap') === '#' + name && isShown(images[i])) return true;
+        }
+        return false;
+    }
+    // Whether it is of a kind that takes the focus.
+    function mayFocus(el) {
         if (!inDocument(el)) return false;
         var tag = el.localName;
         if (/^(input|select|textarea|button)$/.test(tag) && el.hasAttribute('disabled')) return false;
@@ -358,14 +429,16 @@
     // The focus update steps: change, then blur/focusout on the old
     // element (with nothing focused), then focus/focusin on the new one.
     function focus() {
+        if (current() !== this && isFocusable(this)) take(this);
+    }
+    function take(el) {
         var old = current();
-        if (old === this || !isFocusable(this)) return;
         focused = null;
         moved = true;
-        if (old) { finishComposing(old); commit(old); fire(old, 'blur', this); fire(old, 'focusout', this); }
-        focused = this;
-        fire(this, 'focus', old);
-        fire(this, 'focusin', old);
+        if (old) { finishComposing(old); commit(old); fire(old, 'blur', el); fire(old, 'focusout', el); }
+        focused = el;
+        fire(el, 'focus', old);
+        fire(el, 'focusin', old);
     }
     function blur() {
         if (current() !== this) return;
@@ -376,12 +449,22 @@
         fire(this, 'blur', null);
         fire(this, 'focusout', null);
     }
+    // The page's tab was hidden (false) or shown again (true): the focused
+    // element hears blur/focusout or focus/focusin and keeps the focus, as
+    // Blink's DispatchEventsOnWindowAndFocusedElement does on a page focus change.
+    __rk.pageFocus = function (shown) {
+        var el = current();
+        if (!el) return;
+        fire(el, shown ? 'focus' : 'blur', null);
+        if (current() === el) fire(el, shown ? 'focusin' : 'focusout', null);
+    };
     // The user's click focused an element (by node id), or landed on
-    // nothing focusable (null): the same steps script's focus() runs.
+    // nothing focusable (null): the same steps script's focus() runs. The
+    // engine has looked at its boxes before it chose the element.
     __rk.setFocus = function (id) {
         var el = typeof id === 'number' ? I.wrap(id) : null;
         var old = current();
-        if (el) focus.call(el);
+        if (el && old !== el && mayFocus(el)) take(el);
         if (old && current() === old && old !== el) blur.call(old);
         // The engine always asks afterwards: the page may have refused.
         moved = true;
@@ -417,7 +500,7 @@
         focusevent: 'FocusEvent', hashchangeevent: 'HashChangeEvent', htmlevents: 'Event',
         keyboardevent: 'KeyboardEvent', messageevent: 'MessageEvent', mouseevent: 'MouseEvent',
         mouseevents: 'MouseEvent', storageevent: 'StorageEvent', svgevents: 'Event',
-        textevent: 'TextEvent', touchevent: 'TouchEvent', uievent: 'UIEvent', uievents: 'UIEvent'
+        textevent: 'TextEvent', uievent: 'UIEvent', uievents: 'UIEvent'
     };
     Document.prototype.createEvent = function (name) {
         var C = g[EVENT_INTERFACES[String(name).toLowerCase()]];

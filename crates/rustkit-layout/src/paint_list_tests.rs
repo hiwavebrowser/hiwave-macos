@@ -1827,6 +1827,7 @@ fn a_new_web_font_set_invalidates_text_measurements() {
         &[rustkit_text::webfonts::WebFontFace {
             family: "TextMeasureMemoTestFace".into(),
             weight: 400,
+            weights: None,
             italic: false,
             data: std::sync::Arc::new(vec![0u8; 64]),
             unicode_range: Vec::new(),
