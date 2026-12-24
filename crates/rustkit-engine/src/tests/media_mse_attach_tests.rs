@@ -108,12 +108,14 @@ impl Page {
     }
 
     /// Run an oracle case (an async function body taking `AV`) to its result, pumping the
-    /// live loop for up to 10 s.
+    /// live loop for up to a minute (a case that never ends fails; a slow machine does not).
     pub(crate) fn case(&mut self, body: &str) -> serde_json::Value {
-        self.case_within(body, 10)
+        self.case_within(body, 60)
     }
 
-    /// [`Page::case`], pumping for up to `secs`.
+    /// [`Page::case`], pumping for up to `secs`. Each turn gives the page the real time since the last,
+    /// as the app does. With a fixed 16 ms a turn the media fell behind `performance.now()`, which is real
+    /// time, on a busy machine: 4 s of media took 8.7 s, and 35.7 s with 35 ms added to each turn.
     pub(crate) fn case_within(&mut self, body: &str, secs: u64) -> serde_json::Value {
         let script = format!(
             "window.__out = undefined; (async (AV) => {{ {body} }})({AV:?}).then(\
@@ -124,8 +126,10 @@ impl Page {
             .execute_script(self.view, &script)
             .expect("case");
         let started = std::time::Instant::now();
+        let mut clock = crate::page_protocol::LiveClock::new(started);
         while started.elapsed() < std::time::Duration::from_secs(secs) {
-            self.rt.block_on(self.engine.pump_live(self.view, 16));
+            let elapsed = clock.turn(std::time::Instant::now());
+            self.rt.block_on(self.engine.pump_live_real(self.view, elapsed));
             if self.read("window.__out !== undefined") == "true" {
                 let out = self.read("window.__out");
                 return serde_json::from_str(&out).expect("case result");

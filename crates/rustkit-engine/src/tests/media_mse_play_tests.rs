@@ -159,10 +159,12 @@ fn it_plays_through_to_the_end_of_stream() {
         assert_eq!(got[key], want[key], "{key}: {got:#}");
     }
     assert!(timeupdate_before_pause(&got["log"]), "{got:#}");
-    // 4.05 s of media at rate 1 (Chrome 4.1 s); the upper bound leaves room for a
-    // loaded runner (rule 7).
+    // 4.05 s of media at rate 1 (Chrome 4.1 s) is not played faster than that. How much
+    // slower is the machine's part: the events and the end position above are the media's, and
+    // `ended` has to come within 8 s of page time (so half speed fails).
     let took = got["took_s"].as_f64().unwrap();
-    assert!((3.8..8.0).contains(&took), "took {took} s");
+    println!("4.05 s of media took {took} s");
+    assert!(took >= 3.8, "took {took} s");
 }
 
 const PLAY_STARVE: &str = r#"
