@@ -2373,11 +2373,13 @@ fn create_flex_item<'a>(
         // height) and inflated the header to 53 against Chrome's 41.
         0.0
     } else if main_axis == Axis::Horizontal
-        && row_replaced_ratio(layout_box).is_some()
+        && (row_replaced_ratio(layout_box).is_some() || is_empty_video(layout_box))
     {
         // IMG1: a row image's height follows its used width through its
         // ratio (`aspect_ratio_cross`); its natural height is not a floor
         // (a 400x200 image shrunk to 300 wide is 150 tall in Chrome 148).
+        // Nor is a `<video>`'s 150 before its media: stretched in a 100px
+        // row it is 100 tall. (`<audio controls>` keeps its 54.)
         0.0
     } else {
         intrinsic_cross + cross_pb
@@ -3744,6 +3746,12 @@ fn aspect_ratio_cross(item: &FlexItem) -> Option<f32> {
     } else {
         ((width - main_pb).max(0.0) / ratio) + cross_pb
     })
+}
+
+/// A `<video>` with no media yet and no poster: 300x150 and no ratio.
+fn is_empty_video(b: &crate::LayoutBox) -> bool {
+    matches!(&b.box_type, crate::BoxType::Image { url, .. }
+        if url.strip_prefix(crate::NO_RATIO_KEY_PREFIX).is_some_and(|k| k.starts_with("video:")))
 }
 
 /// The ratio that gives an auto-height replaced box its height from its used width in a row: its
