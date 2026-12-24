@@ -36,6 +36,9 @@
 #   - a running smoke's shards go before every other job (next_job);
 #   - none starts while less than DISK_BUILD_MIN_GB is free (limits.env; a smoke's shard: DISK_SHARD_MIN_GB): it keeps its
 #     place in the queue instead of starting and giving up;
+#   - none starts less than LANES_START_GAP_S after the last one, and no full check (smk-pr*) while LANES_FULL_CHECKS_MAX of
+#     them run: other jobs go past it then. A running smoke's shards are free of both (limits.env);
+#   - none starts while a serial job that needs a quiet machine waits or runs (quiet.sh, through gate.smoke);
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
@@ -222,11 +225,23 @@ adopt() {   # after a restart: keep the slot of a job an earlier runner started,
 # newest, and waited behind 50 others on 2026-12-22). smoke.py shard_name.
 SHARD_RE='^smoke[0-9]+-[0-9a-f]+-[0-9a-f]+-.+-s[0-9]+$'
 is_shard() { [[ $1 =~ $SHARD_RE ]]; }
-next_job() {   # the oldest queued shard, else the oldest job
-  local f first=""
+is_full() { [[ $1 =~ ^smk-pr[0-9]+- ]]; }   # a full check: its build and suites (smoke_poll.py job_name); its window is a serial job
+full_high() {   # as many full checks run as may
+  local n k=0
+  for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do is_full "$n" && k=$((k + 1)); done
+  [ "$k" -ge "${LANES_FULL_CHECKS_MAX:-3}" ]
+}
+just_started() {   # the last job (shards apart) started a moment ago; a file, so a restarted runner knows it too
+  local t; t=$(date -r "$Q/last-start" +%s 2>/dev/null) || return 1
+  [ $(($(date +%s) - t)) -lt "${LANES_START_GAP_S:-90}" ]
+}
+next_job() {   # the oldest queued shard, else the oldest job that may run beside what runs
+  local f first="" full=""
+  full_high && full=1
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     is_shard "$(basename "$f" .cmd)" && { echo "$f"; return 0; }
+    [ -n "$full" ] && is_full "$(basename "$f" .cmd)" && continue
     [ -n "$first" ] || first=$f
   done < <(ls -tr "$Q"/*.cmd 2>/dev/null)
   [ -n "$first" ] && echo "$first"
@@ -251,10 +266,12 @@ said=""
 while :; do
   legacy_queue_check
   reap
+  export_limits
   next=$(next_job)
+  [ -z "$next" ] && full_high && ls "$Q"/smk-pr*.cmd >/dev/null 2>&1 && [ "$said" != full ] && { log "holding: ${LANES_FULL_CHECKS_MAX:-3} full checks run"; said=full; }
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
-    timed_holds && why="a timed run holds or waits for the machine"
+    timed_holds && why="a timed run or a job that needs a quiet machine holds or waits for it"
     if [ -z "$why" ] && gate_job_running; then
       if wanted=$(gate_wanted); then
         next=$wanted; log "gate job $GATE_JOB waits on lane job $(basename "$next" .cmd): starting it"
@@ -262,8 +279,9 @@ while :; do
         why="gate job $GATE_JOB is running"
       fi
     fi
+    [ -z "$why" ] && ! is_shard "$(basename "$next" .cmd)" && just_started && why="the last job started less than ${LANES_START_GAP_S:-90} s ago"
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
-    [ -z "$why" ] && { export_limits; why=$(disk_low "$(basename "$next" .cmd)"); }
+    [ -z "$why" ] && why=$(disk_low "$(basename "$next" .cmd)")
     if [ -n "$why" ]; then
       [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
     else
@@ -275,6 +293,7 @@ while :; do
       LANE_SLOT=$slot nice -n 10 bash "$HERE/lane_job.sh" "$R/$name.cmd" >> "$D/$name.log" 2>&1 &
       PID_OF[$slot]=$!; NAME_OF[$slot]=$name
       echo "$slot $!" > "$R/$name.pid"
+      is_shard "$name" || : > "$Q/last-start"
       log "run $name slot $slot pid $!"
       continue
     fi
