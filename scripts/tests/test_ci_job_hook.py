@@ -249,6 +249,64 @@ class Hook(unittest.TestCase):
         self.assertIn("FORCED", self.log())
         self.assertEqual(self.lock("ci.yield."), [])
 
+    # -- one CI job at a time while a full check runs ----------------------------------------------------------------
+    def running(self, k="8.other"):
+        f = self.locks / ("ci.busy." + k)
+        f.write_text("x\n")
+        return f
+
+    def test_beside_a_full_check_a_second_job_waits_for_the_first(self):
+        self.mark("gate.full")
+        other = self.running()
+        p = self.start()
+        self.assertTrue(self.waits(p))
+        self.assertEqual((self.lock("ci.busy."), self.lock("ci.waiting."), len(self.lock("ci.yield."))), (["ci.busy.8.other"], [], 1))
+        other.unlink()
+        self.assertTrue(self.finishes(p))
+        self.assertEqual((self.lock("ci.busy."), self.lock("ci.yield.")), (["ci.busy.7.build"], []))
+        self.assertRegex(self.log(), r"waits for CI job other: a full check runs[\s\S]*started after waiting")
+
+    def test_without_a_full_check_or_with_a_dead_one_both_run(self):
+        self.running()
+        self.assertTrue(self.finishes(self.start(), 3))
+        self.mark("gate.full", pid=self.dead_pid())
+        self.assertTrue(self.finishes(self.start(GITHUB_JOB="b2"), 3))
+
+    def test_the_first_job_starts_at_once_and_one_that_only_waits_does_not_count(self):
+        self.mark("gate.full")
+        (self.locks / "ci.busy.8.other").write_text("x\n")
+        (self.locks / "ci.yield.8.other.1").write_text("x\n")
+        self.assertTrue(self.finishes(self.start(), 3))
+
+    def test_after_ten_minutes_it_goes_ahead_and_says_so(self):
+        self.mark("gate.full")
+        self.running()
+        self.assertTrue(self.finishes(self.start(CI_TURN_S=1), 6))
+        self.assertEqual(self.lock("ci.busy."), ["ci.busy.7.build", "ci.busy.8.other"])
+        self.assertIn("goes ahead beside CI job other after", self.log())
+        self.assertNotIn("FORCED", self.log())
+
+    def test_a_timed_run_that_begins_meanwhile_is_still_waited_for(self):
+        self.mark("gate.full")
+        self.running()
+        busy = self.mark("gate.busy")
+        p = self.start(CI_TURN_S=0)
+        self.assertTrue(self.waits(p, 2.5))
+        busy.unlink()
+        self.assertTrue(self.finishes(p))
+
+    def test_two_that_wait_start_one_after_the_other(self):
+        self.mark("gate.full")
+        other = self.running()
+        ps = [self.start(GITHUB_JOB=j) for j in ("a", "b")]
+        self.assertTrue(self.waits(ps[0]))
+        other.unlink()
+        end = time.time() + 15
+        while time.time() < end and all(p.poll() is None for p in ps):
+            time.sleep(0.05)
+        self.assertTrue(self.waits(next(p for p in ps if p.poll() is None)), "both started")
+        self.assertEqual(len(self.lock("ci.busy.")), 1)
+
     # -- job completed ---------------------------------------------------------------------------------------------
     def test_job_completed_takes_ci_busy_down(self):
         self.assertTrue(self.finishes(self.start(), 3))

@@ -92,6 +92,24 @@ class LanesYieldToGate(unittest.TestCase):
         p = self.queue / "lanes" / "lanes.log"
         return p.read_text() if p.exists() else ""
 
+    def test_a_running_full_check_is_named_for_the_ci_runners_and_a_worker_job_is_not(self):
+        share = self.tmp / "share"
+        share.mkdir()
+        self.start()
+        self.assertTrue(self.started(15))
+        self.assertFalse((share / "gate.full").exists())
+        (self.queue / "lanes" / "smk-pr1-0123abcd.cmd").write_text("sleep 8\n")
+        end = time.time() + 30
+        while time.time() < end and not (share / "gate.full").exists():
+            time.sleep(0.2)
+        name, _, pid = (share / "gate.full").read_text().split()
+        self.assertEqual(name, "smk-pr1-0123abcd")
+        os.kill(int(pid), 0)   # what the hook looks for
+        end = time.time() + 30
+        while time.time() < end and (share / "gate.full").exists():
+            time.sleep(0.2)
+        self.assertFalse((share / "gate.full").exists())
+
     def test_no_lane_job_starts_while_the_smokes_window_holds_gate_smoke(self):
         share = self.tmp / "share"
         share.mkdir()
