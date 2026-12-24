@@ -124,7 +124,7 @@ fn a_page_still_goes_to_web_urls() {
     assert_eq!(outcome, NavOutcome::Followed);
     assert_eq!(loads, vec!["url http://127.0.0.1/next".to_string()]);
     assert!(told);
-    assert_eq!(tab, "http://127.0.0.1/next");
+    assert_eq!(tab, PAGE, "the tab is at its document's URL until the next one is there");
 }
 
 /// The address bar, a menu, the command palette, the tab strip and session

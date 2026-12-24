@@ -35,6 +35,9 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadState {
     Started,
+    /// The load has its page, which replaces the one before it as soon as
+    /// it is parsed.
+    Committed,
     Complete,
     Failed { error: String },
 }
@@ -790,7 +793,9 @@ impl EndpointSide {
                 engine.clear_cookies();
             }
             PageCmd::SetStorageTab { tab } => {
-                engine.set_storage_tab(self.view, tab);
+                if engine.set_storage_tab(self.view, tab) {
+                    engine.empty_view(self.view);
+                }
             }
             PageCmd::Close => {
                 if let Err(e) = engine.destroy_view(self.view) {
@@ -1155,6 +1160,12 @@ impl EndpointSide {
     async fn load_yielding(&mut self, engine: &mut Engine, url: Url, nav_id: u64, serve: bool) {
         let view = self.view;
         let wake = self.wake_window;
+        // Whose document is on screen while this load goes on. The window
+        // drops what an older navigation said once it has asked for a newer
+        // one, so it may not have heard.
+        if let Some(url) = engine.get_url(view) {
+            let _ = self.events.send(PageEvent::Url { url, nav_id });
+        }
         let failed = {
             // The load borrows the engine; this half is shared between the
             // safe points (inside a poll) and the loop below (between
@@ -1275,8 +1286,8 @@ impl EndpointSide {
         if !control.end_uncommitted(nav_id) {
             return;
         }
-        // The address bar went to the URL that failed. The document on
-        // screen is still the committed one; show its URL again.
+        // The document on screen is still the committed one, and so is its
+        // URL, whatever the bar showed meanwhile.
         if let Some(url) = engine.get_url(self.view) {
             let _ = self.events.send(PageEvent::Url { url, nav_id });
         }
@@ -2205,16 +2216,18 @@ fn forward_events(
     let mut pending = Vec::new();
     while let Ok(event) = rx.try_recv() {
         let mapped = match event {
-            EngineEvent::NavigationStarted { url, .. } => vec![
+            // No URL: the document on screen is still the one before.
+            EngineEvent::NavigationStarted { .. } => vec![PageEvent::LoadState {
+                state: LoadState::Started,
+                nav_id,
+            }],
+            EngineEvent::NavigationCommitted { url, .. } => vec![
+                PageEvent::Url { url, nav_id },
                 PageEvent::LoadState {
-                    state: LoadState::Started,
+                    state: LoadState::Committed,
                     nav_id,
                 },
-                PageEvent::Url { url, nav_id },
             ],
-            EngineEvent::NavigationCommitted { url, .. } => {
-                vec![PageEvent::Url { url, nav_id }]
-            }
             EngineEvent::PageLoaded { url, title, .. } => {
                 let mut out = Vec::new();
                 if let Some(text) = title {
@@ -2227,18 +2240,16 @@ fn forward_events(
                 });
                 out
             }
-            EngineEvent::NavigationFailed { url, error, .. } => {
+            // No URL, as at the start: the one that failed has no document.
+            EngineEvent::NavigationFailed { error, .. } => {
                 if *failed_nav == nav_id && nav_id != 0 {
                     Vec::new()
                 } else {
                     *failed_nav = nav_id;
-                    vec![
-                        PageEvent::Url { url, nav_id },
-                        PageEvent::LoadState {
-                            state: LoadState::Failed { error },
-                            nav_id,
-                        },
-                    ]
+                    vec![PageEvent::LoadState {
+                        state: LoadState::Failed { error },
+                        nav_id,
+                    }]
                 }
             }
             EngineEvent::TitleChanged { title, .. } => {

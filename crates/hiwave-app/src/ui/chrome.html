@@ -3130,6 +3130,36 @@
             border-color: var(--accent);
         }
 
+        /* The saved cookies are in use elsewhere: a bar under the toolbar, never modal. */
+        .cookie-notice {
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            max-width: 640px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+            color: var(--text-primary);
+            font-size: 13px;
+            z-index: 228;
+        }
+
+        .cookie-notice button {
+            padding: 5px 10px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 12px;
+        }
+
         /* Address Bar */
         .address-bar {
             flex: 1;
@@ -3816,6 +3846,10 @@
             </div>
 
             <div class="loading-indicator" id="loadingIndicator"></div>
+            <div class="cookie-notice hidden" id="cookieNotice" role="status">
+                <span id="cookieNoticeText"></span>
+                <button type="button" id="cookieNoticeClose" aria-label="Close">&times;</button>
+            </div>
         </div>
 
         <!-- Tab Actions Panel - horizontal bar for tab context actions -->
@@ -6257,6 +6291,27 @@
                 }
             },
 
+            // Another HiWave has the saved cookies ('held'), or let go of them after that was shown
+            // ('free').
+            showCookieNotice: function(what) {
+                const bar = document.getElementById('cookieNotice');
+                if (!bar || (what !== 'held' && what !== 'free')) return;
+                document.getElementById('cookieNoticeText').textContent = what === 'held'
+                    ? 'Another HiWave window has your saved cookies. You may look signed out here, and new sign-ins are not saved until it closes.'
+                    : 'Your saved cookies are back. Reload a page to be signed in there.';
+                if (bar.classList.contains('hidden')) {
+                    bar.classList.remove('hidden');
+                    expandChromePanel();
+                }
+            },
+
+            hideCookieNotice: function() {
+                const bar = document.getElementById('cookieNotice');
+                if (!bar || bar.classList.contains('hidden')) return;
+                bar.classList.add('hidden');
+                collapseChromePanel();
+            },
+
             updateShieldStats: function(stats) {
                 if (!stats) return;
                 shieldEnabled = stats.enabled !== false;
@@ -6554,6 +6609,7 @@
                 history: v => hiwaveChrome.updateHistory(v),
                 downloads: v => hiwaveChrome.updateDownloads(v),
                 blocklist: v => hiwaveChrome.updateBlocklist(v),
+                cookies: v => hiwaveChrome.showCookieNotice(v),
             };
             const STATE_MIN_INTERVAL_MS = 200;
             // The clock the spacing is measured on: the wall clock, or a
@@ -6733,6 +6789,11 @@
             event.stopPropagation();
             hideShieldPanel();
             toggleShield();
+        });
+
+        document.getElementById('cookieNoticeClose').addEventListener('click', (event) => {
+            event.stopPropagation();
+            hiwaveChrome.hideCookieNotice();
         });
 
         // Zoom indicator - click to reset zoom

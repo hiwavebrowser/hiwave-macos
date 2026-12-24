@@ -228,18 +228,33 @@ pub fn close_storage_tab(app_tab: u64) {
 }
 /// SITE-STORAGE: keep `localStorage` in `dir` across restarts (`None`: memory only). An error
 /// (a damaged or unwritable file) leaves it in memory for this run; the file is not touched.
+/// IndexedDB uses disk only while `localStorage` holds the profile's lock: otherwise (another
+/// instance, a damaged file, no directory) its databases live in memory.
 pub fn set_site_storage_dir(dir: Option<&std::path::Path>) -> Result<(), String> {
-    web_storage::set_dir(dir)
+    let local = web_storage::set_dir(dir);
+    let idb_dir = match (&local, dir) {
+        (Ok(()), Some(dir)) => Some(dir.join("indexeddb")),
+        _ => None,
+    };
+    if let Err(e) = rustkit_idb::service::set_dir(idb_dir.as_deref()) {
+        tracing::warn!(error = %e, "IndexedDB files could not be opened; using memory");
+        let _ = rustkit_idb::service::set_dir(None);
+    }
+    local
 }
 /// SITE-STORAGE: "clear browsing data" for site data: every `localStorage` area, in memory and
 /// on disk. `Err` when the file could not be cleared; the caller must not report it cleared.
 pub fn clear_site_data() -> Result<(), String> {
-    web_storage::clear_all_local()
+    let local = web_storage::clear_all_local();
+    let idb = rustkit_idb::service::clear_all();
+    local.and(idb)
 }
 /// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
 /// off). `Err` when they are in use, by this process or another HiWave instance: they stay.
 pub fn delete_site_storage(dir: &std::path::Path) -> Result<(), String> {
-    web_storage::delete_dir_files(dir)
+    let local = web_storage::delete_dir_files(dir);
+    let idb = rustkit_idb::service::delete_files(&dir.join("indexeddb"));
+    local.and(idb)
 }
 /// SITE-STORAGE: wait (bounded) for queued `localStorage` writes to reach disk, before exit.
 pub fn flush_site_storage() -> bool {
@@ -367,6 +382,9 @@ mod script_error_detail;
 #[path = "tests/window_error_event_tests.rs"]
 mod window_error_event_tests;
 #[cfg(test)]
+#[path = "tests/focus_shown_tests.rs"]
+mod focus_shown_tests;
+#[cfg(test)]
 #[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
 #[cfg(test)]
@@ -381,6 +399,9 @@ mod inspector_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/inspector_engine_tests.rs"]
 mod inspector_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/xml_parser_tests.rs"]
+mod xml_parser_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/console_file_tests.rs"]
 mod console_file_tests;
@@ -453,6 +474,9 @@ mod script_net_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/worker_url_e2e_tests.rs"]
 mod worker_url_e2e_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/mixed_content_tests.rs"]
+mod mixed_content_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_module_tests.rs"]
 mod script_module_tests;
@@ -1320,6 +1344,9 @@ mod clipboard_edit_tests;
 #[path = "tests/app_bridge_tests.rs"]
 mod app_bridge_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/deep_markup_tests.rs"]
+mod deep_markup_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/deep_relayout_cost_tests.rs"]
 mod deep_relayout_cost_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1902,6 +1929,10 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// The document whose security the requests are held to: this one, or the https one above it.
+    document: Option<Url>,
+    /// The images asked for were picked from a `srcset` or a `<picture>`.
+    image_set: bool,
 }
 
 impl SubresourceReferrer {
@@ -1910,7 +1941,9 @@ impl SubresourceReferrer {
     fn get_for(&self, url: Url, destination: RequestDestination) -> Request {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
+            .container(rustkit_net::Container::Document(self.document.clone()))
             .destination(destination);
+        request.image_set = self.image_set;
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,
@@ -5307,6 +5340,19 @@ mod remote_font_tests;
 mod page_script_tests;
 
 
+
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/hit_rounded_corner_tests.rs"]
+mod hit_rounded_corner_tests;
+
+#[cfg(test)]
+#[path = "tests/clip_text_tests.rs"]
+mod clip_text_tests;
+
+// Needs Engine::create_headless_view.
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_value_pages_tests.rs"]
+mod css_value_pages_tests;
 
 #[cfg(test)]
 #[path = "tests/style_share_tests.rs"]

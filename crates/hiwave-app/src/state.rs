@@ -748,6 +748,10 @@ pub struct AppState {
     /// A selection has changed the model and the window still needs to show its page.
     pub(crate) tab_to_show: Option<TabId>,
 
+    /// The address a tab's bar shows while the page the user asked for is on its way; the tab's
+    /// own URL is its document's. Never saved. See [`AppState::shown_url`].
+    pub(crate) pending_urls: std::collections::HashMap<TabId, String>,
+
     /// Set when the saved session could not be read and could not be moved aside: saving is
     /// refused for the rest of the run, so the unreadable file is never overwritten.
     workspace_state_save_blocked: bool,
@@ -855,6 +859,7 @@ impl AppState {
             tab_select_pending: None,
             workspace_state_save_blocked: false,
             tab_selection_save_pending: std::cell::Cell::new(None),
+            pending_urls: Default::default(),
             tab_to_show: None,
             blocked_state_files,
             tab_zoom_levels: HashMap::new(),
@@ -1421,8 +1426,15 @@ impl AppState {
     /// (#1839 R2): every close of a tab comes through here.
     pub fn close_tab(&mut self, id: TabId) -> HiWaveResult<()> {
         self.shell.close_tab(id)?;
+        self.pending_urls.remove(&id);
         crate::tab_storage_closed(id.0);
         Ok(())
+    }
+
+    /// The address the bar shows for a tab: the one the user asked for while it is on its way,
+    /// else its document's.
+    pub(crate) fn shown_url(&self, tab: &hiwave_core::types::TabInfo) -> String {
+        self.pending_urls.get(&tab.id).cloned().unwrap_or_else(|| tab.url.to_string())
     }
 
     pub(crate) fn take_selected_tab_url(&mut self, id: u64) -> Option<String> {
@@ -1430,7 +1442,7 @@ impl AppState {
             return None;
         }
         self.tab_to_show = None;
-        self.shell.get_active_tab().filter(|tab| tab.id.0 == id).map(|tab| tab.url.to_string())
+        self.shell.get_active_tab().filter(|tab| tab.id.0 == id).map(|tab| self.shown_url(tab))
     }
 
     pub fn save_workspace_state(&self) -> HiWaveResult<()> {
