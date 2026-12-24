@@ -42,6 +42,44 @@ class Config(unittest.TestCase):
         self.assertTrue(b.members[0].tip)
         self.assertEqual(b.rw_set, "smoke")   # the full real-window set has its own nightly
 
+    ENTRY = ('[[value]]\ncase = "x/one"\nfrom = 68.8542\nto = 98.4375\nmerge = 7\n'
+             'why = "https://github.com/hiwavebrowser/hiwave-macos/pull/7#issuecomment-1"\n')
+
+    def test_an_accepted_wpt_value_comes_from_the_commit_under_test_and_never_from_the_machine(self):
+        with tempfile.TemporaryDirectory() as d:
+            git(d, "init", "-q"); f = Path(d) / tip.ACCEPTED; f.parent.mkdir(parents=True)
+            git(d, "commit", "-q", "--allow-empty", "-m", "none")
+            f.write_text(self.ENTRY)   # only in the checkout: by hand
+            self.assertEqual(tip.accepted_values(Path(d), "HEAD"), [])
+            git(d, "add", tip.ACCEPTED); git(d, "commit", "-q", "-m", "one")
+            got = tip.accepted_values(Path(d), "HEAD")
+            b = config.parse(tip.config_text(26122122, 265, A, B, C, "/nonexistent/wt", {"engine": 3801}, True, got))
+            self.assertEqual(b.accepted_moves, [config.AcceptedMove("x/one", 68.8542, 98.4375, got[0]["why"])])
+            self.assertEqual((b.stages_skip, b.floors), (list(tip.DAY_SKIP), {"engine": 3801}))
+            for bad in (self.ENTRY.replace("merge = 7\n", ""), self.ENTRY.replace("#issuecomment-1", ""), self.ENTRY + 'note = "x"\n'):
+                f.write_text(bad); git(d, "commit", "-qam", "bad")
+                with self.assertRaisesRegex(RuntimeError, "why"):
+                    tip.accepted_values(Path(d), "HEAD")
+
+    def test_only_the_exact_new_value_passes_and_the_run_names_what_it_used(self):
+        import parse
+        v = {"case": "x/one", "from": 68.8542, "to": 98.4375, "merge": 7, "why": "https://github.com/o/r/pull/7#issuecomment-1"}
+        b = config.parse(tip.config_text(26122122, 265, A, B, C, "/nonexistent/wt", {"engine": 3801}, True, [v]))
+        wpt = lambda pct: {"cases": [{"id": "x/one", "status": "FAIL", "diff_pct": pct}]}
+        with tempfile.TemporaryDirectory() as d:
+            ctx = types.SimpleNamespace(batch=b, dir=Path(d), note=lambda *_: None, log=lambda *_: None)
+            info = {"number": 26122122, "good": 265, "base": A, "head": C, "landings": [], "day": True, "wall_s": 60, "red": [], "not_run": [],
+                    "result": "GREEN", "accepted": [v]}
+            (Path(d) / "times.txt").write_text("[00:00:00] GATE START\n")
+            for pct, bad, words in ((98.4375, 0, "used"), (98.5, 1, "not used by this run"), (90.0, 1, "not used by this run"), (68.8542, 0, "not used by this run")):
+                g = parse.wpt_gate(wpt(68.8542), wpt(pct), accepted=b.accepted_moves)
+                self.assertEqual((g["bad"], stages.wpt_judge(ctx, g)), (bad, not bad))
+                self.assertIn("x/one: 68.8542 -> 98.4375, merge #7, %s: %s\n" % (v["why"], words), tip.report(Path(d), None, info, {}))
+                self.assertEqual(tip.accepted_words(Path(d)), "; 1 accepted WPT value used" if words == "used" else "")
+
+    def test_the_accepted_values_in_the_repository_are_well_formed(self):
+        self.assertIsInstance(tip.accepted_values(GATE.parents[1], "HEAD"), list)
+
     def test_the_day_run_leaves_out_the_campaign_and_the_board(self):
         night, day = ([n for n, _, _ in stages.stages(batch(d))] for d in (False, True))
         self.assertEqual([n for n in night if n not in day], ["campaign", "board"])
