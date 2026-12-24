@@ -211,3 +211,53 @@ fn the_native_id_and_class_setters_update_what_depends_on_them() {
         r.join('|')"#);
     assert_eq!(got, "true|true|true|true|true|1|true|true|true|true|0|false");
 }
+
+/// Throwaway: ns a call, one line per operation. RUN with --ignored --nocapture.
+#[test]
+#[ignore]
+fn slot_bench() {
+    const OPS: &[(&str, &str)] = &[
+        ("id", "x = r.id"), ("className=", "r.className = 'row'"), ("getAttribute", "x = r.getAttribute('data-i')"),
+        ("nodeType", "x = r.nodeType"), ("parentNode", "x = r.parentNode"), ("firstChild", "x = root.firstChild"),
+        ("children", "x = root.children"), ("createElement", "x = document.createElement('div')"),
+        ("create+append+remove", "x = document.createElement('div'); root.appendChild(x); root.removeChild(x)"),
+        ("Object.keys 5", "x = Object.keys(o5)"), ("Object.keys 50", "x = Object.keys(o50)"), ("spread 5", "x = { ...o5 }"),
+        ("for in 5", "for (var k in o5) x = k"), ("proxy get", "x = p.a"), ("proxy get, trap", "x = q.a"),
+        ("proxy set", "p.a = i"), ("proxy has", "x = 'a' in p"), ("symbol get", "x = o5[S]"),
+        ("keys of a node", "x = Object.keys(r)"), ("own symbols", "x = Object.getOwnPropertySymbols(o5)"),
+        ("inherited get, many names", "x = d[ks[i & 7]]"), ("missing get, many names", "x = d[ms[i & 7]]"), ("missing has, many names", "x = ms[i & 7] in d"),
+        ("set, many names", "d[ms[i & 7]] = i; delete d[ms[i & 7]]"),
+        ("control: add", "x = i + 1"), ("control: named get", "x = o5.c"), ("control: call", "x = f(i)"), ("control: string", "x = 'k' + i"),
+    ];
+    extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    }
+    // Instructions and cycles of this process (rusage_info_v4: 16 bytes of uuid, then u64 fields).
+    fn work() -> (f64, f64) {
+        let mut b = [0u64; 64];
+        // SAFETY: the buffer is larger than rusage_info_v4 (296 bytes).
+        assert_eq!(unsafe { proc_pid_rusage(std::process::id() as i32, 4, b.as_mut_ptr()) }, 0);
+        (b[31] as f64, b[32] as f64)
+    }
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body><div id=root><p id=a class=row data-i=5>hello</p><p>two</p></div></body></html>").unwrap())).unwrap();
+    b.evaluate("var root = document.getElementById('root'), r = document.getElementById('a'), x = 0, S = Symbol('s'), o5 = { a: 1, b: 2, c: 3, d: 4, e: 5 }, o50 = {}; \
+        o5[S] = 1; for (var i = 0; i < 50; i++) o50['k' + i] = i; var p = new Proxy({ a: 1 }, {}), q = new Proxy({ a: 1 }, { get: function (t, k) { return t[k]; } });function f(n) { return n; } \
+        var ks = [], ms = [], g = {}; for (var i = 0; i < 8; i++) { ks.push('in' + i); ms.push('no' + i); g['in' + i] = i; } var d = Object.create(Object.create(Object.create(g))); 1").unwrap();
+    for (name, op) in OPS {
+        let script = format!("(function(){{ for (var i = 0; i < 20000; i++) {{ {op} }} return 'ok' }})()");
+        let (mut ns, mut ins, mut cyc) = (f64::MAX, f64::MAX, f64::MAX);
+        for _ in 0..7 {
+            b.sweep_nodes();
+            let (i0, c0) = work();
+            let t = std::time::Instant::now();
+            b.evaluate(&script).unwrap();
+            let e = t.elapsed().as_nanos() as f64;
+            let (i1, c1) = work();
+            ns = ns.min(e / 20000.0);
+            ins = ins.min((i1 - i0) / 20000.0);
+            cyc = cyc.min((c1 - c0) / 20000.0);
+        }
+        println!("BENCH|{name}|{ns:.1}|{ins:.1}|{cyc:.1}");
+    }
+}
