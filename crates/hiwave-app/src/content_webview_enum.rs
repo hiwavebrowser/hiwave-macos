@@ -65,6 +65,12 @@ impl ContentWebViewOps for ContentWebView {
             ContentWebView::RustKit(v) => v.set_storage_tab(tab),
         }
     }
+
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        match self {
+            ContentWebView::RustKit(v) => v.load_asked_by(url, by),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

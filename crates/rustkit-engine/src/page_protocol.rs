@@ -116,6 +116,11 @@ pub enum PageCmd {
     SetStorageTab {
         tab: u64,
     },
+    /// Who asked for `url`, queued ahead of its [`Self::Navigate`] ([`crate::Engine::load_asked_by`]).
+    LoadAskedBy {
+        url: Url,
+        by: crate::AskedBy,
+    },
     /// Destroy the view.
     Close,
     /// One live-loop turn.
@@ -412,6 +417,8 @@ pub enum PageEvent {
         post: Option<crate::OpenPost>,
         nav_id: u64,
     },
+    /// The page has a file to save: a link with `download`, or a navigation answered with one.
+    Download(crate::PageDownload),
     Focused(bool),
     /// Whether the focused element is a text field, sent with `Focused`.
     TextFocused(bool),
@@ -790,6 +797,7 @@ impl EndpointSide {
             PageCmd::ClearCookies => {
                 engine.clear_cookies();
             }
+            PageCmd::LoadAskedBy { url, by } => engine.load_asked_by(self.view, &url, by),
             PageCmd::SetStorageTab { tab } => {
                 if engine.set_storage_tab(self.view, tab) {
                     engine.empty_view(self.view);
@@ -1422,6 +1430,9 @@ impl EndpointSide {
     /// The same-thread window sends [`PageInput::TakeNavigation`] and
     /// would otherwise see an empty queue.
     fn report_script_navigation(&mut self, engine: &mut Engine) {
+        for download in engine.take_downloads(self.view) {
+            self.emit(PageEvent::Download(download));
+        }
         if !self.wake_window {
             return;
         }
@@ -2190,6 +2201,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
         | PageCmd::SetStorageTab { .. }
+        | PageCmd::LoadAskedBy { .. }
         | PageCmd::LoadHtml { .. }
         | PageCmd::Stop { .. }
         | PageCmd::Reload { .. }
@@ -2278,7 +2290,6 @@ fn forward_events(
             }
             EngineEvent::ConsoleMessage { .. }
             | EngineEvent::ViewResized { .. }
-            | EngineEvent::DownloadStarted { .. }
             | EngineEvent::ImageLoaded { .. }
             | EngineEvent::ImageError { .. }
             | EngineEvent::FaviconDetected { .. } => Vec::new(),

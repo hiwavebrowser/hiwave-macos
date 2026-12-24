@@ -148,9 +148,11 @@ class Fixture:
             def log_message(self, *args):
                 pass
 
-            def send(self, code, ctype, body):
+            def send(self, code, ctype, body, **headers):
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
+                for name, value in headers.items():
+                    self.send_header(name.replace("_", "-"), value)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -162,6 +164,39 @@ class Fixture:
                 url = urllib.parse.urlparse(self.path)
                 if url.path == "/beacon":
                     return self.send(200, "text/plain", fixture.reply)
+                if url.path == "/dl1_file":
+                    how = {"attached": 'attachment; filename="dl1 by header.txt"',
+                           "hostile": 'attachment; filename="../../.dl1\u202etxt.command"'.encode().decode("latin-1")}.get(url.query)
+                    how = {"Content_Disposition": how} if how else {}
+                    return self.send(200, "text/plain", ("dl1 " + url.query).encode(), **how)
+                if url.path == "/dl3_clip.mp4":
+                    clip = (PAGES.parents[2] / "fixtures/media/color-steps.mp4").read_bytes()
+                    m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+                    if not m:
+                        return self.send(200, "video/mp4", clip, Accept_Ranges="bytes")
+                    with fixture.lock:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/dl3_clip.mp4 range"))
+                    first, last = int(m.group(1)), min(int(m.group(2) or len(clip) - 1), len(clip) - 1)
+                    return self.send(206, "video/mp4", clip[first:last + 1], Accept_Ranges="bytes",
+                                     Content_Range="bytes %d-%d/%d" % (first, last, len(clip)))
+                if url.path == "/dl1_big.zip":
+                    # `size` bytes, `rate` a second, and the connection dropped after `cut` of them.
+                    ask = {k: int(v[0]) for k, v in urllib.parse.parse_qs(url.query).items() if v[0].isdigit()}
+                    size, rate, cut = ask["size"], ask.get("rate"), ask.get("cut", ask["size"])
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(size))
+                    self.end_headers()
+                    sent, block = 0, b"z" * 65536
+                    try:
+                        while sent < cut:
+                            sent += self.wfile.write(block[:cut - sent])
+                            if rate:
+                                time.sleep(len(block) / rate)
+                    except OSError:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/dl1-closed-by-app"))
+                    self.close_connection = True
+                    return
                 if url.path.startswith("/dt1/"):
                     kind = url.path[5:]
                     ctype = {"text": "text/plain", "image": "image/png", "zip": "application/zip"}[kind]
@@ -1630,8 +1665,174 @@ class Driver:
             time.sleep(0.2)
         self.expect(c, "the saved tab holds the URL the chrome asked for", target in urls, "tab urls %s" % urls)
 
+    def dl1_links(self):
+        """A click on `<a download>` and one on a link answered with an attachment each save a file in Downloads; the page stays, and a second save keeps the first."""
+        c = "dl1_links"
+        if not self.open_page(c, "dl1_links.html"):
+            return
+        self.fixture.wait("beacon?dl1-ready", 10, self.since)
+        if not self.can_input:
+            return self.not_run(c, "a click saves a file", self.why_not("Accessibility"))
+        time.sleep(1)
+        pid = self.app.proc.pid
+        # The app runs with HOME set to the profile: this is not the person's folder.
+        folder = self.app.profile / "Downloads"
+        w, h = self.centre()
+        for y, name, text, what in [
+                (h * 0.6, "_dl1 by attribute.txt", "dl1 plain", "a download link"),
+                (h * 1.6, "dl1 by header.txt", "dl1 attached", "a link answered with an attachment"),
+                (h * 0.6, "_dl1 by attribute (1).txt", "dl1 plain", "the first link again")]:
+            log_from = len(self.app.log_text())
+            self.hw("click", pid, w, y)
+            done = self.app.wait_log(r"Download completed", 10, log_from)
+            got = (folder / name).read_text() if (folder / name).is_file() else None
+            self.expect(c, "%s saves its file" % what, bool(done) and got == text,
+                        "%r in %s" % (got, sorted(p.name for p in folder.glob("*")) if folder.is_dir() else "no Downloads folder"))
+        first = folder / "_dl1 by attribute.txt"
+        mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", str(first)], capture_output=True, text=True).stdout
+        self.expect(c, "the file is marked as come from the web", "HiWave" in mark, mark.strip())
+        self.expect(c, "no part file is left", not list(folder.glob("*.hwdownload")))
+        state = json.loads(self.app.state_file.read_text())
+        self.expect(c, "the Downloads list has the three", [d.get("status") for d in state.get("downloads", [])] == ["completed"] * 3,
+                    json.dumps(state.get("downloads"))[:240])
+        self.expect(c, "the tab is still on the page", any("dl1_links.html" in u for u in tab_urls(state)) and
+                    not any("dl1_file" in u for u in tab_urls(state.get("shell"))), str(tab_urls(state.get("shell"))))
+        self.capture(c, "after")
+
+    def dl2_open(self, c, link, chrome_js=None):
+        """A fresh app on dl2_link.html, whose whole page is the one link `link` (JSON: href, download, target, blob)."""
+        self.close_page()   # one app at a time: they would share the profile
+        page = "dl2_link.html?" + urllib.parse.quote(json.dumps(link))
+        env = {"HIWAVE_RUSTKIT_CHROME_EVAL": chrome_js} if chrome_js else None
+        if not self.open_page(c, page, env=env):
+            return None
+        self.fixture.wait("beacon?dl2-ready", 10, self.since)
+        if not self.can_input:
+            self.not_run(c, "a click saves a file", self.why_not("Accessibility"))
+            return None
+        time.sleep(1.5)
+        self.hw("click", self.app.proc.pid, *self.centre())
+        return self.app.profile / "Downloads"
+
+    @staticmethod
+    def names(folder):
+        return sorted(p.name for p in folder.glob("*")) + sorted(p.name for p in folder.glob(".*")) if folder.is_dir() else []
+
+    def dl2_items(self):
+        try:
+            return json.loads(self.app.state_file.read_text()).get("downloads", [])
+        except (FileNotFoundError, ValueError):
+            return []
+
+    def dl2_wait(self, status, timeout=15):
+        """The list's newest item once it has `status`."""
+        end = time.time() + timeout
+        while time.time() < end:
+            items = self.dl2_items()
+            if items and items[-1].get("status") == status:
+                return items[-1]
+            time.sleep(0.2)
+        return None
+
+    def dl3_direct(self):
+        """A click on a link straight to a video: the video plays in the tab, and nothing is saved."""
+        c = "dl3_direct"
+        folder = self.dl2_open(c, {"href": "/dl3_clip.mp4"})
+        if folder is None:
+            return
+        ranged = self.fixture.wait("/dl3_clip.mp4 range", 10, self.since)
+        self.expect(c, "the player asked for the video in ranges", ranged)
+        seen, (x, y) = [], self.centre()   # the page's middle is a little below the window's
+        for i in range(8):
+            shot = self.capture(c, "playing-%d" % i)
+            if shot:
+                column = [shot[0].getpixel((int(x * shot[1]), int(v * shot[1])))[:3] for v in range(int(y) - 30, int(y) + 110)]
+                bright = [q for q in column if max(q) - min(q) > 60]
+                seen.append(max(set(bright), key=bright.count) if bright else (0, 0, 0))
+            time.sleep(0.1)
+        # By which channels are strong, not how bright: controls that fade over a still picture only darken it.
+        colours = {tuple(v > 0.7 * max(p) for v in p) for p in seen if max(p) > 60}
+        if seen:
+            self.expect(c, "the video plays: its picture changes", len(colours) > 1, str(seen))
+        else:
+            self.not_run(c, "the video plays: its picture changes", self.why_not("Screen Recording"))
+        time.sleep(2)
+        self.expect(c, "nothing was saved", self.names(folder) == [] and self.dl2_items() == [], str(self.names(folder)))
+        urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
+        self.expect(c, "the tab is on the video", urls == ["/dl3_clip.mp4"], str(urls))
+        shot = self.capture(c, "video")
+        if shot is None:
+            return self.not_run(c, "the window shows the video on black", self.why_not("Screen Recording"))
+        img = shot[0]
+        black = sum(1 for p in img.resize((128, 83)).getdata() if max(p[:3]) < 24)
+        self.expect(c, "the window shows the video on black", black > 128 * 83 * 0.3 and
+                    len(img.resize((128, 83)).getcolors(maxcolors=100000)) > 10, "%d of %d black" % (black, 128 * 83))
+
+    def dl2_files(self):
+        """Downloads that end well: a blob: URL revoked at once, a hostile name, a 200 MB file, and a file in a new tab, which leaves no empty tab."""
+        c = "dl2_files"
+        big = 200 * 1024 * 1024
+        for what, link, name, size in [
+                ("a blob: URL revoked right after the click", {"blob": "a,b", "download": "export.csv"}, "export.csv", 3),
+                ("a hostile name", {"href": "/dl1_file?hostile"}, "_.._.dl1_txt.command", 11),
+                ("a large file", {"href": "/dl1_big.zip?size=%d" % big}, "dl1_big.zip", big),
+                ("a file in a new tab", {"href": "/dl1_file?attached", "target": "_blank"}, "dl1 by header.txt", 12)]:
+            folder = self.dl2_open(c, link)
+            if folder is None:
+                return
+            done = self.dl2_wait("completed", 60)
+            self.expect(c, "%s is saved whole, alone in the folder" % what,
+                        bool(done) and self.names(folder) == [name] and (folder / name).stat().st_size == size,
+                        "%s %s" % (self.names(folder), json.dumps(self.dl2_items())[:200]))
+            mode = (folder / name).stat().st_mode & 0o777 if (folder / name).is_file() else 0
+            self.expect(c, "%s: it is not executable, and is quarantined" % what, mode == 0o644 and "HiWave" in subprocess.run(
+                ["/usr/bin/xattr", "-p", "com.apple.quarantine", str(folder / name)], capture_output=True, text=True).stdout, oct(mode))
+            if link.get("target"):
+                time.sleep(2)
+                urls = tab_urls(json.loads(self.app.state_file.read_text())["shell"])
+                self.expect(c, "no tab is left for the file",
+                            [urllib.parse.urlparse(u).path for u in urls] == ["/dl2_link.html"], str(urls))
+                self.capture(c, "new-tab")
+
+    def dl2_ends(self):
+        """Downloads that end early: Cancel in the list, a connection lost half way, and quitting. None leaves a file."""
+        c = "dl2_ends"
+        slow = {"href": "/dl1_big.zip?size=50000000&rate=2000000"}
+        # Cancel by the list's own button, as the person presses it.
+        js = ("setInterval(function () { var b = document.querySelector('#rightDownloadsList [data-action=cancel]'); "
+              "if (b && !window.__pressed) { window.__pressed = setTimeout(function () { b.click(); }, 2500); } }, 200);")
+        folder = self.dl2_open(c, slow, js)
+        if folder is None:
+            return
+        self.expect(c, "while it arrives the name is held and the bytes are beside it",
+                    bool(self.dl2_wait("in_progress")) and self.names(folder) == ["dl1_big.zip", "dl1_big.zip.hwdownload"], str(self.names(folder)))
+        self.capture(c, "running")
+        self.expect(c, "Cancel ends it and removes both", bool(self.dl2_wait("cancelled")) and self.names(folder) == [], str(self.names(folder)))
+        self.expect(c, "Cancel closes the connection", self.fixture.wait("/dl1-closed-by-app", 5, self.since))
+
+        folder = self.dl2_open(c, {"href": "/dl1_big.zip?size=50000000&cut=20000000"})
+        failed = self.dl2_wait("failed")
+        self.expect(c, "a lost connection fails it, with a reason and no file", bool(failed) and bool(failed.get("error"))
+                    and self.names(folder) == [], "%s %s" % (json.dumps(failed), self.names(folder)))
+
+        folder = self.dl2_open(c, slow)
+        self.dl2_wait("in_progress")
+        proc = self.app.proc
+        # The item names the running program: "Quit HiWave" in the app bundle, the binary's name here.
+        _, menu = self.hw("menu", proc.pid, "HiWave", "?")
+        quit_item = next((i for i in menu.get("items", []) if i.startswith("Quit")), None)
+        code, pressed = self.hw("menu", proc.pid, "HiWave", quit_item or "Quit HiWave")
+        self.expect(c, "the menu's Quit was pressed while the file arrives", code == 0 and
+                    self.names(folder) == ["dl1_big.zip", "dl1_big.zip.hwdownload"], "%s %s" % (pressed, self.names(folder)))
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        self.expect(c, "quitting ends the app and leaves no part of the file", proc.poll() is not None and self.names(folder) == [],
+                    "exit %s, %s" % (proc.poll(), self.names(folder)))
+
     def dt1_types(self):
-        """A click on a link to a text file shows its text and one to an image shows it; a link to a zip leaves the page, in this tab or a new one, and the app goes on working."""
+        """A click on a link to a text file shows its text and one to an image shows it; a link to a zip leaves the page and no empty tab, and the app goes on working."""
         c = "dt1_types"
         for kind, target in [("text", ""), ("image", ""), ("zip", ""), ("zip", "_blank")]:
             what = kind + (" in a new tab" if target else "")
@@ -1655,7 +1856,7 @@ class Driver:
             else:
                 self.expect(c, "%s: the page is replaced" % what, not self.green_at(shot, w, h * 1.6))
             urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
-            self.expect(c, "%s: tabs" % what, len(urls) == (2 if target else 1), str(urls))
+            self.expect(c, "%s: one tab" % what, len(urls) == 1, str(urls))
             if kind == "zip" and not target:
                 self.hw("click", pid, w, h * 1.6)
                 self.expect(c, "zip: the page still works", self.fixture.wait("beacon?dt1-other", 5, self.since))
@@ -4035,7 +4236,8 @@ class Driver:
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
-              "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "a3_passthrough_click", "a3_dropdown_over_page",
+              "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "dl1_links", "dl2_files", "dl2_ends", "dl3_direct", "a3_passthrough_click",
+              "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",

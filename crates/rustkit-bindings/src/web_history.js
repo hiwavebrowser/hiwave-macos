@@ -253,7 +253,7 @@
     // What script's `link.click()` does once no listener cancelled it: the
     // nearest link up from the target is followed. A fragment of this
     // document is the same navigation the engine makes for the user's
-    // click; anything that opens elsewhere (target, download) is left. A
+    // click. A
     // form control between the target and the link has the click's
     // activation itself, so the link is not followed.
     var OWN_ACTIVATION = /^(button|input|select|textarea)$/;
@@ -263,7 +263,14 @@
             if (a.nodeType === 1 && OWN_ACTIVATION.test(a.localName)) return;
             a = a.parentNode;
         }
-        if (!a || a.hasAttribute('download')) return;
+        if (!a) return;
+        // `download`: the link's file is saved. A cross-origin link ignores the attribute and is
+        // followed, and its answer may still be an attachment (Chrome 148).
+        if (a.hasAttribute('download')) {
+            var file;
+            try { file = new URL(a.getAttribute('href'), openBase()).href; } catch (e) { return; }
+            if (!DOWNLOAD || DOWNLOAD(file, a.getAttribute('download'))) return;
+        }
         var where = (a.getAttribute('target') || '').toLowerCase();
         // Another target is a new tab, which needs a user activation (WINDOW-OPEN).
         // A `_blank` link gives no opener unless `rel=opener`; a named target does,
@@ -305,6 +312,8 @@
         var b = g.document && g.document.baseURI;
         return typeof b === 'string' && b ? b : hrefValue;
     }
+    var DOWNLOAD = g.__rustkit_download_request;
+    delete g.__rustkit_download_request;
     // `_self`, `_top` and `_parent` are this page (a top-level document's parent and
     // top are itself).
     function isSelfTarget(t) {
