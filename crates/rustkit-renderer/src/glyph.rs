@@ -574,6 +574,8 @@ pub struct GlyphCache {
     hold: bool,
     full: bool,
     color_full: bool,
+    /// Bytes of glyph bitmaps and cleared atlases written since [`begin_frame`](Self::begin_frame).
+    written: u64,
 }
 
 /// The largest glyph the atlas takes, in px a side.
@@ -756,6 +758,7 @@ impl GlyphCache {
             hold: false,
             full: false,
             color_full: false,
+            written: 0,
         })
     }
 
@@ -775,9 +778,19 @@ impl GlyphCache {
     /// handed out before is kept. For a frame drawn again from a known
     /// state (see `Renderer::execute`).
     pub fn start_over(&mut self, queue: &wgpu::Queue) {
-        Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
-        Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
+        self.written += Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
+        self.written += Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
         self.clear();
+    }
+
+    /// A frame starts: what it writes is counted from here.
+    pub(crate) fn begin_frame(&mut self) {
+        self.written = 0;
+    }
+
+    /// See [`FrameStats::glyph_bytes`](crate::FrameStats::glyph_bytes).
+    pub(crate) fn written(&self) -> u64 {
+        self.written
     }
 
     /// Whether a full atlas waits for [`make_room`](Self::make_room) or starts over by itself.
@@ -802,7 +815,7 @@ impl GlyphCache {
 
     fn reset_mask_atlas(&mut self, queue: &wgpu::Queue) {
         self.resets += 1;
-        Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
+        self.written += Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
         self.entries.clear();
         self.run_entries.clear();
         // The tint masks live in this atlas too.
@@ -815,7 +828,7 @@ impl GlyphCache {
 
     fn reset_color_atlas(&mut self, queue: &wgpu::Queue) {
         self.resets += 1;
-        Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
+        self.written += Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
         self.color_entries.clear();
         self.color_next_x = 1;
         self.color_next_y = 1;
@@ -1057,6 +1070,7 @@ impl GlyphCache {
         let (rgba, gw, gh) = fit_glyph(rgba, gw, gh, 4);
 
         let (ax, ay) = self.allocate_color_space(queue, gw + 2, gh + 2)?;
+        self.written += rgba.len() as u64;
 
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -1267,6 +1281,7 @@ impl GlyphCache {
 
         // Allocate space in the atlas
         let (atlas_x, atlas_y) = self.allocate_space(queue, glyph_width + 2, glyph_height + 2)?;
+        self.written += bitmap.len() as u64;
 
         // Upload to atlas
         queue.write_texture(
@@ -1336,6 +1351,7 @@ impl GlyphCache {
         let (bitmap, glyph_width, glyph_height) = fit_glyph(bitmap, glyph_width, glyph_height, 1);
 
         let (atlas_x, atlas_y) = self.allocate_space(queue, glyph_width + 2, glyph_height + 2)?;
+        self.written += bitmap.len() as u64;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.atlas,
@@ -1379,7 +1395,8 @@ impl GlyphCache {
     /// filter, one texel past their own edge: with the last round's pixels
     /// left in the gaps between the new glyphs, every glyph drawn after a
     /// reset carried specks of whatever lay there before.
-    fn zero_texture(queue: &wgpu::Queue, texture: &wgpu::Texture, size: u32, bytes_per_texel: u32) {
+    /// The bytes that took.
+    fn zero_texture(queue: &wgpu::Queue, texture: &wgpu::Texture, size: u32, bytes_per_texel: u32) -> u64 {
         let empty = vec![0u8; (size * size * bytes_per_texel) as usize];
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -1400,6 +1417,7 @@ impl GlyphCache {
                 depth_or_array_layers: 1,
             },
         );
+        empty.len() as u64
     }
 
     /// Allocate space in the atlas.

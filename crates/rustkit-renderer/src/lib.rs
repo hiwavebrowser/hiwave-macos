@@ -1698,6 +1698,7 @@ impl Renderer {
         self.submits.take();
         self.arena_bytes.take();
         self.kind_stats.clear();
+        self.glyph_cache.begin_frame();
         let before = self.glyph_cache.resets();
         let drawn = self.execute_once(parts, target);
         let resets = self.glyph_cache.resets() - before;
@@ -1752,6 +1753,7 @@ impl Renderer {
         self.stats.submits = self.submits.take();
         self.stats.bytes_uploaded = self.arena_bytes.take();
         self.stats.draws = self.draw_counter.take();
+        self.stats.glyph_bytes = self.glyph_cache.written();
         self.trim_layer_slots();
         drawn
     }

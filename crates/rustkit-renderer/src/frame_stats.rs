@@ -43,6 +43,9 @@ pub struct FrameStats {
     /// a pass per layer with each pass submitted as it was recorded (the
     /// path before LAT13), from an empty atlas.
     pub per_pass: bool,
+    /// Bytes written to the glyph atlases, by every walk of the frame: bitmaps, and atlases cleared to
+    /// start over.
+    pub glyph_bytes: u64,
     /// Quads handed to the GPU (colors, glyphs, images).
     pub quads: u64,
     /// Outline clip masks (`PushClipPath`) rasterised on the CPU and
