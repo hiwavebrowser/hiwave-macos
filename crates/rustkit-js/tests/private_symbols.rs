@@ -13,12 +13,12 @@ fn run(body: &str) -> String {
 }
 
 #[test]
-fn it_is_an_ordinary_property_to_its_holder() {
+fn it_is_a_property_of_its_holder_and_not_inherited() {
     assert_eq!(
         run("function read(o) { return o[M]; } var a = {}, b = {}; a[M] = 1; b[M] = 2; var c = Object.create(a), n = 0; \
-             for (var i = 0; i < 100; i++) n += read(a) + read(b) + read(c); \
-             a[M] = 5; return [n, read(a), read(c), M in c, delete a[M], read(a), M in a].join(' ');"),
-        "400 5 5 true true  false"
+             for (var i = 0; i < 100; i++) n += read(a) + read(b) + (read(c) === undefined ? 1 : 0); \
+             a[M] = 5; return [n, read(a), read(c), M in c, (c[M] = 6, read(c)), delete a[M], read(a), M in a].join(' ');"),
+        "400 5  false 6 true  false"
     );
 }
 
@@ -47,12 +47,12 @@ fn a_large_object_does_not_list_it_either() {
 fn a_proxy_has_none_and_traps_none() {
     assert_eq!(
         run("var t = {}, heard = 0; t[M] = 1; \
-             var p = new Proxy(t, new Proxy({}, { get: function () { heard++; return undefined; } })), q = Object.create(p); \
+             var p = new Proxy(t, new Proxy({}, { get: function () { heard++; return undefined; } })), q = Object.create(p), w = Object.create(p); w[M] = 3; \
              var r = Proxy.revocable({}, {}); r.revoke(); \
              var set = Reflect.set(p, M, 9), def = Reflect.defineProperty(p, M, { value: 9 }); \
              return [p[M], q[M], r.proxy[M], M in p, M in q, set, def, Reflect.deleteProperty(p, M), \
-                     Reflect.getOwnPropertyDescriptor(p, M), t[M], heard].join(' ');"),
-        "   false false false false true  1 0"
+                     Reflect.getOwnPropertyDescriptor(p, M), t[M], w[M], heard].join(' ');"),
+        "   false false false false true  1 3 0"
     );
 }
 
