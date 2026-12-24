@@ -2261,14 +2261,15 @@ mod select_by_tests {
 
     #[test]
     fn a_face_whose_file_is_not_here_is_asked_for_and_passed_over() {
-        let wanted = [Some(Wanted::default()), None, Some(Wanted::default()), Some(Wanted::default())];
-        let ranges = [vec![], vec![], vec![(0x30, 0x39)], vec![(0x4E00, 0x9FFF)]];
+        let absent = || Some(Wanted::default());
+        let faces: [(Vec<(u32, u32)>, Option<Wanted>); 4] =
+            [(vec![], absent()), (vec![], None), (vec![(0x30, 0x39)], absent()), (vec![(0x4E00, 0x9FFF)], absent())];
         let normal = Matched { weights: (400, 400), stretches: (10_000, 10_000), italic: false };
-        let faces = [0usize, 1, 2, 3];
         let pick = |ch: char| {
-            select_by(&faces, (400, false, 100.0), ch, |&i| (normal, &ranges[i], wanted[i].as_ref())).copied()
+            let face = select_by(&faces, (400, false, 100.0), ch, |f| (normal, f.0.as_slice(), f.1.as_ref()));
+            face.and_then(|face| faces.iter().position(|f| std::ptr::eq(f, face)))
         };
-        let asked = || wanted.iter().map(|w| w.as_ref().is_some_and(Wanted::is_set)).collect::<Vec<_>>();
+        let asked = || faces.iter().map(|(_, w)| w.as_ref().is_some_and(Wanted::is_set)).collect::<Vec<_>>();
         assert_eq!((pick('a'), asked()), (Some(1), vec![false; 4]), "no file but its own covers it first");
         assert_eq!((pick('1'), asked()), (Some(1), vec![false, false, true, false]), "the digits' file is asked for");
     }

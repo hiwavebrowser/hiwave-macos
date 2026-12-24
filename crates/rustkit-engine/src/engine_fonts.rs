@@ -546,7 +546,7 @@ impl layout_ctx::LayoutCtx {
 
     pub(crate) fn declare_font_faces(
         &self,
-        faces: &RefCell<rustkit_layout::DeclaredFaces>,
+        faces: &std::cell::RefCell<rustkit_layout::DeclaredFaces>,
         base: Option<&Url>,
         rules: &[rustkit_css::FontFaceRule],
     ) {
