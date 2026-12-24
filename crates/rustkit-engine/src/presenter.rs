@@ -103,12 +103,19 @@ pub struct FrameCommit {
     /// faces or none; it installs these before drawing, because a line
     /// drawn per character resolves its family by name when drawn.
     pub web_fonts: rustkit_layout::webfonts::FaceSet,
+    /// The images of the page `list` was built from. `None` with no list.
+    pub images: Option<Arc<ImageManager>>,
     /// The frame log's page side of this frame (`HIWAVE_FRAME_LOG=1`, SCROLL-LAG): what the page
     /// thread spent on it, by phase, and the input it answers. `None` with the log off.
     pub page_work: Option<Arc<crate::frame_log::PageWork>>,
 }
 
 impl FrameCommit {
+    /// Whether the page has `url` decoded.
+    pub(crate) fn has_image(&self, url: &Url) -> bool {
+        self.images.as_ref().is_some_and(|images| images.is_cached(url))
+    }
+
     /// This frame with nothing on it: the view has left its document.
     /// Every page's own frame differs from it.
     pub fn emptied(&self) -> Self {
@@ -198,6 +205,9 @@ pub(crate) struct Presenter {
     /// The newest commit of each view: what `present` draws.
     commits: HashMap<EngineViewId, FrameCommit>,
     image_commands: ImageCommands,
+    /// The page images the renderer's textures were made from, and their URLs.
+    textures_of: std::sync::Weak<ImageManager>,
+    image_textures: HashSet<String>,
     /// Input-to-present samples (W-gate).
     latency: InputLatency,
     /// The frame log (SCROLL-LAG): each view's last presented frame, when it was drawn and which
@@ -286,6 +296,8 @@ impl Presenter {
             renderer: Some(renderer),
             commits: HashMap::new(),
             image_commands: ImageCommands::default(),
+            textures_of: Default::default(),
+            image_textures: HashSet::new(),
             latency: InputLatency::default(),
             frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
@@ -306,6 +318,8 @@ impl Presenter {
             renderer: None,
             commits: HashMap::new(),
             image_commands: ImageCommands::default(),
+            textures_of: Default::default(),
+            image_textures: HashSet::new(),
             latency: InputLatency::default(),
             frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
@@ -613,10 +627,9 @@ impl Presenter {
         id: EngineViewId,
         viewhost_id: ViewId,
         is_headless: bool,
-        images: &ImageManager,
     ) -> Result<Option<PresentedFrame>, EngineError> {
         let Some(start) = crate::frame_log::present_start() else {
-            return self.present_frame(id, viewhost_id, is_headless, images);
+            return self.present_frame(id, viewhost_id, is_headless);
         };
         // The frame log (SCROLL-LAG): the commit as it was before the draw (its inputs are
         // measured and cleared by it).
@@ -624,7 +637,7 @@ impl Presenter {
             let oldest_input = c.inputs.iter().map(|i| i.at).min();
             ((c.nav_generation, c.generation, c.scroll_offset), c.page_work.clone(), oldest_input)
         });
-        let drawn = self.present_frame(id, viewhost_id, is_headless, images)?;
+        let drawn = self.present_frame(id, viewhost_id, is_headless)?;
         if drawn.is_some() {
             let stats = self.renderer.as_ref().map(|r| r.last_frame_stats()).unwrap_or_default();
             let present = crate::frame_log::present_done(start, stats);
@@ -665,7 +678,6 @@ impl Presenter {
         id: EngineViewId,
         viewhost_id: ViewId,
         is_headless: bool,
-        images: &ImageManager,
     ) -> Result<Option<PresentedFrame>, EngineError> {
         // The commit is the presenter's own; it is cloned out (an `Arc`
         // and a few words) so the draw can borrow the renderer mutably.
@@ -685,6 +697,7 @@ impl Presenter {
             canvas: self.background_color,
             modal_popup: false,
             web_fonts: Default::default(),
+            images: None,
             page_work: None,
         });
         // The faces the frame was built with, on the thread that draws it
@@ -725,7 +738,8 @@ impl Presenter {
         let upload_time = wgate::time_stage(HoldStage::Execute);
 
         // Upload images from cache to renderer before drawing
-        if let Some(display_list) = display_list {
+        if let (Some(display_list), Some(images)) = (display_list, &commit.images) {
+            self.drop_other_images(images);
             missing_images = self.upload_display_list_images(images, display_list);
         }
         let presented = PresentedFrame {
@@ -905,6 +919,18 @@ impl Presenter {
             .map_err(|e| EngineError::RenderError(e.to_string()))
     }
 
+    /// Textures are named by URL. Before a frame of another page's images is drawn, those of the page before go.
+    fn drop_other_images(&mut self, images: &Arc<ImageManager>) {
+        if std::ptr::eq(self.textures_of.as_ptr(), Arc::as_ptr(images)) {
+            return;
+        }
+        self.textures_of = Arc::downgrade(images);
+        let gone = std::mem::take(&mut self.image_textures);
+        if let Some(renderer) = self.renderer.as_mut().filter(|_| !gone.is_empty()) {
+            renderer.retain_images(|key| !gone.contains(key));
+        }
+    }
+
     /// Upload images referenced in display commands to the renderer's texture cache.
     ///
     /// This scans the display list for BackgroundImage and Image commands and ensures
@@ -1046,6 +1072,7 @@ impl Presenter {
             } else {
                 uploaded_count += 1;
                 tracing::debug!(%url_str, "Uploaded image to renderer");
+                self.image_textures.insert(if mask { rustkit_renderer::mask_texture_key(&url_str) } else { url_str });
             }
         }
         #[cfg(test)]
@@ -1260,7 +1287,7 @@ impl WindowSurface {
     /// The commit's inputs (LAT1c) are measured by this present, or
     /// counted as `no_frame` when it draws nothing; either way the caller
     /// should not hand the same inputs in again (`FrameCommit::take_inputs`).
-    pub fn present_commit(&mut self, commit: &FrameCommit, images: &ImageManager) -> Result<(), EngineError> {
+    pub fn present_commit(&mut self, commit: &FrameCommit) -> Result<(), EngineError> {
         if present_choice(self.shown, commit) != PresentChoice::Draw {
             self.presenter.note_unpresented(commit);
             return Ok(());
@@ -1273,7 +1300,7 @@ impl WindowSurface {
         if let (Some(_), Some(drawn), Some(previous)) =
             (self.shown, self.drawn.as_mut(), self.presenter.latest(self.id))
         {
-            if same_window_frame(previous, drawn, commit, |url| images.is_cached(url)) {
+            if same_window_frame(previous, drawn, commit, |url| commit.has_image(url)) {
                 self.presenter.note_unpresented(commit);
                 let mut stored = commit.clone();
                 stored.presented();
@@ -1284,7 +1311,7 @@ impl WindowSurface {
             }
         }
         self.presenter.commit(self.id, commit.clone());
-        let drawn = self.presenter.present(self.id, self.viewhost_id, false, images);
+        let drawn = self.presenter.present(self.id, self.viewhost_id, false);
         let noted = match &drawn {
             Ok(_) => Ok(()),
             Err(error) => Err(EngineError::RenderError(error.to_string())),
@@ -1341,6 +1368,7 @@ mod present_choice_tests {
             canvas: [1.0, 1.0, 1.0, 1.0],
             modal_popup: false,
             web_fonts: Default::default(),
+            images: None,
             page_work: None,
         }
     }

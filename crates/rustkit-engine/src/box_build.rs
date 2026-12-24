@@ -397,7 +397,7 @@ impl layout_ctx::LayoutCtx {
                         false => Some(true),
                     });
                     let target = target.filter(|_| answer != Some(false));
-                    let cached = target.as_ref().filter(|_| answer.is_some()).and_then(|u| self.image_manager.get_cached(u));
+                    let cached = target.as_ref().filter(|_| answer.is_some()).and_then(|u| self.images().manager.get_cached(u));
                     // A poster still on its way (or that never comes) changes the box when it lands, and a reused
                     // tree refreshes only `<img>` boxes: such a build is not kept. One built from a cached poster is.
                     if target.is_some() && cached.is_none() {

@@ -20,7 +20,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rustkit_image::ImageManager;
 use rustkit_js::ViewControl;
 use rustkit_viewhost::Bounds;
 use tokio::sync::oneshot;
@@ -76,7 +75,6 @@ pub enum ContentThreadError {
 struct Boot {
     control: Arc<ViewControl>,
     canceller: NavCanceller,
-    images: Arc<ImageManager>,
     /// The view's Inspector, for reads the page need not answer.
     inspector: Arc<Inspector>,
     devtools_counters: Arc<DevtoolsCounters>,
@@ -200,7 +198,6 @@ impl ContentThread {
                         .build_page(nav_for_thread)
                         .map_err(|e| e.to_string())?;
                     let view = engine.create_page_view(bounds).map_err(|e| e.to_string())?;
-                    let images = engine.image_manager();
                     let control = engine
                         .view_control(view)
                         .ok_or_else(|| "view has no control".to_string())?;
@@ -219,7 +216,6 @@ impl ContentThread {
                     let _ = boot_tx.send(Ok(Boot {
                         control,
                         canceller,
-                        images,
                         inspector,
                         devtools_counters: endpoint.devtools_counters(),
                         view,
@@ -265,12 +261,6 @@ impl ContentThread {
         self.boot()
             .and_then(|boot| boot.ok())
             .map(|boot| boot.thread)
-    }
-
-    pub fn images(&self) -> Option<Arc<ImageManager>> {
-        self.boot()
-            .and_then(|boot| boot.ok())
-            .map(|boot| boot.images)
     }
 
     fn boot(&self) -> Option<Result<Boot, String>> {
