@@ -21,7 +21,7 @@ function make(kind, w, h, colour) {
 function start(kind) {
   window.green = make(kind, 7, 5, '#008000'); window.blue = make(kind, 9, 6, '#0000ff'); window.red = make(kind, 8, 8, '#ff0000');
   var p = document.createElement('picture');
-  window.source = document.createElement('source'); source.setAttribute('width', 84); source.setAttribute('height', 29); source.srcset = green;
+  window.source = document.createElement('source'); source.setAttribute('width', 84); source.setAttribute('height', 29); source.setAttribute('srcset', green);
   window.img = document.createElement('img'); img.setAttribute('width', 25); img.setAttribute('height', 25);
   img.onload = function () { heard.push('load ' + img.naturalWidth); }; img.onerror = function () { heard.push('error'); };
   p.appendChild(source); p.appendChild(img); img.src = red; document.body.appendChild(p);
@@ -36,13 +36,13 @@ function read() {
 </script></body>`;
 const steps = {
   'as made': '',
-  'srcset is another blob': 'source.srcset = blue;',
-  'srcset is another blob, set as an attribute': "source.setAttribute('srcset', blue);",
-  'srcset and size changed': "source.srcset = blue; source.setAttribute('width', 60); source.setAttribute('height', 40);",
-  'srcset is another blob, the first revoked': 'source.srcset = blue; URL.revokeObjectURL(green);',
-  'srcset is another blob and back': 'source.srcset = blue; source.srcset = green;',
-  'srcset is a revoked blob': 'URL.revokeObjectURL(blue); source.srcset = blue;',
+  'srcset is another blob': "source.setAttribute('srcset', blue);",
+  'srcset and size changed': "source.setAttribute('srcset', blue); source.setAttribute('width', 60); source.setAttribute('height', 40);",
+  'srcset is another blob, the first revoked': "source.setAttribute('srcset', blue); URL.revokeObjectURL(green);",
+  'srcset is another blob and back': "source.setAttribute('srcset', blue); source.setAttribute('srcset', green);",
+  'srcset is a revoked blob': "URL.revokeObjectURL(blue); source.setAttribute('srcset', blue);",
   'the source removed': 'source.remove();',
+  'srcset is another blob, set as a property': 'source.srcset = blue;',
 };
 const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(page));
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
