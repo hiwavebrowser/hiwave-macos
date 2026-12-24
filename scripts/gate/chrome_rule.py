@@ -35,7 +35,8 @@ BINARY = re.compile(r"^\s*(?:export\s+)?(\w+)=.*(?:Google Chrome for Testing|Mac
 IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w., ]+))|(?:from|import)\s*\(?\s*[\"'](\.[^\"']+)[\"']", re.M)
 MOST_FILES = 200
 MOST_LINE = 4000   # a longer line is data or a bundle, and the patterns take the square of its length
-LOOKS = re.compile(r"^\s*(?:!\s*)?(?:pgrep|pkill|grep|egrep|ps|assert)\s|\|\s*(?:grep|egrep)\s")   # a line that looks for a Chrome, or for its switches
+# A command that only looks for a Chrome or for its switches: this command is cut out of the line, the rest of it still counts.
+LOOKS = re.compile(r"(?:^|(?<=[;&|(]))\s*(?:(?:if|while|until|then|do|else|!)\s+)*(?:pgrep|pkill|grep|egrep|ps|assert)\s[^;&|)]*")
 SCRIPT = re.compile(r"/[^\s\"'`;|&()<>$*]+\.(?:py|mjs|js|sh)\b")
 
 
@@ -49,7 +50,7 @@ def fault(text: str) -> tuple[str, list[str]] | None:
     direct = re.compile(r"(?:^|[;&|(!]|\b(?:then|do|else|exec|nohup|time)\s|\btimeout\s+(?:-\S+\s+)*\S+\s)\s*\"?\$\{?(?:%s)\}?\"?(?=\s|$)(?!\s+--version)" % called) if called else None
     helped = HELPED.search(code)
     for line in code.split("\n"):
-        if ALL_OFF.search(line) or (direct and direct.search(line)) or (OWN.search(line) and not LOOKS.search(line) and not helped):
+        if ALL_OFF.search(line) or (direct and direct.search(line)) or (not helped and OWN.search(LOOKS.sub("", line))):
             return line.strip()[:160], lacks
     return None
 

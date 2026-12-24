@@ -28,6 +28,10 @@ class Fault(unittest.TestCase):
                      'argv = [chrome, "--headless=new", url]', "spawn(CHROME, ['--remote-debugging-port=0'])", 'run([CHROME, f"--user-data-dir={d}"])',
                      "chromium.launch({ ignoreDefaultArgs: true })", BIN + "# --use-mock-keychain --password-store=basic\n" + '"$C" http://a'):
             self.assertEqual(self.lacks(text), two, text)
+        for c in ("C=${PARITY_CHROME_PATH:-/x/Google Chrome for Testing}\n", "C=$(ls -d /x/*/Google\\ Chrome*)\n"):   # a path the check cannot read
+            for line in ('"$C" --headless=new --dump-dom "$U"', 'timeout 40 "$C" --headless=new "$U" 2>/dev/null'):
+                for whole in (line, line + " | grep -o ok", line + " | grep -v x | grep -c ok", "grep -q x f && " + line, "ps ax; " + line, "N=$(grep -c x f) " + line, "if pgrep x; then " + line + "; fi"):
+                    self.assertEqual(self.lacks(c + whole), two, whole)
         self.assertEqual(self.lacks(BIN + '"$C" --use-mock-keychain http://a'), ["--password-store=basic"])
         self.assertEqual(self.lacks(BIN + '"$C"' + BOTH + " http://a"), [])
 
@@ -36,6 +40,7 @@ class Fault(unittest.TestCase):
                      "// Chrome\nconst b = await chromium.launch({ args: ['--headless=new'], ignoreDefaultArgs: ['--mute-audio'] });",
                      '# Chrome beside it\nhiwave --headless', "Chrome's --dump-dom prints it", "scripts/chrome.sh --headless=new http://a   # Chrome",
                      'pgrep -f -- "--user-data-dir=/tmp/x"  # chrome', 'grep -c "--headless=new" "$OUT/chrome.log"', 'assert "--headless=new" in chrome_cmd',
+                     'ps ax | grep chrome | grep -- "--remote-debugging-port=9222"', 'if ! pgrep -f "$P/chrome --user-data-dir"; then echo gone; fi',
                      '# Chrome too\nLADYBIRD = ["--headless=manual"]', "cargo test"):
             self.assertIsNone(rule.fault(text), text)
 
