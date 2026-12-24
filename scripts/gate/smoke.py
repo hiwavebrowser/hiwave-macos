@@ -111,6 +111,66 @@ def tests_run(log: Path) -> int:
     return n
 
 
+FAILED_LIST = re.compile(r"^failures:\n((?:    \S+\n)+)\n*test result: FAILED\. \d+ passed; (\d+) failed", re.M)
+FAILED_TARGETS = re.compile(r"^error: (\d+) targets? failed:$", re.M)   # cargo's last word with --no-fail-fast
+
+
+def failed_tests(text: str, cargo: bool) -> list[str]:
+    """The tests that failed, when they explain the whole failure; [] when anything else may have gone wrong (no build, a
+    crash, a target without a result, output that is cut). cargo: a `cargo test --no-fail-fast` log, else one test binary's."""
+    lists = [(names.split(), int(n)) for names, n in FAILED_LIST.findall(text)]
+    results, red = len(RESULT.findall(text)), len(re.findall(r"^test result: FAILED", text, re.M))
+    ended = FAILED_TARGETS.findall(text) == [str(red)] if cargo else results == 1
+    if not lists or len(lists) != red or not ended or any(len(names) != n for names, n in lists):
+        return []
+    return sorted({t for names, _ in lists for t in names})
+
+
+class Repaired:
+    """repaired_tests.txt for one PR head: the tests whose repair is on develop and not yet in this branch. When they alone
+    failed in a suite, each runs again by itself, once unless its line allows more; all pass: the suite is green and the status names them."""
+
+    def __init__(self, wt: Path, sha: str, out: Path):
+        self.wt, self.out, self.settled, self.open = wt, out, [], {}
+        for line in (HERE / "repaired_tests.txt").read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                crate, test, commit, pr, *runs = line.split()
+                if self.has("origin/develop", commit) and not self.has(sha, commit):
+                    self.open[(crate, test)] = (pr, int(runs[0]) if runs else 1)
+
+    def has(self, ref: str, commit: str) -> bool:
+        return subprocess.run(["git", "-C", str(self.wt), "merge-base", "--is-ancestor", commit, ref], capture_output=True).returncode == 0
+
+    def settle(self, crate: str, tests: list, alone) -> str | None:
+        """None when every one of `tests` is listed and passes by itself, else what to add to the failure.
+        alone(test, log) runs that one test and returns the exit code."""
+        if not tests or any((crate, t) not in self.open for t in tests):
+            return ""
+        done = []
+        for t in tests:
+            pr, most = self.open[(crate, t)]
+            for i in range(1, most + 1):
+                log = self.out / "logs" / ("alone-%s-%d.log" % (crate, len(list((self.out / "logs").glob("alone-*.log")))))
+                rc = alone(t, log)
+                ran = PASSED.findall(log.read_text(errors="replace"))
+                ok = rc == 0 and sum(int(p) for p, _ in ran) >= 1 and not any(int(f) for _, f in ran)
+                say("%s failed; repaired on develop by %s; by itself, run %d of at most %d: %s" % (t, pr, i, most, "passed" if ok else "FAILED (rc %d)" % rc))
+                if ok:
+                    break
+            else:
+                return " (%s failed by itself too%s)" % (t.rsplit("::", 1)[-1][:50], ", %d times" % most if most > 1 else "")
+            done.append({"crate": crate, "test": t, "pr": pr, "runs": i, "most": most})
+        self.settled += done
+        return None
+
+
+def settled_note(settled: list) -> str:
+    """For the status, short enough for its 140 characters: the tests a run by itself settled. Full names: log and smoke.json."""
+    cut = 44 // max(1, len(settled))   # three or more: the PRs only
+    short = [(n if len(n) <= cut else n[:cut - 2] + ".." if cut > 20 else "", s["pr"] + (", run %d of %d" % (s["runs"], s["most"]) if s["most"] > 1 else "")) for s in settled for n in [s["test"].rsplit("::", 1)[-1]]]
+    return "; passed alone: " + ", ".join(("%s (%s)" % s).strip() for s in short) if short else ""
+
+
 def metadata(wt: Path, env: dict) -> dict:
     r = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=str(wt), env=env,
                        capture_output=True, text=True, timeout=300)
@@ -151,9 +211,11 @@ def lane(a) -> int:
     window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]
     steps = [("app", shlex.split(APP_BUILD), None)] if window else []
-    steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
+    # --no-fail-fast: a suite goes on past a failed target, so a repaired test does not hide the targets after it
+    steps += [("test-%s" % s["crate"], shlex.split(s["args"]) + ["--no-fail-fast"], s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
-    failed, total = [], 0
+    failed, total, repaired = [], 0, Repaired(wt, sha, out)
+    st["settled"] = repaired.settled
     sharded = [start_sharded(s, wt, out, env, t0, st["run_id"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
     for name, cmd, crate in steps:
         left = LANE_DEADLINE_S - (time.time() - t0)
@@ -166,13 +228,16 @@ def lane(a) -> int:
         save(out, st)
         say("%s rc %d in %s%s" % (name, rc, mins(secs), "" if n is None else ", %d tests" % n))
         if rc:
-            failed.append(name)
+            why = repaired.settle(crate, failed_tests(log.read_text(errors="replace"), cargo=True), lambda t, to: run(
+                ["nice", "-n", "10", "cargo", *cmd, "--", "--exact", t], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]) if crate else ""
+            if why is not None:
+                failed.append(name + why)
         elif crate and ran_nothing(crate, n, pl):
             failed.append("%s (0 tests ran)" % name)
         total += n or 0
     for h in sharded:   # heavy suites: their lane shards ran while the steps above did (docs/GATES.md)
         ts = time.time()
-        n, bad = finish_sharded(h, wt, out, env, t0)
+        n, bad = finish_sharded(h, wt, out, env, t0, repaired)
         st["results"].append({"step": "test-%s" % h["crate"], "sharded": True, "tests": n, "failed": bad,
                               "wall_s": round(time.time() - ts)})
         save(out, st)
@@ -186,8 +251,8 @@ def lane(a) -> int:
         post(sha, "failure", "FAIL %s (%s)" % (", ".join(failed), mins(time.time() - t0)), a.post)
         return 1
     if not window and not window_tests:
-        post(sha, "success", "%d tests green in %s; tip gate: %s" % (
-            total, mins(time.time() - t0), ", ".join(pl["tip_gate"]) or "none"), a.post)
+        post(sha, "success", "%d tests green in %s%s; tip gate: %s" % (
+            total, mins(time.time() - t0), settled_note(repaired.settled), ", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
     if window:
         bins = out / "bins"
@@ -198,7 +263,7 @@ def lane(a) -> int:
     st["target"] = env["CARGO_TARGET_DIR"]
     st["lane_s"], st["lane_tests"] = round(time.time() - t0), total
     save(out, st)
-    post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
+    post(sha, "pending", "%d tests green in %s%s; real window queued" % (total, mins(st["lane_s"]), settled_note(repaired.settled)), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
 
 
@@ -278,11 +343,14 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: st
     q = qdir_of() / "lanes"
     renv = cargo_env(wt) + "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
     jobs, sha = [], git(wt, "rev-parse", "HEAD")
+
+    def script(name: str, what: str, filt: list) -> str:
+        return "#!/bin/bash\n# %s: %s of %s's lib tests for the pre-merge smoke (smoke.py)\n%scd %s || exit 4\n%sexec %s --exact %s\n" % (
+            name, what, crate, shard_preflight(name, wt, sha, lib_bin), shlex.quote(str(pkg_dir)), renv,
+            shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
     for i, filt in enumerate(parts):
         name = shard_name(out, run_id, crate, i)
-        body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\n%scd %s || exit 4\n%sexec %s --exact %s\n" % (
-            name, i + 1, len(parts), crate, shard_preflight(name, wt, sha, lib_bin), shlex.quote(str(pkg_dir)), renv,
-            shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
+        body = script(name, "shard %d/%d" % (i + 1, len(parts)), filt)
         (out / (name + ".sh")).write_text(body)
         if i:
             tmp = q / (name + ".cmd.tmp")
@@ -292,7 +360,8 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: st
         jobs.append((name, filt))
     say("%s: %d lib tests in %d shards (%s); %d other test targets here" % (
         crate, len(names), len(parts), ", ".join(str(len(f)) for _, f in jobs), len(others)))
-    return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time()}
+    return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time(),
+            "script": script}
 
 
 def shard_name(out: Path, run_id: str, crate: str, i: int) -> str:
@@ -341,7 +410,7 @@ def stop_shards() -> list[str]:
     return said
 
 
-def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int, list[str]]:
+def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float, repaired: Repaired | None = None) -> tuple[int, list[str]]:
     """Run shard 0 and the other test targets here, take back shards no lane started, collect the rest."""
     if h["bad"]:
         return 0, h["bad"]
@@ -397,7 +466,14 @@ def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[
         say("%s rc %d in %s, %d of %d tests%s" % (name, rc, mins(max(secs, 0)), got, want, " (here)" if name in local else " (lane)"))
         n += got
         if rc:
-            bad.append("%s rc %d" % (name, rc))
+            def alone(t: str, to: Path) -> int:   # the same binary and environment as the shard
+                f = to.with_suffix(".sh")
+                f.write_text(h["script"](to.stem, "one", [t]))
+                return run(["bash", str(f)], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]
+            text = (out / "logs" / (name + ".log")).read_text(errors="replace")
+            why = repaired.settle(crate, failed_tests(text, cargo=False), alone) if repaired and rc == 101 and got == want else ""
+            if why is not None:
+                bad.append("%s rc %d%s" % (name, rc, why))
         elif got != want:
             bad.append("%s ran %d of %d tests" % (name, got, want))
     return n, bad
@@ -698,7 +774,8 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
             if fails or missing or (d.get("tally") or {}).get("NOT RUN") or rc_unexplained:
                 failed.append("real window FAIL %s%s%s" % (",".join(fails) or "-", "; missing %s" % ",".join(missing) if missing else "",
                                                           "; driver rc %d" % drc if rc_unexplained else ""))
-    note = "; timing report-only: %s" % ",".join(timing) if timing else ""
+    note = settled_note(st.get("settled") or [])
+    note += "; timing report-only: %s" % ",".join(timing) if timing else ""
     note += "; not in this PR's driver: %s" % ",".join(unknown) if unknown else ""
     if failed:
         post(sha, "failure", "%s (%s)%s" % ("; ".join(failed), mins(total), note), a.post)
