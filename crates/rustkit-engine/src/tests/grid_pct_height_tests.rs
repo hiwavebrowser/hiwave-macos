@@ -80,6 +80,52 @@ fn nested_percent_grids(levels: usize, nest: Nest) -> String {
     format!("<html><body>{inner}</body></html>")
 }
 
+/// The boxes `id:top:height` of every element with an id (whole pixels).
+const TOPS: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) {\
+    var r = e.getBoundingClientRect();\
+    return e.id + ':' + Math.round(r.top) + ':' + Math.round(r.height);\
+    }).join(' ')";
+
+/// The second pass lays the items out in the rows the first pass found, as in
+/// Chrome 148 (pinned, these pages, 2026-12-24); R1's points on #2332:
+/// 1. a percentage child filled to its row does not grow the row again: a
+///    50px header and a `height: 100%` child holding 300px keep a 350 row and
+///    the child overflows (also with padding, a margin, and a second pass
+///    inside another grid's);
+/// 2. an item's estimate does not size the row in the second pass (seven
+///    text nodes on one line are estimated at seven lines; the row is 40);
+/// 3. a `display: grid; height: 100%` child is measured at its column's
+///    width, as an auto height (four words a line each: 80);
+/// 4. a grid with a definite height takes no second pass, so nested ones do
+///    not reach the cap (six levels all 500).
+/// Run by the rustkit-engine suite (headless).
+#[test]
+fn the_second_pass_keeps_the_rows_of_the_first_as_in_chrome() {
+    // (name, R1 point, page, Chrome 148's boxes)
+    let cases: &[(&str, &str, &str, &str)] = &[
+        ("header", "1", "<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid;width:400px}</style><div id=g class=g><div id=c><div id=h style=\"height:50px\"></div><div id=k style=\"height:100%\"><div id=b style=\"height:300px\"></div></div></div></div>", "g:0:350 c:0:350 h:0:50 k:50:350 b:50:300"),
+        ("padding", "1", "<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid;width:400px}</style><div id=g class=g><div id=c><div id=k style=\"height:100%;padding:10px\"><div id=b style=\"height:300px\"></div></div></div></div>", "g:0:320 c:0:320 k:0:340 b:10:300"),
+        ("margin", "1", "<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid;width:400px}</style><div id=g class=g><div id=c style=\"padding:1px\"><div id=k style=\"height:100%;margin:10px 0\"><div id=b style=\"height:300px\"></div></div></div></div>", "g:0:322 c:0:322 k:11:320 b:11:300"),
+        ("nestedtall", "1", "<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid;width:400px}</style><div id=g class=g style=\"grid-template-columns:1fr 1fr\"><div id=c><div id=k style=\"height:100%\"><div id=g2 style=\"display:grid\"><div id=c2><div id=h style=\"height:50px\"></div><div id=k2 style=\"height:100%\"><div id=b style=\"height:300px\"></div></div></div></div></div></div><div id=s style=\"height:400px\"></div></div>", "g:0:400 c:0:400 k:0:400 g2:0:350 c2:0:350 h:0:50 k2:50:350 b:50:300 s:0:400"),
+        ("nestedshort", "1", "<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid;width:400px}</style><div id=g class=g style=\"grid-template-columns:1fr 1fr\"><div id=c><div id=k style=\"height:100%\"><div id=g2 style=\"display:grid\"><div id=c2><div id=h style=\"height:50px\"></div><div id=k2 style=\"height:100%\"><div id=b style=\"height:300px\"></div></div></div></div></div></div><div id=s style=\"height:100px\"></div></div>", "g:0:350 c:0:350 k:0:350 g2:0:350 c2:0:350 h:0:50 k2:50:350 b:50:300 s:0:100"),
+        ("borderbox", "2", "<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid;width:400px}</style><div id=g class=g><div id=c><div id=k style=\"height:100%;box-sizing:border-box;padding:10px\"><b>a</b> b <b>c</b> d <b>e</b> f <b>g</b></div></div></div>", "g:0:40 c:0:40 k:0:40"),
+        ("narrowgrid", "3", "<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid;width:400px}</style><div id=g class=g style=\"width:200px;grid-template-columns:1fr 1fr\"><div id=c><div id=k style=\"display:grid;height:100%\"><p id=t style=\"margin:0\">mmmmmm mmmmmm mmmmmm mmmmmm</p></div></div><div id=s style=\"height:20px\"></div></div>", "g:0:80 c:0:80 k:0:80 t:0:80 s:0:20"),
+        ("definite6", "4", "<!doctype html><style>body{margin:0;font:16px/20px Arial}.g{display:grid;width:400px}</style><div id=g style=\"display:grid;height:500px\"><div><div class=q id=q1 style=\"display:grid;height:100%\"><div><div class=q id=q2 style=\"display:grid;height:100%\"><div><div class=q id=q3 style=\"display:grid;height:100%\"><div><div class=q id=q4 style=\"display:grid;height:100%\"><div><div class=q id=q5 style=\"display:grid;height:100%\"><div><div class=q id=q6 style=\"display:grid;height:100%\"><p style=\"margin:0\">x</p></div></div></div></div></div></div></div></div></div></div></div></div></div>", "g:0:500 q1:0:500 q2:0:500 q3:0:500 q4:0:500 q5:0:500 q6:0:500"),
+    ];
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
+    let mut wrong = Vec::new();
+    for (name, point, html, chrome) in cases {
+        engine.load_html(id, html).expect("load_html");
+        let value = engine.execute_script(id, TOPS).expect("script");
+        let got = value.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&value);
+        if got != *chrome {
+            wrong.push(format!("{name} (point {point})\n   engine {got}\n   chrome {chrome}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of the pages differ from Chrome:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// What the cyclic percentage costs, against the same page without it
 /// (`set_percent_second_pass_for_test(false)`: develop's layout), at 3, 6, 10
 /// and 12 levels, with the layout memo on and off (a page whose inputs change
