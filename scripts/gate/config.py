@@ -133,9 +133,8 @@ class Batch:
     disk_floor_gb: int = 60
     hid_idle_s: int = 180
     rw_passes: int = 2
-    rw_total: int = 573
-    # "smoke": one pass of scripts/gate/rw_smoke.txt; "full": every check, rw_passes passes; "auto" (the default,
-    # TEST-CADENCE): full when the batch's diff touches stages.RW_FULL_PATHS, else smoke. The full set runs nightly.
+    # "smoke": one pass of scripts/gate/rw_smoke.txt; "full": every check, rw_passes passes; "auto" is smoke (the full
+    # set runs nightly).
     rw_set: str = "auto"
     # TEST-CADENCE: whether the batch's job runs the live real-site pair (scripts/gate/rs_pair.py `need`):
     # "auto" (the default: on an A/B mover or candidate-only cut, a REQUEST_PATHS change or a default flip),
@@ -151,6 +150,7 @@ class Batch:
     # "both" (live judged, replay reported beside it) or "replay" (replay judged, live where replay cannot settle).
     ab_input: str = "live"
     stages_skip: list[str] = field(default_factory=list)
+    nightly_checks: bool = False   # run stages.NIGHTLY_ONLY (campaign, board) in this batch too
     accepted_moves: list[AcceptedMove] = field(default_factory=list)   # WPT moves accepted for this batch only
     # LINUX-HEADLESS-OFFLOAD (scripts/gate/linux.py): the seat whose `linux-verdict` replaces the Mac's
     # headless + r1 suites ("" = off), the exchange clone it is read from, how long to wait for it,
@@ -234,7 +234,7 @@ def parse(text: str, path: Path | None = None) -> Batch:
               previous=int(d.get("previous", number - 1)), members=members, floors=floors, tier_override=tier,
               path=path, digest=hashlib.sha1(text.encode()).hexdigest()[:12])
     for k in ("gate0_warnings", "renderer_warnings", "test_build_warnings", "disk_floor_gb", "hid_idle_s",
-              "rw_passes", "rw_total", "linux_wait_s", "linux_mac_only_max"):
+              "rw_passes", "linux_wait_s", "linux_mac_only_max"):
         if k in d:
             setattr(b, k, int(d[k]))
     if "load_max" in d:
@@ -242,6 +242,8 @@ def parse(text: str, path: Path | None = None) -> Batch:
     for k in ("ab_flakes", "ab_skip", "stages_skip"):
         if k in d:
             setattr(b, k, list(d[k]))
+    if "nightly_checks" in d:
+        b.nightly_checks = bool(d["nightly_checks"])
     if "linux_announce" in d:
         b.linux_announce = bool(d["linux_announce"])
     if "rw_set" in d:
