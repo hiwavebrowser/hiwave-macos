@@ -928,9 +928,13 @@ impl Client {
             let _ = connection.await;
         });
 
+        // `:authority` is host and port, without a user name (RFC 9113 8.3.1); h2 takes it from the URI as it stands.
+        let mut target = url.clone();
+        let _ = target.set_username("");
+        let _ = target.set_password(None);
         let mut request = http::Request::builder()
             .method(method.clone())
-            .uri(url.as_str())
+            .uri(target.as_str())
             .version(http::Version::HTTP_2);
 
         // Browser-shaped known set, minus h2-illegal connection headers.
@@ -1038,7 +1042,8 @@ impl Client {
         // first, remaining caller headers after, all in canonical casing.
         let mut request = Vec::new();
         writeln!(request, "{} {} HTTP/1.1\r", method, path)?;
-        let host_header = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or(host);
+        let own_host = host_and_port(url);
+        let host_header = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or(&own_host);
         writeln!(request, "Host: {}\r", host_header)?;
         writeln!(request, "Connection: keep-alive\r")?;
         writeln!(request, "User-Agent: {}\r", self.config.user_agent)?;
@@ -1366,6 +1371,12 @@ fn h2_client_builder() -> h2::client::Builder {
 /// document).
 fn is_identity_header(name: &str) -> bool {
     name.eq_ignore_ascii_case("user-agent") || name.to_ascii_lowercase().starts_with("sec-ch-ua")
+}
+
+/// What `Host` says for `url`: the host, and the port unless it is the scheme's own (a `Url` drops that one).
+fn host_and_port(url: &Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    url.port().map_or_else(|| host.to_string(), |port| format!("{host}:{port}"))
 }
 
 /// Header pairs `send_request_h2` writes onto the request, in emission order.
@@ -1880,7 +1891,7 @@ impl Client {
         }
         let request = format!(
             "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\n{}Accept: */*\r\nConnection: close\r\n\r\n",
-            path, host, self.config.user_agent, hints
+            path, host_and_port(url), self.config.user_agent, hints
         );
 
         stream.write_all(request.as_bytes()).await?;
