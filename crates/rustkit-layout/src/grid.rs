@@ -2292,6 +2292,7 @@ fn layout_grid_container_in(
         lent_rows.clone(),
         &[],
         &[],
+        false,
     );
     // SUBGRID: a row subgrid's items measured taller than the estimates
     // its rows were sized from. Size the rows again with those heights as
@@ -2302,6 +2303,7 @@ fn layout_grid_container_in(
         }
         let _depth = pass.percent.then(PercentPassDepth::enter);
         let reflow = std::mem::take(&mut pass.reflow);
+        let percent_pass = pass.percent;
         pass = layout_grid_pass(
             container,
             container_width,
@@ -2311,6 +2313,7 @@ fn layout_grid_container_in(
             lent_rows,
             &floors,
             &reflow,
+            percent_pass,
         );
     }
     if lends_rows {
@@ -2364,6 +2367,7 @@ fn layout_grid_pass(
     lent_rows: Option<LentTracks>,
     row_floors: &[f32],
     reflow_items: &[usize],
+    percent_pass: bool,
 ) -> GridPassReport {
     let style = &container.style;
 
@@ -2877,6 +2881,21 @@ fn layout_grid_pass(
         stretch_auto_tracks(&mut grid.rows, container_height, row_gap);
     }
 
+    // A second pass for a cyclic percentage lays the items out in the rows
+    // the first pass found. Neither the items' estimates nor their heights
+    // with the percentage filled size them again: a `height: 100%` child
+    // under a 50px header would grow its 350 row to 400 (Chrome 148 keeps
+    // 350 and the child overflows), and an estimate Phase 9.5 shrank would
+    // come back.
+    if percent_pass {
+        for (track, &size) in grid.rows.iter_mut().zip(row_floors) {
+            track.base_size = size;
+            track.growth_limit = size;
+            track.size = size;
+        }
+        position_tracks(&mut grid.rows, row_gap);
+    }
+
     // Apply content alignment (align-content for rows)
     // For auto-height containers, skip row alignment - there's no "free space" to distribute
     // when the container sizes to its content.
@@ -3228,7 +3247,10 @@ fn layout_grid_pass(
                 // in a second pass (GitHub's header panels: a `height: 100%`
                 // flex column was pinned to the estimate, so the row never
                 // grew; Chrome 148 sizes it from the content).
+                // A grid with a definite height has its rows before this
+                // phase (Phase 9.5 does not change them): no cycle.
                 let cyclic = row_floors.is_empty()
+                    && !has_definite_height
                     && PERCENT_SECOND_PASS.with(|on| on.get())
                     && percent_base.is_some()
                     && matches!(child.style.height, Length::Auto)
@@ -3669,7 +3691,20 @@ fn layout_grid_pass(
                             grandchild.percent_height_is_auto = false;
                             crate::flex::layout_flex_container(grandchild, &grandchild_containing);
                         } else if grandchild.style.display.is_grid() {
-                            layout_grid_container(grandchild, grandchild.dimensions.content.width, grandchild.dimensions.content.height);
+                            if cyclic && crate::flex::has_percentage(&grandchild.style.height) {
+                                // Measured: its percentage is `auto`, so it
+                                // is sized by its content at this width, not
+                                // held at the block pre-pass's height (laid
+                                // out at the container's width).
+                                layout_grid_container_at_percent_height(
+                                    grandchild,
+                                    grandchild.dimensions.content.width,
+                                    grandchild.dimensions.content.height,
+                                    None,
+                                );
+                            } else {
+                                layout_grid_container(grandchild, grandchild.dimensions.content.width, grandchild.dimensions.content.height);
+                            }
                         }
                         // Block containers re-flowed above, before the height
                         // resolution that depends on their reflowed extent.
@@ -3776,7 +3811,7 @@ fn layout_grid_pass(
     // real height is unknown, keep the grow-only behaviour.
     // What Phase 9.5 adds to each row, for the L0 differential.
     let mut phase_9_5_row_delta: Option<Vec<f32>> = None;
-    if !has_definite_height && !grid.rows.is_empty() {
+    if !has_definite_height && !percent_pass && !grid.rows.is_empty() {
         // Per row: the tallest single-row item's margin box (`None` = no
         // single-row item with a known height), and whether the row may
         // shrink to it.
