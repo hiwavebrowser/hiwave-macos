@@ -1,0 +1,39 @@
+//! A box taken out of the flow inside an inline element: its lines are its own, not the inline's,
+//! against Chrome 148 (`tools/parity_oracle/inline_lines_log.mjs`).
+
+use super::*;
+
+const CASES: &str = include_str!("../../../../tools/parity_oracle/inline_lines_cases.json");
+const AHEM: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/Ahem.ttf");
+
+const ASK: &str = "(function () { var p = document.getElementById('p').getBoundingClientRect(), \
+    t = document.getElementById('t').getBoundingClientRect(); \
+    return [p.height, t.x - p.x, t.y - p.y].map(function (v) { return Math.round(v * 10) / 10; }).join(' '); })()";
+
+#[test]
+fn lines_of_a_box_out_of_the_flow_are_not_the_inlines_lines() {
+    use base64::Engine as _;
+    let cases: serde_json::Value = serde_json::from_str(CASES).unwrap();
+    let face = base64::engine::general_purpose::STANDARD.encode(AHEM);
+    let css = cases["css"].as_str().unwrap();
+    let mut wrong = Vec::new();
+    for case in cases["cases"].as_array().unwrap() {
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+        let html = format!(
+            "<!doctype html><style>@font-face{{font-family:Ahem;src:url(data:font/ttf;base64,{face})}}{css}</style><body>{}",
+            case["body"].as_str().unwrap()
+        );
+        engine.load_html(view, &html).expect("load_html");
+        let got = engine.execute_script(view, ASK).expect("measure");
+        let got = got.trim_start_matches("String(").trim_end_matches(')').trim_matches('"').to_string();
+        let near = |text: &str, key: &str| {
+            text.parse::<f64>().is_ok_and(|v| (v - case[key].as_f64().unwrap()).abs() < 0.6)
+        };
+        let parts: Vec<&str> = got.split(' ').collect();
+        if parts.len() != 3 || !near(parts[0], "height") || !near(parts[1], "x") || !near(parts[2], "y") {
+            wrong.push(format!("{}: Chrome {} {} {}, here {got}", case["name"], case["height"], case["x"], case["y"]));
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ (height, x and y of what follows):\n{}", wrong.len(), wrong.join("\n"));
+}

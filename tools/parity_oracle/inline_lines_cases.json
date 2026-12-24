@@ -1,0 +1,118 @@
+{
+ "chrome": "148.0.7778.216",
+ "css": "body{margin:0;font:10px/20px Ahem;width:200px}p{margin:0}.t{display:inline-block;width:10px;height:10px}",
+ "cases": [
+  {
+   "name": "an absolute box with lines of its own, before text",
+   "body": "<p id=p style=\"\"><span><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "the same, fixed",
+   "body": "<p id=p style=\"\"><span><i style=\"position:fixed;width:10px\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "the same, one line",
+   "body": "<p id=p style=\"\"><span><i style=\"position:absolute\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "the same, hidden and 1px high",
+   "body": "<p id=p style=\"\"><span><i style=\"position:absolute;width:1px;height:1px;overflow:hidden\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "the same, after text",
+   "body": "<p id=p style=\"\"><span>xx<i style=\"position:absolute;width:10px\">xxxx xx xxx</i></span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "the same, two inlines deep",
+   "body": "<p id=p style=\"\"><span><span><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx</span></span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "the same, a float",
+   "body": "<p id=p style=\"\"><span><i style=\"float:left;width:10px\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 30,
+   "y": 3
+  },
+  {
+   "name": "the same, before text that wraps",
+   "body": "<p id=p style=\"\"><span><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "the same, after text that wraps",
+   "body": "<p id=p style=\"\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx<i style=\"position:absolute;width:10px\">xxxx xx xxx</i></span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "the same, then a span that wraps",
+   "body": "<p id=p style=\"\"><span><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "the same, straight in the block",
+   "body": "<p id=p style=\"\"><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx<b class=t id=t></b></p>",
+   "height": 20,
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "the same, then a break",
+   "body": "<p id=p style=\"\"><span><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx</span><br>xx<b class=t id=t></b></p>",
+   "height": 40,
+   "x": 20,
+   "y": 23
+  },
+  {
+   "name": "the same, centred",
+   "body": "<p id=p style=\"text-align:center\"><span><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 105,
+   "y": 3
+  },
+  {
+   "name": "the same, in a block with a taller line",
+   "body": "<p id=p style=\"line-height:30px\"><span style=\"font-size:8px\"><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 31,
+   "x": 16,
+   "y": 8
+  },
+  {
+   "name": "two of them",
+   "body": "<p id=p style=\"\"><span><i style=\"position:absolute;width:10px\">xxxx xx xxx</i>xx<i style=\"position:absolute;width:10px\">xxxx xx xxx</i></span><b class=t id=t></b></p>",
+   "height": 20,
+   "x": 20,
+   "y": 3
+  },
+  {
+   "name": "an inline-block with lines of its own",
+   "body": "<p id=p style=\"\"><span><i style=\"display:inline-block;width:40px\">xxxx xx xxx</i>xx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 60,
+   "y": 43
+  }
+ ]
+}
