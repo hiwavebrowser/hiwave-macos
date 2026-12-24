@@ -4,6 +4,7 @@
 //! file written: a terminal, a pipe or a file on stdout gets the log there, as before. People attach
 //! these files to reports, so unless `RUST_LOG` asks for a level every line goes through [`scrub`] first.
 
+use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsFd;
@@ -15,6 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 const KEEP: usize = 10;
 /// A log file's size. A longer log keeps its last two files' worth, the older one as `*.older.log`.
 const CAP: u64 = 8 * 1024 * 1024;
+/// The most of one event that is written. A page can make a longer one (the `src` of a font it names).
+const LONGEST: usize = 8 * 1024;
 
 /// The file for this start when stdout goes nowhere; `None` leaves the log on stdout.
 pub fn open_if_unseen(scrubbed: bool) -> Option<LogFile> {
@@ -96,17 +99,16 @@ impl LogFile {
         Ok(Self(Arc::new(Mutex::new(Inner { file, path, written: 0, cap, scrubbed }))))
     }
 
-    /// Panics go to stderr, which nobody sees here either. The place is ours and stays; the message
-    /// may quote a page's address.
+    /// Panics go to stderr, which nobody sees here either. The place is ours and stays; of the
+    /// message, only what cannot quote a page or a person.
     pub fn record_panics(&self) {
         let log = self.clone();
         let before = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let said = info.payload().downcast_ref::<&str>().copied();
-            let said = said.or_else(|| info.payload().downcast_ref::<String>().map(String::as_str));
+            let said = hiwave_crash::panic_message(info.payload());
             let place = info.location().map_or_else(String::new, |l| format!("{}:{}", l.file(), l.line()));
             let thread = std::thread::current();
-            let line = format!("thread '{}' panicked at {place}: {}\n", thread.name().unwrap_or("?"), scrub(said.unwrap_or("?")));
+            let line = format!("thread '{}' panicked at {place}: {}\n", thread.name().unwrap_or("?"), scrub(&said));
             let _ = log.append(line.as_bytes());
             before(info);
         }));
@@ -119,6 +121,7 @@ impl LogFile {
             inner.file = new_file(&inner.path)?;
             inner.written = 0;
         }
+        let line = &line[..line.len().min(usize::try_from(inner.cap).unwrap_or(usize::MAX))];
         inner.written += line.len() as u64;
         inner.file.write_all(line)
     }
@@ -139,7 +142,7 @@ impl Write for LogFile {
     fn write(&mut self, line: &[u8]) -> io::Result<usize> {
         let scrubbed = self.0.lock().unwrap_or_else(PoisonError::into_inner).scrubbed;
         if scrubbed {
-            self.append(scrub(&String::from_utf8_lossy(line)).as_bytes())?;
+            self.append(scrub(&shortened(line)).as_bytes())?;
         } else {
             self.append(line)?;
         }
@@ -149,6 +152,17 @@ impl Write for LogFile {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// The event as text, cut after [`LONGEST`] bytes. Only at white space: the first part of a host name
+/// or an address need not look like one. The note has a line of its own: a path cut off goes to the
+/// end of its line.
+fn shortened(event: &[u8]) -> Cow<'_, str> {
+    if event.len() <= LONGEST {
+        return String::from_utf8_lossy(event);
+    }
+    let end = event[..LONGEST].iter().rposition(u8::is_ascii_whitespace).unwrap_or(0);
+    format!("{}\n(cut: {} bytes in all)\n", String::from_utf8_lossy(&event[..end]), event.len()).into()
 }
 
 /// `text` without addresses: a URL keeps its scheme only; a word with a host name, an e-mail or IP
@@ -195,21 +209,21 @@ pub fn scrub(text: &str) -> String {
 
 /// Where the address or path at the start of `rest` ends: at white space or `"`, since any other
 /// sign can be part of it (`/wiki/Hobson's_choice`, `/s?q=a,b`). In quotes it may hold spaces, and
-/// goes on to the closing one. `before` is what was written so far.
+/// goes on to the closing one, or to the line's end without one. `before` is what was written so far.
 fn address_end(before: &str, rest: &str) -> usize {
     let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
     let end = line.find(|c: char| c.is_whitespace() || c == '"').unwrap_or(line.len());
     // Not an apostrophe within a word.
     let closes = |(at, q): &(usize, &str)| !line[at + q.len()..].starts_with(char::is_alphanumeric);
     let quote = ["\"", "'", "`"].into_iter().find(|q| before.ends_with(q));
-    end.max(quote.and_then(|q| line.match_indices(q).find(closes)).map_or(0, |(at, _)| at))
+    quote.map_or(end, |q| line.match_indices(q).find(closes).map_or(line.len(), |(at, _)| end.max(at)))
 }
 
 /// The end of a `family=` field at the start of `rest`. A site's own font can bear its name, and it
 /// may hold spaces: it goes up to the field that follows it in the engine's lines (engine_fonts.rs).
 fn font_name_end(rest: &str) -> Option<usize> {
+    rest.strip_prefix("family=")?;
     let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
-    line.strip_prefix("family=")?;
     Some([" url=", " src=", " path="].iter().filter_map(|field| line.find(field)).min().unwrap_or(line.len()))
 }
 
@@ -299,6 +313,7 @@ mod tests {
             ("at /search?q=word,two;c|(d) and example.com/s?q=word", "at [path] and [address]"),
             ("[2001:db8::1]:8080/private?q=word", "[[address]"),
             ("from o'neil@example.com", "from [address]"),
+            ("can't open '/Users/someone/My Files/tabs", "can't open '[path]"),
             // `.rs` is also a country's domain: a file name goes too.
             ("Error at lib.rs:12:5", "Error at [address]"),
             ("Loading web font family=Example Sans, Bold url=https://example.com/a", "Loading web font family=[name] url=https://[address]"),
@@ -318,6 +333,40 @@ mod tests {
         ] {
             assert_eq!(scrub(line), line);
         }
+    }
+
+    #[test]
+    fn a_long_event_is_cut_and_shows_no_more_than_a_short_one() {
+        // The cut falls inside the host name, inside a quoted path, and into a line without a space.
+        let pad = "x ".repeat(LONGEST / 2 - 30);
+        for tail in ["at bank.example.com now", "in '/Users/someone/My Private Files/a.json' now", &"private".repeat(LONGEST)] {
+            for shift in 0..60 {
+                let event = format!("{}{pad}{tail} {}\n", &"y".repeat(shift), "z ".repeat(LONGEST));
+                let written = scrub(&shortened(event.as_bytes()));
+                assert!(written.len() < LONGEST + 64 && written.ends_with(" bytes in all)\n"), "{shift} {}", written.len());
+                for private in ["bank", "example", "someone", "Private", "private", "Files"] {
+                    assert!(!written.contains(private), "{shift} {private}");
+                }
+            }
+        }
+        assert_eq!(shortened(b"a line\n"), "a line\n");
+    }
+
+    #[test]
+    fn a_panic_is_written_without_what_it_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = LogFile::create(dir.path(), "a", CAP, true).unwrap();
+        let before = std::panic::take_hook();
+        log.record_panics();
+        let text = String::from("a caf\u{e9} and a private sentence");
+        let ends = std::thread::Builder::new().name("panics here".into()).spawn(move || text[..6].len()).unwrap().join();
+        let value = std::hint::black_box(Err::<(), String>("a private sentence".into()));
+        let fails = std::thread::spawn(move || value.unwrap()).join();
+        std::panic::set_hook(before);
+        assert!(ends.is_err() && fails.is_err());
+        let written = read(&dir.path().join("a.log"));
+        assert!(written.contains("'panics here' panicked at ") && written.contains("called `Result::unwrap()`"), "{written}");
+        assert!(!written.contains("private") && !written.contains("caf"), "{written}");
     }
 
     #[test]
@@ -408,8 +457,9 @@ mod tests {
         for n in 0..50 {
             log.write_all(format!("line number {n:03}\n").as_bytes()).unwrap();
         }
+        log.write_all(format!("{}\n", "long ".repeat(200)).as_bytes()).unwrap();
         let (now, older) = (dir.path().join("hiwave-2026-12-23T20-57-24-7.log"), dir.path().join("hiwave-2026-12-23T20-57-24-7.older.log"));
-        assert!(read(&now).ends_with("line number 049\n"));
+        assert!(read(&older).ends_with("line number 049\n") && read(&now).starts_with("long "));
         assert!(fs::metadata(&now).unwrap().len() <= 100 && fs::metadata(&older).unwrap().len() <= 100);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
