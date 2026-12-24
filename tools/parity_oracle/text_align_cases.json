@@ -1,0 +1,143 @@
+{
+ "oracle": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "p style=''",
+   "html": "<!doctype html><p id=t style=''>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "start"
+  },
+  {
+   "name": "p style='text-align:start'",
+   "html": "<!doctype html><p id=t style='text-align:start'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "start"
+  },
+  {
+   "name": "p style='text-align:end'",
+   "html": "<!doctype html><p id=t style='text-align:end'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "end"
+  },
+  {
+   "name": "p style='text-align:left'",
+   "html": "<!doctype html><p id=t style='text-align:left'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "left"
+  },
+  {
+   "name": "p style='text-align:RIGHT'",
+   "html": "<!doctype html><p id=t style='text-align:RIGHT'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "right"
+  },
+  {
+   "name": "p style='text-align:justify'",
+   "html": "<!doctype html><p id=t style='text-align:justify'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "justify"
+  },
+  {
+   "name": "p style='text-align:center;text-align:junk'",
+   "html": "<!doctype html><p id=t style='text-align:center;text-align:junk'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "center"
+  },
+  {
+   "name": "p style='text-align:center;text-align:match-parent'",
+   "html": "<!doctype html><p id=t style='text-align:center;text-align:match-parent'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "center"
+  },
+  {
+   "name": "p style='text-align:end;text-align:initial'",
+   "html": "<!doctype html><p id=t style='text-align:end;text-align:initial'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "start"
+  },
+  {
+   "name": "end inherits",
+   "html": "<!doctype html><div style='text-align:end'><p id=t>x</p></div>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "end"
+  },
+  {
+   "name": "start inherits under rtl",
+   "html": "<!doctype html><div dir=rtl style='text-align:start'><p id=t>x</p></div>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "start"
+  },
+  {
+   "name": "th",
+   "html": "<!doctype html><table><tr><th id=t>x</th></tr></table>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "center"
+  },
+  {
+   "name": "button",
+   "html": "<!doctype html><button id=t>x</button>",
+   "expr": "getComputedStyle(document.getElementById('t')).textAlign",
+   "chrome": "center"
+  },
+  {
+   "name": "no direction",
+   "html": "<!doctype html><p id=t>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).direction",
+   "chrome": "ltr"
+  },
+  {
+   "name": "direction: rtl",
+   "html": "<!doctype html><p id=t style='direction:rtl'>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).direction",
+   "chrome": "rtl"
+  },
+  {
+   "name": "dir=rtl",
+   "html": "<!doctype html><p id=t dir=rtl>x</p>",
+   "expr": "getComputedStyle(document.getElementById('t')).direction",
+   "chrome": "rtl"
+  },
+  {
+   "name": "dir=rtl inherits",
+   "html": "<!doctype html><div dir=rtl><p id=t>x</p></div>",
+   "expr": "getComputedStyle(document.getElementById('t')).direction",
+   "chrome": "rtl"
+  },
+  {
+   "name": "dir=ltr inside rtl",
+   "html": "<!doctype html><div dir=rtl><p id=t dir=ltr>x</p></div>",
+   "expr": "getComputedStyle(document.getElementById('t')).direction",
+   "chrome": "ltr"
+  },
+  {
+   "name": "a 40px box on a start line",
+   "html": "<!doctype html><style>body{margin:0}p{width:300px;text-align:start}</style><p><b id=t style='display:inline-block;width:40px'></b></p>",
+   "expr": "document.getElementById('t').getBoundingClientRect().x",
+   "chrome": "0"
+  },
+  {
+   "name": "a 40px box on a end line",
+   "html": "<!doctype html><style>body{margin:0}p{width:300px;text-align:end}</style><p><b id=t style='display:inline-block;width:40px'></b></p>",
+   "expr": "document.getElementById('t').getBoundingClientRect().x",
+   "chrome": "260"
+  },
+  {
+   "name": "a 40px box on a left line",
+   "html": "<!doctype html><style>body{margin:0}p{width:300px;text-align:left}</style><p><b id=t style='display:inline-block;width:40px'></b></p>",
+   "expr": "document.getElementById('t').getBoundingClientRect().x",
+   "chrome": "0"
+  },
+  {
+   "name": "a 40px box on a right line",
+   "html": "<!doctype html><style>body{margin:0}p{width:300px;text-align:right}</style><p><b id=t style='display:inline-block;width:40px'></b></p>",
+   "expr": "document.getElementById('t').getBoundingClientRect().x",
+   "chrome": "260"
+  },
+  {
+   "name": "a 40px box on a center line",
+   "html": "<!doctype html><style>body{margin:0}p{width:300px;text-align:center}</style><p><b id=t style='display:inline-block;width:40px'></b></p>",
+   "expr": "document.getElementById('t').getBoundingClientRect().x",
+   "chrome": "130"
+  }
+ ]
+}
