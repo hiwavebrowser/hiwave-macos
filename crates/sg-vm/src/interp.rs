@@ -476,10 +476,19 @@ impl<S: Store> Vm<S> {
             self.receiver(f, from, false)?;
         }
         // Made while every argument is still there: the ones past the parameters are about to go.
-        let arguments = if f.flags.arguments { Some(self.arguments(f, from, argc)?) } else { None };
+        let (arguments, rest) = {
+            // Making the second may move the first.
+            let cx = Scope::open(self);
+            let arguments = if f.flags.arguments { Some(cx.root(self.arguments(f, from, argc)?)?) } else { None };
+            let rest = if f.flags.rest { Some(self.rest(from, usize::from(f.params) - 1, argc)?) } else { None };
+            (arguments.map(|a| cx.peek(a)), rest)
+        };
         let given = argc.min(usize::from(f.params));
         for cell in &registers[from + given + 2..end] {
             cell.set(S::V::undefined());
+        }
+        if let Some(rest) = rest {
+            registers[from + 1 + usize::from(f.params)].set(rest);
         }
         if let Some(arguments) = arguments {
             registers[from + 2 + usize::from(f.params)].set(arguments);
@@ -489,6 +498,19 @@ impl<S: Store> Vm<S> {
             registers[intrinsic::SCRATCH].set(S::V::undefined());
         }
         Ok(end)
+    }
+
+    /// The rest parameter of the call in the window at `from`: an array of the arguments from `first` on.
+    #[inline(never)]
+    fn rest(&self, from: usize, first: usize, argc: usize) -> Result<S::V, Halt> {
+        let registers = self.store.registers();
+        let cx = Scope::open(self);
+        let array = cx.array()?;
+        let cell = cx.cell(array)?;
+        for i in first..argc {
+            self.store.define_data(cell, Key::Index((i - first) as u32), Attrs::DATA, &registers[from + 2 + i]).map_err(OutOfMemory::halt)?;
+        }
+        Ok(cx.peek(array))
     }
 
     /// The arguments object of the call in the window at `from`. In a function whose object is mapped the
@@ -703,6 +725,9 @@ impl<S: Store> Vm<S> {
                 let n = store.length(get!(o));
                 ok!(store.define_data(&r[usize::from(o)], Key::Index(n), Attrs::DATA, &r[usize::from(a)]));
             }
+            Op::Spread { o, a } => ok!(self.spread(&r[usize::from(o)], &r[usize::from(a)])),
+            Op::CopyProps { o, a } => ok!(self.copy_properties(&r[usize::from(o)], &r[usize::from(a)])),
+            Op::CallList { d, f, this, list } => set!(d, ok!(self.call_list(&r[usize::from(f)], &r[usize::from(this)], &r[usize::from(list)]))),
             Op::PushHole { o } => {
                 let array = get!(o);
                 store.set_length(array, store.length(array) + 1);
@@ -1184,7 +1209,7 @@ impl<S: Store> Vm<S> {
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
-                    | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
+                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}

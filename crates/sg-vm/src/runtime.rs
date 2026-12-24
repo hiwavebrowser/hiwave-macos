@@ -343,6 +343,58 @@ impl<S: Store> Vm<S> {
         }
     }
 
+    /// `...iterable` in an array literal or among arguments: appends each of its values to `array`.
+    #[inline(never)]
+    pub(crate) fn spread(&self, array: &Cell<S::V>, iterable: &Cell<S::V>) -> R<()> {
+        let cx = Scope::open(self);
+        let (iterator, next) = (cx.cell(cx.root(S::V::undefined())?)?, cx.cell(cx.root(S::V::undefined())?)?);
+        self.get_iterator(iterable, iterator, next)?;
+        loop {
+            let each = cx.child();
+            each.charge(1)?;
+            let Some(value) = self.iterator_step(iterator, next)? else { return Ok(()) };
+            let value = each.cell(each.root(value)?)?;
+            let n = self.store.length(array.get());
+            if n == u32::MAX {
+                return Err(self.error(ErrorKind::Range, "Invalid array length"));
+            }
+            self.store.define_data(array, Key::Index(n), Attrs::DATA, value).map_err(OutOfMemory::halt)?;
+        }
+    }
+
+    /// `...source` in an object literal (`CopyDataProperties`).
+    #[inline(never)]
+    pub(crate) fn copy_properties(&self, object: &Cell<S::V>, source: &Cell<S::V>) -> R<()> {
+        if source.get().is_nullish() {
+            return Ok(());
+        }
+        let cx = Scope::open(self);
+        let from = cx.cell(cx.root(self.to_object(source)?)?)?;
+        for key in self.own_keys(from)? {
+            let each = cx.child();
+            each.charge(1)?;
+            let Some(own) = self.own_property(from, key)? else { continue };
+            if own.attrs.enumerable() {
+                let value = each.cell(each.root(self.get(from, key)?)?)?;
+                self.create_data(object, key, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Calls `f` on `this` with the elements of `list`, an array the compiler made.
+    #[inline(never)]
+    pub(crate) fn call_list(&self, f: &Cell<S::V>, this: &Cell<S::V>, list: &Cell<S::V>) -> R<S::V> {
+        let cx = Scope::open(self);
+        let length = self.store.length(list.get());
+        let mut args = Vec::new();
+        for i in 0..length {
+            let value = self.store.own(list.get(), Key::Index(i)).map_or(S::V::undefined(), |p| p.value);
+            args.push(cx.cell(cx.root(value)?)?);
+        }
+        self.call(f.get(), this, &args)
+    }
+
     // ---- has ----
 
     /// `[[HasProperty]]`.

@@ -65,6 +65,7 @@ fn verify_one(f: &Function) -> Result<(), VerifyError> {
     let shape = |ok: bool| if ok { Ok(()) } else { Err(VerifyError { at: 0, fault: Fault::Shape }) };
     shape(usize::from(f.near) <= NEAR && usize::from(f.params) + 2 + usize::from(f.flags.arguments) + usize::from(f.flags.new_target) <= usize::from(f.near))?;
     shape(f.flags.arguments || !f.flags.mapped)?;
+    shape(!f.flags.rest || f.params > 0 && !f.flags.mapped)?;
     shape(!f.code.is_empty() && u32::try_from(f.code.len()).is_ok())?;
     for (pc, &op) in f.code.iter().enumerate() {
         check(f, pc, op).map_err(|fault| VerifyError { at: pc, fault })?;

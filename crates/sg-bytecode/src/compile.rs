@@ -357,7 +357,7 @@ impl<'a> Unit<'a> {
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
             let Body { asm, near, far, try_, retry, uses_this, flags: set, .. } = f;
-            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, new_target: set.new_target, ..flags };
+            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, new_target: set.new_target, rest: set.rest, ..flags };
             chain.truncate(scopes);
             attempt = try_;
             done?;
@@ -1328,9 +1328,14 @@ impl<'a> Body<'a, '_> {
         let (w, target) = (self.temp()?, self.temp()?);
         self.parent_constructor(w)?;
         self.get(i, b.place, target)?;
-        let argc = self.arguments(args)?;
-        let fb = self.asm.feedback()?;
-        self.asm.emit(Op::ConstructAs { d: w, w, argc, fb });
+        if Self::spreads(args) {
+            let list = self.argument_list(args)?;
+            self.asm.emit(Op::ConstructList { d: w, f: w, t: target, list });
+        } else {
+            let argc = self.arguments(args)?;
+            let fb = self.asm.feedback()?;
+            self.asm.emit(Op::ConstructAs { d: w, w, argc, fb });
+        }
         self.bind_this(w)?;
         self.asm.emit(Op::Move { d, a: w });
         self.top = top;
@@ -1435,10 +1440,9 @@ impl<'a> Body<'a, '_> {
         let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
         let mut param_names = Vec::new();
         for (i, p) in params.as_ref().iter().enumerate() {
-            if p.is_rest_param() {
-                return unsupported("rest parameter");
-            }
             let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
+            // The frame starts with the rest of the arguments, as an array, in this parameter's register.
+            self.flags.rest |= p.is_rest_param();
             param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) });
         }
         let locals = |f: &mut Self, s: &mut Vec<Decl>| {
@@ -2170,11 +2174,17 @@ impl<'a> Body<'a, '_> {
                 self.expr_to(n.constructor(), w)?;
                 // The window's `this`, which the call fills in.
                 self.temp()?;
-                let argc = self.arguments(n.arguments())?;
                 let at = n.call().span().start();
-                self.asm.position(at.line_number(), at.column_number());
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Construct { d, w, argc, fb });
+                if Self::spreads(n.arguments()) {
+                    let list = self.argument_list(n.arguments())?;
+                    self.asm.position(at.line_number(), at.column_number());
+                    self.asm.emit(Op::ConstructList { d, f: w, t: w, list });
+                } else {
+                    let argc = self.arguments(n.arguments())?;
+                    self.asm.position(at.line_number(), at.column_number());
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Construct { d, w, argc, fb });
+                }
             }
             Expression::NewTarget(_) => {
                 // The function's own, or that of the function an arrow function is in.
@@ -2520,8 +2530,14 @@ impl<'a> Body<'a, '_> {
                 self.undefined(this);
             }
         }
-        let argc = self.arguments(c.args())?;
         let at = c.span().start();
+        if Self::spreads(c.args()) {
+            let list = self.argument_list(c.args())?;
+            self.asm.position(at.line_number(), at.column_number());
+            self.asm.emit(Op::CallList { d, f: w, this, list });
+            return Ok(());
+        }
+        let argc = self.arguments(c.args())?;
         self.asm.position(at.line_number(), at.column_number());
         let fb = self.asm.feedback()?;
         self.asm.emit(Op::Call { d, w, argc, fb });
@@ -2547,13 +2563,42 @@ impl<'a> Body<'a, '_> {
     /// Evaluates a call's arguments into the registers after its window's `this`, and returns how many.
     fn arguments(&mut self, args: &[Expression]) -> R<u8> {
         for e in args {
-            if matches!(e, Expression::Spread(_)) {
-                return unsupported("spread");
-            }
             let r = self.temp()?;
             self.expr_to(e, r)?;
         }
         u8::try_from(args.len()).map_err(|_| CompileError::TooLarge)
+    }
+
+    /// Whether one of a call's arguments is `...spread`: then they are passed as an array ([`Self::argument_list`]).
+    fn spreads(args: &[Expression]) -> bool {
+        args.iter().any(|e| matches!(e, Expression::Spread(_)))
+    }
+
+    /// Evaluates a call's arguments into a new array, and returns its register.
+    fn argument_list(&mut self, args: &[Expression]) -> R<u8> {
+        let list = self.temp()?;
+        self.asm.emit(Op::NewArray { d: list });
+        for e in args {
+            self.element(e, list)?;
+        }
+        Ok(list)
+    }
+
+    /// Appends `e` to the array in `o`: its value, or every value of what it spreads.
+    fn element(&mut self, e: &Expression, o: u8) -> R {
+        let top = self.top;
+        match e {
+            Expression::Spread(s) => {
+                let a = self.expr(s.target())?;
+                self.asm.emit(Op::Spread { o, a });
+            }
+            e => {
+                let a = self.expr(e)?;
+                self.asm.emit(Op::Push { o, a });
+            }
+        }
+        self.top = top;
+        Ok(())
     }
 
     // ---- properties ----
@@ -2740,13 +2785,7 @@ impl<'a> Body<'a, '_> {
         for element in a.as_ref() {
             match element {
                 None => self.asm.emit(Op::PushHole { o: d }),
-                Some(Expression::Spread(_)) => return unsupported("spread"),
-                Some(e) => {
-                    let top = self.top;
-                    let v = self.expr(e)?;
-                    self.asm.emit(Op::Push { o: d, a: v });
-                    self.top = top;
-                }
+                Some(e) => self.element(e, d)?,
             }
         }
         Ok(())
@@ -2815,7 +2854,12 @@ impl<'a> Body<'a, '_> {
                         _ => Op::DefineElem { o: d, k, a },
                     });
                 }
-                PropertyDefinition::SpreadObject(_) => return unsupported("spread"),
+                PropertyDefinition::SpreadObject(e) => {
+                    let top = self.top;
+                    let a = self.expr(e)?;
+                    self.asm.emit(Op::CopyProps { o: d, a });
+                    self.top = top;
+                }
                 PropertyDefinition::CoverInitializedName(..) => return unsupported("expression"),
             }
             self.top = top;

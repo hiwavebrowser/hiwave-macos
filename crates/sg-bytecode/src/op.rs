@@ -313,6 +313,13 @@ ops! {
     SetProto { o: R, a: R }
     /// Appends to an array literal.
     Push { o: R, a: R }
+    /// `...a` in an array literal or among arguments: appends every value `a` gives as an iterable.
+    Spread { o: R, a: R }
+    /// `...a` in an object literal: gives `o` a data property for each enumerable property `a` has of its own.
+    /// `null` and `undefined` have none.
+    CopyProps { o: R, a: R }
+    /// Calls `f` on `this` with the elements of array `list` as its arguments.
+    CallList { d: W, f: R, this: R, list: R }
     /// An array literal's missing element.
     PushHole { o: R }
     DeleteProp { d: W, o: R, name: Name }
