@@ -5551,10 +5551,9 @@
         function showShieldPanel() {
             const panel = document.getElementById('shieldPanel');
             if (!panel || shieldPanelOpen) return;
-            hideDownloadsPanel();
-            hideHistoryPanel();
             renderShieldPanel();
             expandChromePanel();
+            hideChromePanels();
             panel.classList.remove('hidden');
             shieldPanelOpen = true;
         }
@@ -5681,6 +5680,15 @@
 
         let chromePanelOpenCount = 0;
 
+        // A panel calls this when it opens, after expandChromePanel(): it is counted before the
+        // previous one closes, so a switch does not collapse the chrome in between. A notice bar
+        // expands the chrome too, and leaves an open panel alone.
+        function hideChromePanels() {
+            hideShieldPanel();
+            hideDownloadsPanel();
+            hideHistoryPanel();
+        }
+
         function expandChromePanel() {
             if (chromePanelOpenCount === 0) {
                 sendIpc('expand_chrome');
@@ -5699,11 +5707,9 @@
         }
 
         function showDownloadsPanel() {
-            if (!downloadsPanel) return;
-            hideHistoryPanel();
-            if (!downloadsPanelOpen) {
-                expandChromePanel();
-            }
+            if (!downloadsPanel || downloadsPanelOpen) return;
+            expandChromePanel();
+            hideChromePanels();
             downloadsPanel.classList.remove('hidden');
             downloadsPanelOpen = true;
         }
@@ -5725,11 +5731,9 @@
         }
 
         function showHistoryPanel() {
-            if (!historyPanel) return;
-            hideDownloadsPanel();
-            if (!historyPanelOpen) {
-                expandChromePanel();
-            }
+            if (!historyPanel || historyPanelOpen) return;
+            expandChromePanel();
+            hideChromePanels();
             historyPanel.classList.remove('hidden');
             historyPanelOpen = true;
             if (historySearch) {
@@ -7202,6 +7206,7 @@
         if (toolbarMenuBtn) {
             toolbarMenuBtn.addEventListener('click', (event) => {
                 event.stopPropagation();
+                hideChromePanels();
                 toggleRightSidebar();
             });
         }
