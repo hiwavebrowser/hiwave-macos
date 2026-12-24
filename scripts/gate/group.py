@@ -8,9 +8,9 @@
     group.py back g7 [--post]                                its job is gone (killed): give the members their own checks back
 
 `cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches (but see `exempt` and --share);
-with --queue it queues the job and parks the members' own checks. A member whose own check was red may be in: it is found. A PR with a window or picture condition of its own is for
+with --queue it compiles the merged tree once (cargo check --tests; an error: printed, nothing queued), queues the job and parks the members' own checks. A member whose own check was red may be in: it is found. A PR with a window or picture condition of its own is for
 the caller to leave out; --window runs the whole real-window SMOKE set whatever the paths ask for. The job merges the members onto develop's tip in that order (a head that moved, or conflicts by now,
-is out) and runs the check. The group merges whole, in order, or not at all:
+is out), compiles the merged tree once more, stops there with the compiler's error if it must, and runs the check. The group merges whole, in order, or not at all:
   green   groups/green/<name>.json (base, tree, commit, members with full heads, files), then `aftermath-smoke` on each head;
   red     the failed tests alone run on smaller sets of members (`find`, a lane job of its own); the PRs that fail them alone,
           twice, are red, and the rest gets a new full check as g7b;
@@ -21,6 +21,7 @@ A group cut on another (--on) may merge only after all of that one; when that on
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -372,6 +373,31 @@ def queue(spec: dict, develop: str, enabled: bool, at: float | None = None) -> s
     return name
 
 
+def compiles(wt: Path, base: str, commit: str) -> str:
+    """"", or the compiler's first error in the merged tree. In a checkout and a target of its own, which stay for the next group
+    (the hourly sweep takes them when idle). One cut at a time; a check that takes too long decides nothing: the group's own first step is the same."""
+    art = Path(os.environ.get("GATE_ARTIFACT_DIR") or folder().parent / "artifacts")
+    tree, target = art / "group-compile-wt", art / "group-compile-target"
+    art.mkdir(parents=True, exist_ok=True)
+    with open(art / "group-compile.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if tree.exists():
+            smoke.git(tree, "checkout", "-q", "--detach", "--force", commit)
+        else:
+            smoke.git(wt, "worktree", "add", "-q", "-f", "--detach", str(tree), commit)
+        env = smoke.build_env(None, tree, target)
+        suites = paths.plan(paths.changed(wt, base, commit), tree, metadata=smoke.metadata(tree, env))["suites"]
+        t0 = time.time()
+        print("compiling the merged tree: %d crates" % len(suites), flush=True)
+        try:
+            error = smoke.does_not_compile(tree, suites, art / "group-compile.log", env, smoke.COMPILE_S)
+        except smoke.Deadline as e:
+            print("not compiled: %s; the group's first step does it again" % e)
+            return ""
+        print("compile: %s in %s" % (error or "ok", smoke.mins(time.time() - t0)))
+        return error
+
+
 def cut(a) -> int:
     wt = HERE.parents[1]
     if not NAME.match(a.name) or (folder() / (a.name + ".json")).exists():
@@ -405,7 +431,8 @@ def cut(a) -> int:
             if not m["hosted_red"]:
                 print("#%d has no red hosted suite: its reason is not kept" % m["pr"])
                 del m["hosted_red_ok"], m["hosted_red"]
-    ins, outs, _ = choose(wt, base, members, state, a.share)
+    ins, outs, commit = choose(wt, base, members, state, a.share)
+    chosen = list(ins)
     has = grouped()
     for m in list(ins):
         why = "is in %s" % has[m["pr"]] if m["pr"] in has else "its own check is running" if (lanes() / "running" / single(m).name).exists() else \
@@ -427,6 +454,14 @@ def cut(a) -> int:
         print("fewer than two: no group")
         return 1
     if a.queue:
+        if ins != chosen:   # one of them left after the merge
+            commit = base
+            for m in ins:
+                commit = commit and merge(wt, commit, m["head"])
+        error = compiles(wt, base, commit) if commit else "without the ones that are out they conflict"
+        if error:
+            print("does not compile together, nothing queued: %s" % error)
+            return 1
         try:
             places = [t for t in map(park, ins) if t]
             started = [m for m in ins if (lanes() / "running" / single(m).name).exists()]
@@ -562,7 +597,9 @@ def probes(st: dict, out: Path) -> list[dict] | None:
         log = out / "logs" / (step + ".log")
         shard = next((r["step"][len("test-"):] for r in st["results"] if r.get("sharded") and f in r["failed"]), None)
         built = re.match(r"build-(window-)?([\w-]+)$", step)
-        if step == "app":
+        if step == "compile":
+            got.append({"check": st["plan"]["suites"]})
+        elif step == "app":
             got.append({})
         elif built:
             got.append({"crate": built[2]})
@@ -600,6 +637,10 @@ def search(prs: list[int], fails) -> tuple[list[int], str]:
     return (bad, "") if fails(left) == "ok" else ([], "the rest does not build without #%d" % bad[-1])
 
 
+def failed_text(st: dict) -> str:
+    return "does not compile: " + st["compile_error"] if st.get("compile_error") else ", ".join(st["failed"])
+
+
 def queue_find(a, out: Path, st: dict) -> bool:
     """After a red lane phase: a lane job that looks for the member, on this check's checkout and target. False: it cannot."""
     st["probes"] = probes(st, out)
@@ -615,7 +656,7 @@ def queue_find(a, out: Path, st: dict) -> bool:
     os.utime(tmp, (0, 0))   # first in line: it holds a build
     tmp.rename(lanes() / (name + ".cmd"))
     a.window_queued = True   # that job removes the --remove-after paths
-    smoke.post(st["sha"], "pending", "red, looking for the member: %s" % ", ".join(st["failed"]), a.post)
+    smoke.post(st["sha"], "pending", "red, looking for the member: %s" % failed_text(st), a.post)
     return True
 
 
@@ -642,6 +683,12 @@ def find(a) -> int:
         smoke.git(wt, "checkout", "-q", "--detach", at)
         md = smoke.metadata(wt, env)
         for p in st["probes"]:
+            if "check" in p:   # the crates that are there: a member may add one
+                there = {k["name"] for k in md["packages"]}
+                if smoke.does_not_compile(wt, [s for s in p["check"] if s["crate"] in there], out / "logs" / ("find-%d-compile.log" % len(seen)), env,
+                                          max(1, int(smoke.LANE_DEADLINE_S - (time.time() - t0)))):
+                    return "fail"
+                continue
             if not p:
                 if cargo("app", shlex.split(smoke.APP_BUILD)):
                     return "fail"
@@ -661,7 +708,7 @@ def find(a) -> int:
             smoke.say("develop %s: %s" % ("".join("+ #%d " % n for n in prs) or "alone", said))
         return seen[tuple(prs)]
 
-    what = ", ".join(st["failed"])
+    what = failed_text(st)
     bad, why = search(list(by), fails)
     for prs, want in [([n], "fail") for n in bad] + ([([], "ok")] if bad else []):   # once more before anyone is named
         said = once(prs)

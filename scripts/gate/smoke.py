@@ -234,6 +234,31 @@ def build_env(a, wt: Path, target: str | None = None) -> dict:
     return env
 
 
+COMPILE_S = int(os.environ.get("SMOKE_COMPILE_S", "1500"))
+RUSTC_ERROR = re.compile(r"^error(?:\[E\d+\])?: (?!could not compile|aborting due)(.+)\n +--> ([^\s:]+:\d+)", re.M)
+
+
+def compile_cmd(suites: list) -> list:
+    """One `cargo check --tests` over the crates of these suites, with their features and the app's; [] when there are none."""
+    crates, feats = [], ["hiwave-app/rustkit", "hiwave-app/test-hooks"] if any(s["crate"] == "hiwave-app" for s in suites) else []
+    for s in suites:
+        crates += ["-p", s["crate"]]
+        m = re.search(r" --features (\S+)", s["args"] or s["window_args"])
+        feats += ["%s/%s" % (s["crate"], f) for f in (m[1].split(",") if m else [])]
+    return ["check", "--tests", *crates, *(["--features", ",".join(dict.fromkeys(feats))] if feats else [])] if crates else []
+
+
+def does_not_compile(wt: Path, suites: list, log: Path, env: dict, timeout_s: int) -> str:
+    """The compiler's first error ("crates/x/src/lib.rs:12 this function takes 2 arguments ... (and 3 more)"), or "" when the
+    tree compiles, or when cargo stopped for another reason: the check's own steps judge that."""
+    cmd = compile_cmd(suites)
+    rc = run(["nice", "-n", "10", "cargo", *cmd], log, wt, env, timeout_s)[0] if cmd else 0
+    found = list(dict.fromkeys(RUSTC_ERROR.findall(log.read_text(errors="replace")))) if rc else []
+    if rc and not found:
+        say("cargo check ended with rc %d and no compiler error: going on" % rc)
+    return "%s %s%s" % (found[0][1], found[0][0], " (and %d more)" % (len(found) - 1) if len(found) > 1 else "") if found else ""
+
+
 def lane(a) -> int:
     t0 = time.time()
     wt, out = Path(a.wt), Path(a.out)
@@ -265,6 +290,15 @@ def lane(a) -> int:
         post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
     wait_for(lambda: disk_low(wt), "disk", t0 + LANE_DEADLINE_S, 60)   # the runner checked it too, a moment ago
+    if GROUP:   # members that are fine one by one may not compile together: find out before a suite runs
+        ts, error = time.time(), does_not_compile(wt, pl["suites"], out / "logs" / "compile.log", env, COMPILE_S)
+        say("compile: %s in %s" % (error or "ok", mins(time.time() - ts)))
+        if error:
+            st.update(failed=["compile"], compile_error=error)
+            save(out, st)
+            if not group.queue_find(a, out, st):
+                post(sha, "failure", "does not compile: %s" % error, a.post)
+            return 1
     window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]
     steps = [("app", shlex.split(APP_BUILD), None)] if window else []

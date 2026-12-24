@@ -629,6 +629,104 @@ class Red(Bed):
             self.assertIsNone(ask("test-one", f), f)
 
 
+class Compile(Bed):
+    """#2204 gave a function a second argument, #2239 on develop had a new call with one: g8 (2026-12-24) ran twenty red steps."""
+    ERROR = """warning: unused variable: `x`
+  --> crates/one/src/a.rs:1:2
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+   --> crates/one/src/color_fn.rs:120:18
+    |
+error[E0425]: cannot find value `y` in this scope
+   --> crates/one/src/b.rs:3:1
+
+error: could not compile `one` (lib) due to 2 previous errors
+"""
+    SAID = "crates/one/src/color_fn.rs:120 this function takes 2 arguments but 1 argument was supplied (and 1 more)"
+
+    def setUp(self):
+        super().setUp()
+        self.clash = set()   # the files that do not compile together
+
+        def run(cmd, log, cwd, env, timeout_s):
+            rc = self.run_(cmd, log, cwd, env, timeout_s)
+            if cmd[4] == "check" and self.clash and self.clash <= {p.name for p in Path(cwd).glob("*.rs")}:
+                log.write_text(self.ERROR)
+                return 101, 1.0
+            return rc
+        p = mock.patch.object(smoke, "run", run)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def find(self):
+        (self.lanes / "smk-g7-0123abcd-find.cmd").unlink()
+        smoke.GROUP.clear()
+        self.ran.clear()
+        return smoke.guarded(group.find, self.args("find"))
+
+    def test_one_command_checks_every_crate_with_its_features_and_the_apps(self):
+        s = lambda crate, args, window=None: {"crate": crate, "args": args, "window_args": window}
+        self.assertEqual(smoke.compile_cmd([s("one", "test -p one --features a,b --lib"), s("two", None, "test -p two --test w"), s("hiwave-app", "test -p hiwave-app --features rustkit --bins")]),
+                         ["check", "--tests", "-p", "one", "-p", "two", "-p", "hiwave-app", "--features", "hiwave-app/rustkit,hiwave-app/test-hooks,one/a,one/b"])
+        self.assertEqual(smoke.compile_cmd([]), [])
+
+    def test_a_tree_that_does_not_compile_stops_the_group_at_its_first_step_and_names_the_member(self):
+        self.clash = {"2.rs"}
+        self.assertEqual(self.lane([1, 2, 3]), 1)
+        self.assertEqual(self.ran, ["cargo check --tests -p one"])
+        self.assertEqual(self.last()[1], ("pending", ("g7, 3 members: red, looking for the member: does not compile: " + self.SAID)[:140]))
+        self.assertEqual(self.find(), 1)
+        self.assertEqual(set(self.ran), {"cargo check --tests -p one"})
+        self.assertEqual(self.last()[2][0], "failure")
+        self.assertIn("fails on develop with this PR alone: does not compile: crates/one", self.last()[2][1])
+        self.assertRegex(self.queued()[0], r"^smk-g7b-")   # the rest goes on without it
+        self.assertEqual([m["pr"] for m in json.loads((self.tmp / "state/groups/g7b.json").read_text())["members"]], [1, 3])
+
+    def test_two_that_do_not_compile_together_blame_neither(self):
+        self.clash = {"1.rs", "3.rs"}
+        self.assertEqual(self.lane([1, 2, 3]), 1)
+        self.assertEqual(self.find(), 1)
+        self.all_back([1, 2, 3], "no single member fails it")
+
+    def test_a_cargo_that_stops_for_another_reason_leaves_it_to_the_suites(self):
+        self.log = "error: failed to run custom build command for `x`\n"
+        self.assertEqual(self.lane([1, 2]), 1)
+        self.assertGreater(len(self.ran), 1)
+
+    def test_a_check_of_one_pr_is_as_it_was(self):
+        with mock.patch.object(smoke, "pr_head", lambda a, wt: (self.heads[1], self.g(self.src, "rev-parse", "develop"))):
+            self.g(self.wt, "fetch", "-q", "origin", "refs/pull/1/head")
+            smoke.guarded(smoke.lane, self.args(pr=1, sha=self.heads[1], post=False))
+        self.assertFalse([r for r in self.ran if " check " in " %s " % r])
+
+    def cut(self, *members, **kv):
+        self.said = []
+        with mock.patch.object(group, "HERE", self.wt / "a/b"), mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
+            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, on=None, share=[], hosted_red_ok=[], queue=True, post=True), **kv}))
+
+    def test_a_group_that_does_not_compile_is_not_queued_and_leaves_everything_as_it_was(self):
+        own = [self.own_check(n) for n in (1, 2, 3)]
+        self.clash = {"1.rs", "3.rs"}
+        self.assertEqual(self.cut(1, 2, 3), 1)
+        self.assertIn("does not compile together, nothing queued: " + self.SAID, self.said)
+        self.assertEqual((self.queued(), self.posts), (sorted(f.name for f in own), []))
+        self.assertFalse((self.tmp / "state/groups/g7.json").exists())
+        self.assertEqual(self.cut(1, 2, 3, queue=False), 0)   # a look builds nothing
+        self.assertEqual(self.cut(1, 2), 0)   # the same checkout again, on another tree
+        self.assertRegex(self.queued()[0], r"^smk-g7-")
+
+    def test_the_tree_that_is_compiled_is_the_one_without_those_that_are_out(self):
+        self.clash = {"2.rs"}
+        (self.lanes / "running" / ("smk-pr2-%s.cmd" % self.heads[2][:8])).write_text("")
+        self.assertEqual(self.cut(1, 2, 3), 0, self.said)
+
+    def test_a_compile_that_takes_too_long_does_not_hold_the_group_back(self):
+        def late(*a):
+            raise smoke.Deadline("cargo check passed its 1500s limit")
+        with mock.patch.object(smoke, "does_not_compile", late):
+            self.assertEqual(self.cut(1, 2), 0)
+        self.assertRegex(self.queued()[0], r"^smk-g7-")
+
+
 class SharedFiles(Bed):
     LIB = "use a::b;\n\nmod one;\n\nfn f() {}\n\nmod two;\n\nfn g() {}\n\nmod three;\n"
 
