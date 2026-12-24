@@ -53,6 +53,9 @@ KEEP_NIGHTS = 14
 SITES_MIN = 60        # no site starts after this; the report says how many were not reached
 TASKS_MIN = 20        # all task runs together
 STALE_DAYS = 3        # an older binary is named as old in the report
+# Said in every report with task results, so that nobody looks for the reason again. Measured 2026-12-24.
+UNSTEADY = "microsoft's recording is unsteady with the app's settings: the recording lacks 7 to 11 answers that the page then asks for. " \
+           "A changing first screen there says nothing of the browser."
 GATE_WORDS = 60       # a challenge page shows little text; many whole sites carry the same vendors' scripts
 GATE_TEXT = re.compile(r"verify (?:that )?you are (?:a )?human|checking your browser|are you a robot|not a robot|unusual traffic|"
                        r"enable javascript and cookies to continue|just a moment|access denied|press and hold|security check", re.I)
@@ -334,6 +337,8 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
     if fail:
         L += ["## Tasks that fail", ""] + ["- %s (Chrome %s) %s" % (t["id"], "passes" if t["chrome"].get("pass") else "fails too", t.get("note", ""))
                                            for t in fail] + [""]
+    if tk:
+        L += [UNSTEADY, ""]
     flaky = [s["site"] for s in real if s["hiwave"].get("flaky")]
     if flaky:
         L += ["Loaded on the second try only: %s." % ", ".join(flaky), ""]
@@ -359,6 +364,10 @@ def baseline_line(home: Path) -> str:
     rows = [r for r in rows if r.get("settings") == "app"]
     since = "Measured with the app's settings since %s; a jump from the nights before is the settings, not the browser. " % (
         rows[0]["date"] if rows else "tonight")
+    old = home / "baseline.json"   # from nights without the app's settings: kept to be read, never compared
+    if old.exists():
+        b = json.loads(old.read_text())
+        since += "Earlier baseline, other settings, not comparable (%s to %s): HiWave %d of the %d sites Chrome loads. " % (*b["nights"], b["hiwave"], b["chrome"])
     if not bp.exists():
         b = full_pass(rows)
         if b is None:

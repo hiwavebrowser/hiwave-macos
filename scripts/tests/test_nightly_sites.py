@@ -179,6 +179,8 @@ class Report(unittest.TestCase):
         self.assertNotIn("c.example", text)
         self.assertIn("| sites with scripts refused in the app's own limit | 0 |", text)
         self.assertNotIn("## Scripts refused", text)
+        self.assertIn("unsteady with the app's settings: the recording lacks 7 to 11 answers", text)
+        self.assertNotIn("unsteady", ns.report("2026-12-21", rows, [], self.INFO))
 
     def test_refused_scripts_are_a_loss_and_the_site_stays_in_every_count(self):
         rows = [{"rank": 1, "site": "a.example", "chrome": True, "crashes": [], "hiwave": {**OK, "readable": True, "refused": 17}},
@@ -202,6 +204,12 @@ class Report(unittest.TestCase):
             with open(h, "a") as f:
                 f.write(row(0, 21).replace("60", "79") + "\n")
             self.assertEqual(ns.baseline_line(Path(d)), want)
+            # The baseline from before the app's settings stays readable, and says that it is not to be compared.
+            old = json.dumps({"nights": ["2026-12-01", "2026-12-08"], "sites": 1000, "chrome": 790, "hiwave": 500, "crashes": 0})
+            (Path(d) / "baseline.json").write_text(old)
+            self.assertIn("Earlier baseline, other settings, not comparable (2026-12-01 to 2026-12-08): HiWave 500 of the 790 sites Chrome loads. "
+                          "Baseline (first full pass, 2026-12-11", ns.baseline_line(Path(d)))
+            self.assertEqual((Path(d) / "baseline.json").read_text(), old)
 
 
 if __name__ == "__main__":
