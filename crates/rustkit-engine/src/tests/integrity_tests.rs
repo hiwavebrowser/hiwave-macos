@@ -105,10 +105,10 @@ fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
     read.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&read).replace("\\\"", "\"")
 }
 
-/// What this page shows that is not integrity: content coding, the sheet object of a link CORS refused, and the
-/// script and module preloads, which are not fetched here.
-const NOT_JUDGED: [&str; 6] =
-    ["c-gzip", "s-cors-refused", "p-script-good", "p-script-bad", "mp-good", "mp-bad"];
+/// What this page shows that is not integrity: content coding, the sheet object of a link CORS refused, `load` at an
+/// inline module, and the script and module preloads, which are not fetched here.
+const NOT_JUDGED: [&str; 7] =
+    ["c-gzip", "mi-static-good", "s-cors-refused", "p-script-good", "p-script-bad", "mp-good", "mp-bad"];
 
 /// `link.sheet` is not judged here either: it is an object here for every stylesheet link, loaded or not; that a
 /// refused sheet styles nothing has its own test below.
