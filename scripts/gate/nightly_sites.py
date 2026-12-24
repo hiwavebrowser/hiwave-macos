@@ -229,6 +229,12 @@ def chrome_load(url: str, d: Path) -> dict:
     return {"loads": not why, "why": re.sub(r"https?://\S+", "<url>", why or ""), "fraction": frac, "words": words}
 
 
+def earlier(r: dict, key: str) -> bool | None:
+    """Whether the earlier binary did well on a site. None if it did not but lost scripts: it ran beside other sites and
+    is not loaded once more alone, so that may be the machine's doing."""
+    return True if r.get(key) else None if r.get("refused") else False
+
+
 def measure(rank: int, domain: str, binary: Path, prev: Path | None, out: Path) -> dict:
     url, d = "https://%s/" % domain, out / "sites" / domain
     rec = {"rank": rank, "site": domain}
@@ -240,9 +246,9 @@ def measure(rank: int, domain: str, binary: Path, prev: Path | None, out: Path) 
         crashes += [again["cause"]] if again["status"] == "crash" else []
         hw = {**again, "flaky": True, "first_cause": hw["cause"]} if again["loads"] else hw
         if not again["loads"] and prev:
-            rec["previous"] = hiwave(prev, url, d / "p1", ch)["loads"]
+            rec["previous"] = earlier(hiwave(prev, url, d / "p1", ch), "loads")
     elif ch["loads"] and hw.get("readable") is False and prev:
-        rec["words_worse"] = bool(hiwave(prev, url, d / "p1", ch).get("readable"))
+        rec["words_worse"] = earlier(hiwave(prev, url, d / "p1", ch), "readable")
         if rec["words_worse"]:   # live pages change from load to load: worse only if the words are missing a second time
             again = hiwave(binary, url, d / "h2", ch)
             crashes += [again["cause"]] if again["status"] == "crash" else []
@@ -371,8 +377,10 @@ def differs(s: dict) -> str | None:
 
 
 def new_break(s: dict) -> bool | None:
-    """Whether the earlier binary did better the same night: a break, not an old gap. None: it differs, and no earlier
-    binary was run on it."""
+    """Whether the earlier binary did better the same night: a break, not an old gap. None: not known, because the site
+    was not measured, Chrome did not load it, or no earlier binary gave an answer."""
+    if not s.get("chrome") or "hiwave" not in s:
+        return None
     if not differs(s):
         return False
     return s.get("words_worse") if s["hiwave"]["loads"] else s.get("previous")
@@ -408,7 +416,7 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
                                                    + (" ..." if len(lost) > 12 else "")), ""]
     if worse or tworse:
         L += ["## Worse than last night's binary", ""]
-        L += ["- %s: %s%s" % (s["site"], s["hiwave"].get("cause") or differs(s), "" if s.get("in_gate") else " (not one of the tip gate's sites)") for s in worse]
+        L += ["- %s: %s%s" % (s["site"], s["hiwave"].get("cause") or differs(s), " (not one of the tip gate's sites)" if s.get("in_gate") is False else "") for s in worse]
         L += ["- task %s: %s" % (t["id"], t.get("note") or t["hiwave"].get("why") or "its check failed (%s steps failed)" % t["hiwave"].get("steps_failed"))
               for t in tworse] + [""]
     if crash:
@@ -501,9 +509,13 @@ def run(a) -> int:
         with concurrent.futures.ThreadPoolExecutor(PARALLEL) as ex:
             got = list(ex.map(lambda r: measure_safe(*r, binary, prev, out, t0 + SITES_MIN * 60), tonight(rows, part)[:a.limit]))
         settle_refused(got, binary, out)
-        gate = gate_domains()
+        try:
+            gate = gate_domains()
+        except (OSError, ValueError, LookupError) as e:   # the night's sites are worth more than this column
+            print("in_gate not known: %s" % type(e).__name__, flush=True)
+            gate = None
         for s in got:
-            s.update(in_gate=base_domain(s["site"]) in gate, differs=differs(s), new_break=new_break(s))
+            s.update(in_gate=None if gate is None else base_domain(s["site"]) in gate, differs=differs(s), new_break=new_break(s))
         write(out, home, date, got, [], info, t0)   # the sites are safe before a task runs
         tk, info["tasks_why"] = ([], "left out") if a.no_tasks else tasks(binary, prev, store.root / "tasks-hars", out)
         sites = [s for s in got if "hiwave" in s]
