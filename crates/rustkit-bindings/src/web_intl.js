@@ -403,9 +403,9 @@
         return out;
     }
     function joinParts(parts) {
-        var s = '';
-        for (var i = 0; i < parts.length; i++) s += parts[i].value;
-        return s;
+        var out = [];
+        for (var i = 0; i < parts.length; i++) out.push(parts[i].value);
+        return out.join('');
     }
     boundGetter(NumberFormat.prototype, 'format', function (x) {
         return joinParts(numberToParts(this._intl, x));

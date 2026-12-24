@@ -175,7 +175,7 @@
     }
 
     // ---- the parser: an expression becomes a closure (ctx, env) -> value; ctx is { n, pos, size }.
-    var NCNAME = /[A-Za-z_À-￿][A-Za-z0-9_.\-·À-￿]*/y, NUMBER = /(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)/y;
+    var NCNAME = /^[A-Za-z_À-￿][A-Za-z0-9_.\-·À-￿]*/;
     var FUNCS = {
         'last': [0, 0], 'position': [0, 0], 'count': [1, 1], 'id': [1, 1], 'local-name': [0, 1], 'namespace-uri': [0, 1],
         'name': [0, 1], 'string': [0, 1], 'concat': [2, Infinity], 'starts-with': [2, 2], 'contains': [2, 2],
@@ -188,8 +188,6 @@
     function compile(src, resolver) {
         var s = String(src), i = 0;
         function fail() { throw syntax("The string '" + s + "' is not a valid XPath expression."); }
-        // The name at `i`, or null.
-        function nameHere() { NCNAME.lastIndex = i; return NCNAME.exec(s); }
         function ws() { while (i < s.length && ' \t\r\n'.indexOf(s[i]) >= 0) i++; }
         function peek(t) { ws(); return s.substr(i, t.length) === t; }
         function eat(t) { if (peek(t)) { i += t.length; return true; } return false; }
@@ -202,7 +200,7 @@
         }
         function name() {
             ws();
-            var m = nameHere();
+            var m = NCNAME.exec(s.slice(i));
             if (!m) return null;
             i += m[0].length;
             return m[0];
@@ -318,17 +316,16 @@
         function startsStep() {
             ws();
             var ch = s[i];
-            return ch === '.' || ch === '@' || ch === '*' || (ch !== undefined && nameHere() !== null);
+            return ch === '.' || ch === '@' || ch === '*' || (ch !== undefined && NCNAME.test(s.slice(i)));
         }
         function startsPrimary() {
             ws();
             var ch = s[i];
             if (ch === '(' || ch === '"' || ch === "'" || (ch >= '0' && ch <= '9') || (ch === '.' && s[i + 1] >= '0' && s[i + 1] <= '9')) return true;
-            var m = nameHere(), after;
+            var m = NCNAME.exec(s.slice(i));
             if (!m) return false;
-            after = i + m[0].length;
-            while (after < s.length && ' \t\r\n'.indexOf(s[after]) >= 0) after++;
-            return s[after] === '(' && !NODETYPES[m[0]];
+            var after = s.slice(i + m[0].length).replace(/^[ \t\r\n]+/, '');
+            return after[0] === '(' && !NODETYPES[m[0]];
         }
         function descendantOrSelfStep() { return { axis: 'descendant-or-self', test: function () { return true; }, preds: [] }; }
         function parseSteps() {
@@ -403,8 +400,7 @@
             if (ch === '(') { i++; var v = parseOr(); expect(')'); return v; }
             if (ch === '"' || ch === "'") { var lit = literal(); return function () { return lit; }; }
             if ((ch >= '0' && ch <= '9') || ch === '.') {
-                NUMBER.lastIndex = i;
-                var m = NUMBER.exec(s);
+                var m = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)/.exec(s.slice(i));
                 if (!m) fail();
                 i += m[0].length;
                 var n = parseFloat(m[0]);
