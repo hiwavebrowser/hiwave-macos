@@ -18,7 +18,8 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 //
 // This file is a Rust translation of glibc's `s_sin.c` and `usncs.h`,
-// as carried in V8 14.8's `third_party/glibc`; it was modified (translated to Rust) in 2026.
+// as carried in V8 14.8's `third_party/glibc` (glibc revision
+// 4e21c2075193e406a92c0d1cb091a7c804fda4d9); it was modified (translated to Rust) in 2026.
 
 //! `sin` and `cos`: the routines the C calls `usin` and `ucos`, good to about 0.55 of a unit in the last place.
 //!

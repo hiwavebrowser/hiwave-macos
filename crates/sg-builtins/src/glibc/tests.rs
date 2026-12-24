@@ -18,7 +18,8 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 //
 // This file holds the tests of the Rust translation of glibc's `s_sin.c`, `branred.c` and `sincostab.c`,
-// as carried in V8 14.8's `third_party/glibc`; it was written in 2026.
+// as carried in V8 14.8's `third_party/glibc` (glibc revision
+// 4e21c2075193e406a92c0d1cb091a7c804fda4d9); it was written in 2026.
 
 //! Bit-exact expectations for `sin` and `cos`.
 //!

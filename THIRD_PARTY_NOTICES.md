@@ -3383,7 +3383,8 @@ is compiled into `hiwave` or copied into an app bundle.
     follows V8's `src/builtins/math.tq` (BSD-3-Clause).
   - `glibc/`: Rust translations of `s_sin.c`, `branred.c`, `sincostab.c` and
     their headers from glibc's IBM Accurate Mathematical Library, as carried
-    in V8 14.8's `third_party/glibc`. Copyright (C) 2001-2022 Free Software
+    in V8 14.8's `third_party/glibc` (glibc revision
+    4e21c2075193e406a92c0d1cb091a7c804fda4d9). Copyright (C) 2001-2022 Free Software
     Foundation, Inc. **LGPL-2.1-or-later**; the text is in
     `LICENSES/LGPL-2.1.txt`. Carrying this code is the owner's decision of
     2026-12-24 (docs/GATES.md sends an LGPL component to the owner). Before an

@@ -17,7 +17,8 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 //
 // This file is a Rust translation of glibc's `branred.c` and `branred.h`, with one constant of `dla.h`,
-// as carried in V8 14.8's `third_party/glibc`; it was modified (translated to Rust) in 2026.
+// as carried in V8 14.8's `third_party/glibc` (glibc revision
+// 4e21c2075193e406a92c0d1cb091a7c804fda4d9); it was modified (translated to Rust) in 2026.
 
 //! The reduction of a large number by pi/2, for `sin` and `cos` of an argument past 105414350.
 
