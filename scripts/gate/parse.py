@@ -3,6 +3,11 @@ everything here is unit-tested in scripts/tests/test_gate_tool.py."""
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from test_programs import cut_short  # noqa: E402,F401  (one reader for the gate, the hosted suites and parity.yml)
 
 # cargo's libtest prints `N passed; M failed; K ignored; ...`; a custom harness (`harness = false`) may stop
 # after `M failed` (GATE-PARSER-SHORT-SUMMARY): its ignored count is then 0.
@@ -25,6 +30,23 @@ def failed_tests(text: str) -> list[str]:
 
 def ignored_tests(text: str) -> list[str]:
     return sorted({l[5:-len(" ... ignored")] for l in text.splitlines() if l.startswith("test ") and l.endswith(" ... ignored")})
+
+
+# What a test prints when it returns early because the machine lacks something (a GPU, a display, a setting). libtest has no
+# word for it: such a test counts as passed. The same pattern as SKIPS in .github/workflows/remote-suites.yml.
+SKIP = re.compile(r"(^\s*|: )skip(ped|ping)?\b", re.I)
+
+
+def window_test_faults(text: str, wanted: list[str]) -> list[str]:
+    """What is wrong in a log of tests that open a real window (`harness = false`, one program each), its exit code apart:
+    one that never started, or one that skipped itself where there is a display."""
+    blocks = {m.group(1): b for b in re.split(r"(?m)^(?=\s+Running tests/)", text)[1:] if (m := re.match(r"\s+Running tests/(\S+)\.rs", b))}
+    out = ["%s did not run" % t for t in wanted if t not in blocks]
+    for t, b in blocks.items():
+        said = [l.strip() for l in b.splitlines()[1:] if SKIP.search(l)]
+        if said:
+            out.append("%s skipped itself (%s)" % (t, said[0][:100]))
+    return out
 
 
 def named_ok(text: str, name: str) -> bool:

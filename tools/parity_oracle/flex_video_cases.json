@@ -1,0 +1,154 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": "xywh",
+ "cases": [
+  {
+   "name": "row-grows",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{flex:1}#s{width:50px;height:10px}</style></head><body><div class=r id=r><video id=v></video><div id=s></div></div></body></html>",
+   "chrome_boxes": "r:0:0:600:150 v:0:0:550:150 s:550:0:50:10"
+  },
+  {
+   "name": "row-grows-start",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;align-items:flex-start}#v{flex:1}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:150 v:0:0:600:150"
+  },
+  {
+   "name": "row-shrinks",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;width:200px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:200:150 v:0:0:300:150"
+  },
+  {
+   "name": "row-shrinks-start",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;width:200px;align-items:flex-start}#v{min-width:0}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:200:150 v:0:0:200:150"
+  },
+  {
+   "name": "row-width",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;align-items:flex-start}#v{width:100%}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:150 v:0:0:600:150"
+  },
+  {
+   "name": "row-tall-stretches",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;height:220px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:220 v:0:0:300:220"
+  },
+  {
+   "name": "row-max-height",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{flex:1;max-height:100px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:100 v:0:0:600:100"
+  },
+  {
+   "name": "row-height-only",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{height:60px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:60 v:0:0:300:60"
+  },
+  {
+   "name": "row-padding",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{flex:1;padding:5px 10px;border:1px solid}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:162 v:0:0:600:162"
+  },
+  {
+   "name": "column-stretches",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-direction:column}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:150 v:0:0:600:150"
+  },
+  {
+   "name": "column-start",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-direction:column;align-items:flex-start}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:150 v:0:0:300:150"
+  },
+  {
+   "name": "column-width",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-direction:column}#v{width:100%}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:150 v:0:0:600:150"
+  },
+  {
+   "name": "column-grows",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-direction:column;height:400px}#v{flex:1}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:400 v:0:0:600:400"
+  },
+  {
+   "name": "row-audio",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{flex:1}</style></head><body><div class=r id=r><audio id=v controls></audio></div></body></html>",
+   "chrome_boxes": "r:0:0:600:54 v:0:0:600:54"
+  },
+  {
+   "name": "row-ratio",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{flex:1;aspect-ratio:2}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:300 v:0:0:600:300"
+  },
+  {
+   "name": "row-ratio-start",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;align-items:flex-start}#v{width:100%;aspect-ratio:16/9}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:338 v:0:0:600:338"
+  },
+  {
+   "name": "column-ratio",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-direction:column}#v{aspect-ratio:2}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:300 v:0:0:600:300"
+  },
+  {
+   "name": "row-ratio-shrinks",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;width:200px}#v{aspect-ratio:2;min-width:0}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:200:100 v:0:0:200:100"
+  },
+  {
+   "name": "row-ratio-padding",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;align-items:flex-start}#v{flex:1;aspect-ratio:4;padding:5px 10px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:155 v:0:0:600:155"
+  },
+  {
+   "name": "row-ratio-auto",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{flex:1;aspect-ratio:auto 2}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:300 v:0:0:600:300"
+  },
+  {
+   "name": "row-low",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;height:100px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:100 v:0:0:300:100"
+  },
+  {
+   "name": "row-low-grows",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;height:100px}#v{flex:1}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:100 v:0:0:600:100"
+  },
+  {
+   "name": "row-very-low",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;height:20px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:20 v:0:0:300:20"
+  },
+  {
+   "name": "row-low-start",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;height:100px;align-items:flex-start}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:100 v:0:0:300:150"
+  },
+  {
+   "name": "row-low-ratio",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;height:100px}#v{flex:1;aspect-ratio:2}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:100 v:0:0:600:100"
+  },
+  {
+   "name": "row-low-audio",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;height:20px}</style></head><body><div class=r id=r><audio id=v controls></audio></div></body></html>",
+   "chrome_boxes": "r:0:0:600:20 v:0:0:300:54"
+  },
+  {
+   "name": "column-low",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-direction:column;height:100px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:100 v:0:0:600:150",
+   "known_difference": {
+    "hiwave_boxes": "r:0:0:600:100 v:0:0:600:100",
+    "why": "a replaced box has no automatic minimum height in a column"
+   }
+  },
+  {
+   "name": "row-low-wraps",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-wrap:wrap;height:100px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:100 v:0:0:300:150"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

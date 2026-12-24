@@ -288,32 +288,7 @@ impl Engine {
     /// §15.3.9): a block list item reading "Details", styled as a child of
     /// the details. It has no element, so script cannot reach it.
     pub(crate) fn default_details_summary(details: &ComputedStyle) -> LayoutBox {
-        // `ComputedStyle::inherit_from` takes its non-inherited fields from
-        // `Default` (a zero `width`, not `auto`), so start from the initial
-        // style and copy the inherited ones over it, as text boxes do.
-        let from = ComputedStyle::inherit_from(details);
-        let mut style = ComputedStyle::new();
-        style.color = from.color;
-        style.copy_font_size_from(&from);
-        style.font_weight = from.font_weight;
-        style.font_style = from.font_style;
-        style.font_stretch = from.font_stretch;
-        style.font_family = from.font_family;
-        style.line_height = from.line_height;
-        style.text_align = from.text_align;
-        style.letter_spacing = from.letter_spacing;
-        style.word_spacing = from.word_spacing;
-        style.text_indent = from.text_indent;
-        style.text_transform = from.text_transform;
-        style.white_space = from.white_space;
-        style.word_break = from.word_break;
-        style.overflow_wrap = from.overflow_wrap;
-        style.line_break = from.line_break;
-        style.direction = from.direction;
-        style.writing_mode = from.writing_mode;
-        style.visibility = from.visibility;
-        style.pointer_events = from.pointer_events;
-        style.cursor = from.cursor;
+        let mut style = ComputedStyle::inherit_from(details);
         style.display = rustkit_css::Display::Block;
         style.display_modifier = rustkit_css::DisplayModifier::ListItem;
         let mut summary = LayoutBox::new(BoxType::Block, style.clone());
@@ -718,7 +693,7 @@ impl layout_ctx::LayoutCtx {
         }
         // An image that arrived since the kept tree was built: its kept box has the natural size of
         // before (BOXES-DIFF receipt: 150x150 spliced, 184x184 built, one live capture of two).
-        if self.image_generation() != lay.script_unlaid_images.get() {
+        if self.image_generation(lay) != lay.script_unlaid_images.get() {
             return miss("an image arrived since the kept tree was built");
         }
         // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
@@ -1048,7 +1023,7 @@ impl layout_ctx::LayoutCtx {
             lay.script_unlaid_animated
                 .set(keep && (lay.animations.borrow().running() || lay.animations.borrow().svg_moving()));
             lay.script_unlaid_generation.set(lay.animated.borrow().generation);
-            lay.script_unlaid_images.set(self.image_generation());
+            lay.script_unlaid_images.set(self.image_generation(lay));
             // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
             lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
             if forced && spliced_single && prior_root_font == lay.root_font_px.get()
@@ -1938,13 +1913,15 @@ impl layout_ctx::LayoutCtx {
             // background only over its content height and left the rest of
             // the viewport white — invisible on the 26 campaign pages (all
             // viewport-filling), 52% of the frame on holdout-flex-toolbar.
-            let html_bg = html_style
-                .as_ref()
-                .map(|s| s.background_color)
-                .unwrap_or(rustkit_css::Color::TRANSPARENT);
+            // An image counts as a background too, gradient or `url()`.
+            let html_background = html_style.as_ref().filter(|s| {
+                s.background_color.a > 0.0 || s.background_gradient.is_some() || !s.background_layers.is_empty()
+            });
             let mut body_box = body_box;
-            if html_bg.a > 0.0 {
-                root_box.style.background_color = html_bg;
+            if let Some(html) = html_background {
+                root_box.style.background_color = html.background_color;
+                root_box.style.background_gradient = html.background_gradient.clone();
+                root_box.style.background_layers = html.background_layers.clone();
             } else {
                 // Port-back of Athena's #18 refinement: TRANSFER the
                 // background (color + gradient) to the canvas and clear it
@@ -1975,6 +1952,16 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             root_box.children.push(body_box);
+            // A positioned `<html>` is the containing block of the absolute boxes that have no
+            // other (CSS 2.1 §10.1), and its `min-height` counts: a footer at its bottom.
+            if let Some(html) = html_style.as_ref().filter(|s| s.position != rustkit_css::Position::Static) {
+                root_box.style.position = rustkit_css::Position::Relative;
+                // A percentage is of the viewport; as `vh`, incremental layout can read it too.
+                root_box.style.min_height = match html.min_height {
+                    rustkit_css::Length::Percent(p) => rustkit_css::Length::Vh(p),
+                    ref other => other.clone(),
+                };
+            }
             // Percentage heights on body resolve against html's height
             // (CSS 2.1 §10.5), which the anonymous root stands in for.
             root_box.root_element_height = Some(
@@ -2189,9 +2176,10 @@ impl layout_ctx::LayoutCtx {
         src: &str,
         density: f32,
     ) -> (String, f32) {
+        let page = self.images_for(lay);
         let ready = |url: &str| {
             Url::parse(url).is_ok_and(|u| {
-                u.scheme() == "data" || self.image_manager.is_cached(&u) || self.svg_cache.borrow().contains_key(u.as_str())
+                u.scheme() == "data" || page.holds(&u) || self.svg_cache.borrow().contains_key(u.as_str())
             })
         };
         let mut images = lay.shown_images.borrow_mut();
@@ -2200,6 +2188,21 @@ impl layout_ctx::LayoutCtx {
             entry.wanted = src.to_string();
         }
         entry.wanted_density = density;
+        match lay.blob_images.borrow().answer(node, src) {
+            Some(true) => {}
+            // Asked again for what it shows: that stays up until the store has answered.
+            None if entry.shown.as_deref() == Some(src) => return (src.to_string(), density),
+            None => {
+                return match &entry.shown {
+                    Some(shown) if ready(shown) => (shown.clone(), entry.shown_density),
+                    _ => (blob_images::NO_PICTURE.to_string(), density),
+                }
+            }
+            Some(false) => {
+                entry.shown = None;
+                return (blob_images::NO_PICTURE.to_string(), density);
+            }
+        }
         if ready(src) {
             if entry.shown.as_deref() != Some(src) {
                 entry.shown = Some(src.to_string());
@@ -2226,11 +2229,12 @@ impl layout_ctx::LayoutCtx {
         explicit_height: Option<f32>,
         density: f32,
     ) -> (f32, f32) {
+        let page = self.images();
         let loaded = Url::parse(src).ok().and_then(|parsed_url| {
-            if let Some(cached) = self.image_manager.get_cached(&parsed_url) {
+            if let Some(cached) = page.manager.get_cached(&parsed_url) {
                 Some(cached)
             } else if parsed_url.scheme() == "data" {
-                self.image_manager.load_blocking(parsed_url).ok()
+                page.manager.load_blocking(parsed_url).ok()
             } else {
                 None
             }
@@ -2239,7 +2243,8 @@ impl layout_ctx::LayoutCtx {
         // Vector images: the SVG's own sizing (viewBox/width/height)
         // is the natural size the raster cache can't provide.
         let svg_size = Url::parse(src).ok().and_then(|u| {
-            self.svg_cache.borrow().get(u.as_str()).map(|svg| {
+            let (shared, fetched) = (self.svg_cache.borrow(), page.svgs());
+            shared.get(u.as_str()).or_else(|| fetched.get(u.as_str())).map(|svg| {
                 svg.get_size(
                     explicit_width.unwrap_or(300.0),
                     explicit_height.unwrap_or(150.0),

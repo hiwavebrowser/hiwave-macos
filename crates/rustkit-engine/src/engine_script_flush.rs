@@ -197,6 +197,7 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let laid = self.flush_script_dom_writes_and_follow(id, trigger);
         self.drop_forced_tree(id);
+        self.follow_validity_report(id);
         laid
     }
 
@@ -304,6 +305,10 @@ impl Engine {
             return;
         }
         view.title = title.clone();
+        // A frame's document has a view of its own; only the page's names the tab.
+        if self.is_frame_view(id) {
+            return;
+        }
         let _ = self.event_tx.send(EngineEvent::TitleChanged {
             view_id: id,
             title: title.unwrap_or_default(),
@@ -661,7 +666,7 @@ impl Engine {
                     &mut lay.checked_states.borrow_mut(),
                     writes,
                 );
-                lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+                lctx.install_web_fonts_for(&building.font_site);
                 lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
                 lctx.svg_paint_transitions(&lay, &document);
                 lctx.note_svg_paint(&lay, &document);
@@ -724,7 +729,7 @@ impl Engine {
                 &mut lay.checked_states.borrow_mut(),
                 writes,
             );
-            lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+            lctx.install_web_fonts_for(&building.font_site);
             lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
             lctx.svg_paint_transitions(&lay, &document);
             lctx.note_svg_paint(&lay, &document);

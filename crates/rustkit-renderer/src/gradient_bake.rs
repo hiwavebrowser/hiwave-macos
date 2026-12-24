@@ -310,12 +310,13 @@ fn bake_linear(
             t.clamp(0.0, 1.0)
         }
     };
+    let color_at = Renderer::color_along(&normalized_stops);
     let has_radius = !border_radius.is_zero();
     let strips = |n: usize, reverse: bool| -> Vec<u8> {
         (0..n)
             .flat_map(|i| {
                 let t = if reverse { 1.0 - (i as f32 + 0.5) / n as f32 } else { (i as f32 + 0.5) / n as f32 };
-                texel(Some(Renderer::interpolate_color_f32(&normalized_stops, apply_t(t))))
+                texel(Some(color_at(apply_t(t))))
             })
             .collect()
     };
@@ -362,7 +363,7 @@ fn bake_linear(
                 } else {
                     (projection / gradient_half_length + 1.0) / 2.0
                 };
-                let mut color = Renderer::interpolate_color_f32(&normalized_stops, apply_t(t));
+                let mut color = color_at(apply_t(t));
                 if has_radius && coverage < 1.0 {
                     color = ColorF32::new(color.r, color.g, color.b, color.a * coverage);
                 }
@@ -512,12 +513,13 @@ fn bake_radial(
     } else {
         1.0
     };
+    let color_at = Renderer::color_along(&normalized_stops);
     bake_cells(rect, border_radius, cap, |x, y| {
         let dx = (x - cx) / rx.max(0.001);
         let dy = (y - cy) / ry.max(0.001);
         let t = (dx * dx + dy * dy).sqrt();
         let t_final = if repeating { t.rem_euclid(repeat_length) } else { t.clamp(0.0, 1.0) };
-        Renderer::interpolate_color_f32(&normalized_stops, t_final)
+        color_at(t_final)
     })
 }
 
@@ -554,11 +556,12 @@ fn bake_conic(
     } else {
         1.0
     };
+    let color_at = Renderer::color_along(&normalized_stops);
     bake_cells(rect, border_radius, cap, |x, y| {
         let angle = (y - cy).atan2(x - cx) - from_rad;
         let raw_t = (angle / std::f32::consts::TAU).rem_euclid(1.0);
         let t = if repeating { raw_t.rem_euclid(repeat_length) } else { raw_t };
-        Renderer::interpolate_color_f32(&normalized_stops, t)
+        color_at(t)
     })
 }
 
