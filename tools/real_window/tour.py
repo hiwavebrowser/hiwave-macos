@@ -43,6 +43,10 @@ PAGES = {
         ("bottom", "bottom", 0)]),
     "apple": ("apple-flyout/chrome.har.gz", None, [
         ("rest", "wait", 0), ("hover", "hover", "Mac"), ("wheel", "wheel", 1200), ("bottom", "bottom", 0)]),
+    "news": ("cnn-home/chrome.har.gz", None, [
+        ("rest", "wait", 0), ("consent", "click", "Agree"), ("wheel", "wheel", 900)]),
+    "shop": ("walmart-home/chrome.har.gz", None, [
+        ("rest", "wait", 0), ("menu", "click", "Departments"), ("closed", "escape", 0), ("wheel", "wheel", 1200)]),
     # Our own pages, for the kinds of page we hold no recording of.
     "mail": (None, "tour_mail.html", [
         ("rest", "wait", 0), ("message", "click", "Library desk 3"), ("menu", "click", "Options"),
