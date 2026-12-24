@@ -47,7 +47,7 @@ pub fn sniff(bytes: &[u8], content_type: Option<&str>) -> &'static Encoding {
 }
 
 /// The `charset` parameter of a Content-Type value, unquoted.
-fn charset_param(ct: &str) -> Option<&str> {
+pub(crate) fn charset_param(ct: &str) -> Option<&str> {
     ct.split(';').skip(1).find_map(|p| {
         let (k, v) = p.split_once('=')?;
         k.trim()
