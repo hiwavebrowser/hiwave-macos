@@ -1663,6 +1663,9 @@ mod float_percent_height_tests;
 #[path = "tests/absolute_last_pass_tests.rs"]
 mod absolute_last_pass_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/relative_inline_absolute_tests.rs"]
+mod relative_inline_absolute_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_absolute_work_tests.rs"]
 mod nested_absolute_work_tests;
 #[cfg(all(test, feature = "headless"))]

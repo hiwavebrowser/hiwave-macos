@@ -1,0 +1,265 @@
+{
+ "viewport": [
+  400,
+  300
+ ],
+ "expr": "(function () { var out = [], r = Math.round;\nArray.prototype.forEach.call(document.querySelectorAll('[id]'), function (e) {\n  var b = e.getBoundingClientRect();\n  out.push(e.id + ':' + r(b.left) + ':' + r(b.top) + ':' + r(b.width) + ':' + r(b.height));\n  if (e.id === 's' || e.id === 'c') out.push(e.id + ' scrolls ' + e.scrollWidth + 'x' + e.scrollHeight + ' in ' + e.clientWidth + 'x' + e.clientHeight);\n});\nvar h = document.documentElement; out.push('page ' + h.scrollWidth + 'x' + h.scrollHeight);\n(document.body.getAttribute('data-at') || '').split(' ').forEach(function (p) { if (!p) return;\n  var xy = p.split(','), e = document.elementFromPoint(+xy[0], +xy[1]); out.push('at ' + p + ' ' + (e ? e.id || e.tagName : 'none')); });\nreturn out.join(' | '); })()",
+ "cases": [
+  {
+   "name": "alone-top-left",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-block-child",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><div id=a class=a style='top:0;left:0'></div></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-spaces-around",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div>\n <span class=r style=''>\n <span id=a class=a style='top:0;left:0'></span>\n </span>\n</div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-offsets",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='top:5px;left:7px'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:15:47:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-auto-offsets",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style=''></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-left-only",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='left:9px'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:17:42:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-top-only",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='top:9px'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:51:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-right",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='top:0;right:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:-12:42:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-two-boxes",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='top:0;left:0'></span><span id=b class=a style='top:0;left:30px'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | b:38:42:20:20 | page 400x300"
+  },
+  {
+   "name": "alone-fixed-size-of-the-inline",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='top:0;left:0;width:100%'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:0:20 | page 400x300"
+  },
+  {
+   "name": "nested-empty-inlines",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span><span></span><span><span></span><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300"
+  },
+  {
+   "name": "nested-empty-inlines-spaces",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div>\n <span>\n  <span></span>\n  <span>\n   <span></span>\n   <span class=r style=''>\n<span id=a class=a style='top:0;left:0'></span>\n</span>\n  </span>\n </span>\n</div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300"
+  },
+  {
+   "name": "static-inline-in-the-relative-one",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span><span id=a class=a style='top:0;left:0'></span></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300"
+  },
+  {
+   "name": "relative-in-relative",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style='left:30px'><span class=r style='left:10px'><span id=a class=a style='top:0;left:0'></span></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:48:42:20:20 | page 400x300"
+  },
+  {
+   "name": "moved-by-its-own-offsets",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style='top:6px;left:11px'><span id=a class=a style='top:0;left:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:19:48:20:20 | page 400x300"
+  },
+  {
+   "name": "moved-auto-offsets",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style='top:6px;left:11px'><span id=a class=a style=''></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:19:48:20:20 | page 400x300"
+  },
+  {
+   "name": "in-a-relative-block",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div id=d class=r style=\"margin-left:50px\"><span class=r style=''><span id=a class=a style='left:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | d:58:42:334:0 | a:58:42:20:20 | page 400x300"
+  },
+  {
+   "name": "static-inline-is-no-containing-block",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span><span id=a class=a style='top:0;left:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:0:0:20:20 | page 400x300"
+  },
+  {
+   "name": "after-a-box",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span id=i class=ib></span><span class=r style=''><span id=a class=a style='left:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | i:8:42:40:20 | a:48:42:20:20 | page 400x300"
+  },
+  {
+   "name": "before-a-box",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='left:0'></span></span><span id=i class=ib></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | i:8:42:40:20 | page 400x300"
+  },
+  {
+   "name": "between-boxes",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span id=i class=ib></span><span class=r style=''><span id=a class=a style='left:0'></span></span><span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | i:8:42:40:20 | a:48:42:20:20 | j:48:42:40:20 | page 400x300"
+  },
+  {
+   "name": "between-boxes-static-place",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span id=i class=ib></span><span class=r style=''><span id=a class=a style=''></span></span><span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | i:8:42:40:20 | a:48:42:20:20 | j:48:42:40:20 | page 400x300"
+  },
+  {
+   "name": "space-before-and-after",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | j:52:8:40:20 | page 400x300"
+  },
+  {
+   "name": "space-before-only",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span><span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | j:52:8:40:20 | page 400x300"
+  },
+  {
+   "name": "space-after-only",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span><span class=r style=''><span id=a class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "i:8:8:40:20 | a:48:8:20:20 | j:52:8:40:20 | page 400x300"
+  },
+  {
+   "name": "space-inside",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span><span class=r style=''> <span id=a class=a style='left:0'></span> </span><span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "i:8:8:40:20 | a:48:8:20:20 | j:52:8:40:20 | page 400x300"
+  },
+  {
+   "name": "space-everywhere",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''> <span id=a class=a style='left:0'></span> </span> <span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | j:52:8:40:20 | page 400x300"
+  },
+  {
+   "name": "space-control-no-inline",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "i:8:8:40:20 | j:52:8:40:20 | page 400x300"
+  },
+  {
+   "name": "space-at-the-line-start",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div>\n <span class=r style=''><span id=a class=a style='left:0'></span></span>\n <span id=i class=ib></span></div></body></html>",
+   "chrome_boxes": "a:8:8:20:20 | i:8:8:40:20 | page 400x300"
+  },
+  {
+   "name": "space-at-the-line-end-shrunk",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=f style=\"float:left\"><span id=i class=ib></span>\n <span class=r style=''><span id=a class=a style='left:0'></span></span>\n</div></body></html>",
+   "chrome_boxes": "f:8:8:40:20 | i:8:8:40:20 | a:48:8:20:20 | page 400x300"
+  },
+  {
+   "name": "space-two-of-them",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span> <span class=r style=''><span id=b class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | b:52:8:20:20 | j:52:8:40:20 | page 400x300"
+  },
+  {
+   "name": "margins-through-a-block-with-it",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div id=d><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></div><div id=q></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | d:8:42:384:0 | a:8:42:20:20 | q:8:42:384:10 | page 400x300"
+  },
+  {
+   "name": "margins-through-it-beside-blocks",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span><div id=q></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | q:8:42:384:10 | page 400x300"
+  },
+  {
+   "name": "margins-of-parent-and-first-child",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=d style=\"margin-top:12px\"><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span><div id=q></div></div></body></html>",
+   "chrome_boxes": "d:8:16:384:10 | a:8:16:20:20 | q:8:16:384:10 | page 400x300"
+  },
+  {
+   "name": "margins-of-parent-and-last-child",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=d style=\"margin-bottom:12px\"><div id=p></div><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></div><div id=q></div></body></html>",
+   "chrome_boxes": "d:8:16:384:10 | p:8:16:384:10 | a:8:42:20:20 | q:8:42:384:10 | page 400x300"
+  },
+  {
+   "name": "margins-through-spaces",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div>\n<div id=d>\n <span class=r style=''>\n <span id=a class=a style='top:0;left:0'></span>\n</span>\n</div>\n<div id=q></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | d:8:42:384:0 | a:8:42:20:20 | q:8:42:384:10 | page 400x300"
+  },
+  {
+   "name": "margins-own-of-the-block",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div id=d style=\"margin:30px 0\"><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></div><div id=q></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | d:8:56:384:0 | a:8:56:20:20 | q:8:56:384:10 | page 400x300"
+  },
+  {
+   "name": "height-of-the-block",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=d><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></div><div id=e style=\"height:5px\"></div></body></html>",
+   "chrome_boxes": "d:8:8:384:0 | a:8:8:20:20 | e:8:8:384:5 | page 400x300"
+  },
+  {
+   "name": "height-with-a-break",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=d><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span><br></div></body></html>",
+   "chrome_boxes": "d:8:8:384:20 | a:8:9:20:20 | page 400x300"
+  },
+  {
+   "name": "height-with-a-box",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=d><span class=r style=''><span id=a class=a style='left:0'></span></span><span id=i class=ib></span></div></body></html>",
+   "chrome_boxes": "d:8:8:384:20 | a:8:8:20:20 | i:8:8:40:20 | page 400x300"
+  },
+  {
+   "name": "padded",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div id=d><span class=r style='padding-left:10px'><span id=a class=a style='left:0'></span></span></div><div id=q></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | d:8:42:384:20 | a:8:42:20:20 | q:8:78:384:10 | page 400x300"
+  },
+  {
+   "name": "aligned-centre",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div style=\"width:200px;text-align:center\"><span class=r style=''><span id=a class=a style='left:0'></span></span></div></body></html>",
+   "chrome_boxes": "a:108:8:20:20 | page 400x300"
+  },
+  {
+   "name": "aligned-centre-with-a-box",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div style=\"width:200px;text-align:center\"><span id=i class=ib></span><span class=r style=''><span id=a class=a style='left:0'></span></span></div></body></html>",
+   "chrome_boxes": "i:88:8:40:20 | a:128:8:20:20 | page 400x300"
+  },
+  {
+   "name": "flex-item",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div style=\"display:flex\"><span id=i class=ib></span><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | i:8:42:40:20 | a:48:42:20:20 | page 400x300"
+  },
+  {
+   "name": "fixed-box-in-it",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style=''><span id=a class=a style='position:fixed;top:3px;left:4px'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:4:3:20:20 | page 400x300"
+  },
+  {
+   "name": "hit",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body data-at='12,46 4,4'><div id=p></div><div><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300 | at 12,46 a | at 4,4 HTML"
+  },
+  {
+   "name": "edge-of-a-margin",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div id=d><span class=r style='margin-left:10px'><span id=a class=a style='top:0;left:0'></span></span></div><div id=q></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | d:8:42:384:20 | a:18:43:20:20 | q:8:78:384:10 | page 400x300"
+  },
+  {
+   "name": "text-in-the-box",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><span class=r style=''><span id=a class=a style='top:0;left:0'>x</span></span><div id=q></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | q:8:42:384:10 | page 400x300"
+  },
+  {
+   "name": "text-in-the-box-spaces",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'>x</span></span> <span id=j class=ib></span></div></body></html>",
+   "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | j:52:8:40:20 | page 400x300"
+  },
+  {
+   "name": "sticky-inline",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span class=r style='position:sticky'><span id=a class=a style='top:0;left:0'></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | a:8:42:20:20 | page 400x300"
+  },
+  {
+   "name": "beside-a-block-in-an-inline",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div><span><div id=d style='height:10px'></div><span class=r style=''><span id=a class=a style='top:0;left:0'></span></span></span></div></body></html>",
+   "chrome_boxes": "p:8:16:384:10 | d:8:42:384:10 | a:8:52:20:20 | page 400x300"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}
