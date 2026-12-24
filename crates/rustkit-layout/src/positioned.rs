@@ -49,6 +49,27 @@ impl Drop for ContainingBlockWalk {
     }
 }
 
+/// While it lives, whether the root being laid out lays the absolute and fixed boxes in it out at
+/// its end (`lay_out_absolute_boxes`, `reanchor_fixed_boxes`), so the flow leaves them to it: a
+/// flex or grid pass lays an item out more than once, and only the last one places what it holds.
+pub(crate) struct RootWalks(bool);
+
+impl RootWalks {
+    pub(crate) fn set(comes: bool) -> Self {
+        RootWalks(crate::ROOT_WALKS.with(|w| w.replace(comes)))
+    }
+
+    pub(crate) fn come() -> bool {
+        crate::ROOT_WALKS.with(std::cell::Cell::get)
+    }
+}
+
+impl Drop for RootWalks {
+    fn drop(&mut self) {
+        crate::ROOT_WALKS.with(|w| w.set(self.0));
+    }
+}
+
 /// The margins of an out-of-flow box between two insets (CSS 2.1 §10.3.7, §10.6.4): `free` is
 /// what its size and its other margins leave. Two auto margins share it, a single one takes it
 /// all. `inline`: across, a negative share goes to the end side alone.
@@ -313,6 +334,11 @@ impl LayoutBox {
             || style.contain_holds_fixed)
     }
 
+    /// A `position: fixed` box somewhere under this one.
+    pub(crate) fn has_fixed_box_below(&self) -> bool {
+        self.children.iter().any(|c| c.position == Position::Fixed || c.has_fixed_box_below())
+    }
+
     /// Put every `position: fixed` box under this one where its insets say,
     /// against its real containing block: the viewport, or the padding box
     /// of the nearest ancestor that `holds_fixed_boxes` (`holder`).
@@ -322,11 +348,6 @@ impl LayoutBox {
     /// absolute box going to its insets, a flex or grid item being placed, a
     /// relative offset) carries with it. It is laid out here, once nothing
     /// above moves. An axis with no inset keeps the static position.
-    /// A `position: fixed` box somewhere under this one.
-    pub(crate) fn has_fixed_box_below(&self) -> bool {
-        self.children.iter().any(|c| c.position == Position::Fixed || c.has_fixed_box_below())
-    }
-
     pub(crate) fn reanchor_fixed_boxes(&mut self, holder: Option<&Dimensions>) {
         let own = self.holds_fixed_boxes().then(|| self.abspos_containing_block());
         let holder = own.as_ref().or(holder);
@@ -341,7 +362,9 @@ impl LayoutBox {
                     }),
                 };
                 if let Some(containing_block) = containing_block {
-                    if child.anchor_out_of_flow(&containing_block, true) {
+                    let relaid = child.anchor_out_of_flow(&containing_block, true);
+                    child.lay_out_absolute_boxes();
+                    if relaid {
                         let inner = child.dimensions.clone();
                         for below in &mut child.children {
                             Self::shift_relative_subtree(below, &inner);
@@ -595,7 +618,7 @@ impl LayoutBox {
     pub(crate) fn is_left_to_a_walk(&self) -> bool {
         match self.position {
             Position::Absolute => ContainingBlockWalk::comes(),
-            Position::Fixed => crate::FIXED_WALK.with(std::cell::Cell::get),
+            Position::Fixed => RootWalks::come(),
             _ => false,
         }
     }
@@ -992,15 +1015,34 @@ impl LayoutBox {
     /// offsets are recomputed absolutely, so a box the parent's own move
     /// already carried simply lands in the same place.
     pub(crate) fn reanchor_absolute_children(&mut self) {
+        if ContainingBlockWalk::comes() && (RootWalks::come() || !self.is_abspos_containing_block()) {
+            return;
+        }
+        self.walk_absolute_children();
+    }
+
+    /// Lay out the absolute boxes in and under this one, each by its containing block, from the
+    /// outside in: a containing block that is itself absolute has its place and size by then.
+    pub(crate) fn lay_out_absolute_boxes(&mut self) {
+        if !RootWalks::come() {
+            return;
+        }
+        if self.is_abspos_containing_block() {
+            self.walk_absolute_children();
+        }
+        // A replaced box lays out its controls itself (`ContainingBlockWalk::inside`).
+        if !matches!(self.box_type, BoxType::Image { .. }) {
+            self.children.iter_mut().for_each(Self::lay_out_absolute_boxes);
+        }
+    }
+
+    fn walk_absolute_children(&mut self) {
         let cb = self.abspos_containing_block();
         // Only a containing block walks down through the static boxes under it, and its walk stops
         // at the next containing block: each box is walked once (#1765 R1, the deep-page cost). Any
         // other box re-anchors through static inlines only, as before; its containing block's own
         // walk, which runs after it, places what is under its static blocks.
         let deep = self.is_abspos_containing_block();
-        if !deep && ContainingBlockWalk::comes() {
-            return;
-        }
         self.place_static_flex_children(&cb);
         for child in &mut self.children {
             child.reanchor_absolute(&cb, deep);

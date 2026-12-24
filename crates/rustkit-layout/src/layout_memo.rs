@@ -273,7 +273,7 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
     // grows the box to contain them), so it is part of the key only for a subtree that holds a
     // float. A flex item is not a formatting root in the block pre-pass and is one in the flex
     // pass: keyed on it unconditionally, the two passes never shared a result.
-    // A box left to the walk of a containing block that is `b` or outside it is not laid out
+    // A box left to the root, or to a containing block that is `b` or outside it, is not laid out
     // here: no input, and laid out by the time the key is asked for again.
     fn walk(b: &LayoutBox, h: &mut impl Hasher, roots: &mut Vec<bool>, floats: &mut bool, left_out: bool) {
         b.children.len().hash(h);
@@ -285,7 +285,7 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
             c.context_floats.is_some().hash(h);
             roots.push(c.formatting_root);
             *floats |= c.float != Float::None;
-            walk(c, h, roots, floats, left_out && !c.is_abspos_containing_block());
+            walk(c, h, roots, floats, left_out && (crate::positioned::RootWalks::come() || !c.is_abspos_containing_block()));
         }
     }
     let mut h = crate::hashers::fingerprint_hasher();
@@ -730,6 +730,17 @@ impl LayoutBox {
                 }
                 None => false,
             };
+            if !ok {
+                // TEMP
+                eprintln!("TEMP {:?} {:?} {:?}", self.box_type, self.style.display, self.dimensions.content);
+                eprintln!("TEMP h {} margins {:?} {:?}", recorded.end_height, margin_context, recorded.end_margin);
+                match snapshot(self) {
+                    None => eprintln!("TEMP refused"),
+                    Some(a) => for (a, r) in a.iter().zip(&recorded.outputs) {
+                        eprintln!("TEMP {} {:?} {} / {:?} {}", a.close_to(r), a.dimensions.content, a.awaits_containing_block, r.dimensions.content, r.awaits_containing_block);
+                    },
+                }
+            }
             assert!(
                 ok,
                 "LAT21 layout memo verify: restoring the recorded result would differ from laying this box's children out ({} descendants)",

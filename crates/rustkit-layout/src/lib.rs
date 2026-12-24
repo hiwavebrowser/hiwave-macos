@@ -1003,9 +1003,8 @@ thread_local! {
     /// A root layout reads it before and after: a tree that placed none
     /// has none to re-anchor, and skips that walk (`reanchor_fixed_boxes`).
     pub(crate) static FIXED_BOXES_PLACED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// Whether the root laid out now places the fixed boxes in it at its end
-    /// (`reanchor_fixed_boxes`), so the flow leaves them to it.
-    pub(crate) static FIXED_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `positioned::RootWalks`.
+    pub(crate) static ROOT_WALKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// `positioned::ContainingBlockWalk`.
     pub(crate) static CONTAINING_BLOCK_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

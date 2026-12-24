@@ -1,5 +1,5 @@
 use crate::inline_layout::SeamEdge;
-use crate::positioned::ContainingBlockWalk;
+use crate::positioned::{ContainingBlockWalk, RootWalks};
 use crate::{
     count_layout_visit, count_margin_walk, establishes_bfc, flex, grid, incremental,
     is_inline_level_oof, is_margin_collapsible_through, layout_memo, line_advance, multicol,
@@ -64,18 +64,16 @@ impl LayoutBox {
     ) {
         layout_memo::bump_epoch();
         let fixed_before = FIXED_BOXES_PLACED.with(std::cell::Cell::get);
-        let outer_walk = crate::FIXED_WALK.with(|w| w.replace(self.viewport.0 > 0.0 && self.viewport.1 > 0.0));
-        {
-            let _walk = ContainingBlockWalk::set(self.viewport.1 > 0.0);
-            self.layout_flow_box(containing_block, margin_context, float_context, None, false);
-        }
+        let walks = (RootWalks::set(self.viewport.0 > 0.0 && self.viewport.1 > 0.0), ContainingBlockWalk::set(self.viewport.1 > 0.0));
+        self.layout_flow_box(containing_block, margin_context, float_context, None, false);
         self.reanchor_to_initial_containing_block(containing_block);
+        self.lay_out_absolute_boxes();
         self.apply_relative_offsets(containing_block);
         // Only a tree that placed a fixed box has one to place again.
         if FIXED_BOXES_PLACED.with(std::cell::Cell::get) != fixed_before {
             self.reanchor_fixed_boxes(None);
         }
-        crate::FIXED_WALK.with(|w| w.set(outer_walk));
+        drop(walks);
         debug_assert!(!Self::any_awaits_containing_block(self), "an out-of-flow box was not laid out by its containing block");
         // The memo is per root layout: its snapshots must not stay on the tree (LAT21, R1 on #1073).
         if layout_memo::memo_mode() != layout_memo::MemoMode::Off {

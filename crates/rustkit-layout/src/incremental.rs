@@ -350,7 +350,13 @@ fn layout_at_old_position(
         return Err("fixed_box");
     }
     let before = layout_visits();
+    // The absolute boxes under it have their containing block here too (`subtree_ok`); it is laid
+    // out itself, whatever its position.
+    let in_flow = nb.position != Position::Absolute;
+    let walks = (crate::positioned::RootWalks::set(true), crate::positioned::ContainingBlockWalk::set(in_flow));
     nb.layout_with_collapse_in(&cb, &mut margins, &mut FloatContext::new(), None);
+    nb.lay_out_absolute_boxes();
+    drop(walks);
     // The root pass's relative offsets, for what is under the box (its own
     // is in the old position it took).
     if !matches!(
