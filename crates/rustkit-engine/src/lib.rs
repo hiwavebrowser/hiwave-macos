@@ -1542,6 +1542,9 @@ mod drag_drop_tests;
 #[path = "tests/mouse_surface_tests.rs"]
 mod mouse_surface_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_content_columns_tests.rs"]
+mod grid_content_columns_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_flexible_row_tests.rs"]
 mod grid_flexible_row_tests;
 #[cfg(all(test, feature = "headless"))]
