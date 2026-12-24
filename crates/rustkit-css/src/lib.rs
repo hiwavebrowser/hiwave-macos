@@ -2097,6 +2097,11 @@ pub enum LineHeight {
     Number(f32),
     /// Absolute length in pixels.
     Px(f32),
+    /// A length or percentage of the element's own font size, plus pixels
+    /// (`150%`, `1.5em`, `calc(1em + 4px)`). It computes to pixels once the
+    /// font size is known, so a child inherits those, not the factor
+    /// (CSS 2.1 §10.8.1).
+    Relative { em: f32, px: f32 },
 }
 
 /// Fallback ratio for `line-height: normal` when no font metrics are available.
@@ -2129,6 +2134,7 @@ impl LineHeight {
             LineHeight::Normal => normal_px,
             LineHeight::Number(n) => font_size * n,
             LineHeight::Px(px) => *px,
+            LineHeight::Relative { em, px } => font_size * em + px,
         }
     }
 
@@ -2143,7 +2149,7 @@ impl LineHeight {
         match self {
             LineHeight::Normal => Some(1.2),
             LineHeight::Number(n) => Some(*n),
-            LineHeight::Px(_) => None,
+            LineHeight::Px(_) | LineHeight::Relative { .. } => None,
         }
     }
 }
@@ -4305,7 +4311,7 @@ pub mod media;
 pub use media::{media_query_list_matches, media_query_list_serialize};
 
 mod color_fn;
-pub use color_fn::is_unreadable_color_function;
+pub use color_fn::{is_unreadable_color_function, parse_number_value};
 #[cfg(test)]
 mod color_syntax_tests;
 #[cfg(test)]
@@ -4636,8 +4642,25 @@ pub(crate) fn nesting_depth(value: &str) -> usize {
     deepest
 }
 
+/// The largest length: 2^25 px, where Chromium holds one past it, whether
+/// written out (`3.40282e38px`) or as `calc(infinity * 1px)`. Layout
+/// arithmetic on `f32::MAX` overflows to infinities and NaNs.
+pub const MAX_LENGTH_PX: f32 = 33_554_432.0;
+
 /// Parse a length value.
 pub fn parse_length(value: &str) -> Option<Length> {
+    let hold = |v: f32| v.clamp(-MAX_LENGTH_PX, MAX_LENGTH_PX);
+    Some(match parse_length_unheld(value)? {
+        Length::Px(px) => Length::Px(hold(px)),
+        Length::Calc(mut sum) if sum.px.abs() > MAX_LENGTH_PX => {
+            sum.px = hold(sum.px);
+            Length::Calc(sum)
+        }
+        length => length,
+    })
+}
+
+fn parse_length_unheld(value: &str) -> Option<Length> {
     let value = value.trim();
 
     if value == "auto" {
@@ -4747,8 +4770,8 @@ pub fn parse_length(value: &str) -> Option<Length> {
         return Some(Length::Percent(num));
     }
 
-    // Try plain number (treated as px)
-    if let Ok(num) = value.parse::<f32>() {
+    // Try plain number (treated as px); Rust also reads `infinity` and `nan`.
+    if let Some(num) = value.parse::<f32>().ok().filter(|_| value.ends_with(|c: char| c.is_ascii_digit() || c == '.')) {
         return Some(Length::Px(num));
     }
 
@@ -5323,6 +5346,18 @@ fn parse_calc_unit(input: &str) -> Option<CalcSum> {
 /// which is what makes `100px * 2px` invalid rather than silently 200px.
 fn parse_plain_number(input: &str) -> Option<f32> {
     let s = input.trim();
+    // css-values-4 §10.7.1, the constants a length is scaled by. An infinity
+    // is held at `f32::MAX` (the parser takes no infinities).
+    for (name, value) in [
+        ("infinity", f32::MAX),
+        ("-infinity", -f32::MAX),
+        ("pi", std::f32::consts::PI),
+        ("e", std::f32::consts::E),
+    ] {
+        if s.eq_ignore_ascii_case(name) {
+            return Some(value);
+        }
+    }
     match split_number_and_unit(s) {
         Some((num, "")) => Some(num),
         // A number-valued sub-expression: `(5 - 1)` in ebay's
@@ -6811,5 +6846,18 @@ mod windows_shadow_pins {
         // spread paints nothing.
         let s = BoxShadow { color: Color::BLACK, ..Default::default() };
         assert!(!s.is_visible());
+    }
+
+    /// Chromium 148 computes every one of these radii to 3.35544e+07px. An
+    /// infinite one was refused and `f32::MAX` overflowed at paint, so a pill
+    /// had square corners.
+    #[test]
+    fn lengths_hold_at_the_largest_one() {
+        for value in ["calc(infinity * 1px)", "calc(1px * INFINITY)", "3.40282e38px", "1e40px"] {
+            assert_eq!(parse_length(value), Some(Length::Px(MAX_LENGTH_PX)), "{value}");
+        }
+        assert_eq!(parse_length("calc(-infinity * 1px)"), Some(Length::Px(-MAX_LENGTH_PX)));
+        assert_eq!(parse_length("9999px"), Some(Length::Px(9999.0)));
+        assert_eq!(parse_length("infinity"), None);
     }
 }
