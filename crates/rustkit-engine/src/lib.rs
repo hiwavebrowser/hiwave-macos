@@ -3237,7 +3237,7 @@ impl ScriptFeed {
 
 /// What the Inspector's `script` record says about how a page script was
 /// loaded (`inspector::ScriptEnd`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ScriptFetched {
     /// `parser`, `defer`, `async` or `module`.
     kind: &'static str,
