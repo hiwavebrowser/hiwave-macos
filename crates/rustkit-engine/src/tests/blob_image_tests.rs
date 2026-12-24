@@ -226,9 +226,11 @@ fn a_blob_url_added_while_the_page_loads_is_looked_up_as_in_chrome() {
         let mut late = log.split_off(at);
         late.remove(0);
         if !live {
-            // Off, an image added before `load` can be heard after it: only what each heard is compared.
+            // Off, an image added before `load` can be heard after it, and one added by the `load` listener is told twice, whatever
+            // its URL: only what each heard is compared.
             late.append(&mut log);
             late.sort();
+            late.dedup();
             let mut all = [before.clone(), after.clone()].concat();
             all.sort();
             if late != all {
