@@ -1108,6 +1108,7 @@ impl LayoutBox {
             && self.style.direction == rustkit_css::Direction::Ltr;
         let strut_descent = self.inline_strut_descent();
         let strut = Self::text_line_box_extents(&self.style);
+        crate::line_fonts::ask_for_lines(self);
         // A `<br>` on an otherwise empty line still produces a line box of
         // the container's line-height (CSS 2.1 §9.4.2 / §10.8).
         let empty_line_height = self.get_line_height();

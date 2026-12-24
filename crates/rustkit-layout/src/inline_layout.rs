@@ -45,6 +45,9 @@ impl SeamEdge {
 impl LayoutBox {
     /// Layout an inline box.
     pub(crate) fn layout_inline(&mut self, containing_block: &Dimensions) {
+        if self.style.display == rustkit_css::Display::Inline {
+            crate::line_fonts::ask(&self.style);
+        }
         // Calculate margins, padding, and borders for the inline box
         let d = &mut self.dimensions;
         let container_width = containing_block.content.width;

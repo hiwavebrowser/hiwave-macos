@@ -794,7 +794,7 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         && **style == *b.style
 }
 
-fn is_inline_level(b: &LayoutBox) -> bool {
+pub(crate) fn is_inline_level(b: &LayoutBox) -> bool {
     b.style.display.is_atomic_inline()
         || matches!(
             b.box_type,

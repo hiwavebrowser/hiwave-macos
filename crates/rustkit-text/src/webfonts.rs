@@ -33,7 +33,7 @@
 
 use crate::be::{base128, be16, be32};
 pub use crate::unicode_range::{covers, parse_unicode_range};
-pub use crate::wanted::Wanted;
+pub use crate::wanted::{ask_first_available, awaits_any, Wanted};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -315,7 +315,7 @@ impl Drop for ProbeScope {
 
 /// What a face is matched for: each a range with the low end first.
 #[derive(Debug, Clone, Copy)]
-struct Matched {
+pub(crate) struct Matched {
     weights: (u16, u16),
     /// `font-stretch`, in hundredths of a percent.
     stretches: (u32, u32),
@@ -324,7 +324,7 @@ struct Matched {
 
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
 impl Matched {
-    fn of(face: &WebFontFace) -> Self {
+    pub(crate) fn of(face: &WebFontFace) -> Self {
         Matched {
             weights: face.weights.unwrap_or((face.weight, face.weight)),
             stretches: face.stretches.unwrap_or((10_000, 10_000)),
@@ -350,7 +350,7 @@ impl Matched {
 /// The faces of a family that match the style `asked` for (weight, italic, stretch) best, LAST
 /// DECLARED FIRST: where their ranges overlap the later rule wins (§4.5).
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
-fn matched_by<'a, F>(faces: &'a [F], asked: (u16, bool, f32), desc: impl Fn(&F) -> Matched) -> impl Iterator<Item = &'a F> {
+pub(crate) fn matched_by<'a, F>(faces: &'a [F], asked: (u16, bool, f32), desc: impl Fn(&F) -> Matched) -> impl Iterator<Item = &'a F> {
     let distance = move |f: &F| desc(f).distance(asked);
     let best = faces.iter().map(&distance).min();
     faces.iter().rev().filter(move |f| Some(distance(f)) == best)
@@ -1274,6 +1274,10 @@ pub struct FaceSet(Option<Arc<(String, Vec<WebFontFace>)>>);
 impl FaceSet {
     pub fn is_empty(&self) -> bool {
         self.0.as_ref().map_or(true, |set| set.1.is_empty())
+    }
+
+    pub(crate) fn faces(&self) -> &[WebFontFace] {
+        self.0.as_ref().map_or(&[], |set| &set.1)
     }
 
     /// The same handed-over set (one `Arc`, or both empty). A set built again with equal faces is not

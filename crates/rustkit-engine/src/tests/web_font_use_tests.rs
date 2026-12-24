@@ -3,6 +3,8 @@
 //! The load used to fetch the file of every face its sheets declared (YouTube: 135), and none of a
 //! rule that came after it.
 
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use super::*;
 use crate::script_net_tests::{serve_byte_routes, Server};
 
@@ -46,9 +48,11 @@ fn width(engine: &mut Engine, view: EngineViewId) -> String {
 
 /// Where HiWave asks for other files than Chrome, and which.
 const KNOWN: &[(&str, &[&str])] = &[
-    // An inline box with no text asks for its font in Chrome, and so does a bullet.
-    ("emptyInline", &[]),
+    // A bullet asks for its font in Chrome.
     ("marker", &[]),
+    // `ex` is half the font size; `content-visibility: auto` lays out what is off screen.
+    ("exUnit", &[]),
+    ("cv", &["/reg.ttf"]),
     // `srcdoc` is not loaded; SVG text takes no family from CSS.
     ("frame", &[]),
     ("svgText", &[]),
@@ -56,6 +60,10 @@ const KNOWN: &[(&str, &[&str])] = &[
     ("localFirst", &["/second.ttf"]),
     ("twoSrc", &["/missing.ttf"]),
 ];
+
+/// Without Core Text a run is drawn from one face, and the stub shaper tried has no installed ones.
+const KNOWN_ELSEWHERE: &[(&str, &[&str])] =
+    if cfg!(target_os = "macos") { &[] } else { &[("afterLocal", &["/b.ttf"]), ("secondInList", &["/b.ttf", "/reg.ttf"])] };
 
 /// Which font files each page fetches: Chrome 148's answers for 67 pages
 /// (`web_font_use_chrome148.json`: the page, the files, and the late sheet some pages link).
@@ -82,7 +90,7 @@ fn each_page_fetches_the_font_files_chrome_148_does() {
         let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
         let (rt, start) = (rt(), std::time::Instant::now());
         rt.block_on(engine.load_url(view, url)).expect("load");
-        let want: Vec<&str> = match KNOWN.iter().find(|(known, _)| known == name) {
+        let want: Vec<&str> = match KNOWN.iter().chain(KNOWN_ELSEWHERE).find(|(known, _)| known == name) {
             Some((_, ours)) => ours.to_vec(),
             None => chrome.iter().map(String::as_str).collect(),
         };
@@ -120,6 +128,7 @@ const FACES: &str = "@font-face { font-family: Used; src: url(/used.ttf) }
     @font-face { font-family: Parts; src: url(/letters.ttf); unicode-range: U+41-5A }
     @font-face { font-family: Used; font-weight: 700; src: url(/bold.ttf) }";
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_load_fetches_only_the_files_its_text_uses() {
     let body = "<body style='font: 20px/20px Used'><span id=t>xxxx</span><p style='font-family: Parts'>12</p></body>";
@@ -133,6 +142,7 @@ fn the_load_fetches_only_the_files_its_text_uses() {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn a_face_declared_after_the_load_is_fetched_when_text_uses_it() {
     let page = "<!doctype html><html><head></head><body style='font: 20px/20px Late, monospace'><span id=t>xxxx</span></body></html>";
@@ -151,6 +161,7 @@ fn a_face_declared_after_the_load_is_fetched_when_text_uses_it() {
     assert_eq!(fonts_asked(&server), ["/late.ttf"], "asked for once, and only the one in use");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn text_that_appears_after_the_load_brings_its_declared_face() {
     let page = format!(

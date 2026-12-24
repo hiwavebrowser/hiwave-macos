@@ -25,6 +25,7 @@ pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
 mod declared_faces;
+mod line_fonts;
 mod font_stand_ins;
 #[cfg(target_os = "macos")]
 mod list_faces;
