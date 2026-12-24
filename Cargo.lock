@@ -5813,9 +5813,7 @@ name = "rustkit-html"
 version = "0.1.0"
 dependencies = [
  "lazy_static",
- "thiserror 1.0.69",
- "tracing",
- "tracing-subscriber",
+ "serde_json",
 ]
 
 [[package]]
