@@ -1832,8 +1832,12 @@ class Driver:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             pass
-        self.expect(c, "quitting ends the app and leaves no part of the file", proc.poll() is not None and self.names(folder) == [],
+        self.expect(c, "quitting ends the app and leaves no part of the file", proc.poll() == 0 and self.names(folder) == [],
                     "exit %s, %s" % (proc.poll(), self.names(folder)))
+        self.expect(c, "quitting closes the connection", self.fixture.wait("/dl1-closed-by-app", 5, self.since))
+        running = subprocess.run(["/bin/ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
+        left = [p for p in running if p.split(None, 1)[-1].startswith(str(proc.args[0]))]
+        self.expect(c, "quitting leaves nothing of the app running", bool(running) and left == [], str(left))
 
     def dt1_types(self):
         """A click on a link to a text file shows its text and one to an image shows it; a link to a zip leaves the page and no empty tab, and the app goes on working."""
