@@ -33,7 +33,7 @@ mod pass_memo;
 mod retained_text;
 mod paint;
 pub use paint::{
-    background_tiles, clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains,
+    background_tiles, MAX_BACKGROUND_TILES, clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains,
     tint_mask_commands, BackgroundRepeat, BackgroundSize, BorderRadius, CornerRadius,
     DisplayCommand, DisplayList, ImageDrawRect, ObjectFit, TextDecorationStyleValue,
 };
@@ -914,6 +914,12 @@ pub struct LayoutBox {
     /// laid out against its used height at once instead of again at the
     /// re-anchor (nested `inset: 0` layers would cost 2.5x per level).
     pub(crate) abspos_cb_hint: Option<Rect>,
+    /// An out-of-flow box the flow gave its static position only: a later walk lays
+    /// it out (`await_containing_block`).
+    pub(crate) awaits_containing_block: bool,
+    /// How much of the free width beside an out-of-flow box is before it, where its static
+    /// position is in a flex container (0 start, 0.5 centre, 1 end): its room is around there.
+    pub(crate) static_share_x: f32,
     /// Set on the engine's layout root, an anonymous stand-in for `<html>`
     /// whose own style is the default (html's computed style only feeds
     /// inheritance): html's specified `height`. The root's children resolve
@@ -924,6 +930,9 @@ pub struct LayoutBox {
     /// `colspan` / `rowspan` of a table cell (and `span` of a column or
     /// column group), from the HTML attributes. 1×1 for every other box.
     pub table_span: table::TableSpan,
+    /// A table's intrinsic widths as last measured, for the measuring pass that found them
+    /// (`table::MeasuredWidths`). A copy of the box starts without them.
+    pub(crate) table_widths: table::MeasuredWidths,
     /// On a table box: the caption height table.rs moved the border box
     /// down by, and the top margin it wrote, so a pass that re-lays out the
     /// contents without recomputing the box (flex relayout) does not shift
@@ -997,6 +1006,10 @@ thread_local! {
     /// A root layout reads it before and after: a tree that placed none
     /// has none to re-anchor, and skips that walk (`reanchor_fixed_boxes`).
     pub(crate) static FIXED_BOXES_PLACED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// `positioned::RootWalks`.
+    pub(crate) static ROOT_WALKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `positioned::ContainingBlockWalk`.
+    pub(crate) static CONTAINING_BLOCK_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 
@@ -1033,8 +1046,11 @@ impl LayoutBox {
             percent_height_is_auto: false,
             children_laid_at: None,
             abspos_cb_hint: None,
+            awaits_containing_block: false,
+            static_share_x: 0.0,
             root_element_height: None,
             table_span: table::TableSpan::default(),
+            table_widths: table::MeasuredWidths::default(),
             table_caption_shift: None,
             context_floats: None,
             layout_memo: None,
@@ -1509,6 +1525,9 @@ impl LayoutBox {
         containing_block: &Dimensions,
         definite_height: Option<f32>,
     ) {
+        if self.await_containing_block(containing_block) {
+            return;
+        }
         incremental::count_visit();
         count_layout_visit();
         self.children_laid_at = None;
@@ -1524,6 +1543,7 @@ impl LayoutBox {
                     // containing block sizes an `inset: 0` overlay under an
                     // auto-height parent to the cursor. `reanchor_absolute`
                     // is the one place that always holds the real box.
+                    self.children_laid_at = None;
                     flex::layout_flex_container(self, &self.dimensions.clone());
                 } else if self.style.display.is_grid() {
                     self.layout_block_with_definite_height(containing_block, definite_height);

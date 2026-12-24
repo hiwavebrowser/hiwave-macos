@@ -54,6 +54,7 @@ impl Rig {
             referrer: None,
             referrer_policy: String::new(),
             document_referrer_policy: String::new(),
+            integrity: String::new(),
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         start_live(Arc::clone(&self.policy), Arc::clone(&self.loader), request, deadline, Arc::clone(&self.inspector), out)
@@ -259,6 +260,7 @@ fn mirror_lines_from_the_network_runtime_carry_the_pages_nav_and_no_query() {
         referrer: None,
         referrer_policy: String::new(),
         document_referrer_policy: String::new(),
+        integrity: String::new(),
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let live = start_live(
@@ -349,6 +351,7 @@ fn leaving_request(rig: &Rig, id: u64, path: &str) -> NetRequest {
         referrer: None,
         referrer_policy: String::new(),
         document_referrer_policy: String::new(),
+        integrity: String::new(),
     }
 }
 

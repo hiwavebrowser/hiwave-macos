@@ -19,12 +19,12 @@ use super::*;
 const PARENT: &str = "<html><head><title>parent-title</title></head><body><p id=p>parent text</p></body></html>";
 const CHILD: &str = "<html><head><title>child-title</title></head><body><div id=c>child text</div><input id=i></body></html>";
 
-struct Tree {
-    parent: DomBindings,
-    child: DomBindings,
+pub(super) struct Tree {
+    pub(super) parent: DomBindings,
+    pub(super) child: DomBindings,
 }
 
-fn tree() -> Tree {
+pub(super) fn tree() -> Tree {
     let parent = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     parent.set_document(Rc::new(Document::parse_html(PARENT).unwrap())).unwrap();
     let child = parent.new_child().unwrap();
@@ -34,7 +34,7 @@ fn tree() -> Tree {
     Tree { parent, child }
 }
 
-fn ev(b: &DomBindings, script: &str) -> String {
+pub(super) fn ev(b: &DomBindings, script: &str) -> String {
     match b.evaluate(script) {
         Ok(JsValue::String(s)) => s,
         Ok(JsValue::Boolean(x)) => x.to_string(),
@@ -471,4 +471,17 @@ fn a_childs_first_read_of_a_lazy_global_installs_it() {
     assert_eq!(ev(&t.child, "typeof ImageData + '|' + new ImageData(2, 1).data.length"), ev(&t.parent, "typeof ImageData + '|' + new ImageData(2, 1).data.length"));
     assert_eq!(ev(&t.child, "typeof ImageData"), "function");
     assert_eq!(ev(&t.child, "new Intl.Locale('zh').maximize().toString()"), "zh-Hans-CN");
+}
+
+/// The first thing a fresh child iframe does with Intl may be to read a constructor the engine's own `Intl` lacks
+/// (`RelativeTimeFormat`): the lazy trap has to be on that name too, or the read answers `undefined` until something
+/// else happens to run the install. A new tree per read, so nothing else installs first.
+#[test]
+fn a_childs_first_read_of_an_intl_constructor_the_engine_lacks_installs_it() {
+    for probe in ["typeof Intl.RelativeTimeFormat", "new Intl.RelativeTimeFormat('en').format(-1, 'day')"] {
+        let t = tree();
+        let want = ev(&t.parent, probe);
+        assert_ne!(want, "undefined", "the parent has it: {probe}");
+        assert_eq!(ev(&t.child, probe), want, "a fresh child, first read: {probe}");
+    }
 }

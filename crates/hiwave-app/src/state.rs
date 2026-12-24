@@ -727,6 +727,10 @@ pub struct AppState {
     /// A selection has changed the model and the window still needs to show its page.
     pub(crate) tab_to_show: Option<TabId>,
 
+    /// The address a tab's bar shows while the page the user asked for is on its way; the tab's
+    /// own URL is its document's. Never saved. See [`AppState::shown_url`].
+    pub(crate) pending_urls: std::collections::HashMap<TabId, String>,
+
     /// Set when the saved session could not be read and could not be moved aside: saving is
     /// refused for the rest of the run, so the unreadable file is never overwritten.
     workspace_state_save_blocked: bool,
@@ -744,6 +748,8 @@ pub struct AppState {
     /// The Settings "shield" switch as the content view's request interceptor reads it, on every
     /// request (SHIELD-SETTING-UNWIRED). `shield_switch()` hands it to a new view.
     shield_switch: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Requests the shield blocked on the shown page, as its view last reported (the shield badge).
+    page_blocked: u64,
 
     /// The per-site exception list as the content views' interceptors read it (shared, so an edit
     /// reaches open views). Its only writer is `apply_shield_setting`, from `user_settings`.
@@ -833,10 +839,12 @@ impl AppState {
             tab_select_pending: None,
             workspace_state_save_blocked: false,
             tab_selection_save_pending: std::cell::Cell::new(None),
+            pending_urls: Default::default(),
             tab_to_show: None,
             blocked_state_files,
             tab_zoom_levels: HashMap::new(),
             shield_switch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            page_blocked: 0,
             shield_exceptions: hiwave_shield::SiteExceptions::new(),
             tab_audio_playing: HashMap::new(),
             tab_audio_muted: HashMap::new(),
@@ -907,10 +915,33 @@ impl AppState {
         self.user_settings.save(&self.settings_path())
     }
 
+    /// The page's title on `tab`. A page with none leaves the tab untitled, and the chrome names its host: not the
+    /// last page's title. True when it changed.
+    pub fn set_tab_title(&mut self, tab: hiwave_core::types::TabId, title: &str) -> bool {
+        let title = Some(title.trim()).filter(|t| !t.is_empty()).map(str::to_string);
+        match self.shell.get_tab_mut(tab) {
+            Some(info) if info.title != title => {
+                info.title = title;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The switch a content view's shield interceptor reads: shared, so a saved setting reaches
     /// the views that are already open as well as new ones.
     pub fn shield_switch(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         self.shield_switch.clone()
+    }
+
+    /// The shown view's count of blocked requests on its page. True when it changed.
+    pub fn set_page_blocked(&mut self, count: u64) -> bool {
+        std::mem::replace(&mut self.page_blocked, count) != count
+    }
+
+    /// Requests blocked on the shown page.
+    pub fn page_blocked(&self) -> u64 {
+        self.page_blocked
     }
 
     /// Turn the shield on or off from a toggle (the toolbar button, the command palette): the
@@ -1399,8 +1430,15 @@ impl AppState {
     /// (#1839 R2): every close of a tab comes through here.
     pub fn close_tab(&mut self, id: TabId) -> HiWaveResult<()> {
         self.shell.close_tab(id)?;
+        self.pending_urls.remove(&id);
         crate::tab_storage_closed(id.0);
         Ok(())
+    }
+
+    /// The address the bar shows for a tab: the one the user asked for while it is on its way,
+    /// else its document's.
+    pub(crate) fn shown_url(&self, tab: &hiwave_core::types::TabInfo) -> String {
+        self.pending_urls.get(&tab.id).cloned().unwrap_or_else(|| tab.url.to_string())
     }
 
     pub(crate) fn take_selected_tab_url(&mut self, id: u64) -> Option<String> {
@@ -1408,7 +1446,7 @@ impl AppState {
             return None;
         }
         self.tab_to_show = None;
-        self.shell.get_active_tab().filter(|tab| tab.id.0 == id).map(|tab| tab.url.to_string())
+        self.shell.get_active_tab().filter(|tab| tab.id.0 == id).map(|tab| self.shown_url(tab))
     }
 
     pub fn save_workspace_state(&self) -> HiWaveResult<()> {

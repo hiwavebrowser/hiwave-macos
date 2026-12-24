@@ -295,11 +295,13 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
                 2.0 + FRINGE,
             )),
         ),
-        C::MaskedColor { rect, .. }
-        | C::BackdropFilter { rect, .. }
-        | C::LinearGradient { rect, .. }
+        C::MaskedColor { rect, .. } | C::BackdropFilter { rect, .. } => {
+            (Batch::Image, Some(grown(rect, FRINGE)))
+        }
+        // Baked (`gradient_bake`) and drawn in the image batch, in list order.
+        C::LinearGradient { rect, .. }
         | C::RadialGradient { rect, .. }
-        | C::ConicGradient { rect, .. } => (Batch::Image, Some(grown(rect, FRINGE))),
+        | C::ConicGradient { rect, .. } => (Batch::Glyph, Some(grown(rect, FRINGE))),
         // The vector shapes keep counting everything batched above them, as
         // before they had cull bounds (SCROLL-LAG-2 A1 changes what is
         // culled, not when a frame flushes).

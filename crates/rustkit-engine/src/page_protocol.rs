@@ -35,9 +35,16 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadState {
     Started,
+    /// The load has its page, which replaces the one before it as soon as
+    /// it is parsed.
+    Committed,
     Complete,
     Failed { error: String },
 }
+
+/// How long [`PageCmd::HoldUntil`] holds a page no test lets go.
+#[cfg(test)]
+const HOLD_GIVES_UP: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What the window side asks the page to do.
 ///
@@ -177,6 +184,15 @@ pub enum PageCmd {
     /// meanwhile).
     #[cfg(test)]
     Block(u64),
+    /// Test hook: hold the page thread until the test lets it go, so "this call does not wait for the
+    /// page" is shown by the call returning at all, at any machine load. `held` hears once it is held.
+    /// A page never let go (the call did wait) goes on after [`HOLD_GIVES_UP`] and says so in `gave_up`.
+    #[cfg(test)]
+    HoldUntil {
+        held: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        gave_up: Arc<std::sync::atomic::AtomicBool>,
+    },
     /// Test hook: panic the page thread while it holds the view's
     /// Inspector lock (T6 R1 condition 2).
     #[cfg(test)]
@@ -788,7 +804,9 @@ impl EndpointSide {
                 engine.clear_cookies();
             }
             PageCmd::SetStorageTab { tab } => {
-                engine.set_storage_tab(self.view, tab);
+                if engine.set_storage_tab(self.view, tab) {
+                    engine.empty_view(self.view);
+                }
             }
             PageCmd::Close => {
                 if let Err(e) = engine.destroy_view(self.view) {
@@ -885,6 +903,13 @@ impl EndpointSide {
             }
             #[cfg(test)]
             PageCmd::Block(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+            #[cfg(test)]
+            PageCmd::HoldUntil { held, release, gave_up } => {
+                let _ = held.send(());
+                if release.recv_timeout(HOLD_GIVES_UP) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    gave_up.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
             #[cfg(test)]
             PageCmd::PanicHoldingInspector => {
                 if let Some(inspector) = engine.inspector(self.view) {
@@ -1153,6 +1178,12 @@ impl EndpointSide {
     async fn load_yielding(&mut self, engine: &mut Engine, url: Url, nav_id: u64, serve: bool) {
         let view = self.view;
         let wake = self.wake_window;
+        // Whose document is on screen while this load goes on. The window
+        // drops what an older navigation said once it has asked for a newer
+        // one, so it may not have heard.
+        if let Some(url) = engine.get_url(view) {
+            let _ = self.events.send(PageEvent::Url { url, nav_id });
+        }
         let failed = {
             // The load borrows the engine; this half is shared between the
             // safe points (inside a poll) and the loop below (between
@@ -1273,8 +1304,8 @@ impl EndpointSide {
         if !control.end_uncommitted(nav_id) {
             return;
         }
-        // The address bar went to the URL that failed. The document on
-        // screen is still the committed one; show its URL again.
+        // The document on screen is still the committed one, and so is its
+        // URL, whatever the bar showed meanwhile.
         if let Some(url) = engine.get_url(self.view) {
             let _ = self.events.send(PageEvent::Url { url, nav_id });
         }
@@ -1633,6 +1664,8 @@ impl EndpointSide {
                     // microsecond), otherwise the whole-millisecond wait (LINKS-SLOW).
                     let exact = exact_wait(turn.next_timer_ms, turn.next_timer_exact_us, self.visible);
                     let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
+                    #[cfg(test)]
+                    let wait = IDLE_WAIT.get().unwrap_or(wait);
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
                     // What ends this wait when no command or wake comes first: the page's next
@@ -1734,6 +1767,13 @@ impl EndpointSide {
             other => self.apply(engine, other, None),
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how long this thread's loop waits instead of [`content_turn_wait`]. A content thread takes
+    /// it from the thread that starts it.
+    pub(crate) static IDLE_WAIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// How long the content thread's loop waits after a turn that left no
@@ -2182,7 +2222,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,
         #[cfg(test)]
-        PageCmd::Block(_) | PageCmd::PanicHoldingInspector => false,
+        PageCmd::Block(_) | PageCmd::HoldUntil { .. } | PageCmd::PanicHoldingInspector => false,
     }
 }
 
@@ -2200,16 +2240,18 @@ fn forward_events(
     let mut pending = Vec::new();
     while let Ok(event) = rx.try_recv() {
         let mapped = match event {
-            EngineEvent::NavigationStarted { url, .. } => vec![
+            // No URL: the document on screen is still the one before.
+            EngineEvent::NavigationStarted { .. } => vec![PageEvent::LoadState {
+                state: LoadState::Started,
+                nav_id,
+            }],
+            EngineEvent::NavigationCommitted { url, .. } => vec![
+                PageEvent::Url { url, nav_id },
                 PageEvent::LoadState {
-                    state: LoadState::Started,
+                    state: LoadState::Committed,
                     nav_id,
                 },
-                PageEvent::Url { url, nav_id },
             ],
-            EngineEvent::NavigationCommitted { url, .. } => {
-                vec![PageEvent::Url { url, nav_id }]
-            }
             EngineEvent::PageLoaded { url, title, .. } => {
                 let mut out = Vec::new();
                 if let Some(text) = title {
@@ -2222,18 +2264,16 @@ fn forward_events(
                 });
                 out
             }
-            EngineEvent::NavigationFailed { url, error, .. } => {
+            // No URL, as at the start: the one that failed has no document.
+            EngineEvent::NavigationFailed { error, .. } => {
                 if *failed_nav == nav_id && nav_id != 0 {
                     Vec::new()
                 } else {
                     *failed_nav = nav_id;
-                    vec![
-                        PageEvent::Url { url, nav_id },
-                        PageEvent::LoadState {
-                            state: LoadState::Failed { error },
-                            nav_id,
-                        },
-                    ]
+                    vec![PageEvent::LoadState {
+                        state: LoadState::Failed { error },
+                        nav_id,
+                    }]
                 }
             }
             EngineEvent::TitleChanged { title, .. } => {

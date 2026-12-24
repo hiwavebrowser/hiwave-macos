@@ -386,6 +386,7 @@ impl LayoutBox {
                 context,
                 positioned_like,
                 held_on_path: false,
+                escapes: false,
                 via_len: 0,
             };
             if let Some(z) = paint_z {
@@ -405,7 +406,8 @@ impl LayoutBox {
             if lifts && !context && !child.clips_for_stacking() {
                 let mut sub = 0u32;
                 let mut path = vec![(node, i)];
-                child.lift_into(i, &mut sub, &mut path, child.holds_absolute_boxes() as u32, &mut order);
+                let held = HeldBy { any: false, flow: true, absolute: self.holds_absolute_boxes() }.under(child);
+                child.lift_into(i, &mut sub, &mut path, held, &mut order);
                 order.close(node);
             }
         }
@@ -460,8 +462,8 @@ impl LayoutBox {
     /// above (see `stack_entries`), in tree order: one is taken, and the walk goes on through boxes that
     /// form no stacking context and do not clip. `path` is the boxes from the context's child down to
     /// here, each with its node once something under it is taken (`NO_NODE` before) and its index in its
-    /// parent; `holders` counts those that hold absolute boxes.
-    fn lift_into(&self, i: u32, sub: &mut u32, path: &mut Vec<(u32, u32)>, holders: u32, order: &mut StackOrder) {
+    /// parent; `held` is what they and the context hold.
+    fn lift_into(&self, i: u32, sub: &mut u32, path: &mut Vec<(u32, u32)>, held: HeldBy, order: &mut StackOrder) {
         for (ci, child) in self.children.iter().enumerate() {
             let ci = ci as u32;
             let context = self.child_forms_stacking_context(child);
@@ -477,6 +479,7 @@ impl LayoutBox {
                     }
                 }
                 node = order.node(path[path.len() - 1].0, ci);
+                let inside = child.position == Position::Fixed || held.holds(child);
                 let entry = OrderEntry {
                     node,
                     key: (i, *sub),
@@ -484,7 +487,8 @@ impl LayoutBox {
                     lifted: true,
                     context,
                     positioned_like: true,
-                    held_on_path: holders > 0,
+                    held_on_path: held.any && inside,
+                    escapes: !inside,
                     via_len: path.len() as u32,
                 };
                 if z < 0 {
@@ -495,7 +499,7 @@ impl LayoutBox {
             }
             if !context && !child.clips_for_stacking() {
                 path.push((node, ci));
-                child.lift_into(i, sub, path, holders + child.holds_absolute_boxes() as u32, order);
+                child.lift_into(i, sub, path, held.under(child), order);
                 order.close(path[path.len() - 1].0);
                 path.pop();
             }
@@ -605,6 +609,29 @@ impl LayoutBox {
     fn is_hit_target(&self) -> bool {
         self.style.visibility == rustkit_css::Visibility::Visible
             && self.style.pointer_events == rustkit_css::PointerEvents::Auto
+    }
+
+    /// Whether this box has a corner to round. A run of text can carry its
+    /// parent's style, but not its corners.
+    fn has_rounded_corner(&self) -> bool {
+        let s = &self.style;
+        let square = rustkit_css::CornerRadius::default();
+        !matches!(self.box_type, BoxType::Text(_) | BoxType::LineBreak | BoxType::AnonymousBlock)
+            && [
+                &s.border_top_left_radius,
+                &s.border_top_right_radius,
+                &s.border_bottom_right_radius,
+                &s.border_bottom_left_radius,
+            ]
+            .iter()
+            .any(|corner| **corner != square)
+    }
+
+    /// Whether the point is on this box: in its border box, and not in what a
+    /// rounded corner cuts off (CSS Backgrounds 3 §5.3).
+    fn border_edge_contains(&self, x: f32, y: f32) -> bool {
+        self.dimensions.border_box().contains(x, y)
+            && (!self.has_rounded_corner() || DisplayList::for_hit_test().rounded_border_contains(self, x, y))
     }
 
     /// The fixed boxes under this one that the scroll does not move (the
@@ -898,6 +925,7 @@ impl LayoutBox {
                 context: e.context,
                 positioned_like: e.positioned_like,
                 held_on_path: e.held_on_path,
+                escapes: e.escapes,
                 via_len: e.via_len,
             };
             let child = entry.b;
@@ -908,7 +936,8 @@ impl LayoutBox {
             // apart, is tested as in-flow content here: the context's clips and scroll apply to it and to
             // the absolute boxes in it, which escape nothing above (R3 HIGH 7 on #1151).
             let held_here = entry.held_on_path && child.position != Position::Fixed;
-            let out_of_flow = !held_here && matches!(child.position, Position::Absolute | Position::Fixed);
+            // One that `escapes` this box's clips and scroll is tested as the absolute box that carries it out.
+            let out_of_flow = entry.escapes || (!held_here && matches!(child.position, Position::Absolute | Position::Fixed));
             let (child_x, child_y, child_escaped) = if out_of_flow {
                 (inner_x - inner_escaped.0, inner_y - inner_escaped.1, (0.0, 0.0))
             } else if held_here {
@@ -929,6 +958,7 @@ impl LayoutBox {
             }
             let child_clipped = match child.position {
                 _ if held_here => (flow_clipped, flow_clipped, fixed_clipped),
+                _ if entry.escapes => (absolute_clipped, absolute_clipped, fixed_clipped),
                 Position::Absolute => (absolute_clipped, absolute_clipped, fixed_clipped),
                 Position::Fixed => (fixed_clipped, fixed_clipped, fixed_clipped),
                 _ => (flow_clipped, absolute_clipped, fixed_clipped),
@@ -959,7 +989,7 @@ impl LayoutBox {
         // No child was hit, so we are the target, if we can be one: a
         // see-through overlay or a closed menu leaves the point to
         // whatever is under it.
-        if !inside || clipped.0 || !self.is_hit_target() {
+        if !inside || clipped.0 || !self.is_hit_target() || !self.border_edge_contains(x, y) {
             return None;
         }
 
@@ -1050,25 +1080,27 @@ impl LayoutBox {
         }
 
         // Add this element
-        results.push(HitTestResult {
-            box_type: self.box_type.clone(),
-            border_box,
-            content_box: self.dimensions.content,
-            padding_box: self.dimensions.padding_box(),
-            local_x: x - border_box.x,
-            local_y: y - border_box.y,
-            depth,
-            ancestors: Vec::new(),
-            z_index: self.z_index,
-            position: self.position,
-            is_scrollable: false,
-            link_href: self.link_href.clone(),
-            node_id: self.node_id,
-            cursor: self.style.cursor,
-            viewport_fixed: false,
-            scrollers: Vec::new(),
-            scroller_gap: ScrollerGap::None,
-        });
+        if self.border_edge_contains(x, y) {
+            results.push(HitTestResult {
+                box_type: self.box_type.clone(),
+                border_box,
+                content_box: self.dimensions.content,
+                padding_box: self.dimensions.padding_box(),
+                local_x: x - border_box.x,
+                local_y: y - border_box.y,
+                depth,
+                ancestors: Vec::new(),
+                z_index: self.z_index,
+                position: self.position,
+                is_scrollable: false,
+                link_href: self.link_href.clone(),
+                node_id: self.node_id,
+                cursor: self.style.cursor,
+                viewport_fixed: false,
+                scrollers: Vec::new(),
+                scroller_gap: ScrollerGap::None,
+            });
+        }
 
         // Check all children
         let scroll = self.element_scroll.get();
@@ -1160,7 +1192,35 @@ struct OrderEntry {
     context: bool,
     positioned_like: bool,
     held_on_path: bool,
+    escapes: bool,
     via_len: u32,
+}
+
+/// What the boxes from a stacking context down to a box in `lift_into`'s walk hold.
+#[derive(Debug, Clone, Copy)]
+struct HeldBy {
+    /// A box below the context holds absolute boxes.
+    any: bool,
+    /// The context is on the containing block chain of an in-flow child here.
+    flow: bool,
+    /// The same for an absolute child.
+    absolute: bool,
+}
+
+impl HeldBy {
+    fn holds(self, child: &LayoutBox) -> bool {
+        if child.position == Position::Absolute { self.absolute } else { self.flow }
+    }
+
+    /// The same for what is inside `child`.
+    fn under(self, child: &LayoutBox) -> Self {
+        let flow = self.holds(child);
+        if child.holds_absolute_boxes() {
+            HeldBy { any: true, flow, absolute: flow }
+        } else {
+            HeldBy { flow, ..self }
+        }
+    }
 }
 
 impl StackOrder {
@@ -1197,6 +1257,7 @@ impl StackOrder {
                     context: e.context,
                     positioned_like: e.positioned_like,
                     held_on_path: e.held_on_path,
+                    escapes: e.escapes,
                     via_len: e.via_len,
                 })
                 .collect()
@@ -1269,15 +1330,20 @@ pub struct StackEntry<'a> {
     /// Lifted, and a box between it and the context holds absolute boxes: an absolute box's containing
     /// block is inside the context, so the context's clips (and its scroll) apply to it.
     pub(crate) held_on_path: bool,
+    /// Lifted, and it is, or is inside, an absolute box whose containing block is above the context: the
+    /// context's clips and scroll do not apply to it.
+    pub(crate) escapes: bool,
     /// How many boxes are between it and the context.
     pub(crate) via_len: u32,
 }
 
 impl StackEntry<'_> {
-    /// `(lifts, reached)` for this box's own children: it lifts when it is a stacking context; its
-    /// children were taken by the context above when it is not one, does not clip, and was reached.
+    /// `(lifts, reached)` for this box's own children: it lifts when it is a stacking context, or clips
+    /// (the context above takes nothing from under a clip, so the box orders what it holds itself); its
+    /// children were taken by the context above when it is neither and was reached.
     pub(crate) fn child_flags(&self, passes_lift: bool) -> (bool, bool) {
-        (self.context, !self.context && !self.b.clips_for_stacking() && (self.lifted || passes_lift))
+        let lifts = self.context || self.b.clips_for_stacking();
+        (lifts, !lifts && (self.lifted || passes_lift))
     }
 }
 

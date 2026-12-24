@@ -224,6 +224,7 @@ pub(crate) fn form_control_intrinsic_size(
     let content_line = |font_size: f32| match style.line_height {
         rustkit_css::LineHeight::Number(n) => n * font_size,
         rustkit_css::LineHeight::Px(px) => px,
+        rustkit_css::LineHeight::Relative { em, px } => em * font_size + px,
         rustkit_css::LineHeight::Normal => normal_line_height(style, font_size),
     };
     // CB3b: a BUTTON's height is three independent parts (Chrome for Testing 148: line-height:1 only
@@ -973,7 +974,7 @@ impl LayoutBox {
             | Length::Vmax(_) => Some(self.length_to_px(length, 0.0)),
             // These may hold a percentage. Against an indefinite base it
             // counts as zero, and a result that is not positive is `auto`.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Calc(_) => {
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) | Length::Calc(_) => {
                 let px = self.length_to_px(length, percent_base.unwrap_or(0.0));
                 (percent_base.is_some() || px > 0.0).then_some(px)
             }
@@ -997,6 +998,41 @@ impl LayoutBox {
             return (0.0, 0.0);
         }
         self.control_edge_extent(control, cb_width)
+    }
+
+    /// A form control's border-box `width` within its own `min-width` and `max-width`.
+    pub(crate) fn control_width_in_limits(&self, width: f32, cb_width: f32) -> f32 {
+        let BoxType::FormControl(control) = &self.box_type else {
+            return width;
+        };
+        let (extra, _) = self.content_box_control_extra(control, cb_width);
+        let limit = |l: &Length| self.replaced_length(l, Some(cb_width)).map(|px| px + extra);
+        let width = limit(&self.style.max_width).map_or(width, |max| width.min(max));
+        limit(&self.style.min_width).map_or(width, |min| width.max(min))
+    }
+
+    /// Where `justify-self` and `align-self` put an absolute control between two insets, as a
+    /// share of the free space. `None`: the control fills the space (Chrome 148: `center` makes
+    /// it as small as its content). Other boxes do the same there and do not read it here yet.
+    pub(crate) fn control_alignment_in_insets(&self) -> (Option<f32>, Option<f32>) {
+        let control = matches!(self.box_type, BoxType::FormControl(_))
+            || self.identity.as_ref().is_some_and(|id| id.tag == "button");
+        if !control {
+            return (None, None);
+        }
+        let across = match self.style.justify_self {
+            rustkit_css::JustifySelf::Start => Some(0.0),
+            rustkit_css::JustifySelf::Center => Some(0.5),
+            rustkit_css::JustifySelf::End => Some(1.0),
+            _ => None,
+        };
+        let down = match self.style.align_self {
+            rustkit_css::AlignSelf::FlexStart => Some(0.0),
+            rustkit_css::AlignSelf::Center => Some(0.5),
+            rustkit_css::AlignSelf::FlexEnd => Some(1.0),
+            _ => None,
+        };
+        (across, down)
     }
 
     /// The horizontal and vertical extent of a text control's padding and

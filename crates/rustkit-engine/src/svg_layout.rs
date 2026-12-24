@@ -554,7 +554,7 @@ impl layout_ctx::LayoutCtx {
                 let mut attrs: Vec<(String, Option<String>)> = Vec::new();
                 for &name in SVG_PRESENTATION_ATTRIBUTES {
                     let Some(value) = attributes.get(name) else { continue };
-                    if !value.to_ascii_lowercase().contains("var(") {
+                    if next_var(value).is_none() {
                         continue;
                     }
                     let vars = self.svg_custom_properties(&n, rules, checked, &mut memo);

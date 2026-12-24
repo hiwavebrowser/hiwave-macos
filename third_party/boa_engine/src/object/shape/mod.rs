@@ -213,14 +213,17 @@ impl Shape {
         }
     }
 
-    /// Returns the keys of the [`Shape`], in insertion order.
+    /// Returns the keys of the [`Shape`], in insertion order, without the private symbols
+    /// (HIWAVE PATCH private-symbols).
     #[inline]
     #[must_use]
     pub fn keys(&self) -> Vec<PropertyKey> {
-        match &self.inner {
+        let mut keys = match &self.inner {
             Inner::Shared(shape) => shape.keys(),
             Inner::Unique(shape) => shape.keys(),
-        }
+        };
+        keys.retain(|key| !key.is_private());
+        keys
     }
 
     /// Return location in memory of the [`Shape`].

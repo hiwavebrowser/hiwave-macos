@@ -5,7 +5,7 @@ mod command;
 mod form;
 mod text;
 
-pub use background::background_tiles;
+pub use background::{background_tiles, MAX_BACKGROUND_TILES};
 pub use clip::{clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains};
 pub(crate) use clip::{parse_length, ShapeClip};
 #[cfg(test)]
@@ -21,7 +21,7 @@ use crate::{
     filter_color_matrix, filter_steps, panel, retained_text, scroll, BoxType, LayoutBox,
     PaintCommands, Position, Rect,
 };
-use rustkit_css::{Float, Length};
+use rustkit_css::{Color, Float, Length};
 use std::collections::HashMap;
 
 /// One box's outline, built and waiting to be painted.
@@ -97,6 +97,9 @@ pub struct DisplayList {
     /// The next box `render_stacking_context` paints was lifted past the box that holds it
     /// (`StackEntry::held_on_path`): an absolute one keeps the clips above instead of escaping them.
     next_keeps_clips: bool,
+    /// The next box `render_stacking_context` paints escapes the clips above, whatever its position
+    /// (`StackEntry::escapes`).
+    next_escapes: bool,
     /// The generation of the layout root this list is built from (`LayoutBox::stack_gen`): each box's
     /// paint order is kept for the hit test under it. 0: not kept.
     stack_gen: ListGen,
@@ -110,6 +113,9 @@ pub struct DisplayList {
     /// text runs paint inside it; a nested block container replaces it with
     /// its own (or none) for the duration of its subtree.
     ellipsis: Option<EllipsisScope>,
+    /// The nearest `background-clip: text` box being painted: its background
+    /// shows through the text inside it, nested inlines included.
+    clip_text: Option<std::sync::Arc<ClipTextScope>>,
     /// The document selection to paint, by DOM text node: the selected
     /// characters `[start, end)` of each node's white-space-collapsed text
     /// (see [`TextSource`]). Empty when nothing is selected.
@@ -118,6 +124,17 @@ pub struct DisplayList {
     /// collapsed character offset in it, painted as a `Caret` in the run
     /// that has that character.
     text_caret: Option<(usize, usize)>,
+}
+
+/// The background a `background-clip: text` box paints through its text.
+#[derive(Debug)]
+struct ClipTextScope {
+    /// The topmost gradient; the colour below it is not drawn under one.
+    gradient: Option<rustkit_css::Gradient>,
+    color: Color,
+    /// Where the gradient is drawn: each tile, and the clip that keeps it to
+    /// its own part when there is more than one.
+    tiles: Vec<(Rect, Option<Rect>)>,
 }
 
 /// One block container's `text-overflow: ellipsis` state while its subtree
@@ -226,9 +243,11 @@ impl DisplayList {
             in_viewport_fixed: false,
             next_stacking: (true, false),
             next_keeps_clips: false,
+            next_escapes: false,
             stack_gen: ListGen(0),
             transformed_ancestors: 0,
             ellipsis: None,
+            clip_text: None,
             text_selection: HashMap::new(),
             text_caret: None,
         }
@@ -254,9 +273,11 @@ impl DisplayList {
             in_viewport_fixed: false,
             next_stacking: (true, false),
             next_keeps_clips: false,
+            next_escapes: false,
             stack_gen: ListGen(root.tree_gen()),
             transformed_ancestors: 0,
             ellipsis: None,
+            clip_text: None,
             text_selection: HashMap::new(),
             text_caret: None,
         }
@@ -351,6 +372,7 @@ impl DisplayList {
     fn render_stacking_context(&mut self, layout_box: &LayoutBox, parent_z: i32, layer: &mut u32) {
         let (lifts, reached) = std::mem::replace(&mut self.next_stacking, (true, false));
         let keeps_clips = std::mem::take(&mut self.next_keeps_clips);
+        let carried_out = std::mem::take(&mut self.next_escapes);
         // `opacity` fades the box and its whole subtree as one group, and
         // at 0 the group paints nothing (it still takes its space and its
         // hits). Until 2026-10-08 only the image command carried it, so a
@@ -397,12 +419,12 @@ impl DisplayList {
         let escapes = match layout_box.position {
             Position::Absolute => !keeps_clips,
             Position::Fixed => true,
-            _ => false,
+            _ => carried_out,
         };
         // A held box (lifted past the box that holds the absolute boxes under it) scopes them out too,
         // whatever it is: an opacity layer lifted from under a relative box keeps that box's absolute
         // children inside the context's clips (R3 HIGH 7 on #1151).
-        let outer_escapable = if positioned || keeps_clips {
+        let outer_escapable = if positioned || keeps_clips || carried_out {
             let outer = std::mem::take(&mut self.escapable_clips);
             if escapes {
                 for &(_, _, scroll) in outer.iter().rev() {
@@ -583,6 +605,7 @@ impl DisplayList {
         // A block container starts (or ends) the `text-overflow: ellipsis`
         // scope its line boxes paint under; restored after its subtree.
         let outer_ellipsis = self.enter_ellipsis_scope(layout_box);
+        let outer_clip_text = self.enter_clip_text_scope(layout_box);
 
         // A box that clips its overflow clips its DESCENDANTS to its padding
         // box (rounded when it has a radius). Pushed after the box's own
@@ -658,6 +681,7 @@ impl DisplayList {
         for entry in &negative_z {
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units && !entry.lifted;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -666,6 +690,7 @@ impl DisplayList {
         for entry in &normal_flow {
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -677,6 +702,7 @@ impl DisplayList {
             }
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units && !entry.lifted;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -715,6 +741,9 @@ impl DisplayList {
         }
         if let Some(outer) = outer_ellipsis {
             self.ellipsis = outer;
+        }
+        if let Some(outer) = outer_clip_text {
+            self.clip_text = outer;
         }
         if shape_clip.is_some() {
             self.commands.push(DisplayCommand::PopClip);
@@ -803,6 +832,7 @@ impl DisplayList {
                 && child.stacking_context.is_none()
                 && child.sticky_rule.get().is_none()
                 && child.style.backdrop_filter.is_empty()
+                && child.style.background_clip != rustkit_css::BackgroundClip::Text
                 && child.style.outline.style == rustkit_css::OutlineStyle::None
                 && Self::group_opacity(child) == 1.0
                 && child.children.iter().all(|c| c.float == Float::None)
@@ -813,7 +843,7 @@ impl DisplayList {
                 self.render_reached_children(child, z_index, layer, false);
                 self.depth -= 1;
             } else {
-                self.next_stacking = (false, reached);
+                self.next_stacking = (!reached, reached);
                 self.next_keeps_clips = false;
                 self.painting_item = items;
                 self.render_stacking_context(child, z_index, layer);
@@ -1103,6 +1133,30 @@ impl DisplayList {
             None
         };
         Some(std::mem::replace(&mut self.ellipsis, scope))
+    }
+
+    /// A `background-clip: text` box starts a scope of its own; the outer
+    /// one comes back for the caller to restore. `None` for any other box.
+    fn enter_clip_text_scope(&mut self, layout_box: &LayoutBox) -> Option<Option<std::sync::Arc<ClipTextScope>>> {
+        let s = &layout_box.style;
+        if s.background_clip != rustkit_css::BackgroundClip::Text || matches!(layout_box.box_type, BoxType::Text(_)) {
+            return None;
+        }
+        let d = &layout_box.dimensions;
+        let b = d.border_box();
+        // `background-origin: padding-box`.
+        let area = Rect::new(
+            b.x + d.border.left,
+            b.y + d.border.top,
+            b.width - d.border.left - d.border.right,
+            b.height - d.border.top - d.border.bottom,
+        );
+        let scope = ClipTextScope {
+            gradient: s.background_gradient.clone(),
+            color: s.background_color,
+            tiles: self.clip_text_tiles(s, area),
+        };
+        Some(self.clip_text.replace(std::sync::Arc::new(scope)))
     }
 
     /// Text has no outline, backdrop, shape clip or group opacity of its

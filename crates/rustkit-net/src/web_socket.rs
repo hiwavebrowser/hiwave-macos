@@ -18,7 +18,7 @@ use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::policy::{Denial, FetchPolicy};
-use crate::{InterceptAction, NetError, Request, RequestDestination, ResourceLoader};
+use crate::{mixed_content, InterceptAction, MixedContent, NetError, Request, RequestDestination, ResourceLoader};
 
 /// Sockets one page may have at once, connecting ones included. Each holds a file descriptor of the
 /// process. Chrome's limit is 255.
@@ -160,7 +160,7 @@ impl FetchPolicy {
     /// What can be told before any of it reaches the network. The http(s) URL the socket goes by.
     fn check_web_socket(&self, url: &Url) -> Result<Url, Denial> {
         let target = http_url(url).ok_or_else(|| Denial::Scheme(url.scheme().to_string()))?;
-        if self.page_url.scheme() == "https" && url.scheme() == "ws" && !is_loopback(url) {
+        if mixed_content(&self.container, url, RequestDestination::WebSocket, false) != MixedContent::Allowed {
             return Err(Denial::MixedContent);
         }
         if !self.connect_src.allows(&self.page_url, url) {

@@ -639,9 +639,23 @@ class ChromeHelperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ok", result.stdout)
 
+    def test_what_counts_as_leaving_the_machine(self):
+        result = stay_offline_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+def stay_offline_check(*args):
+    script = HERE.parent / "parity_oracle" / "stay_offline_check.mjs"
+    env = {**os.environ, "CHROME_PATH": "/usr/bin/google-chrome-stable"}
+    return subprocess.run(["node", str(script), *args], check=False, capture_output=True, text=True, timeout=60, env=env)
+
 
 @unittest.skipUnless(os.path.exists("/usr/bin/google-chrome-stable"), "chrome not installed")
 class ChromeReplayTests(unittest.TestCase):
+    def test_a_replayed_page_that_opens_webrtc_stays_offline(self):
+        result = stay_offline_check("--browser")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_chrome_trace_of_the_synthetic_har(self):
         server = serve(HAR, time_scale=0, tls=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
