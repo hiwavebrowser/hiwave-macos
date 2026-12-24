@@ -74,7 +74,7 @@ struct Counters {
 struct DecodeJob {
     nav: DecodeNav,
     bytes: Vec<u8>,
-    max_dimensions: (u32, u32),
+    max_pixels: u64,
     reply: oneshot::Sender<DecodeReply>,
 }
 
@@ -147,7 +147,7 @@ impl DecodePool {
         &self,
         nav: DecodeNav,
         bytes: Vec<u8>,
-        max_dimensions: (u32, u32),
+        max_pixels: u64,
     ) -> Result<oneshot::Receiver<DecodeReply>, Vec<u8>> {
         let Some(queue) = self.queue.get_or_init(|| self.start()) else {
             return Err(bytes);
@@ -156,7 +156,7 @@ impl DecodePool {
         let job = DecodeJob {
             nav,
             bytes,
-            max_dimensions,
+            max_pixels,
             reply,
         };
         match queue.try_send(job) {
@@ -199,9 +199,9 @@ pub(crate) fn catch_decode_panic<T>(decode: impl FnOnce() -> ImageResult<T>) -> 
 /// fail the same way.
 pub(crate) fn decode_pixels_caught(
     bytes: &[u8],
-    max_dimensions: (u32, u32),
+    max_pixels: u64,
 ) -> ImageResult<DecodedPixels> {
-    catch_decode_panic(|| crate::decode_pixels(bytes, max_dimensions))
+    catch_decode_panic(|| crate::decode_pixels(bytes, max_pixels))
 }
 
 fn decode_thread(receiver: &Mutex<Receiver<DecodeJob>>, navs: &NavTable, counters: &Counters) {
@@ -215,7 +215,7 @@ fn decode_thread(receiver: &Mutex<Receiver<DecodeJob>>, navs: &NavTable, counter
         let Ok(job) = job else { return };
         counters.pooled.fetch_add(1, Ordering::Relaxed);
         let reply = if navs.is_current(job.nav) {
-            DecodeReply::Decoded(decode_pixels_caught(&job.bytes, job.max_dimensions))
+            DecodeReply::Decoded(decode_pixels_caught(&job.bytes, job.max_pixels))
         } else {
             counters.superseded.fetch_add(1, Ordering::Relaxed);
             DecodeReply::Superseded
@@ -276,7 +276,7 @@ mod tests {
         let mut accepted = Vec::new();
         let mut refused = 0;
         for _ in 0..200 {
-            match pool.try_submit(NAV, JPEG.to_vec(), (16384, 16384)) {
+            match pool.try_submit(NAV, JPEG.to_vec(), crate::MAX_IMAGE_PIXELS) {
                 Ok(reply) => accepted.push(reply),
                 Err(bytes) => {
                     assert_eq!(bytes.len(), JPEG.len(), "the caller gets its bytes back");

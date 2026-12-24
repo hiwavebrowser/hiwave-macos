@@ -93,6 +93,12 @@ impl<'h, W: Word> Scope<'h, W> {
         self.heap.roots.borrow()[local.index]
     }
 
+    /// Whether two handles hold the same bits: for objects, whether they are one object. Not `===`: two NaNs are
+    /// the same, and the integer 1 is not the double 1.0.
+    pub fn is_same(&self, a: Local, b: Local) -> bool {
+        self.get(a).bits() == self.get(b).bits()
+    }
+
     /// Makes `to` hold what `from` holds.
     pub fn assign(&self, to: Local, from: Local) {
         let value = self.get(from);

@@ -26,7 +26,7 @@
 //! headless media_play_tests`).
 
 use super::*;
-use crate::media_fetch_tests::serve_media;
+use crate::media_fetch_tests::{needs_decoder, serve_media};
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, Snapshot};
 use std::sync::Mutex;
 
@@ -232,6 +232,12 @@ struct Page {
 
 impl Page {
     fn open(host: bool) -> Page {
+        needs_decoder();
+        Page::open_without_decoder(host)
+    }
+
+    /// [`Page::open`] for a test that ends before any media is decoded: every build runs it.
+    fn open_without_decoder(host: bool) -> Page {
         let html = format!("<!doctype html><body><script>{RECORDER}</script></body>");
         let server = serve_media(vec![
             ("/", "text/html", html.into_bytes()),
@@ -553,6 +559,23 @@ fn muted_autoplay_plays() {
     assert_eq!(page.read("v.paused"), "false");
 }
 
+/// A new element's `pause()` before it has a source does not end its autoplay
+/// (media_mse_autoplay_cft148 file_paused_before_the_source).
+#[test]
+fn a_pause_before_the_first_source_leaves_the_autoplay() {
+    let receipt: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-23/media_mse_autoplay_cft148.json")).unwrap();
+    assert_eq!(receipt["cases"]["file_paused_before_the_source"]["paused"], false);
+    let mut page = Page::open(true);
+    page.run(
+        "window.v = video({preload:'auto', muted:true, autoplay:''}); window.log = rec(v); v.pause();
+         v.src = '/color-steps.mp4'; document.body.appendChild(v);",
+    );
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.read("v.paused"), "false");
+}
+
 /// The autoplay policy (desktop Chrome's; headless Chrome 148 does not enforce it):
 /// unmuted `play()` with no user activation rejects with NotAllowedError and fires
 /// nothing; after an activation it plays as Chrome does.
@@ -597,7 +620,7 @@ fn unmuted_play_needs_a_user_activation() {
 /// NotSupportedError.
 #[test]
 fn play_on_a_missing_source_rejects() {
-    let mut page = Page::open(true);
+    let mut page = Page::open_without_decoder(true);
     page.run(
         "window.v = video({preload:'auto', muted:true}); window.log = rec(v); v.src = '/missing.mp4';\
          document.body.appendChild(v); log.play();",
@@ -713,7 +736,7 @@ fn from_mark(events: &[String]) -> Vec<String> {
 /// turn earlier, so the comparison starts at the play() mark.)
 #[test]
 fn a_new_src_aborts_a_pending_play() {
-    let mut page = Page::open(true);
+    let mut page = Page::open_without_decoder(true);
     page.video("{preload:'none', muted:true}");
     page.until("log.events.length >= 2");
     page.run("log.play(); log.mark('src=again'); v.src = '/color-steps.mp4#2';");
@@ -730,7 +753,7 @@ fn a_new_src_aborts_a_pending_play() {
 /// waits (a new load forgets that play() asked for data).
 #[test]
 fn load_aborts_a_pending_play() {
-    let mut page = Page::open(true);
+    let mut page = Page::open_without_decoder(true);
     page.video("{preload:'none', muted:true}");
     page.until("log.events.length >= 2");
     page.run("log.play(); log.mark('load()'); v.load();");
@@ -754,7 +777,7 @@ fn load_aborts_a_pending_play() {
 /// deferred `loadstart` and loads on; those are left out.
 #[test]
 fn removal_aborts_a_pending_play() {
-    let mut page = Page::open(true);
+    let mut page = Page::open_without_decoder(true);
     page.video("{preload:'none', muted:true}");
     page.until("log.events.length >= 2");
     page.run("log.play(); log.mark('remove()'); v.remove();");

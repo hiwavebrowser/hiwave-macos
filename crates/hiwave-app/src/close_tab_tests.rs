@@ -30,6 +30,8 @@ mod address_bar_escape_tests;
 mod new_tab_focus_tests;
 // WEB-STORAGE-ORIGIN (#1839 R2): sessionStorage is the tab's, not the content view's.
 mod session_storage_tab_tests;
+// The shield badge: the shown page's blocked requests.
+mod shield_count_tests;
 // Per-site shield exceptions from the shield button's panel.
 mod shield_panel_tests;
 // The toolbar's panels open under the toolbar, inside the window.
@@ -119,7 +121,7 @@ impl App {
         };
         let state = Arc::new(Mutex::new(AppState::new(config).expect("app state")));
 
-        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let mut engine = Engine::new(EngineConfig::as_the_app()).expect("engine");
         let view = engine
             .create_headless_view(Bounds::new(0, 0, 1280, 120))
             .expect("view");

@@ -103,14 +103,11 @@ fn parse_srcset(srcset: &str) -> Vec<Candidate> {
     out
 }
 
-/// The image types RustKit decodes. A `<source type>` outside this list is skipped, so a page
-/// offering AVIF first still gets its fallback.
+/// The image types RustKit decodes (the decoder's own answer, plus SVG). A `<source type>` outside
+/// them is skipped, so a page offering a format first that this build cannot decode (AVIF off
+/// macOS) still gets its fallback.
 fn type_supported(mime: &str) -> bool {
-    let mime = mime.trim().to_ascii_lowercase();
-    matches!(
-        mime.as_str(),
-        "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" | "image/bmp" | "image/svg+xml" | "image/x-icon" | "image/vnd.microsoft.icon"
-    )
+    rustkit_image::decodes_type(mime) || mime.trim().eq_ignore_ascii_case("image/svg+xml")
 }
 
 /// One `sizes` length in CSS px: `px`, `vw`, `vh`, `em`/`rem` (16 px), a bare 0, or a math

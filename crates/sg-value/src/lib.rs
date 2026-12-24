@@ -35,7 +35,8 @@ const T_BIGINT: u64 = 0xFFFC;
 const T_OBJECT: u64 = 0xFFFD;
 const PAYLOAD_MASK: u64 = (1 << 48) - 1;
 
-/// A 64-bit NaN-boxed value. Equality is bit equality.
+/// A 64-bit NaN-boxed value. `==` compares the bits, so it is neither `===` nor `Object.is`: `int32(1)` and
+/// `from_f64(1.0)` differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Value(u64);
 
@@ -62,7 +63,7 @@ impl Value {
         Value::tagged(T_INT32, u64::from(i as u32))
     }
 
-    /// `int32` when it fits, otherwise the equal double.
+    /// `int32` when it fits, otherwise the nearest double (the equal one up to 2^53).
     pub fn from_i64(i: i64) -> Value {
         match i32::try_from(i) {
             Ok(small) => Value::int32(small),
@@ -116,6 +117,12 @@ impl Value {
 
     pub const fn bits(self) -> u64 {
         self.0
+    }
+
+    /// The value whose `bits` these are. Other bits still give a harmless value here, but a stray pointer tag must
+    /// never reach the heap, so only `sg-heap` should need this.
+    pub const fn from_bits(bits: u64) -> Value {
+        Value(bits)
     }
 
     pub fn kind(self) -> Kind {

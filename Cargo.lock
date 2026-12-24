@@ -736,8 +736,6 @@ dependencies = [
 [[package]]
 name = "boa_string"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30bf86c2bcff5bf2547acbfc516c5d3108ca527cb131511d749bf6fbef762c0e"
 dependencies = [
  "fast-float2",
  "itoa 1.0.18",
@@ -5326,10 +5324,14 @@ dependencies = [
 name = "rustkit-codecs"
 version = "0.1.0"
 dependencies = [
+ "core-foundation 0.9.4",
+ "core-graphics 0.23.2",
+ "foreign-types-shared",
  "gif",
  "image-webp",
  "jpeg-decoder",
  "png",
+ "serde_json",
  "thiserror 1.0.69",
  "tracing-subscriber",
 ]
@@ -5339,6 +5341,8 @@ name = "rustkit-common"
 version = "1.7.0"
 dependencies = [
  "backtrace",
+ "base64",
+ "sha2",
  "sys-locale",
  "thiserror 1.0.69",
  "tokio",
@@ -5599,6 +5603,7 @@ dependencies = [
  "http",
  "mime",
  "mime_guess",
+ "rustkit-codecs",
  "rustkit-common",
  "rustkit-http",
  "serde",
@@ -6040,6 +6045,7 @@ name = "sg-heap"
 version = "0.1.0"
 dependencies = [
  "sg-bench",
+ "sg-value",
 ]
 
 [[package]]
