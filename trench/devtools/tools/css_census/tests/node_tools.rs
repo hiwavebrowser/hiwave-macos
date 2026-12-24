@@ -33,7 +33,8 @@ fn node_tool_tests_pass() {
         assert!(names.iter().any(|n| n == want), "{want} missing from {names:?}");
     }
     let out = Command::new("node")
-        .arg("--test")
+        // A test that waits for ever fails, and node ends when the last test has: neither may hang the suite.
+        .args(["--test", "--test-timeout=120000", "--test-force-exit"])
         .args(&files)
         .current_dir(&dir)
         .output()

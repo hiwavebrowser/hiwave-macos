@@ -57,11 +57,12 @@ let browser;
 test.before(async () => {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   port = server.address().port;
-  browser = await launchRefusing(chromium, { headless: true }, ['MAP * 127.0.0.1']);
+  browser = await launchRefusing(chromium, { headless: true, timeout: 30_000 }, ['MAP * 127.0.0.1']);
 });
 test.after(async () => {
-  await browser.close();
+  // The server first: an open one keeps node running for ever, and without Chromium there is no browser to close.
   server.close();
+  await browser?.close();
   assert.deepEqual(asked.filter((host) => neverLoad(`http://${host}/`)), [], 'no refused host reached the server');
 });
 

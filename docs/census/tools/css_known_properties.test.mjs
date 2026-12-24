@@ -17,7 +17,7 @@ const committed = JSON.parse(readFileSync(new URL('./css_known_properties.json',
 let chromiumKnows;
 let version;
 test.before(async () => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, timeout: 30_000 });
   try {
     version = browser.version();
     const page = await browser.newPage();
