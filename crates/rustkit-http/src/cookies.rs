@@ -102,6 +102,9 @@ struct Meanwhile {
     /// The cookies set or deleted, and whether one of the writes was a server's and one was over a
     /// secure connection: what [`CookieJar::set`] asks before it replaces an existing cookie.
     touched: std::collections::HashMap<CookieKey, (bool, bool)>,
+    /// The cookies plain http set or deleted since the last write over a secure connection, and what the jar had there
+    /// before: what it goes back to when a saved `Secure` one would have refused those writes.
+    before_http: std::collections::HashMap<CookieKey, Option<Cookie>>,
 }
 
 #[derive(Debug, Default)]
@@ -169,7 +172,8 @@ impl CookieJar {
 
     /// The saved cookies, read after pages already used the jar. What this run set or deleted since
     /// [`Self::await_saved`] wins over a saved cookie of the same key, under the rules of
-    /// [`Self::set`]: a script does not replace an `HttpOnly` one, nor plain http a `Secure` one.
+    /// [`Self::set`]: a script does not replace an `HttpOnly` one, nor does plain http replace a `Secure` one or set
+    /// or delete one that could stand in for it.
     /// `observer` hears from here on, first what makes the file match the jar.
     pub fn restore_late(&self, saved: Vec<PersistentCookie>, observer: CookieObserver) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -186,19 +190,24 @@ impl CookieJar {
             cookie.created += last_saved;
         }
         *counter += last_saved;
-        let (kept, replaced): (Vec<_>, Vec<_>) =
+        let (mut kept, replaced): (Vec<_>, Vec<_>) =
             saved.into_iter().map(|c| (CookieKey { name: c.name.clone(), domain: c.domain.clone(), path: c.path.clone() }, c))
                 .partition(|(key, c)| !ours(c, key));
+        let now = SystemTime::now();
+        let mut refused = meanwhile.before_http;
+        refused.retain(|new, _| kept.iter().any(|(key, saved)| saved.secure && saved.expires > now && stands_in(new, key)));
+        // A saved one that only refused writes replaced stays too.
+        let (spared, replaced): (Vec<_>, Vec<_>) = replaced.into_iter().partition(|(key, c)| {
+            let by_https = meanwhile.touched.get(key).is_some_and(|(server, secure)| *secure && (!c.http_only || *server));
+            refused.contains_key(key) && !by_https
+        });
+        kept.extend(spared);
+        jar.retain(|c| !refused.contains_key(&c.key()));
+        jar.extend(refused.into_values().flatten().map(|c| Cookie { created: c.created + last_saved, ..c }));
         let mut changes: Vec<CookieChange> = replaced.into_iter().map(|(key, _)| CookieChange::Remove(key)).collect();
         for (key, _) in &kept {
             jar.retain(|c| c.key() != *key);
         }
-        // Nor does one plain http set meanwhile stand in for a saved `Secure` one.
-        let now = SystemTime::now();
-        jar.retain(|c| {
-            let over_http = meanwhile.touched.get(&c.key()).is_some_and(|(_, secure)| !secure);
-            !(over_http && kept.iter().any(|(key, saved)| saved.secure && saved.expires > now && stands_in(&c.key(), key)))
-        });
         changes.extend(jar.iter().filter_map(|c| c.kept()).map(CookieChange::Upsert));
         let evicted = Self::put_back(&mut guard, kept.into_iter().map(|(_, c)| c).collect());
         changes.extend(evicted.into_iter().map(CookieChange::Remove));
@@ -242,6 +251,11 @@ impl CookieJar {
             let (server, secure) = meanwhile.touched.entry(cookie.key()).or_default();
             *server |= source == CookieSource::Http;
             *secure |= is_secure(url);
+            if is_secure(url) {
+                meanwhile.before_http.remove(&cookie.key());
+            } else {
+                meanwhile.before_http.entry(cookie.key()).or_insert_with(|| cookies.iter().find(|c| same(c)).cloned());
+            }
         }
         // PROFILE-PERSISTENCE: what the owner must change on disk, told
         // under this lock so changes to one key arrive in order.
