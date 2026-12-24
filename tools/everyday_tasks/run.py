@@ -141,6 +141,14 @@ class Pacer:
         self.last[urlsplit(url).hostname or ""] = self.clock()
 
 
+def chrome_why(c: dict) -> str | None:
+    """Why Chrome gave no answer. A replay that reached for the network says so in full."""
+    if c.get("pass") is not None:
+        return None
+    error = str(c.get("error") or "")
+    return error[:300] if error.startswith("stay_offline:") else "error" if error else "check did not run"
+
+
 def run_chrome(spec: dict, work: Path) -> dict:
     src, dst = work / "chrome-in.json", work / "chrome-out.json"
     src.write_text(json.dumps(spec))
@@ -272,7 +280,7 @@ def replay(args) -> int:
                 results["chrome_version"] = results["chrome_version"] or c.get("version")
                 row["chrome"] = {"pass": c.get("pass"), "misses": c.get("misses", 0),
                                  "steps_failed": step_failures(c.get("steps") or []),
-                                 "why": None if c.get("pass") is not None else (c.get("error") and "error") or "check did not run"}
+                                 "why": chrome_why(c)}
             else:
                 row["chrome"] = {"pass": None, "why": "no recording"}
             rk_har = hdir / "rustkit.har.gz"

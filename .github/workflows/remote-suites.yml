@@ -4,21 +4,22 @@ name: Remote Suites
 # reads the results. workflow_dispatch runs THIS file from the ref it is dispatched on (develop) and checks out the
 # commit it is asked for, so the tested branch does not need the file. Read-only token, no secrets,
 # plain hosted labels, and only commits on a branch of this repository.
-# A job is green when it DELIVERED a result: its check lands on develop's tip, where a worker's red branch must not
-# read as a broken develop. The verdict is in the job summary, the artifact and the script's exit code.
+# Every job is green when it DELIVERED a result: GitHub hangs these checks on develop's tip, whatever branch was
+# tested, and a red mark there would say something false of develop. The verdict is the name of the run's last job, and
+# remote_suites.py posts it as a commit status on the commit that was tested.
 
 on:
   workflow_dispatch:
     inputs:
       sha: { description: "commit to test (on a branch of this repository)", required: true }
       red: { description: "optional second commit, run first", default: "" }
-      linux: { description: 'JSON list of {"id","crate","args","filter"} for ubuntu', default: "[]" }
+      linux: { description: 'JSON list of jobs for ubuntu: {"id","draws","suites":[{"id","crate","args","filter","part"}]}', default: "[]" }
       mac: { description: "the same for macOS", default: "[]" }
       seed: { description: "systems whose build cache to renew: linux, mac", default: "" }
       tag: { description: "label in the run name", default: "manual" }
   push:
     # Fills the build cache; it also registers the workflow while the default branch does not have the file.
-    branches: [develop, remote-suites]
+    branches: [develop]
     paths: [.github/workflows/remote-suites.yml, Cargo.lock, rust-toolchain.toml]
 
 # The script reads the commits back from this name when it attaches to a run.
@@ -56,8 +57,8 @@ jobs:
           done
           git checkout -q --detach "$SHA"
           rustup toolchain install --profile minimal "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
-      - name: Software Vulkan (the engine draws in its tests)
-        if: runner.os == 'Linux' && matrix.s.crate == 'rustkit-engine'
+      - name: Software Vulkan (these tests draw)
+        if: runner.os == 'Linux' && (matrix.s.draws || matrix.s.crate == 'rustkit-engine' || contains(toJSON(matrix.s), 'rustkit-renderer') || contains(toJSON(matrix.s), 'rustkit-compositor'))
         run: sudo apt-get update -qq && sudo apt-get install -yqq --no-install-recommends mesa-vulkan-drivers libvulkan1
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -74,36 +75,49 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
           RED: ${{ inputs.red }}
-          ID: ${{ matrix.s.id }}
-          CRATE: ${{ matrix.s.crate }}
-          ARGS: ${{ matrix.s.args }}
-          FILTER: ${{ matrix.s.filter }}
+          JOB: ${{ toJSON(matrix.s) }}
+          SKIPS: >-
+            BEGIN { $| = 1 } if (/^successes:$/) { $in = 1; next } if ($in) { if (/^(failures:$|test result:)/) { $in = 0 }
+            else { $t = $1 if /^---- (\S+) stdout ----$/; print "##RS skipped $t $_" if /(^\s*|: )skip(ped|ping)?\b/i; next } } print
         run: |
           set +e -uo pipefail
-          mkdir -p "$RUNNER_TEMP/out"; log="$RUNNER_TEMP/out/log.txt"
+          mkdir -p "$RUNNER_TEMP/out"
+          # One log per suite. A job without `suites` is a request from a script older than 2026-12-22: one suite, log.txt.
+          jq -r '(.suites // [. + {log: "log"}])[] | [.id, .crate, .args, .filter, .log // .id, .part] | join("|")' <<< "$JOB" > "$RUNNER_TEMP/suites"
           [ -z "$RED" ] || git checkout -q --detach "$RED"
           seed=$(cat target/.seed-sha 2>/dev/null || true)
           if [ -n "$seed" ] && git diff --name-only -z "$seed" HEAD > "$RUNNER_TEMP/changed"; then
             git ls-files -z | xargs -0 touch -h -t "$OLD"
             while IFS= read -r -d '' f; do [ ! -e "$f" ] || touch "$f"; done < "$RUNNER_TEMP/changed"
           fi
-          echo "##RS run $GITHUB_RUN_ID job $ID" | tee -a "$log"
-          echo "##RS os $RUNNER_OS crate $CRATE" | tee -a "$log"
-          read -ra args <<< "$ARGS"; read -ra filter <<< "$FILTER"
-          for c in $RED "$SHA"; do
+          # The suites share one target directory, so a crate is built once for all of them.
+          for c in $RED "$SHA"; do while IFS='|' read -r ID CRATE ARGS FILTER LOG PART <&3; do
             git checkout -q --detach "$c"
+            log="$RUNNER_TEMP/out/$LOG.txt"; read -ra args <<< "$ARGS"; read -ra filter <<< "$FILTER"
+            [ -e "$log" ] || printf '##RS run %s job %s\n##RS os %s crate %s\n##RS filter %s\n' "$GITHUB_RUN_ID" "$ID" "$RUNNER_OS" "$CRATE" "$FILTER" | tee "$log"
             echo "##RS commit $c seed ${seed:-none}" | tee -a "$log"
             t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-run 2>&1 | tee -a "$log"; rc=$?
             echo "##RS build rc=$rc s=$((SECONDS-t0))" | tee -a "$log"
             [ $rc = 0 ] || continue
-            t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-fail-fast -- ${filter[@]+"${filter[@]}"} 2>&1 | tee -a "$log"; rc=$?
+            if [ -n "$PART" ]; then  # "1/2": every second name of the program's own list, from the first (a name can be there twice)
+              cargo test -p "$CRATE" ${args[@]+"${args[@]}"} -- --list > "$RUNNER_TEMP/list" 2>/dev/null
+              echo "##RS lists $(awk '/^[0-9]+ tests?, /{n+=$1} END{print n+0}' "$RUNNER_TEMP/list")" | tee -a "$log"
+              echo "##RS names $(grep ': test$' "$RUNNER_TEMP/list" | LC_ALL=C sort | cksum | cut -d' ' -f1)" | tee -a "$log"
+              read -ra filter <<< "$(sed -n 's/: test$//p' "$RUNNER_TEMP/list" | awk -v k="${PART%/*}" -v n="${PART#*/}" '!seen[$0]++ && ++i % n == k % n' | tr '\n' ' ')"
+              filter=(--exact "${filter[@]}")
+            fi
+            # One thread: Ubuntu's Vulkan loader crashes when one test uses a device while another opens or closes one.
+            one=(); case "$RUNNER_OS $CRATE" in "Linux rustkit-renderer"|"Linux rustkit-compositor") one=(--test-threads=1);; esac
+            # A test that finds no GPU returns early and counts as passed; what it said is only in its output. The log
+            # gets a line for each, and none of the other output of passed tests.
+            t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-fail-fast -- --show-output ${one[@]+"${one[@]}"} ${filter[@]+"${filter[@]}"} 2>&1 | perl -ne "$SKIPS" | tee -a "$log"; rc=$?
             echo "##RS test rc=$rc s=$((SECONDS-t0))" | tee -a "$log"
-          done
-          grep -E '^(##RS|test result|error|test .*FAILED)' "$log" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
-          [ $rc = 0 ] || echo "::warning::$CRATE is RED at $SHA (this job is green because it delivered a result)"
+            [ $rc = 0 ] || echo "::warning::$CRATE: cargo reports a failure at $c; whether it counts is in the name of the run's VERDICT job"
+          done 3< "$RUNNER_TEMP/suites"; done
+          grep -hE '^(##RS|test result|error|test .*FAILED)' "$RUNNER_TEMP"/out/*.txt | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
-        with: { name: "log-${{ matrix.s.id }}", path: "${{ runner.temp }}/out", retention-days: 5 }
+        with: { name: "log-${{ matrix.s.log || matrix.s.id }}", path: "${{ runner.temp }}/out", retention-days: 5 }
 
   mac:
     if: github.event_name == 'workflow_dispatch' && inputs.mac != '[]' && github.repository == 'hiwavebrowser/hiwave-macos'
@@ -115,6 +129,41 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 75
     steps: *suite
+
+  judge:
+    needs: [linux, mac]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'hiwavebrowser/hiwave-macos' && (inputs.linux != '[]' || inputs.mac != '[]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs: { line: "${{ steps.judge.outputs.line }}" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { sparse-checkout: scripts/ci, persist-credentials: false }  # the script this file came with
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: "log-*", path: "${{ runner.temp }}/logs" }
+      - id: judge
+        env:
+          LINUX: ${{ inputs.linux }}
+          MAC: ${{ inputs.mac }}
+          SHA: ${{ inputs.sha }}
+          RED: ${{ inputs.red }}
+        run: mkdir -p "$RUNNER_TEMP/logs" && python3 scripts/ci/remote_suites.py --judge "$RUNNER_TEMP/logs" | tee "$RUNNER_TEMP/line"
+      # A script from before 2026-12-24 wants one log-* a job and else calls a green run "a log is missing": one for
+      # this job, one for the next. Delete both steps in January.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: log-judge, path: "${{ runner.temp }}/line", overwrite: true, retention-days: 1 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: log-verdict, path: "${{ runner.temp }}/line", overwrite: true, retention-days: 1 }
+
+  verdict:
+    needs: judge
+    if: ${{ !cancelled() && needs.judge.result != 'skipped' }}
+    name: VERDICT ${{ needs.judge.outputs.line || 'NO RESULT the logs were not judged' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env: { LINE: "${{ needs.judge.outputs.line }}" }
+        run: echo "$LINE" >> "$GITHUB_STEP_SUMMARY"
 
   # One cache per OS and day: every crate's dependencies and libraries at develop's tip. The script asks for it when
   # the day has none; nothing waits for it. Only develop's tree is ever saved.

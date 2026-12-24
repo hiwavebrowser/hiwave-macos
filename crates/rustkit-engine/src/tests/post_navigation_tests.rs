@@ -180,6 +180,14 @@ fn form_page(case: &str) -> String {
 <script>document.getElementById('go').click();</script></body></html>"
         );
     }
+    // The `urlenc` form, made by script.
+    if case == "script" {
+        return "<!doctype html><html><body><script>var f = document.createElement('form'); f.method = 'post'; f.action = '/echo';\
+f.innerHTML = '<input name=a value=\"x y\"><input name=b value=\"\u{e9}&amp;=;\"><input type=hidden name=h value=\"\"><textarea name=t>l1\\nl2</textarea>\
+<input type=checkbox name=c checked><input type=checkbox name=d><input type=submit id=go name=go value=Go>';\
+document.body.appendChild(f); document.getElementById('go').click();</script></body></html>"
+            .to_string();
+    }
     let enctype = match case {
         "multipart" => " enctype=\"multipart/form-data\"",
         "textplain" => " enctype=\"text/plain\"",
@@ -266,6 +274,12 @@ fn check(case: &str, chrome: &str) {
 #[test]
 fn a_urlencoded_post_form_reaches_the_server_as_in_chrome() {
     check("urlenc", CHROME_URLENC);
+}
+
+/// A form whose method script set posts as one whose markup says so.
+#[test]
+fn a_post_form_made_by_script_reaches_the_server_as_in_chrome() {
+    check("script", &CHROME_URLENC.replace("/p/urlenc", "/p/script"));
 }
 
 #[test]

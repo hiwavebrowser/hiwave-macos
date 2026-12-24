@@ -240,6 +240,7 @@ fn web_faces_hold_while_another_thread_installs_its_own() {
             let faces = [rustkit_layout::webfonts::WebFontFace {
                 family: "OtherSiteFace".into(),
                 weight: 400,
+                weights: None,
                 italic: false,
                 data: std::sync::Arc::new(AHEM.to_vec()),
                 unicode_range: Vec::new(),

@@ -1,0 +1,10 @@
+{
+ "chrome": "148.0.7778.216",
+ "log": [
+  "ran parser",
+  "Uncaught Error: thrown in parser",
+  "load parser",
+  "ran inserted",
+  "load inserted"
+ ]
+}

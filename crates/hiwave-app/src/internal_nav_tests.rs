@@ -124,7 +124,7 @@ fn a_page_still_goes_to_web_urls() {
     assert_eq!(outcome, NavOutcome::Followed);
     assert_eq!(loads, vec!["url http://127.0.0.1/next".to_string()]);
     assert!(told);
-    assert_eq!(tab, "http://127.0.0.1/next");
+    assert_eq!(tab, PAGE, "the tab is at its document's URL until the next one is there");
 }
 
 /// The address bar, a menu, the command palette, the tab strip and session
@@ -201,4 +201,18 @@ fn open_external_url_makes_an_active_tab_for_web_urls_only() {
         assert!(crate::open_external_url(&state, refused).is_none(), "{refused} became a tab");
     }
     assert_eq!(count(&state), before + 1);
+}
+
+/// OPEN-URL R2: a `NavigateTab` for a new tab goes to it only while it is the one shown; after a tab
+/// switch got there first it goes nowhere, and the new tab keeps its URL to load when selected.
+#[test]
+fn navigate_tab_goes_only_to_the_tab_still_shown() {
+    let (state, _dir) = state_with_tab(PAGE);
+    let first = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("a tab");
+    let made = crate::open_external_url(&state, "https://example.com/from-mail").expect("a tab");
+    assert!(crate::tab_is_shown(&state, made.0));
+    state.lock().unwrap().shell.set_active_tab(first).expect("switch back");
+    assert!(!crate::tab_is_shown(&state, made.0), "the switch came first");
+    let kept = state.lock().unwrap().shell.list_tabs(None).into_iter().find(|t| t.id == made).map(|t| t.url.to_string());
+    assert_eq!(kept.as_deref(), Some("https://example.com/from-mail"));
 }
