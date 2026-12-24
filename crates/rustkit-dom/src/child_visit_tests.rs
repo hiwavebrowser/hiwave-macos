@@ -11,11 +11,17 @@ fn visits(html: &str) -> u64 {
 
 #[test]
 fn child_lookups_grow_with_the_page() {
-    let shapes: [(&str, fn(usize) -> String); 4] = [
+    let shapes: [(&str, fn(usize) -> String); 6] = [
         ("moved out of a table", |n| "<table>".to_string() + &"<i>x</i>".repeat(n)),
         ("children moved into a copy", |n| "<b><p>".to_string() + &"<br>".repeat(n) + "</b>"),
         ("b around div", |n| "<b>".to_string() + &"<div>".repeat(n) + &"</b>".repeat(n)),
         ("many copies in one block", |n| "<b><p></b></p>".repeat(n)),
+        ("text joined before each table", |n| "<table>x<tr>y</table>".repeat(n)),
+        ("body tags after comments", |n| {
+            let comments = "<!---->".repeat(n);
+            let bodies: String = (0..n).map(|i| format!("<body a{i}>")).collect();
+            format!("<head></head>{comments}<body></body>{comments}{bodies}")
+        }),
     ];
     for (name, shape) in shapes {
         let (small, large) = (visits(&shape(1_000)), visits(&shape(8_000)));

@@ -1671,6 +1671,8 @@ impl Document {
         let parent = old.parent.borrow_mut().take();
         if let Some(p) = parent.as_ref().and_then(|w| w.upgrade()) {
             for slot in p.children.borrow_mut().iter_mut() {
+                #[cfg(test)]
+                CHILD_VISITS.with(|v| v.set(v.get() + 1));
                 if Rc::ptr_eq(slot, &old) {
                     *slot = new.clone();
                     break;
@@ -2285,7 +2287,7 @@ mod windows_parser_pins {
 thread_local! {
     /// #1488: how many id-table entries data writes visited (`Document::replace_node_data`).
     static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
-    /// Children `child_index` looked at.
+    /// Children looked at to find one.
     static CHILD_VISITS: Cell<u64> = const { Cell::new(0) };
 }
 

@@ -170,6 +170,8 @@ const SHAPES: &[Shape] = &[
     ("distinct b, then </b>", |n| distinct(n) + "<p>x" + &"</b>".repeat(n)),
     ("distinct b, then </i>", |n| distinct(n) + &"</i>".repeat(n)),
     ("unlisted b under objects", |n| "<object>".repeat(n) + &"<b><b><b><b></b></b></b></b>".repeat(n)),
+    ("a under objects", |n| "<object>".repeat(n) + &"<a>".repeat(n)),
+    ("a around blocks under objects", |n| "<object>".repeat(n) + &"<a><div><div>".repeat(n)),
     ("template", |n| "<template>".repeat(n)),
     ("template, then </template>", |n| "<template>".repeat(n) + &"</template>".repeat(n)),
     ("distinct b, reopened", |n| "<div>".to_string() + &distinct(n) + "</div>" + &"<div>x</div>".repeat(n)),
