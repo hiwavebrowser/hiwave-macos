@@ -5375,6 +5375,10 @@ mod page_script_tests;
 
 
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/canvas_background_tests.rs"]
+mod canvas_background_tests;
+
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/hit_rounded_corner_tests.rs"]
 mod hit_rounded_corner_tests;
 
