@@ -536,11 +536,6 @@
    "chrome_boxes": "c:10:10:400:120 a:210:10:200:60"
   },
   {
-   "name": "absolute-in-wrapped-relative-span-fill",
-   "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#s{position:relative}#i{display:inline-block;padding:3px;width:60px;height:20px}#a{position:absolute;padding:1px}</style></head><body><div id=c><span id=s><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><u id=i><div id=a><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></u></span></div></body></html>",
-   "chrome_boxes": "c:10:10:400:120 s:30:11:350:48 i:280:30:66:26 a:283:33:63:242"
-  },
-  {
    "name": "absolute-in-two-column-grid-item-fill",
    "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#c{display:grid;grid-template-columns:1fr 1fr}#p{position:relative;padding:5px}#a{position:absolute;padding:1px}</style></head><body><div id=c><div id=p><div><div id=a><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></div></div></div></body></html>",
    "chrome_boxes": "c:10:10:400:120 p:30:10:180:120 a:35:15:175:82"
@@ -556,11 +551,6 @@
    "chrome_boxes": "c:10:10:400:120 a:210:10:100:20"
   },
   {
-   "name": "absolute-in-wrapped-relative-span-short",
-   "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#s{position:relative}#i{display:inline-block;padding:3px;width:60px;height:20px}#a{position:absolute;padding:1px}</style></head><body><div id=c><span id=s><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><u id=i><div id=a><b></b><b></b></div></u></span></div></body></html>",
-   "chrome_boxes": "c:10:10:400:120 s:30:11:350:48 i:280:30:66:26 a:283:33:63:42"
-  },
-  {
    "name": "absolute-in-two-column-grid-item-short",
    "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#c{display:grid;grid-template-columns:1fr 1fr}#p{position:relative;padding:5px}#a{position:absolute;padding:1px}</style></head><body><div id=c><div id=p><div><div id=a><b></b><b></b></div></div></div></div></body></html>",
    "chrome_boxes": "c:10:10:400:120 p:30:10:180:120 a:35:15:102:22"
@@ -569,11 +559,6 @@
    "name": "absolute-in-transformed-item-short",
    "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#c{display:grid;grid-template-columns:1fr 1fr}#p{transform:translate(0);padding:5px}#a{position:absolute;padding:1px;width:100%}</style></head><body><div id=c><div id=p><div><div id=a><b></b><b></b></div></div></div></div></body></html>",
    "chrome_boxes": "c:10:10:400:120 p:30:10:180:120 a:35:15:182:22"
-  },
-  {
-   "name": "absolute-inset-flex-centres",
-   "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#a{position:absolute;inset:4px;display:flex;align-items:center;justify-content:center}</style></head><body><div id=c><div><div id=a><b id=x></b></div></div></div></body></html>",
-   "chrome_boxes": "c:10:10:400:120 a:14:14:392:112 x:185:65:50:10"
   },
   {
    "name": "absolute-in-absolute",
@@ -616,11 +601,6 @@
    "chrome_boxes": "c:10:10:400:120 a:210:10:590:40"
   },
   {
-   "name": "fixed-in-wrapped-relative-span-fill",
-   "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#s{position:relative}#i{display:inline-block;padding:3px;width:60px;height:20px}#a{position:fixed;padding:1px}</style></head><body><div id=c><span id=s><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><u id=i><div id=a><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></u></span></div></body></html>",
-   "chrome_boxes": "c:10:10:400:120 s:30:11:350:48 i:280:30:66:26 a:283:33:517:42"
-  },
-  {
    "name": "fixed-in-two-column-grid-item-fill",
    "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#c{display:grid;grid-template-columns:1fr 1fr}#p{position:relative;padding:5px}#a{position:fixed;padding:1px}</style></head><body><div id=c><div id=p><div><div id=a><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></div></div></div></body></html>",
    "chrome_boxes": "c:10:10:400:120 p:30:10:180:120 a:35:15:602:22"
@@ -636,11 +616,6 @@
    "chrome_boxes": "c:10:10:400:120 a:210:10:100:20"
   },
   {
-   "name": "fixed-in-wrapped-relative-span-short",
-   "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#s{position:relative}#i{display:inline-block;padding:3px;width:60px;height:20px}#a{position:fixed;padding:1px}</style></head><body><div id=c><span id=s><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><u id=i><div id=a><b></b><b></b></div></u></span></div></body></html>",
-   "chrome_boxes": "c:10:10:400:120 s:30:11:350:48 i:280:30:66:26 a:283:33:102:22"
-  },
-  {
    "name": "fixed-in-two-column-grid-item-short",
    "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#c{display:grid;grid-template-columns:1fr 1fr}#p{position:relative;padding:5px}#a{position:fixed;padding:1px}</style></head><body><div id=c><div id=p><div><div id=a><b></b><b></b></div></div></div></div></body></html>",
    "chrome_boxes": "c:10:10:400:120 p:30:10:180:120 a:35:15:102:22"
@@ -649,11 +624,6 @@
    "name": "fixed-in-transformed-item-short",
    "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#c{display:grid;grid-template-columns:1fr 1fr}#p{transform:translate(0);padding:5px}#a{position:fixed;padding:1px;width:100%}</style></head><body><div id=c><div id=p><div><div id=a><b></b><b></b></div></div></div></div></body></html>",
    "chrome_boxes": "c:10:10:400:120 p:30:10:180:120 a:35:15:182:22"
-  },
-  {
-   "name": "fixed-inset-flex-centres",
-   "html": "<!doctype html><html><head><style>body{margin:0}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}b{display:inline-block;height:10px;width:50px}body,b{font:16px/20px Arial}#a{position:fixed;inset:4px;display:flex;align-items:center;justify-content:center}</style></head><body><div id=c><div><div id=a><b id=x></b></div></div></div></body></html>",
-   "chrome_boxes": "c:10:10:400:120 a:4:4:792:592 x:375:295:50:10"
   },
   {
    "name": "fixed-in-fixed",

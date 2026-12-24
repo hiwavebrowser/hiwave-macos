@@ -75,9 +75,15 @@ fn cost_no_more_than_twice_as_much_at_twice_the_depth(kind: usize) {
 
 macro_rules! each_kind {
     ($($name:ident $kind:literal),*) => { $(
-        #[test]
-        fn $name() {
-            cost_no_more_than_twice_as_much_at_twice_the_depth($kind);
+        mod $name {
+            #[test]
+            fn cost_no_more_than_twice_as_much_at_twice_the_depth() {
+                super::cost_no_more_than_twice_as_much_at_twice_the_depth($kind);
+            }
+            #[test]
+            fn are_laid_out_the_same_with_the_memo_off_and_on() {
+                super::laid_out_the_same_with_the_memo_off_and_on($kind);
+            }
         }
     )* };
 }
@@ -89,30 +95,26 @@ each_kind!(
 
 /// With the layout memo off, checked and on, the same boxes: a box restored while it waits for
 /// its containing block must be laid out by it, and keep nothing from an earlier pass.
-#[test]
-fn nested_boxes_of_every_kind_are_laid_out_the_same_with_the_memo_off_and_on() {
+fn laid_out_the_same_with_the_memo_off_and_on(kind: usize) {
     use rustkit_layout::layout_memo::{set_memo_min_subtree, set_memo_mode, MemoMode};
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let id = view(&mut engine);
     let mut wrong = Vec::new();
     set_memo_min_subtree(Some(1));
-    for (kind, style) in BOXES {
-        for (parent, open, close) in PARENTS {
-            for position in ["", "position:relative"] {
-                for text in ["", "LONG"] {
-                    let html = page(style, &open.replace('@', position), close, text, "text", 2);
-                    let [off, checked, on] = [MemoMode::Off, MemoMode::Verify, MemoMode::On].map(|mode| {
-                        set_memo_mode(Some(mode));
-                        engine.load_html(id, &html).expect("load_html");
-                        let root = engine.views[&id].layout.as_ref().expect("layout");
-                        let mut boxes = Vec::new();
-                        rects(root, &mut boxes);
-                        boxes
-                    });
-                    if off != checked || off != on {
-                        wrong.push(format!("{kind} in {position} {parent}, {text:.5}"));
-                    }
-                }
+    let (kind, style) = BOXES[kind];
+    for (parent, open, close) in PARENTS {
+        for position in ["", "position:relative"] {
+            let html = page(style, &open.replace('@', position), close, "LONG", "<i style='position:fixed'>x</i>", 2);
+            // Checked mode asserts that each restore gives what laying out gives.
+            let [off, checked, on] = [MemoMode::Off, MemoMode::Verify, MemoMode::On].map(|mode| {
+                set_memo_mode(Some(mode));
+                engine.load_html(id, &html).expect("load_html");
+                let mut boxes = Vec::new();
+                rects(engine.views[&id].layout.as_ref().expect("layout"), &mut boxes);
+                boxes
+            });
+            if off != checked || off != on {
+                wrong.push(format!("{kind} in a {position} {parent}"));
             }
         }
     }

@@ -273,24 +273,24 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
     // grows the box to contain them), so it is part of the key only for a subtree that holds a
     // float. A flex item is not a formatting root in the block pre-pass and is one in the flex
     // pass: keyed on it unconditionally, the two passes never shared a result.
-    // A box left to the walk of a containing block outside `b` is not laid out here: no input.
+    // A box left to the walk of a containing block that is `b` or outside it is not laid out
+    // here: no input, and laid out by the time the key is asked for again.
     fn walk(b: &LayoutBox, h: &mut impl Hasher, roots: &mut Vec<bool>, floats: &mut bool, left_out: bool) {
-        let left_out = left_out && !b.is_abspos_containing_block();
         b.children.len().hash(h);
         for c in &b.children {
-            if c.is_left_to_a_walk() && (left_out || c.position == Position::Fixed) {
+            if (left_out && c.position == Position::Absolute) || (c.position == Position::Fixed && c.is_left_to_a_walk()) {
                 continue;
             }
             c.percent_height_is_auto.hash(h);
             c.context_floats.is_some().hash(h);
             roots.push(c.formatting_root);
             *floats |= c.float != Float::None;
-            walk(c, h, roots, floats, left_out);
+            walk(c, h, roots, floats, left_out && !c.is_abspos_containing_block());
         }
     }
     let mut h = crate::hashers::fingerprint_hasher();
     let (mut roots, mut floats) = (Vec::new(), false);
-    let walk_comes = crate::positioned::ContainingBlockWalk::comes();
+    let walk_comes = crate::positioned::ContainingBlockWalk::comes() || b.is_abspos_containing_block();
     walk_comes.hash(&mut h);
     walk(b, &mut h, &mut roots, &mut floats, walk_comes);
     floats.hash(&mut h);
@@ -474,6 +474,23 @@ fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
     let (ox, oy) = (b.dimensions.content.x, b.dimensions.content.y);
     walk(b, ox, oy, &mut outputs.iter());
     true
+}
+
+/// `b` for the whole-box comparison, without what is left from an earlier pass in a box that waits
+/// for its containing block.
+fn settled(b: &LayoutBox) -> String {
+    fn strip(b: &mut LayoutBox) {
+        for c in &mut b.children {
+            if c.awaits_containing_block {
+                *c = LayoutBox { dimensions: c.dimensions.clone(), ..LayoutBox::new(BoxType::Block, ComputedStyle::default()) };
+            } else {
+                strip(c);
+            }
+        }
+    }
+    let mut b = b.clone();
+    strip(&mut b);
+    format!("{b:?}")
 }
 
 /// Round every decimal number in `s` to two places, so two Debug dumps that differ only by float
@@ -675,7 +692,7 @@ impl LayoutBox {
                                 "LAT21 layout memo verify: restoring the recorded result does not reproduce it ({n} descendants)"
                             );
                             if n <= DEBUG_COMPARE_MAX {
-                                predicted = Some(format!("{:?}", probe));
+                                predicted = Some(settled(&probe));
                             }
                         }
                     }
@@ -719,7 +736,7 @@ impl LayoutBox {
                 recorded.outputs.len()
             );
             if let Some(predicted) = predicted {
-                let actual = format!("{:?}", self);
+                let actual = settled(self);
                 assert!(
                     rounded(&predicted) == rounded(&actual),
                     "LAT21 layout memo verify: a field the snapshot does not hold differs\nrecorded: {:.1500}\n actual:   {:.1500}",
@@ -978,7 +995,7 @@ impl LayoutBox {
                         "FLEX-MEMO layout memo verify: restoring the recorded flex layout does not reproduce it ({n} descendants)"
                     );
                     if n <= DEBUG_COMPARE_MAX {
-                        predicted = Some(format!("{:?}", probe));
+                        predicted = Some(settled(&probe));
                     }
                 }
                 verify = Some((e.outputs.clone(), e.end_height, e.end_width));
@@ -1006,7 +1023,7 @@ impl LayoutBox {
                 outputs.len()
             );
             if let Some(predicted) = predicted {
-                let actual = format!("{:?}", self);
+                let actual = settled(self);
                 assert!(
                     rounded(&predicted) == rounded(&actual),
                     "FLEX-MEMO layout memo verify: a field the snapshot does not hold differs\nrecorded: {:.1500}\n actual:   {:.1500}",

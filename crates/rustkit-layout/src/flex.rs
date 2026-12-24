@@ -507,6 +507,10 @@ fn layout_flex_container_at_run(
     // floats. Marked before anything lays an item out.
     for child in &mut container.children {
         child.formatting_root = true;
+        // Step 13 places it from here on, on an axis with no inset.
+        if child.awaits_containing_block {
+            child.dimensions.content = Rect::new(container_box.content.x, container_box.content.y, 0.0, 0.0);
+        }
     }
     // Resolved once, up front, and read by both the main-size choice below
     // and step 11d's redistribution: these take `&LayoutBox`, and from the

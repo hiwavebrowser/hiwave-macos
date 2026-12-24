@@ -326,7 +326,7 @@ fn subtrees_with_sticky_descendants_are_never_memoised_and_those_with_fixed_ones
         let html = format!("<html><body>{inner}</body></html>");
         let c = assert_same_in_every_mode(name, &html);
         assert_eq!(c.refused > 0, name == "sticky", "{name}: {c:?}");
-        assert_eq!(c.hits > 0, name != "sticky", "{name}: {c:?}");
+        assert!(c.hits > 0, "{name}: {c:?}");
     }
 }
 
