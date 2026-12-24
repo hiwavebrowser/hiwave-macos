@@ -84,6 +84,7 @@ fn a_queued_request_is_taken_once_with_its_defaults() {
                 referrer: None,
                 referrer_policy: String::new(),
                 document_referrer_policy: String::new(),
+                integrity: String::new(),
             },
             NetRequest {
                 id: 2,
@@ -100,6 +101,7 @@ fn a_queued_request_is_taken_once_with_its_defaults() {
                 referrer: None,
                 referrer_policy: String::new(),
                 document_referrer_policy: String::new(),
+                integrity: String::new(),
             },
         ]
     );

@@ -4146,7 +4146,7 @@
         const helpMenuBtn = document.getElementById('helpMenuBtn');
         const helpPanel = document.getElementById('helpPanel');
         let activeDownloadCount = 0;
-        let shieldStats = { requests_blocked: 0, trackers_blocked: 0 };
+        let shieldStats = { requests_blocked: 0 };
         // The shown page's site (from the app) and whether the user allowed everything on it.
         let shieldSite = null;
         let shieldSiteAllowed = false;
@@ -4963,7 +4963,7 @@
                     return `
                         <div class="workspace-tab ${tab.is_active ? 'active' : ''}${lockedClass}" data-tab-id="${tab.id}" data-workspace-id="${ws.id}" data-decay="${decayLevel}">
                             <span class="workspace-tab-decay-indicator"></span>
-                            <span class="workspace-tab-title">${escapeHtml(tab.title)}</span>
+                            <span class="workspace-tab-title">${escapeHtml(getDisplayName(tab))}</span>
                             <button type="button" class="workspace-tab-lock-btn ${tab.locked ? 'locked' : ''}" data-locked="${tab.locked ? '1' : '0'}" title="${tab.locked ? 'Unlock tab' : 'Lock tab'}">
                                 ${tabIcon}
                             </button>
@@ -5457,9 +5457,11 @@
             const sidebarBadge = document.getElementById('sidebarShieldBadge');
             const sidebarStatus = document.getElementById('sidebarShieldStatus');
 
-            const count = (shieldStats.requests_blocked || 0) + (shieldStats.trackers_blocked || 0);
-            setText(shieldCount, count);
-            setText(sidebarBadge, count);
+            // Requests blocked on the shown page; "Off" where the shield lets everything through.
+            const count = shieldStats.requests_blocked;
+            const shown = shieldEnabled && !shieldSiteAllowed ? count : 'Off';
+            setText(shieldCount, shown);
+            setText(sidebarBadge, shown);
 
             if (shieldBtn) {
                 const siteAllowed = shieldEnabled && shieldSiteAllowed;
@@ -5469,7 +5471,7 @@
                     ? 'Shield Disabled'
                     : siteAllowed
                         ? `Shield off on ${shieldSite}\nAds and trackers allowed on this site`
-                        : `Shield Active\n${shieldStats.requests_blocked} requests blocked\n${shieldStats.trackers_blocked} trackers blocked`);
+                        : `Shield Active\n${count} ${count === 1 ? 'request' : 'requests'} blocked on this page`);
             }
 
             setClass(sidebarStatus, 'shield-status', shieldEnabled);
@@ -5994,7 +5996,8 @@
             }
             try {
                 const url = new URL(tab.url);
-                return url.hostname.replace(/^www\./, '');
+                if (url.protocol === 'file:' || url.protocol === 'about:') return tab.url;
+                return /^https?:$/.test(url.protocol) ? url.hostname.replace(/^www\./, '') : 'New Tab';
             } catch {
                 return tab.url || 'New Tab';
             }
@@ -6318,8 +6321,7 @@
                 shieldSite = typeof stats.site === 'string' && stats.site ? stats.site : null;
                 shieldSiteAllowed = !!(shieldSite && stats.site_allowed);
                 shieldStats = {
-                    requests_blocked: Number(stats.requests_blocked || 0),
-                    trackers_blocked: Number(stats.trackers_blocked || 0)
+                    requests_blocked: Number(stats.requests_blocked || 0)
                 };
                 updateShieldDisplay();
             },

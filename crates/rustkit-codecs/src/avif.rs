@@ -257,9 +257,10 @@ mod imp {
         })
     }
 
-    /// Pictures larger than this are first drawn into one pixel, to see that they decode at all,
-    /// before their buffer is made; smaller ones are checked pixel by pixel after the draw.
-    const PROBE_ABOVE_PIXELS: usize = 16 * 1024 * 1024;
+    /// Pictures up to this size are drawn over [`UNDRAWN`] and checked pixel by pixel. Larger ones
+    /// are drawn into a zeroed buffer, whose pages a failed draw leaves untouched, and only when
+    /// sample pixels stay zero is a one-pixel draw asked whether it decodes at all.
+    const SENTINEL_MAX_PIXELS: usize = 16 * 1024 * 1024;
 
     /// Premultiplied output can never hold this pixel (colour above alpha): any left after a
     /// draw means ImageIO decoded nothing there (a draw that fails is silent).
@@ -414,20 +415,27 @@ mod imp {
             unsafe { kCGColorSpaceSRGB },
         )
         .ok_or_else(|| decode_err("no sRGB colour space"))?;
-        let probe = w * h > PROBE_ABOVE_PIXELS;
-        if probe {
-            // A large declared size is only paid for (a buffer touched) once the picture decodes.
-            let mut one = UNDRAWN.to_vec();
-            draw(&image, &mut one, 1, 1, &space)?;
-            if one == UNDRAWN {
+        let mut rgba = if w * h <= SENTINEL_MAX_PIXELS {
+            let mut rgba = UNDRAWN.repeat(w * h);
+            draw(&image, &mut rgba, w, h, &space)?;
+            if rgba.chunks_exact(4).any(|px| px == UNDRAWN) {
                 return Err(decode_err("ImageIO could not decode it"));
             }
-        }
-        let mut rgba = if probe { vec![0u8; w * h * 4] } else { UNDRAWN.repeat(w * h) };
-        draw(&image, &mut rgba, w, h, &space)?;
-        if !probe && rgba.chunks_exact(4).any(|px| px == UNDRAWN) {
-            return Err(decode_err("ImageIO could not decode it"));
-        }
+            rgba
+        } else {
+            let mut rgba = vec![0u8; w * h * 4];
+            draw(&image, &mut rgba, w, h, &space)?;
+            // A failed draw writes nothing; a picture can also be all transparent black.
+            let samples = (0..64).map(|i| (i * (w * h) / 64) * 4);
+            if samples.into_iter().all(|at| rgba[at..at + 4] == [0; 4]) {
+                let mut one = UNDRAWN.to_vec();
+                draw(&image, &mut one, 1, 1, &space)?;
+                if one == UNDRAWN {
+                    return Err(decode_err("ImageIO could not decode it"));
+                }
+            }
+            rgba
+        };
         unpremultiply(&mut rgba);
         let (rgba, ow, oh) = orient(rgba, w, h, s.orientation);
         RgbaImage::from_rgba8(ow as u32, oh as u32, rgba)
