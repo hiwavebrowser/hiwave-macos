@@ -4941,6 +4941,33 @@ window.go = function () {\
         assert_eq!(view.recovery.failed_url.borrow().as_deref(), Some(url.as_str()), "what Reload loads");
     }
 
+    /// The error page stands in for the page that never came, in the tab's history too: Back leads
+    /// to the page before it, and Reload does not take that page's entry.
+    #[test]
+    fn back_from_the_error_page_leads_to_the_page_before_it() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let breaks = Breaks::default();
+        let hold = Arc::clone(&breaks.hold);
+        let view = breakable_view_with(breaks);
+        load_and_settle(&view, &base);
+        hold.store(true, std::sync::atomic::Ordering::Release);
+        view.wry_load_url(&format!("{base}panic")).unwrap();
+        assert_eq!(view.history.borrow().shown.paths(), (vec!["/"], 0), "on its way");
+        break_once_the_page_before_was_named(&view, &hold, &base);
+        assert_eq!(view.history.borrow().shown.paths(), (vec!["/", "/panic"], 1), "its error page is on screen");
+        // The page's own Reload button replaces the entry on screen.
+        let _ = view.take_chrome_updates();
+        let _ = read(&view, "document.getElementById('reload').click()");
+        let asked = wake_while(&view, Duration::from_secs(15), |v| v.script_nav.borrow().is_some()).and_then(|_| view.take_script_navigation());
+        view.wry_load_url(&asked.expect("the button asks for the page").0).unwrap();
+        assert!(wake_while(&view, Duration::from_secs(15), |v| v.recovery.failed_url.borrow().is_some()).is_some());
+        assert_eq!(view.history.borrow().shown.paths(), (vec!["/", "/panic"], 1), "after Reload");
+        assert!(view.nav_back());
+        wait_for_text(&view, "fine");
+        assert!(wake_while(&view, Duration::from_secs(15), |v| v.history.borrow().shown.paths().1 == 0).is_some());
+        assert_eq!(view.history.borrow().shown.paths(), (vec!["/", "/panic"], 0), "after Back");
+    }
+
     #[test]
     fn the_error_page_of_a_failed_reload_still_has_its_button() {
         let base = slow_server(Duration::ZERO, "<p>fine</p>");
