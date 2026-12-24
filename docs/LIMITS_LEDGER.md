@@ -53,7 +53,6 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | Shadow DOM | Shadow DOM (attachShadow, slots, scoped style) is not provided with custom elements. | #465 | Script-visible half retired by #510; rendering retired by #671 (S0 slice 1, the flat tree); style scoping retired by #677 (S0 slice 2); what is left is in the #510 rows. | yes |
 | Shadow DOM | Nothing in a shadow tree is laid out or painted. | #510 | Retired by #671 (S0 slice 1): style, layout and paint walk the flat tree; slots render their assigned nodes or fallback; unassigned light children do not render; declarative shadow roots attach at parse. | yes |
 | Shadow DOM | Shadow tree styles apply to nothing; scoping, :host, ::slotted and ::part are not implemented. | #510 | Retired by #677 (S0 slice 2) except ::part: a shadow `<style>` applies to its own tree only, document rules stop at the boundary, `:host`/`:host()`/`:host-context()` and `::slotted()` are cascaded in the outer context. Left: `::part`, `::slotted()` followed by another pseudo-element, `:host::before`, `<link rel=stylesheet>` inside a shadow root. | yes |
-| Shadow DOM | slotchange does not fire and slot.assign() is a no-op for manual slot assignment. | #510 | Implement slotchange and manual slot assignment. | yes |
 | Shadow DOM | composedPath() does not hide the inside of a closed root from listeners outside it. | #510 | Hide closed-root internals in composedPath. | yes |
 | Shadow DOM | Selectors in ShadowRoot.querySelector cannot see out of the root; :host and ancestor context stop at the fragment. | #510 | Selector matching across the shadow boundary. | yes |
 | Shadow DOM | ShadowRoot adoptedStyleSheets are stored but apply to nothing, and activeElement is always null. | #510 | Apply adoptedStyleSheets (the document's are not applied either: one change for both). | yes |
@@ -205,7 +204,6 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | networking | The engine tracks no page CSP, so connect-src is not enforced. | #450 | Track the page's CSP and pass it to FetchPolicy. | yes |
 | networking | A page on a loopback literal can reach only its own origin for subresources; other loopback hosts are denied. | #453 | None planned; by design of the #445 subresource vet. | yes |
 | networking | XMLHttpRequest is asynchronous only; open() with async false throws NotSupportedError. | #455 | Synchronous XHR support without blocking the engine pump | yes |
-| networking | XMLHttpRequest has no responseXML or document parsing; responseType document yields null. | #455 | Document parsing for XHR responses (responseXML) | yes |
 | networking | XMLHttpRequest sends no cookies; withCredentials is only a hint. | #455 | Cookie support in the script-network fetch policy | yes |
 | networking | XMLHttpRequest fires a single progress event because the engine hands over whole bodies. | #455 | Streaming partial response bodies to the page | yes |
 | networking | Pages the engine did not enable the network bridge on have no XMLHttpRequest at all. | #455 | Enable the script-network bridge for those pages | yes |
@@ -261,7 +259,7 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | script engine | A page whose code loops past the iteration limit inside a promise job still panics the JS engine and poisons the page. | #518 | A fix in Boa, or a wrapper that catches the limit before it reaches the job queue. | yes |
 | measurement tools | receipt.py prints chrome_version as null because baselines/metadata.json has no Chrome version key. | #447 | Record the Chrome version in baselines/metadata.json or have receipt.py read it elsewhere | no |
 | measurement tools | The real-site interactive column is a design only; no runner exists in this phase. | #466 | Implement the interactive-column measurement pipeline. | no |
-| measurement tools | The interactive column is an un-scored diagnostic and does not count toward the board score. | #466 | An A3 decision by Pete to promote it into scoring. | no |
+| measurement tools | The interactive column is an un-scored diagnostic and does not count toward the board score. | #466 | An A3 decision by the owner to promote it into scoring. | no |
 | measurement tools | The layout export emits no box for SVG shapes under a transform, curved paths, text/tspan, use, image/foreignObject, letterboxed fits, non-default object-fit or a missing viewBox. | #467 | Exact geometry modelling for those SVG shape cases in the exporter | no |
 | measurement tools | Gate JSON does not record the base SHA (G5 is unbuilt). | #467 | Build G5 to record the base SHA in the gate JSON | no |
 | measurement tools | There is no JS-level profiler, so finding what a slow callback does needs source instrumentation. | #472 | A JS-level profiler for Boa. | no |

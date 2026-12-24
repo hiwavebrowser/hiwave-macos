@@ -7,28 +7,10 @@ use crate::{
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
 
-fn get_by_name<const LENGTH: bool>(
+fn get_by_name(
     (dst, object, receiver, index): (RegisterOperand, &JsValue, &JsValue, IndexOperand),
     context: &mut Context,
 ) -> JsResult<()> {
-    if LENGTH {
-        if let Some(object) = object.as_object()
-            && object.is_array()
-        {
-            let value = object.borrow().properties().storage[0].clone();
-            context.vm.set_register(dst.into(), value);
-            return Ok(());
-        } else if let Some(string) = object.as_string() {
-            // NOTE: Since we’re using the prototype returned directly by `base_class()`,
-            //       we need to handle string primitives separately due to the
-            //       string exotic internal methods.
-            context
-                .vm
-                .set_register(dst.into(), (string.len() as u32).into());
-            return Ok(());
-        }
-    }
-
     // OPTIMIZATION:
     //    Instead of calling `to_object()`, which creates a temporary wrapper object for primitive
     //    values (e.g., numbers, strings, booleans) just to query their prototype chain.
@@ -264,7 +246,9 @@ pub(crate) fn fast_index(key: &JsValue) -> Option<u32> {
 /// past its end is `undefined`.
 #[inline(always)]
 fn fast_get_by_index(base: &JsValue, index: u32) -> JsResult<Option<JsValue>> {
-    if let Some(object) = base.as_object() {
+    // HIWAVE PATCH (computed-data): keep the handle in its register for
+    // the duration of a dense read. Neither path invokes script.
+    if let Some(object) = base.as_object_ref() {
         if object.is_array() {
             return Ok(object.borrow().properties().get_dense_property(index));
         }
@@ -383,8 +367,20 @@ impl GetLengthProperty {
         (dst, object, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let object = context.vm.get_register(object.into()).clone();
-        get_by_name::<true>((dst, &object, &object, index), context)
+        // HIWAVE PATCH (computed-data): read an array's length without
+        // cloning the receiver twice on every loop test.
+        let receiver = context.vm.get_register(object.into());
+        let length = receiver.as_object_ref()
+            .filter(|o| o.is_array())
+            .map(|o| o.borrow().properties().storage[0].clone())
+            // A primitive string's length is its own UTF-16 code unit count.
+            .or_else(|| receiver.as_string().map(|s| (s.len() as u32).into()));
+        if let Some(length) = length {
+            context.vm.set_register(dst.into(), length);
+            return Ok(());
+        }
+        let object = receiver.clone();
+        get_by_name((dst, &object, &object, index), context)
     }
 }
 
@@ -416,7 +412,7 @@ impl GetPropertyByName {
         }
         crate::vm::stats::count_get_by_name_handle_clone();
         let object = context.vm.get_register(object.into()).clone();
-        get_by_name::<false>((dst, &object, &object, index), context)
+        get_by_name((dst, &object, &object, index), context)
     }
 }
 
@@ -446,7 +442,7 @@ impl GetPropertyByNameWithThis {
     ) -> JsResult<()> {
         let receiver = context.vm.get_register(receiver.into()).clone();
         let object = context.vm.get_register(value.into()).clone();
-        get_by_name::<false>((dst, &object, &receiver, index), context)
+        get_by_name((dst, &object, &receiver, index), context)
     }
 }
 

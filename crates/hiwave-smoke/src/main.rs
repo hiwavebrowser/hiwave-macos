@@ -93,8 +93,11 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     }
 }
 
-/// Product user agent for live URLs; keep in sync with parity-capture.
-const PRODUCT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0";
+/// Product user agent for live URLs: the network identity profile, as
+/// parity-capture and the app send it (docs/NETWORK_IDENTITY.md).
+fn product_user_agent() -> &'static str {
+    rustkit_engine::identity::user_agent()
+}
 
 /// Parse command line arguments
 struct Args {
@@ -376,7 +379,7 @@ fn main() {
     let mut builder = EngineBuilder::new()
         .with_config(rustkit_engine::EngineConfig::for_parity_testing());
     if args.url.is_some() {
-        builder = builder.user_agent(PRODUCT_USER_AGENT);
+        builder = builder.user_agent(product_user_agent());
     }
     let mut engine = builder.build().expect("Failed to create RustKit engine");
     perf.record("engine_init", engine_start.elapsed());
@@ -386,6 +389,15 @@ fn main() {
         .window_handle()
         .expect("Failed to get window handle")
         .as_raw();
+    // The Windows view host takes the parent HWND. The Tao window
+    // stays alive for the event loop and owns the native handle.
+    #[cfg(target_os = "windows")]
+    let window_handle = match window_handle {
+        raw_window_handle::RawWindowHandle::Win32(win32) => {
+            rustkit_viewhost::WindowHandle { 0: win32.hwnd.get() as *mut _ }
+        }
+        _ => panic!("Expected a Win32 parent window"),
+    };
 
     // Use actual window size for content bounds (important for fullscreen)
     let content_bounds = Bounds {

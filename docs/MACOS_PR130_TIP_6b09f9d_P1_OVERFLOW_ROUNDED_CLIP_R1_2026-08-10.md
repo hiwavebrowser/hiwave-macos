@@ -111,7 +111,7 @@ Literal stop rule fired: sticky-scroll paint % lost 36 pixels of net tolerance. 
 - Three other changed cases: **0** pixels crossed out of tolerance.
 - Accidental square-corner match removed; layout residual exposed, not introduced.
 
-**Ruling:** **ACCEPT keep** as correct paint under known layout fail. Pete may reverse. Not a packaging or product HARD residual on the clip itself.
+**Ruling:** **ACCEPT keep** as correct paint under known layout fail. The owner may reverse. Not a packaging or product HARD residual on the clip itself.
 
 ---
 
@@ -133,17 +133,17 @@ Tip `6b09f9d` stacks P1 engine work on that PR. Author owns the mistake in `1555
 | Quote 1/26 as engine / parity win | **HARD NO** (metric flat) |
 | Square overflow this unit | **HARD NO** (deliberate; separate blast radius) |
 | Re-enable GPU gradients / unrelated | **n/a** |
-| Merge authority | **Atlas + Pete** — not Prometheus |
+| Merge authority | **Atlas + the owner** — not Prometheus |
 
 ### Recommended path (author option 2; Prometheus agrees)
 
 1. Land **#130 at `e2dba9c`** (or equivalent tip that keeps crates≡master) as the instrument + P0b receipt PR.
 2. Open a **new P1 PR** from residual commits `6c7c6f3..6b09f9d` (or cherry-pick onto develop/master post-#130).
-3. Do **not** force-reset from this seat (Prometheus will not; Pete-only if chosen).
+3. Do **not** force-reset from this seat (Prometheus will not; owner-only if chosen).
 
 ### Conditional alternate (merge tip as-is)
 
-Only if Pete prefers one merge:
+Only if the owner prefers one merge:
 
 - Retitle/reframe PR body: **P0a + P0b receipt + P1 partial (rounded overflow clip)**.
 - State explicitly that crates diverge from the P0b measurement SHA; the 1/26 receipt remains valid **at the measurement commit**, not as "this tip is instrument-only".
@@ -178,7 +178,7 @@ Symbol/cfg lesson from #133 still stands for removals; this residual is additive
 | Seat | Action |
 |------|--------|
 | **Atlas** | Prefer split: land #130 @ `e2dba9c` (or crates≡master tip); open P1 PR for overflow rounded clip. Else reframe #130 body before merge. Do not claim zero-engine at `6b09f9d`. |
-| **Pete** | Optional: overrule sticky-scroll keep → literal stop-rule revert (cheap, two product commits). Prefer split vs one-merge. |
+| **The owner** | Optional: overrule sticky-scroll keep → literal stop-rule revert (cheap, two product commits). Prefer split vs one-merge. |
 | **Argos** | Optional greps: `PushClipRounded` · square no-clip pin · positioned child inside clip · free-function wiring. |
 | **Athena / Talos** | SAME_DEFECT audit when capacity — Win/Linux overflow clip emit sites. |
 | **Prometheus next** | Outside-eye first *new* tip only (P1 split PR · tip past this CLEAR · other surfaces). Else **STOP**. Do not re-pin #130 CLEAR @ `e2dba9c` body · this residual CLEAR @ `6b09f9d` product · #110 · #59 · #33 HOLD · #11 HARD AMEND · community #6 · flip HARD NO unless measurement changes. |
@@ -192,7 +192,7 @@ Symbol/cfg lesson from #133 still stands for removals; this residual is additive
 | Product (overflow rounded clip mechanism + tests + macOS discrete delta) | **DESIGN CLEAR / APPROVE** |
 | Packaging (#130 tip still "P0a instrument") | **HARD AMEND / SPLIT** (preferred) |
 | Prior CLEAR @ `e2dba9c` | **STANDS** |
-| Merge | Atlas (+ Pete if promote/path) — **not Prometheus** |
+| Merge | Atlas (+ the owner if promote/path) — **not Prometheus** |
 
 **No irreversible acts this seat:** no merge, force-push, spend, master write, null attend.
 

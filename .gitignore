@@ -40,9 +40,10 @@ nul
 .ai/logs/
 .ai/*
 
-# Tools (ignore all except parity_oracle, real_window, element_diff, inspector, latency, stress, media_fixtures, replay, site_ab, flight and work_counters)
+# Tools (ignore all except parity_oracle, real_window, element_diff, inspector, latency, stress, media_fixtures, replay, site_ab, served_diff, flight, frames, work_counters, nav_sweep, everyday_tasks, disk, sg, sg-* and fuzz)
 tools/*
 !tools/flight/
+!tools/frames/
 !tools/parity_oracle/
 !tools/real_window/
 !tools/element_diff/
@@ -52,7 +53,24 @@ tools/*
 !tools/media_fixtures/
 !tools/replay/
 !tools/site_ab/
+!tools/served_diff/
 !tools/work_counters/
+!tools/nav_sweep/
+!tools/everyday_tasks/
+!tools/disk/
+tools/disk/__pycache__/
+!tools/sg/
+!tools/sg-*/
+!tools/fuzz/
+tools/nav_sweep/__pycache__/
+tools/everyday_tasks/__pycache__/
+# EVERYDAY-TASKS recordings and outputs stay on the machine that made them, never in git.
+tools/everyday_tasks/*.har
+tools/everyday_tasks/*.har.gz
+tools/everyday_tasks/hars/
+tools/everyday_tasks/out/
+tools/everyday_tasks/*-in.json
+tools/everyday_tasks/*-out.json
 tools/element_diff/out/
 tools/inspector/out/
 tools/real_window/out/
@@ -106,8 +124,7 @@ builtins-captures/*.layout.json
 websuite/captures/*.ppm
 
 # Per-session agent scratch directories. Put anything worth keeping in
-# trench/forensics or docs/ instead. (scratch_n41/ and scratch_n42/ are still
-# tracked because trench/forensics cites them.)
+# trench/forensics or docs/ instead.
 /scratch_*/
 # Batch/agent scratch inside a checkout (batch 24 landed 452 of these by accident).
 /scratch/

@@ -7,6 +7,12 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+# The host's languages for Accept-Language (LOCALE-FROM-HOST)
+rustkit-common = { path = "../rustkit-common" }
+
+# Whether this system decodes AVIF, for the image Accept (one answer with the decoder)
+rustkit-codecs = { path = "../rustkit-codecs" }
+
 # HTTP client (RustKit-owned)
 rustkit-http = { path = "../rustkit-http" }
 

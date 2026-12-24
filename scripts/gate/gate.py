@@ -12,6 +12,8 @@
                                                  Rerunning resumes after the last green stage of this run dir.
                                                  --lanes: the crate suites, the capture stages and test262 side
                                                  by side (lanes.py); off by default
+                                                 --keep-going: a red stage after the merge is recorded and the
+                                                 rest still run (tip.py: one run names every loss)
     gate.py alarm      <run dir>                 block until a line needs a person (RED, STOP, HELD, INVALID,
                                                  NOTE-JUDGE, GATE DONE); run it in the background, re-arm after
     gate.py timing     <run dir>                 where the time went: per stage wall, run, load / lock / HID waits
@@ -19,8 +21,14 @@
     gate.py replay     <config> <site> [--member PR]
                                                  settle an A/B mover offline (rule 12): capture the site's HAR once
                                                  into the store, replay base x2 and head x2 (and a member's bin)
+    gate.py logsearch  PATTERN FILE... [--fail-on-hit]
+                                                 count a pattern in engine logs; a file with no engine log line
+                                                 at all is BLIND (exit 3): it cannot show a hit (logsearch.py)
     gate.py bank       <config>                  after a green run: store this batch's candidate bin, WPT
-                                                 last-run, test262 runner and board work as batch<N> baselines
+                                                 last-run, test262 runner and board work as batch<N> baselines,
+                                                 and the run's rulings file beside them
+
+Rulings (rulings.py, docs/GATES.md): <store>/rulings/batch<N>.toml, keyed to the config digest, read on every stage.
 
 <config> is a path, or a batch number (the store's batches/batch<N>.toml). Config format: config.py.
 Store layout: store.py. Stages and their tiers: stages.py.
@@ -39,6 +47,7 @@ import alarm  # noqa: E402
 import config  # noqa: E402
 import known  # noqa: E402
 import lanes  # noqa: E402
+import logsearch  # noqa: E402
 import runner  # noqa: E402
 import stages  # noqa: E402
 from store import Store, os_name  # noqa: E402
@@ -78,8 +87,9 @@ def cmd_preflight(args, store):
     return 0 if not probs else 1
 
 
-def make_step(st: dict, b, config_arg: str):
-    """The gate's one-stage step over the run state `st`: `step(ctx, name, fn) -> bool`."""
+def make_step(st: dict, b, config_arg: str, keep_going: bool = False):
+    """The gate's one-stage step over the run state `st`: `step(ctx, name, fn) -> bool`. `keep_going`: a red stage
+    after the merge goes in st["red"], stays not-done, and does not stop the run."""
     def step(c, name, fn) -> bool:
         """One stage on Ctx `c` (the run's, or a lane's copy of it): True = green or already done."""
         if name in st["done"]:
@@ -96,6 +106,11 @@ def make_step(st: dict, b, config_arg: str):
         if not ok and c.cut:
             c.log("lane stopped at %s (another lane went red); %s is not done" % (name, name))
             return False
+        if not ok and keep_going and name != "merge":
+            c.log("RED %s (keep going)" % name)
+            st.setdefault("red", []).append(name)
+            c.save(st)
+            return True
         if not ok:
             c.log("RED %s; GATE STOP (resume: gate.py run %s %s)" % (name, config_arg, "--lanes" if c.lane else "--from " + name))
             c.save(st)
@@ -133,7 +148,8 @@ def cmd_run(args, store):
             return 2
         todo = todo[names.index(args.from_stage):]
         st["done"] = [d for d in st["done"] if d not in names[names.index(args.from_stage):]]
-    step = make_step(st, b, args.config)
+    st["red"] = []
+    step = make_step(st, b, args.config, args.keep_going)
     before, side, after = lanes.split(todo) if args.lanes else (todo, {}, [])
     for name, tier, fn in before:
         if not step(ctx, name, fn):
@@ -150,6 +166,10 @@ def cmd_run(args, store):
         ctx.note("known failures -> %s" % p)
     (ctx.dir / "summary.json").write_text(json.dumps({"batch": b.number, "tier": b.tier, "candidate": data["candidate"], "tree": data["tree"],
                                                       "stages": st["done"]}, indent=1))
+    if st["red"]:
+        ctx.save(st)
+        ctx.log("GATE STOP: every stage ran; RED: %s" % ", ".join(st["red"]))
+        return 1
     ctx.log("GATE DONE batch %d candidate %s tree %s%s" % (b.number, data["candidate"][:8], data["tree"][:8],
                                                          stages.accepted_summary(b, ctx.dir)))
     return 0
@@ -205,7 +225,7 @@ def cmd_replay(args, store):
     arms = [("base", base), ("head", head)]
     if args.member:
         arms.append(("pc-after%d" % args.member, ctx.dir / "bins" / ("pc-after%d" % args.member)))
-    frames = {}
+    frames, cuts = {}, {}
     for arm, binary in arms:
         for k in (1, 2):
             out = ctx.dir / "replay" / site / ("%s%d" % (arm, k))
@@ -213,8 +233,10 @@ def cmd_replay(args, store):
                             "--out", str(out), "--server", str(store.replay_server)], cwd=str(ctx.wt), capture_output=True, text=True)
             f = out / "rustkit.ppm"
             frames[(arm, k)] = stages.sha1(f)[:12] if f.exists() else "MISSING"
-            ctx.note("replay %s %s%d: frame %s" % (site, arm, k, frames[(arm, k)]))
-    same, line = stages.replay_verdict(site, frames)
+            cuts[(arm, k)] = stages.capture_settle.dir_cut_reason(out)
+            ctx.note("replay %s %s%d: frame %s%s" % (site, arm, k, frames[(arm, k)],
+                                                    " (NOT COMPARABLE: %s)" % cuts[(arm, k)] if cuts[(arm, k)] else ""))
+    same, line = stages.replay_verdict(site, frames, cuts)
     ctx.log(line)
     print("identical" if same else json.dumps({"%s%d" % k: v for k, v in frames.items()}))
     return 0 if same else 1
@@ -228,8 +250,18 @@ def cmd_bank(args, store):
     if [n for n in want if n not in st.get("done", [])]:
         print("not every stage is green in %s: %s" % (ctx.dir, [n for n in want if n not in st.get("done", [])]))
         return 1
+    import rulings
+    rp = rulings.path_for(store.root, ctx.dir, b.number)
+    try:
+        ruled = rulings.load(rp, b.digest)
+    except rulings.RulingsError as e:
+        print("not banked: %s" % e)
+        return 1
     dst = store.bank(b.number)
     dst.mkdir(parents=True, exist_ok=True)
+    if ruled:   # the ruled movers are now in this bank's baselines: keep the reasons beside them
+        shutil.copy2(rp, dst / "rulings.toml")
+        ctx.note("bank: %d ruling(s) from %s kept as rulings.toml" % (len(ruled), rp))
     for src, name in ((ctx.dir / "bins/parity-capture", "parity-capture"), (ctx.dir / "wpt.json", "wpt.json"),
                       (ctx.dir / "bins/test262-runner", "test262-runner")):
         if src.exists():
@@ -264,6 +296,7 @@ def main(argv=None):
         p.add_argument("--offline", action="store_true", help="skip the GitHub API checks (live head, labels, reviews); the merge stage still fetches pull/N/head and needs it to be the batch file's head")
         if name == "run":
             p.add_argument("--from", dest="from_stage")
+            p.add_argument("--keep-going", action="store_true", help="record a red stage and run the rest")
             p.add_argument("--dry", action="store_true", help="preflight and the stage plan; run no stage")
         if name in ("run", "stages"):
             p.add_argument("--lanes", action="store_true", help="run the crate suites, the capture stages and test262 side by side (lanes.py)")
@@ -272,10 +305,16 @@ def main(argv=None):
             p.add_argument("--member", type=int)
     for name in ("alarm", "timing"):
         sub.add_parser(name).add_argument("run_dir")
+    ls = sub.add_parser("logsearch")
+    ls.add_argument("pattern")
+    ls.add_argument("files", nargs="+")
+    ls.add_argument("--fail-on-hit", action="store_true")
     k = sub.add_parser("known")
     k.add_argument("run_dir", nargs="?")
     k.add_argument("--diff", nargs=2, metavar=("A", "B"))
     args = ap.parse_args(argv)
+    if args.cmd == "logsearch":
+        return logsearch.run(args.pattern, args.files, args.fail_on_hit)
     store = Store(Path(args.store) if args.store else None)
     return {"stages": cmd_stages, "preflight": cmd_preflight, "run": cmd_run, "alarm": cmd_alarm, "timing": cmd_timing,
             "known": cmd_known, "replay": cmd_replay, "bank": cmd_bank}[args.cmd](args, store)

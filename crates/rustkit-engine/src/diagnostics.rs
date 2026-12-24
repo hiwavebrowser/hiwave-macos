@@ -1209,6 +1209,10 @@ fn style_record(
                 rustkit_css::FlexBasis::Content => "content".into(),
                 rustkit_css::FlexBasis::Length(px) => css_px(px),
                 rustkit_css::FlexBasis::Percent(pc) => format!("{}%", num(pc)),
+                rustkit_css::FlexBasis::Calc(c) => {
+                    let l = Length::Calc(Box::new(c));
+                    crate::computed_read::length(&l, font_px).unwrap_or_else(|| len(&l, false))
+                }
             }),
             "align-items" => Some(kw(&s.align_items)),
             "align-self" => Some(kw(&s.align_self)),
@@ -1399,9 +1403,10 @@ fn px_template(t: &rustkit_css::GridTemplate) -> Option<String> {
     for (at, rep) in t.repeats.iter().rev() {
         let rustkit_css::TrackRepeat::Count(n, defs) = rep else { return None };
         let one: Vec<String> = defs.iter().map(px).collect::<Option<_>>()?;
-        let expanded = (0..*n).flat_map(|_| one.iter().cloned());
+        let expanded = (0..*n).flat_map(|_| one.iter().cloned()).take(rustkit_css::GRID_MAX_TRACKS);
         let at = (*at).min(parts.len());
         parts.splice(at..at, expanded);
+        parts.truncate(rustkit_css::GRID_MAX_TRACKS);
     }
     (!parts.is_empty()).then(|| parts.join(" "))
 }

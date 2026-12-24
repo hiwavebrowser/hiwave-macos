@@ -1,0 +1,16 @@
+elements r1 base hits=689 misses=30926 build_ms=328.5
+elements r1 boxed hits=689 misses=30926 build_ms=305.3
+elements r2 base hits=689 misses=30926 build_ms=316.4
+elements r2 boxed hits=689 misses=30926 build_ms=291.0
+elements r3 base hits=689 misses=30926 build_ms=313.8
+elements r3 boxed hits=689 misses=30926 build_ms=296.1
+elements r4 base hits=689 misses=30926 build_ms=350.2
+elements r4 boxed hits=689 misses=30926 build_ms=311.9
+wikipedia r1 base hits=3299 misses=459 build_ms=65.2 dl=4f3c4b55
+github r1 base hits=704 misses=1054 build_ms=432.8 dl=4bf85e84
+wikipedia r1 boxed hits=3299 misses=459 build_ms=65.8 dl=4f3c4b55
+github r1 boxed hits=704 misses=1054 build_ms=427.0 dl=2d86e827
+wikipedia r2 base hits=3299 misses=459 build_ms=64.6 dl=4f3c4b55
+github r2 base hits=704 misses=1054 build_ms=424.8 dl=1aa26769
+wikipedia r2 boxed hits=3299 misses=459 build_ms=64.7 dl=4f3c4b55
+github r2 boxed hits=704 misses=1054 build_ms=424.6 dl=f8c7ae45

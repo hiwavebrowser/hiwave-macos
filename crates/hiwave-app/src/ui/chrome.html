@@ -2622,7 +2622,7 @@
             display: flex;
             flex-direction: column;
             gap: 8px;
-            z-index: 220;
+            z-index: 230;
         }
 
         .history-panel {
@@ -2639,7 +2639,7 @@
             display: flex;
             flex-direction: column;
             gap: 8px;
-            z-index: 220;
+            z-index: 230;
         }
 
         .history-panel-header {
@@ -3096,6 +3096,106 @@
         .shield-btn #shieldCount {
             font-size: 11px;
             font-weight: 600;
+        }
+
+        /* The notices under the toolbar, one below the other when more than one shows. */
+        .toolbar-notices {
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 12px;
+            right: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            z-index: 229;
+        }
+
+        /* After a crash: a bar under the toolbar, never modal. */
+        .crash-notice {
+            max-width: 640px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+            color: var(--text-primary);
+            font-size: 13px;
+        }
+
+        .crash-notice button {
+            padding: 5px 10px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+
+        .crash-notice button:hover {
+            border-color: var(--accent);
+        }
+
+        /* The shown site is excepted: the shield lets everything through here. */
+        .shield-btn.site-allowed {
+            background: rgba(245, 158, 11, 0.12);
+            border: 1px dashed #f59e0b;
+            color: #f59e0b;
+        }
+
+        .shield-panel {
+            width: 260px;
+        }
+
+        .shield-panel-site {
+            font-size: 13px;
+            color: var(--text-primary);
+            word-break: break-all;
+        }
+
+        .shield-panel-btn {
+            padding: 8px 10px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--bg-tertiary, rgba(255, 255, 255, 0.06));
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 13px;
+            text-align: left;
+        }
+
+        .shield-panel-btn:hover {
+            border-color: var(--accent);
+        }
+
+        /* The saved cookies are in use elsewhere: a bar under the toolbar, never modal. */
+        .cookie-notice {
+            max-width: 640px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+            color: var(--text-primary);
+            font-size: 13px;
+        }
+
+        .cookie-notice button {
+            padding: 5px 10px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 12px;
         }
 
         /* Address Bar */
@@ -3783,7 +3883,49 @@
                 <button class="toolbar-menu-btn" id="toolbarMenuBtn" title="Menu">&#9776;</button>
             </div>
 
+            <!-- The panels are in the toolbar because they are placed from it: the page around it is the window. -->
+            <div class="downloads-panel shield-panel hidden" id="shieldPanel">
+                <div class="downloads-panel-header">
+                    <span>Shield</span>
+                </div>
+                <div class="shield-panel-site" id="shieldPanelSite"></div>
+                <button type="button" class="shield-panel-btn" id="shieldSiteBtn"></button>
+                <button type="button" class="shield-panel-btn" id="shieldGlobalBtn"></button>
+            </div>
+
+            <div class="downloads-panel hidden" id="downloadsPanel">
+                <div class="downloads-panel-header">
+                    <span>Downloads</span>
+                    <button id="clearDownloadsBtn" title="Clear downloads">Clear</button>
+                </div>
+                <div class="downloads-list" id="downloadsList">
+                    <div class="download-empty">No downloads yet</div>
+                </div>
+            </div>
+            <div class="history-panel hidden" id="historyPanel">
+                <div class="history-panel-header">
+                    <span>History</span>
+                    <button id="clearHistoryBtn" title="Clear visit history">Clear</button>
+                </div>
+                <input type="search" class="history-search" id="historySearch" placeholder="Search history..." autocomplete="off" spellcheck="false">
+                <div class="history-list" id="historyList">
+                    <div class="history-empty">No history recorded yet</div>
+                </div>
+            </div>
+
             <div class="loading-indicator" id="loadingIndicator"></div>
+            <div class="toolbar-notices">
+                <div class="crash-notice hidden" id="crashNotice" role="status">
+                    <span id="crashNoticeText"></span>
+                    <button type="button" id="crashNoticeShow">Show report</button>
+                    <button type="button" id="crashNoticeDelete">Delete</button>
+                    <button type="button" id="crashNoticeClose" aria-label="Close">&times;</button>
+                </div>
+                <div class="cookie-notice hidden" id="cookieNotice" role="status">
+                    <span id="cookieNoticeText"></span>
+                    <button type="button" id="cookieNoticeClose" aria-label="Close">&times;</button>
+                </div>
+            </div>
         </div>
 
         <!-- Tab Actions Panel - horizontal bar for tab context actions -->
@@ -3823,26 +3965,6 @@
                 </button>
             </div>
             <button type="button" class="tab-actions-close" id="tabActionsPanelClose" title="Close panel">&times;</button>
-        </div>
-
-        <div class="downloads-panel hidden" id="downloadsPanel">
-            <div class="downloads-panel-header">
-                <span>Downloads</span>
-                <button id="clearDownloadsBtn" title="Clear downloads">Clear</button>
-            </div>
-            <div class="downloads-list" id="downloadsList">
-                <div class="download-empty">No downloads yet</div>
-            </div>
-        </div>
-        <div class="history-panel hidden" id="historyPanel">
-            <div class="history-panel-header">
-                <span>History</span>
-                <button id="clearHistoryBtn" title="Clear visit history">Clear</button>
-            </div>
-            <input type="search" class="history-search" id="historySearch" placeholder="Search history..." autocomplete="off" spellcheck="false">
-            <div class="history-list" id="historyList">
-                <div class="history-empty">No history recorded yet</div>
-            </div>
         </div>
 
     </div>
@@ -4070,7 +4192,11 @@
         const helpMenuBtn = document.getElementById('helpMenuBtn');
         const helpPanel = document.getElementById('helpPanel');
         let activeDownloadCount = 0;
-        let shieldStats = { requests_blocked: 0, trackers_blocked: 0 };
+        let shieldStats = { requests_blocked: 0 };
+        // The shown page's site (from the app) and whether the user allowed everything on it.
+        let shieldSite = null;
+        let shieldSiteAllowed = false;
+        let shieldPanelOpen = false;
         let draggingTabId = null;
         let draggingShelfId = null;
 
@@ -4883,7 +5009,7 @@
                     return `
                         <div class="workspace-tab ${tab.is_active ? 'active' : ''}${lockedClass}" data-tab-id="${tab.id}" data-workspace-id="${ws.id}" data-decay="${decayLevel}">
                             <span class="workspace-tab-decay-indicator"></span>
-                            <span class="workspace-tab-title">${escapeHtml(tab.title)}</span>
+                            <span class="workspace-tab-title">${escapeHtml(getDisplayName(tab))}</span>
                             <button type="button" class="workspace-tab-lock-btn ${tab.locked ? 'locked' : ''}" data-locked="${tab.locked ? '1' : '0'}" title="${tab.locked ? 'Unlock tab' : 'Lock tab'}">
                                 ${tabIcon}
                             </button>
@@ -5377,18 +5503,85 @@
             const sidebarBadge = document.getElementById('sidebarShieldBadge');
             const sidebarStatus = document.getElementById('sidebarShieldStatus');
 
-            const count = (shieldStats.requests_blocked || 0) + (shieldStats.trackers_blocked || 0);
-            setText(shieldCount, count);
-            setText(sidebarBadge, count);
+            // Requests blocked on the shown page; "Off" where the shield lets everything through.
+            const count = shieldStats.requests_blocked;
+            const shown = shieldEnabled && !shieldSiteAllowed ? count : 'Off';
+            setText(shieldCount, shown);
+            setText(sidebarBadge, shown);
 
             if (shieldBtn) {
+                const siteAllowed = shieldEnabled && shieldSiteAllowed;
                 setClass(shieldBtn, 'disabled', !shieldEnabled);
-                setTitleAttr(shieldBtn, shieldEnabled
-                    ? `Shield Active\n${shieldStats.requests_blocked} requests blocked\n${shieldStats.trackers_blocked} trackers blocked`
-                    : 'Shield Disabled - Click to enable');
+                setClass(shieldBtn, 'site-allowed', siteAllowed);
+                setTitleAttr(shieldBtn, !shieldEnabled
+                    ? 'Shield Disabled'
+                    : siteAllowed
+                        ? `Shield off on ${shieldSite}\nAds and trackers allowed on this site`
+                        : `Shield Active\n${count} ${count === 1 ? 'request' : 'requests'} blocked on this page`);
             }
 
             setClass(sidebarStatus, 'shield-status', shieldEnabled);
+            if (shieldPanelOpen) {
+                renderShieldPanel();
+            }
+        }
+
+        // The shield panel: the per-site choice for the shown page, and the global switch.
+        // Text only (textContent): the site comes from a page's URL.
+        function renderShieldPanel() {
+            const siteLine = document.getElementById('shieldPanelSite');
+            const siteBtn = document.getElementById('shieldSiteBtn');
+            const globalBtn = document.getElementById('shieldGlobalBtn');
+            if (siteLine) {
+                siteLine.textContent = shieldSite
+                    ? (shieldSiteAllowed ? `Ads allowed on ${shieldSite}` : `Blocking on ${shieldSite}`)
+                    : 'No site on this page';
+            }
+            if (siteBtn) {
+                siteBtn.textContent = shieldSite
+                    ? (shieldSiteAllowed ? `Block on ${shieldSite}` : `Allow ads on ${shieldSite}`)
+                    : '';
+                siteBtn.style.display = shieldSite && shieldEnabled ? '' : 'none';
+            }
+            if (globalBtn) {
+                globalBtn.textContent = shieldEnabled ? 'Turn Shield off everywhere' : 'Turn Shield on everywhere';
+            }
+        }
+
+        function showShieldPanel() {
+            const panel = document.getElementById('shieldPanel');
+            if (!panel || shieldPanelOpen) return;
+            hideDownloadsPanel();
+            hideHistoryPanel();
+            renderShieldPanel();
+            expandChromePanel();
+            panel.classList.remove('hidden');
+            shieldPanelOpen = true;
+        }
+
+        function hideShieldPanel() {
+            const panel = document.getElementById('shieldPanel');
+            if (!panel || !shieldPanelOpen) return;
+            panel.classList.add('hidden');
+            shieldPanelOpen = false;
+            collapseChromePanel();
+        }
+
+        function toggleShieldPanel() {
+            if (shieldPanelOpen) {
+                hideShieldPanel();
+            } else {
+                showShieldPanel();
+            }
+        }
+
+        // The app saves the change and reloads the tab when it is the shown site's.
+        function setShieldSiteAllowed(allowed) {
+            if (!shieldSite) return;
+            sendIpc('set_shield_site_exception', { site: shieldSite, allowed });
+            shieldSiteAllowed = allowed;
+            hideShieldPanel();
+            updateShieldDisplay();
         }
 
         function toggleShield() {
@@ -5849,7 +6042,8 @@
             }
             try {
                 const url = new URL(tab.url);
-                return url.hostname.replace(/^www\./, '');
+                if (url.protocol === 'file:' || url.protocol === 'about:') return tab.url;
+                return /^https?:$/.test(url.protocol) ? url.hostname.replace(/^www\./, '') : 'New Tab';
             } catch {
                 return tab.url || 'New Tab';
             }
@@ -6110,6 +6304,29 @@
                 setClass(document.getElementById('loadingIndicator'), 'active', loading);
             },
 
+            // MULTI-VIEW-TABS: the find bar as the shown tab left it (its
+            // query and count), or closed for a tab with none. The input is
+            // not focused: the switch does not move the keyboard.
+            showFindForTab: function(state) {
+                if (!state) {
+                    closeFindModal(true);
+                    return;
+                }
+                if (findModal && !findModalOpen) {
+                    findModalOpen = true;
+                    findModal.classList.add('open');
+                    findModal.setAttribute('aria-hidden', 'false');
+                }
+                if (findInput && typeof state.query === 'string') {
+                    findInput.value = state.query;
+                }
+                findCaseSensitive = !!state.case_sensitive;
+                if (typeof findCaseBtn !== 'undefined' && findCaseBtn) {
+                    findCaseBtn.classList.toggle('active', findCaseSensitive);
+                }
+                updateFindCountText(Number(state.count || 0), Number(state.index ?? -1));
+            },
+
             updateFindState: function(state) {
                 if (!state) {
                     updateFindCountText(0, -1);
@@ -6123,12 +6340,54 @@
                 }
             },
 
+            // HiWave crashed since the last start, or a report could not be deleted ('failed').
+            showCrashNotice: function(what) {
+                const bar = document.getElementById('crashNotice');
+                if (!bar || !what) return;
+                document.getElementById('crashNoticeText').textContent = what === 'failed'
+                    ? 'The crash report could not be deleted.'
+                    : 'HiWave ran into a problem last time. A report was saved on this computer only.';
+                if (bar.classList.contains('hidden')) {
+                    bar.classList.remove('hidden');
+                    expandChromePanel();
+                }
+            },
+
+            hideCrashNotice: function() {
+                const bar = document.getElementById('crashNotice');
+                if (!bar || bar.classList.contains('hidden')) return;
+                bar.classList.add('hidden');
+                collapseChromePanel();
+            },
+
+            // Another HiWave has the saved cookies ('held'), or let go of them after that was shown
+            // ('free').
+            showCookieNotice: function(what) {
+                const bar = document.getElementById('cookieNotice');
+                if (!bar || (what !== 'held' && what !== 'free')) return;
+                document.getElementById('cookieNoticeText').textContent = what === 'held'
+                    ? 'Another HiWave window has your saved cookies. You may look signed out here, and new sign-ins are not saved until it closes.'
+                    : 'Your saved cookies are back. Reload a page to be signed in there.';
+                if (bar.classList.contains('hidden')) {
+                    bar.classList.remove('hidden');
+                    expandChromePanel();
+                }
+            },
+
+            hideCookieNotice: function() {
+                const bar = document.getElementById('cookieNotice');
+                if (!bar || bar.classList.contains('hidden')) return;
+                bar.classList.add('hidden');
+                collapseChromePanel();
+            },
+
             updateShieldStats: function(stats) {
                 if (!stats) return;
                 shieldEnabled = stats.enabled !== false;
+                shieldSite = typeof stats.site === 'string' && stats.site ? stats.site : null;
+                shieldSiteAllowed = !!(shieldSite && stats.site_allowed);
                 shieldStats = {
-                    requests_blocked: Number(stats.requests_blocked || 0),
-                    trackers_blocked: Number(stats.trackers_blocked || 0)
+                    requests_blocked: Number(stats.requests_blocked || 0)
                 };
                 updateShieldDisplay();
             },
@@ -6418,6 +6677,8 @@
                 history: v => hiwaveChrome.updateHistory(v),
                 downloads: v => hiwaveChrome.updateDownloads(v),
                 blocklist: v => hiwaveChrome.updateBlocklist(v),
+                crash: v => hiwaveChrome.showCrashNotice(v),
+                cookies: v => hiwaveChrome.showCookieNotice(v),
             };
             const STATE_MIN_INTERVAL_MS = 200;
             // The clock the spacing is measured on: the wall clock, or a
@@ -6584,9 +6845,39 @@
             sendIpc('reload');
         });
 
-        // Shield button
-        document.getElementById('shieldBtn').addEventListener('click', () => {
+        document.getElementById('crashNoticeShow').addEventListener('click', (event) => {
+            event.stopPropagation();
+            sendIpc('create_tab', { url: 'hiwave://crash-report' });
+            hiwaveChrome.hideCrashNotice();
+        });
+        document.getElementById('crashNoticeDelete').addEventListener('click', (event) => {
+            event.stopPropagation();
+            sendIpc('delete_crash_reports');
+            hiwaveChrome.hideCrashNotice();
+        });
+        document.getElementById('crashNoticeClose').addEventListener('click', (event) => {
+            event.stopPropagation();
+            hiwaveChrome.hideCrashNotice();
+        });
+
+        // Shield button: the per-site panel (the global switch is in it, and in the sidebar).
+        document.getElementById('shieldBtn').addEventListener('click', (event) => {
+            event.stopPropagation();
+            toggleShieldPanel();
+        });
+        document.getElementById('shieldSiteBtn').addEventListener('click', (event) => {
+            event.stopPropagation();
+            setShieldSiteAllowed(!shieldSiteAllowed);
+        });
+        document.getElementById('shieldGlobalBtn').addEventListener('click', (event) => {
+            event.stopPropagation();
+            hideShieldPanel();
             toggleShield();
+        });
+
+        document.getElementById('cookieNoticeClose').addEventListener('click', (event) => {
+            event.stopPropagation();
+            hiwaveChrome.hideCookieNotice();
         });
 
         // Zoom indicator - click to reset zoom
@@ -7179,6 +7470,12 @@
 
         document.addEventListener('click', (event) => {
             if (
+                shieldPanelOpen &&
+                !event.target.closest('#shieldPanel')
+            ) {
+                hideShieldPanel();
+            }
+            if (
                 downloadsPanelOpen &&
                 !event.target.closest('#downloadsPanel')
             ) {
@@ -7208,6 +7505,10 @@
             if (event.key === 'Escape') {
                 if (tabActionsPanelOpen) {
                     hideTabActionsPanel();
+                    return;
+                }
+                if (shieldPanelOpen) {
+                    hideShieldPanel();
                     return;
                 }
                 if (downloadsPanelOpen) {

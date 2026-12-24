@@ -67,7 +67,7 @@ partitioning, the referrer policy) and give the user clear controls.
 
 ## Finish line (ratified 2026-09-27)
 
-- **macOS first (Pete, 2026-09-28).** RustKit is the default renderer on
+- **macOS first (owner, 2026-09-28).** RustKit is the default renderer on
   macOS, with no borrowed webview underneath. This finish line is measured
   on macOS. Windows and Linux follow downstream and race for second. Linux
   is likely the nearer target. Neither one slows macOS: they sync from
@@ -83,13 +83,13 @@ partitioning, the referrer policy) and give the user clear controls.
   well as Brave's lists allow, and the cache and storage are partitioned per
   site.
 - **Frozen measurement:** the pinned test pages and pinned Chrome for Testing
-  148 define "done". Changing either needs a dated note and Pete's approval,
+  148 define "done". Changing either needs a dated note and the owner's approval,
   so noise in the numbers can't move the finish line.
 
 Progress is reported weekly. Every number carries its receipt: the command,
 the commit and the run.
 
-## What leads (Pete, 2026-12-02)
+## What leads (owner, 2026-12-02)
 
 - **The real-site board leads.** It decides who can use the browser at all,
   so it is the first number in every weekly report, followed by the style

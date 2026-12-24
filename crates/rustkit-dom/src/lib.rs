@@ -17,7 +17,8 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
-mod svg_names;
+pub mod slot_changes;
+pub mod xml;
 
 pub use events::{
     AddEventListenerOptions, DomEvent, Event, EventDispatcher, EventId, EventListenerCallback,
@@ -33,8 +34,10 @@ pub use images::{
     ImageLoadingState, PictureElement, PictureSource,
 };
 pub use attr_map::AttrMap;
+pub use rustkit_html::{FragmentContext, Namespace, QuirksMode};
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
 
+use rustkit_html::foreign;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -44,8 +47,14 @@ use tracing::debug;
 
 thread_local! {
     static REMOVAL_ARMED: Cell<bool> = const { Cell::new(false) };
+    /// META-REFERRER-STICKY: whether a `<meta name=referrer>` node was made on this thread (a page's
+    /// nodes are all made on its engine thread; an attribute write makes a new node too). Until
+    /// one is, an insertion skips the walk for one.
+    static META_REFERRER_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// Counts the changes that can move a form control (`form_generation`).
+    static FORM_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A number that changes whenever any DOM tree on this thread changes: a
@@ -61,6 +70,44 @@ thread_local! {
 /// document only costs such a cache a check.
 pub fn mutation_generation() -> u64 {
     MUTATION_GENERATION.with(Cell::get)
+}
+
+/// A number that changes whenever a form's listed elements may have changed
+/// (`form.elements` in web_forms.js; NAV-FORMS-2 item 5): an element (or a
+/// fragment) inserted or removed anywhere, or an element whose tag or `form`,
+/// `id` or `type` attribute changed. Class, style, value and text writes and text
+/// or comment inserts leave it, so a page that reads `form.elements` in a loop
+/// while it edits the page keeps one walk. Whether an inserted subtree holds a
+/// control is not checked: that would walk it on every insert. One counter per
+/// thread, like [`mutation_generation`].
+pub fn form_generation() -> u64 {
+    FORM_GENERATION.with(Cell::get)
+}
+
+/// Note a tree change of `node` (inserted or removed) for [`form_generation`].
+fn note_form_tree_change(node: &Node) {
+    let leaf = matches!(
+        node.node_type,
+        NodeType::Text(_) | NodeType::Comment(_) | NodeType::ProcessingInstruction { .. } | NodeType::DocumentType { .. }
+    );
+    if !leaf {
+        FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    }
+}
+
+/// Note a data change from `old` to `new` for [`form_generation`].
+fn note_form_data_change(old: &NodeType, new: &NodeType) {
+    let same = match (old, new) {
+        (
+            NodeType::Element { tag_name: a, attributes: x, .. },
+            NodeType::Element { tag_name: b, attributes: y, .. },
+        ) => a == b && ["form", "id", "type"].iter().all(|k| x.get(*k) == y.get(*k)),
+        (NodeType::Element { .. }, _) | (_, NodeType::Element { .. }) => false,
+        _ => true,
+    };
+    if !same {
+        FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    }
 }
 
 pub(crate) fn note_mutation() {
@@ -267,6 +314,10 @@ pub struct Node {
     /// DOM-NODE-TABLE: script has a wrapper for this node (the bindings set it when they make
     /// one), so a sweep of a detached subtree looks for this node's wrapper.
     wrapped: Cell<bool>,
+    /// META-REFERRER-STICKY, on a Document node only: the `<meta name=referrer>` policy set last
+    /// (1 + its index in `REFERRER_POLICY_TOKENS`; 0 none). Set when a valid one is connected or a
+    /// connected one's name or content changes; never cleared by a removal.
+    meta_referrer: Cell<u8>,
 }
 
 thread_local! {
@@ -358,6 +409,13 @@ impl Node {
 
     /// Create a new node.
     pub fn new(id: NodeId, node_type: NodeType) -> Rc<Self> {
+        if !META_REFERRER_SEEN.with(Cell::get)
+            && matches!(&node_type, NodeType::Element { tag_name, attributes, .. }
+                if tag_name.eq_ignore_ascii_case("meta")
+                    && attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer")))
+        {
+            META_REFERRER_SEEN.with(|seen| seen.set(true));
+        }
         Rc::new(Self {
             id,
             node_type,
@@ -373,6 +431,7 @@ impl Node {
             adopted_generation: Cell::new(0),
             owner: Cell::new(0),
             wrapped: Cell::new(false),
+            meta_referrer: Cell::new(0),
         })
     }
 
@@ -456,12 +515,27 @@ impl Node {
         }
     }
 
-    /// Are the children the parser makes under this element in the SVG
-    /// namespace: an SVG element that is not an HTML integration point.
-    pub fn holds_svg_content(&self) -> bool {
-        matches!(&self.node_type, NodeType::Element { tag_name, namespace, .. }
-            if namespace == svg_names::SVG_NAMESPACE
-                && !svg_names::is_html_integration_point(tag_name))
+    /// This element as the context of a fragment parse (HTML §13.4).
+    pub fn fragment_context(self: &Rc<Self>) -> FragmentContext {
+        let NodeType::Element { tag_name, namespace, .. } = &self.node_type else {
+            return FragmentContext::new("body");
+        };
+        let mut context = match Namespace::from_uri(namespace) {
+            Some(namespace) if namespace != Namespace::Html => FragmentContext::in_namespace(tag_name, namespace),
+            _ => FragmentContext::new(tag_name),
+        };
+        context.html_annotation = self.get_attribute("encoding").is_some_and(foreign::is_html_annotation_encoding);
+        let mut up = Some(self.clone());
+        while let Some(node) = up {
+            if matches!(&node.node_type, NodeType::Element { tag_name, namespace, .. }
+                if tag_name.eq_ignore_ascii_case("form") && Namespace::from_uri(namespace) == Some(Namespace::Html))
+            {
+                context.in_form = true;
+                break;
+            }
+            up = node.parent();
+        }
+        context
     }
 
     /// Get an attribute value.
@@ -470,6 +544,23 @@ impl Node {
             NodeType::Element { attributes, .. } => attributes.get(name).map(|s| s.as_str()),
             _ => None,
         }
+    }
+
+    /// Does a write to this element change the sheets themselves: a `<style>`, or a `<link>` whose `rel`
+    /// has the `stylesheet` token (`icon`, `preload` and the rest load no rules).
+    pub fn is_sheet_owner(&self) -> bool {
+        match self.tag_name().map(str::to_ascii_lowercase).as_deref() {
+            Some("style") => true,
+            Some("link") => self
+                .get_attribute("rel")
+                .is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet"))),
+            _ => false,
+        }
+    }
+
+    /// HTML style blocks with a non-CSS type do not own a stylesheet.
+    pub fn has_css_type(&self) -> bool {
+        self.get_attribute("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css"))
     }
 
     /// Get the text content.
@@ -493,7 +584,7 @@ impl Node {
     /// Is this an HTML `<title>` element (not an SVG one).
     pub fn is_title_element(&self) -> bool {
         matches!(&self.node_type, NodeType::Element { tag_name, namespace, .. }
-            if tag_name.eq_ignore_ascii_case("title") && namespace != svg_names::SVG_NAMESPACE)
+            if tag_name.eq_ignore_ascii_case("title") && namespace != Namespace::Svg.uri())
     }
 
     /// Is this, or anything under it, an HTML `<title>` element.
@@ -550,6 +641,7 @@ impl Node {
     /// Append a child node.
     pub fn append_child(self: &Rc<Self>, child: Rc<Node>) {
         note_mutation();
+        note_form_tree_change(&child);
         self.end_sheet();
         child.moved();
         // An inserted node takes its new parent's document.
@@ -564,7 +656,58 @@ impl Node {
         }
 
         // Add to children
-        self.children.borrow_mut().push(child);
+        self.children.borrow_mut().push(child.clone());
+        self.note_meta_referrer(&child);
+        slot_changes::note_inserted(self, &child);
+    }
+
+    /// META-REFERRER-STICKY: `inserted` (now under this node) sets its document's referrer policy
+    /// if it is, or holds, a valid `<meta name=referrer>` and the tree it joined is a document's
+    /// (HTML "update the referrer policy": on insertion; the last such meta in the subtree wins,
+    /// as they are inserted in tree order). Nothing is cleared on removal.
+    fn note_meta_referrer(self: &Rc<Self>, inserted: &Rc<Node>) {
+        // No <meta name=referrer> made on this thread yet: no subtree can hold one (the common
+        // insert pays one flag read, not a walk).
+        if !META_REFERRER_SEEN.with(Cell::get) {
+            return;
+        }
+        let mut last = None;
+        let mut pending = vec![inserted.clone()];
+        while let Some(node) = pending.pop() {
+            // Any node may hold one (a fragment inserted whole); only an element is one.
+            if let Some(token) = meta_referrer_token(&node) {
+                last = Some(token);
+            }
+            // Children in reverse so the stack visits them in tree order.
+            pending.extend(node.children.borrow().iter().rev().cloned());
+        }
+        if let Some(token) = last {
+            if let Some(document) = self.document_node() {
+                document.set_meta_referrer(token);
+            }
+        }
+    }
+
+    /// The Document node this node's tree hangs from, `None` when the tree is not a document's
+    /// (a detached subtree; a shadow tree is not walked out of).
+    fn document_node(self: &Rc<Self>) -> Option<Rc<Node>> {
+        let mut at = self.clone();
+        while let Some(up) = at.parent() {
+            at = up;
+        }
+        matches!(at.node_type, NodeType::Document).then_some(at)
+    }
+
+    /// On a Document node: its `<meta name=referrer>` policy (`Document::meta_referrer_policy`).
+    pub fn meta_referrer_policy(&self) -> Option<&'static str> {
+        let i = self.meta_referrer.get();
+        (i > 0).then(|| REFERRER_POLICY_TOKENS[usize::from(i) - 1])
+    }
+
+    fn set_meta_referrer(&self, token: &'static str) {
+        if let Some(i) = REFERRER_POLICY_TOKENS.iter().position(|t| *t == token) {
+            self.meta_referrer.set(i as u8 + 1);
+        }
     }
 
     /// This node plus every descendant.
@@ -590,7 +733,9 @@ impl Node {
             }
         }
         if let Some(parent) = self.parent() {
+            slot_changes::note_removed(&parent, self);
             note_mutation();
+            note_form_tree_change(self);
             parent.end_sheet();
             self.moved();
             // Update sibling links
@@ -602,7 +747,11 @@ impl Node {
             }
 
             // Remove from parent's children
-            parent.children.borrow_mut().retain(|c| !Rc::ptr_eq(c, self));
+            let mut siblings = parent.children.borrow_mut();
+            if let Some(at) = child_index(&siblings, self) {
+                siblings.remove(at);
+            }
+            drop(siblings);
 
             // Clear our parent reference
             *self.parent.borrow_mut() = None;
@@ -616,9 +765,10 @@ impl Node {
     /// Insert a child node before a reference node.
     pub fn insert_before(self: &Rc<Self>, new_child: Rc<Node>, reference: Rc<Node>) {
         note_mutation();
+        note_form_tree_change(&new_child);
         // Find the index of the reference node
         let mut children = self.children.borrow_mut();
-        let ref_idx = children.iter().position(|c| Rc::ptr_eq(c, &reference));
+        let ref_idx = child_index(&children, &reference);
 
         if let Some(idx) = ref_idx {
             self.end_sheet();
@@ -637,12 +787,72 @@ impl Node {
             *reference.prev_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
 
             // Insert into children
-            children.insert(idx, new_child);
+            children.insert(idx, new_child.clone());
+            drop(children);
+            self.note_meta_referrer(&new_child);
+            slot_changes::note_inserted(self, &new_child);
         } else {
             // Reference not found, append at end
             drop(children);
             self.append_child(new_child);
         }
+    }
+}
+
+struct PublishedLinkSheet {
+    serial: u64,
+    text: Option<std::sync::Arc<str>>,
+    generation: u64,
+    // Opaque sheets have no text object to compare when href changes.
+    opaque_href: Option<String>,
+}
+
+/// Original stylesheet positions relative to the scripts in the markup.
+/// Collected during script discovery. A node a script creates has no entry
+/// and participates immediately, wherever the script inserts it.
+#[derive(Default)]
+pub struct ParserSheets {
+    after: HashMap<NodeId, usize>,
+    last: usize,
+}
+
+impl ParserSheets {
+    pub fn record(&mut self, owner: NodeId, scripts_before: usize) {
+        if scripts_before > 0 {
+            self.after.insert(owner, scripts_before);
+            self.last = scripts_before;
+        }
+    }
+
+    pub fn has_later_sheets(&self, script_index: usize) -> bool {
+        script_index < self.last
+    }
+}
+
+/// The referrer policy tokens a `<meta name=referrer>` may set (Referrer Policy §3).
+pub const REFERRER_POLICY_TOKENS: [&str; 8] = [
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "same-origin",
+    "origin",
+    "strict-origin",
+    "origin-when-cross-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url",
+];
+
+/// The policy token `node` sets as a `<meta name=referrer>` (name and value matched without case or surrounding
+/// space), or `None` when it is not one or its value is not a policy.
+pub fn meta_referrer_token(node: &Node) -> Option<&'static str> {
+    match &node.node_type {
+        NodeType::Element { tag_name, attributes, .. }
+            if tag_name.eq_ignore_ascii_case("meta")
+                && attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer")) =>
+        {
+            let value = attributes.get("content")?.trim().to_ascii_lowercase();
+            REFERRER_POLICY_TOKENS.iter().copied().find(|t| *t == value)
+        }
+        _ => None,
     }
 }
 
@@ -659,6 +869,9 @@ pub struct Document {
     nodes: RefCell<HashMap<NodeId, Weak<Node>>>,
     /// Inserts since the table last dropped its dead entries.
     nodes_since_prune: Cell<usize>,
+    /// Small resource queries repeated by the live pump, including empty results.
+    /// Weak entries never keep detached nodes or their wrappers alive.
+    resource_tags: RefCell<HashMap<&'static str, (u64, Vec<Weak<Node>>)>>,
     /// DOM-NODE-TABLE: the nodes made since the bindings' last sweep, held until then. A host
     /// call that makes a node answers its id, and the wrapper that takes a handle on it comes
     /// after the call returns; until the turn's end nothing else may be holding it.
@@ -688,6 +901,8 @@ pub struct Document {
     /// its scripts run, so `<noscript>` holds text. Fragments parsed for
     /// its elements (`innerHTML`) follow it.
     scripting: Cell<bool>,
+    /// The mode its doctype set (HTML §13.2.6.4.1).
+    quirks_mode: Cell<QuirksMode>,
     /// Custom element names `customElements.define` has defined, for
     /// `:defined` (see `shadow.rs`, `define_custom_element`).
     defined_custom_elements: RefCell<std::collections::HashSet<String>>,
@@ -697,19 +912,21 @@ pub struct Document {
     /// The names that settle found present and undefined, minus any
     /// defined since: `:defined` for the cascade only.
     settled_custom_elements: RefCell<std::collections::HashSet<String>>,
-    /// `<style>` elements whose sheet script disabled
+    /// `<style>` and `<link>` elements whose sheet script disabled
     /// (`sheet.disabled = true`), each with the [`Node::sheet_generation`]
     /// of the sheet that was. New children or a move make a new, enabled
     /// sheet (CSSOM: "update a style block"), so the flag holds only while
     /// the generation is the same. Keyed by the text instead, a sheet came
     /// back disabled when its text did (A -> B -> A; #964 R1 HOLD).
     disabled_style_sheets: RefCell<HashMap<NodeId, u64>>,
+    /// Present only while a parser-blocking script runs before a stylesheet.
+    parser_sheets: RefCell<Option<(Rc<ParserSheets>, usize)>>,
     /// The sheet each `<link rel=stylesheet>` has loaded, for the CSSOM
     /// (`cssRules`): a number that changes when the sheet does, and its
     /// text, `None` when script may not read it (another origin's sheet).
     /// The engine publishes them ([`Document::set_link_sheets`]); a link
     /// with no loaded sheet has no entry.
-    link_sheets: RefCell<HashMap<NodeId, (u64, Option<std::sync::Arc<str>>)>>,
+    link_sheets: RefCell<HashMap<NodeId, PublishedLinkSheet>>,
     link_sheet_serial: Cell<u64>,
     /// `CSS.registerProperty()` registrations, each as `@property` rule
     /// text, in call order (TRANS-F). The cascade reads them after the
@@ -728,16 +945,23 @@ pub fn style_element_text(element: &Node) -> String {
     text
 }
 
+/// Where `node` is in `children`, searched from both ends: the parser moves
+/// first and last children, of which there can be many.
+fn child_index(children: &[Rc<Node>], node: &Rc<Node>) -> Option<usize> {
+    let last = children.len().checked_sub(1)?;
+    (0..=last / 2).find_map(|i| {
+        #[cfg(test)]
+        CHILD_VISITS.with(|v| v.set(v.get() + 1));
+        [i, last - i].into_iter().find(|at| Rc::ptr_eq(&children[*at], node))
+    })
+}
+
 /// Sink for building a Document from HTML parsing.
 struct DocumentSink {
     doc: Document,
-    /// Stack of open elements during parsing.
-    open_elements: Vec<Rc<Node>>,
     /// A `<template shadowrootmode>` was seen: declarative shadow roots
     /// are attached once the parse is done (`shadow::attach_declarative`).
     saw_declarative_shadow: bool,
-    /// A fragment whose context element holds SVG content.
-    svg_fragment: bool,
     /// Attributes from a second `<html>`/`<body>` start tag (HTML
     /// §13.2.6.4.7), applied once the parse is done: a node's data is not
     /// interior-mutable, and swapping the node mid-parse would orphan the
@@ -745,17 +969,19 @@ struct DocumentSink {
     /// runs during `Document::parse_html` (scripts run after it). Streaming
     /// or `document.write` parsing would need the merge applied at once,
     /// i.e. interior-mutable attributes.
-    attr_merges: Vec<(NodeId, Vec<(String, String)>)>,
+    attr_merges: HashMap<NodeId, Vec<(String, String)>>,
+    /// The whole text of each text node that was joined to, written into the
+    /// node once at the end: a node's data cannot grow in place.
+    grown: HashMap<NodeId, String>,
 }
 
 impl DocumentSink {
     fn new() -> Self {
         Self {
             doc: Document::new(),
-            open_elements: vec![],
             saw_declarative_shadow: false,
-            svg_fragment: false,
-            attr_merges: Vec::new(),
+            attr_merges: HashMap::new(),
+            grown: HashMap::new(),
         }
     }
 
@@ -768,14 +994,13 @@ impl DocumentSink {
                 continue;
             };
             let mut merged = attributes.clone();
-            let mut changed = false;
+            let mut names: HashSet<String> = attributes.keys().cloned().collect();
             for (name, value) in attrs {
-                if !merged.contains_key(&name) {
+                if names.insert(name.clone()) {
                     merged.insert(name, value);
-                    changed = true;
                 }
             }
-            if changed {
+            if merged.len() > attributes.len() {
                 let data = NodeType::Element {
                     tag_name: tag_name.clone(),
                     namespace: namespace.clone(),
@@ -784,32 +1009,6 @@ impl DocumentSink {
                 self.doc.replace_node_data(id, data);
             }
         }
-    }
-
-    /// The namespace and names of a parsed element under the current parent.
-    /// `create_element` has no parent yet, so there `in_svg` is false.
-    fn parsed_element(
-        name: String,
-        attrs: Vec<(String, String)>,
-        in_svg: bool,
-    ) -> (String, &'static str, AttrMap) {
-        let svg = name == "svg" || (in_svg && !svg_names::breaks_out_of_svg(&name, &attrs));
-        if svg {
-            let attributes = attrs
-                .into_iter()
-                .map(|(k, v)| (svg_names::adjust_attribute_name(k), v))
-                .collect();
-            (svg_names::adjust_tag_name(name), svg_names::SVG_NAMESPACE, attributes)
-        } else {
-            (name, "http://www.w3.org/1999/xhtml", attrs.into_iter().collect())
-        }
-    }
-
-    fn current_parent(&self) -> Rc<Node> {
-        self.open_elements
-            .last()
-            .cloned()
-            .unwrap_or_else(|| self.doc.root.clone())
     }
 
     fn create_node(&mut self, node_type: NodeType) -> Rc<Node> {
@@ -821,172 +1020,128 @@ impl DocumentSink {
         self.doc.note_default_muted(&node);
         node
     }
+
+    /// Join `text` to `before` if it is a text node.
+    fn joined(&mut self, before: Option<Rc<Node>>, text: &str) -> bool {
+        let Some(before) = before else { return false };
+        let NodeType::Text(data) = &before.node_type else { return false };
+        self.grown.entry(before.id).or_insert_with(|| data.clone()).push_str(text);
+        true
+    }
+
+    /// What waits until the parser has ended.
+    fn finish(&mut self) {
+        // One pass over the children of each parent: there can be many joined
+        // texts beside each other.
+        let mut grown = std::mem::take(&mut self.grown);
+        let parents: HashMap<NodeId, Rc<Node>> =
+            grown.keys().filter_map(|id| self.doc.get_node(*id)?.parent()).map(|p| (p.id, p)).collect();
+        for parent in parents.values() {
+            for (at, child) in parent.children().into_iter().enumerate() {
+                #[cfg(test)]
+                CHILD_VISITS.with(|v| v.set(v.get() + 1));
+                if let Some(text) = grown.remove(&child.id) {
+                    self.doc.replace_child_data(child, Some(at), NodeType::Text(text));
+                }
+            }
+        }
+        self.apply_attr_merges();
+    }
 }
 
 impl rustkit_html::TreeSink for DocumentSink {
     type NodeId = Rc<Node>;
 
-    fn doctype(&mut self, name: String, public_id: String, system_id: String) {
-        let node = self.create_node(NodeType::DocumentType {
-            name,
-            public_id,
-            system_id,
-        });
+    fn document(&mut self) -> Rc<Node> {
+        self.doc.root.clone()
+    }
+
+    fn same_node(&self, a: &Rc<Node>, b: &Rc<Node>) -> bool {
+        Rc::ptr_eq(a, b)
+    }
+
+    fn append_doctype(&mut self, name: String, public_id: String, system_id: String) {
+        let node = self.create_node(NodeType::DocumentType { name, public_id, system_id });
         self.doc.root.append_child(node);
     }
 
-    fn start_element(
-        &mut self,
-        name: String,
-        attrs: Vec<(String, String)>,
-        self_closing: bool,
-    ) -> Self::NodeId {
-        let parent = self.current_parent();
-        let in_svg = if matches!(parent.node_type, NodeType::Document) {
-            self.svg_fragment
-        } else {
-            parent.holds_svg_content()
-        };
-        let (tag_name, namespace, attributes) = Self::parsed_element(name, attrs, in_svg);
-        if tag_name == "template" && attributes.contains_key("shadowrootmode") {
+    fn set_quirks_mode(&mut self, mode: QuirksMode) {
+        self.doc.quirks_mode.set(mode);
+    }
+
+    fn create_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> Rc<Node> {
+        let attributes: AttrMap = attrs.into_iter().collect();
+        if name == "template" && attributes.contains_key("shadowrootmode") {
             self.saw_declarative_shadow = true;
         }
-
         let node = self.create_node(NodeType::Element {
-            tag_name,
-            namespace: namespace.to_string(),
+            tag_name: name,
+            namespace: namespace.uri().to_string(),
             attributes,
         });
-
-        // Index by ID attribute
-        if let Some(id) = node.get_attribute("id") {
-            self.doc.by_id_put(id, &node);
+        if let Some(id) = node.get_attribute("id").filter(|v| !v.is_empty()) {
+            self.doc.by_id_first(id, &node);
         }
-
-        parent.append_child(node.clone());
-
-        // Push onto stack for nested elements (but not void/self-closing elements)
-        // CRITICAL: Void elements like <meta>, <br>, <img> must not stay on the stack
-        // or they will corrupt the DOM tree by becoming incorrect parents
-        if !self_closing {
-            self.open_elements.push(node.clone());
-        }
-
         node
     }
 
-    fn end_element(&mut self, _name: String) {
-        self.open_elements.pop();
+    fn create_comment(&mut self, data: String) -> Rc<Node> {
+        self.create_node(NodeType::Comment(data))
     }
 
-    fn text(&mut self, data: String) {
-        if !data.is_empty() {
-            let node = self.create_node(NodeType::Text(data));
-            let parent = self.current_parent();
+    fn create_processing_instruction(&mut self, target: String, data: String) -> Rc<Node> {
+        self.create_node(NodeType::ProcessingInstruction { target, data })
+    }
+
+    fn append(&mut self, parent: &Rc<Node>, child: Rc<Node>) {
+        parent.append_child(child);
+    }
+
+    fn insert_before(&mut self, sibling: &Rc<Node>, child: Rc<Node>) {
+        if let Some(parent) = sibling.parent() {
+            parent.insert_before(child, sibling.clone());
+        }
+    }
+
+    fn append_text(&mut self, parent: &Rc<Node>, text: String) {
+        if !self.joined(parent.last_child(), &text) {
+            let node = self.create_node(NodeType::Text(text));
             parent.append_child(node);
         }
     }
 
-    fn comment(&mut self, data: String) {
-        let node = self.create_node(NodeType::Comment(data));
-        let parent = self.current_parent();
-        parent.append_child(node);
-    }
-
-    fn current_node(&self) -> Option<Self::NodeId> {
-        self.open_elements.last().cloned()
-    }
-
-    fn reopen(&mut self, node: Self::NodeId) {
-        self.open_elements.push(node);
-    }
-
-    fn remove_open(&mut self, node: Self::NodeId) {
-        if let Some(at) = self.open_elements.iter().rposition(|n| Rc::ptr_eq(n, &node)) {
-            self.open_elements.remove(at);
-        }
-    }
-
-    fn add_attrs_if_missing(&mut self, target: Self::NodeId, attrs: Vec<(String, String)>) {
-        self.attr_merges.push((target.id, attrs));
-    }
-
-    fn in_scope(&self, tag_name: &str) -> bool {
-        for node in self.open_elements.iter().rev() {
-            if node.tag_name() == Some(tag_name) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn pop_until(&mut self, tag_name: &str) {
-        while let Some(node) = self.open_elements.last() {
-            let should_stop = node.tag_name() == Some(tag_name);
-            self.open_elements.pop();
-            if should_stop {
-                break;
+    fn insert_text_before(&mut self, sibling: &Rc<Node>, text: String) {
+        if !self.joined(sibling.previous_sibling(), &text) {
+            let node = self.create_node(NodeType::Text(text));
+            if let Some(parent) = sibling.parent() {
+                parent.insert_before(node, sibling.clone());
             }
         }
     }
 
-    fn close_p_element_in_button_scope(&mut self) {
-        // Simplified: just pop until we find a p element
-        while let Some(node) = self.open_elements.last() {
-            let is_p = node.tag_name() == Some("p");
-            self.open_elements.pop();
-            if is_p {
-                break;
-            }
-        }
+    fn parent(&self, node: &Rc<Node>) -> Option<Rc<Node>> {
+        node.parent()
     }
 
-    fn reconstruct_active_formatting_elements(&mut self) {
-        // Simplified: not implemented for this initial version
-    }
-
-    // ==================== AAA (Adoption Agency Algorithm) Methods ====================
-
-    fn create_element(&mut self, name: String, attrs: Vec<(String, String)>) -> Self::NodeId {
-        let (tag_name, namespace, attributes) = Self::parsed_element(name, attrs, false);
-        self.create_node(NodeType::Element {
-            tag_name,
-            namespace: namespace.to_string(),
-            attributes,
-        })
-    }
-
-    fn append_child(&mut self, parent: Self::NodeId, child: Self::NodeId) {
-        parent.append_child(child);
-    }
-
-    fn remove_from_parent(&mut self, node: Self::NodeId) {
+    fn detach(&mut self, node: &Rc<Node>) {
         node.remove_from_parent();
     }
 
-    fn reparent_children(&mut self, from: Self::NodeId, to: Self::NodeId) {
-        // Move all children from 'from' to 'to'
+    fn reparent_children(&mut self, from: &Rc<Node>, to: &Rc<Node>) {
         let children = from.children();
-        for child in children {
+        // The last first: taking the first out moves all the others.
+        for child in children.iter().rev() {
             child.remove_from_parent();
+        }
+        for child in children {
             to.append_child(child);
         }
     }
 
-    fn insert_before(&mut self, parent: Self::NodeId, node: Self::NodeId, reference: Option<Self::NodeId>) {
-        if let Some(ref_node) = reference {
-            parent.insert_before(node, ref_node);
-        } else {
-            parent.append_child(node);
+    fn add_attrs_if_missing(&mut self, target: &Rc<Node>, attrs: Vec<(String, String)>) {
+        if !attrs.is_empty() {
+            self.attr_merges.entry(target.id).or_default().extend(attrs);
         }
-    }
-
-    fn get_parent(&self, node: Self::NodeId) -> Option<Self::NodeId> {
-        node.parent()
-    }
-
-    fn get_tag_name(&self, node: Self::NodeId) -> Option<String> {
-        node.tag_name().map(|s| s.to_string())
     }
 }
 
@@ -1001,6 +1156,7 @@ impl Document {
             root,
             nodes: RefCell::new(nodes),
             nodes_since_prune: Cell::new(0),
+            resource_tags: RefCell::new(HashMap::new()),
             nursery: RefCell::new(Vec::new()),
             default_muted: RefCell::new(HashSet::new()),
             pinned: RefCell::new(HashMap::new()),
@@ -1010,17 +1166,33 @@ impl Document {
             next_id: Cell::new(1),
             shadow_roots: Cell::new(0),
             scripting: Cell::new(false),
+            quirks_mode: Cell::new(QuirksMode::NoQuirks),
             defined_custom_elements: RefCell::new(std::collections::HashSet::new()),
             custom_element_definitions_settled: Cell::new(false),
             settled_custom_elements: RefCell::new(std::collections::HashSet::new()),
             disabled_style_sheets: RefCell::new(HashMap::new()),
+            parser_sheets: RefCell::new(None),
             link_sheets: RefCell::new(HashMap::new()),
             link_sheet_serial: Cell::new(0),
             registered_properties: RefCell::new(Vec::new()),
         }
     }
 
-    /// Set the `disabled` flag of `<style>` element `element`'s sheet: the
+    /// The engine parses the entire document before running its scripts.
+    /// A blocking script can see only earlier markup sheets in its cascade.
+    pub fn set_parser_sheets(&self, scope: Option<(Rc<ParserSheets>, usize)>) {
+        // A forced layout made in this scope must not be reused outside it.
+        note_mutation();
+        *self.parser_sheets.borrow_mut() = scope;
+    }
+
+    pub fn sheet_waits_for_parser(&self, owner: NodeId) -> bool {
+        self.parser_sheets.borrow().as_ref().is_some_and(|(order, index)| {
+            order.after.get(&owner).is_some_and(|scripts_before| scripts_before > index)
+        })
+    }
+
+    /// Set the `disabled` flag of a style or link element's sheet: the
     /// one the element owns now ([`Node::sheet_generation`]). A CSSOM edit
     /// rewrites the text, which ends that sheet, so web_cssom.js calls
     /// again after one.
@@ -1044,19 +1216,33 @@ impl Document {
         let mut map = self.link_sheets.borrow_mut();
         let mut next = HashMap::with_capacity(sheets.len());
         for (owner, text) in sheets {
-            let kept = map.get(&owner).filter(|(_, was)| match (was, &text) {
+            let Some(node) = self.get_node(owner) else { continue };
+            let opaque_href = if text.is_none() { node.get_attribute("href").map(str::to_owned) } else { None };
+            let kept = map.get(&owner).filter(|was| match (&was.text, &text) {
                 (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-                (None, None) => true,
+                (None, None) => was.opaque_href == opaque_href,
                 _ => false,
             });
             let serial = match kept {
-                Some((serial, _)) => *serial,
+                Some(sheet) => sheet.serial,
                 None => {
+                    if map.contains_key(&owner) {
+                        node.end_sheet();
+                    }
                     self.link_sheet_serial.set(self.link_sheet_serial.get() + 1);
                     self.link_sheet_serial.get()
                 }
             };
-            next.insert(owner, (serial, text));
+            next.insert(owner, PublishedLinkSheet { serial, text, generation: node.sheet_generation(), opaque_href });
+        }
+        // A removed or replaced sheet leaves its CSSOM wrapper (and its
+        // disabled flag) behind. Republishing the same sheet keeps both.
+        for owner in map.keys() {
+            if !next.contains_key(owner) {
+                if let Some(node) = self.get_node(*owner) {
+                    node.end_sheet();
+                }
+            }
         }
         *map = next;
     }
@@ -1065,7 +1251,16 @@ impl Document {
     /// [`Document::set_link_sheets`]: its number (never 0) and its text,
     /// `None` when script may not read it. `None` when it has none.
     pub fn link_sheet(&self, element: &Node) -> Option<(u64, Option<std::sync::Arc<str>>)> {
-        self.link_sheets.borrow().get(&element.id).cloned()
+        let sheets = self.link_sheets.borrow();
+        let sheet = sheets.get(&element.id)?;
+        (sheet.generation == element.sheet_generation()).then(|| (sheet.serial, sheet.text.clone()))
+    }
+
+    /// Moving a link (or its parent) or disabling it ends the association
+    /// immediately. Reusing the fetched resource waits for link discovery,
+    /// even if its URL and position among the other links are unchanged.
+    pub fn link_sheet_needs_refresh(&self, element: &Node) -> bool {
+        self.link_sheets.borrow().get(&element.id).is_some_and(|s| s.generation != element.sheet_generation())
     }
 
     /// Record a `CSS.registerProperty()` registration of `name` as `rule`
@@ -1087,7 +1282,7 @@ impl Document {
         self.registered_properties.borrow().iter().map(|(_, r)| r.as_str()).collect()
     }
 
-    /// Whether `<style>` element `element`'s sheet is disabled: script set
+    /// Whether the style or link element's sheet is disabled: script set
     /// the flag on this very sheet (its children and place in the tree are
     /// unchanged since).
     pub fn style_sheet_disabled(&self, element: &Node) -> bool {
@@ -1105,6 +1300,11 @@ impl Document {
         Self::parse_html_scripted(html, false)
     }
 
+    /// The mode the document's doctype set, or the lack of one.
+    pub fn quirks_mode(&self) -> QuirksMode {
+        self.quirks_mode.get()
+    }
+
     /// Whether the document's scripts run (see `parse_html_scripted`).
     pub fn scripting(&self) -> bool {
         self.scripting.get()
@@ -1117,11 +1317,9 @@ impl Document {
     pub fn parse_html_scripted(html: &str, scripting: bool) -> Result<Self, DomError> {
         debug!(len = html.len(), "Parsing HTML (rustkit-html)");
 
-        let sink = DocumentSink::new();
-        let mut sink = rustkit_html::parse_scripted(html, sink, scripting)
-            .map_err(|e| DomError::ParseError(e.to_string()))?;
+        let mut sink = rustkit_html::parse(html, DocumentSink::new(), scripting);
         sink.doc.scripting.set(scripting);
-        sink.apply_attr_merges();
+        sink.finish();
 
         debug!(node_count = sink.doc.nodes.borrow().len(), "HTML parsed");
         // Declarative shadow DOM is a document-parser feature: the fragment
@@ -1256,6 +1454,18 @@ impl Document {
     /// extraction) silently depend on document order — CSS rule order breaks
     /// ties, so random sheet order made identical renders differ run-to-run.
     pub fn get_elements_by_tag_name(&self, tag_name: &str) -> Vec<Rc<Node>> {
+        // Bound both the vocabulary and the space per entry. Script can
+        // request arbitrary tag names, and some pages have thousands of images.
+        let resource = ["meta", "img", "base"].into_iter().find(|t| *t == tag_name);
+        if let Some(tag) = resource {
+            if let Some((generation, nodes)) = self.resource_tags.borrow().get(tag) {
+                if *generation == mutation_generation() {
+                    if let Some(result) = nodes.iter().map(Weak::upgrade).collect::<Option<Vec<_>>>() {
+                        return result;
+                    }
+                }
+            }
+        }
         let mut result = Vec::new();
         // Compared in place: lowercasing every element's tag allocated once
         // per node, on every build's walk for `<style>` elements.
@@ -1264,6 +1474,12 @@ impl Document {
                 result.push(n.clone());
             }
         });
+        if let Some(tag) = resource.filter(|_| result.len() <= 256) {
+            self.resource_tags.borrow_mut().insert(
+                tag,
+                (mutation_generation(), result.iter().map(Rc::downgrade).collect()),
+            );
+        }
         result
     }
 
@@ -1373,6 +1589,13 @@ impl Document {
         self.nodes.borrow().values().filter(|w| w.strong_count() > 0).count()
     }
 
+    /// The document's `<meta name=referrer>` policy (META-REFERRER-STICKY): the one set last, when a
+    /// valid meta was connected or a connected one's name or content changed, as Chrome 148 does;
+    /// never reverted when the meta goes. A referrer policy token, or `None` when none was set.
+    pub fn meta_referrer_policy(&self) -> Option<&'static str> {
+        self.root.meta_referrer_policy()
+    }
+
     /// Get node by ID: `None` for an id whose node was freed (DOM-NODE-TABLE).
     pub fn get_node(&self, id: NodeId) -> Option<Rc<Node>> {
         self.nodes.borrow().get(&id).and_then(Weak::upgrade)
@@ -1408,7 +1631,16 @@ impl Document {
         if Rc::ptr_eq(&old, &self.root) {
             return None;
         }
+        let at = old.parent().and_then(|p| child_index(&p.children.borrow(), &old));
+        Some(self.replace_child_data(old, at, node_type))
+    }
+
+    /// `replace_node_data` for `old`, which is its parent's child `at`.
+    fn replace_child_data(&self, old: Rc<Node>, at: Option<usize>, node_type: NodeType) -> Rc<Node> {
+        let id = old.id;
         note_mutation();
+        note_form_data_change(&old.node_type, &node_type);
+        slot_changes::note_data(&old, &node_type);
         let new = Node::new(id, node_type);
         new.event_target.adopt_listeners(&old.event_target);
         *new.adopted_styles.borrow_mut() = std::mem::take(&mut *old.adopted_styles.borrow_mut());
@@ -1417,6 +1649,16 @@ impl Document {
         // child ends its parent's.
         new.sheet_generation.set(old.sheet_generation.get());
         new.connection_generation.set(old.connection_generation.get());
+        if old.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case("style"))
+            && old.has_css_type() != new.has_css_type()
+        {
+            new.end_sheet();
+        }
+        if old.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case("link"))
+            && old.get_attribute("disabled").is_some() != new.get_attribute("disabled").is_some()
+        {
+            new.end_sheet();
+        }
         // A data write keeps the node's document.
         new.owner.set(old.owner.get());
         // DOM-NODE-TABLE: and its wrapper (made once; a later wrap takes the cache), so the sweep
@@ -1445,11 +1687,9 @@ impl Document {
 
         let parent = old.parent.borrow_mut().take();
         if let Some(p) = parent.as_ref().and_then(|w| w.upgrade()) {
-            for slot in p.children.borrow_mut().iter_mut() {
-                if Rc::ptr_eq(slot, &old) {
-                    *slot = new.clone();
-                    break;
-                }
+            let mut siblings = p.children.borrow_mut();
+            if let Some(slot) = at.and_then(|at| siblings.get_mut(at)) {
+                *slot = new.clone();
             }
         }
         *new.parent.borrow_mut() = parent;
@@ -1484,7 +1724,18 @@ impl Document {
                 self.by_id_first(key, &new);
             }
         }
-        Some(new)
+        // META-REFERRER-STICKY: a connected meta whose name or content changed sets the policy
+        // again if it is now a valid one (an unrelated attribute write does nothing; an invalid
+        // value keeps the policy that was set).
+        let changed = |n: &str| old.get_attribute(n) != new.get_attribute(n);
+        if changed("name") || changed("content") {
+            if let Some(token) = meta_referrer_token(&new) {
+                if new.document_node().is_some_and(|d| Rc::ptr_eq(&d, &self.root)) {
+                    self.root.set_meta_referrer(token);
+                }
+            }
+        }
+        new
     }
 
     /// Parse `html` as the contents of a `context` element (the HTML
@@ -1492,61 +1743,22 @@ impl Document {
     /// into this document. Returns the top-level nodes in order, detached
     /// and with fresh NodeIds; ids in the fragment join the id table.
     pub fn parse_fragment(&self, html: &str, context: &str) -> Result<Vec<Rc<Node>>, DomError> {
-        self.parse_fragment_in(html, context, true, false)
+        self.parse_fragment_in(html, FragmentContext::new(context), self.scripting.get())
     }
 
-    /// `parse_fragment` for a context element that may be foreign:
-    /// `html_context` is false for an SVG or MathML context element, and
-    /// `svg_context` is true when the fragment's top level is SVG content
-    /// (`Node::holds_svg_content` of the context element).
+    /// `parse_fragment` for any context element (`Node::fragment_context`),
+    /// with the scripting flag given: off for a context element in a
+    /// document whose scripts do not run (a `DOMParser` document, a
+    /// template's contents) even when this one's do.
     pub fn parse_fragment_in(
         &self,
         html: &str,
-        context: &str,
-        html_context: bool,
-        svg_context: bool,
-    ) -> Result<Vec<Rc<Node>>, DomError> {
-        self.parse_fragment_scripted(html, context, html_context, svg_context, self.scripting.get())
-    }
-
-    /// `parse_fragment_in` with the scripting flag given: off for a context
-    /// element in a document whose scripts do not run (a `DOMParser`
-    /// document, a template's contents) even when this one's do.
-    pub fn parse_fragment_scripted(
-        &self,
-        html: &str,
-        context: &str,
-        html_context: bool,
-        svg_context: bool,
+        mut context: FragmentContext,
         scripting: bool,
     ) -> Result<Vec<Rc<Node>>, DomError> {
-        // HTML §13.4 step 4: a fragment whose context is a raw text element
-        // starts the tokenizer in RAWTEXT or script data state, one in title
-        // or textarea in RCDATA, and one in plaintext in PLAINTEXT. No tag is
-        // recognised, so the whole string is one text node. A framework that
-        // writes a script's code with `script.innerHTML = code` (Next.js's
-        // script loader) otherwise loses everything from the first `i<n`
-        // onward. noscript is RAWTEXT only with scripting on, which is always
-        // so for an innerHTML set from script. The states are for HTML
-        // elements only: an SVG title, script or style keeps the data state.
-        let context_lower = context.to_ascii_lowercase();
-        let verbatim = match context_lower.as_str() {
-            _ if !html_context => None,
-            "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "plaintext" => Some(html.to_string()),
-            "noscript" if scripting => Some(html.to_string()),
-            "title" | "textarea" => Some(rustkit_html::entities::decode(html)),
-            _ => None,
-        };
-        if let Some(text) = verbatim {
-            if text.is_empty() {
-                return Ok(Vec::new());
-            }
-            return Ok(vec![self.create_node(NodeType::Text(text))]);
-        }
-        let mut sink = DocumentSink::new();
-        sink.svg_fragment = svg_context;
-        let sink = rustkit_html::parse_fragment_scripted(html, sink, context, scripting)
-            .map_err(|e| DomError::ParseError(e.to_string()))?;
+        context.quirks = self.quirks_mode.get();
+        let mut sink = rustkit_html::parse_fragment(html, DocumentSink::new(), context, scripting);
+        sink.finish();
         Ok(sink
             .doc
             .root
@@ -1732,6 +1944,22 @@ mod tests {
         assert_eq!(body.tag_name(), Some("frameset"));
         assert_eq!(body.parent().and_then(|p| p.tag_name().map(str::to_string)), Some("html".to_string()));
         assert_eq!(doc.head().map(|h| h.tag_name() == Some("head")), Some(true));
+    }
+
+    #[test]
+    fn resource_tag_queries_follow_removal_and_reinsertion() {
+        let doc = Document::parse_html("<body><img id=a><img id=b></body>").unwrap();
+        let images = || doc.get_elements_by_tag_name("img");
+        let nodes = images();
+        let parent = nodes[0].parent().unwrap();
+        assert_eq!(images().len(), 2);
+        nodes[0].remove_from_parent();
+        assert_eq!(images()[0].id, nodes[1].id);
+        nodes[1].remove_from_parent();
+        assert!(images().is_empty());
+        parent.append_child(nodes[1].clone());
+        parent.append_child(nodes[0].clone());
+        assert_eq!(images()[1].id, nodes[0].id);
     }
 
     #[test]
@@ -2072,8 +2300,18 @@ mod windows_parser_pins {
 thread_local! {
     /// #1488: how many id-table entries data writes visited (`Document::replace_node_data`).
     static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
+    /// Children looked at to find one.
+    static CHILD_VISITS: Cell<u64> = const { Cell::new(0) };
 }
 
+#[cfg(test)]
+mod child_visit_tests;
+#[cfg(test)]
+mod form_encoding_tests;
+#[cfg(test)]
+mod form_generation_tests;
+#[cfg(test)]
+mod meta_referrer_tests;
 #[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
@@ -2338,6 +2576,31 @@ mod node_write_tests {
             NodeType::Text(t) => format!("'{}'", t),
             NodeType::Comment(c) => format!("!{}", c),
             _ => "?".to_string(),
+        }
+    }
+
+    /// An `<option>` start tag closes an open option, and an `<optgroup>` an open
+    /// option or optgroup (HTML "in body", the select parser Chrome 148 has):
+    /// Chrome for Testing 148.0.7778.216, `--dump-dom` of each body. They used to
+    /// nest, so `<option>A<option>B` was one option labelled "AB" and a form
+    /// submitted A for a selected B (NAV-FORMS). Runs in `cargo test -p rustkit-dom`.
+    #[test]
+    fn an_option_closes_the_open_option() {
+        for (body, chrome) in [
+            ("<select><option>A<option>B</select>", "select(option('A'),option('B'))"),
+            (
+                "<select><option>A<optgroup label=g><option>B<optgroup label=h><option>C</select>",
+                "select(option('A'),optgroup(option('B')),optgroup(option('C')))",
+            ),
+            // Not through an open <b>: Chrome nests B in it.
+            ("<select><option><b>A<option>B</select>", "select(option(b('A',option('B'))))"),
+            ("<div><option>A<option>B</div>", "div(option('A'),option('B'))"),
+            ("<datalist><option>A<option>B</datalist>", "datalist(option('A'),option('B'))"),
+            ("<select><option>A</option><option>B</option></select>", "select(option('A'),option('B'))"),
+        ] {
+            let doc = Document::parse_html(&format!("<!doctype html><body>{body}")).unwrap();
+            let body_node = doc.body().expect("body");
+            assert_eq!(shape(&body_node.children()[0]), chrome, "{body}");
         }
     }
 

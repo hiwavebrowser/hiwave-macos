@@ -646,6 +646,10 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
             // keystroke from ALSO reaching whatever else might interpret it.
             unsafe {
                 let flags: u64 = msg_send![event, modifierFlags];
+                let repeat: bool = msg_send![event, isARepeat];
+                if !repeat {
+                    crate::tab_pressed(msg_send![event, keyCode]);
+                }
                 if flags & (1 << 20) != 0 {
                     // A Cmd chord no menu item took (performKeyEquivalent:
                     // passed it on): the page's, as a key.
@@ -687,7 +691,7 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
         }
         extern "C" fn key_up(this: &Object, _sel: Sel, event: id) {
             let keycode: u16 = unsafe { msg_send![event, keyCode] };
-            if crate::take_tab_up(view_id_of(this).raw(), keycode) {
+            if crate::take_tab_up(keycode) {
                 return; // a claimed Ctrl+Tab's release: not the page's
             }
             record_key(this, event, true, None);
@@ -892,7 +896,7 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
                     record_key(this, event, false, None);
                     if cycle {
                         // The app's: its release is not the page's either.
-                        crate::owe_tab_up(view_id_of(this).raw());
+                        crate::owe_tab_up();
                     }
                     return true;
                 }
@@ -1209,6 +1213,22 @@ pub fn raise_raw_view_above(view: isize, below: isize) {
         }
         // NSWindowAbove = 1.
         let _: () = msg_send![superview, addSubview: view positioned: 1i64 relativeTo: below];
+    }
+}
+
+/// Hide or show `view` (`setHidden:`) without the viewhost's registry:
+/// MULTI-VIEW-TABS shows one tab's page view and hides the rest. A hidden
+/// `NSView` takes no mouse or key events and is not drawn.
+#[cfg(target_os = "macos")]
+// objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this
+// toolchain no longer knows; no new gate-0 key for this file.
+#[allow(unexpected_cfgs)]
+pub fn set_raw_view_hidden(view: isize, hidden: bool) {
+    if view == 0 {
+        return;
+    }
+    unsafe {
+        let _: () = msg_send![view as id, setHidden: hidden];
     }
 }
 

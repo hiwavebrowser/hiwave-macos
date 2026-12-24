@@ -35,9 +35,16 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadState {
     Started,
+    /// The load has its page, which replaces the one before it as soon as
+    /// it is parsed.
+    Committed,
     Complete,
     Failed { error: String },
 }
+
+/// How long [`PageCmd::HoldUntil`] holds a page no test lets go.
+#[cfg(test)]
+const HOLD_GIVES_UP: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What the window side asks the page to do.
 ///
@@ -105,6 +112,14 @@ pub enum PageCmd {
     SetVisible {
         visible: bool,
     },
+    /// Forget every cookie the engine holds (clearing browsing data).
+    ClearCookies,
+    /// #1839 R2: the view shows the app's tab `tab` from its next document
+    /// on ([`crate::Engine::set_storage_tab`]). Not mid-load: it is queued
+    /// ahead of the navigation that shows the tab.
+    SetStorageTab {
+        tab: u64,
+    },
     /// Destroy the view.
     Close,
     /// One live-loop turn.
@@ -137,6 +152,17 @@ pub enum PageCmd {
     SetAppOwned {
         owned: bool,
     },
+    /// WINDOW-OPEN: this view's next load of `url` sends `post` (a form's POST to a new tab
+    /// whose own view this is); see [`crate::Engine::arm_open_post`]. Sent before that load.
+    ArmOpenPost {
+        url: String,
+        post: crate::OpenPost,
+    },
+    /// WINDOW-OPEN: forget a POST armed here for `url` (the new tab loads in another view);
+    /// see [`crate::Engine::disarm_open_post`].
+    DisarmOpenPost {
+        url: String,
+    },
     /// Test hook: the next JavaScript runtime uses this host re-entry cap.
     /// The frame cap and the operand-stack cap are not changed.
     SetHostReentry {
@@ -158,6 +184,15 @@ pub enum PageCmd {
     /// meanwhile).
     #[cfg(test)]
     Block(u64),
+    /// Test hook: hold the page thread until the test lets it go, so "this call does not wait for the
+    /// page" is shown by the call returning at all, at any machine load. `held` hears once it is held.
+    /// A page never let go (the call did wait) goes on after [`HOLD_GIVES_UP`] and says so in `gave_up`.
+    #[cfg(test)]
+    HoldUntil {
+        held: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        gave_up: Arc<std::sync::atomic::AtomicBool>,
+    },
     /// Test hook: panic the page thread while it holds the view's
     /// Inspector lock (T6 R1 condition 2).
     #[cfg(test)]
@@ -301,12 +336,21 @@ pub enum PageInput {
         gesture: bool,
         /// The platform says a gesture begins here: a new scroll sequence.
         began: bool,
+        /// Window-side routing, if this came from a content surface.
+        window: Option<crate::WheelStep>,
     },
     FormSubmit {
         reply: oneshot::Sender<Option<String>>,
     },
+    /// The page's own navigation: where to, whether it replaces the entry, and
+    /// what asked (`ScriptNavigation::initiator`) for the app's log line.
     TakeNavigation {
-        reply: oneshot::Sender<Option<(String, bool)>>,
+        reply: oneshot::Sender<Option<(String, bool, String)>>,
+    },
+    /// The tabs the page asked to open since the last ask (WINDOW-OPEN): the
+    /// same-thread window's pull; the content thread sends `PageEvent::OpenTab`.
+    TakeOpenRequests {
+        reply: oneshot::Sender<Vec<crate::OpenRequest>>,
     },
     HasFocus {
         reply: oneshot::Sender<bool>,
@@ -331,6 +375,10 @@ pub enum PageInput {
     Ime(rustkit_viewhost::ImeInput),
     /// An Edit menu item in the focused text field (CH2.E3).
     Edit(rustkit_dom::forms::EditCommand),
+    /// MULTI-VIEW-TABS: the view's tab was shown (`focused`) or hidden
+    /// behind another tab. Hidden, the page's held input is released and
+    /// the window hears `blur`; shown again, `focus` (`tab_focus.rs`).
+    TabFocus { focused: bool },
 }
 
 /// What the page tells the window.
@@ -360,6 +408,22 @@ pub enum PageEvent {
         /// The user activated a link or submitted a form. A script's
         /// `location.href`, `link.click()` or `form.submit()` is false.
         from_user: bool,
+        /// What asked, for the log (`ScriptNavigation::initiator`): empty for the
+        /// user's own (NAV-FORMS).
+        initiator: String,
+    },
+    /// The page asked for a tab (`window.open`, or a link or form with another target;
+    /// WINDOW-OPEN): the window opens `url` as a new, focused tab.
+    OpenTab {
+        url: String,
+        /// The page asked to be the new page's `window.opener`.
+        opener: bool,
+        /// What asked, for the log (`OpenRequest::initiator`).
+        initiator: String,
+        /// A form POST's body for the new tab (`OpenRequest::post`), already armed on
+        /// this view.
+        post: Option<crate::OpenPost>,
+        nav_id: u64,
     },
     Focused(bool),
     /// Whether the focused element is a text field, sent with `Focused`.
@@ -401,10 +465,85 @@ pub enum PageEvent {
     /// CH3.A8: the view's accessibility tree, after it changed, while an
     /// assistive client listens ([`PageCmd::SetAccessibility`]).
     Accessibility(Arc<rustkit_a11y::AxSnapshot>),
+    /// DIALOGS: the page asked for an alert, confirm or prompt, and its
+    /// script waits for [`DialogReply::answer`]. Content thread only
+    /// ([`PageEndpoint::enable_dialogs`]). The page gives up on it (and
+    /// reads it as cancelled) when the window stops the page, navigates it
+    /// or closes it, or drops the reply; [`DialogReply::abandoned`] then
+    /// says so, and the window takes the dialog down.
+    Dialog {
+        request: crate::DialogRequest,
+        reply: DialogReply,
+    },
     /// Not produced on this PR. The variant is the protocol's.
     #[allow(dead_code)]
     Unresponsive,
     Closed,
+}
+
+/// DIALOGS: the answer half of a [`PageEvent::Dialog`].
+#[derive(Debug, Clone)]
+pub struct DialogReply {
+    tx: Sender<crate::DialogAnswer>,
+    abandoned: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl DialogReply {
+    /// Close the dialog with `answer`; the page's script goes on.
+    pub fn answer(&self, answer: crate::DialogAnswer) {
+        let _ = self.tx.send(answer);
+    }
+
+    /// Whether the page stopped waiting for this dialog (it was stopped,
+    /// navigated or closed): the window should take it down.
+    pub fn abandoned(&self) -> bool {
+        self.abandoned.load(Ordering::Acquire)
+    }
+}
+
+/// How often a page waiting on a dialog looks at its view's interrupt word.
+const DIALOG_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The content thread's dialog handler: publish the request as a
+/// [`PageEvent::Dialog`] and wait for the window's answer. The window
+/// thread never waits on the page for it. A stop (navigation, Stop, Close:
+/// [`rustkit_js::ViewControl::stop_all`]) or a dropped reply ends the wait
+/// as a cancel, so a dialog cannot hold a closing tab.
+fn waiting_dialog_handler(
+    events: Sender<PageEvent>,
+    control: Arc<rustkit_js::ViewControl>,
+    wake_window: bool,
+) -> crate::EngineDialogHandler {
+    std::rc::Rc::new(move |_view, request: &crate::DialogRequest| {
+        let (tx, rx) = mpsc::channel();
+        let abandoned = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reply = DialogReply { tx, abandoned: abandoned.clone() };
+        tracing::info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog asked of the window");
+        if events.send(PageEvent::Dialog { request: request.clone(), reply }).is_err() {
+            return crate::DialogAnswer::Dismiss;
+        }
+        if wake_window {
+            crate::script_net::poke_live_turn();
+        }
+        let answer = loop {
+            if control.stops_all() {
+                tracing::info!("Dialog given up: the page was stopped");
+                break None;
+            }
+            match rx.recv_timeout(DIALOG_POLL) {
+                Ok(answer) => break Some(answer),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+            }
+        };
+        match answer {
+            Some(answer) => answer,
+            None => {
+                abandoned.store(true, Ordering::Release);
+                crate::DialogAnswer::Dismiss
+            }
+        }
+    })
 }
 
 /// The window side of one page.
@@ -661,6 +800,14 @@ impl EndpointSide {
             PageCmd::SetVisible { visible } => {
                 self.visible = visible;
             }
+            PageCmd::ClearCookies => {
+                engine.clear_cookies();
+            }
+            PageCmd::SetStorageTab { tab } => {
+                if engine.set_storage_tab(self.view, tab) {
+                    engine.empty_view(self.view);
+                }
+            }
             PageCmd::Close => {
                 if let Err(e) = engine.destroy_view(self.view) {
                     tracing::warn!(error = %e, "Failed to destroy RustKit view");
@@ -703,6 +850,12 @@ impl EndpointSide {
             }
             PageCmd::SetAppOwned { owned } => {
                 engine.set_app_owned(self.view, owned);
+            }
+            PageCmd::ArmOpenPost { url, post } => {
+                engine.arm_open_post(self.view, &url, post);
+            }
+            PageCmd::DisarmOpenPost { url } => {
+                engine.disarm_open_post(self.view, &url);
             }
             PageCmd::SetAccessibility { on } => {
                 self.accessibility = on;
@@ -751,6 +904,13 @@ impl EndpointSide {
             #[cfg(test)]
             PageCmd::Block(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
             #[cfg(test)]
+            PageCmd::HoldUntil { held, release, gave_up } => {
+                let _ = held.send(());
+                if release.recv_timeout(HOLD_GIVES_UP) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    gave_up.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            #[cfg(test)]
             PageCmd::PanicHoldingInspector => {
                 if let Some(inspector) = engine.inspector(self.view) {
                     inspector.panic_holding_lock();
@@ -795,6 +955,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                     let _ = reply.send(true);
                 } else {
@@ -803,7 +964,7 @@ impl EndpointSide {
                         .handle_text_key(view, key_code, &key, ctrl, shift, alt);
                     if self.settle_keys && !consumed && focused_before.is_none() {
                         if let Some(dy) = scroll_dy_for_unhandled_key(key_code, &key) {
-                            let _ = engine.scroll_view(view, 0.0, dy);
+                            let _ = engine.scroll_view_with_commit(view, 0.0, dy, None, |e| self.translate_engine_events(e));
                         }
                     }
                     let _ = reply.send(consumed || self.settle_keys);
@@ -843,6 +1004,10 @@ impl EndpointSide {
             PageInput::Edit(command) => {
                 engine.run_edit_command(view, &command);
             }
+            PageInput::TabFocus { focused } => {
+                engine.set_tab_focus(view, focused);
+                self.emit_focus(engine);
+            }
             PageInput::KeyUp { key_code, key, ctrl, shift, alt } => {
                 engine.handle_key_up(view, key_code, &key, ctrl, shift, alt);
             }
@@ -866,6 +1031,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
                 let _ = reply.send(outcome);
@@ -880,7 +1046,7 @@ impl EndpointSide {
                 let _ = reply.send(url);
             }
             PageInput::Scroll { dx, dy, reply } => {
-                let changed = match engine.scroll_view(view, dx, dy) {
+                let changed = match engine.scroll_view_with_commit(view, dx, dy, None, |e| self.translate_engine_events(e)) {
                     Ok(changed) => changed,
                     Err(e) => {
                         tracing::debug!(error = %e, "scroll_by failed");
@@ -890,8 +1056,15 @@ impl EndpointSide {
                 let _ = reply.send(changed);
                 self.publish_commit(engine);
             }
-            PageInput::ScrollAt { x, y, dx, dy, gesture, began } => {
-                if let Err(e) = engine.wheel_phase_at(view, x, y, dx, dy, gesture, began) {
+            PageInput::ScrollAt { x, y, dx, dy, gesture, began, window } => {
+                if window.is_some_and(|s| engine.nav_id(view) != Some(s.nav)) {
+                    return;
+                }
+                // Drain in order through the normal commit deduplicator. A
+                // subsequent listener mutation can still publish a newer frame.
+                if let Err(e) = engine.wheel_with_commit(view, x, y, dx, dy, gesture, began, window, |e| {
+                    self.translate_engine_events(e);
+                }) {
                     tracing::debug!(error = %e, "scroll_at failed");
                 }
                 self.publish_commit(engine);
@@ -905,22 +1078,30 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
                 let _ = reply.send(url);
             }
+            PageInput::TakeOpenRequests { reply } => {
+                let _ = reply.send(engine.take_open_requests(view));
+            }
             PageInput::TakeNavigation { reply } => {
-                let taken = engine.take_script_navigation_with_replace(view);
-                if let Some((url, replace)) = taken.clone() {
+                let taken = engine.take_script_navigation_detail(view);
+                if let Some(nav) = taken.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
-                        url,
-                        replace,
+                        initiator: nav.initiator(),
+                        url: nav.url,
+                        replace: nav.replace,
                         nav_id,
                         from_user: false,
                     });
                 }
-                let _ = reply.send(taken);
+                let _ = reply.send(taken.map(|nav| {
+                    let initiator = nav.initiator();
+                    (nav.url, nav.replace, initiator)
+                }));
             }
             PageInput::HasFocus { reply } => {
                 let (focused, _) = self.emit_focus(engine);
@@ -935,6 +1116,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
             }
@@ -996,6 +1178,12 @@ impl EndpointSide {
     async fn load_yielding(&mut self, engine: &mut Engine, url: Url, nav_id: u64, serve: bool) {
         let view = self.view;
         let wake = self.wake_window;
+        // Whose document is on screen while this load goes on. The window
+        // drops what an older navigation said once it has asked for a newer
+        // one, so it may not have heard.
+        if let Some(url) = engine.get_url(view) {
+            let _ = self.events.send(PageEvent::Url { url, nav_id });
+        }
         let failed = {
             // The load borrows the engine; this half is shared between the
             // safe points (inside a poll) and the loop below (between
@@ -1116,8 +1304,8 @@ impl EndpointSide {
         if !control.end_uncommitted(nav_id) {
             return;
         }
-        // The address bar went to the URL that failed. The document on
-        // screen is still the committed one; show its URL again.
+        // The document on screen is still the committed one, and so is its
+        // URL, whatever the bar showed meanwhile.
         if let Some(url) = engine.get_url(self.view) {
             let _ = self.events.send(PageEvent::Url { url, nav_id });
         }
@@ -1169,12 +1357,10 @@ impl EndpointSide {
     }
 
     /// Send the window what the page posted on `window.ipc` (CH2.E9).
-    /// Only the content thread reports it; the queue is Rust-side, so an
-    /// empty one costs no script.
+    /// Runs on both the content thread and the inline (`HIWAVE_CONTENT_THREAD=0`)
+    /// path so app-owned chrome and panel views deliver IPC even without a
+    /// content thread; the queue is Rust-side, so an empty one costs no script.
     fn report_ipc(&mut self, engine: &mut Engine) {
-        if !self.wake_window {
-            return;
-        }
         let (read_nav, reads) = engine.drain_view_internal_reads(self.view);
         for payload in reads {
             self.emit(PageEvent::InternalRead { payload, nav_id: read_nav });
@@ -1259,13 +1445,23 @@ impl EndpointSide {
         if !self.wake_window {
             return;
         }
-        let Some((url, replace)) = engine.take_script_navigation_with_replace(self.view) else {
+        // The tabs the page asked for come first: a page may open one and then
+        // navigate itself.
+        let opened = engine.take_open_requests(self.view);
+        if !opened.is_empty() {
+            let nav_id = engine.nav_id(self.view).unwrap_or(0);
+            for r in opened {
+                self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, post: r.post, nav_id });
+            }
+        }
+        let Some(nav) = engine.take_script_navigation_detail(self.view) else {
             return;
         };
         let nav_id = engine.nav_id(self.view).unwrap_or(0);
         self.emit(PageEvent::NavigateRequested {
-            url,
-            replace,
+            initiator: nav.initiator(),
+            url: nav.url,
+            replace: nav.replace,
             nav_id,
             from_user: false,
         });
@@ -1402,8 +1598,8 @@ impl EndpointSide {
     }
 
     /// Commands waiting: those a load's safe point kept, then the channel,
-    /// with adjacent resizes, renders and live turns collapsed. Clicks and
-    /// keys keep their order.
+    /// with adjacent resizes, renders, live turns, moves and wheel steps
+    /// collapsed. Clicks and keys keep their order.
     pub(crate) fn drain_coalesced(&mut self) -> Vec<PageCmd> {
         let mut batch: Vec<PageCmd> = self.deferred.drain(..).collect();
         for _ in 0..64 {
@@ -1468,6 +1664,8 @@ impl EndpointSide {
                     // microsecond), otherwise the whole-millisecond wait (LINKS-SLOW).
                     let exact = exact_wait(turn.next_timer_ms, turn.next_timer_exact_us, self.visible);
                     let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
+                    #[cfg(test)]
+                    let wait = IDLE_WAIT.get().unwrap_or(wait);
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
                     // What ends this wait when no command or wake comes first: the page's next
@@ -1569,6 +1767,13 @@ impl EndpointSide {
             other => self.apply(engine, other, None),
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how long this thread's loop waits instead of [`content_turn_wait`]. A content thread takes
+    /// it from the thread that starts it.
+    pub(crate) static IDLE_WAIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// How long the content thread's loop waits after a turn that left no
@@ -1912,6 +2117,17 @@ pub fn after_wake(due: std::time::Instant, woke: std::time::Instant) -> Option<s
 }
 
 impl PageEndpoint {
+    /// DIALOGS: hand the page's alerts, confirms and prompts to the window
+    /// as [`PageEvent::Dialog`] and wait for its answer. Only where the page
+    /// has a thread of its own (the content thread): on the window's thread
+    /// the wait would hold the window, so there the engine keeps no handler
+    /// and no dialog is shown.
+    pub(crate) fn enable_dialogs(&mut self) {
+        let Some(control) = self.engine.view_control(self.side.view) else { return };
+        let handler = waiting_dialog_handler(self.side.events.clone(), control, self.side.wake_window);
+        self.engine.set_dialog_handler(Some(handler));
+    }
+
     /// Apply every command queued so far, on this thread.
     ///
     /// `live` is the runtime the live loop already uses. A navigation builds
@@ -1984,6 +2200,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Eval { .. }
         | PageCmd::DevtoolsEval { .. }
         | PageCmd::SetVisible { .. }
+        | PageCmd::ClearCookies
         | PageCmd::Render { .. }
         | PageCmd::NoteInput { .. }
         | PageCmd::GrabKeyboard
@@ -1992,17 +2209,20 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::AccessibilityNow { .. }
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
+        | PageCmd::SetStorageTab { .. }
         | PageCmd::LoadHtml { .. }
         | PageCmd::Stop { .. }
         | PageCmd::Reload { .. }
         | PageCmd::Close
         | PageCmd::PumpLive { .. }
         | PageCmd::SetAppOwned { .. }
+        | PageCmd::ArmOpenPost { .. }
+        | PageCmd::DisarmOpenPost { .. }
         | PageCmd::AnswerInternalRead { .. }
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,
         #[cfg(test)]
-        PageCmd::Block(_) | PageCmd::PanicHoldingInspector => false,
+        PageCmd::Block(_) | PageCmd::HoldUntil { .. } | PageCmd::PanicHoldingInspector => false,
     }
 }
 
@@ -2020,16 +2240,18 @@ fn forward_events(
     let mut pending = Vec::new();
     while let Ok(event) = rx.try_recv() {
         let mapped = match event {
-            EngineEvent::NavigationStarted { url, .. } => vec![
+            // No URL: the document on screen is still the one before.
+            EngineEvent::NavigationStarted { .. } => vec![PageEvent::LoadState {
+                state: LoadState::Started,
+                nav_id,
+            }],
+            EngineEvent::NavigationCommitted { url, .. } => vec![
+                PageEvent::Url { url, nav_id },
                 PageEvent::LoadState {
-                    state: LoadState::Started,
+                    state: LoadState::Committed,
                     nav_id,
                 },
-                PageEvent::Url { url, nav_id },
             ],
-            EngineEvent::NavigationCommitted { url, .. } => {
-                vec![PageEvent::Url { url, nav_id }]
-            }
             EngineEvent::PageLoaded { url, title, .. } => {
                 let mut out = Vec::new();
                 if let Some(text) = title {
@@ -2042,18 +2264,16 @@ fn forward_events(
                 });
                 out
             }
-            EngineEvent::NavigationFailed { url, error, .. } => {
+            // No URL, as at the start: the one that failed has no document.
+            EngineEvent::NavigationFailed { error, .. } => {
                 if *failed_nav == nav_id && nav_id != 0 {
                     Vec::new()
                 } else {
                     *failed_nav = nav_id;
-                    vec![
-                        PageEvent::Url { url, nav_id },
-                        PageEvent::LoadState {
-                            state: LoadState::Failed { error },
-                            nav_id,
-                        },
-                    ]
+                    vec![PageEvent::LoadState {
+                        state: LoadState::Failed { error },
+                        nav_id,
+                    }]
                 }
             }
             EngineEvent::TitleChanged { title, .. } => {
@@ -2096,10 +2316,26 @@ fn forward_events(
     }
 }
 
+/// A 60 Hz frame, in microseconds: wheel steps whose marks fall in one
+/// merge (`coalesce`).
+const WHEEL_FRAME_US: u128 = 16_667;
+
+/// When the user made a wheel step, from its input mark.
+fn wheel_mark(cmd: &PageCmd) -> Option<std::time::Instant> {
+    match cmd {
+        PageCmd::NoteInput { at, kind: crate::InputClass::Wheel, .. } => Some(*at),
+        PageCmd::Input(PageInput::ScrollAt { window: Some(step), .. }) => Some(step.at),
+        _ => None,
+    }
+}
+
 /// Collapse adjacent resizes, renders and live turns. Anything else,
 /// including clicks and keys, stays where it was.
 pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
     let mut out = Vec::new();
+    // Wheel steps merge a frame at a time, counted from here (the batch's
+    // first wheel mark).
+    let wheel_frames_from = batch.iter().find_map(wheel_mark);
     for cmd in batch {
         match cmd {
             PageCmd::Resize {
@@ -2144,6 +2380,77 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
                     out.remove(i);
                 }
                 out.push(PageCmd::Input(PageInput::MouseMove { x, y }));
+            }
+            // A wheel step joins an earlier one that only input marks and
+            // renders separate it from, with the deltas summed and the
+            // latest pointer position, as Chromium merges wheel events once
+            // a frame (SCROLL-LAG-2 A3: autotrader's ~31 ms of page work per
+            // trackpad event, ~120 a second, queued into a 3.6 s
+            // input-to-present backlog). What may join:
+            // - only a gesture's steps (a trackpad's, momentum included),
+            //   and only after its start: a step the page may cancel is
+            //   dispatched alone with the platform's delta. That is a
+            //   gesture's start (it also latches the scroller from its own
+            //   delta, WHL3) and every mouse wheel, which the engine lets
+            //   the page cancel each time. Chromium never merges a `Began`
+            //   event (R2 and R1 on #1866: a summed start latched a
+            //   sideways carousel; a cancelled first mouse wheel took the
+            //   nine after it, scrollY 0 where Chrome ends at 180);
+            // - only steps whose marks fall in one 16.7 ms frame, counted
+            //   from the batch's first wheel mark, so a page held busy
+            //   still hears about one `wheel` a frame (Chrome 148: 21 of 40
+            //   sent at once), not one in all. A step with no mark joins.
+            // ScrollAt carries no modifiers; when ctrl+wheel or pinch zoom
+            // adds them, they belong in this key (Chromium merges only
+            // like modifiers). Every mark stays, so input-to-present counts
+            // from the first step.
+            PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began, window }) => {
+                let frame_of = |at: std::time::Instant| {
+                    wheel_frames_from.map(|from| at.saturating_duration_since(from).as_micros() / WHEEL_FRAME_US)
+                };
+                let earlier = out
+                    .iter()
+                    .rposition(|c| !matches!(c, PageCmd::NoteInput { .. } | PageCmd::Render { .. }))
+                    .filter(|&i| {
+                        gesture
+                            && !began
+                            && matches!(out[i], PageCmd::Input(PageInput::ScrollAt { gesture: true, began: false, window: prior, .. })
+                                if match (prior, window) {
+                                    (Some(a), Some(b)) => a.joins(&b) && frame_of(a.at) == frame_of(b.at),
+                                    (None, None) => true,
+                                    _ => false,
+                                })
+                            // The earlier step's group starts at the first
+                            // mark after the command before it; this step's
+                            // mark is the latest one.
+                            && {
+                                let before = out[..i]
+                                    .iter()
+                                    .rposition(|c| !matches!(c, PageCmd::NoteInput { .. } | PageCmd::Render { .. }))
+                                    .map_or(0, |j| j + 1);
+                                let first = out[before..i].iter().find_map(wheel_mark);
+                                let this = out[i..].iter().rev().find_map(wheel_mark);
+                                match (first, this) {
+                                    (Some(first), Some(this)) => frame_of(first) == frame_of(this),
+                                    _ => true,
+                                }
+                            }
+                    });
+                match earlier.map(|i| out.remove(i)) {
+                    Some(PageCmd::Input(PageInput::ScrollAt { dx: before_x, dy: before_y, .. })) => {
+                        out.push(PageCmd::Input(PageInput::ScrollAt {
+                            x,
+                            y,
+                            dx: before_x + dx,
+                            dy: before_y + dy,
+                            // Keep the newest absolute offset, even through a reversal.
+                            window,
+                            gesture,
+                            began: false,
+                        }));
+                    }
+                    _ => out.push(PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began, window })),
+                }
             }
             PageCmd::PumpLive { elapsed_ms, reply } => {
                 if matches!(out.last(), Some(PageCmd::PumpLive { .. })) {

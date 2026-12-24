@@ -727,6 +727,10 @@ pub struct AppState {
     /// A selection has changed the model and the window still needs to show its page.
     pub(crate) tab_to_show: Option<TabId>,
 
+    /// The address a tab's bar shows while the page the user asked for is on its way; the tab's
+    /// own URL is its document's. Never saved. See [`AppState::shown_url`].
+    pub(crate) pending_urls: std::collections::HashMap<TabId, String>,
+
     /// Set when the saved session could not be read and could not be moved aside: saving is
     /// refused for the rest of the run, so the unreadable file is never overwritten.
     workspace_state_save_blocked: bool,
@@ -740,6 +744,16 @@ pub struct AppState {
 
     /// Zoom levels per tab (tab_id -> zoom_level, default 1.0)
     pub tab_zoom_levels: HashMap<String, f32>,
+
+    /// The Settings "shield" switch as the content view's request interceptor reads it, on every
+    /// request (SHIELD-SETTING-UNWIRED). `shield_switch()` hands it to a new view.
+    shield_switch: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Requests the shield blocked on the shown page, as its view last reported (the shield badge).
+    page_blocked: u64,
+
+    /// The per-site exception list as the content views' interceptors read it (shared, so an edit
+    /// reaches open views). Its only writer is `apply_shield_setting`, from `user_settings`.
+    shield_exceptions: hiwave_shield::SiteExceptions,
 
     /// Audio playing state per tab (tab_id -> is_playing)
     pub tab_audio_playing: HashMap<String, bool>,
@@ -805,7 +819,7 @@ impl AppState {
             );
         }
 
-        Ok(Self {
+        let mut state = Self {
             shell,
             shield,
             vault,
@@ -825,14 +839,20 @@ impl AppState {
             tab_select_pending: None,
             workspace_state_save_blocked: false,
             tab_selection_save_pending: std::cell::Cell::new(None),
+            pending_urls: Default::default(),
             tab_to_show: None,
             blocked_state_files,
             tab_zoom_levels: HashMap::new(),
+            shield_switch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            page_blocked: 0,
+            shield_exceptions: hiwave_shield::SiteExceptions::new(),
             tab_audio_playing: HashMap::new(),
             tab_audio_muted: HashMap::new(),
             session_start_time: Instant::now(),
             autofill: Default::default(),
-        })
+        };
+        state.apply_shield_setting();
+        Ok(state)
     }
 
     pub fn current_timestamp_secs() -> u64 {
@@ -895,10 +915,100 @@ impl AppState {
         self.user_settings.save(&self.settings_path())
     }
 
-    /// Update user settings and save to disk
-    pub fn update_settings(&mut self, settings: UserSettings) -> HiWaveResult<()> {
+    /// The page's title on `tab`. A page with none leaves the tab untitled, and the chrome names its host: not the
+    /// last page's title. True when it changed.
+    pub fn set_tab_title(&mut self, tab: hiwave_core::types::TabId, title: &str) -> bool {
+        let title = Some(title.trim()).filter(|t| !t.is_empty()).map(str::to_string);
+        match self.shell.get_tab_mut(tab) {
+            Some(info) if info.title != title => {
+                info.title = title;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The switch a content view's shield interceptor reads: shared, so a saved setting reaches
+    /// the views that are already open as well as new ones.
+    pub fn shield_switch(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.shield_switch.clone()
+    }
+
+    /// The shown view's count of blocked requests on its page. True when it changed.
+    pub fn set_page_blocked(&mut self, count: u64) -> bool {
+        std::mem::replace(&mut self.page_blocked, count) != count
+    }
+
+    /// Requests blocked on the shown page.
+    pub fn page_blocked(&self) -> u64 {
+        self.page_blocked
+    }
+
+    /// Turn the shield on or off from a toggle (the toolbar button, the command palette): the
+    /// same writes as a Settings save (`apply_shield_setting`), and the setting is saved, so
+    /// Settings shows it and a restart keeps it (#1814 R2). A file that cannot be written is
+    /// logged; blocking still follows the toggle.
+    pub fn set_shield(&mut self, on: bool) {
+        self.user_settings.shield_enabled = on;
+        self.apply_shield_setting();
+        if let Err(e) = self.save_settings() {
+            tracing::warn!("Shield setting not saved: {}", e);
+        }
+    }
+
+    /// The per-site exception list a content view's interceptor reads.
+    pub fn shield_exceptions(&self) -> hiwave_shield::SiteExceptions {
+        self.shield_exceptions.clone()
+    }
+
+    /// Whether the shield lets everything through on the site of `url`.
+    pub fn shield_site_allowed(&self, url: &url::Url) -> bool {
+        self.shield_exceptions.allows_page(url)
+    }
+
+    /// Allow (`allowed`) or block again the site `site` names (a URL or a host), and save. The
+    /// normalized site and whether the list changed; an error when `site` names no web site or the
+    /// settings file cannot be written (the list then stays as it was).
+    pub fn set_shield_site_allowed(&mut self, site: &str, allowed: bool) -> HiWaveResult<(String, bool)> {
+        let site = hiwave_shield::site_of_input(site)
+            .ok_or_else(|| hiwave_core::HiWaveError::Config("not a web site".to_string()))?;
+        let list = &self.user_settings.shield_site_exceptions;
+        if list.contains(&site) == allowed {
+            return Ok((site, false));
+        }
+        let mut next: Vec<String> = list.iter().filter(|s| **s != site).cloned().collect();
+        if allowed {
+            next.push(site.clone());
+        }
+        next.sort();
+        let before = std::mem::replace(&mut self.user_settings.shield_site_exceptions, next);
+        if let Err(e) = self.save_settings() {
+            self.user_settings.shield_site_exceptions = before;
+            return Err(e);
+        }
+        self.apply_shield_setting();
+        tracing::info!(allowed, "Shield site exception changed");
+        Ok((site, true))
+    }
+
+    /// Update user settings and save to disk. The exception list is not the Settings form's: it
+    /// keeps what it holds (a save from a page loaded before an edit must not undo the edit).
+    pub fn update_settings(&mut self, mut settings: UserSettings) -> HiWaveResult<()> {
+        settings.shield_site_exceptions = self.user_settings.shield_site_exceptions.clone();
         self.user_settings = settings;
+        self.apply_shield_setting();
         self.save_settings()
+    }
+
+    /// Turn blocking on or off as the settings say: the views' interceptor switch and the app's
+    /// own blocker (navigation checks, the chrome's shield state). The only writer of either:
+    /// start, Settings, import and `set_shield` all come here, so the toolbar never shows a
+    /// state the interceptor does not follow.
+    fn apply_shield_setting(&mut self) {
+        let on = self.user_settings.shield_enabled;
+        self.shield_switch.store(on, std::sync::atomic::Ordering::Relaxed);
+        self.shield.set_enabled(on);
+        self.shield_exceptions.replace(&self.user_settings.shield_site_exceptions);
     }
 
     /// Get the path to the focus mode config file
@@ -972,6 +1082,7 @@ impl AppState {
         // Import settings if present
         if let Some(ref settings) = data.settings {
             self.user_settings = settings.clone();
+            self.apply_shield_setting();
             if let Err(e) = self.save_settings() {
                 errors.push(format!("Failed to save settings: {}", e));
             }
@@ -992,7 +1103,7 @@ impl AppState {
                     // Close all existing tabs in this workspace
                     let tabs: Vec<_> = self.shell.list_tabs(Some(id)).iter().map(|t| t.id).collect();
                     for tab_id in tabs {
-                        let _ = self.shell.close_tab(tab_id);
+                        let _ = self.close_tab(tab_id);
                     }
                 }
                 id
@@ -1315,12 +1426,27 @@ impl AppState {
         Ok(())
     }
 
+    /// Close tab `id` in the shell. Its `sessionStorage` goes with it
+    /// (#1839 R2): every close of a tab comes through here.
+    pub fn close_tab(&mut self, id: TabId) -> HiWaveResult<()> {
+        self.shell.close_tab(id)?;
+        self.pending_urls.remove(&id);
+        crate::tab_storage_closed(id.0);
+        Ok(())
+    }
+
+    /// The address the bar shows for a tab: the one the user asked for while it is on its way,
+    /// else its document's.
+    pub(crate) fn shown_url(&self, tab: &hiwave_core::types::TabInfo) -> String {
+        self.pending_urls.get(&tab.id).cloned().unwrap_or_else(|| tab.url.to_string())
+    }
+
     pub(crate) fn take_selected_tab_url(&mut self, id: u64) -> Option<String> {
         if self.tab_to_show != Some(TabId(id)) {
             return None;
         }
         self.tab_to_show = None;
-        self.shell.get_active_tab().filter(|tab| tab.id.0 == id).map(|tab| tab.url.to_string())
+        self.shell.get_active_tab().filter(|tab| tab.id.0 == id).map(|tab| self.shown_url(tab))
     }
 
     pub fn save_workspace_state(&self) -> HiWaveResult<()> {
@@ -1662,7 +1788,7 @@ impl AppState {
             .entry(workspace_name.clone())
             .or_default()
             .push(item.clone());
-        let _ = self.shell.close_tab(tab_id);
+        let _ = self.close_tab(tab_id);
 
         // Track shelf addition
         if let Ok(parsed_url) = url::Url::parse(&item.url) {
@@ -1943,6 +2069,15 @@ pub struct UserSettings {
     // Shield
     /// Shield (ad/tracker blocking) enabled by default
     pub shield_enabled: bool,
+    /// Sites (registrable domains) where the shield lets everything through, sorted. Edited from
+    /// the shield button and Settings' list, never by a Settings save.
+    #[serde(default)]
+    pub shield_site_exceptions: Vec<String>,
+
+    // Privacy / Cookies
+    /// Persist cookies across restarts (PROFILE-PERSISTENCE, default: true)
+    #[serde(default = "default_persist_cookies")]
+    pub persist_cookies: bool,
 
     // Focus Mode
     /// Default focus mode duration in minutes
@@ -1966,6 +2101,11 @@ fn default_sidebar_width() -> u32 {
     220
 }
 
+// Serde default function for cookie persistence
+fn default_persist_cookies() -> bool {
+    true
+}
+
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
@@ -1984,6 +2124,10 @@ impl Default for UserSettings {
 
             // Shield
             shield_enabled: true,
+            shield_site_exceptions: Vec::new(),
+
+            // Privacy / Cookies
+            persist_cookies: true,
 
             // Focus Mode
             focus_duration_minutes: 25,
@@ -2454,6 +2598,96 @@ mod other_state_files_tests {
         assert!(!config.data_dir.join(file).exists(), "{file}: moved out of the way, not overwritten");
     }
 
+    fn shield_on(s: &AppState) -> (bool, bool) {
+        (s.shield_switch().load(std::sync::atomic::Ordering::Relaxed), s.shield.is_enabled())
+    }
+
+    /// Per-site shield exceptions are kept in settings.json, come back after a restart, reach a
+    /// view's list taken before the edit, and a Settings save (whose form has no such field) keeps
+    /// them.
+    #[test]
+    fn shield_site_exceptions_persist_and_survive_a_settings_save() {
+        let config = config("shield_sites");
+        let mut s = AppState::new(config.clone()).unwrap();
+        let view = s.shield_exceptions();
+        let yahoo = Url::parse("https://www.yahoo.com/").unwrap();
+        assert!(!s.shield_site_allowed(&yahoo));
+        assert_eq!(s.set_shield_site_allowed("https://news.yahoo.com/a", true).unwrap(), ("yahoo.com".into(), true));
+        assert_eq!(s.set_shield_site_allowed("yahoo.com", true).unwrap(), ("yahoo.com".into(), false), "already allowed");
+        assert_eq!(s.set_shield_site_allowed("www.bbc.co.uk", true).unwrap(), ("bbc.co.uk".into(), true));
+        assert!(s.set_shield_site_allowed("about:blank", true).is_err());
+        assert!(s.shield_site_allowed(&yahoo));
+        assert!(view.contains_site("yahoo.com"), "a view's list sees the edit");
+
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(config.data_dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(written["shield_site_exceptions"], serde_json::json!(["bbc.co.uk", "yahoo.com"]));
+
+        // The Settings page sends its fields, without the list.
+        let mut form = s.get_settings();
+        form.shield_site_exceptions.clear();
+        form.theme = "light".into();
+        s.update_settings(form).unwrap();
+        assert_eq!(s.user_settings.shield_site_exceptions, vec!["bbc.co.uk".to_string(), "yahoo.com".to_string()]);
+
+        drop(s);
+        let mut again = AppState::new(config.clone()).unwrap();
+        assert!(again.shield_site_allowed(&yahoo), "restored at start");
+        assert!(again.shield_exceptions().contains_site("bbc.co.uk"));
+        assert_eq!(again.set_shield_site_allowed("yahoo.com", false).unwrap(), ("yahoo.com".into(), true));
+        assert!(!again.shield_site_allowed(&yahoo));
+        drop(again);
+        let third = AppState::new(config.clone()).unwrap();
+        assert_eq!(third.user_settings.shield_site_exceptions, vec!["bbc.co.uk".to_string()]);
+    }
+
+    /// A settings.json from before the list loads with an empty one and keeps every other setting:
+    /// an upgrade must not set the user's file aside.
+    #[test]
+    fn settings_saved_before_site_exceptions_load_with_none() {
+        let config = config("shield_sites_old");
+        let user = UserSettings {
+            theme: "light".into(),
+            new_tab_url: "https://example.org/".into(),
+            shield_enabled: false,
+            persist_cookies: true,
+            focus_duration_minutes: 40,
+            ..UserSettings::default()
+        };
+        let mut old = serde_json::to_value(&user).unwrap();
+        old.as_object_mut().unwrap().remove("shield_site_exceptions");
+        std::fs::write(config.data_dir.join("settings.json"), old.to_string()).unwrap();
+        let s = AppState::new(config.clone()).unwrap();
+        assert!(s.user_settings.shield_site_exceptions.is_empty());
+        let mut loaded = serde_json::to_value(&s.user_settings).unwrap();
+        loaded.as_object_mut().unwrap().remove("shield_site_exceptions");
+        assert_eq!(loaded, old, "every other setting is kept");
+        assert!(!config.data_dir.join("settings.json.corrupt").exists(), "the old file was read, not set aside");
+        assert!(!s.blocked_state_files.contains("settings.json"));
+    }
+
+    /// SHIELD-SETTING-UNWIRED: the Settings "shield" switch was saved and read by nothing. It now
+    /// drives the views' interceptor switch and the app's own blocker, at start, on save and on
+    /// import.
+    #[test]
+    fn the_shield_setting_reaches_the_blocker_at_start_on_save_and_on_import() {
+        let config = config("shield");
+        let off = UserSettings { shield_enabled: false, ..UserSettings::default() };
+        std::fs::write(config.data_dir.join("settings.json"), serde_json::to_string(&off).unwrap()).unwrap();
+        let mut s = AppState::new(config.clone()).unwrap();
+        assert_eq!(shield_on(&s), (false, false), "saved off: off at start");
+        let switch = s.shield_switch();
+        s.update_settings(UserSettings { shield_enabled: true, ..UserSettings::default() }).unwrap();
+        assert_eq!(shield_on(&s), (true, true), "saved on");
+        assert!(switch.load(std::sync::atomic::Ordering::Relaxed), "a view's switch taken before the save sees it");
+        s.update_settings(off.clone()).unwrap();
+        assert_eq!(shield_on(&s), (false, false), "saved off");
+        let mut export = s.export_data(false, false);
+        export.settings = Some(UserSettings::default());
+        s.import_data(&export, false).unwrap();
+        assert_eq!(shield_on(&s), (true, true), "imported on");
+    }
+
     #[test]
     fn an_unparsable_settings_file_is_kept_aside() {
         let config = config("settings");
@@ -2609,7 +2843,7 @@ mod focus_auto_idle_tests {
         s
     }
 
-    // Pete's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
+    // The owner's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
     // 13:59:37 and 14:00:11, focus mode came on at 14:00:15. Focus mode is
     // meant to start only after the configured time with no input.
     #[test]

@@ -5,6 +5,8 @@ preflight, without cargo or a browser.
 Pure Python standard library only (script-guards CI lane).
 Run: python3 scripts/tests/test_gate_tool.py
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -12,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -57,7 +60,7 @@ class Config(unittest.TestCase):
         light = cfg()
         self.assertEqual(light.tier, "light")
         names = [n for n, _, _ in stages.stages(light)]
-        self.assertIn("campaign", names)
+        self.assertIn("counts", names)
         for full in ("board", "ab", "anim", "wpt", "test262", "realwindow"):
             self.assertNotIn(full, names)
         self.assertEqual(cfg(member_tier="full").tier, "full")
@@ -91,7 +94,7 @@ class Config(unittest.TestCase):
             cfg(member_tier="medium")
 
     def test_skipped_stages_are_left_out(self):
-        self.assertNotIn("app2", [n for n, _, _ in stages.stages(cfg('stages_skip = ["app2"]'))])
+        self.assertNotIn("app1", [n for n, _, _ in stages.stages(cfg('stages_skip = ["app1"]'))])
 
     # DETERMINISTIC-AB (Atlas 2026-11-30): the A/B's clock is a batch setting, the real clock until a batch
     # side by side has shown the pinned one's flake count and wall time.
@@ -154,6 +157,46 @@ class ScriptsStage(unittest.TestCase):
         self.assertTrue(stages.stage_scripts(ctx))
         self.assertIn("tools/site_ab/tests", [a[-1] for a in ctx.argvs])
 
+    def script_tests(self, files, **kw):
+        """(exit code, output) of script_tests.py over these files."""
+        import script_tests
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            for name, text in files.items():
+                (Path(d) / name).write_text(text)
+            with contextlib.chdir(d), mock.patch.object(script_tests, "run", kw.get("run", script_tests.run)):
+                rc = script_tests.main(["."])
+        return rc, out.getvalue()
+
+    def test_the_script_tests_run_file_by_file_and_end_in_one_summary_line(self):
+        files = {"test_a.py": "def test_1(): pass\ndef test_2(): pass\n", "test_c.py": "import pytest\ndef test_4(): pytest.skip('no node here')\n",
+                 "test_b.py": "import unittest\nclass T(unittest.TestCase):\n    def test_3(self): pass\n"}
+        rc, out = self.script_tests(files)
+        self.assertEqual((rc, parse.pytest_summary(out)), (0, (3, 0)), out)
+        self.assertRegex(out.splitlines()[-1], r"^3 passed, 1 skipped in [\d.]+s$")
+        self.assertIn("no node here", out)   # why each one was skipped
+        self.assertRegex(out, r"(?m)^\S*test_a\.py +starts$")
+        self.assertNotIn("no test listed", out)
+        self.assertRegex(self.script_tests({**files, "test_e.py": "print('a script, no tests')\n"})[1], r"(?m)^no test listed in: \S*test_e\.py$")
+        rc, out = self.script_tests({**files, "test_d.py": "def test_5(): assert 1 == 2\n"})
+        self.assertEqual((rc, parse.pytest_summary(out)), (1, (3, 1)), out)
+        self.assertIn("assert 1 == 2", out)
+        self.assertRegex(out, r"(?m)^RED \S*test_d\.py: rc 1\n  FAILED \S*test_d\.py::test_5 - assert 1 == 2$")
+
+    def test_a_script_test_that_no_part_ran_is_red(self):
+        import script_tests
+        real = script_tests.run
+
+        def run(argv):   # pytest says green, but one test of test_a.py is gone
+            rc, text, secs = real(argv + (["--deselect", argv[-1] + "::test_2"] if argv[-1].endswith("test_a.py") else []))
+            return rc, text, secs
+        rc, out = self.script_tests({"test_a.py": "def test_1(): pass\ndef test_2(): pass\n", "test_b.py": "def test_3(): pass\n"}, run=run)
+        self.assertEqual(rc, 1)
+        self.assertIn("test_a.py: 1 tests ran or were skipped, the list has 2", out)
+        self.assertEqual(parse.pytest_summary(out), (2, 1))
+        rc, out = self.script_tests({"test_a.py": "def test_1(): pass\n", "test_b.py": "import no_such_module_here\n"})
+        self.assertEqual(rc, 1)
+        self.assertIn("could not be listed", out)
+
     def test_ci_runs_the_site_ab_tests_with_numpy_required(self):
         wf = (GATE.parents[1] / ".github/workflows/parity.yml").read_text(encoding="utf-8")
         self.assertIn("SITE_AB_REQUIRE_NUMPY=1", wf)
@@ -186,6 +229,18 @@ class Readers(unittest.TestCase):
         self.assertEqual(parse.failed_tests(self.LOG), ["a::b::third"])
         self.assertEqual(parse.ignored_tests(self.LOG), ["a::b::fourth"])
 
+    def test_a_custom_harness_short_summary_counts(self):
+        # GATE-PARSER-SHORT-SUMMARY: a `harness = false` test binary (batch 203's rustkit-media media_host) prints
+        # its summary without cargo's `ignored; measured; filtered out` fields. It was read as no results, so a
+        # member whose 9 tests passed counted 0 and the gate went RED.
+        log = "test a::one ... ok\ntest result: ok. 9 passed; 0 failed\n"
+        self.assertEqual(parse.results(log), [("ok", 9, 0, 0)])
+        self.assertEqual(parse.passed(log), 9)
+        self.assertEqual(parse.results("test result: FAILED. 8 passed; 1 failed\n"), [("FAILED", 8, 1, 0)])
+        self.assertEqual(parse.passed("test result: FAILED. 8 passed; 1 failed\n"), 0)
+        # A longer word that only starts like the field is not the short form.
+        self.assertEqual(parse.results("test result: ok. 9 passed; 0 failedx\n"), [])
+
     def test_pytest_names_and_summary(self):
         t = "scripts/tests/x.py::C::test_one PASSED\nscripts/tests/x.py::C::test_two FAILED\n===== 1 failed, 5 passed in 0.2s ====="
         self.assertTrue(parse.pytest_named_ok(t, "test_one"))
@@ -208,6 +263,28 @@ class Readers(unittest.TestCase):
         logs = {"pscripts": "..\n===== 678 passed, 3 skipped in 40.1s =====", "net": "test result: ok. 113 passed; 0 failed; 0 ignored"}
         self.assertTrue(stages.stage_counts(Ctx(logs, {"scripts": 678, "net": 113})))
         self.assertFalse(stages.stage_counts(Ctx(logs, {"scripts": 679})))
+
+    def test_a_suite_that_failed_is_not_counted_and_not_called_below_its_floor(self):
+        # tip run 26122402: one of 3918 engine tests failed and the line read "count engine: 5 (floor 3801)"
+        with tempfile.TemporaryDirectory() as d:
+            class Ctx:
+                batch, dir, notes = cfg(), Path(d), []
+                logs = {"headless": "test result: FAILED. 3917 passed; 1 failed; 68 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `--lib`",
+                        "r1": "test result: ok. 5 passed; 0 failed; 0 ignored", "net": "error: could not compile `rustkit-net` (lib test)"}
+                def logtext(self, name):
+                    return self.logs.get(name, "")
+                def note(self, msg):
+                    self.notes.append(msg)
+            ctx = Ctx()
+            ctx.batch.floors = {"engine": 3801, "net": 100, "css": 1}
+            self.assertFalse(stages.stage_counts(ctx))
+            self.assertEqual(ctx.notes, ["count engine: NOT COUNTED, headless failed (floor 3801)", "count net: NOT COUNTED, net failed (floor 100)",
+                                         "count css: 0 (floor 1)  <-- BELOW THE FLOOR"])
+            (ctx.dir / "logs").mkdir()
+            (ctx.dir / "logs/headless.flaky.json").write_text('{"recovered": ["a::b"]}')   # its one failure passed on the rerun
+            ctx.batch.floors, ctx.notes = {"engine": 3801}, []
+            self.assertTrue(stages.stage_counts(ctx))
+            self.assertEqual(ctx.notes, ["count engine: 3923 (floor 3801)"])
 
     def test_an_ab_mover_needs_both_arms_stable_and_all_four_pairs_apart(self):
         t = ("netflix      within A 0.00%  within B 0.00%  across 0.31% 0.31% 0.31% 0.31%  failed: 0\n"
@@ -551,9 +628,19 @@ class GatedHeadMovedHead(unittest.TestCase):
             m.gated_head = True
             self.assertEqual(stages.pull_head_problems([m], {7: later}.get, lambda pr: stages.pr_ancestor(wt, pr)), [])
 
-    def merge(self, d, gated, online=False):
+    def merge(self, d, gated, online=False, labels=("r1-clear",), r2="PASS"):
         import unittest.mock as mock
+        import review
         _, wt, base, reviewed, later = self.repos(d)
+        # GATE-R2-FROM-REVIEWS: online, the merge stage reads R2 from the reviews on the member's head.
+        doc = {"reviews": [{"body": "R2 %s (head %s)" % (r2, reviewed), "commit": {"oid": reviewed},
+                            "submittedAt": "2026-12-01T10:00:00Z", "state": "COMMENTED",
+                            "author": {"login": "reviewer-account"}, "authorAssociation": "COLLABORATOR"}]}
+
+        def review_doc(pr):
+            if r2 == "GH-ERROR":
+                raise RuntimeError("gh pr view %d (reviews): HTTP 502" % pr)
+            return doc
         run = Path(d) / "run"
         (run / "bins").mkdir(parents=True)
         want = git(wt, "merge-tree", "--write-tree", base, reviewed)
@@ -577,7 +664,8 @@ class GatedHeadMovedHead(unittest.TestCase):
         (run / "parity-capture").write_bytes(b"bin")
         with mock.patch.object(stages, "gate0", lambda c, t: True), mock.patch.object(stages, "warn_check", lambda *a: True), \
                 mock.patch.object(stages, "pcbank", pcbank), mock.patch.object(stages, "test_builds", lambda *a: True), \
-                mock.patch.object(stages, "gh_pr", lambda pr: {"head": later, "labels": ["r1-clear"], "base": "develop"}):
+                mock.patch.object(stages, "gh_pr", lambda pr: {"head": later, "labels": list(labels), "base": "develop"}), \
+                mock.patch.object(review, "gh_review_doc", review_doc):
             ok = stages.stage_merge(ctx)
         return ok, logs, wt, reviewed, later
 
@@ -594,6 +682,28 @@ class GatedHeadMovedHead(unittest.TestCase):
             ok, logs, wt, reviewed, later = self.merge(d, gated=True, online=True)
             self.assertTrue(ok, logs)
             self.assertEqual(git(wt, "rev-parse", "HEAD^2"), reviewed)
+
+    def test_stage_merge_reads_r2_from_the_reviews_not_the_labels(self):
+        # GATE-R2-FROM-REVIEWS red case: a bot flipped the label to r2-pass, the latest R2 review on the head FAILs.
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, *_ = self.merge(d, gated=True, online=True, labels=["r2-pass"], r2="FAIL")
+            self.assertFalse(ok)
+            self.assertTrue(any("STOP: #7" in l and "R2 FAIL" in l for l in logs), logs)
+        # ... and with no label at all, an R2 PASS review on the head is enough.
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, *_ = self.merge(d, gated=True, online=True, labels=[], r2="PASS")
+            self.assertTrue(ok, logs)
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, *_ = self.merge(d, gated=True, online=True, labels=["r2-pass", "no-check"], r2="PASS")
+            self.assertFalse(ok)
+            self.assertTrue(any("no-check" in l for l in logs), logs)
+
+    def test_stage_merge_stops_on_a_github_error_reading_the_reviews(self):
+        # R2 on #1978: a gh failure is a STOP line, as in preflight, not a traceback.
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, *_ = self.merge(d, gated=True, online=True, labels=[], r2="GH-ERROR")
+            self.assertFalse(ok)
+            self.assertTrue(any(l.startswith("STOP: #7 review check") and "HTTP 502" in l for l in logs), logs)
 
     def test_stage_merge_still_stops_on_a_moved_head_without_the_option(self):
         with tempfile.TemporaryDirectory() as d:
@@ -684,6 +794,15 @@ class Batch150Nits(unittest.TestCase):
             self.assertEqual(Path(first.split()[2]).resolve(), Path(d).resolve())   # the cwd checkout, not the tool's
             self.assertIn("no test files", r.stdout)
 
+    def test_a_test262_gain_is_not_called_a_new_failure(self):
+        out = "head vs expectations.txt (9 listed): not passing and not listed %d; listed but passing %d\nT262 RED: new failures standing %d"
+        gain = stages.t262_reason(out % (0, 1, 0))
+        self.assertIn("passes now", gain)
+        self.assertNotIn("new failure", gain)
+        self.assertEqual(stages.t262_reason(out % (0, 0, 2)), "a new failure stands after reruns")
+        self.assertIn("not in expectations.txt", stages.t262_reason(out % (3, 0, 0)))
+        self.assertIn("did not finish", stages.t262_reason("Traceback"))
+
     def test_the_linux_wait_is_its_own_column(self):
         with tempfile.TemporaryDirectory() as d:
             ctx = runner.Ctx(cfg(), Store(Path(d) / "store"), Path(d) / "run", dry=True)
@@ -771,7 +890,11 @@ class MachineSettings(unittest.TestCase):
             ctx = runner.Ctx(cfg(), s, Path(d) / "run")
             ctx.wt = Path(d)
             ctx._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
-            ctx.cargo("envdump", "build", env={"PATH": "/stub:/usr/bin:/bin"})
+            # Ctx.sh waits for the load gate first: with this machine's real load at or over load_max, the test slept
+            # in 30 s steps (150 s on a busy seat). What is tested here is the env Ctx.cargo() passes, not the gate.
+            import unittest.mock as mock
+            with mock.patch.object(runner, "load1", lambda: 0.0):
+                ctx.cargo("envdump", "build", env={"PATH": "/stub:/usr/bin:/bin"})
             path, jobs = out.read_text().splitlines()
             self.assertEqual(jobs, "14")                                # Ctx.cargo() -> store.cargo_jobs
             self.assertEqual(ctx.load_max, 6.0)                         # no machine load_max: the old limit

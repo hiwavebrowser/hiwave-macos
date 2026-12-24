@@ -30,6 +30,24 @@ pub struct NetRequest {
     /// horizon a timer's request started (LOAD-WAITS-ON-TIMER-BEACONS). 0 outside the timers.
     #[serde(default)]
     pub at_ms: u64,
+    /// `navigator.sendBeacon`'s request: fire-and-forget (Beacon §3.2). The load never waits
+    /// for it, and it is not cancelled when the document goes away.
+    #[serde(default)]
+    pub beacon: bool,
+    /// fetch()'s `referrer`: `about:client` (the page), `""` (none) or a URL of the page's own
+    /// origin, as the Request constructor resolved it. `None` (XHR) is the page.
+    #[serde(default)]
+    pub referrer: Option<String>,
+    /// fetch()'s `referrerPolicy`; `""` (the default, and XHR) takes the page's.
+    #[serde(default)]
+    pub referrer_policy: String,
+    /// The document's `<meta name=referrer>` policy when the request was made (the last valid
+    /// one), `""` when none: a meta that script inserted applies at once, as in Chrome.
+    #[serde(default)]
+    pub document_referrer_policy: String,
+    /// fetch()'s `integrity`: what the response must match, `""` for nothing.
+    #[serde(default)]
+    pub integrity: String,
 }
 
 /// The outcome of one request, as the engine hands it back.
@@ -49,20 +67,36 @@ pub enum NetDelivery {
     Error(String),
 }
 
+/// `__rustkit_integrity_allows(metadata, base64 body)`, for web_fetch.js, which takes it off the global: a `blob:`
+/// URL is answered in script, so the engine does not check it. Every realm that runs web_fetch.js needs it.
+pub(crate) fn register_integrity(runtime: &mut JsRuntime) -> Result<(), JsError> {
+    runtime.register_host_function(
+        "__rustkit_integrity_allows",
+        2,
+        Box::new(|args| {
+            let (Some(JsValue::String(metadata)), Some(JsValue::String(body))) = (args.first(), args.get(1)) else {
+                return JsValue::Boolean(false);
+            };
+            JsValue::Boolean(rustkit_common::integrity::check_base64(metadata, body).is_ok())
+        }),
+    )
+}
+
 impl DomBindings {
     /// Install the bridge. Only the engine calls this, and only when it will
     /// drain the queue under a policy.
     pub fn enable_net_bridge(&self) -> Result<(), BindingError> {
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_net_bridge.js"))?;
+            .install_with_host(include_str!("web_net_bridge.js"))?;
         // The surfaces built on the bridge exist only where the bridge does.
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_xhr.js"))?;
+            .install_with_host(include_str!("web_xhr.js"))?;
+        register_integrity(&mut self.runtime.borrow_mut())?;
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_fetch.js"))?;
+            .install_with_host(include_str!("web_fetch.js"))?;
         Ok(())
     }
 

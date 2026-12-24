@@ -144,19 +144,6 @@ struct Prop {
     set: fn(&mut ComputedStyle, &AnimValue),
 }
 
-macro_rules! num_prop {
-    ($name:literal, $field:ident) => {
-        Prop {
-            name: $name,
-            get: |s| AnimValue::Number(s.$field),
-            set: |s, v| {
-                if let AnimValue::Number(n) = v {
-                    s.$field = *n;
-                }
-            },
-        }
-    };
-}
 macro_rules! len_prop {
     ($name:literal, $field:ident) => {
         Prop {
@@ -857,11 +844,21 @@ fn interpolate_visibility(a: Visibility, b: Visibility, t: f32) -> Option<Visibi
     })
 }
 
-/// `line-height`: numbers and lengths each with their own kind.
+/// `line-height`: numbers and lengths each with their own kind. A percentage or
+/// an `em` is a length here still in terms of the font size, which it gets
+/// after the animations.
 fn interpolate_line_height(a: &LineHeight, b: &LineHeight, t: f32) -> Option<LineHeight> {
+    let length = |l: &LineHeight| match *l {
+        LineHeight::Px(px) => Some((0.0, px)),
+        LineHeight::Relative { em, px } => Some((em, px)),
+        _ => None,
+    };
+    if let (Some((em_a, px_a)), Some((em_b, px_b))) = (length(a), length(b)) {
+        let (em, px) = (lerp(em_a, em_b, t), lerp(px_a, px_b, t));
+        return Some(if em == 0.0 { LineHeight::Px(px) } else { LineHeight::Relative { em, px } });
+    }
     match (a, b) {
         (LineHeight::Number(x), LineHeight::Number(y)) => Some(LineHeight::Number(lerp(*x, *y, t))),
-        (LineHeight::Px(x), LineHeight::Px(y)) => Some(LineHeight::Px(lerp(*x, *y, t))),
         _ => None,
     }
 }
@@ -972,6 +969,10 @@ fn interpolate_tracks(
 /// list it expands to, different lengths) is not interpolable, so no
 /// transition starts (Chrome 148).
 fn interpolate_grid_template(a: &GridTemplate, b: &GridTemplate, t: f32) -> Option<GridTemplate> {
+    // `subgrid` has no tracks to interpolate.
+    if a.subgrid.is_some() || b.subgrid.is_some() {
+        return None;
+    }
     let tracks = interpolate_tracks(&a.tracks, &b.tracks, t)?;
     if a.repeats.len() != b.repeats.len() {
         return None;
@@ -1010,6 +1011,7 @@ fn interpolate_grid_template(a: &GridTemplate, b: &GridTemplate, t: f32) -> Opti
         tracks,
         repeats,
         final_line_names: flip(&a.final_line_names, &b.final_line_names, t),
+        subgrid: None,
     })
 }
 
@@ -1940,6 +1942,37 @@ pub(crate) fn set_transition_component<T: Clone>(
     }
 }
 
+/// `from`'s value of a `transition` property (`inherit`, `initial`, ...).
+/// False for a name that is none.
+pub(crate) fn copy_transition(style: &mut ComputedStyle, from: &ComputedStyle, property: &str) -> bool {
+    let items = &from.transitions;
+    fn list<T: Default>(items: &[TransitionItem], get: fn(&TransitionItem) -> T) -> Vec<T> {
+        if items.is_empty() { vec![T::default()] } else { items.iter().map(get).collect() }
+    }
+    match property {
+        "transition" => style.transitions = items.clone(),
+        "transition-property" if items.is_empty() => {
+            style.transitions.clear();
+            style.transition_property = from.transition_property.clone();
+        }
+        "transition-property" => {
+            let names: Vec<&str> = items.iter().map(|item| item.property.as_str()).collect();
+            set_transition_properties(style, &names.join(","));
+        }
+        // No item to change, and the initial value makes none.
+        _ if style.transitions.is_empty() && items.is_empty() => {}
+        "transition-duration" => set_transition_component(style, list(items, |i| i.duration), |i, v| i.duration = v),
+        "transition-delay" => set_transition_component(style, list(items, |i| i.delay), |i, v| i.delay = v),
+        "transition-timing-function" => {
+            set_transition_component(style, list(items, |i| i.timing.clone()), |i, v| i.timing = v)
+        }
+        _ => return false,
+    }
+    let none = style.transitions.is_empty() && from.transition_property == "none";
+    sync_transition_scalars(style, none);
+    true
+}
+
 /// The scalar transition fields follow the first item (what
 /// `getComputedStyle` serializes).
 pub(crate) fn sync_transition_scalars(style: &mut ComputedStyle, none: bool) {
@@ -1990,6 +2023,19 @@ pub(crate) fn prop_indices(name: &str) -> Vec<usize> {
         .iter()
         .filter_map(|n| PROPS.iter().position(|p| p.name == *n))
         .collect()
+}
+
+const _: () = assert!(PROPS.len() <= 64, "ComputedStyle::explicit_inherits has a bit for each");
+
+/// The animatable properties `name` sets, as bits by index.
+pub(crate) fn prop_mask(name: &str) -> u64 {
+    let bits = |name: &str| prop_indices(name).into_iter().fold(0, |mask, i| mask | 1u64 << i);
+    match name {
+        "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            bits(&format!("{name}-color")) | bits(&format!("{name}-width"))
+        }
+        _ => bits(name),
+    }
 }
 
 /// The value of animatable property `index` in `style`.
@@ -2515,6 +2561,37 @@ pub(crate) fn set_animation_component<T: Clone>(
     for (i, item) in style.animations.iter_mut().enumerate() {
         set(item, values[i % n].clone());
     }
+}
+
+/// `from`'s value of an `animation` property, as `copy_transition`.
+pub(crate) fn copy_animation(style: &mut ComputedStyle, from: &ComputedStyle, property: &str) -> bool {
+    let initial = [AnimationItem::default()];
+    let items = if from.animations.is_empty() { &initial[..] } else { &from.animations[..] };
+    macro_rules! component {
+        ($($field:ident).+) => {
+            set_animation_component(style, items.iter().map(|i| i.$($field).+.clone()).collect(), |i, v| i.$($field).+ = v)
+        };
+    }
+    match property {
+        "animation" => style.animations = from.animations.clone(),
+        "animation-name" if from.animations.is_empty() => style.animations.clear(),
+        "animation-name" => {
+            let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+            set_animation_names(style, &names.join(","));
+        }
+        // No item to change, and the initial value makes none.
+        _ if style.animations.is_empty() && from.animations.is_empty() => {}
+        "animation-duration" => component!(duration),
+        "animation-delay" => component!(delay),
+        "animation-timing-function" => component!(timing),
+        "animation-iteration-count" => component!(iteration_count),
+        "animation-direction" => component!(direction),
+        "animation-fill-mode" => component!(fill_mode),
+        "animation-play-state" => component!(play_state),
+        _ => return false,
+    }
+    sync_animation_scalars(style);
+    true
 }
 
 /// The scalar animation fields follow the first item, and `animation_name`

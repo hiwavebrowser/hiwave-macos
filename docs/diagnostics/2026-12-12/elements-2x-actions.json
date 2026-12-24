@@ -1,0 +1,38 @@
+[
+  {
+    "type": "capture",
+    "frame": "0.ppm"
+  },
+  {
+    "type": "eval",
+    "text": "document.documentElement.className='c2x-alt'; String(document.body.offsetHeight)"
+  },
+  {
+    "type": "capture",
+    "frame": "1.ppm"
+  },
+  {
+    "type": "eval",
+    "text": "var box=document.getElementById('c2x-main');box.appendChild((function build(document, nodes) {\n        var frag = document.createDocumentFragment(), made = new Array(nodes.length);\n        for (var i = 0; i < nodes.length; i++) {\n            var n = nodes[i];\n            var el = n[4] ? document.createElementNS('http://www.w3.org/2000/svg', n[1]) : document.createElement(n[1]);\n            var a = n[2];\n            for (var j = 0; j < a.length; j += 2) el.setAttribute(a[j], a[j + 1]);\n            if (n[3] !== null) el.appendChild(document.createTextNode(n[3]));\n            made[i] = el;\n            (n[0] < 0 ? frag : made[n[0]]).appendChild(el);\n        }\n        return frag;\n    })(document,[[-1,\"span\",[\"class\",\"c2x-cell\"],null,0],[0,\"svg\",[\"id\",\"c2x-extra0\",\"class\",\"ic z195\",\"width\",\"24\",\"height\",\"24\",\"viewBox\",\"0 0 24 24\"],null,1],[1,\"path\",[\"d\",\"M9 24Q12 6 21 10L0 10Q11 12 11 3L10 9H10V21H24V7L21 22Q1 10 0 2L13 24Z\"],null,1],[1,\"path\",[\"d\",\"M17 24L22 7Q8 2 8 19L12 8Q10 7 21 24L19 15L18 16H21V15Z\",\"fill\",\"#25ad30\"],null,1],[1,\"path\",[\"d\",\"M3 21Q20 7 16 12H11V19H14V13Q21 22 22 12Q18 24 0 15Q1 8 2 19H13V14Q10 18 21 10Z\"],null,1]])); var bottom=box;while(bottom.lastElementChild)bottom=bottom.lastElementChild;String(document.body.offsetHeight+' '+bottom.tagName+' '+bottom.getBoundingClientRect().height+' '+getComputedStyle(bottom).fill)"
+  },
+  {
+    "type": "capture",
+    "frame": "2.ppm"
+  },
+  {
+    "type": "eval",
+    "text": "for(let i=0;i<100;i++)document.getElementById('c2x-t'+i).firstChild.data='edited '+i; String(document.body.offsetHeight)"
+  },
+  {
+    "type": "capture",
+    "frame": "3.ppm"
+  },
+  {
+    "type": "eval",
+    "text": "document.querySelector('[data-c2x=\"rm\"]').remove(); String(document.body.offsetHeight)"
+  },
+  {
+    "type": "capture",
+    "frame": "4.ppm"
+  }
+]

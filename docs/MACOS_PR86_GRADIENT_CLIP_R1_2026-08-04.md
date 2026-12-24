@@ -34,7 +34,7 @@
 In `DisplayList::render_background_layer` → `BackgroundImage::Gradient`:
 1. `calculate_background_rect` with `BackgroundSize::Explicit { width: Some(-400.0), … }` expands to **4×** container (`v < 0` ⇒ `container * (-v/100)`).
 2. NoRepeat arm calls `render_gradient(gradient, positioned_rect, border_radius)` **without** a container clip.
-3. Stale comment claimed viewport/wgpu would clip; viewport clip = viewport bounds, so bleed reaches neighbouring cards (Pete: "-45deg Rainbow" on gradient-backgrounds; ~14.44% of that parity case).
+3. Stale comment claimed viewport/wgpu would clip; viewport clip = viewport bounds, so bleed reaches neighbouring cards (the owner: "-45deg Rainbow" on gradient-backgrounds; ~14.44% of that parity case).
 4. Geometry was never wrong — only paint escaped.
 
 Master chunk at review: **no** `positioned_rect.x < container.x` predicate; **no** PushClip in the layer arm.

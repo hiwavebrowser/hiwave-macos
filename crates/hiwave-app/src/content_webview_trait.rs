@@ -1,7 +1,13 @@
 //! Content WebView trait for unified interface
 
 use std::sync::Arc;
-use wry::Rect;
+
+/// Position and size of a view in window coordinates (replaces `wry::Rect`).
+#[derive(Debug, Clone, Copy)]
+pub struct Rect {
+    pub position: tao::dpi::Position,
+    pub size: tao::dpi::Size,
+}
 
 /// Trait for content webview operations
 pub trait ContentWebViewOps {
@@ -18,48 +24,20 @@ pub trait ContentWebViewOps {
     /// An error line in the page's console from the browser itself (not
     /// run as the page's script). A view without a console drops it.
     fn report_console_error(&self, _message: &str) {}
-}
-
-// Implement for WRY WebView
-impl ContentWebViewOps for wry::WebView {
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        wry::WebView::load_url(self, url).map_err(|e| format!("{}", e))
-    }
-
-    fn load_html(&self, html: &str) -> Result<(), String> {
-        wry::WebView::load_html(self, html).map_err(|e| format!("{}", e))
-    }
-
-    fn evaluate_script(&self, script: &str) -> Result<(), String> {
-        wry::WebView::evaluate_script(self, script).map_err(|e| format!("{}", e))
-    }
-
-    fn set_bounds(&self, rect: Rect) -> Result<(), String> {
-        wry::WebView::set_bounds(self, rect).map_err(|e| format!("{}", e))
-    }
-}
-
-// Implement for Arc<wry::WebView>
-impl ContentWebViewOps for Arc<wry::WebView> {
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        wry::WebView::load_url(self, url).map_err(|e| format!("{}", e))
-    }
-
-    fn load_html(&self, html: &str) -> Result<(), String> {
-        wry::WebView::load_html(self, html).map_err(|e| format!("{}", e))
-    }
-
-    fn evaluate_script(&self, script: &str) -> Result<(), String> {
-        wry::WebView::evaluate_script(self, script).map_err(|e| format!("{}", e))
-    }
-
-    fn set_bounds(&self, rect: Rect) -> Result<(), String> {
-        wry::WebView::set_bounds(self, rect).map_err(|e| format!("{}", e))
+    /// Route the keyboard to the page (the window's first responder), as a
+    /// click on it does. A view that is not RustKit: nothing.
+    fn take_keyboard(&self) {}
+    /// #1839 R2: the next page loaded here is the app's tab `tab`'s, so its
+    /// `sessionStorage` is that tab's; a view that showed another tab is
+    /// emptied. Whether the view was not `tab`'s until now. A view that is
+    /// not RustKit: nothing.
+    fn set_storage_tab(&self, _tab: u64) -> bool {
+        false
     }
 }
 
 // Implement for RustKitView
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 impl ContentWebViewOps for super::webview_rustkit::RustKitView {
     fn load_url(&self, url: &str) -> Result<(), String> {
         self.wry_load_url(url)
@@ -84,10 +62,18 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
     fn report_console_error(&self, message: &str) {
         super::webview_rustkit::RustKitView::report_console_error(self, message)
     }
+
+    fn take_keyboard(&self) {
+        self.grab_keyboard()
+    }
+
+    fn set_storage_tab(&self, tab: u64) -> bool {
+        super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
 }
 
 // Implement for Arc<RustKitView>
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
     fn load_url(&self, url: &str) -> Result<(), String> {
         self.wry_load_url(url)
@@ -111,6 +97,14 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
 
     fn report_console_error(&self, message: &str) {
         super::webview_rustkit::RustKitView::report_console_error(self, message)
+    }
+
+    fn take_keyboard(&self) {
+        self.grab_keyboard()
+    }
+
+    fn set_storage_tab(&self, tab: u64) -> bool {
+        super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
     }
 }
 
@@ -139,5 +133,13 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn report_console_error(&self, message: &str) {
         (**self).report_console_error(message)
+    }
+
+    fn take_keyboard(&self) {
+        (**self).take_keyboard()
+    }
+
+    fn set_storage_tab(&self, tab: u64) -> bool {
+        (**self).set_storage_tab(tab)
     }
 }

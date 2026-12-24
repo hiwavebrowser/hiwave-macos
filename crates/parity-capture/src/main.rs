@@ -36,8 +36,9 @@ struct Args {
     #[arg(long)]
     url: Option<String>,
 
-    /// Collect a WPT completion record from the loopback test server.
-    #[arg(long, requires = "url", conflicts_with_all = ["shield", "replay_proxy", "prelude_url"])]
+    /// Collect a WPT completion record from the loopback test server. With --replay-proxy the page may be on
+    /// any host, and all of it is asked of that loopback proxy, which stands for WPT's servers.
+    #[arg(long, requires = "url", conflicts_with_all = ["shield", "prelude_url"])]
     wpt: bool,
 
     /// Hard wall-clock limit for the whole capture, in milliseconds. On
@@ -86,9 +87,16 @@ struct Args {
     dump_layout: Option<String>,
 
     /// JSON string or path to JSON file defining interaction sequence
-    /// (wait/click/hover/key/resize/capture; `key` takes `modifiers`)
+    /// (wait/click/hover/key/resize/capture; `key` takes `modifiers`).
+    /// An `eval` step runs its text as page script: use trusted actions files only.
     #[arg(long)]
     actions: Option<String>,
+
+    /// Keep the query and fragment in a click's `navigate` and in
+    /// `navigation_requested` (stripped by default: they can carry tokens).
+    /// For a caller that loads them next and keeps its own output local.
+    #[arg(long)]
+    nav_keep_query: bool,
 
     /// Directory for action capture frames
     #[arg(long)]
@@ -127,11 +135,30 @@ struct Args {
     #[arg(long, requires = "interrupt_scripts", value_parser = clap::value_parser!(u64).range(1..=MAX_LIVE_TURN_BUDGET_MS))]
     live_turn_budget_ms: Option<u64>,
 
-    /// Stop a script that is still running when the script budget is spent, as the
-    /// live app does (off by default: the board lets a running script finish). A
-    /// capture taken with it is not comparable with the board and must be labelled.
+    /// The app's script budgets, whole: the load's budget in wall-clock time, as the live app
+    /// charges it, and a running script stopped at the app's live stop. For stress runs and the
+    /// board's app-budget arm; a capture taken with it is not comparable with the board and must
+    /// be labelled. A `--url` capture stops a runaway script without it (see
+    /// `--no-interrupt-scripts`).
     #[arg(long)]
     interrupt_scripts: bool,
+
+    /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its HAR replays, census, the gate)
+    /// stops a script still running where the app does (`LIVE_SCRIPT_STOP_MS`, 30 s, with the
+    /// app's live turn budget), while its load budget stays in units of work. The machine is
+    /// protected from a runaway's memory by `--max-rss-mb`. This
+    /// turns that off and lets a running script run to the loop-iteration limit, as before.
+    /// An `--html-file` capture does not stop scripts unless `--interrupt-scripts`.
+    #[arg(long, conflicts_with = "interrupt_scripts")]
+    no_interrupt_scripts: bool,
+
+    /// REPLAY-INTERRUPT-DEFAULT: the capture's memory cap, in MB of resident memory. A capture that
+    /// passes it ends at once with `{"status": "cut", "cut": "memory"}` on stdout (and
+    /// `settle_stats.cut_short`, as a timeout cut): not comparable, never a loss. wordpress's
+    /// board80 replay grew to 16 GB, the machine's whole memory. 0 turns the cap off. 6 GB: the
+    /// heaviest normal capture measured (digitalocean's board80 replay, 2967 MB) keeps 2x headroom.
+    #[arg(long, default_value_t = 6144)]
+    max_rss_mb: u64,
 
     /// After the load, turn the live loop as the app does for this many
     /// milliseconds of real time (timers, animation frames, observers,
@@ -178,6 +205,23 @@ struct Args {
     /// (`EngineConfig::post_load_requests_live`).
     #[arg(long)]
     post_load_live: bool,
+
+    /// Follow up to this many script navigations after a `--url` load, as the app does
+    /// (CAPTURE-FOLLOW-SCRIPT-NAV): `location.replace`/`href`, a form `submit()`, a meta refresh. A
+    /// navigation the page asked for by the end of its load (or within `--follow-wait-ms`) is loaded
+    /// in the same view, and the capture goes on from that document. Each hop is recorded in
+    /// `script_navigations` with its own load counters; the result's `script_stats` counters stay
+    /// the first document's load. A page that asks for nothing captures as without the flag. 0 (the
+    /// default) follows none, and a capture shows the first document, as before.
+    #[arg(long, default_value_t = 0)]
+    follow_script_navigation: u32,
+
+    /// With `--follow-script-navigation`: how long the live loop runs, after a load whose page has
+    /// not asked to navigate, for a timer or a response handler to ask. 0 (the default) waits for
+    /// nothing, so a page that does not navigate gets no extra live time (the real-site board relies
+    /// on this; NAV-FOLLOW-HOME-SCRIPT-NAV R2 on #1849).
+    #[arg(long, default_value_t = 0)]
+    follow_wait_ms: u64,
 
     /// Run the page's CSS animations and transitions as the app does (the
     /// parity config holds them still so a frame is reproducible). For
@@ -353,6 +397,14 @@ struct CaptureResult {
     script_stats: Option<ScriptStats>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     live_stats: Option<LiveStats>,
+    /// `--follow-script-navigation`: each script navigation followed, in order; absent without the flag.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    script_navigations: Option<Vec<NavHop>>,
+    /// Scroll-panel edits the view took (`RelayoutStats::panel_edits`): a scrolled overflow box
+    /// whose list was edited in place instead of rebuilt. Always present on a capture that got a
+    /// view, so a gate can tell 0 from not measured.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    panel_edits: Option<u32>,
     /// P4 work counters for the whole capture (load, settle, live loop, actions), with
     /// `RUSTKIT_WORK_COUNTERS=1`; absent with it off.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -404,6 +456,14 @@ struct CaptureResult {
     /// `--live-ms`: milliseconds from the load's start to the window's end.
     #[serde(skip)]
     capture_ms: Option<f64>,
+    /// A `--url` capture: milliseconds the load took, from the request to the document loaded and
+    /// laid out (before any settle, live window or actions): the headless stand-in for time to
+    /// first paint (IN-SITE-NAV-SWEEP).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    load_ms: Option<f64>,
+    /// With `--actions`: the navigation the page's script asked for during them, not followed.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    navigation_requested: Option<NavRequest>,
     /// True when this capture ran on the content thread (`HIWAVE_CONTENT_THREAD`).
     /// Absent means an older capture tool. `false` is the flag-off worker.
     #[serde(default)]
@@ -442,6 +502,11 @@ struct ActionItem {
     /// Playwright spells them (`Control`, `Shift`, `Alt`, `Meta`).
     #[serde(default)]
     modifiers: Option<Vec<String>>,
+    /// `scroll` only: the wheel's deltas in CSS px (positive scrolls down / right).
+    #[serde(default)]
+    delta_x: Option<f32>,
+    #[serde(default)]
+    delta_y: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -473,6 +538,13 @@ struct ActionResult {
     selector_used: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<String>,
+    /// `eval`: what the script returned, in `execute_script`'s debug form (`String("...")`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    /// `click`: the link the click follows (`ClickOutcome::navigate`: an `<a href>` was hit and no
+    /// listener called `preventDefault()`). The capture does not follow it (IN-SITE-NAV-SWEEP).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    navigate: Option<String>,
     elapsed_ms: u64,
 }
 
@@ -490,7 +562,9 @@ impl CaptureResult {
             layout_stats: None,
             script_stats: None,
             live_stats: None,
+            script_navigations: None,
             work_counters: None,
+            panel_edits: None,
             work_at_end: None,
             final_live_bytes: None,
             settle_held_open: None,
@@ -508,6 +582,8 @@ impl CaptureResult {
             inspector: None,
             page_report: None,
             capture_ms: None,
+            load_ms: None,
+            navigation_requested: None,
             content_thread: false,
         }
     }
@@ -539,7 +615,7 @@ struct ScriptStats {
     forced_layout_elements: u64,
 }
 
-// P4 work counters (perf-measurement track, Pete 2026-12-02): counts of the work a capture did,
+// P4 work counters (perf-measurement track, owner 2026-12-02): counts of the work a capture did,
 // the same on every run of the same input on any machine, for a gate that compares work instead
 // of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`
 // (`rustkit_engine::WorkCounters`: bytecode ops, GC allocations, bytes, collections and
@@ -548,6 +624,96 @@ struct ScriptStats {
 // bindings' own startup script (about 124k ops on develop a6500714, the same on every page):
 // compare a page with itself across builds, not two pages by their totals.
 use rustkit_engine::WorkCounters;
+
+/// A navigation the page asked for (`Engine::take_script_navigation_with_replace`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct NavRequest {
+    url: String,
+    replace: bool,
+}
+
+/// `url` without its query and fragment, as `script_navigations` records hops (they can carry
+/// tokens). Text that is not an absolute URL is cut at the first `?` or `#`.
+fn without_query(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(mut u) => {
+            u.set_query(None);
+            u.set_fragment(None);
+            u.to_string()
+        }
+        Err(_) => url.split(['?', '#']).next().unwrap_or("").to_string(),
+    }
+}
+
+/// Drop the query and fragment from the navigations the actions report (unless
+/// `--nav-keep-query`; R2 6296971239).
+fn strip_nav_queries(result: &mut CaptureResult) {
+    for step in result.action_results.iter_mut().flatten() {
+        if let Some(url) = step.navigate.as_mut() {
+            *url = without_query(url);
+        }
+    }
+    if let Some(asked) = result.navigation_requested.as_mut() {
+        asked.url = without_query(&asked.url);
+    }
+}
+
+/// One script navigation `--follow-script-navigation` followed: where to (origin and path; the
+/// query is left out, as it can carry tokens), the document's HTTP status, whether the page
+/// asked to replace its history entry (`location.replace`), and the hop's own load counters (the
+/// same measures as `ScriptStats::work_units` / `forced_layout_elements`, for this hop's load only).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct NavHop {
+    url: String,
+    status: Option<u16>,
+    replace: bool,
+    #[serde(default)]
+    work_units: u64,
+    #[serde(default)]
+    forced_layout_elements: u64,
+}
+
+/// `--follow-script-navigation`: after a load, load what the page's script asked to navigate to,
+/// up to the flag's count of hops, as the app does (it loads the URL
+/// `Engine::take_script_navigation` gives it). A page that has not asked by the end of its load gets
+/// a live window of `--follow-wait-ms` to ask (a timer, a response handler), none by default. A hop
+/// whose load fails fails the capture, with the hop in the message.
+fn follow_script_navigations(
+    rt: &tokio::runtime::Runtime,
+    engine: &mut rustkit_engine::Engine,
+    view_id: rustkit_engine::EngineViewId,
+    args: &Args,
+) -> Result<Vec<NavHop>, String> {
+    let mut hops = Vec::new();
+    for _ in 0..args.follow_script_navigation {
+        let asked = match engine.take_script_navigation_with_replace(view_id) {
+            Some(asked) => Some(asked),
+            None if args.follow_wait_ms > 0 => {
+                run_live(rt, engine, view_id, args.follow_wait_ms, LivePacing::of(args));
+                engine.take_script_navigation_with_replace(view_id)
+            }
+            None => None,
+        };
+        let Some((target, replace)) = asked else { break };
+        let base = engine.get_url(view_id);
+        let next = Url::parse(&target)
+            .or_else(|_| base.as_ref().ok_or(url::ParseError::RelativeUrlWithoutBase)?.join(&target))
+            .map_err(|e| format!("Script navigation {} is not a URL: {e}", hops.len() + 1))?;
+        let shown = format!("{}{}", next.origin().ascii_serialization(), next.path());
+        let units_before = rustkit_engine::js_work_units();
+        let elements_before = rustkit_engine::forced_layout_elements();
+        rt.block_on(engine.load_url(view_id, next))
+            .map_err(|e| format!("Failed to load script navigation {} ({shown}): {e:?}", hops.len() + 1))?;
+        hops.push(NavHop {
+            url: shown,
+            status: engine.http_status(view_id),
+            replace,
+            work_units: rustkit_engine::js_work_units().wrapping_sub(units_before),
+            forced_layout_elements: rustkit_engine::forced_layout_elements().wrapping_sub(elements_before),
+        });
+    }
+    Ok(hops)
+}
 
 /// What the live loop did after the load (`--live-ms`).
 #[derive(Serialize, Deserialize, Default)]
@@ -656,6 +822,83 @@ const STEPPED_SETTLE_MS: u64 = 5_000;
 /// unit, so the budget is set a little below the Windows median: on a median site it allows about
 /// what 5 s of real time did. The units of one page agree within 0.05% at any speed.
 const SCRIPT_WORK_UNIT_NS: u64 = 500;
+
+/// The process's resident memory in bytes, or None where it cannot be read.
+fn resident_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: proc_pidinfo fills at most `size` bytes of `info`, a plain C struct.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                &mut info as *mut libc::proc_taskinfo as *mut libc::c_void,
+                size,
+            )
+        };
+        (filled == size).then_some(info.pti_resident_size)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        // SAFETY: sysconf has no preconditions.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        Some(pages * u64::try_from(page).ok()?)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// The line a capture cut at its memory cap prints: a cut, as a timeout cut, so a comparison
+/// reads it as not comparable (`settle_stats.cut_short`) and the board as not scorable.
+fn memory_cut_line(rss_mb: u64, cap_mb: u64) -> String {
+    serde_json::json!({
+        "status": "cut",
+        "cut": "memory",
+        "error": format!("cut: memory (resident {rss_mb} MB over the {cap_mb} MB cap, --max-rss-mb)"),
+        "rss_mb": rss_mb,
+        "max_rss_mb": cap_mb,
+        "settle_stats": { "cut_short": true, "fell_back": false, "cut": "memory" },
+    })
+    .to_string()
+}
+
+/// `--max-rss-mb`: a thread that reads the process's resident memory every 20 ms and, past the
+/// cap, prints [`memory_cut_line`] and ends the process. Whatever grows (a page script, the
+/// renderer), the machine keeps its memory.
+fn start_memory_cap(cap_mb: u64) {
+    if resident_bytes().is_none() {
+        eprintln!("WARNING: --max-rss-mb: this platform's resident memory cannot be read; no cap");
+        return;
+    }
+    let _ = std::thread::Builder::new().name("memory-cap".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let rss_mb = resident_bytes().unwrap_or(0) / (1024 * 1024);
+        if rss_mb >= cap_mb {
+            use std::io::Write as _;
+            let line = memory_cut_line(rss_mb, cap_mb);
+            eprintln!("parity-capture: cut: memory, resident {rss_mb} MB over the {cap_mb} MB cap");
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+            // 0: the callers read the line. In a unit test it would pass for the end of a green suite.
+            std::process::exit(i32::from(cfg!(test)));
+        }
+    });
+}
+
+/// Whether the capture stops a running script (`EngineConfig::interrupt_scripts_at_budget`):
+/// with `--interrupt-scripts`, and by default for a `--url` capture unless
+/// `--no-interrupt-scripts` (REPLAY-INTERRUPT-DEFAULT).
+fn interrupts_scripts(args: &Args) -> bool {
+    args.interrupt_scripts || (args.url.is_some() && !args.no_interrupt_scripts)
+}
 
 /// The most real time a stepped settle may take: the reference's own wait (5 s of real time). A settle
 /// whose turns are slow (a page that relays itself out on every step, at up to a second a turn) stops
@@ -782,21 +1025,43 @@ fn settle_stepped(
     view_id: rustkit_engine::EngineViewId,
     budget: Duration,
 ) -> SettleStats {
-    const STEP_MS: u64 = 50;
-    const REQUEST_WAIT: Duration = Duration::from_millis(5);
-    const REQUEST_WAIT_CAP: Duration = Duration::from_secs(3);
     let began = Instant::now();
+    settle_loop(budget, &|| began.elapsed(), &|d| std::thread::sleep(d), &mut |elapsed_ms| {
+        let out = rt.block_on(engine.pump_live(view_id, elapsed_ms));
+        SettleTurn { in_flight: out.in_flight, relaid_out: out.relaid_out, timers_ran: out.timers_ran as u64 }
+    })
+}
+
+/// What a settle reads of one turn of the page.
+struct SettleTurn {
+    in_flight: usize,
+    relaid_out: bool,
+    timers_ran: u64,
+}
+
+const REQUEST_WAIT: Duration = Duration::from_millis(5);
+const REQUEST_WAIT_CAP: Duration = Duration::from_secs(3);
+
+/// [`settle_stepped`]'s loop on a clock it is given: `now` is the time since it began, and all its waiting
+/// is `sleep`, so the tests run it on a clock of their own.
+fn settle_loop(
+    budget: Duration,
+    now: &dyn Fn() -> Duration,
+    sleep: &dyn Fn(Duration),
+    pump: &mut dyn FnMut(u64) -> SettleTurn,
+) -> SettleStats {
+    const STEP_MS: u64 = 50;
     let mut stats = SettleStats::default();
     let mut left = STEPPED_SETTLE_MS;
     // Real time spent waiting, measured: a 5 ms sleep can last about 15 ms (Windows), and the pump counts.
     let mut waited = Duration::ZERO;
     let mut turn = |stats: &mut SettleStats, elapsed_ms: u64| {
-        let t = Instant::now();
-        let out = rt.block_on(engine.pump_live(view_id, elapsed_ms));
+        let t = now();
+        let out = pump(elapsed_ms);
         stats.turns += 1;
-        stats.max_turn_ms = stats.max_turn_ms.max(t.elapsed().as_millis() as u64);
+        stats.max_turn_ms = stats.max_turn_ms.max((now() - t).as_millis() as u64);
         stats.relayouts += out.relaid_out as u32;
-        stats.timer_callbacks += out.timers_ran as u64;
+        stats.timer_callbacks += out.timers_ran;
         out.in_flight
     };
     // No budget (the load used the capture's timeout down to the margin): no turn at all.
@@ -809,19 +1074,19 @@ fn settle_stepped(
     while left > 0 {
         while in_flight > 0
             && waited < REQUEST_WAIT_CAP
-            && began.elapsed() + Duration::from_millis(stats.max_turn_ms) < budget
+            && now() + Duration::from_millis(stats.max_turn_ms) < budget
         {
-            let t = Instant::now();
-            std::thread::sleep(REQUEST_WAIT);
+            let t = now();
+            sleep(REQUEST_WAIT);
             in_flight = turn(&mut stats, 0);
-            waited += t.elapsed();
+            waited += now() - t;
         }
         if in_flight > 0 {
             stats.held_open = stats.held_open.max(in_flight);
         }
         // Between turns only: a turn already running is not interrupted, so a turn that would likely end
         // past the budget (the time spent plus the slowest turn so far) is not started.
-        if began.elapsed() + Duration::from_millis(stats.max_turn_ms) > budget {
+        if now() + Duration::from_millis(stats.max_turn_ms) > budget {
             stats.cut_short = true;
             rustkit_engine::rustkit_flight::fr_event!(SettleCut, STEPPED_SETTLE_MS - left, budget.as_millis(), "real_budget");
             break;
@@ -833,7 +1098,7 @@ fn settle_stepped(
     }
     stats.virtual_ms = STEPPED_SETTLE_MS - left;
     stats.wait_ms = waited.as_millis() as u64;
-    stats.wall_ms = began.elapsed().as_millis() as u64;
+    stats.wall_ms = now().as_millis() as u64;
     stats
 }
 
@@ -948,6 +1213,9 @@ static FRAME_STAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 
 fn main() {
     let args = Args::parse();
+    if args.max_rss_mb > 0 {
+        start_memory_cap(args.max_rss_mb);
+    }
     FRAME_STAGES.store(args.frame_stages, std::sync::atomic::Ordering::Relaxed);
     if let Some(budget) = args.live_turn_budget_ms {
         eprintln!(
@@ -1056,9 +1324,12 @@ fn capture_worker_spec(content_thread: bool) -> (&'static str, usize) {
 }
 
 /// The user agent the shipping RustKit content view sends
-/// (hiwave-app/src/webview_rustkit.rs). Live sites branch on it, so a URL
-/// capture must present as the product does, not as a test tool.
-const PRODUCT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0";
+/// (hiwave-app/src/webview_rustkit.rs): the network identity profile
+/// (docs/NETWORK_IDENTITY.md). Live sites branch on it, so a URL capture
+/// must present as the product does, not as a test tool.
+fn product_user_agent() -> &'static str {
+    rustkit_engine::identity::user_agent()
+}
 
 /// The capture, then its Inspector event log and summary, whichever way
 /// the capture ended.
@@ -1175,7 +1446,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
     // product's. URL mode runs the page's scripts, as the browser does;
     // fixture mode does not (the campaign fixtures are static pages).
     let user_agent = if url.is_some() {
-        PRODUCT_USER_AGENT
+        product_user_agent()
     } else {
         "ParityCapture/1.0"
     };
@@ -1188,13 +1459,18 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         None => None,
     };
 
+    let replay_proxy_is_loopback = replay_proxy.as_ref().is_some_and(|u| u.scheme() == "http" && u.host_str() == Some("127.0.0.1"));
     let mut builder = EngineBuilder::new()
         .with_config(capture_config(args, replay_proxy))
         .user_agent(user_agent)
         .javascript_enabled(
             url.is_some() || args.actions.is_some() || args.run_inline_scripts || args.live_ms.is_some(),
         );
-    if args.wpt {
+    if args.wpt && args.replay_proxy.is_some() {
+        if !replay_proxy_is_loopback {
+            return result.failed("error", "WPT requires a loopback replay proxy".into());
+        }
+    } else if args.wpt {
         let origin = match &url {
             Some(u) if u.scheme() == "http" && u.host_str() == Some("127.0.0.1") => u.origin(),
             _ => return result.failed("error", "WPT requires a loopback HTTP URL".into()),
@@ -1208,6 +1484,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         builder = builder.request_interceptor(interceptor);
     } else if let Some(interceptor) = shield_interceptor(args) {
         builder = builder.request_interceptor(interceptor);
+        builder = builder.script_filter(hiwave_shield_intercept::script_filter(None, None));
     }
     let engine_result = builder.build();
 
@@ -1274,8 +1551,18 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
         }
+        // The first document's load: a followed script navigation (and its wait for one) is not in it.
+        result.load_ms = Some(load_began.elapsed().as_secs_f64() * 1000.0);
+        // The first document's load counters, read before any followed navigation (each hop carries
+        // its own in `script_navigations`).
         let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
         let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
+        if args.follow_script_navigation > 0 {
+            match follow_script_navigations(&rt, &mut engine, view_id, args) {
+                Ok(hops) => result.script_navigations = Some(hops),
+                Err(e) => return result.failed("error", e),
+            }
+        }
         // The engine shows a server's error page as the page, which is what
         // the app's user should see. A capture is of the site, not of its
         // error page: it fails as it did when the engine refused the
@@ -1425,12 +1712,13 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
                 return result.failed("error", e);
             }
         };
-        execute_actions(
+        execute_actions_live(
             &mut engine,
             view_id,
             &actions,
             args.actions_out_dir.as_deref(),
             &mut result,
+            Some((&rt, LivePacing::of(args))),
         );
         // What the actions left held for a frame, before the settle or the frame (#1361 R1).
         if let Err(e) = engine.run_held_observation_frame(view_id) {
@@ -1438,6 +1726,14 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         }
         if let Some(live_ms) = args.actions_live_ms {
             run_live(&rt, &mut engine, view_id, live_ms, LivePacing::of(args));
+        }
+        // A navigation the page's script asked for during the actions (a click handler's
+        // `location.href = ...`, a form submit). Recorded, not followed (IN-SITE-NAV-SWEEP).
+        result.navigation_requested = engine
+            .take_script_navigation_with_replace(view_id)
+            .map(|(url, replace)| NavRequest { url, replace });
+        if !args.nav_keep_query {
+            strip_nav_queries(&mut result);
         }
     }
 
@@ -1526,6 +1822,8 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         result.work_at_end = Some(at_end);
         result.final_live_bytes = rustkit_engine::work_counters_final_collection();
     }
+
+    result.panel_edits = engine.relayout_stats(view_id).map(|s| s.panel_edits);
 
     // Clean up
     let _ = engine.destroy_view(view_id);
@@ -1775,8 +2073,22 @@ fn execute_actions(
     actions_out_dir: Option<&str>,
     result: &mut CaptureResult,
 ) {
+    execute_actions_live(engine, view_id, actions, actions_out_dir, result, None)
+}
+
+/// [`execute_actions`], with the capture's runtime for `live` steps.
+fn execute_actions_live(
+    engine: &mut rustkit_engine::Engine,
+    view_id: rustkit_engine::EngineViewId,
+    actions: &[ActionItem],
+    actions_out_dir: Option<&str>,
+    result: &mut CaptureResult,
+    live: Option<(&tokio::runtime::Runtime, LivePacing)>,
+) {
     let mut captures = Vec::new();
     let mut action_results = Vec::new();
+    // The link the last click hit, for a `follow` step.
+    let mut last_navigate: Option<String> = None;
 
     for (i, a) in actions.iter().enumerate() {
         let step = a.step.unwrap_or(i);
@@ -1790,6 +2102,8 @@ fn execute_actions(
             label: a.label.clone(),
             selector_used: None,
             method: None,
+            value: None,
+            navigate: None,
             elapsed_ms: 0,
         };
 
@@ -1860,7 +2174,7 @@ fn execute_actions(
                             if let Some((cx, cy)) = parse_point(&eval_res) {
                                 engine.mouse_move_at_point(view_id, cx, cy);
                                 let _ = engine.mouse_down_at_point(view_id, cx, cy);
-                                let _ = engine.click_at_point(view_id, cx, cy);
+                                a_res.navigate = engine.click_at_point(view_id, cx, cy).navigate;
                                 let _ = engine.relayout(view_id);
                                 clicked = true;
                                 a_res.selector_used = Some(s.to_string());
@@ -1887,7 +2201,7 @@ fn execute_actions(
                 } else if let (Some(x), Some(y)) = (a.x, a.y) {
                     engine.mouse_move_at_point(view_id, x, y);
                     let _ = engine.mouse_down_at_point(view_id, x, y);
-                    let _ = engine.click_at_point(view_id, x, y);
+                    a_res.navigate = engine.click_at_point(view_id, x, y).navigate;
                     let _ = engine.relayout(view_id);
                     a_res.method = Some(format!("engine_point({:.1}, {:.1})", x, y));
                 } else {
@@ -2057,6 +2371,159 @@ fn execute_actions(
                     a_res.error = Some("resize requires width and height".to_string());
                 }
             }
+            // EVERYDAY-TASKS: a wheel at (x, y), the viewport's centre by default, through the engine's
+            // wheel path (what a mouse notch takes: `wheel_at`, not a gesture step). `delta_y` / `delta_x`
+            // is one wheel; `text: "end"` wheels WHEEL_STEP at a time until nothing moves (at most
+            // WHEEL_STEPS_MAX), turning the live loop `ms` (default 50) between wheels when the capture
+            // has its runtime, so a page that grows as it is scrolled can grow. `value` is the offset after.
+            "scroll" => {
+                const WHEEL_STEP: f32 = 400.0;
+                const WHEEL_STEPS_MAX: usize = 400;
+                let (cx, cy) = match (a.x, a.y) {
+                    (Some(x), Some(y)) => (x, y),
+                    _ => engine
+                        .execute_script(
+                            view_id,
+                            "'point:' + (window.innerWidth / 2) + ':' + (window.innerHeight / 2)",
+                        )
+                        .ok()
+                        .and_then(|r| parse_point(&r))
+                        .unwrap_or((result.width as f32 / 2.0, result.height as f32 / 2.0)),
+                };
+                let to_end = a.text.as_deref() == Some("end");
+                if !to_end && a.delta_x.is_none() && a.delta_y.is_none() {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("scroll requires delta_y, delta_x or text \"end\"".to_string());
+                } else {
+                    let mut steps = 0usize;
+                    loop {
+                        let (dx, dy) = if to_end {
+                            (0.0, WHEEL_STEP)
+                        } else {
+                            (a.delta_x.unwrap_or(0.0), a.delta_y.unwrap_or(0.0))
+                        };
+                        // The engine's wheel delta is the platform's: positive for up / left (WHL2).
+                        let moved = engine.wheel_at(view_id, cx, cy, -dx, -dy, false).unwrap_or(false);
+                        steps += 1;
+                        if let Some((rt, pacing)) = live {
+                            run_live(rt, engine, view_id, a.ms.unwrap_or(50), pacing);
+                        }
+                        if !to_end || steps >= WHEEL_STEPS_MAX {
+                            break;
+                        }
+                        // The stop rule for `text: "end"`, the same as chrome_tasks.mjs's: the scroll is at
+                        // its end when two wheels in a row move nothing. The second one comes after a live
+                        // turn (`ms`), so a page that adds content when the bottom is reached (lazy lists,
+                        // infinite feeds) gets the chance to grow first. An infinite feed never ends: the
+                        // WHEEL_STEPS_MAX cap (400 wheels, 160,000 px) stops it, and the task's check then
+                        // decides whether "the end" was reached.
+                        if !moved {
+                            let again = engine.wheel_at(view_id, cx, cy, 0.0, -WHEEL_STEP, false).unwrap_or(false);
+                            steps += 1;
+                            if !again {
+                                break;
+                            }
+                        }
+                    }
+                    let _ = engine.relayout(view_id);
+                    a_res.method = Some(format!("engine_wheel({:.1}, {:.1}) x{}", cx, cy, steps));
+                    a_res.value = engine
+                        .get_scroll_offset(view_id)
+                        .ok()
+                        .map(|(x, y)| format!("{x:.0},{y:.0}"));
+                }
+            }
+            // EVERYDAY-TASKS: load what the last step started, as the app does: the link the last click
+            // hit, else a navigation the page's script or a form submit asked for; then the live loop for
+            // `ms` (default 2000). Nothing started is an error: the task did not get where it goes.
+            "follow" => match live {
+                Some((rt, pacing)) => {
+                    let target = last_navigate
+                        .take()
+                        .map(|u| (u, "link"))
+                        .or_else(|| engine.take_script_navigation_with_replace(view_id).map(|(u, _)| (u, "script")));
+                    match target.map(|(u, how)| (url::Url::parse(&u), how)) {
+                        Some((Ok(url), how)) => match rt.block_on(engine.load_url(view_id, url)) {
+                            Ok(()) => {
+                                run_live(rt, engine, view_id, a.ms.unwrap_or(2000), pacing);
+                                let _ = engine.relayout(view_id);
+                                a_res.method = Some(how.to_string());
+                            }
+                            Err(e) => {
+                                a_res.status = "error".to_string();
+                                a_res.error = Some(format!("{e:?}"));
+                            }
+                        },
+                        Some((Err(e), _)) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("unparsable navigation target: {e}"));
+                        }
+                        None => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some("nothing to follow: no link was clicked and no navigation was asked for".to_string());
+                        }
+                    }
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("follow needs the capture's runtime".to_string());
+                }
+            },
+            // EVERYDAY-TASKS: Back / Forward through the engine's own session history (as the toolbar
+            // buttons do, not `history.back()`), then the live loop for `ms` (default 1000).
+            "back" | "forward" => match live {
+                Some((rt, pacing)) => {
+                    let went = if a.action_type == "back" {
+                        rt.block_on(engine.go_back(view_id))
+                    } else {
+                        rt.block_on(engine.go_forward(view_id))
+                    };
+                    match went {
+                        Ok(true) => {
+                            run_live(rt, engine, view_id, a.ms.unwrap_or(1000), pacing);
+                            let _ = engine.relayout(view_id);
+                            a_res.method = Some("session_history".to_string());
+                        }
+                        Ok(false) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("no history entry to go {}", a.action_type));
+                        }
+                        Err(e) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("{e:?}"));
+                        }
+                    }
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some(format!("{} needs the capture's runtime", a.action_type));
+                }
+            },
+            // IN-SITE-NAV-SWEEP: run `text` as page script and keep what it returned.
+            "eval" => match a.text.as_deref() {
+                Some(js) => match engine.execute_script(view_id, js) {
+                    Ok(v) => a_res.value = Some(v),
+                    Err(e) => {
+                        a_res.status = "error".to_string();
+                        a_res.error = Some(format!("{e:?}"));
+                    }
+                },
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("eval action requires text".to_string());
+                }
+            },
+            // Turn the live loop for `ms` (default 1000) between actions, as `--actions-live-ms` does
+            // after them: what a click's handlers started (fetches, timers) runs before the next step.
+            "live" => match live {
+                Some((rt, pacing)) => {
+                    run_live(rt, engine, view_id, a.ms.unwrap_or(1000), pacing);
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("live action needs the capture's runtime".to_string());
+                }
+            },
             "capture" => {
                 if let Some(ref frame) = a.frame {
                     let frame_path = match actions_out_dir {
@@ -2093,6 +2560,9 @@ fn execute_actions(
             }
         }
 
+        if a.action_type == "click" {
+            last_navigate = a_res.navigate.clone();
+        }
         a_res.elapsed_ms = start.elapsed().as_millis() as u64;
         action_results.push(a_res);
     }
@@ -2574,19 +3044,25 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     // The load's script budget in units of JavaScript work, not real time (CAPTURE-SCRIPT-BUDGET),
     // unless asked for real time: a capture's later scripts then run or not by what the earlier ones
     // did, whatever the machine's speed or load.
-    if !args.script_budget_wall {
+    // An explicit --interrupt-scripts is the app's budget whole: wall-clock time.
+    if !args.script_budget_wall && !args.interrupt_scripts {
         config.script_budget_unit_ns = Some(SCRIPT_WORK_UNIT_NS);
     }
     if let Some(budget) = args.live_turn_budget_ms {
         config.live_turn_budget_ms = budget;
     }
-    config.interrupt_scripts_at_budget = args.interrupt_scripts;
-    // As the app: a running live script is stopped at 30 s, apart from the
-    // turn's allowance (Pete, 2026-11-21).
-    if args.interrupt_scripts {
+    let interrupt = interrupts_scripts(args);
+    config.interrupt_scripts_at_budget = interrupt;
+    // As the app: a running script is stopped at 30 s, apart from the turn's allowance (owner,
+    // 2026-11-21). The tool draws no page the app would not: no shorter stop for a capture
+    // (coordinator 12-11; a runaway's memory is --max-rss-mb's).
+    if interrupt {
         config.live_script_stop_ms = Some(rustkit_engine::LIVE_SCRIPT_STOP_MS);
     }
     config.post_load_requests_live = args.post_load_live || args.wpt;
+    // As the app, when the capture follows the page: a load whose scripts asked to leave does not
+    // wait for what they added (CAPTURE-FOLLOW-SCRIPT-NAV).
+    config.follows_script_navigation = args.follow_script_navigation > 0;
     if args.animations {
         config.disable_animations = false;
     }
@@ -2605,7 +3081,7 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     config.virtual_load_frames = args.live_ms.is_none();
     // The replay transport restricts sockets (including redirects) to this
     // loopback endpoint. The WPT interceptor also checks the requested origin.
-    config.replay_proxy = if args.wpt {
+    config.replay_proxy = if args.wpt && replay_proxy.is_none() {
         args.url.as_ref().and_then(|raw| Url::parse(raw).ok())
     } else {
         replay_proxy
@@ -2792,6 +3268,23 @@ mod tests {
         assert!(result.capture_ms.is_some_and(|ms| ms > 0.0), "{:?}", result.capture_ms);
     }
 
+    /// PANEL-COVERAGE: `websuite/micro/panel-scroll` scrolls an overflow panel from timers, each a
+    /// task that does nothing else, so the engine edits the list in place (`panel_edits`). That needs
+    /// the live loop (`--live-ms`) and the page's script (`--run-inline-scripts`), which is what the
+    /// case's `capture_args` ask for; a static capture runs no script and takes none. At least one
+    /// edit rather than all three: a starved test thread can end the live window early.
+    const PANEL_SCROLL_PAGE: &str = include_str!("../../../websuite/micro/panel-scroll/index.html");
+
+    #[test]
+    fn the_panel_scroll_page_takes_its_scrolls_as_panel_edits_in_the_live_loop() {
+        let (live, _) = capture_html("panel-scroll", PANEL_SCROLL_PAGE, &["--run-inline-scripts", "--live-ms", "400"]);
+        assert_eq!(live.status, "ok", "{:?}", live.error);
+        assert!(live.panel_edits.is_some_and(|n| n >= 1), "panel_edits {:?}", live.panel_edits);
+        let (fixture, _) = capture_html("panel-scroll-static", PANEL_SCROLL_PAGE, &[]);
+        assert_eq!(fixture.status, "ok", "{:?}", fixture.error);
+        assert_eq!(fixture.panel_edits, Some(0), "a static capture runs no script, so no scroll");
+    }
+
     /// TOPLEVEL-CLOCK-REAL (`docs/diagnostics/2026-12-03/toplevel_clock_real`): from `load`, a page
     /// sets a 300 ms timeout and asks for 30 animation frames. In a live run each must wait for real
     /// time, as in Chrome and in the app's iframes: the timeout comes at least ~300 ms of real time
@@ -2813,6 +3306,183 @@ mod tests {
           requestAnimationFrame(f);\
         });\
         </script></body></html>";
+
+    /// A loopback server for `--url` captures: `routes` maps a path (query dropped) to an HTML body.
+    fn serve_pages(routes: &'static [(&'static str, &'static str)]) -> u16 {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                            break;
+                        }
+                    }
+                    let path = line.split_whitespace().nth(1).unwrap_or("/");
+                    let path = path.split('?').next().unwrap_or(path);
+                    let (status, body) = match routes.iter().find(|(p, _)| *p == path) {
+                        Some((_, body)) => ("200 OK", *body),
+                        None => ("404 Not Found", "<p>not found</p>"),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        port
+    }
+
+    /// CAPTURE-FOLLOW-SCRIPT-NAV: a page whose inline script replaces it (`/`, a 111 px box) and one
+    /// whose timer does (`/late`, 333 px, after 200 ms). Without the flag the capture shows the first
+    /// document; with it, the document the page went to (`/next`, 222 px), and the hop is recorded
+    /// (origin and path only, its status, and that it replaced the entry).
+    const FOLLOW_ROUTES: &[(&str, &str)] = &[
+        ("/", "<body style=margin:0><div style=height:111px></div><script>location.replace('/next?tok=1')</script></body>"),
+        // 5.3 s: past the load's 5 s timer horizon, so it runs on the live clock, not inside the load.
+        ("/late", "<body style=margin:0><div style=height:333px></div><script>setTimeout(function () { location.href = '/next'; }, 5300)</script></body>"),
+        // 300k loop back-edges in its own load: a followed hop's work, not the first document's.
+        ("/next", "<body style=margin:0><div style=height:222px></div><script>for (var i = 0; i < 300000; i++) {}</script></body>"),
+        // No navigation; a timer past the load's 5 s horizon runs a million loop back-edges (work units).
+        ("/busy", "<body style=margin:0><div style=height:444px></div><script>addEventListener('load', function () {\
+            setTimeout(function () { for (var i = 0; i < 1000000; i++) {} }, 5300); })</script></body>"),
+    ];
+
+    /// The followed hops without their counters: (origin+path, status, replace).
+    fn hop_summary(result: &CaptureResult) -> Option<Vec<(String, Option<u16>, bool)>> {
+        result.script_navigations.as_ref().map(|hops| hops.iter().map(|h| (h.url.clone(), h.status, h.replace)).collect())
+    }
+
+    fn capture_url(name: &str, url: &str, extra: &[&str]) -> (CaptureResult, Vec<i64>) {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("parity-capture-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let layout = dir.join("layout.json");
+        let mut argv = vec!["parity-capture", "--url", url, "--dump-layout", layout.to_str().unwrap()];
+        argv.extend_from_slice(extra);
+        let result = run_capture(&Args::try_parse_from(argv).unwrap());
+        let heights = layout_heights(&fs::read_to_string(&layout).unwrap_or_default());
+        let _ = fs::remove_dir_all(&dir);
+        (result, heights)
+    }
+
+    #[test]
+    fn a_capture_follows_script_navigation_only_when_asked() {
+        let port = serve_pages(FOLLOW_ROUTES);
+        let root = format!("http://127.0.0.1:{port}/");
+        let (result, heights) = capture_url("follow-off", &root, &[]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&111) && !heights.contains(&222), "without the flag: {heights:?}");
+        assert!(result.script_navigations.is_none());
+
+        let (result, heights) = capture_url("follow-on", &root, &["--follow-script-navigation", "3"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&222) && !heights.contains(&111), "with the flag: {heights:?}");
+        let next = format!("http://127.0.0.1:{port}/next");
+        assert_eq!(hop_summary(&result), Some(vec![(next.clone(), Some(200), true)]));
+
+        // A timer's navigation, due after the load's timer horizon: only a --follow-wait-ms window finds it. By
+        // default the capture waits for nothing (NAV-FOLLOW-HOME-SCRIPT-NAV R2 on #1849).
+        let late = format!("http://127.0.0.1:{port}/late");
+        let (result, heights) = capture_url("follow-late-nowait", &late, &["--follow-script-navigation", "3"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert_eq!(hop_summary(&result), Some(vec![]), "no wait by default");
+        assert!(heights.contains(&333), "the first document: {heights:?}");
+        let (result, heights) =
+            capture_url("follow-late", &late, &["--follow-script-navigation", "3", "--follow-wait-ms", "6000"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&222), "a timer's navigation: {heights:?}");
+        assert_eq!(hop_summary(&result), Some(vec![(next, Some(200), false)]));
+    }
+
+    /// NAV-FOLLOW-HOME-SCRIPT-NAV (R2 on #1849): following costs a page that does not navigate
+    /// nothing, and the load's work counters are the first document's, read before any follow: a
+    /// followed hop's work (`/next`'s 300k back-edges) is in the hop's own counters, not the load's.
+    #[test]
+    fn following_leaves_a_page_that_does_not_navigate_and_its_counters_alone() {
+        let port = serve_pages(FOLLOW_ROUTES);
+        let busy = format!("http://127.0.0.1:{port}/busy");
+        let units = |r: &CaptureResult| r.script_stats.as_ref().map(|s| s.work_units).unwrap_or(0);
+        let (off, _) = capture_url("busy-off", &busy, &[]);
+        let (on, heights) = capture_url("busy-on", &busy, &["--follow-script-navigation", "3"]);
+        assert_eq!(on.status, "ok", "{:?}", on.error);
+        assert!(heights.contains(&444));
+        assert_eq!(hop_summary(&on), Some(vec![]));
+        assert!(units(&off) < 500_000, "the timer is past the load's horizon: {}", units(&off));
+        assert!(units(&on) < 500_000, "a follow wait ran the timer into the load's counters: {}", units(&on));
+
+        let root = format!("http://127.0.0.1:{port}/");
+        let (followed, _) = capture_url("follow-counters", &root, &["--follow-script-navigation", "3"]);
+        assert_eq!(followed.status, "ok", "{:?}", followed.error);
+        assert!(units(&followed) < 200_000, "the load's counters took in the followed hop: {}", units(&followed));
+        let hops = followed.script_navigations.expect("followed");
+        assert_eq!(hops.len(), 1);
+        let hop_units = serde_json::to_value(&hops[0]).unwrap().get("work_units").and_then(|v| v.as_u64());
+        assert!(hop_units.is_some_and(|u| u >= 300_000), "a hop carries its own counters: {hop_units:?}");
+    }
+
+    /// IN-SITE-NAV-SWEEP: what a click does, recorded and not followed. A plain link's click
+    /// reports the link to follow (`navigate`); a link whose handler cancels it and sets
+    /// `location` reports the script's navigation (`navigation_requested`), after a `live` step;
+    /// `eval` steps return what the page script returned; a `--url` load reports `load_ms`.
+    /// Both URLs lose their query and fragment unless `--nav-keep-query` (R2 6296971239).
+    #[test]
+    fn a_click_reports_the_navigation_it_starts_without_following_it() {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        const PAGE: &str = "<body style=margin:0>\
+            <a id=plain href='/next?token=t1#top' style='display:block;height:40px'>next</a>\
+            <a id=js href='/ignored' style='display:block;height:40px'>js</a>\
+            <div id=dead style='height:40px'>dead</div>\
+            <script>document.getElementById('js').addEventListener('click', function (e) {\
+              e.preventDefault(); setTimeout(function () { location.href = '/by-script?sid=s1#x'; }, 50); });</script></body>";
+        const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
+        let port = serve_pages(ROUTES);
+        let url = format!("http://127.0.0.1:{port}/");
+        let run_with = |actions: &str, extra: &[&str]| {
+            let mut argv = vec!["parity-capture", "--url", url.as_str(), "--actions", actions];
+            argv.extend_from_slice(extra);
+            let args = Args::try_parse_from(argv).unwrap();
+            run_capture(&args)
+        };
+        let run = |actions: &str| run_with(actions, &[]);
+        let result = run(r##"[{"type":"eval","text":"String(document.links.length)"},{"type":"click","selector":"#plain"}]"##);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(result.load_ms.is_some_and(|ms| ms > 0.0));
+        let steps = result.action_results.as_ref().unwrap();
+        assert_eq!(steps[0].value.as_deref(), Some("String(\"2\")"));
+        assert_eq!(steps[1].navigate.as_deref(), Some(format!("http://127.0.0.1:{port}/next").as_str()));
+        assert_eq!(result.navigation_requested, None);
+
+        let result = run(r##"[{"type":"click","selector":"#js"},{"type":"live","ms":400}]"##);
+        let steps = result.action_results.as_ref().unwrap();
+        assert_eq!(steps[0].navigate, None, "the handler cancelled the link");
+        assert_eq!(steps[1].status, "ok", "{:?}", steps[1].error);
+        let asked = result.navigation_requested.expect("the handler's navigation");
+        assert_eq!(asked.url, format!("http://127.0.0.1:{port}/by-script"));
+
+        // The sweep follows them, so it asks for them whole.
+        let kept = run_with(r##"[{"type":"click","selector":"#plain"}]"##, &["--nav-keep-query"]);
+        assert_eq!(
+            kept.action_results.as_ref().unwrap()[0].navigate.as_deref(),
+            Some(format!("http://127.0.0.1:{port}/next?token=t1#top").as_str())
+        );
+        let kept = run_with(r##"[{"type":"click","selector":"#js"},{"type":"live","ms":400}]"##, &["--nav-keep-query"]);
+        assert_eq!(kept.navigation_requested.expect("asked").url, format!("http://127.0.0.1:{port}/by-script?sid=s1#x"));
+
+        let result = run(r##"[{"type":"click","selector":"#dead"},{"type":"live","ms":100}]"##);
+        assert_eq!(result.action_results.as_ref().unwrap()[0].navigate, None);
+        assert_eq!(result.navigation_requested, None);
+    }
 
     #[test]
     fn a_live_run_fires_no_timer_or_frame_after_load_ahead_of_real_time() {
@@ -3096,13 +3766,58 @@ mod tests {
         assert_eq!(most.live_turn_budget_ms, 3_600_000);
     }
 
+    /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its replays, census, the gate) stops
+    /// a running script where the app does (its 30 s stop and live turn budget), unless
+    /// `--no-interrupt-scripts`. Its load budget stays in units of work (CAPTURE-SCRIPT-BUDGET),
+    /// so whether a later script runs does not depend on the machine. An explicit
+    /// `--interrupt-scripts` (stress, the board's app-budget arm) keeps the app's wall-clock load
+    /// budget, as before. An `--html-file` capture does not interrupt unless asked.
     #[test]
-    fn a_running_script_is_stopped_at_the_budget_only_with_the_flag() {
-        assert!(!capture_config(&parsed(&[]), None).interrupt_scripts_at_budget);
-        assert!(!capture_config(&parsed(&["--script-budget-ms", "60000"]), None).interrupt_scripts_at_budget);
-        let config = capture_config(&parsed(&["--interrupt-scripts"]), None);
+    fn a_url_capture_stops_a_running_script_by_default() {
+        let app = EngineConfig::default().live_turn_budget_ms;
+        let config = capture_config(&parsed(&[]), None);
         assert!(config.interrupt_scripts_at_budget);
+        assert_eq!(config.live_script_stop_ms, Some(rustkit_engine::LIVE_SCRIPT_STOP_MS));
+        assert_eq!(config.live_turn_budget_ms, app);
         assert_eq!(config.script_budget_ms, 5_000);
+        assert_eq!(config.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+        assert!(capture_config(&parsed(&["--script-budget-ms", "60000"]), None).interrupt_scripts_at_budget);
+
+        let off = capture_config(&parsed(&["--no-interrupt-scripts"]), None);
+        assert!(!off.interrupt_scripts_at_budget);
+        assert_eq!(off.live_script_stop_ms, None);
+        assert_eq!(off.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+
+        let explicit = capture_config(&parsed(&["--interrupt-scripts"]), None);
+        assert!(explicit.interrupt_scripts_at_budget);
+        assert_eq!(explicit.script_budget_unit_ns, None, "the app's wall-clock load budget");
+        assert_eq!(explicit.live_script_stop_ms, Some(rustkit_engine::LIVE_SCRIPT_STOP_MS), "the app's stop");
+
+        let file = Args::try_parse_from(["parity-capture", "--html-file", "a.html"]).unwrap();
+        assert!(!capture_config(&file, None).interrupt_scripts_at_budget);
+        assert!(Args::try_parse_from(["parity-capture", "--url", "http://a/", "--interrupt-scripts", "--no-interrupt-scripts"]).is_err());
+    }
+
+    /// REPLAY-INTERRUPT-DEFAULT (REPLAY-DRAW-MEM): a page whose script never ends (wordpress's
+    /// logo bar under display:none, a loop whose step is 0) ends its capture, bounded by the app's
+    /// stop, where it used to run until the capture was killed. Each outer turn is under the
+    /// loop-iteration limit, so nothing else stops it.
+    #[test]
+    fn an_endless_page_loop_ends_bounded() {
+        const PAGE: &str = "<body><p id=before>before</p><script>var n = 0; \
+            for (;;) { for (var i = 0; i < 100000; i++) { n++; } }</script><p>after</p></body>";
+        const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
+        let port = serve_pages(ROUTES);
+        let url = format!("http://127.0.0.1:{port}/");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
+            let _ = tx.send(run_capture(&args));
+        });
+        // The app's stop (30 s) and the rest of the capture, with room for a loaded machine.
+        let limit = std::time::Duration::from_millis(rustkit_engine::LIVE_SCRIPT_STOP_MS + 60_000);
+        let result = rx.recv_timeout(limit).expect("the capture ended");
+        assert_eq!(result.status, "ok", "{:?}", result.error);
     }
 
     #[test]
@@ -3782,15 +4497,57 @@ p { height: 300px; margin: 0 } #bar { position: fixed; left: 0; right: 0; bottom
             layout.to_str().unwrap(),
         ])
         .unwrap();
-        let began = Instant::now();
         let result = run_capture(&args);
-        let took = began.elapsed();
         assert_eq!(result.status, "ok", "{:?}", result.error);
         let dumped = fs::read_to_string(&layout).unwrap();
         assert!(dumped.contains("revealed-by-timer"), "the timer never ran: {}", &dumped[..dumped.len().min(400)]);
-        // The settle is 5 s of virtual time: a plain capture of a page with nothing to wait for must not
-        // spend 5 s of real time on it (every board capture would).
-        assert!(took < Duration::from_millis(3_000), "a plain capture took {took:?}: the settle waited in real time");
+        // The real settle too waited for nothing, and ran its whole span unless the machine was too slow for it.
+        let stats = result.settle_stats.expect("a stepped capture reports its settle");
+        assert_eq!(stats.wait_ms, 0, "{stats:?}");
+        assert!(stats.cut_short || stats.virtual_ms == STEPPED_SETTLE_MS, "{stats:?}");
+    }
+
+    /// A settle on a clock that moves only when a turn costs time (`turn_ms`) or the settle sleeps, each
+    /// sleep lasting `sleep_factor` times what was asked. `open`: a request that never answers is open.
+    /// Returns the stats and the time slept.
+    fn settle_on_a_fake_clock(turn_ms: u64, sleep_factor: u32, open: bool) -> (SettleStats, Duration) {
+        let clock = std::cell::Cell::new(Duration::ZERO);
+        let slept = std::cell::Cell::new(Duration::ZERO);
+        let stats = settle_loop(
+            SETTLE_REAL_BUDGET,
+            &|| clock.get(),
+            &|d| {
+                clock.set(clock.get() + d * sleep_factor);
+                slept.set(slept.get() + d * sleep_factor);
+            },
+            &mut |_| {
+                clock.set(clock.get() + Duration::from_millis(turn_ms));
+                SettleTurn { in_flight: open as usize, relaid_out: false, timers_ran: 0 }
+            },
+        );
+        (stats, slept.get())
+    }
+
+    /// The settle is 5 s of virtual time: a page with nothing to wait for must not spend 5 s of real time on
+    /// it (every board capture would). With turns that cost nothing, it takes no time and never sleeps.
+    #[test]
+    fn a_settle_with_nothing_to_wait_for_takes_only_its_turns() {
+        let (stats, slept) = settle_on_a_fake_clock(0, 1, false);
+        assert_eq!((stats.virtual_ms, stats.wall_ms, slept), (STEPPED_SETTLE_MS, 0, Duration::ZERO), "{stats:?}");
+        assert!(!stats.cut_short, "{stats:?}");
+        let (stats, slept) = settle_on_a_fake_clock(10, 1, false);
+        assert_eq!((stats.wall_ms, slept), (10 * stats.turns as u64, Duration::ZERO), "{stats:?}");
+    }
+
+    /// The wait for an open request is capped in the time it really took, not counted in nominal sleeps
+    /// (R1 on #1104: a 5 ms sleep lasts about 15 ms on Windows, so 600 of them were 9 s, not 3 s).
+    #[test]
+    fn the_settles_request_wait_is_capped_in_real_time_once() {
+        for sleep_factor in [1, 3] {
+            let (stats, slept) = settle_on_a_fake_clock(0, sleep_factor, true);
+            assert!(slept >= REQUEST_WAIT_CAP && slept < REQUEST_WAIT_CAP + REQUEST_WAIT * sleep_factor, "{slept:?} {stats:?}");
+            assert_eq!((stats.virtual_ms, stats.held_open), (STEPPED_SETTLE_MS, 1), "{stats:?}");
+        }
     }
 
     /// An `--animations` capture runs on the real clock, so its settle is a real 5000 ms live phase (live
@@ -3923,10 +4680,9 @@ Connection: close
         );
     }
 
-    /// The settle's wait for an open request is capped in real time, measured, not counted in nominal
-    /// sleeps (R1 on #1104: a 5 ms sleep lasts about 15 ms on Windows, so 600 of them were 9 s, not 3 s).
-    /// A request that never answers (a long poll, an event stream) costs the cap once, and the result
-    /// says how many were still open, as a count.
+    /// A request that never answers (a long poll, an event stream) does not hold the capture, and the
+    /// result says how many were still open, as a count. What the wait costs is
+    /// `the_settles_request_wait_is_capped_in_real_time_once`.
     #[test]
     fn a_request_that_never_answers_costs_the_settle_its_cap_once_and_is_counted() {
         let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -3963,13 +4719,9 @@ Connection: close
         });
         let url = format!("http://127.0.0.1:{port}/");
         let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
-        let began = Instant::now();
         let result = run_capture(&args);
-        let took = began.elapsed();
         assert_eq!(result.status, "ok", "{:?}", result.error);
         assert_eq!(result.settle_held_open, Some(1), "the open request is not counted");
-        // The 3 s cap, the load and the stepped rest of the settle; 9 s of nominal sleeps fails it.
-        assert!(took < Duration::from_millis(6_000), "the settle's cap is not real time: the capture took {took:?}");
     }
 
     /// The settle is bounded in real time as well (batch 74's A/B: github's settle took over 77 s and
@@ -4093,58 +4845,28 @@ Connection: close
 
     /// The settle does not start a turn that would likely end past its budget: it stops when the time spent
     /// plus the slowest turn so far would pass it (R1 LOW on #1104: a turn is not interrupted, so a slow
-    /// one started just inside the budget overran it). Here every turn costs about 900 ms: the sixth
-    /// would start at about 4.5 s and end near 5.4 s, past the 5 s budget.
+    /// one started just inside the budget overran it). Every turn costs 900 ms: the sixth would start at
+    /// 4.5 s and end at 5.4 s, past the 5 s budget.
     #[test]
     fn the_settle_does_not_start_a_turn_that_would_end_past_its_budget() {
-        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
-        use std::io::{BufRead, BufReader};
-        use std::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                std::thread::spawn(move || {
-                    let mut line = String::new();
-                    let mut reader = BufReader::new(stream.try_clone().unwrap());
-                    let _ = reader.read_line(&mut line);
-                    loop {
-                        let mut header = String::new();
-                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
-                            break;
-                        }
-                    }
-                    let body = "<html><body><p>x</p><script>setTimeout(function () { setInterval(function () { var t = Date.now(); while (Date.now() - t < 900) {} }, 16); }, 4990);</script></body></html>";
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                });
-            }
-        });
-        let url = format!("http://127.0.0.1:{port}/");
-        let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
-        let result = run_capture(&args);
-        assert_eq!(result.status, "ok", "{:?}", result.error);
-        let stats = result.settle_stats.clone().expect("a stepped capture reports its settle");
-        assert!(stats.cut_short, "{stats:?}");
-        assert!(
-            stats.wall_ms <= SETTLE_REAL_BUDGET.as_millis() as u64,
-            "a turn started that ended past the budget: {stats:?}"
-        );
+        let (stats, _) = settle_on_a_fake_clock(900, 1, false);
+        assert_eq!((stats.cut_short, stats.turns, stats.wall_ms), (true, 5, 4_500), "{stats:?}");
     }
 
     /// CAPTURE-SCRIPT-BUDGET: whether a page's later scripts run must not depend on how fast the
     /// machine is. Walmart (2026-11-26, offline HAR): its scripts took 3.7 s on an idle machine, so
     /// its header scripts ran, and 5.3 to 11 s with the memo off or every core busy, so they were
     /// over the 5 s budget and its frame changed. Here both pages run the same script, 40 regular
-    /// expression tests, then a second script. On `/heavy` each test backtracks through millions of
-    /// steps (`^(a+)+b` on a run of `a`s), so the first script takes far longer in real time for the
+    /// expression tests, then a second script. On `/heavy` each test backtracks through hundreds of
+    /// thousands of steps (`^(a+)+b` on a run of `a`s), so the first script takes far longer in real time for the
     /// same units of work (the regular expression engine runs no interrupt check, so a test is one
     /// unit however long it runs), as a slower or busier machine takes longer for the same page. The second script runs on both. (The layouts a script forces are
     /// counted work, by the elements they lay out, so they cannot stand in for a slow machine.)
+    ///
+    /// The heavy script is kept far under `script_budget_wall_backstop_ms` (10 s of real time), which
+    /// ends the load's scripts whatever their units: with 22 `a`s it took 10.9 s at load 65 and met it.
+    /// The last capture charges real time, as before the fix: there the second script must not run, or
+    /// the heavy script was too quick to show anything.
     #[test]
     fn whether_a_later_script_runs_does_not_depend_on_how_long_the_earlier_one_took() {
         use std::io::{BufRead, BufReader};
@@ -4164,7 +4886,7 @@ Connection: close
                             break;
                         }
                     }
-                    let run = "a".repeat(if line.contains("/heavy") { 22 } else { 1 });
+                    let run = "a".repeat(if line.contains("/heavy") { 18 } else { 1 });
                     let body = format!(
                         "<html><body><p>alive</p><script>var w = 0; for (var i = 0; i < 40; i++) {{ if (/^(a+)+b/.test('{run}')) w++; }}</script><script>document.title = 'second script ran';</script></body></html>"
                     );
@@ -4177,18 +4899,21 @@ Connection: close
             }
         });
         let mut took = Vec::new();
-        for page in ["light", "heavy"] {
+        for (page, by_real_time, want) in [("light", false, (2, 0)), ("heavy", false, (2, 0)), ("heavy", true, (1, 1))] {
             let url = format!("http://127.0.0.1:{port}/{page}");
-            let args =
-                Args::try_parse_from(["parity-capture", "--url", url.as_str(), "--script-budget-ms", "300"]).unwrap();
+            let mut args = vec!["parity-capture", "--url", url.as_str(), "--script-budget-ms", "20"];
+            if by_real_time {
+                args.push("--script-budget-wall");
+            }
+            let args = Args::try_parse_from(args).unwrap();
             let result = run_capture(&args);
             assert_eq!(result.status, "ok", "{page}: {:?}", result.error);
             let stats = result.script_stats.as_ref().expect("a URL capture reports its scripts");
             took.push((page, stats.elapsed_ms));
             assert_eq!(
                 (stats.ran, stats.over_budget),
-                (2, 0),
-                "{page}: the second script's fate depended on the first one's real time ({took:?})"
+                want,
+                "{page}, charged by real time: {by_real_time}: the second script's fate ({took:?})"
             );
         }
     }
@@ -4622,6 +5347,140 @@ Connection: close
             .execute_script(view, "String(document.body.getAttribute('data-k'))")
             .unwrap_or_default();
         assert!(seen.contains("csF"), "Meta+Shift+F reached the page as a modifier chord: {seen}");
+    }
+
+    // EVERYDAY-TASKS: a user scrolls with the wheel, not `scrollTo`. `scroll` sends wheel events at the
+    // viewport's centre through the engine's wheel path, by `delta_y` or until the page stops moving
+    // (`text: "end"`). Run by `cargo test -p parity-capture`.
+    #[test]
+    fn a_scroll_action_wheels_by_a_delta_or_to_the_end() {
+        let tall = "<html><body style=\"margin:0\"><div style=\"height:3000px\"></div></body></html>";
+        let (mut engine, view) = board_view(tall);
+        let actions = parse_actions(r#"[{"type":"scroll","delta_y":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions(&mut engine, view, &actions, None, &mut result);
+        let res = &result.action_results.as_ref().expect("action results")[0];
+        assert_eq!(res.status, "ok", "scroll is an action: {res:?}");
+        let y = engine.execute_script(view, "String(window.scrollY)").unwrap_or_default();
+        assert!(y.contains("300"), "a 300 px wheel scrolled 300 px: {y}");
+
+        let actions = parse_actions(r#"[{"type":"scroll","text":"end"}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions(&mut engine, view, &actions, None, &mut result);
+        let at_end = engine
+            .execute_script(view, "String(window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2)")
+            .unwrap_or_default();
+        assert!(at_end.contains("true"), "wheeled to the end: {at_end} {:?}", result.action_results);
+    }
+
+    // EVERYDAY-TASKS: Back and Forward through the engine's own session history (not `history.back()`).
+    #[test]
+    fn back_and_forward_actions_walk_the_session_history() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(8) {
+                let mut s = stream;
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = format!("<html><body><p id=\"p\">{path}</p></body></html>");
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let (mut engine, view) = board_view("<html><body></body></html>");
+        for page in ["/a", "/b"] {
+            let url = url::Url::parse(&format!("http://127.0.0.1:{port}{page}")).expect("url");
+            rt.block_on(engine.load_url(view, url)).expect("load");
+        }
+        let path = |engine: &mut rustkit_engine::Engine| {
+            engine.execute_script(view, "String(location.pathname)").unwrap_or_default()
+        };
+        assert!(path(&mut engine).contains("/b"));
+        let actions = parse_actions(r#"[{"type":"back","ms":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        let res = &result.action_results.as_ref().expect("action results")[0];
+        assert_eq!(res.status, "ok", "back is an action: {res:?}");
+        assert!(path(&mut engine).contains("/a"), "back to /a");
+        let actions = parse_actions(r#"[{"type":"forward","ms":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        assert!(path(&mut engine).contains("/b"), "forward to /b");
+    }
+
+    // EVERYDAY-TASKS: `follow` loads what the user's last step started, as the app does: the link a
+    // click hit, or a navigation the page's script or a form submit asked for. Without it a task that
+    // opens a result could never reach the page it checks.
+    #[test]
+    fn a_follow_action_loads_the_link_a_click_hit_and_a_script_navigation() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(8) {
+                let mut s = stream;
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = match path.as_str() {
+                    "/" => "<html><body style=\"margin:0\"><a id=\"l\" href=\"/b\" style=\"display:block;width:100px;height:40px\">b</a>\
+                            <button id=\"s\" onclick=\"location.href='/c'\" style=\"width:100px;height:40px\">c</button></body></html>".to_string(),
+                    p => format!("<html><body><p>{p}</p></body></html>"),
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let (mut engine, view) = board_view("<html><body></body></html>");
+        let home = url::Url::parse(&format!("http://127.0.0.1:{port}/")).expect("url");
+        let path = |engine: &mut rustkit_engine::Engine| {
+            engine.execute_script(view, "String(location.pathname)").unwrap_or_default()
+        };
+        for (selector, want) in [("#l", "/b"), ("#s", "/c")] {
+            rt.block_on(engine.load_url(view, home.clone())).expect("load");
+            let actions = parse_actions(&format!(
+                r#"[{{"type":"click","selector":"{selector}"}},{{"type":"follow","ms":300}}]"#
+            ))
+            .expect("actions parse");
+            let mut result = CaptureResult::new(&parsed(&[]));
+            execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+            let res = &result.action_results.as_ref().expect("action results")[1];
+            assert_eq!(res.status, "ok", "{selector}: follow is an action: {res:?}");
+            assert!(path(&mut engine).contains(want), "{selector}: followed to {want}");
+        }
+    }
+
+    // #1950 R2: a link whose click the page cancelled (`preventDefault`) is not followed: the user's click
+    // went nowhere, so `follow` has nothing to load and the task stays on its page.
+    #[test]
+    fn a_follow_action_does_not_load_a_link_whose_click_was_cancelled() {
+        let (mut engine, view) = board_view(
+            "<html><body style=\"margin:0\"><a id=\"l\" href=\"http://127.0.0.1:9/elsewhere\" \
+             style=\"display:block;width:100px;height:40px\" onclick=\"event.preventDefault()\">x</a></body></html>",
+        );
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let actions = parse_actions(r##"[{"type":"click","selector":"#l"},{"type":"follow","ms":100}]"##).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        let res = &result.action_results.as_ref().expect("action results")[1];
+        assert_eq!(res.status, "error", "nothing to follow: {res:?}");
+        let href = engine.execute_script(view, "String(location.href)").unwrap_or_default();
+        assert!(!href.contains("elsewhere"), "stayed on the page: {href}");
     }
 
     // A selector list splits on top-level commas only: `:is(a, b)` is one

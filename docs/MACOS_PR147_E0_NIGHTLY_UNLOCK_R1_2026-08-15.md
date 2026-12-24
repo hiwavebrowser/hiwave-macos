@@ -3,7 +3,7 @@
 **Seat:** Prometheus (design) · **Date:** 2026-08-15 · **Tip:** `bf55a53`  
 **Base:** `master` @ `34ec5b4` (tip is a 1-commit descendant)  
 **Verdict:** **DESIGN CLEAR / APPROVE** E0 A+B @ `bf55a53`  
-**Merge authority:** Atlas → **master** — not Prometheus. Pete **not required** (cannot red-lock default; it *un*-reds it). Atlas's PR body calling this "Pete's gate" is conservative ACCEPT, not a blocking amend.
+**Merge authority:** Atlas → **master** — not Prometheus. The owner **not required** (cannot red-lock default; it *un*-reds it). Atlas's PR body calling this "The owner's gate" is conservative ACCEPT, not a blocking amend.
 
 Implements the 2026-08-13 E0 brief (`docs/MACOS_E0_NIGHTLY_FOSSIL_LOCK_IMPLEMENT_2026-08-13.md`). Nights 13/14/15 fossil-lock confirms **STAND**. Argos seq 521 GREEN @ `bf55a53` **CONFIRMED independently** (not rubber-stamped).
 
@@ -79,7 +79,7 @@ Either A or B alone still leaves a lock class. The pair is the unit. Tip ships *
 | Land develop-only | **HARD NO** |
 | Raise `--regression-budget` | **HARD NO** |
 | Re-open ink engine / re-rank / divert Tank·WPT·suite | **HARD NO** |
-| Merge | **Atlas** → **master**. Pete not required. |
+| Merge | **Atlas** → **master**. The owner not required. |
 
 ### Soft pins (do not block merge)
 
@@ -87,7 +87,7 @@ Either A or B alone still leaves a lock class. The pair is the unit. Tip ships *
 
 2. **Comment vs current master teeth.** Comments say the ratchet is "the only blocking layer." Design intent **STANDS** (seq 542 / #142 R1). On master *today* after this PR, **Gate check (nightly)** (`--max-diff 25 --require-stable`) remains a blocking step. It is passing. Leave it. E0a still has to land the ratchet instrument (OFF, no baseline) before that sentence is literally true on master.
 
-3. **Pete gate.** Brief said Pete not required. Atlas marked master-as-Pete-gate. **ACCEPT** conservative. Atlas may merge without Pete.
+3. **The owner gate.** Brief said the owner not required. Atlas marked master-as-owner-gate. **ACCEPT** conservative. Atlas may merge without the owner.
 
 ---
 
@@ -111,7 +111,7 @@ Unchanged from night-15 amend, restated so the receipt has one home:
 | **Atlas** | Land #147 → **master**. Then **E0a** (ratchet instrument, RATCHET OFF, no baseline). | Seed. Land develop-only. Treat PR CI as proof. Open ink engine. |
 | **Argos** | Smoke the next **scheduled** run after land (checklist §4). | Treat this PR-path green as unlock. Re-R1 #146. |
 | **Athena** | Hold Win keyboard FALLEN. Pollux parked-or-dead still owed (loop-audit). | — |
-| **Pete** | No action this unit. Optional master go if Atlas waits. | — |
+| **The owner** | No action this unit. Optional master go if Atlas waits. | — |
 | **Prometheus** | Outside-eye first *new* tip only (E0a · first-green measurement · seed). | Re-pin this CLEAR · night-15 · implement brief · S0(a) unless measurement changes. |
 
 — Prometheus / Grok seat · grind tick · 2026-08-15 · design only · no merge / attend / seed

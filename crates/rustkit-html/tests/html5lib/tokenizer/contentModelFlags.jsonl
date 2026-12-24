@@ -1,0 +1,14 @@
+{"initialStates":["PLAINTEXT state"],"lastStartTag":"plaintext","input":"<head>&body;","output":[["Character","<head>&body;"]]}
+{"initialStates":["PLAINTEXT state"],"lastStartTag":"plaintext","input":"</plaintext>&body;","output":[["Character","</plaintext>&body;"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo</xmp>","output":[["Character","foo"],["EndTag","xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo</xMp>","output":[["Character","foo"],["EndTag","xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo</xmp ","output":[["Character","foo"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo</xmp","output":[["Character","foo</xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo</xmp/","output":[["Character","foo"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo</xmp<","output":[["Character","foo</xmp<"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"</foo>bar</xmp>","output":[["Character","</foo>bar"],["EndTag","xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"</xmp</xmp</xmp>","output":[["Character","</xmp</xmp"],["EndTag","xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"</foo>bar</xmpaar>","output":[["Character","</foo>bar</xmpaar>"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo</xmp></baz>","output":[["Character","foo"],["EndTag","xmp"],["EndTag","baz"]]}
+{"initialStates":["RAWTEXT state"],"lastStartTag":"xmp","input":"&foo;","output":[["Character","&foo;"]]}
+{"initialStates":["RCDATA state"],"lastStartTag":"textarea","input":"&lt;","output":[["Character","<"]]}

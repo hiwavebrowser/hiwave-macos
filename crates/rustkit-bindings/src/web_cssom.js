@@ -46,15 +46,21 @@
     // ---- Lexing: comments out; split at a top-level character, skipping
     // strings and anything nested in (), [] or {}.
     function stripComments(s) {
-        var out = '', q = null;
+        if (s.indexOf('/*') < 0) return s;
+        var out = [], from = 0, q = null;   // whole pieces: `out += c` copies all of `out` each time
         for (var i = 0; i < s.length; i++) {
             var c = s[i];
-            if (q) { out += c; if (c === '\\') out += s[++i] || ''; else if (c === q) q = null; continue; }
-            if (c === '"' || c === "'") { q = c; out += c; continue; }
-            if (c === '/' && s[i + 1] === '*') { var e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 1; continue; }
-            out += c;
+            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '"' || c === "'") { q = c; continue; }
+            if (c === '/' && s[i + 1] === '*') {
+                out.push(s.slice(from, i));
+                var e = s.indexOf('*/', i + 2);
+                from = e < 0 ? s.length : e + 2;
+                i = from - 1;
+            }
         }
-        return out;
+        out.push(s.slice(from));
+        return out.join('');
     }
     function splitTop(s, sep) {
         var parts = [], depth = 0, q = null, start = 0;
@@ -91,8 +97,8 @@
             var name = d.slice(0, i).trim(), value = d.slice(i + 1).trim(), important = false;
             if (!name) return;
             if (name.slice(0, 2) !== '--') name = name.toLowerCase();
-            var m = /\s*!\s*important\s*$/i.exec(value);
-            if (m) { important = true; value = value.slice(0, m.index); }
+            var m = /!\s*important$/i.exec(value);
+            if (m) { important = true; value = value.slice(0, m.index).trimEnd(); }
             setDecl(out, name, value, important);
         });
         return out;
@@ -150,18 +156,19 @@
         var target = Object.create(RuleStyle.prototype), st;
         Object.defineProperty(target, DECLS, { value: decls });
         Object.defineProperty(target, RULE, { value: rule });
-        st = new Proxy(target, {
+        var h = __rk.styleTraps({
             get: function (t, p) {
-                if (typeof p !== 'string' || p in t) return Reflect.get(t, p, st);
+                if (typeof p !== 'string' || (p in t && !h.named(t, p))) return Reflect.get(t, p, st);
                 if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
                 return t.getPropertyValue(cssName(p));
             },
             set: function (t, p, v) {
-                if (typeof p !== 'string' || p in t) return Reflect.set(t, p, v, st);
+                if (typeof p !== 'string' || (p in t && !h.named(t, p))) return Reflect.set(t, p, v, st);
                 t.setProperty(cssName(p), v);
                 return true;
             }
-        });
+        }, function (t) { return t[DECLS].length; }, function (t, i) { return t[DECLS][i].name; });
+        st = new Proxy(target, h);
         return st;
     }
 
@@ -178,20 +185,21 @@
     getter(CSSRule.prototype, 'parentStyleSheet', function () { return this._sheet; });
     getter(CSSRule.prototype, 'parentRule', function () { return null; });
     getter(CSSStyleRule.prototype, 'selectorText', function () { return this._selector; }, function (v) {
-        // Consume whole strings and escapes before collapsing CSS whitespace.
-        var tokens = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\\(?:[\da-fA-F]{1,6}[\t\n\f\r ]?|[\s\S])|\/\*[\s\S]*?\*\/|[\t\n\f\r ]+|./g;
-        var text = '', space = false, comment = false;
+        // Consume whole strings and escapes before collapsing CSS whitespace. A comment not closed runs to the end.
+        var tokens = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\\(?:[\da-fA-F]{1,6}[\t\n\f\r ]?|[\s\S])|\/\*[\s\S]*?(?:\*\/|$)|[\t\n\f\r ]+|./g;
+        var text = [], last = '', space = false, comment = false;
         for (var token of String(v).match(tokens) || []) {
             if (token.slice(0, 2) === '/*') { comment = true; continue; }
             if (/^[\t\n\f\r ]/.test(token)) { space = true; continue; }
             // A comment ends a token. Do not join two name tokens into one.
-            if (comment && !space && /[\w-]$/.test(text) && /^[\w-]/.test(token)) return;
-            if (space && text) text += ' ';
-            text += token;
+            if (comment && !space && last && /[\w-]/.test(last) && /^[\w-]/.test(token)) return;
+            if (space && last) text.push(' ');
+            text.push(token);
+            last = token[token.length - 1];
             space = false;
             comment = false;
         }
-        v = text;
+        v = text.join('');
         if (!v || /[{};]/.test(v)) return;
         this._selector = v; this._raw = null; changed(this._sheet);
     });
@@ -291,24 +299,24 @@
         }
         return sheet;
     }
-    // A <style>'s wrapper the element no longer owns (its children changed,
-    // or it or an ancestor was inserted or removed since: a new generation).
+    // A wrapper the element no longer owns (a style's children changed,
+    // a link's sheet was replaced, or the owner or its ancestor moved).
     // Chromium makes a new CSSStyleSheet then; the old object keeps its
     // rules, owns no node, and its disabled flag and rule edits reach
     // nothing. Marked the first time anyone asks, so a wrapper held across
     // the change is inert even before `.sheet` is read again.
     function stale(sheet) {
-        if (!isStyle(sheet)) return false;
+        if (!isStyle(sheet) && !isLink(sheet)) return false;
         if (!sheet._detached && sheet._gen !== sheetGeneration(sheet._owner)) sheet._detached = true;
         return !!sheet._detached;
     }
     // A <style>'s rules follow its text: reparse when script changed it.
     // A stale wrapper keeps the rules it had.
-    function sync(sheet) {
-        if (isStyle(sheet) && !sheet._detached) {
+    function sync(sheet, deferLinkRules) {
+        if (isStyle(sheet) && !stale(sheet)) {
             var text = sheet._owner.textContent || '';
             if (text !== sheet._text) { sheet._text = text; sheet._rules = parseSheet(text, sheet, false); }
-        } else if (isLink(sheet) && typeof __rk.linkSheet === 'function') {
+        } else if (isLink(sheet) && !stale(sheet) && typeof __rk.linkSheet === 'function') {
             // A <link>'s rules follow the sheet it loaded: reparse when the
             // engine published another (a new href, a late arrival).
             var serial = __rk.linkSheet(sheet._owner, false);
@@ -317,8 +325,14 @@
                 sheet._serial = serial;
                 sheet._crossOrigin = !!serial && loaded === null;
                 sheet._text = loaded;
-                sheet._rules = loaded ? parseSheet(loaded, sheet, false) : [];
+                sheet._parsePending = true;
             }
+        }
+        // Listing sheets and toggling disabled do not need the parsed rules.
+        // A later first read can be on an already detached wrapper.
+        if (sheet._parsePending && !deferLinkRules) {
+            sheet._rules = sheet._text ? parseSheet(sheet._text, sheet, false) : [];
+            sheet._parsePending = false;
         }
         fill(sheet._list, sheet._rules);
         return sheet;
@@ -346,10 +360,10 @@
     function sheetGeneration(el) {
         return typeof __rk.sheetGeneration === 'function' ? __rk.sheetGeneration(el) : 0;
     }
-    // A <style>'s sheet.disabled goes to the engine, which leaves that sheet
+    // An owned sheet's disabled flag goes to the engine, which leaves it
     // out of the cascade for as long as it is the one the element owns.
     function publishDisabled(sheet) {
-        if (isStyle(sheet) && typeof __rk.setSheetDisabled === 'function') {
+        if ((isStyle(sheet) || isLink(sheet)) && typeof __rk.setSheetDisabled === 'function') {
             __rk.setSheetDisabled(sheet._owner, !!sheet._disabled);
         }
     }
@@ -399,7 +413,7 @@
     getter(CSSStyleSheet.prototype, 'rules', function () { return readable(sync(this), 'rules')._list; });
     getter(CSSStyleSheet.prototype, 'ownerRule', function () { return null; });
     getter(StyleSheet.prototype, 'type', function () { return 'text/css'; });
-    getter(StyleSheet.prototype, 'ownerNode', function () { return this._detached ? null : (this._owner || null); });
+    getter(StyleSheet.prototype, 'ownerNode', function () { return stale(this) ? null : (this._owner || null); });
     getter(StyleSheet.prototype, 'parentStyleSheet', function () { return null; });
     getter(StyleSheet.prototype, 'href', function () {
         var o = this._owner;
@@ -429,19 +443,19 @@
         sheet._mediaList = list;
         return list;
     }
-    // `disabled` republishes a constructed sheet's adopters, and a <style>'s
-    // flag goes to the engine (for the text the sheet has now).
+    // `disabled` republishes a constructed sheet's adopters. An owned
+    // sheet's flag goes to the engine for the current generation.
     Object.defineProperty(StyleSheet.prototype, 'disabled', {
         get: function () { return !!this._disabled; },
         set: function (v) {
             var was = !!this._disabled;
             this._disabled = !!v;
             if (was === this._disabled) return;
-            if (isStyle(this)) {
+            if (isStyle(this) || isLink(this)) {
                 // A wrapper the element no longer owns keeps its own flag;
                 // the element's current sheet is untouched (Chromium).
                 if (stale(this)) return;
-                sync(this);
+                sync(this, true);
                 publishDisabled(this);
             }
             refreshAdopted(this);
@@ -457,15 +471,21 @@
     }
     function ownSheet(el) {
         if (!el.isConnected || (el.localName === 'link' && !isSheetLink(el))) return null;
+        var generation = sheetGeneration(el);
+        if (generation === null) return null; // future markup or a link awaiting reattachment
         var s = sheets.get(el);
         // New children in a <style>, or a move of it or an ancestor, make a
         // new sheet (CSSOM "update a style block"), enabled, a new object;
         // the old wrapper is detached with the rules it had (Chromium; the
         // identity pin in web_cssom_tests follows this).
-        if (s && el.localName === 'style' && stale(s)) s = null;
+        if (el.localName === 'style' && !/^(text\/css)?$/i.test(el.getAttribute('type') || '')) return null;
+        if (s && stale(s)) s = null;
         if (!s) {
             s = sheetFor(el);
-            if (el.localName === 'style') { s._gen = sheetGeneration(el); sync(s); }
+            s._gen = generation;
+            // Keep this sheet's rules and origin restrictions if a later
+            // href change detaches it before anyone reads cssRules.
+            sync(s, true);
             sheets.set(el, s);
         }
         return s;
@@ -579,43 +599,9 @@
     if (g.ShadowRoot) getter(g.ShadowRoot.prototype, 'adoptedStyleSheets', adoptedGetter, function (v) { setAdopted(this, v); });
 
     // ---- CSS namespace: supports() and escape()
-    // The properties rustkit-engine's apply_style_property has an arm for,
-    // plus the logical properties logical_to_physical maps onto them.
-    // No prototype on either table: a property name is page text (`constructor`, `__proto__`).
-    var PROPS = Object.create(null);
-    ('-webkit-background-clip -webkit-text-fill-color align-content align-items align-self animation animation-delay ' +
-     'animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name ' +
-     'animation-play-state animation-timing-function aspect-ratio background background-clip background-color ' +
-     'background-image background-origin background-position background-repeat background-size border border-bottom ' +
-     'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width ' +
-     'border-color border-end-end-radius border-end-start-radius border-left border-left-color border-left-style ' +
-     'border-left-width border-radius border-right border-right-color border-right-style border-right-width ' +
-     'border-start-end-radius border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
-     'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing clear color ' +
-     'column-count column-gap content display flex flex-basis flex-direction flex-grow flex-shrink flex-wrap float font ' +
-     'font-family font-size font-style font-weight gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows ' +
-     'grid-column grid-column-end grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template ' +
-     'grid-template-areas grid-template-columns grid-template-rows height inset justify-content justify-items ' +
-     'justify-self left letter-spacing line-break line-height margin margin-bottom margin-left margin-right margin-top ' +
-     'max-height max-width min-height min-width object-fit opacity order overflow overflow-wrap overflow-x overflow-y ' +
-     'padding padding-bottom padding-left padding-right padding-top position right rotate row-gap scale text-align ' +
-     'text-decoration text-decoration-color text-decoration-line text-decoration-style text-overflow text-transform top ' +
-     'transform transform-origin transition transition-delay transition-duration transition-property ' +
-     'transition-timing-function translate vertical-align visibility white-space width word-break word-spacing ' +
-     'word-wrap z-index').split(' ').forEach(function (p) { PROPS[p] = true; });
-    ['border-inline', 'border-block'].forEach(function (b) {
-        ['', '-start', '-end'].forEach(function (side) {
-            ['', '-width', '-style', '-color'].forEach(function (part) { PROPS[b + side + part] = true; });
-        });
-    });
-    ['margin', 'padding', 'inset'].forEach(function (b) {
-        ['-inline', '-block'].forEach(function (axis) {
-            ['', '-start', '-end'].forEach(function (side) { PROPS[b + axis + side] = true; });
-        });
-    });
-    // The flow-relative sizes (LOGICAL-SIZE): inline-size is width, and so on.
-    ['inline-size', 'block-size', 'min-inline-size', 'min-block-size', 'max-inline-size', 'max-block-size']
-        .forEach(function (p) { PROPS[p] = true; });
+    // The properties the engine parses: the one list `in` on a style declaration answers from
+    // (STYLE-IN, PARSED_CSS in dom/js/06_inline_style.js).
+    var parsedCssProperty = __rk.parsedCssProperty;
     // Mirrors rustkit-css parse_display.
     function displayOk(v) {
         if (/^(block|inline|inline-block|flex|inline-flex|grid|inline-grid|none)$/.test(v)) return true;
@@ -632,7 +618,7 @@
     // A size: a non-negative length or percentage, a sizing keyword or a function; `auto` for a size
     // and a min size, `none` for a max size (Chrome: CSS.supports('inline-size', 'red') is false).
     var SIZE_FN = /^(calc|min|max|clamp|fit-content|var|env)\(/;
-    var SIZE_LEN = /^(0|\+?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?(px|em|rem|%|ex|ch|lh|rlh|vw|vh|vi|vb|vmin|vmax|[sld]v[whib]|[sld]vmin|[sld]vmax|cq[whib]|cqmin|cqmax|cm|mm|q|in|pt|pc))$/;
+    var SIZE_LEN = /^(0|\+?(\d+(?:\.\d+)?|\.\d+)(e[+-]?\d+)?(px|em|rem|%|ex|ch|lh|rlh|vw|vh|vi|vb|vmin|vmax|[sld]v[whib]|[sld]vmin|[sld]vmax|cq[whib]|cqmin|cqmax|cm|mm|q|in|pt|pc))$/;
     function sizeOk(kind) {
         return function (v) {
             if (SIZE_LEN.test(v) || SIZE_FN.test(v)) return true;
@@ -664,9 +650,13 @@
         value = String(value).trim();
         if (prop.slice(0, 2) === '--') return prop.length > 2 && balanced(value);
         prop = prop.toLowerCase();
-        if (!PROPS[prop] || !value || !balanced(value)) return false;
+        if (!parsedCssProperty(prop) || !value || !balanced(value)) return false;
         value = value.toLowerCase();
         if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value)) return true;
+        // Known only at computed-value time, so any property takes them; iOS 11's `constant()` Chrome
+        // never took (Chrome 148, as @supports in rustkit-cssparser: tools/parity_oracle/css_env_cases.json).
+        if (value.indexOf('var(') >= 0 || value.indexOf('env(') >= 0) return true;
+        if (value.indexOf('constant(') >= 0) return false;
         return VALUES[prop] ? VALUES[prop](value) : true;
     }
     // <supports-condition>: not X | X (and X)* | X (or X)*, X in parentheses
@@ -683,8 +673,14 @@
             else if (c === '(') depth++;
             else if (c === ')') depth--;
             else if (depth === 0 && /\s/.test(c)) {
-                var w = /^\s+(and|or)\s+/i.exec(s.slice(i));
-                if (w) { parts.push(s.slice(start, i)); ops.push(w[1].toLowerCase()); i += w[0].length - 1; start = i + 1; }
+                var at = i, word;
+                while (at < s.length && /\s/.test(s[at])) at++;
+                word = /^(and|or)\s/i.exec(s.slice(at, at + 4));
+                if (!word) { i = at - 1; continue; }
+                parts.push(s.slice(start, i)); ops.push(word[1].toLowerCase());
+                at += word[0].length;
+                while (at < s.length && /\s/.test(s[at])) at++;
+                i = at - 1; start = at;
             }
         }
         parts.push(s.slice(start));

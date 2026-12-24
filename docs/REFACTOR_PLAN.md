@@ -1,6 +1,7 @@
 # RustKit refactor plan
 
-**Status:** approved by Pete 2026-09-23 · **Author seat:** a dedicated Grok agent (not Prometheus) · **Reviewers:** Prometheus (R1) + Cursor R2 gate bot · **Merger:** Prometheus
+**Status:** approved by owner 2026-09-23 · **Author seat:** a dedicated Grok agent (not Prometheus) · **Reviewers:** Prometheus (R1) + Cursor R2 gate bot · **Merger:** Prometheus  
+**2026-12 execution plan & module map:** See [`docs/plans/MONOLITH_SPLIT_AND_FLAGS_2026-12.md`](plans/MONOLITH_SPLIT_AND_FLAGS_2026-12.md) for the active monolith split (`rustkit-layout`, `rustkit-bindings/dom`, `rustkit-engine`) and feature-flag retirement roadmap.
 
 ## Goal
 
@@ -54,7 +55,7 @@ Moves of thousands of lines conflict with every open PR. Refactoring runs only
 in a **window**:
 
 - Opens when the open-PR queue on the target crate is **empty or ≤ 2**, and
-  Pete or Atlas declares it on the exchange.
+  The owner or Atlas declares it on the exchange.
 - The real-site trench (`com.alephnull.trench-realsite`) is **paused** for the
   window: `launchctl bootout gui/$(id -u)/com.alephnull.trench-realsite`,
   re-bootstrap after.

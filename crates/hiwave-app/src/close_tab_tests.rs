@@ -26,11 +26,27 @@ mod tab_shortcut_tests;
 mod history_markup_tests;
 // M1f: Escape in the address bar stops or reverts; it never closes the sidebar.
 mod address_bar_escape_tests;
+// NEWTAB-URL-NO-LOAD: a new tab's address bar has the keyboard.
+mod new_tab_focus_tests;
+// CRASH-REPORTS: the notice after a crash.
+mod crash_notice_tests;
+// WEB-STORAGE-ORIGIN (#1839 R2): sessionStorage is the tab's, not the content view's.
+mod session_storage_tab_tests;
+// The shield badge: the shown page's blocked requests.
+mod shield_count_tests;
+// Per-site shield exceptions from the shield button's panel.
+mod shield_panel_tests;
+// The toolbar's panels open under the toolbar, inside the window.
+mod toolbar_panel_tests;
+// COOKIE-LOCK: the bar about the saved cookies.
+mod cookie_notice_tests;
 
 /// chrome.html on a headless engine view, as the app's chrome view.
 struct HeadlessChrome {
     engine: RefCell<Engine>,
     view: EngineViewId,
+    /// How many times the app gave the chrome the keyboard (`take_keyboard`).
+    keyboard_taken: std::cell::Cell<usize>,
 }
 
 impl ChromeUi for HeadlessChrome {
@@ -41,7 +57,10 @@ impl ChromeUi for HeadlessChrome {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
-    fn place(&self, _rect: wry::Rect) {}
+    fn place(&self, _rect: crate::Rect) {}
+    fn take_keyboard(&self) {
+        self.keyboard_taken.set(self.keyboard_taken.get() + 1);
+    }
 }
 
 impl HeadlessChrome {
@@ -104,7 +123,7 @@ impl App {
         };
         let state = Arc::new(Mutex::new(AppState::new(config).expect("app state")));
 
-        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let mut engine = Engine::new(EngineConfig::as_the_app()).expect("engine");
         let view = engine
             .create_headless_view(Bounds::new(0, 0, 1280, 120))
             .expect("view");
@@ -113,7 +132,7 @@ impl App {
         engine
             .execute_script(view, "window.__clockMs = 0; window.__hiwaveStateClock = function () { return window.__clockMs; };")
             .expect("clock");
-        let chrome = HeadlessChrome { engine: RefCell::new(engine), view };
+        let chrome = HeadlessChrome { engine: RefCell::new(engine), view, keyboard_taken: std::cell::Cell::new(0) };
         for _ in 0..40 {
             chrome.frame();
         }

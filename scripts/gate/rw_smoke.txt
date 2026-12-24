@@ -1,4 +1,4 @@
-# The real-window SMOKE set: one pass per batch (config rw_set = "smoke"; Pete, 2026-12-01). The full suite (63 checks,
+# The real-window SMOKE set: one pass per batch (config rw_set = "smoke"; the owner, 2026-12-01). The full suite (63 checks,
 # two passes) runs nightly on Aftermath. Picked on coverage and on what the per-batch runs have caught: in 99 full passes
 # over batches 60-158 the only non-blocked FAILs were i0a_close / i0a_layout (batch 71, input-to-paint timing) and the
 # flakes h2 (FLK-RW-SIDEPANEL-RESIZE) and e3_cut_copy (pasteboard); i0a_script caught #666's blocker in October.
@@ -14,3 +14,4 @@ h2              the page hears resize when the window and side panel change widt
 e4_contextmenu  a right-click opens the page's context menu (the chrome/page split over the page)
 e9_redirect     a redirect loads its target in the window (network + navigation path)
 h19_spin        a long script keeps the window responsive (spin, frame delivery while busy)
+w1_post_new_tab a target=_blank POST form sends exactly one POST, plain and with a quick tab switch, flag off and on (#2170)

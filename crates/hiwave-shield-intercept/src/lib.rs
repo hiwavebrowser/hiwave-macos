@@ -14,22 +14,27 @@
 
 
 use hiwave_shield::ResourceType as ShieldResourceType;
+use hiwave_shield::SiteExceptions;
 use url::Url;
 use rustkit_net::{BlockReason, InterceptAction, InterceptHandler, Request, RequestDestination};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use tracing::{debug, trace};
 
 /// Thread-safe adapter that implements rustkit-net's InterceptHandler.
 pub struct ShieldInterceptHandler {
     /// Whether blocking is enabled.
     enabled: Arc<AtomicBool>,
-    /// Counter for blocked requests.
+    /// Requests blocked on this view's current page: a committed top-level page starts it again.
     blocked_count: Arc<AtomicU64>,
     /// Per-destination attempted/blocked census.
     census: Arc<ShieldCensus>,
     /// Callback to notify when a request is blocked (for UI updates).
     on_blocked: Option<Box<dyn Fn(&str) + Send + Sync>>,
+    /// Sites the user allowed (the app's list, shared by every view).
+    exceptions: Option<SiteExceptions>,
+    /// The site of this view's committed top-level page (`top_level_committed`).
+    top_site: RwLock<Option<String>>,
 }
 
 impl ShieldInterceptHandler {
@@ -44,6 +49,8 @@ impl ShieldInterceptHandler {
             blocked_count: Arc::new(AtomicU64::new(0)),
             census: Arc::new(ShieldCensus::default()),
             on_blocked: None,
+            exceptions: None,
+            top_site: RwLock::new(None),
         }
     }
 
@@ -57,7 +64,36 @@ impl ShieldInterceptHandler {
             blocked_count,
             census: Arc::new(ShieldCensus::default()),
             on_blocked: None,
+            exceptions: None,
+            top_site: RwLock::new(None),
         }
+    }
+
+    /// Create with a shared counter and a shared on/off switch: the Settings "shield" switch, which
+    /// turns blocking off and on in a live view (SHIELD-SETTING-UNWIRED).
+    pub fn with_counter_and_switch(blocked_count: Arc<AtomicU64>, enabled: Arc<AtomicBool>) -> Self {
+        Self {
+            enabled,
+            ..Self::with_counter(blocked_count)
+        }
+    }
+
+    /// Allow every request of a page whose top-level site is in `exceptions` (per-site shield
+    /// exceptions). The list is shared: the app's edits reach a live view.
+    pub fn with_site_exceptions(mut self, exceptions: SiteExceptions) -> Self {
+        self.exceptions = Some(exceptions);
+        self
+    }
+
+    /// The site of this view's committed top-level page, if it is a web page.
+    pub fn top_site(&self) -> Option<String> {
+        self.top_site.read().ok().and_then(|s| s.clone())
+    }
+
+    /// Whether the page this view shows is on a site the user excepted.
+    fn page_is_excepted(&self) -> bool {
+        let Some(exceptions) = &self.exceptions else { return false };
+        self.top_site().is_some_and(|site| exceptions.contains_site(&site))
     }
 
     /// Set whether blocking is enabled.
@@ -179,6 +215,15 @@ impl ShieldInterceptHandler {
 }
 
 impl InterceptHandler for ShieldInterceptHandler {
+    fn top_level_committed(&self, url: &Url) {
+        // The badge counts the shown page's blocks. Not at the request: a load that fails leaves
+        // the old page shown.
+        self.blocked_count.store(0, Ordering::Relaxed);
+        if let Ok(mut site) = self.top_site.write() {
+            *site = hiwave_shield::site_of_url(url);
+        }
+    }
+
     fn intercept(&self, request: &Request) -> InterceptAction {
         trace!(host = %rustkit_net::origin_for_log(&request.url), "Shield checking request");
 
@@ -202,6 +247,11 @@ impl InterceptHandler for ShieldInterceptHandler {
         // refusing navigations. (Per-site deny of navigations is product
         // policy above this layer, not a filter-list outcome.)
         if dest == RequestDestination::Document {
+            return InterceptAction::Allow;
+        }
+
+        // The user allowed this page's site: everything it loads goes through, iframes included.
+        if self.page_is_excepted() {
             return InterceptAction::Allow;
         }
 
@@ -265,6 +315,25 @@ static READY: AtomicBool = AtomicBool::new(false);
 
 /// The worker builds its engine naming matched rules (see [`name_matched_rules`]).
 static NAME_RULES: AtomicBool = AtomicBool::new(false);
+
+/// The shield's curated script filters for a document's URL (`hiwave_shield::script_filters`),
+/// as the engine asks for them; none while `switch` (the shield's on/off) is
+/// off, or on a site in `exceptions`.
+pub fn script_filter(
+    switch: Option<Arc<AtomicBool>>,
+    exceptions: Option<SiteExceptions>,
+) -> Arc<dyn Fn(&Url) -> Vec<String> + Send + Sync> {
+    Arc::new(move |url: &Url| {
+        // The user allowed the page's site: its scripts run as its requests go through.
+        if exceptions.as_ref().is_some_and(|sites| sites.allows_page(url)) {
+            return Vec::new();
+        }
+        if switch.as_ref().is_some_and(|on| !on.load(Ordering::Relaxed)) {
+            return Vec::new();
+        }
+        hiwave_shield::script_filters::for_url(url)
+    })
+}
 
 /// Build the filter engine so a block names its rule and list (the event
 /// log's `failure.blocked_by`). The rule text costs about 9 MB, so only a
@@ -357,11 +426,13 @@ fn dest_to_shield(dest: RequestDestination) -> hiwave_shield::ResourceType {
     use hiwave_shield::ResourceType as R;
     match dest {
         RequestDestination::Document => R::Document,
+        RequestDestination::Iframe => R::Subdocument,
         RequestDestination::Style => R::Stylesheet,
         RequestDestination::Script => R::Script,
         RequestDestination::Image => R::Image,
         RequestDestination::Font => R::Font,
         RequestDestination::Other => R::Other,
+        RequestDestination::Video | RequestDestination::Audio => R::Media,
         // Filter lists key script requests on `$xmlhttprequest`; fetch() is
         // the same class of request.
         RequestDestination::Fetch | RequestDestination::Xhr => R::Xhr,
@@ -388,7 +459,11 @@ impl ShieldCensus {
             RequestDestination::Script => 2,
             RequestDestination::Image => 3,
             RequestDestination::Font => 4,
-            RequestDestination::Other => 5,
+            // Media counts with Other, where it was before it had destinations of its own.
+            RequestDestination::Other
+            | RequestDestination::Iframe
+            | RequestDestination::Video
+            | RequestDestination::Audio => 5,
             RequestDestination::Fetch => 6,
             RequestDestination::Xhr => 7,
         }
@@ -429,6 +504,30 @@ pub fn create_shield_interceptor_with_counter(
     counter: Arc<AtomicU64>,
 ) -> rustkit_net::RequestInterceptor {
     let handler = ShieldInterceptHandler::with_counter(counter);
+    let mut interceptor = rustkit_net::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(handler));
+    interceptor
+}
+
+/// Create a request interceptor with a shared counter and a shared on/off switch.
+pub fn create_shield_interceptor_with_switch(
+    counter: Arc<AtomicU64>,
+    enabled: Arc<AtomicBool>,
+) -> rustkit_net::RequestInterceptor {
+    let handler = ShieldInterceptHandler::with_counter_and_switch(counter, enabled);
+    let mut interceptor = rustkit_net::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(handler));
+    interceptor
+}
+
+/// The content view's interceptor: a shared counter, the Settings on/off switch and the per-site
+/// exception list.
+pub fn create_shield_interceptor_for_view(
+    counter: Arc<AtomicU64>,
+    enabled: Arc<AtomicBool>,
+    exceptions: SiteExceptions,
+) -> rustkit_net::RequestInterceptor {
+    let handler = ShieldInterceptHandler::with_counter_and_switch(counter, enabled).with_site_exceptions(exceptions);
     let mut interceptor = rustkit_net::RequestInterceptor::new();
     interceptor.add_handler(Arc::new(handler));
     interceptor
@@ -487,7 +586,12 @@ mod tests {
             referrer: referrer.map(|r| Url::parse(r).unwrap()),
             referrer_policy: Default::default(),
             destination,
+            mode: None,
+            container: Default::default(),
+            image_set: false,
+            blob: None,
             is_replay_proxied: false,
+            user_activation: false,
         }
     }
 
@@ -554,6 +658,31 @@ mod tests {
             dest_to_shield(RequestDestination::Xhr),
             hiwave_shield::ResourceType::Xhr
         ));
+    }
+
+    /// A frame's document is what the lists call `$subdocument`: such a rule applies to it, and one for another type or
+    /// one that leaves frames out does not.
+    #[test]
+    fn a_frames_document_is_filtered_as_a_subdocument() {
+        let shield = hiwave_shield::AdBlocker::with_rules(&[
+            "||frames-only.example^$subdocument",
+            "||no-frames.example^$~subdocument",
+            "||other-only.example^$other",
+            "||every-type.example^",
+            "@@||allowed.example/embed^$subdocument",
+            "||allowed.example^",
+        ]);
+        let page = Url::parse("https://news.example/").unwrap();
+        let blocked = |url: &str, dest| shield.should_block(&Url::parse(url).unwrap(), &page, dest_to_shield(dest));
+        use RequestDestination as D;
+        assert!(blocked("https://frames-only.example/ad", D::Iframe));
+        assert!(!blocked("https://frames-only.example/ad", D::Script));
+        assert!(!blocked("https://no-frames.example/player", D::Iframe));
+        assert!(blocked("https://no-frames.example/player", D::Script));
+        assert!(!blocked("https://other-only.example/x", D::Iframe));
+        assert!(blocked("https://every-type.example/x", D::Iframe));
+        assert!(!blocked("https://allowed.example/embed", D::Iframe), "an exception for frames");
+        assert!(blocked("https://allowed.example/embed", D::Script));
     }
 
     #[test]
@@ -636,8 +765,8 @@ mod tests {
             eprintln!("NOTE: no cached EasyList: this run proves the defaults-only fallback, not the union");
         }
         assert!(ask("https://doubleclick.net/pagead.js", R::Script).is_some(), "the bare floor host is blocked");
-        assert!(ask("https://www.google.com/recaptcha/api2/aframe", R::Other).is_none(), "a captcha frame is allowed");
-        assert!(ask("https://www.google.com/recaptcha/api2/anchor?k=1", R::Other).is_none(), "the reCAPTCHA anchor is allowed");
+        assert!(ask("https://www.google.com/recaptcha/api2/aframe", R::Subdocument).is_none(), "a captcha frame is allowed");
+        assert!(ask("https://www.google.com/recaptcha/api2/anchor?k=1", R::Subdocument).is_none(), "the reCAPTCHA anchor is allowed");
         assert!(ask("https://hcaptcha.com/1/api.js", R::Script).is_none(), "hCaptcha is allowed");
         assert!(ask("https://connect.facebook.net/en_US/sdk.js", R::Script).is_none(), "the Facebook SDK is allowed");
         assert!(ask("https://news.example/app.js", R::Script).is_none(), "a first-party script is allowed");
@@ -685,6 +814,27 @@ mod tests {
         assert_eq!(census[2].1, 0);
     }
 
+    /// SHIELD-SETTING-UNWIRED: the switch a view's handler is built with is the Settings switch, so
+    /// turning it off (or back on) reaches a handler that is already intercepting.
+    #[test]
+    fn a_shared_switch_turns_a_live_handler_off_and_on() {
+        let switch = Arc::new(AtomicBool::new(true));
+        let handler = ShieldInterceptHandler::with_counter_and_switch(Arc::new(AtomicU64::new(0)), switch.clone());
+        let tracker = || {
+            test_request_with(
+                "https://doubleclick.net/pagead.js",
+                RequestDestination::Script,
+                Some("https://news.example/"),
+            )
+        };
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::BlockedBy(_)), "on: blocked");
+        switch.store(false, Ordering::Relaxed);
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::Allow), "off: allowed");
+        switch.store(true, Ordering::Relaxed);
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::BlockedBy(_)), "on again: blocked");
+        assert_eq!(handler.blocked_count(), 2);
+    }
+
     /// SH2: the pending floor and the compiled defaults say the same thing about the same request,
     /// so a page does not behave differently before and after the filter lists are ready.
     #[test]
@@ -730,5 +880,123 @@ mod tests {
         }
         let own = test_request_with("https://mixpanel.com/lib.js", RequestDestination::Script, Some("https://mixpanel.com/"));
         assert!(handler.pending_floor(&own).is_none(), "a site's own script was blocked");
+    }
+
+    fn excepting(sites: &[&str]) -> (ShieldInterceptHandler, SiteExceptions) {
+        let exceptions = SiteExceptions::from_sites(sites.iter().copied());
+        let handler = ShieldInterceptHandler::with_counter(Arc::new(AtomicU64::new(0)))
+            .with_site_exceptions(exceptions.clone());
+        (handler, exceptions)
+    }
+
+    fn blocked(handler: &ShieldInterceptHandler, url: &str, dest: RequestDestination, referrer: &str) -> bool {
+        !matches!(handler.intercept(&test_request_with(url, dest, Some(referrer))), InterceptAction::Allow)
+    }
+
+    /// Per-site exceptions key on the TOP-LEVEL page: on an excepted site every subresource is
+    /// allowed, an ad iframe's own requests included (their referrer is the iframe, not the page).
+    /// The same tracker on any other page stays blocked.
+    #[test]
+    fn an_excepted_top_level_site_allows_its_whole_page_and_nothing_else() {
+        let (handler, _) = excepting(&["yahoo.com"]);
+        let tracker = "https://doubleclick.net/pagead.js";
+        handler.top_level_committed(&Url::parse("https://www.yahoo.com/").unwrap());
+        assert_eq!(handler.top_site().as_deref(), Some("yahoo.com"));
+        assert!(!blocked(&handler, tracker, RequestDestination::Script, "https://www.yahoo.com/"));
+        assert!(!blocked(&handler, tracker, RequestDestination::Script, "https://ads.adnxs.com/frame.html"), "in an ad iframe");
+        assert!(!blocked(&handler, "https://ads.adnxs.com/frame.html", RequestDestination::Iframe, "https://www.yahoo.com/"));
+        assert_eq!(handler.blocked_count(), 0);
+
+        handler.top_level_committed(&Url::parse("https://news.example/").unwrap());
+        assert!(blocked(&handler, tracker, RequestDestination::Script, "https://news.example/"));
+        // A page iframing the excepted site is not excepted: only the top-level page counts.
+        assert!(blocked(&handler, tracker, RequestDestination::Script, "https://www.yahoo.com/embed"));
+    }
+
+    /// A redirect to another site moves the page to that site: the engine reports the URL it
+    /// committed, after redirects.
+    #[test]
+    fn the_committed_url_decides_not_the_requested_one() {
+        let (handler, _) = excepting(&["yahoo.com"]);
+        handler.top_level_committed(&Url::parse("https://www.yahoo.com/").unwrap());
+        handler.top_level_committed(&Url::parse("https://news.example/landing").unwrap());
+        assert!(blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "https://news.example/landing"));
+        handler.top_level_committed(&Url::parse("data:text/html,x").unwrap());
+        assert_eq!(handler.top_site(), None, "a data: page is on no site");
+        assert!(blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "https://news.example/"));
+    }
+
+    /// The engine commits about:blank for an internal page (new tab, error page): the excepted
+    /// site before it must not carry over.
+    #[test]
+    fn an_internal_page_after_an_excepted_site_is_blocked_again() {
+        let (handler, _) = excepting(&["yahoo.com"]);
+        handler.top_level_committed(&Url::parse("https://www.yahoo.com/").unwrap());
+        assert!(!blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "https://www.yahoo.com/"));
+        handler.top_level_committed(&Url::parse("about:blank").unwrap());
+        assert_eq!(handler.top_site(), None);
+        assert!(blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "about:blank"));
+    }
+
+    /// The list is the app's: adding or removing a site reaches a view that is already open.
+    #[test]
+    fn a_live_view_follows_edits_to_the_shared_list() {
+        let (handler, exceptions) = excepting(&[]);
+        handler.top_level_committed(&Url::parse("https://www.bbc.co.uk/news").unwrap());
+        let tracker = "https://doubleclick.net/a.js";
+        assert!(blocked(&handler, tracker, RequestDestination::Script, "https://www.bbc.co.uk/news"));
+        exceptions.add("bbc.co.uk");
+        assert!(!blocked(&handler, tracker, RequestDestination::Script, "https://www.bbc.co.uk/news"));
+        exceptions.add("itv.co.uk");
+        exceptions.remove("bbc.co.uk");
+        assert!(blocked(&handler, tracker, RequestDestination::Script, "https://www.bbc.co.uk/news"));
+    }
+
+    /// An excepted site gets no script filter: the shield is off for the page as a whole. The list and the
+    /// switch are the app's own, so the next page follows an edit of either.
+    #[test]
+    fn a_page_on_an_excepted_site_has_no_script_filter() {
+        let (switch, exceptions) = (Arc::new(AtomicBool::new(true)), SiteExceptions::from_sites(["example.com"]));
+        let filter = script_filter(Some(switch.clone()), Some(exceptions.clone()));
+        let filtered = |url: &str| !filter(&Url::parse(url).unwrap()).is_empty();
+        let (page, news) = ("https://www.yahoo.com/", "https://news.yahoo.com/story");
+        assert!(filtered(page) && filtered(news), "another site's exception changes nothing");
+        exceptions.add("yahoo.com");
+        assert!(!filtered(page) && !filtered(news), "excepted, subdomains too");
+        exceptions.remove("yahoo.com");
+        assert!(filtered(page), "no longer excepted");
+        switch.store(false, Ordering::Relaxed);
+        assert!(!filtered(page), "the shield is off");
+    }
+
+    /// The hook travels through rustkit-net's interceptor to the shield handler.
+    #[test]
+    fn the_interceptor_hands_the_commit_to_the_shield() {
+        let (handler, _) = excepting(&["127.0.0.1"]);
+        let handler = Arc::new(handler);
+        let mut interceptor = rustkit_net::RequestInterceptor::new();
+        interceptor.add_handler(handler.clone());
+        interceptor.top_level_committed(&Url::parse("http://127.0.0.1:8000/").unwrap());
+        assert_eq!(handler.top_site().as_deref(), Some("127.0.0.1"));
+        assert!(!blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "http://127.0.0.1:8000/"));
+        interceptor.top_level_committed(&Url::parse("http://localhost:8000/").unwrap());
+        assert!(blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "http://localhost:8000/"));
+    }
+
+    /// The count is the shown page's: only a committed top-level page starts it again, not the
+    /// navigation's request and not an iframe's document.
+    #[test]
+    fn a_committed_page_starts_the_blocked_count_again() {
+        let handler = ShieldInterceptHandler::with_counter(Arc::new(AtomicU64::new(0)));
+        let page = Some("https://news.example/");
+        let ad = test_request_with("https://doubleclick.net/a.js", RequestDestination::Script, page);
+        let _ = handler.intercept(&ad);
+        let _ = handler.intercept(&ad);
+        let _ = handler.intercept(&test_request_with("https://news.example/f", RequestDestination::Iframe, page));
+        let next = Url::parse("https://other.example/").unwrap();
+        let _ = handler.intercept(&test_request_with(next.as_str(), RequestDestination::Document, page));
+        assert_eq!(handler.blocked_count(), 2, "the old page is still shown");
+        handler.top_level_committed(&next);
+        assert_eq!(handler.blocked_count(), 0);
     }
 }

@@ -8,7 +8,7 @@
 //! `layout_with_collapse`, and both must agree.
 
 use super::*;
-use crate::table::{fixup_table_boxes, TableSpan};
+use crate::table::{fixup_table_boxes, table_intrinsic_widths, MeasuringPass, TableSpan};
 use rustkit_css::{Display, VerticalAlign};
 
 fn st(display: Display) -> ComputedStyle {
@@ -419,11 +419,12 @@ fn border_spacing_sits_inside_the_tables_border_and_padding() {
 #[test]
 fn cell_padding_wraps_the_cells_content() {
     let mut c = cell(50.0, 20.0);
+    let style = &mut *c.style;
     for p in [
-        &mut c.style.padding_top,
-        &mut c.style.padding_right,
-        &mut c.style.padding_bottom,
-        &mut c.style.padding_left,
+        &mut style.padding_top,
+        &mut style.padding_right,
+        &mut style.padding_bottom,
+        &mut style.padding_left,
     ] {
         *p = Length::Px(5.0);
     }
@@ -819,11 +820,12 @@ fn a_wikipedia_shaped_infobox() {
     );
     t.style.font_size = Length::Px(14.0);
     t.style.width = Length::Em(22.0);
+    let style = &mut *t.style;
     for side in [
-        &mut t.style.border_top_width,
-        &mut t.style.border_right_width,
-        &mut t.style.border_bottom_width,
-        &mut t.style.border_left_width,
+        &mut style.border_top_width,
+        &mut style.border_right_width,
+        &mut style.border_bottom_width,
+        &mut style.border_left_width,
     ] {
         *side = Length::Px(1.0);
     }
@@ -1008,4 +1010,139 @@ fn a_cell_in_a_short_row_leaves_the_missing_slots_empty() {
         close(rect(&t).width, 100.0, "three columns");
         cell_at(&t, 3, (0.0, 20.0, 50.0, 20.0));
     }
+}
+
+/// `depth` tables, each the only content of the one cell of the table around it; the innermost
+/// cell holds a `w`×`h` block.
+fn nested_tables(depth: usize, w: f32, h: f32) -> LayoutBox {
+    let mut inner = block(w, h);
+    for _ in 0..depth {
+        inner = table(vec![row(vec![bx(Display::TableCell, vec![inner])])]);
+    }
+    inner
+}
+
+/// A cell asks what is inside it for a smallest and a widest width. A table nested in the cell
+/// answers both from one measurement of its columns; asked twice, it measured twice, and so did
+/// every table inside it: the work doubled with each level (6 tables: 720 measurements, 12:
+/// 49,068; 20 took seconds). Now a table is measured twice for itself and twice for each table
+/// around it (once when that one is sized, once when it is laid out), in each of the two layouts
+/// `layout` runs.
+#[test]
+fn nested_tables_are_measured_no_more_than_the_square_of_their_depth() {
+    let measures = |depth: usize| {
+        let before = crate::table::column_measures_for_test();
+        let laid = layout(nested_tables(depth, 30.0, 10.0), 800.0);
+        for t in &laid {
+            close(t.dimensions.content.width, 30.0, "the outermost table is as wide as the block");
+        }
+        crate::table::column_measures_for_test() - before
+    };
+    let twice_for_each_pair = |depth: u64| 2 * 2 * (depth * (depth + 1) / 2);
+    for depth in [6, 12, 48, 1] {
+        let measured = measures(depth as usize);
+        assert!(measured <= twice_for_each_pair(depth), "{depth} nested tables: {measured} column measurements");
+    }
+}
+
+/// The widths a nested table reports are the same whichever way they are asked for: the outer
+/// table's columns come out as they did.
+#[test]
+fn a_table_nested_three_deep_sizes_every_level_from_its_content() {
+    let inner = table(vec![row(vec![flexible_cell(20.0, 3), cell(40.0, 10.0)])]);
+    let middle = table(vec![row(vec![bx(Display::TableCell, vec![inner]), cell(15.0, 10.0)])]);
+    let outer = table(vec![row(vec![bx(Display::TableCell, vec![middle])])]);
+    for t in layout(outer.clone(), 800.0) {
+        close(t.dimensions.content.width, 115.0, "room for everything: 3 x 20 + 40 + 15");
+    }
+    for t in layout(outer, 80.0) {
+        close(t.dimensions.content.width, 80.0, "narrow: the three pieces wrap, 20 + 40 + 15 fits");
+    }
+}
+
+/// A table of one cell around a `w`-wide block, as the box tree holds it.
+fn one_cell_table(w: f32) -> LayoutBox {
+    let mut body = bx(Display::Block, vec![table(vec![row(vec![cell(w, 10.0)])])]);
+    fixup_table_boxes(&mut body);
+    body.children.remove(0)
+}
+
+/// Make the block inside a `one_cell_table` `w` wide.
+fn widen_its_block(t: &mut LayoutBox, w: f32) {
+    let mut b = t;
+    while !b.children.is_empty() {
+        b = &mut b.children[0];
+    }
+    b.style.width = Length::Px(w);
+}
+
+/// A table's measured widths are kept on its box while one stretch of measuring runs. A copy of
+/// the box is another table: changed and measured within the same stretch, it gets its own
+/// widths, and the table it was copied from keeps its own.
+#[test]
+fn a_copy_of_a_measured_table_is_measured_afresh() {
+    let _pass = MeasuringPass::enter();
+    let t = one_cell_table(30.0);
+    assert_eq!(table_intrinsic_widths(&t), (30.0, 30.0));
+    let mut copy = t.clone();
+    widen_its_block(&mut copy, 50.0);
+    assert_eq!(table_intrinsic_widths(&copy), (50.0, 50.0), "the copy");
+    assert_eq!(table_intrinsic_widths(&t), (30.0, 30.0), "the table it was copied from");
+}
+
+/// Once the measuring that kept a table's widths has ended, the table may change: the next
+/// measurement does not use them.
+#[test]
+fn a_tables_measured_widths_are_not_used_after_the_measuring_that_found_them() {
+    let mut t = one_cell_table(30.0);
+    assert_eq!(table_intrinsic_widths(&t), (30.0, 30.0));
+    widen_its_block(&mut t, 50.0);
+    assert_eq!(table_intrinsic_widths(&t), (50.0, 50.0));
+}
+
+/// A table laid out in the middle of a stretch of measuring (a copy laid out to try a size) has
+/// been written to: what was measured before is not used after.
+#[test]
+fn a_table_laid_out_while_measuring_runs_is_measured_afresh() {
+    let _pass = MeasuringPass::enter();
+    let mut t = one_cell_table(30.0);
+    assert_eq!(table_intrinsic_widths(&t), (30.0, 30.0));
+    widen_its_block(&mut t, 50.0);
+    t.set_viewport(1280.0, 800.0);
+    t.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 0.0), ..Default::default() });
+    assert_eq!(table_intrinsic_widths(&t), (50.0, 50.0));
+}
+
+/// Within one stretch of measuring, a table answers a second question from its first
+/// measurement, whichever width is asked for.
+#[test]
+fn a_table_asked_twice_while_measuring_runs_measures_its_columns_once() {
+    let _pass = MeasuringPass::enter();
+    let t = nested_tables(3, 30.0, 10.0);
+    let before = crate::table::column_measures_for_test();
+    assert_eq!(crate::grid::own_min_content_width(&t), 30.0);
+    let once = crate::table::column_measures_for_test() - before;
+    assert_eq!(crate::grid::own_max_content_width(&t), 30.0);
+    assert_eq!(crate::table::column_measures_for_test() - before, once, "the second question measured nothing");
+    assert_eq!(once, 3, "each of the three tables once");
+}
+
+/// One setting outside the box changes a table's widths: the compressible-replaced rule, which
+/// grid track sizing turns on. A width measured with it off does not answer a question asked
+/// with it on, nor the other way round.
+#[test]
+fn a_tables_widths_are_kept_apart_for_the_two_states_of_the_compressible_rule() {
+    let mut s = st(Display::Block);
+    s.width = Length::Px(40.0);
+    s.max_width = Length::Percent(100.0);
+    let image = BoxType::Image { url: "a.png".into(), natural_width: 40.0, natural_height: 20.0 };
+    let cell = bx(Display::TableCell, vec![LayoutBox::new(image, s)]);
+    let mut body = bx(Display::Block, vec![table(vec![row(vec![cell])])]);
+    fixup_table_boxes(&mut body);
+    let t = body.children.remove(0);
+    let _pass = MeasuringPass::enter();
+    assert_eq!(table_intrinsic_widths(&t), (40.0, 40.0), "the rule off");
+    let on = crate::grid::with_compressible_replaced_min(true, || table_intrinsic_widths(&t));
+    assert_eq!(on, (0.0, 40.0), "the rule on");
+    assert_eq!(table_intrinsic_widths(&t), (40.0, 40.0), "the rule off again");
 }

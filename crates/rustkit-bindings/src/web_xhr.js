@@ -12,8 +12,7 @@
 // takes no responseType or timeout, fires no loadstart or upload events, and a
 // network error is thrown from send(). A Blob or FormData body (read
 // asynchronously here) fails it as a network error.
-// Stated limits: the body arrives whole, so there is one progress event; responseType
-// 'document' / responseXML are not supported (the response is null); no
+// Stated limits: the body arrives whole, so there is one progress event; no
 // cookies (the policy sends none).
 (function (g) {
     var net = __rk.net;
@@ -160,20 +159,24 @@
     getter('statusText', function () { return st(this).statusText; });
     getter('responseURL', function () { return st(this).responseURL; });
     getter('upload', function () { return st(this).upload; });
+    // The response as a document (XHR "document response"), made once: an XML type's, null when it is not
+    // well-formed, or, for responseType 'document' only, an HTML page. Anything else is null.
+    function responseDocument(s) {
+        if (!s.bytes) return null;
+        s.cache = s.cache || {};
+        if (s.cache.doc !== undefined) return s.cache.doc;
+        var type = String(s.mime || headerValue(s, 'content-type') || 'text/xml').split(';')[0].trim().toLowerCase(), d = null;
+        if (/^(text|application)\/xml$|\+xml$/.test(type)) d = __rk.parseXml(text(s), type, true);
+        else if (type === 'text/html' && s.responseType === 'document') d = new g.DOMParser().parseFromString(text(s), type);
+        if (d) __rk.setDocState(d, 'URL', s.responseURL);
+        return (s.cache.doc = d);
+    }
     getter('responseXML', function () {
         var s = st(this);
         if (s.responseType !== '' && s.responseType !== 'document') {
             throw domError("Failed to read the 'responseXML' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'document' (was '" + s.responseType + "').", 'InvalidStateError');
         }
-        // Only a response that is a document (XML or HTML) would have been
-        // parsed into one: anything else is null in every browser too.
-        if (s.state === DONE && s.bytes) {
-            var type = String(s.mime || headerValue(s, 'content-type') || '').split(';')[0].trim().toLowerCase();
-            if (s.responseType === 'document' ? /(^text\/html$)|xml$/.test(type) : /xml$/.test(type)) {
-                __rk.unsupported('XMLHttpRequest', 'responseXML');
-            }
-        }
-        return null;
+        return s.state === DONE ? responseDocument(s) : null;
     });
     Object.defineProperty(XMLHttpRequest.prototype, 'responseType', {
         get: function () { return st(this).responseType; },
@@ -244,7 +247,7 @@
         if (t === 'json') { try { v = JSON.parse(text(s)); } catch (_) { v = null; } }
         else if (t === 'arraybuffer') { v = s.bytes.buffer.slice(s.bytes.byteOffset, s.bytes.byteOffset + s.bytes.byteLength); }
         else if (t === 'blob') { v = new g.Blob([s.bytes], { type: s.mime || headerValue(s, 'content-type') || '' }); }
-        else { v = null; }
+        else { return responseDocument(s); }
         (s.cache = s.cache || {}).value = v;
         return v;
     });
@@ -290,7 +293,11 @@
         if (s.state !== OPENED || s.sendFlag) {
             throw domError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.", 'InvalidStateError');
         }
-        name = String(name); value = String(value).replace(/^[ \t]+|[ \t]+$/g, '');
+        name = String(name); value = String(value);
+        var from = 0, to = value.length;
+        while (from < to && (value[from] === ' ' || value[from] === '\t')) from++;
+        while (to > from && (value[to - 1] === ' ' || value[to - 1] === '\t')) to--;
+        value = value.slice(from, to);
         if (!TOKEN.test(name) || /[\r\n\0]/.test(value)) {
             throw domError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + name + "' is not a valid HTTP header field name.", 'SyntaxError');
         }
@@ -316,7 +323,11 @@
     }
 
     // The request body as bytes (and the Content-Type to default to), or a
-    // promise of them when they are not at hand.
+    // promise of them when they are not at hand. A promise carries its
+    // Content-Type as `type` at once (FETCH-FORMDATA-CONTENT-TYPE): a Blob's
+    // is known, and a form's boundary is chosen before its parts are read, so
+    // a Request or Response shows its type at construction, as in Chromium.
+    function typed(promise, type) { promise.type = type; return promise; }
     function encodeBody(body) {
         if (body === null || body === undefined) return null;
         if (typeof body === 'string') return { bytes: utf8(body), type: 'text/plain;charset=UTF-8' };
@@ -328,7 +339,7 @@
             return { bytes: new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)), type: null };
         }
         if (typeof g.Blob === 'function' && body instanceof g.Blob) {
-            return body.arrayBuffer().then(function (buf) { return { bytes: new Uint8Array(buf), type: body.type || null }; });
+            return typed(body.arrayBuffer().then(function (buf) { return { bytes: new Uint8Array(buf), type: body.type || null }; }), body.type || null);
         }
         if (typeof g.FormData === 'function' && body instanceof g.FormData) return encodeForm(body);
         return { bytes: utf8(String(body)), type: 'text/plain;charset=UTF-8' };
@@ -349,14 +360,14 @@
             }
             return Promise.resolve({ head: '--' + boundary + '\r\nContent-Disposition: form-data; name="' + esc(name) + '"\r\n\r\n', data: utf8(String(value).replace(/\r\n|\r|\n/g, '\r\n')) });
         });
-        return Promise.all(pending).then(function (parts) {
+        return typed(Promise.all(pending).then(function (parts) {
             parts.forEach(function (p) { chunks.push(utf8(p.head), p.data, utf8('\r\n')); });
             chunks.push(utf8('--' + boundary + '--\r\n'));
             var total = 0; chunks.forEach(function (c) { total += c.length; });
             var bytes = new Uint8Array(total), at = 0;
             chunks.forEach(function (c) { bytes.set(c, at); at += c.length; });
             return { bytes: bytes, type: 'multipart/form-data; boundary=' + boundary };
-        });
+        }), 'multipart/form-data; boundary=' + boundary);
     }
 
     function endRequest(s) {
@@ -388,6 +399,7 @@
         var encoded = encodeBody(body);
         s.sendFlag = true;
         var token = ++s.token;
+        var ord = net.note();
         var hasBody = encoded !== null;
         fire(x, 'loadstart', 0, 0);
         if (hasBody) fire(s.upload, 'loadstart', 0, 0);
@@ -400,6 +412,7 @@
         }
         Promise.resolve(encoded).then(function (enc) {
             if (s.token !== token) return; // aborted or reopened meanwhile
+            if (net.stopped(ord)) { XMLHttpRequest.prototype.abort.call(x); return; } // window.stop() came first
             if (blobUrl) {
                 // XHR-BLOB-URL: answered from the blob store, never from the network, as fetch
                 // answers it; a URL nothing stands behind (revoked, another origin's) is a network
@@ -421,6 +434,7 @@
             }, function (r) {
                 if (s.token !== token) return;
                 s.id = 0;
+                if (r.aborted) { XMLHttpRequest.prototype.abort.call(x); return; } // window.stop()
                 if (!r.ok) { finish(x, s, 'error', hasBody); return; }
                 deliver(x, s, r, hasBody);
             });

@@ -6,7 +6,7 @@ This guide explains how to run visual smoke tests to verify RustKit rendering pa
 
 1. **Build the project**:
    ```bash
-   cd /Users/petecopeland/Repos/hiwave-macos
+   cd ~/Repos/hiwave-macos
    cargo build --release
    ```
 

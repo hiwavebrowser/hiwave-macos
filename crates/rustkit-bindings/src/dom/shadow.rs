@@ -22,6 +22,8 @@ use std::rc::Rc;
 ///   in `open 0 named`, or null for any other node.
 /// - "assigned": the slot's assigned nodes, as an id list.
 /// - "slot": the slot the node is assigned to, or null.
+/// - "assign": `slot.assign()` gives slot `id` the nodes `a` (an id list).
+/// - "slotchanges": the slots owed a `slotchange` since the last call, as an id list (`id` is the document).
 /// - "any": has any node of this document a shadow root?
 /// - "retarget": DOM §2.7 "retarget" of node `id` against the node whose id is `a` (-1 for none): the
 ///   node itself, or the host of the shadow root it is in, repeated while that root does not include
@@ -71,8 +73,16 @@ pub(super) fn install(
                     match document.attach_shadow(&node, init) {
                         Ok(root) => {
                             // The host's children stop rendering, until
-                            // slotted.
-                            d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                            // slotted. IDLE-RELAYOUT F3: a host not in the
+                            // rendered document (a component's constructor,
+                            // before it is inserted) changes nothing laid
+                            // out; its insert is logged when it comes.
+                            if super::rendered_connected(&node, document) {
+                                // #2950: logged, so a dirty set restyles the host's flat subtree
+                                // instead of the page.
+                                let logged = super::log_tree(&host, &node);
+                                d.mark(DomDirty::Style, "shadow", logged);
+                            }
                             node_id(Some(root))
                         }
                         Err(_) => JsValue::String("NotSupportedError".into()),
@@ -105,6 +115,17 @@ pub(super) fn install(
                 },
                 Some("assigned") => id_list(node.assigned_nodes()),
                 Some("slot") => node_id(node.assigned_slot()),
+                Some("assign") => {
+                    let given: Vec<Rc<rustkit_dom::Node>> = string_arg(args, 3)
+                        .unwrap_or("")
+                        .split_ascii_whitespace()
+                        .filter_map(|id| document.get_node(rustkit_dom::NodeId::new(id.parse().ok()?)))
+                        .collect();
+                    rustkit_dom::slot_changes::assign_nodes(&node, &given);
+                    d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                    JsValue::Null
+                }
+                Some("slotchanges") => id_list(document.take_slot_changes()),
                 Some("any") => JsValue::Boolean(document.has_shadow_roots()),
                 Some("retarget") => {
                     let against = host.node_at(args, 3);
@@ -119,7 +140,11 @@ pub(super) fn install(
                     if let Some(name) = string_arg(args, 3) {
                         document.define_custom_element(name);
                         // `:defined` rules now match elements of the name.
-                        d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                        // IDLE-RELAYOUT F3: only when a sheet has one (the
+                        // upgrade's own writes are logged as they come).
+                        if host.defined_rules.as_ref().is_none_or(|rules| rules(document)) {
+                            d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                        }
                     }
                     JsValue::Null
                 }
@@ -127,7 +152,7 @@ pub(super) fn install(
             }
         }),
     )?;
-    runtime.evaluate_script(SHADOW_JS)?;
+    runtime.install_script(SHADOW_JS)?;
     Ok(())
 }
 
@@ -280,7 +305,9 @@ const SHADOW_JS: &str = r#"
                 }
                 return out;
             },
-            nodes: function (op, node, a, b) { return nodes(call(op, node, a, b)); }
+            nodes: function (op, node, a, b) { return nodes(call(op, node, a, b)); },
+            // The node's id in this document, or -1.
+            id: function (node) { var s = I.slotOf(node); return s.gen === I.gen() ? s.id : -1; }
         },
         configurable: true
     });

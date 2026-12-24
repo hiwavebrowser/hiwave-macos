@@ -1,10 +1,10 @@
 """The gate's stages, in order. Each is `fn(ctx) -> bool` (False = red, the run stops).
 
 light tier: merge (gate 0 + test builds + a capture bin after each member), the members' named tests,
-            every crate's suite, the app x3, script and tool tests, the release / test-hooks /
+            every crate's suite, the app once, script and tool tests, the release / test-hooks /
             parity-capture builds, the count floors, the parity campaign (base once, head x3).
-full tier:  light, then the chrome board, the 19-site A/B, WPT Tier-1, test262 and two real-window
-            passes.
+full tier:  light, then the chrome board, the 19-site A/B, the animation leg, WPT Tier-1, test262 and the
+            real window's SMOKE set. The campaign and the board run on the nightly tip gate only (docs/CHECKS.md).
 
 What may move: a capture that changes between base and head is attributed to a member with the
 per-merge capture bins (bins/pc-after<pr>). A change at a member whose config says `movers = "none"`
@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -27,6 +28,13 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+import paths
+import rulings
+import smoke
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import capture_settle  # noqa: E402
+import replayset  # noqa: E402
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
 
 GATE0 = Path("scripts/gate0/warnings.py")
@@ -47,9 +55,12 @@ SUITES = [  # name, cargo args, timeout s
     ("compositor", "test -p rustkit-compositor", 1800),
     ("shell", "test -p hiwave-shell", 1800),
     ("pcpar", "test -p parity-capture", 1800),
+    ("http", "test -p rustkit-http --lib", 1800),           # TEST-CADENCE: ran only in Develop Compile, now compile-only
+    ("image", "test -p rustkit-image --lib", 1800),         # TEST-CADENCE: was only in the batch-PR CI render-suites
+    ("viewhost", "test -p rustkit-viewhost --lib", 1800),   # TEST-CADENCE: likewise
+    # TEST-CADENCE (2026-12-17): the app crate once
+    # (docs/diagnostics/2026-12-17/TEST-HARNESS-REVIEW.md).
     ("app1", "test -p hiwave-app --features rustkit", 1800),
-    ("app2", "test -p hiwave-app --features rustkit", 1800),
-    ("app3", "test -p hiwave-app --features rustkit", 1800),
 ]
 FLOOR_LOGS = {"engine": ("headless", "r1"), "bindings": ("bindings",), "layout": ("layout",), "js": ("js",), "net": ("net",)}
 
@@ -94,7 +105,12 @@ def gate0(ctx, tag: str) -> bool:
     if e or a:
         ctx.log("G0 RED at %s: engine rc %d, app rc %d" % (tag, e, a))
         return False
-    return warn_check(ctx, tag, ["g0e-" + tag, "g0a-" + tag], "scripts/gate0/baseline-engine-app.txt", ctx.batch.gate0_warnings)
+    ok = warn_check(ctx, tag, ["g0e-" + tag, "g0a-" + tag], "scripts/gate0/baseline-engine-app.txt", ctx.batch.gate0_warnings)
+    if not ok and any(getattr(m, "tip", False) for m in ctx.batch.members):
+        # Already on develop: two new warnings cost the whole first tip run (2026-12-21). It builds, so the tests go on.
+        ctx.log("NOTE-JUDGE gate 0 %s: more compiler warnings than the baseline (listed above)" % tag)
+        return True
+    return ok
 
 
 def test_builds(ctx, tag: str, extra: list[str]) -> bool:
@@ -202,15 +218,33 @@ def stage_merge(ctx) -> bool:
     prev = None
     for m in b.members:
         # fetch first: a later head (gated_head) must be in the checkout before the ancestor check (#1786 R1)
-        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "pull/%d/head" % m.pr], check=True)
+        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "develop" if m.tip else "pull/%d/head" % m.pr], check=True)
         fetched = git(ctx, "rev-parse", "FETCH_HEAD")
-        if not ctx.offline:
+        if m.tip:   # develop may have moved on since the config was written; the file's sha must still be on it
+            if not is_ancestor(ctx.wt, m.head, fetched):
+                ctx.log("STOP: tip %s is not on develop (%s)" % (m.short, fetched[:8]))
+                return False
+            fetched = m.head
+        elif not ctx.offline:
             live = gh_pr(m.pr)
             if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 ctx.log("STOP: #%d head moved: reviewed %s, live %s" % (m.pr, m.short, live["head"][:8]))
                 return False
-            if not {"r1-clear", "r2-pass"} & set(live["labels"]) or "no-check" in live["labels"]:
-                ctx.log("STOP: #%d labels %s (needs r1-clear or r2-pass, never no-check)" % (m.pr, live["labels"]))
+            if "no-check" in live["labels"]:
+                ctx.log("STOP: #%d carries no-check" % m.pr)
+                return False
+            # GATE-R2-FROM-REVIEWS: R2 from the latest R2 review on the head; the r2-pass/r2-fail labels are display only.
+            import review
+            anc = lambda s, h: is_ancestor(ctx.wt, s, h)
+            try:
+                doc = review.gh_review_doc(m.pr)
+            except RuntimeError as e:
+                ctx.log("STOP: #%d review check: %s" % (m.pr, e))
+                return False
+            probs = review.r2_problems(m, doc, anc, develop_merge=lambda c: review.is_develop_merge(ctx.wt, c),
+                                       after=lambda s, h: review.commits_after(ctx.wt, s, h))
+            if probs:
+                ctx.log("STOP: %s" % probs[0])
                 return False
         if not head_accepted(m, fetched, lambda x, y: is_ancestor(ctx.wt, x, y)):
             ctx.log("STOP: fetched head of #%d is not %s" % (m.pr, m.short))
@@ -286,16 +320,24 @@ def stage_members(ctx) -> bool:
 def suite(name, args, secs):
     def run(ctx) -> bool:
         flaky.clear(ctx, name)
-        rc = ctx.cargo(name, args, timeout_s=secs)
+        cmd, _, rest = args.partition(" -- ")
+        if flaky.on_tip(ctx):   # every test program runs, or a rerun could make a suite green whose later ones never did
+            cmd += " --no-fail-fast"
+        before = load1()
+        rc = ctx.cargo(name, cmd + (" -- " + rest if rest else ""), timeout_s=secs)
+        load = "%.0f at the start, %.0f at the end" % (before, load1())
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
-        return rc == 0 or flaky.rerun(ctx, name, args)
+        if rc == 0 and flaky.on_tip(ctx) and not flaky.count_passed(ctx, name):
+            ctx.log("RED %s: NO TESTS ran" % name)
+            return False
+        return rc == 0 or flaky.rerun(ctx, name, args, at_load=load)
     return run
 
 
 def stage_scripts(ctx) -> bool:
     ok = True
-    for name, argv in (("pscripts", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "scripts/tests"]),
+    for name, argv in (("pscripts", [sys.executable, str(Path(__file__).with_name("script_tests.py")), "scripts/tests"]),   # its files side by side
                        ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"]),
                        ("sitepy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/site_ab/tests"])):
         rc = ctx.sh(name, argv, timeout_s=1800)
@@ -349,6 +391,16 @@ def offload_count(ctx, key: str):
     return None
 
 
+def count_line(ctx, what: str, n: int, floor: str, want: int, logs) -> bool:
+    """One suite's count against its floor. A suite that failed is not counted: its number says nothing about lost tests."""
+    failed = [l for l in logs if flaky.suite_failed(ctx, l)]
+    if failed:
+        ctx.note("count %s: NOT COUNTED, %s failed (floor %s)" % (what, " and ".join(failed), floor))
+        return False
+    ctx.note("count %s: %d (floor %s)%s" % (what, n, floor, "" if n >= want else "  <-- BELOW THE FLOOR"))
+    return n >= want
+
+
 def stage_counts(ctx) -> bool:
     ok = True
     floors = dict(ctx.batch.floors)
@@ -360,20 +412,19 @@ def stage_counts(ctx) -> bool:
         n = sum(flaky.count_passed(ctx, l) for l in ("headless", "r1"))
         el, em = floors.pop("engine_linux", 0), floors.pop("engine_mac", 0)
         want, what = (floors.pop("engine"), "engine") if "engine" in floors else (el + em, "engine_linux + engine_mac")
-        ctx.note("count engine (fallback, full Mac suites): %d (floor %s = %d)%s"
-                 % (n, what, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
-        ok = ok and n >= want
+        ok = count_line(ctx, "engine (fallback, full Mac suites)", n, "%s = %d" % (what, want), want, ("headless", "r1")) and ok
     elif offload and "engine" in floors:
         ctx.note("count engine: the Linux verdict was used; the full-Mac `engine` floor %d is not checked" % floors.pop("engine"))
     for key, floor in floors.items():
+        logs = ()
         if key == "scripts":  # pytest scripts/tests, not a cargo suite
             n = parse.pytest_summary(ctx.logtext("pscripts"))[0]
         elif key in ("engine_linux", "engine_mac"):
             n = offload_count(ctx, key)
         else:
-            n = sum(flaky.count_passed(ctx, l) for l in FLOOR_LOGS.get(key, (key,)))
-        ctx.note("count %s: %d (floor %d)%s" % (key, n, floor, "" if n >= floor else "  <-- BELOW THE FLOOR"))
-        ok = ok and n >= floor
+            logs = FLOOR_LOGS.get(key, (key,))
+            n = sum(flaky.count_passed(ctx, l) for l in logs)
+        ok = count_line(ctx, key, n, str(floor), floor, logs) and ok
     return ok
 
 
@@ -413,7 +464,8 @@ def camp_movers(H0, R0, H1, R1) -> list[dict]:
             continue
         d = (db - da) if da is not None and db is not None else None
         away = (d is not None and d >= 0.0005) or (a.get("passed") and not b.get("passed"))
-        out.append({"case": c, "files": files, "before": da, "after": db, "away": bool(away)})
+        out.append({"case": c, "files": files, "before": da, "after": db, "away": bool(away),
+                    "pass_changed": bool(a.get("passed")) != bool(b.get("passed"))})
     return out
 
 
@@ -431,13 +483,16 @@ def stage_campaign(ctx) -> bool:
     mv = camp_movers(H0, R0, *heads[0])
     ctx.note("campaign: reproducible; movers base -> head %d of %d" % (len(mv), len(R0)))
     if not mv:
+        log_unused_rulings(ctx, ctx.rulings(), "campaign", set())
         return True
     return attribute(ctx, "campaign", mv, lambda arm, binary: campaign_arm(ctx, arm, binary), lambda x, y: camp_movers(x[0], x[1], y[0], y[1]))
 
 
 def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
     """Capture `what` with every per-merge bin, find the member at which each mover changes, and apply the
-    members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers."""
+    members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers.
+    A ruling (rulings.py) clears only a pixel / layout mover of its kind at a single member; never a correctness loss."""
+    ruled, used = ctx.rulings(), set()   # first: a malformed file stops the stage before the captures
     bins = [("base", ctx.store.bank(ctx.batch.previous) / "parity-capture")]
     bins += [(str(m.pr), ctx.dir / "bins" / ("pc-after%d" % m.pr)) for m in ctx.batch.members]
     caps = [capture("attr-" + t, p) for t, p in bins]
@@ -447,6 +502,15 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
         at = [bins[i][0] for i in range(1, len(bins)) if any((x.get("case") or x.get("row")) == key for x in diff(caps[i - 1], caps[i]))]
         bad = [p for p in at if int(p) not in allowed]
         line = "%s mover %s changes at %s; %s" % (what, key, at or "no single member (unstable?)", json.dumps({k: v for k, v in mv.items() if k not in ("case", "row")})[:200])
+        r = rulings.find(ruled, what, key)
+        kind = mover_kind(what, mv) if at else None   # "no single member" is instability: never ruled
+        if r and r.kind == kind:
+            used.add(key)
+            ctx.log("RULED %s (ruling %s: %s; %s)" % (line, kind, r.reason, r.by))
+            continue
+        if r:
+            used.add(key)
+            ctx.log("RULING IGNORED (correctness: %s, ruled %s) %s" % (kind or "no single member", r.kind, line))
         if bad or not at:
             ctx.log("RED " + line)
             ok = False
@@ -455,7 +519,23 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
             ok = False
         else:
             ctx.log("NOTE-JUDGE " + line + " (allowed member: judge by hand vs Chrome for Testing 148)")
+    log_unused_rulings(ctx, ruled, what, used)
     return ok
+
+
+def mover_kind(what: str, mv: dict) -> str | None:
+    """The ruling kind a mover may be cleared under, or None for a correctness loss (a missing row or layout,
+    a case that changed pass / fail)."""
+    if what == "board":
+        return {"frame": "frame", "layout beyond 8 ulps": "layout"}.get(mv.get("why"))
+    if what == "campaign":
+        return None if mv.get("pass_changed", True) else "diff"
+    return None
+
+
+def log_unused_rulings(ctx, ruled, what: str, used: set) -> None:
+    for r in rulings.unused(ruled, what, used):
+        ctx.log("RULING UNUSED: %s %s did not move (%s)" % (what, r.key, r.reason))
 
 
 # ------------------------------------------------------------------ chrome board
@@ -504,26 +584,46 @@ def stage_board(ctx) -> bool:
         red = [r for r in rows if not r.get("green", True)]
         ctx.note("board green %d/%d" % (len(rows) - len(red), len(rows)))
     if not mv:
+        log_unused_rulings(ctx, ctx.rulings(), "board", set())
         return True
     return attribute(ctx, "board", mv, lambda arm, binary: board_run(ctx, arm, binary), board_diff)
 
 
 # ------------------------------------------------------------------ 19-site A/B (A,B,A,B per site)
 
+class RawPixels:
+    """A PPM's RGB bytes, for `pdiff` without numpy (the hosted CI runner has none)."""
+
+    def __init__(self, w, h, rgb):
+        self.shape, self.rgb = (h, w, 3), rgb
+
+
 def ppm_pixels(path: Path):
-    import numpy as np
     data = path.read_bytes()
     _, w, h, rest = data.split(maxsplit=3)
     w, h = int(w), int(h)
-    px = rest[len(rest.split(maxsplit=1)[0]) + 1:]
-    return np.frombuffer(px[:w * h * 3], dtype=np.uint8).astype(np.int16).reshape(h, w, 3)
+    px = rest[len(rest.split(maxsplit=1)[0]) + 1:][:w * h * 3]
+    try:
+        import numpy as np
+    except ImportError:
+        return RawPixels(w, h, px)
+    return np.frombuffer(px, dtype=np.uint8).astype(np.int16).reshape(h, w, 3)
 
 
 def pdiff(a, b):
+    """Percent of pixels whose largest channel difference is over 8."""
     if a is None or b is None:
         return None
     if a.shape != b.shape:
         return 100.0
+    if isinstance(a, RawPixels):  # both are: one process reads every frame the same way
+        ra, rb = a.rgb, b.rgb
+        n = min(len(ra), len(rb)) // 3
+        if n == 0:
+            return 0.0
+        moved = sum(1 for i in range(0, n * 3, 3)
+                    if max(abs(ra[i] - rb[i]), abs(ra[i + 1] - rb[i + 1]), abs(ra[i + 2] - rb[i + 2])) > 8)
+        return float(moved / n * 100)
     return float((abs(a - b).max(axis=2) > 8).mean() * 100)
 
 
@@ -539,29 +639,73 @@ def ab_passes(batch):
     return {"real": [("ab", False)], "pinned": [("ab", True)], "both": [("ab", False), ("ab-pinned", True)]}[batch.ab_clock]
 
 
+def ab_runs(A, B, X, site, pinned, check=lambda: None):
+    """Capture `site` A, B, A, B into X: [(pixels or None, parity-capture's JSON or None)]."""
+    runs = []
+    for i, binary in enumerate([A, B, A, B]):
+        check()
+        frame = X / ("%s-%d.ppm" % (site["id"], i))
+        frame.unlink(missing_ok=True)
+        p = subprocess.run(ab_capture_cmd(binary, site["url"], frame, pinned), capture_output=True, text=True, timeout=180)
+        runs.append((ppm_pixels(frame) if frame.exists() else None, capture_settle.last_json(p.stdout)))
+    return runs
+
+
+def ab_site(A, B, X, site, pinned, check=lambda: None):
+    """One A/B table line for `site` (BOARD-CUTSHORT): a capture whose settle was cut short is timing, not
+    the change, so on the real clock the site is captured again, all four runs, on the pinned clock; a
+    capture still cut makes the line NOT COMPARABLE, which is never a mover. A cut on the candidate's
+    runs alone (B1, B3), in either pass, is named CANDIDATE-ONLY CUT (possible slowdown), even when the
+    retry then settles (R2 on #1871)."""
+    runs = ab_runs(A, B, X, site, pinned, check)
+    first = [capture_settle.cut_reason(j) for _, j in runs]
+    retried = ""
+    if not pinned and any(first):
+        retried = _cut_note(first)
+        runs = ab_runs(A, B, X, site, True, check)
+    cuts = [capture_settle.cut_reason(j) for _, j in runs]
+    cand_only = any(_cand_only(c) for c in (first, cuts))
+    return ab_line(site["id"], [shot for shot, _ in runs], cuts, retried, cand_only)
+
+
+def _cut_note(cuts):
+    return "; ".join("%s%d %s" % ("ABAB"[i], i, r) for i, r in enumerate(cuts) if r)
+
+
+def _cand_only(cuts):
+    """True when only the candidate's runs (B1, B3) were cut, and not all by the memory cap (not a slowdown)."""
+    real = [c for c in cuts if c]
+    return bool(real) and not any(cuts[0::2]) and not all(capture_settle.is_memory_cut(c) for c in real)
+
+
+AB_CAND_ONLY = "CANDIDATE-ONLY CUT (possible slowdown)"
+
+
+def ab_line(sid, shots, cuts, retried="", cand_only=False):
+    """The table line: NOT COMPARABLE (with each cut run's reason) when any run's settle was cut,
+    else the within/across percentages, and the first pass's cuts when the line comes from a retry;
+    AB_CAND_ONLY at the end when the cuts were the candidate's alone."""
+    tail = ("  " + AB_CAND_ONLY) if cand_only else ""
+    if any(cuts):
+        return "%-12s NOT COMPARABLE (%s%s)%s" % (sid, _cut_note(cuts),
+                                                  "; first pass also cut: " + retried if retried else "", tail)
+    fmt = lambda v: "n/a" if v is None else "%.2f" % v  # noqa: E731
+    line = "%-12s within A %s%%  within B %s%%  across %s  failed: %d" % (
+        sid, fmt(pdiff(shots[0], shots[2])), fmt(pdiff(shots[1], shots[3])),
+        " ".join(fmt(pdiff(shots[a], shots[b])) + "%" for a, b in [(0, 1), (0, 3), (2, 1), (2, 3)]),
+        sum(1 for x in shots if x is None))
+    return line + ("  retried on the pinned clock (%s)" % retried if retried else "") + tail
+
+
 def ab_pass(ctx, sites, A, B, name, pinned):
     """Capture every site A, B, A, B into <run>/<name>/ and write <run>/<name>.txt; returns the table path."""
     X = ctx.dir / name
     X.mkdir(exist_ok=True)
     table = ctx.dir / (name + ".txt")
     table.write_text("")
-    fmt = lambda v: "n/a" if v is None else "%.2f" % v
     began = time.time()
     for s in sites:
-        shots, failed = [], 0
-        for i, binary in enumerate([A, B, A, B]):
-            ctx.check_cancel()
-            frame = X / ("%s-%d.ppm" % (s["id"], i))
-            frame.unlink(missing_ok=True)
-            subprocess.run(ab_capture_cmd(binary, s["url"], frame, pinned), capture_output=True, text=True, timeout=180)
-            if frame.exists():
-                shots.append(ppm_pixels(frame))
-            else:
-                shots.append(None)
-                failed += 1
-        line = "%-12s within A %s%%  within B %s%%  across %s  failed: %d" % (
-            s["id"], fmt(pdiff(shots[0], shots[2])), fmt(pdiff(shots[1], shots[3])),
-            " ".join(fmt(pdiff(shots[a], shots[b])) + "%" for a, b in [(0, 1), (0, 3), (2, 1), (2, 3)]), failed)
+        line = ab_site(A, B, X, s, pinned, ctx.check_cancel)
         with open(table, "a") as f:
             f.write(line + "\n")
         ctx.note(line)
@@ -577,19 +721,145 @@ def ab_summary(name, pinned, text, secs):
     """One counted line per A/B pass: its clock, movers (named), failed captures and wall time."""
     rows = parse.ab_rows(text)
     movers = [r["site"] for r in rows if r.get("mover")]
-    return "%s: clock %s, movers %d%s, failed %d, %.0f s" % (
+    extra = ""
+    for label, sites in (("not comparable", [site for site, _ in parse.ab_not_comparable(text)]),
+                         ("retried pinned", parse.ab_retried(text)),
+                         ("candidate-only cut", parse.ab_cand_only(text))):
+        if sites:
+            extra += ", %s %d (%s)" % (label, len(sites), ", ".join(sites))
+    return "%s: clock %s, movers %d%s, failed %d%s, %.0f s" % (
         name, "pinned" if pinned else "real", len(movers), " (%s)" % ", ".join(movers) if movers else "",
-        sum(r["failed"] for r in rows), secs)
+        sum(r["failed"] for r in rows), extra, secs)
+
+
+def ab_cut_notes(text, n_sites):
+    """The gate log lines for an A/B table's cut settles (BOARD-CUTSHORT): a NOTE per NOT COMPARABLE and per
+    pinned retry, a NOTE-JUDGE per candidate-only cut (a possible slowdown, even when the retry settled),
+    and a NOTE-JUDGE when most sites were not comparable (a loaded lane, not evidence)."""
+    out = ["NOTE A/B %s NOT COMPARABLE (settle cut short, BOARD-CUTSHORT): %s" % x for x in parse.ab_not_comparable(text)]
+    out += ["NOTE A/B %s retried on the pinned clock (settle cut short on the real clock)" % s for s in parse.ab_retried(text)]
+    out += ["NOTE-JUDGE A/B %s cut on the candidate only (possible slowdown): compare its settle turns with develop's" % s
+            for s in parse.ab_cand_only(text)]
+    nc = len(parse.ab_not_comparable(text))
+    if n_sites and nc * 2 > n_sites:
+        out.append("NOTE-JUDGE A/B %d of %d sites NOT COMPARABLE: a loaded machine, not evidence; rerun the A/B idle" % (nc, n_sites))
+    return out
 
 
 def stage_ab(ctx) -> bool:
+    """The 19-site A/B. `batch.ab_input` (REPLAY-FIRST v2, scripts/gate/replayset.py): "live" (today's A/B, judged),
+    "both" (the live A/B judged, the replay A/B beside it report-only: the side-by-side batch before the switch),
+    "replay" (the replay A/B judged; live only for the sites it cannot settle, or every site when the batch touches
+    what we request)."""
     sites = [s for s in json.loads((ctx.wt / "websuite/realsite-top20.json").read_text())["sites"] if s["id"] not in ctx.batch.ab_skip]
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
     ctx.wait_lock("ab")
     ctx.wait_load("ab")
+    mode = ctx.batch.ab_input
+    if mode == "live":
+        return ab_live(ctx, sites, A, B)
+    import datetime
+    changed = replayset.requests_changed(git(ctx, "diff", "--name-only", ctx.batch.base, "HEAD").split())
+    set_dir, man = replayset.latest(ctx.store.root, datetime.datetime.now())
+    if set_dir is None:
+        verdicts, live_why = {}, {s["id"]: man for s in sites}
+    else:
+        ctx.note("A/B replay set %s (manifest sha256 %s, recorded by parity-capture %s)" % (
+            set_dir.name, replayset.sha256(set_dir / "manifest.json")[:16], man.get("binary_sha256", "")[:12]))
+        verdicts, live_why = ab_replay_pass(ctx, sites, A, B, set_dir, man)
+    judged = mode == "replay" and not changed
+    lines = replay_judge_lines(verdicts, live_why, changed, judged, bool(ctx.batch.movers_allowed()))
+    for line in lines:
+        ctx.log(line)
+    if mode == "both":
+        return ab_live(ctx, sites, A, B)   # the replay lines above are report-only
+    ok = not any(l.startswith("RED") for l in lines)
+    live = live_sites(sites, verdicts, live_why, changed)
+    return (ab_live(ctx, live, A, B) if live else True) and ok
+
+
+def live_sites(sites, verdicts, live_why, changed):
+    """The sites the replay A/B leaves to the live one: every site when the batch changes what we request, else
+    those with no fresh, intact recording, those whose candidate asked for something the set does not hold, and
+    those not comparable on replay (#1959 R2: never left at a plain NOTE)."""
+    if changed:
+        return list(sites)
+    return [s for s in sites if s["id"] in live_why or verdicts.get(s["id"], ("",))[0] in ("requests", "not-comparable")]
+
+
+def replay_judge_lines(verdicts, live_why, changed, judged, movers_allowed):
+    """The gate log lines for the replay A/B. `judged`: the replay decides (ab_input "replay", no request change);
+    else every line is report-only. A replay mover reproduced in both arms; ENGINE NONDETERMINISM is always a
+    NOTE-JUDGE (a finding for a plan row, never a pass)."""
+    tag = "" if judged else " (report-only)"
+    out = []
+    if changed:
+        out.append("NOTE A/B the batch changes what we request (%s): every site is judged on today's live A/B" % ", ".join(changed))
+    for site, (kind, note) in sorted(verdicts.items()):
+        if kind == "mover":
+            if judged and not movers_allowed:
+                out.append("RED A/B replay %s: %s (no member may move captures)" % (site, note))
+            else:
+                out.append("NOTE-JUDGE A/B replay %s: %s%s -> bisect with bins/pc-after<pr> and judge vs Chrome 148" % (site, note, tag))
+        elif kind == "nondeterminism":
+            out.append("NOTE-JUDGE A/B replay %s: %s" % (site, note))
+        elif kind in ("requests", "not-comparable"):
+            out.append("NOTE A/B replay %s: %s%s" % (site, note, tag))
+    for site, why in sorted(live_why.items()):
+        out.append("NOTE A/B %s: no replay (%s): judged live" % (site, why))
+    same = sum(1 for k, _ in verdicts.values() if k == "same")
+    out.append("NOTE A/B replay: %d of %d replayed sites the same%s" % (same, len(verdicts), tag))
+    return out
+
+
+def ab_replay_pass(ctx, sites, A, B, set_dir, man):
+    """A, B, A, B per site on the replay set into <run>/ab-replay/ and <run>/ab-replay.txt (ab_line's table).
+    Returns ({site: (kind, note)}, {site: why it was not replayed})."""
+    sys.path.insert(0, str(ctx.wt / "scripts"))
+    import realsite_har
+    X = ctx.dir / "ab-replay"
+    X.mkdir(exist_ok=True)
+    table = ctx.dir / "ab-replay.txt"
+    table.write_text("")
+    verdicts, live_why = {}, {}
+    for s in sites:
+        har, why = replayset.site_har(set_dir, man, s["id"])
+        if har is None:
+            live_why[s["id"]] = why
+            continue
+        shots, misses, cuts, errors, requests = [], [], [], [], []
+        for i, binary in enumerate([A, B, A, B]):
+            ctx.check_cancel()
+            out = X / s["id"] / str(i)
+            res = realsite_har.replay_site(har, None, binary, Path(out).resolve(), Path(ctx.store.replay_server).resolve())
+            frame = out / "rustkit.ppm"
+            shots.append(ppm_pixels(frame) if frame.exists() else None)
+            mf = Path(out) / "misses.txt"
+            misses.append({l.strip() for l in mf.read_text(errors="replace").splitlines() if l.strip()} if mf.exists() else set())
+            requests.append(replayset.request_profile(Path(out) / "requests.jsonl"))
+            cuts.append(res.get("not_comparable"))
+            if not frame.exists():
+                errors.append("%s%d %s" % ("ABAB"[i], i, str(res.get("error") or res.get("status") or "no frame")[:80]))
+        line = ab_line(s["id"], shots, cuts)
+        rows = parse.ab_rows(line)
+        verdicts[s["id"]] = replayset.verdict(s["id"], rows[0] if rows else None, misses, any(cuts), requests,
+                                              [x is not None for x in shots])
+        if errors:   # say why a capture has no frame, so a failed replay is never a bare NOT COMPARABLE
+            verdicts[s["id"]] = (verdicts[s["id"]][0], verdicts[s["id"]][1] + " (" + "; ".join(errors) + ")")
+        with open(table, "a") as f:
+            f.write("%s  misses %s\n" % (line, "/".join(str(len(m)) for m in misses)))
+        ctx.note("%s  -> %s" % (line, verdicts[s["id"]][1]))
+    (ctx.dir / "ab-replay.json").write_text(json.dumps({k: list(v) for k, v in verdicts.items()}, indent=1))
+    return verdicts, live_why
+
+
+def ab_live(ctx, sites, A, B) -> bool:
+    """The live A/B (A, B, A, B per site on live loads), judged as before REPLAY-FIRST v2."""
     tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
     table = tables[0]
     ok = True
+    for line in ab_cut_notes(table.read_text(), len(sites)):
+        ctx.log(line)
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:
             continue
@@ -611,14 +881,24 @@ def stage_anim(ctx) -> bool:
     final frame is a NOTE-JUDGE; milliseconds are reported, never judged."""
     import anim
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
+    ruled = ctx.rulings()   # read before the leg: a malformed file stops the stage before its captures
     ctx.wait_load("anim")
-    ok = True
+    ok, used = True, set()
     for verdict, line in anim.run_leg(A, B, ctx.dir / "anim", check=ctx.check_cancel, note=ctx.note):
+        r = rulings.find(ruled, "anim", line.split()[0]) if line.split() else None
+        if r and verdict == "judge":   # a failed candidate capture ("red") is a correctness loss: never ruled
+            used.add(r.key)
+            ctx.log("RULED anim %s (ruling judge: %s; %s)" % (line, r.reason, r.by))
+            continue
+        if r and verdict == "red":
+            used.add(r.key)
+            ctx.log("RULING IGNORED (correctness: capture failed) anim " + line)
         if verdict == "red":
             ctx.log("RED anim " + line)
             ok = False
         elif verdict == "judge":
             ctx.log("NOTE-JUDGE anim " + line + ": bisect with bins/pc-after<pr>; an animation change needs its PR to say so")
+    log_unused_rulings(ctx, ruled, "anim", used)
     return ok
 
 
@@ -702,6 +982,17 @@ def prebuild_t262(ctx) -> bool:
     return True
 
 
+def t262_reason(text) -> str:
+    """Why the comparison failed, from what it printed: a gain the list does not know yet is not a new failure."""
+    n = lambda pattern: int((re.search(pattern, text) or [0, 0])[1])
+    said = [s for k, s in (
+        (n(r"new failures standing (\d+)"), "a new failure stands after reruns"),
+        (n(r"not passing and not listed (\d+)"), "a failing run is not in expectations.txt"),
+        (n(r"listed but passing (\d+)"), "a run listed as failing passes now, or was not run: see STALE LISTING; if it passes, take its line out of expectations.txt"),
+    ) if k]
+    return "; ".join(said) or "the comparison did not finish (see t262-cmp)"
+
+
 def stage_test262(ctx) -> bool:
     if "t262-build" not in ctx.prebuilt and not prebuild_t262(ctx):
         return False
@@ -717,7 +1008,7 @@ def stage_test262(ctx) -> bool:
         if not l.startswith("  GAIN "):
             ctx.note(l[:220])
     if rc:
-        ctx.log("RED test262: a new failure stands after reruns (or the head is off its expectations)")
+        ctx.log("RED test262: " + t262_reason(ctx.logtext("t262-cmp")))
     return rc == 0
 
 
@@ -731,14 +1022,64 @@ def rw_driver() -> str:
     return d if d else "tools/real_window/driver.py"
 
 
-def rw_pass(ctx, k: int) -> str:
+def build_window_tests(ctx) -> tuple[list, list[str]]:
+    """The macos_* tests of rustkit-engine and rustkit-viewhost (each opens a window of its own), built before the wait for the
+    real window. ([(log name, cargo args, test names)], what is wrong)."""
+    runs, bad = [], []
+    for crate, args, names in paths.window_tests(ctx.wt):
+        name = "windowtests-" + crate
+        if not names:
+            bad.append("crates/%s has none any more" % crate)
+        elif ctx.cargo("build-" + name, args + " --no-run"):
+            bad.append("%s's do not build" % crate)
+        else:
+            runs.append((name, args, names))
+    return runs, bad
+
+
+def run_window_tests(ctx, runs: list) -> list[str]:
+    """What is wrong with them. The caller holds the real window, so there is a display: a test that skips itself is a red."""
+    bad = []
+    for name, args, names in runs:
+        # not nice'd like the suites: they wait for the window server with time limits of their own
+        rc = ctx.sh(name, [ctx.store.cargo, *shlex.split(args), "--no-fail-fast"], timeout_s=900,
+                    env={"CARGO_TARGET_DIR": str(ctx.target)}, wait=False)   # wait: it would wait for the lock this pass holds
+        text = ctx.logtext(name)
+        faults = parse.window_test_faults(text, names)
+        if rc:
+            faults.append("%s: rc %d, failed: %s" % (name, rc, ", ".join(sorted(set(re.findall(r"`-p \S+ --test (\S+?)`", text)))) or "see its log"))
+        ctx.note("%s: rc %d, %d tests, wrong: %s" % (name, rc, len(names), "; ".join(faults) or "none"))
+        bad += faults
+    return bad
+
+
+COVER_WAIT_S = 120   # short: a tip run keeps every lane closed while it waits
+
+
+def not_judged(wait_s: float = 0) -> str:
+    """Why the real window can judge nothing now, or "": another program's window that nobody here may click away covers the
+    test area. Neither a pass nor a red of ours."""
+    until = time.time() + wait_s
+    while who := smoke.covered(smoke.screen_windows()):
+        if time.time() >= until:
+            return "window part not judged: a system window covers the test area (%s); not touched" % who
+        time.sleep(15)
+    return ""
+
+
+def rw_pass(ctx, k: int, first=None) -> str:
     """One real-window pass. Returns "ok", "red: ..." or "held: ...". Never wakes the display, never
-    clicks, never dismisses a dialog; holds instead."""
+    clicks, never dismisses a dialog; holds instead. first(): what else needs the window, run before the driver; it
+    returns why nothing can be judged, or ""."""
     b, lock = ctx.batch, ctx.store.lock
     while True:
         ctx.wait_lock("rw%d" % k)
         ctx.wait_load("rw%d" % k)
-        ctx.wait_hid("rw%d" % k)
+        # A tip run holds every lane job while it runs: it gives up on a machine in use after 30 min.
+        tip = any(getattr(m, "tip", False) for m in b.members)
+        ctx.wait_hid("rw%d" % k, 1800 if tip else None)
+        if tip and hid_idle_s() < b.hid_idle_s:
+            return "held: the machine was in use for 30 min"
         if load1() < ctx.load_max and not lock.exists():
             break
     pf = subprocess.run([str(ctx.store.hwdrive_pre), "preflight"], capture_output=True, text=True).stdout
@@ -748,12 +1089,20 @@ def rw_pass(ctx, k: int) -> str:
         return "held: hwdrive-pre preflight gave no JSON"
     if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
         return "held: display asleep or screen locked (%s); not started, not woken" % pf.strip()
+    if why := not_judged(COVER_WAIT_S):
+        return "held: " + why
     try:
         lock.mkdir()
     except FileExistsError:
-        return rw_pass(ctx, k)
+        return rw_pass(ctx, k, first)
     out = ctx.dir / ("rw%d" % k)
     try:
+        if first and (why := first()):
+            return "held: " + why
+        if first and hid_idle_s() < b.hid_idle_s:   # somebody came while they ran; the driver's own guard asks for 30 s only
+            ctx.wait_hid("rw%d, after the window tests" % k, 600)
+            if hid_idle_s() < b.hid_idle_s:
+                return "held: the machine was in use after the window tests"
         driver = rw_driver()
         ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked driver %s" % (k, hid_idle_s(), load1(), driver))
         with open(ctx.dir / "logs" / ("rw%d.log" % k), "w") as f:
@@ -777,13 +1126,15 @@ def rw_pass(ctx, k: int) -> str:
     except (OSError, ValueError) as e:
         return "red: result.json unreadable (%s)" % e
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
-    total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
     ctx.note("rw%d rc %d tally %s" % (k, rc, tally))
     bad = rw_invalid(b, d)
     if bad:
         return "red: INVALID pass (seat %s; %s)" % (seat, bad)
-    for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
+    fails = rw_fail_notes(k, d)
+    for line in fails:  # only a valid pass's FAILs are worth a judgement
         ctx.log(line)
+    if fails and any(getattr(m, "tip", False) for m in b.members):   # nobody reads a tip run before it lands
+        return "red: %d check(s) failed" % len(fails)
     return "ok"
 
 
@@ -793,8 +1144,17 @@ def rw_fail_notes(k: int, result: dict) -> list[str]:
             for a in result.get("assertions") or [] if a.get("status") == "FAIL" and not a.get("blocked_by")]
 
 
-def replay_verdict(site: str, frames: dict) -> tuple[bool, str]:
-    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING."""
+def replay_verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[bool, str]:
+    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING;
+    `cuts` maps (arm, k) to why that capture's settle was cut short (BOARD-CUTSHORT): any makes the replay
+    NOT COMPARABLE, neither identical nor a mover."""
+    cut = {k: v for k, v in (cuts or {}).items() if v}
+    if cut and all(k[0] != "base" for k in cut) and not all(capture_settle.is_memory_cut(v) for v in cut.values()):
+        return False, "NOTE-JUDGE replay %s: %s (base settled; %s) -> bisect with --member and judge" % (
+            site, capture_settle.CAND_ONLY, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
+    if cut:
+        return False, "NOTE replay %s: NOT COMPARABLE (settle cut short: %s) -> rerun the replay on an idle machine" % (
+            site, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
     same = len(set(frames.values())) == 1 and "MISSING" not in frames.values()
     if same:
         return True, "NOTE replay %s: base x2 = head x2 byte-identical (%s) -> a live variant, not a mover" % (site, next(iter(frames.values())))
@@ -808,21 +1168,20 @@ def rw_smoke_checks(path: Path = Path(__file__).resolve().parent / "rw_smoke.txt
 
 
 def rw_invalid(b, d: dict) -> str:
-    """Why a pass is not a valid measurement, or "". Full: the seat awake and unlocked and every assertion counted
-    (rw_total). Smoke: the seat, every smoke check present, and none of its assertions NOT RUN."""
+    """Why a pass is not a valid measurement, or "": the seat awake and unlocked, every check of the set present (smoke:
+    rw_smoke.txt; full: the driver's own list, `asked` in its result) and no assertion NOT RUN."""
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
     if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False:
         return "display asleep or screen locked"
-    if getattr(b, "rw_set", "full") == "smoke":
-        ran = {a.get("check") for a in d.get("assertions") or []}
-        missing = [c for c in rw_smoke_checks() if c not in ran]
-        if missing:
-            return "smoke checks missing: %s" % missing
-        if tally.get("NOT RUN"):
-            return "%d assertions NOT RUN" % tally["NOT RUN"]
-        return ""
-    total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
-    return "" if total == b.rw_total else "tally total %d != %d" % (total, b.rw_total)
+    smoke = getattr(b, "rw_set", "full") == "smoke"
+    want = rw_smoke_checks() if smoke else d.get("asked")
+    if not want:
+        return "the result has no list of the checks it was asked to run"
+    ran = {a.get("check") for a in d.get("assertions") or []}
+    missing = [c for c in want if c not in ran]
+    if missing:
+        return "%schecks missing: %s" % ("smoke " if smoke else "", missing)
+    return "%d assertions NOT RUN" % tally["NOT RUN"] if tally.get("NOT RUN") else ""
 
 
 def hid_stop_reason(log: str) -> str:
@@ -841,24 +1200,86 @@ def hid_stop_reason(log: str) -> str:
     return "the driver stopped on HID safety (someone at the machine); not retried"
 
 
+# The app, its window and input, the engine's thread and presenter protocol, the driver itself: paths.toml's "app and
+# ui" rule, whose changes the pre-merge smoke runs in a real window. The full set runs x2 in the nightly only.
+RW_FULL_PATHS = (
+    "crates/hiwave-app/",
+    "crates/hiwave-shell/",
+    "crates/rustkit-viewhost/",
+    "crates/rustkit-compositor/",
+    "crates/rustkit-core/src/input.rs",
+    "crates/rustkit-engine/src/content_thread.rs",
+    "crates/rustkit-engine/src/page_protocol.rs",
+    "crates/rustkit-engine/src/presenter.rs",
+    "crates/rustkit-engine/src/text_input.rs",
+    "crates/rustkit-engine/src/engine_input.rs",
+    "crates/rustkit-engine/src/engine_forms.rs",
+    "crates/rustkit-engine/src/engine_render.rs",
+    "crates/rustkit-engine/src/engine_script_flush.rs",
+    "crates/rustkit-engine/src/select_popup",      # select_popup*.rs
+    "crates/rustkit-engine/src/tests/select_popup_tests.rs",
+    "crates/rustkit-engine/src/tab_focus.rs",
+    "crates/rustkit-engine/src/drag_drop.rs",
+    "crates/rustkit-engine/src/window_scroll.rs",
+    "crates/rustkit-engine/src/selection.rs",
+    "crates/rustkit-engine/src/frame_stages.rs",
+    "crates/rustkit-engine/src/wgate.rs",
+    "tools/real_window/",
+    "scripts/gate/rw_smoke.txt",
+)
+# Any Cargo.toml or Cargo.lock (a dependency or feature change reaches the app).
+RW_FULL_NAMES = ("Cargo.toml", "Cargo.lock")
+
+
+def resolve_rw_set(ctx) -> str:
+    """rw_set "auto" is SMOKE: the full set caught nothing in four weeks of batches and runs every night (CHECKS.md)."""
+    b = ctx.batch
+    if getattr(b, "rw_set", "full") == "auto":
+        b.rw_set = "smoke"
+    return b.rw_set
+
+
 def stage_realwindow(ctx) -> bool:
     # smoke: one pass of the smoke set (the driver reads HIWAVE_RW_CHECKS); full: every check, rw_passes passes
-    if getattr(ctx.batch, "rw_set", "full") == "smoke":
+    if resolve_rw_set(ctx) == "smoke":
         os.environ["HIWAVE_RW_CHECKS"] = ",".join(rw_smoke_checks())
         passes = 1
         ctx.note("real window: SMOKE set, one pass: %s" % os.environ["HIWAVE_RW_CHECKS"])
     else:
         os.environ.pop("HIWAVE_RW_CHECKS", None)
         passes = ctx.batch.rw_passes
+    bad, first = [], None
+    if any(getattr(m, "tip", False) for m in ctx.batch.members):   # a PR's check runs them when it touches their crate
+        runs, bad = build_window_tests(ctx)
+
+        def first() -> str:
+            faults = run_window_tests(ctx, runs)
+            why = not_judged() if faults else ""   # one came up while they ran
+            if why:
+                return why + "; seen before that: " + "; ".join(faults)
+            bad.extend(faults)
+            return ""
+    ok = True
     for k in range(1, passes + 1):
-        r = rw_pass(ctx, k)
+        r = rw_pass(ctx, k, first) if first else rw_pass(ctx, k)
+        first = None
+        if r.startswith("red") and (why := not_judged()):   # one came up during the pass: what it saw is said, not judged
+            r = "held: %s; seen before that: %s" % (why, r)
         if r != "ok":
             ctx.log(("HELD rw%d: " if r.startswith("held") else "RED rw%d: ") % k + r)
-            return False
-    return True
+            ok = False
+            break
+    if bad:
+        ctx.log("RED window tests: " + "; ".join(bad))
+    return ok and not bad
 
 
 # ------------------------------------------------------------------ the list
+
+# Caught nothing from 2026-11-20 to 12-17 (docs/CHECKS.md): only on develop's tip, at night (tip.py), or when a batch
+# asks with `nightly_checks = true` (a large layout or paint change).
+NIGHTLY_ONLY = ("campaign", "board")
+
 
 def stages(batch) -> list[tuple[str, str, object]]:
     """[(name, tier, fn)] in order; the batch runs those of its tier and below, minus `stages_skip`."""
@@ -880,7 +1301,8 @@ def stages(batch) -> list[tuple[str, str, object]]:
         out += rest
     out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
-    return [s for s in out if s[1] in tiers and s[0] not in batch.stages_skip]
+    off = set(batch.stages_skip) | (set() if any(getattr(m, "tip", False) for m in batch.members) or batch.nightly_checks else set(NIGHTLY_ONLY))
+    return [s for s in out if s[1] in tiers and s[0] not in off]
 
 
 def is_ancestor(wt: Path, a: str, b: str) -> bool:
@@ -963,9 +1385,11 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
     if ctx.offline:
-        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
+        probs += pull_head_problems([m for m in b.members if not m.tip], lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
     else:
         for m in b.members:
+            if m.tip:
+                continue
             try:
                 live = gh_pr(m.pr)
             except RuntimeError as e:
@@ -977,9 +1401,7 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("#%d is based on %s, not develop" % (m.pr, live["base"]))
             if "no-check" in live["labels"]:
                 probs.append("#%d carries no-check" % m.pr)
-            elif not {"r1-clear", "r2-pass"} & set(live["labels"]):
-                # the merge stage refuses this too, but only after base gate 0 and the base capture build
-                probs.append("#%d labels %s: needs r1-clear or r2-pass" % (m.pr, live["labels"]))
+            # R1 and R2 come from the reviews (review.check below); r1-clear and r2-pass are display-only labels.
             try:
                 import review
                 anc = lambda s, h: subprocess.run(["git", "-C", str(ctx.wt), "merge-base", "--is-ancestor", s, h],
@@ -991,6 +1413,10 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
     try:
         flaky.load()
     except flaky.FlakyListError as e:
+        probs.append(str(e))
+    try:
+        ctx.rulings()
+    except rulings.RulingsError as e:
         probs.append(str(e))
     st = ctx.state()
     if st.get("config") != b.digest and st.get("done"):

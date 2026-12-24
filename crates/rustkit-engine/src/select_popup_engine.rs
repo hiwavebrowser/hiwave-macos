@@ -77,7 +77,12 @@ fn key_of(key_code: u32, key: &str) -> (u32, Option<char>) {
 /// `position: fixed` box (here or above) holds it to the window, whose
 /// layout coordinates are already the window's. Transforms are not
 /// applied.
-fn viewport_rect_of(root: &LayoutBox, node: usize, window_scroll: (f32, f32)) -> Option<(&LayoutBox, Rect)> {
+pub(crate) fn viewport_rect_of(root: &LayoutBox, node: usize, window_scroll: (f32, f32)) -> Option<(&LayoutBox, Rect)> {
+    viewport_place_of(root, node, window_scroll).map(|(b, rect, _)| (b, rect))
+}
+
+/// [`viewport_rect_of`], and whether a `position: fixed` box holds the node to the window.
+pub(crate) fn viewport_place_of(root: &LayoutBox, node: usize, window_scroll: (f32, f32)) -> Option<(&LayoutBox, Rect, bool)> {
     fn walk(b: &LayoutBox, node: usize, scrolled: (f32, f32), fixed: bool) -> Option<(&LayoutBox, Rect, bool)> {
         // A fixed box is held to the window: no scroller above it moves it.
         let scrolled = if b.position == Position::Fixed { (0.0, 0.0) } else { scrolled };
@@ -96,7 +101,17 @@ fn viewport_rect_of(root: &LayoutBox, node: usize, window_scroll: (f32, f32)) ->
         b.children.iter().find_map(|c| walk(c, node, inner, fixed))
     }
     let (b, r, fixed) = walk(root, node, (0.0, 0.0), false)?;
-    Some(if fixed { (b, r) } else { (b, Rect::new(r.x - window_scroll.0, r.y - window_scroll.1, r.width, r.height)) })
+    let r = if fixed { r } else { Rect::new(r.x - window_scroll.0, r.y - window_scroll.1, r.width, r.height) };
+    Some((b, r, fixed))
+}
+
+/// What is drawn over the page: the validation message, then an open drop-down.
+fn overlay_commands(view: &ViewState) -> Vec<rustkit_layout::DisplayCommand> {
+    let mut commands = Engine::validity_bubble_commands(view);
+    if let Some(popup) = view.lay.select_popup.borrow().as_ref() {
+        commands.extend(popup.commands());
+    }
+    commands
 }
 
 impl Engine {
@@ -276,6 +291,8 @@ impl Engine {
     /// take them out when it closed) and present the frame. The page is
     /// not laid out again.
     pub(crate) fn repaint_select_popup(&mut self, id: EngineViewId) {
+        // The list the popup goes on paints the boxes as they are now.
+        self.catch_up_animation_list(id);
         let Some(view) = self.views.get_mut(&id) else {
             return;
         };
@@ -284,8 +301,9 @@ impl Engine {
         };
         let mut list = DisplayList::clone(list);
         let painted = view.lay.select_popup_painted.get();
-        list.commands.truncate(list.commands.len().saturating_sub(painted));
-        let commands = view.lay.select_popup.borrow().as_ref().map(SelectPopup::commands).unwrap_or_default();
+        let keep = list.commands.len().saturating_sub(painted);
+        list.commands.truncate(keep);
+        let commands = overlay_commands(view);
         view.lay.select_popup_painted.set(commands.len());
         list.commands.extend(commands);
         view.display_list = Some(Arc::new(list));
@@ -302,7 +320,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return;
         };
-        let commands = view.lay.select_popup.borrow().as_ref().map(SelectPopup::commands).unwrap_or_default();
+        let commands = overlay_commands(view);
         view.lay.select_popup_painted.set(commands.len());
         list.commands.extend(commands);
     }

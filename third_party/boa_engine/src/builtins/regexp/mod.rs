@@ -973,20 +973,74 @@ impl RegExp {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-escaperegexppattern
-    fn escape_pattern(src: &JsString, _flags: &JsString) -> JsValue {
+    ///
+    /// HIWAVE PATCH (regexp-slash-escape): `/` and line terminators are escaped only
+    /// when `"/" + source + "/" + flags` would otherwise parse as a different literal.
+    /// An identity-escaped `/` stays `\/`. A `/` inside a character class stays `/`
+    /// unless the `v` flag is set. A backslash followed by a line terminator becomes
+    /// the same escape as the terminator alone, so the source still parses.
+    fn escape_pattern(src: &JsString, flags: &JsString) -> JsValue {
         if src.is_empty() {
             js_string!("(?:)").into()
         } else {
             let mut s = Vec::with_capacity(src.len());
             let mut buf = [0; 2];
+            let unicode_sets = flags.contains(b'v');
+            let mut escaped = false;
+            let mut in_class = false;
             for c in src.code_points() {
+                if escaped {
+                    escaped = false;
+                    if matches!(
+                        c,
+                        CodePoint::Unicode('/' | '\n' | '\r' | '\u{2028}' | '\u{2029}')
+                    ) {
+                        // The pattern already has `\`; drop it and write the canonical escape.
+                        s.pop();
+                        match c {
+                            CodePoint::Unicode('/') => s.extend_from_slice(utf16!(r"\/")),
+                            CodePoint::Unicode('\n') => s.extend_from_slice(utf16!(r"\n")),
+                            CodePoint::Unicode('\r') => s.extend_from_slice(utf16!(r"\r")),
+                            CodePoint::Unicode('\u{2028}') => {
+                                s.extend_from_slice(utf16!(r"\u2028"));
+                            }
+                            CodePoint::Unicode('\u{2029}') => {
+                                s.extend_from_slice(utf16!(r"\u2029"));
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        match c {
+                            CodePoint::Unicode(ch) => {
+                                s.extend_from_slice(ch.encode_utf16(&mut buf));
+                            }
+                            CodePoint::UnpairedSurrogate(surr) => s.push(surr),
+                        }
+                    }
+                    continue;
+                }
                 match c {
+                    CodePoint::Unicode('\\') => {
+                        s.push(u16::from(b'\\'));
+                        escaped = true;
+                    }
+                    CodePoint::Unicode('[') if !unicode_sets => {
+                        in_class = true;
+                        s.push(u16::from(b'['));
+                    }
+                    CodePoint::Unicode(']') if !unicode_sets => {
+                        in_class = false;
+                        s.push(u16::from(b']'));
+                    }
+                    CodePoint::Unicode('/') if in_class && !unicode_sets => {
+                        s.push(u16::from(b'/'));
+                    }
                     CodePoint::Unicode('/') => s.extend_from_slice(utf16!(r"\/")),
                     CodePoint::Unicode('\n') => s.extend_from_slice(utf16!(r"\n")),
                     CodePoint::Unicode('\r') => s.extend_from_slice(utf16!(r"\r")),
                     CodePoint::Unicode('\u{2028}') => s.extend_from_slice(utf16!(r"\u2028")),
                     CodePoint::Unicode('\u{2029}') => s.extend_from_slice(utf16!(r"\u2029")),
-                    CodePoint::Unicode(c) => s.extend_from_slice(c.encode_utf16(&mut buf)),
+                    CodePoint::Unicode(ch) => s.extend_from_slice(ch.encode_utf16(&mut buf)),
                     CodePoint::UnpairedSurrogate(surr) => s.push(surr),
                 }
             }
@@ -1268,6 +1322,9 @@ impl RegExp {
                 .into());
         };
 
+        // HIWAVE PATCH (regex-steps): no call has asked, and `split` or `replace` may come here once per character.
+        context.check_interrupt_uncounted()?;
+
         // 6. Return ? RegExpBuiltinExec(R, S).
         Self::abstract_builtin_exec(this, &input, context)
     }
@@ -1352,25 +1409,10 @@ impl RegExp {
                 let input = latin1_as_ucs2(&input);
 
                 // NOTE: We can use the faster ucs2 variant since there will never be two byte unicode.
-                if sticky {
-                    matcher.find_at_ucs2(&input, last_index as usize)
-                } else {
-                    matcher.find_from_ucs2(&input, last_index as usize).next()
-                }
+                Self::find(matcher, &input, last_index as usize, sticky, false, context)?
             }
-            (true, JsStrVariant::Utf16(input)) => {
-                if sticky {
-                    matcher.find_at_utf16(input, last_index as usize)
-                } else {
-                    matcher.find_from_utf16(input, last_index as usize).next()
-                }
-            }
-            (false, JsStrVariant::Utf16(input)) => {
-                if sticky {
-                    matcher.find_at_ucs2(input, last_index as usize)
-                } else {
-                    matcher.find_from_ucs2(input, last_index as usize).next()
-                }
+            (full_unicode, JsStrVariant::Utf16(input)) => {
+                Self::find(matcher, input, last_index as usize, sticky, full_unicode, context)?
             }
         };
 
@@ -1678,6 +1720,29 @@ impl RegExp {
                 .all(|(key, f)| is_builtin(own(key).as_ref().and_then(|d| d.get()), f))
     }
 
+    /// HIWAVE PATCH (regex-steps): one search, or one attempt at `start` when `sticky`. It reads the
+    /// interrupt word every few thousand steps, as a loop does at its back-edges, and ends with the
+    /// same uncatchable error. The answer it had not reached is not reported as "no match".
+    fn find(
+        matcher: &Regex,
+        units: &[u16],
+        start: usize,
+        sticky: bool,
+        code_points: bool,
+        context: &Context,
+    ) -> JsResult<Option<regress::Match>> {
+        let stop = std::cell::RefCell::new(None);
+        let poll = || {
+            crate::vm::stats::count_regexp_poll();
+            *stop.borrow_mut() = context.check_interrupt_uncounted().err();
+            stop.borrow().is_some()
+        };
+        match matcher.find_polled(units, start, sticky, code_points, &poll) {
+            Ok(found) => Ok(found),
+            Err(regress::Interrupted) => Err(stop.take().expect("the poll that ended the match kept its error")),
+        }
+    }
+
     /// HIWAVE PATCH (regex-match-fast): `@@match` steps 6.a-e for an unmodified global RegExp
     /// (`unmodified_for_match`), with `RegExpBuiltinExec`'s matching inlined: one UCS-2 copy of a
     /// Latin-1 input for the whole loop, no result object per match. The matches, the final
@@ -1701,26 +1766,9 @@ impl RegExp {
                 break;
             }
             let r = match (&latin1, input.as_str().variant()) {
-                (Some(units), _) => {
-                    if sticky {
-                        matcher.find_at_ucs2(units, last_index)
-                    } else {
-                        matcher.find_from_ucs2(units, last_index).next()
-                    }
-                }
-                (None, JsStrVariant::Utf16(units)) if full_unicode => {
-                    if sticky {
-                        matcher.find_at_utf16(units, last_index)
-                    } else {
-                        matcher.find_from_utf16(units, last_index).next()
-                    }
-                }
+                (Some(units), _) => Self::find(matcher, units, last_index, sticky, false, context)?,
                 (None, JsStrVariant::Utf16(units)) => {
-                    if sticky {
-                        matcher.find_at_ucs2(units, last_index)
-                    } else {
-                        matcher.find_from_ucs2(units, last_index).next()
-                    }
+                    Self::find(matcher, units, last_index, sticky, full_unicode, context)?
                 }
                 (None, JsStrVariant::Latin1(_)) => unreachable!("a Latin-1 input has its UCS-2 copy"),
             };

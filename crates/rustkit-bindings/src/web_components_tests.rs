@@ -34,6 +34,29 @@ fn thrown(b: &DomBindings, script: &str) -> String {
 const PAGE: &str = "<html><body><div id=host><x-a id=a1 color=red></x-a><p>text</p><x-a id=a2></x-a></div></body></html>";
 
 #[test]
+fn methods_saved_before_define_still_construct_connect_and_move() {
+    let b = bound(PAGE);
+    let result = ev(&b, r#"
+        var make = document.createElement.bind(document);
+        var append = Node.prototype.appendChild;
+        var fragment = document.createDocumentFragment();
+        append.call(fragment, make('span'));
+        class Item extends HTMLElement {
+            constructor() { super(); log.push('new'); }
+            connectedCallback() { log.push('in'); }
+            disconnectedCallback() { log.push('out'); }
+        }
+        customElements.define('x-item', Item);
+        var item = make('x-item');
+        append.call(fragment, item);
+        append.call(document.body, fragment);
+        append.call(document.getElementById('host'), item);
+        log.join()
+    "#);
+    assert_eq!(result, "new,in,out,in");
+}
+
+#[test]
 fn the_registry_validates_names_and_constructors() {
     let b = bound(PAGE);
     b.evaluate("class X extends HTMLElement {}").unwrap();
