@@ -32,18 +32,9 @@ pub enum Origin {
 impl Origin {
     /// Create an origin from a URL.
     pub fn from_url(url: &Url) -> Self {
-        // data: and file: URLs have opaque origins
-        if url.scheme() == "data" || url.scheme() == "file" || url.scheme() == "javascript" {
-            return Origin::Opaque(url.to_string());
-        }
-
-        // blob: URLs inherit origin from their creator
-        if url.scheme() == "blob" {
-            if let Some(inner) = url.path().strip_prefix('/') {
-                if let Ok(inner_url) = Url::parse(inner) {
-                    return Origin::from_url(&inner_url);
-                }
-            }
+        // data: and file: URLs have opaque origins. blob: ones are opaque here too, in every
+        // spelling: this layer loads none, and the page's own blob URLs are the script runtime's.
+        if matches!(url.scheme(), "data" | "file" | "javascript" | "blob") {
             return Origin::Opaque(url.to_string());
         }
 
@@ -955,6 +946,15 @@ mod tests {
         let file_url = Url::parse("file:///path/to/file.html").unwrap();
         let origin = Origin::from_url(&file_url);
         assert!(origin.is_opaque());
+    }
+
+    #[test]
+    fn a_blob_url_has_an_opaque_origin_however_it_is_written() {
+        let page = Origin::from_url(&Url::parse("https://a.test/").unwrap());
+        for blob in ["blob:https://a.test/0b9f", "blob:/https://a.test/0b9f", "blob:null/0b9f"] {
+            let origin = Origin::from_url(&Url::parse(blob).unwrap());
+            assert!(origin.is_opaque() && !origin.same_origin(&page), "{blob}");
+        }
     }
 
     #[test]
