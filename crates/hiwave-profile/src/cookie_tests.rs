@@ -301,6 +301,8 @@ fn same_site_is_kept_across_a_restart() {
     );
     let file = rusqlite::Connection::open(dir.path().join("cookies.sqlite")).unwrap();
     file.execute("UPDATE cookies SET same_site = NULL WHERE name = 's'", []).unwrap();
+    // The profile wants the file to itself.
+    file.close().unwrap();
     assert_eq!(read()[4], kept("s", None));
 }
 
