@@ -607,6 +607,12 @@ impl LayoutBox {
             && self.style.pointer_events == rustkit_css::PointerEvents::Auto
     }
 
+    /// Wrapped text is hit on its lines only: its box is as wide as its block, so it also covers the
+    /// text beside its first and last lines (a link's text, the words before the link).
+    fn on_a_line_of_text(&self, x: f32, y: f32) -> bool {
+        self.text_line_fragments().is_none_or(|lines| lines.iter().any(|line| line.contains(x, y)))
+    }
+
     /// Whether this box has a corner to round. A run of text can carry its
     /// parent's style, but not its corners.
     fn has_rounded_corner(&self) -> bool {
@@ -982,7 +988,7 @@ impl LayoutBox {
         // No child was hit, so we are the target, if we can be one: a
         // see-through overlay or a closed menu leaves the point to
         // whatever is under it.
-        if !inside || clipped.0 || !self.is_hit_target() || !self.border_edge_contains(x, y) {
+        if !inside || clipped.0 || !self.is_hit_target() || !self.border_edge_contains(x, y) || !self.on_a_line_of_text(x, y) {
             return None;
         }
 
