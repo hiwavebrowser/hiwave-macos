@@ -160,6 +160,8 @@ const SHAPES: &[Shape] = &[
     ("foo, then </bar>", |n| "<foo>".repeat(n) + &"</bar>".repeat(n)),
     ("foo, then </b>", |n| "<foo>".repeat(n) + &"</b>".repeat(n)),
     ("foo between b and div", |n| "<b><foo><div>".repeat(n) + &"</b>".repeat(n)),
+    ("span between deep b and div", |n| "<b>".repeat(600) + &"<span>".repeat(n) + "<div>" + &"</b>".repeat(600)),
+    ("span between distinct b and div", |n| distinct(600) + &"<span>".repeat(n) + "<div>" + &"</b>".repeat(600)),
     ("g, then </foo>", |n| "<svg>".to_string() + &"<g>".repeat(n) + &"</foo>".repeat(n)),
     ("a around div", |n| "<a><div>".repeat(n)),
     ("b and div, misnested", |n| "<b><div></b>".repeat(n)),
@@ -177,6 +179,17 @@ const SHAPES: &[Shape] = &[
     }),
 ];
 
+/// The most steps a tag may take: a fixed bound inside the parser would pass a
+/// test of growth alone. A tag may look at all of the formatting list, which
+/// is long only in the shapes that fill it.
+fn steps_a_tag(shape: &str) -> u64 {
+    if shape.starts_with("distinct b") {
+        2 * 512
+    } else {
+        100
+    }
+}
+
 #[test]
 fn work_grows_with_the_input() {
     const N: usize = 2_000;
@@ -186,6 +199,10 @@ fn work_grows_with_the_input() {
         println!("{name}: {small} to {large} steps, {} to {} nodes", a.nodes.len(), b.nodes.len());
         if large > 12 * small.max(N as u64) {
             wrong.push(format!("{name}: {small} steps, then {large} for 8 times the markup"));
+        }
+        let a_tag = large / shape(8 * N).matches('<').count().max(N) as u64;
+        if a_tag > steps_a_tag(name) {
+            wrong.push(format!("{name}: {a_tag} steps a tag"));
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
