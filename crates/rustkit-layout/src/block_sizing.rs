@@ -165,6 +165,12 @@ impl LayoutBox {
                     // aspect-ratio:2` is 200 wide in Chrome 148, and a ratio
                     // of 10 is 1000 wide in a 600px parent (not clamped).
                     width
+                } else if out_of_flow
+                    && !style.display.is_table()
+                    && !auto_width_shrinks_to_fit(self.position, &self.resolved_offsets(containing_block))
+                {
+                    // Between two insets any box fills, a `<button>` too (CSS 2.1 §10.3.7).
+                    available
                 } else if style.display.is_atomic_inline() {
                     // CSS2 §10.3.9: an atomic inline (inline-block/-flex/
                     // -grid) with width:auto shrinks to fit —
