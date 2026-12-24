@@ -176,6 +176,9 @@ struct BoxOutputs {
     text_line_pitch: Option<f32>,
     /// INLINE-MID-LINE: a wrapped inline's (line boxes, end x, line height), the x relative here.
     inline_flow_end: Option<(usize, f32, f32)>,
+    /// The height `layout_replaced_overlay` gave the root of a media element's controls, in its style: later
+    /// passes read it there.
+    controls_height: Option<f32>,
 }
 
 struct MemoEntry {
@@ -319,7 +322,8 @@ fn key_for(b: &LayoutBox, definite_height: Option<f32>, margin: &MarginCollapseC
 fn classify_every_field(b: &LayoutBox) {
     let LayoutBox {
         // Inputs: style, tag, text and tree shape. The key covers what layout reads of them, and a
-        // different shape fails the restore.
+        // different shape fails the restore. One style is written by layout: the height of a media element's
+        // controls (`controls_height`).
         box_type: _,
         style: _,
         children: _,
@@ -376,6 +380,9 @@ fn classify_every_field(b: &LayoutBox) {
         // The paint order the hit test keeps, emptied by that same walk.
         stack_order: _,
         stack_gen: _,
+        // A note width measuring keeps on a table: its measured widths, used only within the
+        // measuring pass that wrote them (`table::MeasuredWidths`), never by a later layout.
+        table_widths: _,
     } = b;
 }
 
@@ -410,6 +417,10 @@ fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
                 abspos_cb_hint: c.abspos_cb_hint.map(|r| Rect { x: r.x - ox, y: r.y - oy, ..r }),
                 text_line_pitch: c.text_line_pitch,
                 inline_flow_end: c.inline_flow_end.map(|(n, x, lh)| (n, x - ox, lh)),
+                controls_height: match (&b.box_type, &c.style.height) {
+                    (BoxType::Image { .. }, Length::Px(h)) => Some(*h),
+                    _ => None,
+                },
             });
             if !walk(c, ox, oy, out) {
                 return false;
@@ -446,6 +457,9 @@ fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
             c.abspos_cb_hint = o.abspos_cb_hint.map(|r| Rect { x: r.x + ox, y: r.y + oy, ..r });
             c.text_line_pitch = o.text_line_pitch;
             c.inline_flow_end = o.inline_flow_end.map(|(n, x, lh)| (n, x + ox, lh));
+            if let Some(h) = o.controls_height {
+                c.style.height = Length::Px(h);
+            }
             walk(c, ox, oy, it);
         }
     }
@@ -556,6 +570,11 @@ impl BoxOutputs {
             && match (self.inline_flow_end, other.inline_flow_end) {
                 (None, None) => true,
                 (Some((n1, x1, h1)), Some((n2, x2, h2))) => n1 == n2 && close(x1, x2) && close(h1, h2),
+                _ => false,
+            }
+            && match (self.controls_height, other.controls_height) {
+                (None, None) => true,
+                (Some(a), Some(b)) => close(a, b),
                 _ => false,
             }
     }
@@ -765,6 +784,26 @@ mod restore_tests {
         let mut other = outputs.clone();
         other[0].text_line_pitch = None;
         assert!(!outputs[0].close_to(&other[0]));
+    }
+
+    /// The controls of a media element take its height in their style, once per layout of the element.
+    #[test]
+    fn a_restore_writes_back_the_height_of_a_media_elements_controls() {
+        let style = rustkit_css::ComputedStyle::default();
+        let mut parent = LayoutBox::new(BoxType::Block, style.clone());
+        let mut video = LayoutBox::new(
+            BoxType::Image { url: String::new(), natural_width: 300.0, natural_height: 150.0 },
+            style.clone(),
+        );
+        let mut controls = LayoutBox::new(BoxType::Block, style);
+        controls.style.height = Length::Px(320.0);
+        video.children.push(controls);
+        parent.children.push(video);
+        let outputs = snapshot(&parent).expect("snapshot");
+        parent.children[0].children[0].style.height = Length::Px(150.0);
+        assert!(!outputs[1].close_to(&snapshot(&parent).expect("snapshot")[1]));
+        assert!(restore(&mut parent, &outputs));
+        assert_eq!(parent.children[0].children[0].style.height, Length::Px(320.0));
     }
 
     /// `formatting_root` is an INPUT to a box's own layout (it encloses its floats), and the same

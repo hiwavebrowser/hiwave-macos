@@ -37,7 +37,7 @@ without running anything.
 
 64-bit NaN-boxed. A double is stored as itself; every NaN is canonicalized to one quiet NaN before any double
 becomes a Value (arithmetic results, `Float64Array` and `DataView` reads, `Math` builtins, host and bindings
-values), so no double collides with a tagged pattern. The tagged space is the negative quiet-NaN
+values), so no double collides with a tagged pattern. The tagged space is the negative NaN
 range (high 16 bits 0xFFF1 to 0xFFFD, skipping 0xFFF8, the default NaN some hardware makes); the tag sits in the
 high 16 bits and a 48-bit payload below. The canonical NaN is the positive quiet NaN 0x7FF8000000000000.
 
@@ -56,6 +56,9 @@ in the type system. Immediates (undefined, null, bool, int32, double) need no ro
 Pointers: macOS arm64 user addresses fit in 48 bits; pointer authentication does not sign data pointers in our
 allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
 
+In the heap: `sg-heap` holds the `Word` impl for `Value`, because `sg-value` forbids unsafe code. The top two bits of
+an object header's kind give the pointer tag (object, string, symbol, bigint); the other 14 are the layout id.
+
 ## 4. Heap
 
 - Object header: one word. Holds the object's kind/layout id, GC mark bit, forwarding bit, and age. SG2 adds its
@@ -66,9 +69,13 @@ allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
   (section 6), copy live objects to the other semispace; an object that survives two scavenges is promoted. During the copy the
   old object's header word is overwritten with the new address (aligned, so the low bits are free) and the forwarding
   bit is set in it; the original header is copied to the new object first, so nothing is lost.
-- Old space: page-based (256 KB pages), allocated by promotion and by direct pretenuring of large or known
-  long-lived allocations. Stop-the-world mark-sweep first; compaction evacuates the most fragmented pages
-  (forwarding words in the old copy). Incremental or concurrent marking is NOT in SG1 (OPEN: decide after counters
+- Old space: page-based (256 KB pages), filled by promotion and by objects a full nursery has no room for. Collected by
+  a stop-the-world mark-sweep that runs right after a scavenge: mark from the roots through every space, drop dead
+  holders from the remembered set, then sweep. A page is a row of objects and free chunks without gaps; a sweep joins
+  neighbouring chunks and returns empty pages. Free chunks are kept by power-of-two size class, and a request looks
+  in its own class first, because equal objects leave equal holes. The first collection comes at 16 MB of old objects,
+  the next ones at twice what the last one kept. Compaction (evacuating the most fragmented pages, forwarding words
+  in the old copy) is not built yet. Incremental or concurrent marking is NOT in SG1 (OPEN: decide after counters
   show pause shape).
 - Large object space: objects over a threshold (OPEN: start at 64 KB) get their own mapping and never move.
 - Weak things: weak references, ephemerons (WeakMap), finalization callbacks get a weak-slot kind and a post-mark
@@ -76,9 +83,11 @@ allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
 - Strings: a heap kind with flat storage in SG1; ropes/cons strings are an SG4 decision (OPEN, they change the
   literal and concat counters).
 
-- Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, while the old space is over `max_old_bytes`
-  (4 GiB by default), or when the system refuses a mapping. The heap stays usable, and SG3 turns the error
-  into a RangeError. A scavenge cannot stop halfway, so no memory to promote into, or any other panic in it, aborts.
+- Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, when a full collection leaves the old space
+  holding more than `max_old_bytes` (4 GiB by default; holes in its pages count, since nothing compacts yet), or when
+  the system refuses a mapping.
+  The heap stays usable, and SG3 turns the error into a RangeError. A collection cannot stop halfway, so no memory to
+  promote into, or any other panic in it, aborts.
 
 ## 5. Roots and handles (the part SG3, SG4 and bindings all touch)
 
@@ -132,7 +141,7 @@ Today `JsValue::Object` has no identity and DOM data rides `Box<dyn Any>`. SG ne
 
 ## 8. GC-stress, Miri, ASan
 
-`Config.stress = N` collects before every Nth allocation (N=1 at every allocation); the shell will set it from a
+`Config.stress = N` collects every space before every Nth allocation (N=1 at every allocation); the shell will set it from a
 `GC_STRESS` variable when it runs on this heap. It runs in the sg-heap test suite and the
 sg-diff fast corpus. A handle-model bug (an unrooted Value across an allocation) shows up as a wrong result or a
 poisoned from-space read; from-space is filled with a poison pattern after each scavenge in stress builds so a stale
