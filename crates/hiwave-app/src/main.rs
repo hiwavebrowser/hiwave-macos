@@ -2568,7 +2568,7 @@ fn dispatch_view_input(
             // shortcuts are keys with nothing focused.
             view.grab_keyboard();
             if let Some(tag) = outcome.focused {
-                info!(%tag, "Focused content element");
+                info!(tag = tag_for_log(&tag), "Focused content element");
                 view.relayout();
             }
             if let Some(url) = outcome.navigate.filter(|_| target == InputTarget::Page) {
@@ -3209,6 +3209,11 @@ mod chrome_ipc_log_tests {
     }
 
     #[test]
+    fn a_custom_element_is_logged_without_its_name() {
+        assert_eq!(["input", "example-shop-editor", "div"].map(tag_for_log), ["input", "custom element", "div"]);
+    }
+
+    #[test]
     fn the_logged_command_name_is_a_short_snake_case_word_or_unknown() {
         let ok = ipc::IpcResponse::success(serde_json::json!(1));
         for body in [
@@ -3262,6 +3267,7 @@ mod chrome_ipc_log_tests {
             }
         }
         assert!(message_logs.is_empty(), "a message's text is logged: {message_logs:?}");
+        assert!(!production.contains("(%tag,"), "an element's tag is logged without tag_for_log");
 
         // The vault and the ad blocker log no site and no user name, unless `RUST_LOG` asks for debug lines.
         let mut site_logs: Vec<String> = Vec::new();
@@ -3569,6 +3575,11 @@ fn rust_log_filter(rust_log: Option<&str>) -> EnvFilter {
 fn asked_filter(rust_log: Option<&str>) -> Option<EnvFilter> {
     let value = rust_log.map(str::trim).filter(|value| !value.is_empty())?;
     EnvFilter::try_new(value).ok()
+}
+
+/// An element's tag for a log line: a custom element's name (it has a hyphen) is the site's own.
+fn tag_for_log(tag: &str) -> &str {
+    if tag.contains('-') { "custom element" } else { tag }
 }
 
 /// Sets up logging, with log compatibility. `RUST_LOG` selects the level when it is set; otherwise
@@ -4255,7 +4266,7 @@ fn main() {
                         // clears focus, which is what makes a later keystroke
                         // unambiguous about where it belongs.
                         if let Some(tag) = view.focus_at_point(content_x as f32, content_y as f32) {
-                            info!(%tag, "Focused content element");
+                            info!(tag = tag_for_log(&tag), "Focused content element");
                         }
                         // The content view already recorded this click when
                         // the page runs on its own thread. Asking here races
