@@ -457,5 +457,95 @@
    "error:img:i",
    "error:img:p"
   ]
+ },
+ "frame with its own policy": {
+  "asked": [
+   "https://a.test/fetched",
+   "https://a.test/frame.svg",
+   "https://a.test/sync",
+   "https://page.test/frame-own.html",
+   "https://page.test/probe.js"
+  ],
+  "log": [
+   "frame fetch a",
+   "frame no fetch b",
+   "frame no sync b",
+   "frame no worker",
+   "frame sync a"
+  ]
+ },
+ "frame with its own policy, in a meta": {
+  "asked": [
+   "https://a.test/fetched",
+   "https://a.test/frame.svg",
+   "https://a.test/sync",
+   "https://page.test/frame-meta.html",
+   "https://page.test/probe.js"
+  ],
+  "log": [
+   "frame fetch a",
+   "frame no fetch b",
+   "frame no sync b",
+   "frame no worker",
+   "frame sync a"
+  ]
+ },
+ "frame without a policy in a page with one": {
+  "asked": [
+   "https://a.test/fetched",
+   "https://a.test/frame.svg",
+   "https://a.test/sync",
+   "https://b.test/fetched",
+   "https://b.test/frame.svg",
+   "https://b.test/sync",
+   "https://page.test/frame.html",
+   "https://page.test/probe.js"
+  ],
+  "log": [
+   "frame fetch a",
+   "frame fetch b",
+   "frame sync a",
+   "frame sync b",
+   "frame worker"
+  ]
+ },
+ "frame with its own policy in a page with a stricter one": {
+  "asked": [
+   "https://a.test/fetched",
+   "https://a.test/frame.svg",
+   "https://a.test/sync",
+   "https://page.test/frame-own.html",
+   "https://page.test/probe.js"
+  ],
+  "log": [
+   "frame fetch a",
+   "frame no fetch b",
+   "frame no sync b",
+   "frame no worker",
+   "frame sync a"
+  ]
+ },
+ "frame's scripts under its own nonce": {
+  "asked": [
+   "https://page.test/frame-nonce.html",
+   "https://page.test/in-frame.js"
+  ],
+  "log": [
+   "frame ran 1"
+  ]
+ },
+ "about:blank frame": {
+  "asked": [
+   "https://a.test/fetched",
+   "https://a.test/frame.svg",
+   "https://a.test/sync"
+  ],
+  "log": [
+   "frame fetch a",
+   "frame no fetch b",
+   "frame no sync b",
+   "frame no worker",
+   "frame sync a"
+  ]
  }
 }

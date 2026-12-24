@@ -17,7 +17,7 @@ for (const one of cases) {
     const url = e.request.url, file = FILES[new URL(url).pathname];
     if (url !== 'https://page.test/' && !url.endsWith('/favicon.ico')) asked.add(url);
     const headers = url === 'https://page.test/' ? { ...one.headers, 'Content-Type': 'text/html' }
-      : { 'Access-Control-Allow-Origin': '*', ...(file?.to ? { Location: file.to } : { 'Content-Type': file?.type ?? 'text/plain' }) };
+      : { 'Access-Control-Allow-Origin': '*', ...file?.headers, ...(file?.to ? { Location: file.to } : { 'Content-Type': file?.type ?? 'text/plain' }) };
     await cdp.send('Fetch.fulfillRequest', {
       requestId: e.requestId, responseCode: url.endsWith('/favicon.ico') ? 404 : file?.to ? 302 : 200,
       responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),

@@ -334,5 +334,47 @@
    "Content-Security-Policy": "img-src https://a.test"
   },
   "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><img id=i srcset=\"https://b.test/i.svg 1x\" src=\"https://a.test/i.svg\"><picture><source srcset=\"https://b.test/p.svg\"><img id=p src=\"https://a.test/p.svg\"></picture></body></html>"
+ },
+ {
+  "name": "frame with its own policy",
+  "frames": true,
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];</script></head><body><iframe src=\"/frame-own.html\"></iframe></body></html>"
+ },
+ {
+  "name": "frame with its own policy, in a meta",
+  "frames": true,
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];</script></head><body><iframe src=\"/frame-meta.html\"></iframe></body></html>"
+ },
+ {
+  "name": "frame without a policy in a page with one",
+  "frames": true,
+  "headers": {
+   "Content-Security-Policy": "connect-src 'none'; img-src 'none'; worker-src 'none'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];</script></head><body><iframe src=\"/frame.html\"></iframe></body></html>"
+ },
+ {
+  "name": "frame with its own policy in a page with a stricter one",
+  "frames": true,
+  "headers": {
+   "Content-Security-Policy": "connect-src 'none'; img-src 'none'; worker-src 'none'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];</script></head><body><iframe src=\"/frame-own.html\"></iframe></body></html>"
+ },
+ {
+  "name": "frame's scripts under its own nonce",
+  "frames": true,
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];</script></head><body><iframe src=\"/frame-nonce.html\"></iframe></body></html>"
+ },
+ {
+  "name": "about:blank frame",
+  "frames": true,
+  "headers": {
+   "Content-Security-Policy": "connect-src https://a.test; img-src https://a.test; worker-src 'none'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];</script></head><body><iframe id=f></iframe><script nonce=\"n1\">const w = document.getElementById('f').contentWindow; w.name2 = 1; const s = w.document.createElement('script'); s.textContent = \"const name = 'frame', up = parent; \" + \"for (const h of ['a', 'b']) { fetch('https://' + h + '.test/fetched').then(() => up.log.push(name + ' fetch ' + h), () => up.log.push(name + ' no fetch ' + h)); const x = new XMLHttpRequest(); try { x.open('GET', 'https://' + h + '.test/sync', false); x.send(); up.log.push(name + ' sync ' + h); } catch (e) { up.log.push(name + ' no sync ' + h); } const m = new Image(); m.src = 'https://' + h + '.test/' + name + '.svg'; } try { const w = new Worker(URL.createObjectURL(new Blob([\\\"postMessage('up')\\\"]))); w.onmessage = () => up.log.push(name + ' worker'); w.onerror = () => up.log.push(name + ' no worker'); } catch (e) { up.log.push(name + ' worker threw'); }\"; w.document.head.append(s);</script></body></html>"
  }
 ]

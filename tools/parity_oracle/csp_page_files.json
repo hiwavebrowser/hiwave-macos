@@ -102,5 +102,39 @@
  },
  "/to-other.svg": {
   "to": "https://a.test/other.svg"
+ },
+ "/probe.js": {
+  "type": "text/javascript",
+  "body": "for (const h of ['a', 'b']) { fetch('https://' + h + '.test/fetched').then(() => up.log.push(name + ' fetch ' + h), () => up.log.push(name + ' no fetch ' + h)); const x = new XMLHttpRequest(); try { x.open('GET', 'https://' + h + '.test/sync', false); x.send(); up.log.push(name + ' sync ' + h); } catch (e) { up.log.push(name + ' no sync ' + h); } const m = new Image(); m.src = 'https://' + h + '.test/' + name + '.svg'; } try { const w = new Worker(URL.createObjectURL(new Blob([\"postMessage('up')\"]))); w.onmessage = () => up.log.push(name + ' worker'); w.onerror = () => up.log.push(name + ' no worker'); } catch (e) { up.log.push(name + ' worker threw'); }"
+ },
+ "/frame.html": {
+  "type": "text/html",
+  "body": "<!doctype html><html><head><script nonce=\"n1\">const name = 'frame', up = parent;</script><script nonce=\"n1\" src=\"/probe.js\"></script></head><body></body></html>"
+ },
+ "/frame-own.html": {
+  "type": "text/html",
+  "headers": {
+   "Content-Security-Policy": "connect-src https://a.test; img-src https://a.test; worker-src 'none'"
+  },
+  "body": "<!doctype html><html><head><script nonce=\"n1\">const name = 'frame', up = parent;</script><script nonce=\"n1\" src=\"/probe.js\"></script></head><body></body></html>"
+ },
+ "/frame-meta.html": {
+  "type": "text/html",
+  "body": "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"connect-src https://a.test; img-src https://a.test; worker-src 'none'\"><script nonce=\"n1\">const name = 'frame', up = parent;</script><script nonce=\"n1\" src=\"/probe.js\"></script></head><body></body></html>"
+ },
+ "/frame-nonce.html": {
+  "type": "text/html",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "body": "<!doctype html><html><head><script nonce=\"n1\">const up = parent;</script><script nonce=\"n1\" src=\"/in-frame.js\"></script><script src=\"/in-frame2.js\"></script></head><body></body></html>"
+ },
+ "/in-frame.js": {
+  "type": "text/javascript",
+  "body": "up.log.push('frame ran 1');"
+ },
+ "/in-frame2.js": {
+  "type": "text/javascript",
+  "body": "up.log.push('frame ran 2');"
  }
 }

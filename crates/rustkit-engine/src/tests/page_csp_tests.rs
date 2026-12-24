@@ -54,6 +54,9 @@ fn serve(case: Value, asked: Arc<Mutex<BTreeSet<String>>>) -> u16 {
                     asked.lock().unwrap().insert(url.clone());
                     headers += "Access-Control-Allow-Origin: *\r\n";
                     let file = &files[Url::parse(&url).map(|u| u.path().to_string()).unwrap_or_default()];
+                    for (name, value) in file["headers"].as_object().into_iter().flatten() {
+                        headers += &format!("{name}: {}\r\n", value.as_str().unwrap());
+                    }
                     if let Some(to) = file["to"].as_str() {
                         status = "302 Found";
                         headers += &format!("Location: {to}\r\n");
@@ -75,6 +78,7 @@ fn run(case: &Value) -> Value {
     let port = serve(case.clone(), asked.clone());
     let mut engine = EngineBuilder::new()
         .replay_proxy(Some(Url::parse(&format!("http://127.0.0.1:{port}")).unwrap()))
+        .nested_contexts(case["frames"] == true)
         .build()
         .expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
