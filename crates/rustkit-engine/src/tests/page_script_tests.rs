@@ -444,21 +444,21 @@ fn a_stalled_web_font_is_dropped_at_the_subresource_budget() {
     engine.views.get_mut(&view).expect("view").url =
         Some(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
 
-    let rules = engine.view_font_face_rules(view);
-    assert_eq!(rules.len(), 1, "inline @font-face must be discovered");
-    let partition = Engine::font_partition(engine.views[&view].url.as_ref());
-    let face = Engine::layout_font_face(&rules[0]);
-    let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+    let wanted_and_loaded = |engine: &Engine| {
+        let faces = engine.views[&view].lay.font_faces.borrow();
+        (faces.wanted(&engine.lctx.font_loader).count(), faces.loaded(&engine.lctx.font_loader))
+    };
+    assert_eq!(wanted_and_loaded(&engine), (1, 0), "the text asks for the inline face");
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     let started = std::time::Instant::now();
-    let loaded = rt.block_on(engine.load_remote_web_fonts(view, rules));
+    let loaded = rt.block_on(engine.load_wanted_web_fonts(view));
     let took = started.elapsed();
 
-    assert_eq!(loaded, 0, "a stalled face must not count as loaded");
+    assert_eq!(loaded, (1, 0), "a stalled face must not count as loaded");
     assert!(
         took >= std::time::Duration::from_millis(400),
         "the face failed in {took:?}, before the 500 ms budget could cut it"
@@ -467,14 +467,7 @@ fn a_stalled_web_font_is_dropped_at_the_subresource_budget() {
         took < std::time::Duration::from_millis(2_500),
         "waited for the stalled web font: {took:?}"
     );
-    assert!(
-        engine.lctx.font_loader.is_failed(&key),
-        "timeout must mark the face failed so relayout stops retrying it"
-    );
-    assert!(
-        engine.lctx.font_loader.faces_for(&partition).is_empty(),
-        "no face bytes may be installed after a budget timeout"
-    );
+    assert_eq!(wanted_and_loaded(&engine), (0, 0), "the face is failed: nothing asks for it again, and no bytes are here");
 }
 
 /// The first layout waits for linked sheets; when none of them arrives,

@@ -67,13 +67,14 @@ fn remote_web_fonts_are_fetched_concurrently() {
     const FACES: usize = 8;
     let (port, held) = holding_font_server();
 
-    let mut css = String::new();
+    let (mut css, mut text) = (String::new(), String::new());
     for i in 0..FACES {
         css.push_str(&format!(
             "@font-face {{ font-family: f{i}; src: url(http://127.0.0.1:{port}/f{i}.ttf); }}\n"
         ));
+        text.push_str(&format!("<p style='font-family: f{i}'>x</p>"));
     }
-    let html = format!("<html><head><style>{css}</style></head><body>x</body></html>");
+    let html = format!("<html><head><style>{css}</style></head><body>{text}</body></html>");
 
     // The server's hold ends first, so a loader that asks for one at a time is told by the count.
     let config = EngineConfig { subresource_budget_ms: 60_000, ..EngineConfig::default() };
@@ -93,13 +94,12 @@ fn remote_web_fonts_are_fetched_concurrently() {
         .enable_all()
         .build()
         .unwrap();
-    let rules = engine.view_font_face_rules(view);
-    let loaded = rt.block_on(engine.load_remote_web_fonts(view, rules));
+    let loaded = rt.block_on(engine.load_wanted_web_fonts(view));
 
     let most = held.0.lock().unwrap().most;
     assert!(
         most >= TOGETHER,
         "at most {most} of {FACES} faces were asked for at once: fetched sequentially"
     );
-    assert_eq!(loaded, FACES, "every face should be fetched");
+    assert_eq!(loaded, (FACES, FACES), "every face should be fetched");
 }

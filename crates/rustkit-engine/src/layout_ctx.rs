@@ -33,6 +33,8 @@ pub(crate) struct LayoutCtx {
     /// cross-site timing oracle. The partitioned shared loader is the only
     /// shape that is both.
     pub(crate) font_loader: Arc<FontLoader>,
+    /// The faces a build for no view declares (a view keeps its own: `ViewLayout::font_faces`).
+    pub(crate) viewless_fonts: RefCell<rustkit_layout::DeclaredFaces>,
     /// Cascade provenance, recorded by the REAL cascade when armed.
     ///
     /// `None` = not recording, which is the default and costs nothing. See
@@ -80,6 +82,7 @@ impl Default for LayoutCtx {
         Self {
             image_manager: Arc::new(ImageManager::new()),
             font_loader: Arc::new(FontLoader::new()),
+            viewless_fonts: RefCell::default(),
             style_trace: RefCell::default(),
             building: RefCell::default(),
             svg_cache: RefCell::default(),
@@ -515,6 +518,7 @@ impl LayoutCtx {
             ),
             ("sheet_cache", lay.sheet_cache.try_borrow_mut().is_ok()),
             ("prepared_sheets", lay.prepared_sheets.try_borrow_mut().is_ok()),
+            ("font_faces", lay.font_faces.try_borrow_mut().is_ok()),
             ("rule_reads", lay.rule_reads.try_borrow_mut().is_ok()),
             (
                 "boxless_styles",
@@ -643,6 +647,8 @@ pub(crate) struct ViewLayout {
     /// properties, under the identity of what they were made from. The
     /// next build takes them unless a sheet or the viewport changed.
     pub(crate) prepared_sheets: RefCell<Option<crate::PreparedSheets>>,
+    /// The `@font-face` rules of those sheets: what the view's text is matched against.
+    pub(crate) font_faces: RefCell<rustkit_layout::DeclaredFaces>,
     /// The rule index this view was last built with: its `reads` say
     /// which elements a `:hover` or `:active` rule can match, so which
     /// changes of the two chains are a restyle.

@@ -118,15 +118,7 @@ fn widest_inline_block(b: &LayoutBox, out: &mut f32) {
 
 fn probe_width(engine: &Engine, html: &str) -> f32 {
     let document = Rc::new(Document::parse_html(html).expect("parse"));
-    // The path load_html takes, minus the view: rules out of the sheets,
-    // local sources into the opaque partition, partition installed.
-    let rules: Vec<rustkit_css::FontFaceRule> = engine
-        .extract_stylesheets(&document)
-        .iter()
-        .flat_map(|s| s.font_face_rules())
-        .collect();
-    engine.load_local_web_fonts_from(None, &rules);
-    engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
+    // The path load_html takes, minus the view: the build declares and installs the faces.
     let mut layout = engine.build_layout_from_document(&document, &[]);
     let containing_block = Dimensions {
         content: Rect::new(0.0, 0.0, 800.0, 600.0),
@@ -138,7 +130,7 @@ fn probe_width(engine: &Engine, html: &str) -> f32 {
     w
 }
 
-/// An engine plus a lock held for the whole test. `install_web_fonts_for`
+/// An engine plus a lock held for the whole test. `install_font_faces`
 /// writes process-global font state, so a test installing
 /// `EngineTestAhem` could land between another test's no-@font-face
 /// control and its measurement (seen n64: the control read Ahem's 100px
@@ -215,13 +207,6 @@ fn line_break_anywhere_fills_the_line_even_under_keep_all() {
         ahem_data_uri()
     );
     let document = Rc::new(Document::parse_html(&html).expect("parse"));
-    let rules: Vec<rustkit_css::FontFaceRule> = engine
-        .extract_stylesheets(&document)
-        .iter()
-        .flat_map(|s| s.font_face_rules())
-        .collect();
-    engine.load_local_web_fonts_from(None, &rules);
-    engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
     let mut layout = engine.build_layout_from_document(&document, &[]);
     layout.layout(&Dimensions {
         content: Rect::new(0.0, 0.0, 800.0, 600.0),
@@ -875,10 +860,6 @@ fn a_variable_web_face_is_as_wide_as_the_weight_asked_for() {
             </style></head><body><span id="p">w</span></body></html>"#
         );
         let document = Rc::new(Document::parse_html(&html).expect("parse"));
-        let rules: Vec<rustkit_css::FontFaceRule> =
-            engine.extract_stylesheets(&document).iter().flat_map(|s| s.font_face_rules()).collect();
-        engine.load_local_web_fonts_from(None, &rules);
-        engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
         let mut layout = engine.build_layout_from_document(&document, &[]);
         layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 600.0), ..Default::default() });
         let got = width_of_w(&layout).expect("the text box");

@@ -4876,22 +4876,90 @@ pub struct FontLoader {
     failed: RwLock<std::collections::HashSet<FontCacheKey>>,
     /// Queued loads, each carrying the partition it was requested in.
     pending: RwLock<Vec<(FontCacheKey, FontFaceRule)>>,
-    /// Each partition's `@font-face` rules by their place in its document's sheets, and a version
-    /// that moves when any of them does.
-    rule_order: RwLock<(u64, HashMap<TopLevelSite, HashMap<FontCacheKey, usize>>)>,
 }
 
-/// The bytes of one fetched face plus the descriptors its rule declared.
-/// The bytes are shared, not copied, into the platform registry on install.
-struct LoadedFont {
-    family: String,
-    weight: u16,
-    weights: Option<(u16, u16)>,
-    stretches: Option<(u32, u32)>,
-    variations: Vec<([u8; 4], f32)>,
-    italic: bool,
-    data: std::sync::Arc<Vec<u8>>,
-    unicode_range: Vec<(u32, u32)>,
+/// The bytes of one fetched face, shared, not copied, into the platform registry on install.
+type LoadedFont = std::sync::Arc<Vec<u8>>;
+
+/// The faces one document declares, in the order of its rules: what its text is matched against,
+/// whether their files are here or not. Where two faces of a family cover one character the later
+/// rule wins.
+#[derive(Default)]
+pub struct DeclaredFaces {
+    /// Names this list of faces; 0 is the empty one.
+    version: u64,
+    faces: Vec<(FontCacheKey, rustkit_text::webfonts::Wanted)>,
+}
+
+impl DeclaredFaces {
+    /// Take `keys` as the document's faces. False when they are the ones it had.
+    pub fn declare(&mut self, keys: Vec<FontCacheKey>) -> bool {
+        static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        // A rule written twice counts where it stands last.
+        let mut seen = std::collections::HashSet::new();
+        let mut kept: Vec<FontCacheKey> = keys.into_iter().rev().filter(|k| seen.insert(k.clone())).collect();
+        kept.reverse();
+        if kept.iter().eq(self.faces.iter().map(|(key, _)| key)) {
+            return false;
+        }
+        let mut before: HashMap<_, _> = self.faces.drain(..).collect();
+        self.faces = kept.into_iter().map(|key| {
+            let wanted = before.remove(&key).unwrap_or_default();
+            (key, wanted)
+        }).collect();
+        self.version = match self.faces.is_empty() {
+            true => 0,
+            false => VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        };
+        true
+    }
+
+    /// The faces whose files are here.
+    pub fn loaded(&self, loader: &FontLoader) -> usize {
+        self.faces.iter().filter(|(key, _)| loader.is_loaded_key(key)).count()
+    }
+
+    /// The faces text asked for whose files are neither here nor known to be dead.
+    pub fn wanted<'a>(&'a self, loader: &'a FontLoader) -> impl Iterator<Item = &'a FontCacheKey> {
+        self.faces
+            .iter()
+            .filter(|(key, wanted)| wanted.is_set() && !loader.is_loaded_key(key) && !loader.is_failed(key))
+            .map(|(key, _)| key)
+    }
+
+    /// Make these the faces this thread's text resolves to. Returns how many the platform refused.
+    pub fn install(&self, loader: &FontLoader) -> usize {
+        use rustkit_text::webfonts;
+        let dead = self.faces.iter().filter(|(key, _)| loader.is_failed(key)).count();
+        let tag = format!("{}#{}#{dead}", self.version, self.loaded(loader));
+        if webfonts::is_current(&tag) {
+            return 0;
+        }
+        let faces: Vec<_> = self
+            .faces
+            .iter()
+            .filter(|(key, _)| !loader.is_failed(key))
+            .map(|(key, wanted)| {
+                let data = loader.loaded.read().unwrap().get(key).cloned();
+                webfonts::WebFontFace {
+                    family: key.family.clone(),
+                    weight: key.weight,
+                    weights: key.weights,
+                    stretches: key.stretches,
+                    variations: key
+                        .variations
+                        .as_deref()
+                        .and_then(rustkit_css::font_options::parse_font_variation_settings)
+                        .unwrap_or_default(),
+                    italic: key.style != "Normal",
+                    wanted: data.is_none().then(|| wanted.clone()),
+                    data: data.unwrap_or_default(),
+                    unicode_range: webfonts::parse_unicode_range(&key.unicode_range),
+                }
+            })
+            .collect();
+        faces.len() - webfonts::install(&tag, &faces)
+    }
 }
 
 impl FontLoader {
@@ -4901,23 +4969,7 @@ impl FontLoader {
             loaded: RwLock::new(HashMap::new()),
             failed: RwLock::new(std::collections::HashSet::new()),
             pending: RwLock::new(Vec::new()),
-            rule_order: RwLock::default(),
         }
-    }
-
-    /// The faces `partition`'s document declares, in the order its sheets do.
-    pub fn set_rule_order(&self, partition: &TopLevelSite, keys: Vec<FontCacheKey>) {
-        let places: HashMap<FontCacheKey, usize> = keys.into_iter().enumerate().map(|(i, k)| (k, i)).collect();
-        let mut order = self.rule_order.write().unwrap();
-        if order.1.get(partition) != Some(&places) {
-            order.0 += 1;
-            order.1.insert(partition.clone(), places);
-        }
-    }
-
-    /// Changes whenever [`Self::set_rule_order`] changed an order.
-    pub fn rule_order_version(&self) -> u64 {
-        self.rule_order.read().unwrap().0
     }
 
     /// Queue a `@font-face` rule for loading in a given partition.
@@ -4949,22 +5001,8 @@ impl FontLoader {
     /// the bytes can never be filed under a different identity than the rule
     /// that asked for them.
     pub fn insert_loaded(&self, key: FontCacheKey, data: Vec<u8>) {
-        let entry = LoadedFont {
-            family: key.family.clone(),
-            weight: key.weight,
-            weights: key.weights,
-            stretches: key.stretches,
-            variations: key
-                .variations
-                .as_deref()
-                .and_then(rustkit_css::font_options::parse_font_variation_settings)
-                .unwrap_or_default(),
-            italic: key.style != "Normal",
-            data: std::sync::Arc::new(data),
-            unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
-        };
         self.failed.write().unwrap().remove(&key);
-        self.loaded.write().unwrap().insert(key, entry);
+        self.loaded.write().unwrap().insert(key, std::sync::Arc::new(data));
     }
 
     /// Record that this face's source is dead, so relayouts stop retrying it.
@@ -4979,42 +5017,6 @@ impl FontLoader {
     /// Is this exact face (partition + identity) loaded?
     pub fn is_loaded_key(&self, key: &FontCacheKey) -> bool {
         self.loaded.read().unwrap().contains_key(key)
-    }
-
-    /// Every loaded face of ONE partition, in a deterministic order, ready
-    /// for the platform registry. Only the requested partition's faces are
-    /// ever returned — this is the slice the engine installs before laying
-    /// out a view of that site, and it is the only way faces leave here.
-    pub fn faces_for(&self, partition: &TopLevelSite) -> Vec<rustkit_text::webfonts::WebFontFace> {
-        let loaded = self.loaded.read().unwrap();
-        let mut faces: Vec<(&FontCacheKey, &LoadedFont)> = loaded
-            .iter()
-            .filter(|(k, _)| k.partition == *partition)
-            .collect();
-        // The rules' own order, whatever order their files arrived in; a face no rule names (another
-        // document's) first. Where two faces of a family cover one character the later rule wins.
-        // Ties go by identity: HashMap order would move the set between relayouts.
-        let order = self.rule_order.read().unwrap();
-        let places = order.1.get(partition);
-        let place = |key: &FontCacheKey| places.and_then(|p| p.get(key).copied()).map_or(0, |i| i + 1);
-        faces.sort_by(|(a, _), (b, _)| {
-            (place(a), &a.family, a.weight, a.weights, a.stretches, &a.variations, &a.style, &a.stretch, &a.src, &a.unicode_range)
-                .cmp(&(place(b), &b.family, b.weight, b.weights, b.stretches, &b.variations, &b.style, &b.stretch, &b.src, &b.unicode_range))
-        });
-        faces
-            .into_iter()
-            .map(|(_, f)| rustkit_text::webfonts::WebFontFace {
-                family: f.family.clone(),
-                weight: f.weight,
-                weights: f.weights,
-                stretches: f.stretches,
-                variations: f.variations.clone(),
-                italic: f.italic,
-                data: f.data.clone(),
-                wanted: None,
-                unicode_range: f.unicode_range.clone(),
-            })
-            .collect()
     }
 
     /// Is this face loaded IN THIS PARTITION?
@@ -5762,13 +5764,12 @@ mod tests {
         assert!(loader.is_loaded_key(&key));
         assert!(loader.is_loaded(&a, "Inter"));
         assert!(!loader.is_loaded(&b, "Inter"));
-        let faces_a = loader.faces_for(&a);
-        assert_eq!(faces_a.len(), 1);
-        assert_eq!(faces_a[0].family, "Inter");
-        assert_eq!(faces_a[0].weight, 400);
-        assert!(!faces_a[0].italic);
-        assert_eq!(*faces_a[0].data, vec![1, 2, 3]);
-        assert!(loader.faces_for(&b).is_empty());
+        let has = |site: &TopLevelSite| {
+            let mut faces = DeclaredFaces::default();
+            faces.declare(vec![FontCacheKey::new(site.clone(), &face("Inter", "/i.woff2"))]);
+            faces.loaded(&loader)
+        };
+        assert_eq!((has(&a), has(&b)), (1, 0), "b declares the same rule and has no file");
     }
 
     #[test]
@@ -5784,27 +5785,24 @@ mod tests {
     }
 
     #[test]
-    fn faces_for_is_deterministically_ordered() {
-        // The engine tags the installed set by partition + count; if the
-        // order wandered between calls the registry would re-parse every
-        // font file on every relayout.
-        let loader = FontLoader::new();
+    fn a_documents_faces_are_named_anew_only_when_its_rules_change() {
         let site = TopLevelSite::from_host("example.com");
-        for name in ["Zeta", "Alpha", "Mid"] {
-            loader.insert_loaded(FontCacheKey::new(site.clone(), &face(name, "/x.ttf")), vec![]);
-        }
-        let names: Vec<String> = loader.faces_for(&site).into_iter().map(|f| f.family).collect();
-        assert_eq!(names, vec!["Alpha", "Mid", "Zeta"]);
-        // The sheet's order, not the order the files arrived in.
-        let keys = ["Mid", "Zeta", "Alpha"].map(|n| FontCacheKey::new(site.clone(), &face(n, "/x.ttf")));
-        let before = loader.rule_order_version();
-        loader.set_rule_order(&site, keys.to_vec());
-        let names = || loader.faces_for(&site).into_iter().map(|f| f.family).collect::<Vec<_>>();
-        assert_eq!(names(), vec!["Mid", "Zeta", "Alpha"]);
-        let after = loader.rule_order_version();
-        assert_ne!(after, before, "the installed set's tag moves with it");
-        loader.set_rule_order(&site, keys.to_vec());
-        assert_eq!(loader.rule_order_version(), after, "the same order again is no change");
+        let keys = |names: &[&str]| -> Vec<_> {
+            names.iter().map(|n| FontCacheKey::new(site.clone(), &face(n, "/x.ttf"))).collect()
+        };
+        let mut faces = DeclaredFaces::default();
+        let order = |f: &DeclaredFaces| f.faces.iter().map(|(k, _)| k.family.clone()).collect::<Vec<_>>();
+        assert!(!faces.declare(Vec::new()), "no rules before or after");
+        assert!(faces.declare(keys(&["Mid", "Zeta", "Alpha"])));
+        assert_eq!(order(&faces), ["Mid", "Zeta", "Alpha"], "as the sheets have them");
+        let first = faces.version;
+        assert!(!faces.declare(keys(&["Mid", "Zeta", "Alpha"])));
+        assert_eq!(faces.version, first);
+        assert!(faces.declare(keys(&["Mid", "Alpha", "Zeta", "Mid"])));
+        assert_eq!(order(&faces), ["Alpha", "Zeta", "Mid"], "a rule written twice counts where it stands last");
+        assert_ne!(faces.version, first);
+        assert!(faces.declare(Vec::new()));
+        assert_eq!(faces.version, 0, "every document without faces is one set");
     }
 
     #[test]

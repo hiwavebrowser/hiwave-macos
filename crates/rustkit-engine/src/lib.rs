@@ -2247,6 +2247,13 @@ struct DocState {
     /// budget (Z row S6) and those for links scripts inserted (CH2.E20).
     /// Each lands in `fetched_sheets` under its URL on a live turn.
     live_sheets: Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>>,
+    /// Web font files text asked for after the load, still out; and every face whose file this
+    /// document has asked for.
+    live_fonts: Vec<engine_fonts::WebFontFetch>,
+    fonts_asked: std::collections::HashSet<rustkit_layout::FontCacheKey>,
+    /// The load laid the document out and waits for the fonts its text asked for: nothing of it has
+    /// been shown, and it is painted when they are in.
+    paint_held: bool,
     /// The document's `<link rel=stylesheet>` elements in document order,
     /// each with its resolved URL: the load's, then as the live loop
     /// finds them. `external_stylesheets` is the sheet of each link whose
@@ -2765,6 +2772,9 @@ impl ViewState {
         self.live_media.clear();
         self.lay.media_sizes.borrow_mut().clear();
         self.live_sheets.clear();
+        self.live_fonts.clear();
+        self.fonts_asked.clear();
+        self.paint_held = false;
         self.sheet_links.clear();
         self.external_sheet_owners = Rc::default();
         self.fetched_sheets.clear();
@@ -4357,6 +4367,9 @@ impl Engine {
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
+                live_fonts: Vec::new(),
+                fonts_asked: std::collections::HashSet::new(),
+                paint_held: false,
                 sheet_links: Vec::new(),
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
@@ -5367,6 +5380,10 @@ mod stop_navigation_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
 #[path = "tests/remote_font_tests.rs"]
 mod remote_font_tests;
+
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/web_font_use_tests.rs"]
+mod web_font_use_tests;
 
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/page_script_tests.rs"]

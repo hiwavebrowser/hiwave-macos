@@ -666,7 +666,7 @@ impl Engine {
                     &mut lay.checked_states.borrow_mut(),
                     writes,
                 );
-                lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+                lctx.install_font_faces(&lay.font_faces.borrow());
                 lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
                 lctx.svg_paint_transitions(&lay, &document);
                 lctx.note_svg_paint(&lay, &document);
@@ -729,7 +729,7 @@ impl Engine {
                 &mut lay.checked_states.borrow_mut(),
                 writes,
             );
-            lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+            lctx.install_font_faces(&lay.font_faces.borrow());
             lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
             lctx.svg_paint_transitions(&lay, &document);
             lctx.note_svg_paint(&lay, &document);

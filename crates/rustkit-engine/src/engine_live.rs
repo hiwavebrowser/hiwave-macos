@@ -1888,6 +1888,8 @@ impl Engine {
         // style no element here (`sheet_styles_nothing`), and none replaced
         // a sheet the page had under its URL.
         let mut styles_nothing = true;
+        // A font face changes the text that names its family.
+        let names_a_face = late_sheets.iter().filter_map(|(_, s)| s.as_ref()).any(|s| self.text_names_a_face_of(id, s));
         let viewport = self.view_viewport(id);
         if let Some(view) = self.views.get_mut(&id) {
             for (url, sheet) in late_sheets {
@@ -1904,14 +1906,9 @@ impl Engine {
         }
         if sheets_arrived > 0 {
             info!(count = sheets_arrived, "Applied external stylesheets that arrived after the load");
-            let fonts = self.load_local_web_fonts(id);
-            if fonts > 0 {
-                debug!(count = fonts, "Loaded web fonts from late stylesheets");
-            }
-            // A face that loaded changes text; anything else such a sheet
-            // holds changes no element's style, so the page stays as built.
-            // The next build takes the new sheet list as any build does.
-            if styles_nothing && fonts == 0 {
+            // Anything but a face some text names changes no element here, so the page stays as
+            // built. The next build takes the new sheet list as any build does.
+            if styles_nothing && !names_a_face {
                 info!(count = sheets_arrived, "Late stylesheets style nothing here: no restyle");
             } else {
                 match self.relayout_for(id, RelayoutCause::StylesheetLoaded) {
@@ -1920,6 +1917,8 @@ impl Engine {
                 }
             }
         }
+        // Files of web fonts that text asked for since the load.
+        out.relaid_out |= self.settle_web_fonts(id, LIVE_NETWORK_SLICE).await;
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as
         // HTML's link fetch does. webpack settles a route's CSS chunk only
@@ -1983,7 +1982,7 @@ impl Engine {
             }
         }
         if let Some(view) = self.views.get(&id) {
-            out.in_flight += view.live_images.len() + view.live_sheets.len() + view.live_media.len();
+            out.in_flight += view.live_images.len() + view.live_sheets.len() + view.live_fonts.len() + view.live_media.len();
         }
         if out.timers_ran > 0 || out.requests > 0 {
             debug!(?id, ?out, "Live turn");

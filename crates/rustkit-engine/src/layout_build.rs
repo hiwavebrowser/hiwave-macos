@@ -1497,7 +1497,7 @@ impl layout_ctx::LayoutCtx {
         // viewport. Without a view (ad-hoc builds) there is no viewport to
         // ask, so conditional rules stay out rather than guessing a size.
         let viewport = self.building_viewport();
-        let memo_key = StyleMemoKey {
+        let mut memo_key = StyleMemoKey {
             view: self.building_id(),
             document: document as *const Document,
             external_sheets: external_stylesheets.len(),
@@ -1618,6 +1618,7 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
                 Engine::keep_rules_for_viewport(&mut stylesheets, viewport);
+                self.declare_web_fonts(&stylesheets);
                 // CSS Cascade 5 §6.4: rank each rule's `@layer` in document order.
                 rustkit_css::assign_layer_order(&mut stylesheets);
                 let vars_started = mark();
@@ -1676,6 +1677,8 @@ impl layout_ctx::LayoutCtx {
         };
         drop(lay);
         drop(inline_sheets);
+        // The faces these sheets declare may have come with them (`data:`).
+        memo_key.fonts = self.web_font_count();
         let stylesheets = prepared.sheets;
         let css_vars = prepared.css_vars;
         let _registry = registered_props::RegistryScope::install(prepared.registry.clone());

@@ -2330,23 +2330,6 @@ impl Engine {
             info!("No external stylesheets on this document — cleared the previous document's");
         }
 
-        // Web fonts: faces declared in the external sheets that just arrived
-        // (plus any inline data: faces not yet loaded), then the network ones.
-        let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
-        let rules = self.view_font_face_rules(id);
-        let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        let local_fonts = self.load_local_web_fonts_from(base, &rules);
-        let Some(remote_fonts) =
-            nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
-        else {
-            return Ok(());
-        };
-        drop(fonts);
-        let fonts_loaded = local_fonts + remote_fonts;
-        if fonts_loaded > 0 {
-            info!(count = fonts_loaded, "Loaded web fonts");
-        }
-
         // Unless RUSTKIT_INCREMENTAL_RESTYLE=0: the sheets relayout records
         // each element's cascade and the images relayout below replays it.
         // Images change box sizes, not styles, and no script runs between
@@ -2355,20 +2338,43 @@ impl Engine {
         let _style_memo = StyleMemoScope::arm();
 
         // A deferred first layout happens here even if every sheet failed.
-        if count > 0 || had_previous || fonts_loaded > 0 || deferred {
+        if count > 0 || had_previous || deferred {
             if deferred {
                 if let Some(view) = self.views.get_mut(&id) {
                     view.initial_layout_deferred = false;
+                    // Nothing shows yet, and its text may ask for fonts: paint once they are in.
+                    view.paint_held = true;
                 }
                 self.note_relayout_cause(id, RelayoutCause::InitialLoad);
             }
             if count > 0 || had_previous {
                 self.note_relayout_cause(id, RelayoutCause::StylesheetLoaded);
             }
-            if fonts_loaded > 0 {
-                self.note_relayout_cause(id, RelayoutCause::FontLoaded);
+            let laid_out = self.relayout(id);
+            if laid_out.is_err() {
+                self.release_paint(id);
             }
-            self.relayout(id)?;
+            laid_out?;
+        }
+
+        // Web fonts: the files the text just laid out asked for, and those the text laid out with
+        // them asks for (a character its file turned out not to have).
+        let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
+        const ROUNDS: usize = 4;
+        for _ in 0..ROUNDS {
+            let Some((asked, here)) = nav_cancel::unless_cancelled(watch, self.load_wanted_web_fonts(id)).await else {
+                return Ok(());
+            };
+            if asked == 0 {
+                break;
+            }
+            info!(asked, here, "Loaded web fonts");
+            self.release_paint(id);
+            self.relayout_for(id, RelayoutCause::FontLoaded)?;
+        }
+        drop(fonts);
+        if self.release_paint(id) {
+            self.render(id)?;
         }
 
         // Load images

@@ -216,7 +216,7 @@ pub use scroll::{
     StickyState, WheelDeltaMode,
 };
 pub use text::{
-    apply_text_transform, collapse_whitespace, FontCache, FontCacheKey, FontDisplay, FontFaceRule,
+    apply_text_transform, collapse_whitespace, DeclaredFaces, FontCache, FontCacheKey, FontDisplay, FontFaceRule,
     FontFamilyChain, FontLoader, LineHeight, PositionedGlyph, ShapedRun, TextDecoration, TextError,
     TextMetrics, TextShaper, TopLevelSite, TARGET_FONT_BACKEND, TEXT_METRICS_ARE_FONT_DERIVED,
     TEXT_SHAPER_BACKEND,

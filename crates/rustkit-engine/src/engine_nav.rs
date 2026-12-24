@@ -1110,9 +1110,7 @@ impl Engine {
             return Ok(());
         }
 
-        // Initial layout and render (inline data:-sourced faces first; the
-        // remote ones arrive with the other subresources below)
-        self.load_local_web_fonts(id);
+        // Initial layout and render
         // ...unless the document links stylesheets. Those block rendering
         // (as in Chrome), so a layout now would cascade the whole page
         // without its sheets only for the sheets relayout to redo it:
@@ -1595,11 +1593,6 @@ impl Engine {
             view.doc.script_retired = false;
         }
 
-        // Fonts the document declares inline (data:/file:/local paths) must
-        // be in place BEFORE the first layout, or text is measured in the
-        // fallback face and only repainted right on a later relayout.
-        self.load_local_web_fonts(id);
-
         // Layout and render
         self.relayout_for(id, RelayoutCause::InitialLoad)?;
 
@@ -1855,10 +1848,12 @@ impl Engine {
             settle_ready_state(view.live_bindings());
         }
         // A cancel during a render-blocking sheet (or before the first
-        // layout) leaves the committed document never laid out: lay it out
+        // layout, or while the first frame waits for fonts) leaves the
+        // committed document never laid out or shown: lay it out
         // as it is, unstyled as Chrome shows a stopped one, so the frame and
         // hit-testing are not the previous page's.
-        let unlaid = committed && std::mem::take(&mut view.initial_layout_deferred);
+        let held = std::mem::take(&mut view.paint_held);
+        let unlaid = committed && (std::mem::take(&mut view.initial_layout_deferred) || held);
         view.decode_epoch = view.decode_epoch.wrapping_add(1);
         self.lctx.image_manager.begin_navigation(id.0, view.decode_epoch);
         if view.navigation.is_loading() {

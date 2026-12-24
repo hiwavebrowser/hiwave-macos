@@ -787,7 +787,9 @@ impl Engine {
         }
 
         // Render
-        self.render(id)?;
+        if self.views.get(&id).is_some_and(|view| !view.paint_held) {
+            self.render(id)?;
+        }
 
         Ok(repainted)
     }

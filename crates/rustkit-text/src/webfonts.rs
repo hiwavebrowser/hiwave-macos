@@ -1397,6 +1397,11 @@ pub fn clear() {
     CURRENT.with(|current| *current.borrow_mut() = FaceSet::default());
 }
 
+/// Whether the set installed on this thread is the one of this (non-empty) `tag`.
+pub fn is_current(tag: &str) -> bool {
+    CURRENT.with(|current| current.borrow().0.as_ref().is_some_and(|set| !tag.is_empty() && set.0 == tag))
+}
+
 /// The set this thread has installed, to hand to the thread that draws
 /// what this one built ([`install_set`]).
 pub fn current() -> FaceSet {
@@ -2259,8 +2264,9 @@ mod select_by_tests {
         let wanted = [Some(Wanted::default()), None, Some(Wanted::default()), Some(Wanted::default())];
         let ranges = [vec![], vec![], vec![(0x30, 0x39)], vec![(0x4E00, 0x9FFF)]];
         let normal = Matched { weights: (400, 400), stretches: (10_000, 10_000), italic: false };
+        let faces = [0usize, 1, 2, 3];
         let pick = |ch: char| {
-            select_by(&[0usize, 1, 2, 3], (400, false, 100.0), ch, |&i| (normal, &ranges[i], wanted[i].as_ref())).copied()
+            select_by(&faces, (400, false, 100.0), ch, |&i| (normal, &ranges[i], wanted[i].as_ref())).copied()
         };
         let asked = || wanted.iter().map(|w| w.as_ref().is_some_and(Wanted::is_set)).collect::<Vec<_>>();
         assert_eq!((pick('a'), asked()), (Some(1), vec![false; 4]), "no file but its own covers it first");

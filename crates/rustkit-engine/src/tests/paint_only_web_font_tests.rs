@@ -3,7 +3,7 @@
 //!
 //! The registered web faces are one process-wide slot the engine points at
 //! a view's font partition before it measures or paints that view
-//! (`LayoutCtx::install_web_fonts_for`). The display list shapes each line
+//! (`LayoutCtx::install_font_faces`). The display list shapes each line
 //! of text when it is built, and the frames that build a list over the
 //! laid-out boxes (a paint-only animation frame, LAT2; an element scroll)
 //! did not point the slot at their view first. With a second view painting
@@ -231,7 +231,7 @@ fn web_faces_hold_while_another_thread_installs_its_own() {
     assert_weighted_faces(&before, "before the other thread");
 
     // Another tab's content thread: it points the slot at ITS partition
-    // before each of its own layouts, as `install_web_fonts_for` does.
+    // before each of its own layouts, as `install_font_faces` does.
     let stop = Arc::new(AtomicBool::new(false));
     let installs = Arc::new(AtomicUsize::new(0));
     let other = {

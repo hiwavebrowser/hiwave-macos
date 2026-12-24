@@ -6,10 +6,9 @@
 //! cause=stylesheet_loaded` as a full build, ~48 ms each after part A and
 //! ~195 ms before it, to compute the styles it already had.
 //!
-//! What a sheet like that can still do is declare a web font. A face whose
-//! source loads at once (`data:`, a local file) changes text, so that
-//! arrival still lays the page out; a remote face is not fetched for a late
-//! sheet (only the load fetches remote faces), so it changes nothing yet.
+//! What a sheet like that can still do is declare a web font. A face of a
+//! family some text names changes that text, or has its file fetched for it,
+//! so that arrival still lays the page out.
 
 use super::*;
 use crate::script_net_tests::{serve_routes, Server};
@@ -136,8 +135,8 @@ fn a_late_sheet_that_can_style_an_element_restyles() {
     assert_eq!(arrival("/held-layer.css").0, 1);
 }
 
-/// Guard: a late sheet of font faces alone still lays the page out when one
-/// of its faces loaded (`fonts > 0`): here a `data:` Ahem face for the family
+/// Guard: a late sheet of font faces alone still lays the page out when text
+/// names one of its families: here a `data:` Ahem face for the family
 /// `#w` names, so its four 20px glyphs become 80px wide. Without the
 /// relayout the text would keep its fallback face until another build.
 #[test]
