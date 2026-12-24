@@ -598,7 +598,16 @@ impl GlyphCache {
         queue: &wgpu::Queue,
         bind_group_layout: wgpu::BindGroupLayout,
     ) -> Result<Self, RendererError> {
-        let atlas_size = Self::DEFAULT_ATLAS_SIZE;
+        Self::sized(device, queue, bind_group_layout, Self::DEFAULT_ATLAS_SIZE)
+    }
+
+    /// A cache with atlases of `atlas_size` px a side.
+    pub(crate) fn sized(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bind_group_layout: wgpu::BindGroupLayout,
+        atlas_size: u32,
+    ) -> Result<Self, RendererError> {
 
         // Create atlas texture
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
