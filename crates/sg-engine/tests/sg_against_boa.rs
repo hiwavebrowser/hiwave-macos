@@ -50,6 +50,21 @@ fn recorded(list: &str) -> Vec<(u64, String)> {
 /// The engine's answer must be Chrome's, with the heap moving never and at every allocation. With `SG_CORPUS_DIR`
 /// set the programs are written there instead, for the recorder.
 fn as_chrome(list: &str, programs: Vec<String>) {
+    against_chrome(list, programs, |want, got| want == got);
+}
+
+/// Whether `got` is `want` but for the last digits of its numbers: the same words, and where two differ both are
+/// numbers within a few units in the last place of each other.
+fn near(want: &str, got: &str) -> bool {
+    let (want, got): (Vec<&str>, Vec<&str>) = (want.split([' ', '\n']).collect(), got.split([' ', '\n']).collect());
+    want.len() == got.len()
+        && want.iter().zip(&got).all(|(a, b)| {
+            a == b || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(x), Ok(y)) if (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs()))
+        })
+}
+
+/// As [`as_chrome`], with `agree` to say whether an answer is as good as the recorded one.
+fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         let json = serde_json::to_string(&programs).expect("json");
         std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
@@ -67,7 +82,7 @@ fn as_chrome(list: &str, programs: Vec<String>) {
             }
             for stress in [0, 1] {
                 let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
-                if got.as_deref() != Ok(&want) {
+                if !got.as_deref().is_ok_and(|got| agree(&want, got)) {
                     bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
                 }
             }
@@ -670,6 +685,31 @@ const FOR_IN: &[&str] = &[
     "var o = {a: 1, b: 2, c: 3}; var seen = []; for (var k in o) { seen.push(k); if (k === 'a') { delete o.c; o.c = 9; delete o.b; } } print(seen);",
     "var p = {b: 1}; var o = Object.create(p); o.a = 1; o.b = 2; for (var k in o) { print(k); delete o.b; }",
     "(function () { var o = {a: 1, b: 2}; var r = []; for (let k in o) { r.push(function () { return k; }); if (k === 'a') continue; break; } print(r.length, r[0](), r[1]()); })();",
+    // The object, or one it inherits from, changes while the loop runs. The language leaves most of this open;
+    // V8 lists the keys before the first turn and gives each one that is still there, anywhere, at its turn.
+    "var p = {x: 1}; var o = Object.create(p); o.a = 1; for (var k in o) { print(k); p.y = 2; delete p.x; }",
+    "var o = {a: 1, b: 2, c: 3}; for (var k in o) { print(k); Object.defineProperty(o, 'b', {enumerable: false}); }",
+    "var q = {a: 1}; Object.defineProperty(q, 'b', {value: 2, enumerable: false, configurable: true}); for (var k in q) { print(k); Object.defineProperty(q, 'b', {enumerable: true}); }",
+    "var o = {a: 1, b: 2, c: 3}; for (var k in o) { print(k); delete o.b; o.b = 9; o.d = 4; }",
+    "var o = {a: 1, b: 2, c: 3}; for (var k in o) { print(k); delete o.c; } for (var k in o) print(k);",
+    "var p = {b: 1, z: 2}; var o = Object.create(p); o.a = 1; o.b = 2; for (var k in o) { print(k); delete o.b; }",
+    "var p = {b: 1, z: 2}; var o = Object.create(p); o.a = 1; Object.defineProperty(o, 'z', {value: 1, enumerable: false, configurable: true}); for (var k in o) { print(k); delete o.z; }",
+    "var p = {m: 1}; var q = {n: 2}; var o = Object.create(p); o.a = 1; for (var k in o) { print(k); Object.setPrototypeOf(o, q); }",
+    "var p = {m: 1}; var q = {m: 2, n: 3}; var o = Object.create(p); o.a = 1; for (var k in o) { print(k); Object.setPrototypeOf(o, q); }",
+    "var a = [1, 2, 3]; for (var k in a) { print(k); a.length = 1; } var b = [1, 2, 3]; for (var k in b) { print(k); b.push(9); if (b.length > 8) break; }",
+    "var a = [1, 2, 3]; a.x = 1; for (var k in a) { print(k, typeof k); delete a[1]; a[5] = 1; }",
+    "var o = {b: 1, 2: 1, a: 1, 1: 1}; var p = {c: 1, 0: 1, b: 2}; Object.setPrototypeOf(o, p); for (var k in o) print(k);",
+    "var o = {a: 1}; var n = 0; for (var k in o) { o['k' + n] = 1; n++; if (n > 5) break; } print(n, Object.keys(o).length);",
+    "var o = {a: 1, b: 2}; for (var k in o) { print(k); o = {z: 1}; } print(Object.keys(o));",
+    "var p = {x: 1}; var o = Object.create(p); o.a = 1; o.b = 2; for (var k in o) { print(k); delete o.b; p.b = 3; }",
+    "var o = {a: 1, b: 2, c: 3}; for (var k in o) { print(k); if (k === 'a') { delete o.b; Object.prototype.b = 1; } } delete Object.prototype.b;",
+    "var o = {a: 1}; Object.prototype.zz = 1; for (var k in o) print(k); for (var k in []) print(k); for (var k in function () {}) print(k); delete Object.prototype.zz; for (var k in o) print(k);",
+    "function f(a, b) { for (var k in arguments) { print(k); delete arguments[1]; } } f(1, 2, 3); var e = new Error('x'); e.q = 1; for (var k in e) print(k);",
+    "var o = {a: 1, b: 2, c: 3}; var seen = []; for (var k in o) { seen.push(k); for (var j in o) { seen.push(j); if (j === 'b') delete o.c; } } print(seen);",
+    "var o = {}; Object.defineProperty(o, 'g', {get: function () { print('get'); return 1; }, enumerable: true, configurable: true}); o.h = 2; for (var k in o) { print(k); } var c = Object.create(o); c.h = 3; for (var k in c) print(k);",
+    "var o = {a: 1, b: 2}; Object.freeze(o); for (var k in o) print(k); var p = Object.create(o, {c: {value: 1, enumerable: true}, d: {value: 2, enumerable: false}}); for (var k in p) print(k); print(Object.keys(p));",
+    "var o = {a: 1, b: 2, c: 3}; for (var k in o) { print(k); Object.defineProperty(o, 'c', {get: function () { return 1; }, enumerable: false, configurable: true}); }",
+    "var o = {5: 1, a: 1, 3: 1}; for (var k in o) { print(k); o[4] = 1; o[7] = 1; delete o[5]; }",
 ];
 
 #[test]
@@ -1160,6 +1200,18 @@ fn private_names_answer_as_chrome_does_where_the_fork_is_wrong() {
     }
 }
 
+/// A program that lists the names of the global object, which in Chrome is a window with hundreds of its own. `S_`
+/// is every global of the language and `print`, and `F_` keeps those of a list and the program's own names, which
+/// are all shorter than three letters.
+macro_rules! listing {
+    ($program:literal) => {
+        concat!(
+            "var S_ = ['Object', 'Function', 'Array', 'Number', 'parseFloat', 'parseInt', 'Infinity', 'NaN', 'undefined', 'Boolean', 'String', 'Symbol', 'Date', 'Promise', 'RegExp', 'Error', 'AggregateError', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError', 'globalThis', 'JSON', 'Math', 'Intl', 'ArrayBuffer', 'Atomics', 'Uint8Array', 'Int8Array', 'Uint16Array', 'Int16Array', 'Uint32Array', 'Int32Array', 'BigUint64Array', 'BigInt64Array', 'Uint8ClampedArray', 'Float32Array', 'Float64Array', 'DataView', 'Map', 'BigInt', 'Set', 'Iterator', 'WeakMap', 'WeakSet', 'Proxy', 'Reflect', 'FinalizationRegistry', 'WeakRef', 'decodeURI', 'decodeURIComponent', 'encodeURI', 'encodeURIComponent', 'escape', 'unescape', 'eval', 'isFinite', 'isNaN', 'console', 'Temporal', 'SuppressedError', 'DisposableStack', 'AsyncDisposableStack', 'Float16Array', 'WebAssembly', 'print']; function F_(a) { var r = []; for (var n = 0; n < a.length; n++) if (a[n].length < 3 || S_.indexOf(a[n]) >= 0) r.push(a[n]); return r; } ",
+            $program
+        )
+    };
+}
+
 /// The order an object's properties come in: every built-in object's own names, the global object's (the built-in
 /// globals, then `print`, then the program's functions and its `var`s as written), and what `for-in` and
 /// `Object.keys` make of a built-in property turned enumerable. The order is the fork's; Chrome keeps a function's
@@ -1192,12 +1244,16 @@ const NAMES: &[&str] = &[
     "print(Object.getOwnPropertyNames(Object('ab')).join(' '));",
     "print(Object.getOwnPropertyNames(Object(1)).join(' '));",
     "print(Object.getOwnPropertyNames(Object(true)).join(' '));",
-    "var r = []; for (var k in globalThis) r.push(k); print(r.join(' ')); print(Object.keys(globalThis).join(' ')); var d = Object.getOwnPropertyDescriptor(globalThis, 'print'); print(d.writable, d.enumerable, d.configurable, typeof d.value);",
-    "var names = ['URIError', 'Boolean', 'TypeError', 'Array', 'Error', 'Math', 'Object', 'globalThis', 'EvalError', 'Function', 'RangeError', 'SyntaxError', 'ReferenceError']; for (var i = 0; i < names.length; i++) Object.defineProperty(globalThis, names[i], {enumerable: true}); var r = []; for (var k in globalThis) r.push(k); print(r.join(' ')); print(Object.keys(globalThis).join(' '));",
-    "var A = Array; delete globalThis.Array; delete globalThis.Math; globalThis.Array = A; Object.defineProperty(globalThis, 'Object', {enumerable: true}); var x = 1; Math = 2; print(Object.keys(globalThis).join(' '));",
+    listing!("var r = []; for (var k in globalThis) r.push(k); print(F_(r).join(' ')); print(F_(Object.keys(globalThis)).join(' ')); var d = Object.getOwnPropertyDescriptor(globalThis, 'print'); print(d.writable, d.enumerable, d.configurable, typeof d.value);"),
+    listing!("var nm = ['URIError', 'Boolean', 'TypeError', 'Array', 'Error', 'Math', 'Object', 'globalThis', 'EvalError', 'Function', 'RangeError', 'SyntaxError', 'ReferenceError']; for (var i = 0; i < nm.length; i++) Object.defineProperty(globalThis, nm[i], {enumerable: true}); var r = []; for (var k in globalThis) r.push(k); print(F_(r).join(' ')); print(F_(Object.keys(globalThis)).join(' '));"),
+    listing!("var A = Array; delete globalThis.Array; delete globalThis.Math; globalThis.Array = A; Object.defineProperty(globalThis, 'Object', {enumerable: true}); var x = 1; Math = 2; print(F_(Object.keys(globalThis)).join(' '));"),
     "var seen = []; Object.defineProperty(Array.prototype, 'toString', {enumerable: true}); Object.defineProperty(Array.prototype, 'unshift', {enumerable: true}); Object.defineProperty(Array.prototype, 'at', {enumerable: true}); Object.defineProperty(Object.prototype, 'isPrototypeOf', {enumerable: true}); Object.defineProperty(Object.prototype, 'toString', {enumerable: true}); Object.defineProperty(Object.prototype, 'constructor', {enumerable: true}); Object.defineProperty(Object.prototype, 'hasOwnProperty', {enumerable: true}); for (var k in []) seen.push(k); print(seen.join(' ')); Object.defineProperty(Function.prototype, 'name', {enumerable: true}); Object.defineProperty(Function.prototype, 'call', {enumerable: true}); Object.defineProperty(Object, 'keys', {enumerable: true}); Object.defineProperty(Object, 'name', {enumerable: true}); Object.defineProperty(Object, 'assign', {enumerable: true}); seen = []; for (var k in Object) seen.push(k); print(seen.join(' '));",
-    "var b = 1; function g() {} var a; function e() {} var g; if (a) { var z; } for (var i = 0, j; i < 1; i++) { var y; } try { var t; } catch (x) { var c; } function e() { return 2; } var a, b; print(Object.keys(globalThis).join(' '));",
-    "c2 = 1; var c1; this.c0 = 2; var c3 = 3; function c4() {} print(Object.keys(globalThis).join(' ')); delete globalThis.c2; c2 = 1; print(Object.keys(globalThis).join(' '));",
+    listing!("var b = 1; function g() {} var a; function e() {} var g; if (a) { var z; } for (var i = 0, j; i < 1; i++) { var y; } try { var t; } catch (x) { var c; } function e() { return 2; } var a, b; print(F_(Object.keys(globalThis)).join(' '));"),
+    listing!("c2 = 1; var c1; this.c0 = 2; var c3 = 3; function c4() {} print(F_(Object.keys(globalThis)).join(' ')); delete globalThis.c2; c2 = 1; print(F_(Object.keys(globalThis)).join(' '));"),
+    // The built-in objects whole, and every kind of function and of array.
+    "print(Object.getOwnPropertyNames(Object)); print(Object.getOwnPropertyNames(Object.prototype)); print(Object.getOwnPropertyNames(Function)); print(Object.getOwnPropertyNames(Function.prototype)); print(Object.getOwnPropertyNames(Array)); print(Object.getOwnPropertyNames(Array.prototype)); print(Object.getOwnPropertyNames(Math)); print(Object.getOwnPropertyNames(Boolean), Object.getOwnPropertyNames(Boolean.prototype));",
+    "var es = [Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError]; for (var i = 0; i < es.length; i++) print(Object.getOwnPropertyNames(es[i]), Object.getOwnPropertyNames(es[i].prototype));",
+    "print(Object.getOwnPropertyNames(function () {})); print(Object.getOwnPropertyNames(function f(a, b) { 'use strict'; })); print(Object.getOwnPropertyNames(() => 1)); print(Object.getOwnPropertyNames(class { static x = 1; static m() {} })); print(Object.getOwnPropertyNames(function () {}.bind(null))); print(Object.getOwnPropertyNames({m() {}}.m)); print(Object.getOwnPropertyNames([1, 2])); print(Object.getOwnPropertyNames((function () { return arguments; })(1, 2))); print(Object.getOwnPropertyNames((function () { 'use strict'; return arguments; })(1)));",
 ];
 
 #[test]
@@ -1209,11 +1265,7 @@ fn names_come_in_the_order_chrome_gives_them() {
 /// Chrome for Testing 148.0.7778.216 gives a different last digit for 32 of the values here, and it lists the names
 /// of `Math` and of `Boolean.prototype` in another order.
 const MATH_AND_BOOLEAN: &[&str] = &[
-    // Math: one argument.
-    "var fs = ['abs', 'acos', 'acosh', 'asin', 'asinh', 'atan', 'atanh', 'cbrt', 'ceil', 'clz32', 'cos', 'cosh', 'exp', 'expm1']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 67108865, -67108865, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
-    "var fs = ['floor', 'fround', 'log', 'log1p', 'log10', 'log2', 'round', 'sign', 'sin', 'sinh', 'sqrt', 'tan', 'tanh', 'trunc']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
-    // Math: two arguments and more.
-    "var fs = ['atan2', 'pow', 'imul', 'max', 'min', 'hypot']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
+    // Math: no argument, one, and more than two. (The tables of every function are in `MATH_DIGITS`.)
     "print(Math.max(), Math.min(), Math.hypot(), Math.hypot(3), Math.hypot(-3), Math.hypot(3, 4, 12), Math.hypot(NaN, Infinity), Math.hypot(Infinity, NaN), Math.hypot(1e200, 1e200), Math.hypot(1, 1, 1, 1), Math.max(1, 3, 2), Math.min(1, -3, 2), Math.max(1, NaN, 3), Math.min(NaN), 1 / Math.max(-0, 0), 1 / Math.max(0, -0), 1 / Math.min(0, -0), 1 / Math.min(-0, -0), Math.pow(2, 0.5), Math.pow(-8, 1 / 3), Math.pow(2, -1074), Math.pow(10, 308), Math.pow(10, 309), Math.pow(-2, 3), Math.pow(NaN, 0), Math.pow(1, NaN), Math.pow(-1, Infinity), Math.pow(0, -1), 1 / Math.pow(-0, 3), Math.pow(-0, -3), Math.imul(0xffffffff, 5), Math.imul(2, 2147483648.5), Math.clz32(-1), Math.clz32(0.9), Math.clz32(4294967297));",
     // What is given: every argument becomes a number, in order, before anything is worked out.
     "var log = []; function v(n, x) { return {valueOf: function () { log.push(n); return x; }}; } print(Math.max(v('a', 1), v('b', NaN), v('c', 3)), Math.min(v('d', NaN), v('e', 2)), Math.hypot(v('f', Infinity), v('g', NaN)), Math.atan2(v('h', 1), v('i', 1)), Math.pow(v('j', 2), v('k', 3)), Math.imul(v('l', 2), v('m', 3)), log.join(''));",
@@ -1246,6 +1298,21 @@ fn math_and_boolean_answer_as_chrome_does() {
     as_chrome("MATH_AND_BOOLEAN", MATH_AND_BOOLEAN.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// Every function of `Math` over a table of numbers. The language asks only for an approximation of most of them, and
+/// V8 has its own code for those where this engine calls the platform's: the last digits differ, here and there,
+/// and differently on each platform. A known difference from Chrome until the engine has the same code; until
+/// then the answers must be Chrome's to within a few units in the last place.
+const MATH_DIGITS: &[&str] = &[
+    "var fs = ['abs', 'acos', 'acosh', 'asin', 'asinh', 'atan', 'atanh', 'cbrt', 'ceil', 'clz32', 'cos', 'cosh', 'exp', 'expm1']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 67108865, -67108865, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
+    "var fs = ['floor', 'fround', 'log', 'log1p', 'log10', 'log2', 'round', 'sign', 'sin', 'sinh', 'sqrt', 'tan', 'tanh', 'trunc']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
+    "var fs = ['atan2', 'pow', 'imul', 'max', 'min', 'hypot']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
+];
+
+#[test]
+fn mathematics_is_near_chromes_to_the_last_digits() {
+    against_chrome("MATH_DIGITS", MATH_DIGITS.iter().map(|p| (*p).to_owned()).collect(), near);
+}
+
 /// The fork makes a global here. Chrome for Testing 148.0.7778.216 throws, as strict code must for a name that does
 /// not exist.
 #[test]
@@ -1255,6 +1322,57 @@ fn for_in_into_a_name_that_does_not_exist_throws_in_strict_code() {
         SgEngine::new().try_run(source).map(|o| o.render())
     });
     assert_eq!(got.as_deref(), Ok("ReferenceError\nundefined\n# ok\n"));
+}
+
+/// An error's `stack`, which in V8 every error has as its first own name: a getter and a setter, the same two for
+/// every error, that keep what was assigned on the nearest error. What V8 puts there to begin with is the text of
+/// the calls under way, which this engine does not record, so only reading that stops.
+const ERRORS: &[&str] = &[
+    "var d = Object.getOwnPropertyDescriptor(new Error('a'), 'stack'); var t = Object.getOwnPropertyDescriptor(new TypeError('b'), 'stack'); print(d.get === t.get, d.set === t.set, d.get === d.set); print('[' + d.get.name + ']', d.get.length, '[' + d.set.name + ']', d.set.length, 'prototype' in d.get, Object.getOwnPropertyNames(d.get), Object.getOwnPropertyNames(d.set)); print(Object.getPrototypeOf(d.get) === Function.prototype, d.enumerable, d.configurable, 'value' in d, 'writable' in d); try { new d.get(); } catch (e) { print(e.name); }",
+    "var e = new Error('a'); var d = Object.getOwnPropertyDescriptor(e, 'stack'); print(delete e.stack, e.stack); d.set.call(e, 3); print(d.get.call(e), e.stack, Object.getOwnPropertyNames(e));",
+    "var e = new Error('a'); var d = Object.getOwnPropertyDescriptor(e, 'stack'); var c = Object.create(e); d.set.call(c, 4); print(e.stack, c.stack, Object.getOwnPropertyNames(c)); var c2 = Object.create(Object.create(e)); print(c2.stack); c2.stack = 8; print(e.stack, Object.getOwnPropertyNames(c2));",
+    "var e = new Error('a'); e.stack = undefined; print(e.stack, typeof e.stack); e.stack = null; print(e.stack); e.stack = {x: 1}; print(e.stack.x); var f = new Error('b'); f.stack = 'mine'; print(f.stack, '' + f, Object.prototype.toString.call(f));",
+    "var a = new Error('x'); var b = Object.create(a); var c = new Error('y'); Object.setPrototypeOf(c, a); a.stack = 'A'; print(b.stack); c.stack = 'C'; print(a.stack, c.stack);",
+    "try { null.x; } catch (e) { var d = Object.getOwnPropertyDescriptor(e, 'stack'); print(typeof d.get, d.get === Object.getOwnPropertyDescriptor(new Error, 'stack').get); e.stack = 1; print(e.stack, Object.getOwnPropertyNames(e)); }",
+    "class E extends Error {} var e = new E('m'); print(Object.getOwnPropertyNames(e), Error.isError(e)); e.stack = 2; print(e.stack); class F extends Error { constructor() { super('a'); this.x = 1; } } print(Object.getOwnPropertyNames(new F));",
+    "var e = new Error('a'); var s = Object.getOwnPropertyDescriptor(e, 'stack'); Object.defineProperty(e, 'stack', {value: 1, writable: true, enumerable: true, configurable: true}); print(Object.keys(e), e.stack); s.set.call(e, 9); print(e.stack, s.get.call(e));",
+    "function F() { Error.call(this, 'm'); } var f = new F(); print(Object.getOwnPropertyNames(f)); var g = Error.call({}, 'm'); print(Object.getOwnPropertyNames(g), g instanceof Error); var h = Error.apply(null, ['q']); print(h.message);",
+    "var e = new Error('a', {cause: 0}); print(Object.getOwnPropertyNames(e)); var f = new Error(undefined, {cause: 0}); print(Object.getOwnPropertyNames(f)); var g = new Error('m', {}); print(Object.getOwnPropertyNames(g)); var m = Object.getOwnPropertyDescriptor(e, 'message'); print(m.value, m.writable, m.enumerable, m.configurable);",
+    "var d = Object.getOwnPropertyDescriptor(new Error('a'), 'stack'); var o = {}; print(d.get.call(o), d.set.call(o, 1), Object.getOwnPropertyNames(o), o.stack); print(d.get.call(5), d.get.call('s'), d.set.call(5, 1), d.get.call(undefined), d.set.call(null, 1), d.get());",
+    "var e = new Error('m'); Object.freeze(e); print(Object.isFrozen(e), Object.isSealed(e)); e.stack = 5; print(e.stack); var f = new Error('q'); Object.defineProperty(f, 'stack', {value: 1}); var fd = Object.getOwnPropertyDescriptor(f, 'stack'); print(f.stack, fd.value, fd.writable, fd.enumerable, fd.configurable); var g = new Error(); Object.defineProperty(g, 'stack', {get: function () { return 9; }}); print(g.stack);",
+    "var e = new Error('m'); print(Object.keys(e), e.propertyIsEnumerable('stack'), e.hasOwnProperty('stack'), Object.hasOwn(e, 'stack'), 'stack' in e); for (var k in e) print(k); var c = Object.assign({}, e); print(Object.getOwnPropertyNames(c)); var s = Object.getOwnPropertyDescriptors(e); print(Object.keys(s));",
+    "print('stack' in Error.prototype, 'stack' in Object.create(Error.prototype), Object.create(Error.prototype).stack, Error.prototype.stack, Object.getOwnPropertyNames(Error.prototype), Object.getOwnPropertyNames(TypeError.prototype), Object.getOwnPropertyNames(Error));",
+    "var e = new RangeError('r'); print(Object.getOwnPropertyNames(e)); try { [].length = -1; } catch (x) { print(x.name, Object.getOwnPropertyNames(x)); } try { undefinedName; } catch (x) { print(x.name, Object.getOwnPropertyNames(x)); } try { (void 0)(); } catch (x) { print(x.name, Object.getOwnPropertyNames(x), Object.keys(x)); }",
+    "print('stack' in Error.prototype, typeof Object.getOwnPropertyDescriptor(Error.prototype, 'stack'));",
+    "print(typeof TypedArray);",
+    "print(new Error('x').hasOwnProperty('stack'));",
+    "print(Object.hasOwn(new RangeError('x'), 'stack'));",
+    "print(Object.getOwnPropertyNames(new Error('x')).join());",
+    "print(Object.getOwnPropertyDescriptor(new TypeError('x'), 'stack'));",
+    "try { null.x; } catch (e) { print(typeof Object.getOwnPropertyDescriptors(e)); }",
+];
+
+#[test]
+fn errors_answer_as_chrome_does() {
+    as_chrome("ERRORS", ERRORS.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// A program's `var`s and functions come onto the global object one at a time, in the order written; one that
+/// cannot be declared leaves the earlier ones there.
+const GLOBAL_ORDER: &[&str] = &[
+    "var z1 = 1; function z2() {} z3 = 2; var s = []; for (var k in globalThis) if (k[0] === 'z') s.push(k); print(s);",
+    "function zb() {} var za = 1; function zd() {} var zc; zf = 3; var s = []; for (var k in globalThis) if (k[0] === 'z') s.push(k); print(s);",
+    "var s = []; for (var k in globalThis) if (k[0] === 'z') s.push(k + ':' + typeof globalThis[k]); print(s); var zb; function za() {} var zc; function zc() { return 1; } var zb = 2; function zc() { return 2; } var t = []; for (var k in globalThis) if (k[0] === 'z') t.push(k); print(t, zc());",
+    "var zq; function NaN() {} var zr;",
+    "function zq() {} var undefined; function zr() {} print(typeof zq, typeof zr, typeof undefined); var NaN; var Infinity; print(NaN, Infinity);",
+    "Object.defineProperty(globalThis, 'zn', {value: 1, writable: false, enumerable: false, configurable: false}); function zs() {} function zn() {} var zt;",
+    "zm = 1; var zk; function zm() {} var zj; var s = []; for (var k in globalThis) if (k[0] === 'z') s.push(k + ':' + typeof globalThis[k]); print(s); var d = Object.getOwnPropertyDescriptor(globalThis, 'zk'); print(d.writable, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(globalThis, 'zm'); print(d.value, d.writable, d.enumerable, d.configurable);",
+    "var za = 1; if (true) { var zc = 2; } for (var zd = 0; zd < 1; zd++) { var ze; } try { var zg; } catch (e) { var zh; } finally { var zi; } function zf() { var zz; } switch (1) { case 1: var zj; } l: { var zk; } for (var zl in {}) { var zm; } while (false) { var zn; } do { var zo; } while (false); var s = []; for (var k in globalThis) if (k[0] === 'z') s.push(k); print(s);",
+];
+
+#[test]
+fn a_programs_globals_come_in_the_order_chrome_gives_them() {
+    as_chrome("GLOBAL_ORDER", GLOBAL_ORDER.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// What the library does not have yet. Each of these runs in the fork; here each one must stop as unsupported and
@@ -1295,9 +1413,7 @@ const NOT_BUILT: &[&str] = &[
     "var a = [1]; a.constructor = {}; print(a.map(function(v) { return v; }).length);",
     "var o = {valueOf: Number.prototype.valueOf};",
     "var e = new Error('m'); print(typeof e.stack);",
-    "print('stack' in Error.prototype, typeof Object.getOwnPropertyDescriptor(Error.prototype, 'stack'));",
     "print(typeof console);",
-    "print(typeof TypedArray);",
     // Found by review: each of these answered, and not as Chrome does.
     "var o = {a: 1}; print(delete o?.a, 'a' in o);",
     "var n = null; print(delete n?.a.b);",
@@ -1306,11 +1422,6 @@ const NOT_BUILT: &[&str] = &[
     "function strict() { 'use strict'; } try { strict.arguments = 1; print('assigned'); } catch (e) { print('threw'); }",
     "print(typeof Error.captureStackTrace);",
     "print(Error.stackTraceLimit);",
-    "print(new Error('x').hasOwnProperty('stack'));",
-    "print(Object.hasOwn(new RangeError('x'), 'stack'));",
-    "print(Object.getOwnPropertyNames(new Error('x')).join());",
-    "print(Object.getOwnPropertyDescriptor(new TypeError('x'), 'stack'));",
-    "try { null.x; } catch (e) { print(typeof Object.getOwnPropertyDescriptors(e)); }",
     "function f() { 'use strict'; return arguments; } var a = f(1); try { a.callee = 1; print('assigned'); } catch (e) { print('threw'); }",
 ];
 

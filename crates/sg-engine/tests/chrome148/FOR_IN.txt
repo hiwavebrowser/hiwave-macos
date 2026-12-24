@@ -176,3 +176,116 @@ b
 ==== sg-case 617c4adad24b01ba
 2 a b
 # ok
+==== sg-case 0d7091eae81ed8eb
+a
+# ok
+==== sg-case 8ac06fb4ab0312e8
+a
+b
+c
+# ok
+==== sg-case 124c83a8a12dd366
+a
+# ok
+==== sg-case dc31ec523ac41c1d
+a
+b
+c
+# ok
+==== sg-case a803d7e938e6d7d7
+a
+b
+a
+b
+# ok
+==== sg-case d2f58dca63fe4b0e
+a
+b
+z
+# ok
+==== sg-case 7c4989c790a6d90f
+a
+b
+# ok
+==== sg-case 0f08c86ce66c5ded
+a
+# ok
+==== sg-case 4cf9dc8450502833
+a
+m
+# ok
+==== sg-case af3e28c47af98bc0
+0
+0
+1
+2
+# ok
+==== sg-case cc2553a3cc096b52
+0 string
+2 string
+x string
+# ok
+==== sg-case e564016c050a16c8
+1
+2
+b
+a
+0
+c
+# ok
+==== sg-case bec2f1d972ffbd2c
+1 2
+# ok
+==== sg-case b9f48457b28c382b
+a
+b
+z
+# ok
+==== sg-case 461add86a67820db
+a
+b
+x
+# ok
+==== sg-case 0fa8210d6361a6c2
+a
+b
+c
+# ok
+==== sg-case d65216febd7b9349
+a
+zz
+zz
+zz
+a
+# ok
+==== sg-case ba8a50e557fe5f0d
+0
+2
+q
+# ok
+==== sg-case 4be4cf06f4646b9c
+a,a,b,b,a,b
+# ok
+==== sg-case 9118b3b5a9b693f7
+g
+h
+h
+g
+# ok
+==== sg-case 66dd42557fa5adf7
+a
+b
+c
+a
+b
+c
+# ok
+==== sg-case 9926101c0b7f824f
+a
+b
+c
+# ok
+==== sg-case 9c0e70249ed2760c
+3
+a
+# ok
