@@ -140,8 +140,8 @@ pub struct WindowScroll {
     serial: u64,
     last: Option<WheelStep>,
     pending: Option<WheelStep>,
-    /// The steps of the gesture in progress the page was left to scroll, with their deltas: those it
-    /// has not answered yet will still move it.
+    /// The steps of the gesture in progress the page was left to scroll and has not answered, with how
+    /// far each will move it: nothing for one made at the end of the page, which gets no answer.
     routed: Vec<(u64, Point)>,
 }
 
@@ -195,7 +195,7 @@ impl WindowScroll {
             self.routed.clear();
         }
         let route = &frame.wheel;
-        let answered = route.acknowledged;
+        self.routed.retain(|(id, _)| *id > route.acknowledged);
         let allowed = match previous {
             // The page has let a step of this gesture scroll the window; only the first can be
             // cancelled (WHL3). It need not have answered the latest: one that is slower than the
@@ -215,15 +215,15 @@ impl WindowScroll {
         };
         let old = frame.scroll_offset;
         let max = frame.max_scroll_offset;
-        let moved_by = |at: Point, by: Point| ((at.0 + by.0).max(0.0).min(max.0), (at.1 - by.1).max(0.0).min(max.1));
+        let moved_by = |at: Point, by: Point| ((at.0 + by.0).max(0.0).min(max.0), (at.1 + by.1).max(0.0).min(max.1));
         // Where the page will be once it has scrolled what it was left to.
         let base = match previous {
             Some(s) if !s.moved() => {
-                self.routed.iter().filter(|(id, _)| *id > answered).fold(old, |at, (_, by)| moved_by(at, *by))
+                self.routed.iter().fold(old, |at, (_, by)| moved_by(at, *by))
             }
             _ => old,
         };
-        let next = moved_by(base, delta);
+        let next = moved_by(base, (delta.0, -delta.1));
         if allowed
             && frame.list.is_some()
             && !frame.visit.chrome
@@ -247,7 +247,7 @@ impl WindowScroll {
             crate::frame_log::window_scroll(frame, delta, began, at);
         }
         if !step.moved() {
-            self.routed.push((step.id, delta));
+            self.routed.push((step.id, (next.0 - base.0, next.1 - base.1)));
         }
         self.last = Some(step);
         step
