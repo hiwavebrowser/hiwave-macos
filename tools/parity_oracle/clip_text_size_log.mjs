@@ -6,7 +6,7 @@
  *   PARITY_CHROME_PATH=<pinned Chrome for Testing> node clip_text_size_log.mjs [--write]
  *
  * Reads clip_text_size_cases.json. The text is Ahem's full squares, so every
- * point of the box is glyph. With --write the colours at `points` are stored;
+ * point of the box is glyph. `boxes` are the same box with no text clip. With --write the colours at `points` are stored;
  * without, every case that differs is printed and the exit code is 1.
  */
 import { chromium } from 'playwright';
@@ -20,9 +20,10 @@ const write = process.argv.includes('--write');
 const browser = await chromium.launch(getDeterministicLaunchOptions({ requirePinned: true }));
 const page = await browser.newPage({ viewport: { width: 400, height: 100 }, deviceScaleFactor: 1 });
 let bad = 0;
-for (const c of doc.cases) {
+for (const c of [...doc.cases, ...doc.boxes]) {
+  const clip = doc.boxes.includes(c) ? '' : ';-webkit-background-clip:text';
   await page.setContent(`<!doctype html><style>@font-face{font-family:Ahem;src:url(data:font/ttf;base64,${ahem})}
-body{margin:0;background:#fff}h1{margin:0;width:400px;height:100px;font:100px/100px Ahem;${c.css};-webkit-background-clip:text;color:transparent}</style><h1>XXXX</h1>`);
+body{margin:0;background:#fff}h1{margin:0;width:400px;height:100px;font:100px/100px Ahem;${c.css}${clip};color:transparent}</style><h1>XXXX</h1>`);
   await page.evaluate(() => document.fonts.ready);
   const shot = (await page.screenshot()).toString('base64');
   const read = await page.evaluate(async ([png, points]) => {

@@ -1,6 +1,6 @@
 {
  "oracle": "148.0.7778.216",
- "source": "h1 of 400x100 px with background-clip: text and transparent text; chrome is written by clip_text_size_log.mjs --write.",
+ "source": "cases: h1 of 400x100 px with background-clip: text and transparent text; boxes: the same box, no text. chrome is written by clip_text_size_log.mjs --write.",
  "points": [
   [
    5,
@@ -771,6 +771,58 @@
      253
     ]
    ]
+  },
+  {
+   "name": "no-repeat, the start of the box uncovered",
+   "css": "background:linear-gradient(90deg,red,blue) 50px 0/200% auto no-repeat",
+   "chrome": null
+  },
+  {
+   "name": "no-repeat, wholly outside the box",
+   "css": "background:linear-gradient(90deg,red,blue) -300% 0/200% auto no-repeat",
+   "chrome": null
+  },
+  {
+   "name": "repeat-x, the top of the box uncovered",
+   "css": "background:linear-gradient(90deg,red,blue) 0 50px/200% 100% repeat-x",
+   "chrome": null
+  }
+ ],
+ "boxes": [
+  {
+   "name": "narrow stripes across the box",
+   "css": "background:linear-gradient(90deg,red 50%,blue 50%) 0 0/4px 100%",
+   "chrome": null
+  },
+  {
+   "name": "stripes from a px position",
+   "css": "background:linear-gradient(90deg,red 50%,blue 50%) 5px 0/40px 100%",
+   "chrome": null
+  },
+  {
+   "name": "stripes from a negative px position",
+   "css": "background:linear-gradient(90deg,red 50%,blue 50%) -7px 0/40px 100%",
+   "chrome": null
+  },
+  {
+   "name": "stripes from the end",
+   "css": "background:linear-gradient(90deg,red 50%,blue 50%) 100% 0/30px 100%",
+   "chrome": null
+  },
+  {
+   "name": "a grid from a px position",
+   "css": "background:linear-gradient(red 50%,blue 50%) 3px 7px/20px 20px",
+   "chrome": null
+  },
+  {
+   "name": "twice as wide, a tile's edge inside the box",
+   "css": "background:linear-gradient(90deg,red,blue) 150% 0/200% auto",
+   "chrome": null
+  },
+  {
+   "name": "one row of tiles",
+   "css": "background:linear-gradient(90deg,red 50%,blue 50%) 0 50px/40px 100% repeat-x",
+   "chrome": null
   }
  ]
 }

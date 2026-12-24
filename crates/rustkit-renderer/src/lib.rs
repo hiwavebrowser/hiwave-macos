@@ -84,6 +84,8 @@ mod clip_mask_cache_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod face_cache_tests;
 #[cfg(all(test, target_os = "macos"))]
+mod gradient_text_clip_tests;
+#[cfg(all(test, target_os = "macos"))]
 mod text_input_caret_tests;
 pub use frame_stats::{FrameStats, KindStats};
 mod glyph;
@@ -5985,45 +5987,24 @@ impl Renderer {
                 let glyph_w = (entry.tex_coords[2] - entry.tex_coords[0]) * atlas_size;
                 let glyph_h = (entry.tex_coords[3] - entry.tex_coords[1]) * atlas_size;
 
-                let (right, bottom) = (glyph_x + glyph_w, glyph_y + glyph_h);
-                let corner = |x: f32, y: f32| sample(along(x, y));
-
-                let (x0, y0) = self.transform_point(glyph_x, glyph_y);
-                let (x1, y1) = self.transform_point(glyph_x + glyph_w, glyph_y);
-                let (x2, y2) = self.transform_point(glyph_x + glyph_w, glyph_y + glyph_h);
-                let (x3, y3) = self.transform_point(glyph_x, glyph_y + glyph_h);
-
-                let base = self.texture_vertices.len() as u32;
-                self.texture_vertices.extend_from_slice(&[
-                    TextureVertex {
-                        position: [x0, y0],
-                        tex_coords: [entry.tex_coords[0], entry.tex_coords[1]],
-                        color: corner(glyph_x, glyph_y),
-                    },
-                    TextureVertex {
-                        position: [x1, y1],
-                        tex_coords: [entry.tex_coords[2], entry.tex_coords[1]],
-                        color: corner(right, glyph_y),
-                    },
-                    TextureVertex {
-                        position: [x2, y2],
-                        tex_coords: [entry.tex_coords[2], entry.tex_coords[3]],
-                        color: corner(right, bottom),
-                    },
-                    TextureVertex {
-                        position: [x3, y3],
-                        tex_coords: [entry.tex_coords[0], entry.tex_coords[3]],
-                        color: corner(glyph_x, bottom),
-                    },
-                ]);
-                self.texture_indices.extend_from_slice(&[
-                    base,
-                    base + 1,
-                    base + 2,
-                    base,
-                    base + 2,
-                    base + 3,
-                ]);
+                // Cut like any other text. A piece's colours are the
+                // gradient's at its own corners, found back from its texels.
+                let cell = entry.tex_coords;
+                let glyph = Rect::new(glyph_x, glyph_y, glyph_w, glyph_h);
+                let part = |v: f32, from: f32, to: f32| if to > from { (v - from) / (to - from) } else { 0.0 };
+                for (corners, tex, coverage) in self.textured_pieces(glyph, cell) {
+                    let base = self.texture_vertices.len() as u32;
+                    let texels = [[tex[0], tex[1]], [tex[2], tex[1]], [tex[2], tex[3]], [tex[0], tex[3]]];
+                    for (position, tex_coords) in corners.into_iter().zip(texels) {
+                        let mut color = sample(along(
+                            glyph_x + part(tex_coords[0], cell[0], cell[2]) * glyph_w,
+                            glyph_y + part(tex_coords[1], cell[1], cell[3]) * glyph_h,
+                        ));
+                        color[3] *= coverage;
+                        self.texture_vertices.push(TextureVertex { position, tex_coords, color });
+                    }
+                    self.texture_indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                }
 
                 cursor_x += layout_advance.unwrap_or(entry.advance);
             }

@@ -123,21 +123,26 @@ fn an_underline_shows_the_gradient_too() {
     assert_eq!(line, Some((0.0, 400.0)));
 }
 
-/// The colour a linear gradient over evenly placed stops has at `(x, y)`.
-fn gradient_at(gradient: &rustkit_css::Gradient, rect: Rect, x: f32, y: f32) -> [f32; 3] {
-    let rustkit_css::Gradient::Linear(g) = gradient else { panic!("not a linear gradient") };
-    let (sin, cos) = g.direction.to_degrees().to_radians().sin_cos();
+/// The colour a linear gradient of two stops has at `(x, y)`.
+fn gradient_at(direction: rustkit_css::GradientDirection, stops: &[rustkit_css::ColorStop], rect: Rect, x: f32, y: f32) -> [f32; 3] {
+    let (sin, cos) = direction.to_degrees().to_radians().sin_cos();
     let span = rect.width * sin.abs() + rect.height * cos.abs();
     let (dx, dy) = (x - rect.x - rect.width / 2.0, y - rect.y - rect.height / 2.0);
-    let t = ((dx * sin - dy * cos) / span + 0.5).clamp(0.0, 1.0) * (g.stops.len() - 1) as f32;
-    let i = (t as usize).min(g.stops.len() - 2);
-    let (a, b) = (&g.stops[i].color, &g.stops[i + 1].color);
-    [(a.r, b.r), (a.g, b.g), (a.b, b.b)].map(|(a, b)| a as f32 + (b as f32 - a as f32) * (t - i as f32))
+    let t = (dx * sin - dy * cos) / span + 0.5;
+    let at = |i: usize| match stops[i].position {
+        Some(rustkit_css::StopPosition::Percent(p)) => p,
+        None => i as f32,
+        _ => panic!("a px stop"),
+    };
+    let (a, b, from, to) = (&stops[0].color, &stops[1].color, at(0), at(1));
+    let t = if to > from { ((t - from) / (to - from)).clamp(0.0, 1.0) } else { (t >= to) as u8 as f32 };
+    [(a.r, b.r), (a.g, b.g), (a.b, b.b)].map(|(a, b)| a as f32 + (b as f32 - a as f32) * t)
 }
 
-/// The gradient colours the glyphs show at `(x, y)`: one per gradient run
-/// whose clips let the point through.
+/// The gradient colours shown at `(x, y)`, through glyphs or in a box: one
+/// per gradient command there whose clips let the point through.
 fn shown_at(commands: &[DisplayCommand], x: f32, y: f32) -> Vec<[f32; 3]> {
+    let inside = |r: &Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
     let mut clips: Vec<Rect> = Vec::new();
     let mut shown = Vec::new();
     for c in commands {
@@ -146,11 +151,11 @@ fn shown_at(commands: &[DisplayCommand], x: f32, y: f32) -> Vec<[f32; 3]> {
             DisplayCommand::PopClip => {
                 clips.pop();
             }
-            DisplayCommand::GradientText { gradient, rect, .. } => {
-                let inside = |r: &Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
-                if clips.iter().all(inside) {
-                    shown.push(gradient_at(gradient, *rect, x, y));
-                }
+            DisplayCommand::GradientText { gradient: rustkit_css::Gradient::Linear(g), rect, .. } if clips.iter().all(inside) => {
+                shown.push(gradient_at(g.direction, &g.stops, *rect, x, y));
+            }
+            DisplayCommand::LinearGradient { rect, direction, stops, .. } if inside(rect) && clips.iter().all(inside) => {
+                shown.push(gradient_at(*direction, stops, *rect, x, y));
             }
             _ => {}
         }
@@ -158,30 +163,56 @@ fn shown_at(commands: &[DisplayCommand], x: f32, y: f32) -> Vec<[f32; 3]> {
     shown
 }
 
-/// `background-size` and `background-position` place the gradient under the
-/// text as they do under a box. Both were ignored.
-#[test]
-fn the_gradient_under_the_text_has_the_size_and_position_chromium_gives_it() {
+/// What differs from Chromium's colours in a family of cases.
+fn differences(family: &str, clip: &str) -> Vec<String> {
     let doc: serde_json::Value =
         serde_json::from_str(include_str!("../../../../tools/parity_oracle/clip_text_size_cases.json")).expect("json");
     let number = |v: &serde_json::Value| v.as_f64().expect("a number") as f32;
     let mut wrong = Vec::new();
-    for case in doc["cases"].as_array().expect("cases") {
+    for case in doc[family].as_array().expect("cases") {
         let css = format!(
-            "h1{{margin:0;width:400px;height:100px;font-size:100px;line-height:100px;{};-webkit-background-clip:text;color:transparent}}",
+            "h1{{margin:0;width:400px;height:100px;font-size:100px;line-height:100px;{}{clip};color:transparent}}",
             case["css"].as_str().expect("css")
         );
         let c = commands(&css, "<h1>X</h1>");
         for (point, chrome) in doc["points"].as_array().expect("points").iter().zip(case["chrome"].as_array().expect("measured")) {
-            // A pixel's colour is the one at its centre.
-            let ours = shown_at(&c, number(&point[0]) + 0.5, number(&point[1]) + 0.5);
-            let same = |rgb: &[f32; 3]| (0..3).all(|i| (rgb[i] - number(&chrome[i])).abs() <= 2.0);
-            if ours.len() != 1 || !same(&ours[0]) {
-                wrong.push(format!("{} at {point}: {ours:?}, Chromium {chrome}", case["name"]));
+            // A pixel's colour is the one at its centre; the page is white.
+            let shown = shown_at(&c, number(&point[0]) + 0.5, number(&point[1]) + 0.5);
+            let ours = shown.first().copied().unwrap_or([255.0; 3]);
+            if shown.len() > 1 || (0..3).any(|i| (ours[i] - number(&chrome[i])).abs() > 2.0) {
+                wrong.push(format!("{} at {point}: {shown:?}, Chromium {chrome}", case["name"]));
             }
         }
     }
+    wrong
+}
+
+/// `background-size` and `background-position` place the gradient under the
+/// text as they do under a box. Both were ignored.
+#[test]
+fn the_gradient_under_the_text_has_the_size_and_position_chromium_gives_it() {
+    let wrong = differences("cases", ";-webkit-background-clip:text");
     assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
+}
+
+/// The same tiles under a plain box: they fill it, from the position given.
+#[test]
+fn a_repeated_gradient_fills_its_box_as_in_chromium() {
+    let wrong = differences("boxes", "");
+    assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
+}
+
+/// Chromium shows the colour or the other image there; it is not drawn
+/// through the text yet, so the gradient runs on and the text stays.
+#[test]
+fn text_outside_the_tile_stays_when_something_lies_under_the_gradient() {
+    for under in ["lime", "linear-gradient(lime,lime)"] {
+        let css = format!(
+            "h1{{background:linear-gradient(90deg,red,blue) 50px 0/200% auto no-repeat,{under};\
+             -webkit-background-clip:text;color:transparent;width:400px;height:100px;margin:0}}"
+        );
+        assert_eq!(shown_at(&commands(&css, "<h1>x</h1>"), 10.0, 50.0), [[255.0, 0.0, 0.0]], "{under}");
+    }
 }
 
 /// Not drawn as in Chromium yet, which repeats the tile: the gradient fills

@@ -5,7 +5,7 @@ mod command;
 mod form;
 mod text;
 
-pub use background::background_tiles;
+pub use background::{background_tiles, MAX_BACKGROUND_TILES};
 pub use clip::{clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains};
 pub(crate) use clip::{parse_length, ShapeClip};
 #[cfg(test)]
