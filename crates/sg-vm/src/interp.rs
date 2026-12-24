@@ -731,6 +731,8 @@ impl<S: Store> Vm<S> {
                 let v = get!(a);
                 set!(d, if v.is_object() { ok!(self.to_primitive(&r[usize::from(a)], Hint::String)) } else { v });
             }
+            Op::GetIterator { d, n, a } => ok!(self.get_iterator(&r[usize::from(a)], &r[usize::from(d)], &r[usize::from(n)])),
+            Op::IteratorClose { i, quiet } => ok!(self.iterator_close(&r[usize::from(i)], quiet != 0)),
             Op::ForInStart { d, a } => {
                 if get!(a).is_nullish() {
                     set!(d, S::V::undefined());
@@ -1065,6 +1067,10 @@ impl<S: Store> Vm<S> {
                         Some(key) => set!(d, key),
                         None => pc = to as usize,
                     },
+                    Op::IteratorStep { d, i, n, to } => match ok!(self.iterator_step(&r[usize::from(i)], &r[usize::from(n)])) {
+                        Some(value) => set!(d, value),
+                        None => pc = to as usize,
+                    },
                     Op::JumpEq { a, b, to, fb } => if equal!(a, b, fb, loose_equal) { jump!(to) },
                     Op::JumpNe { a, b, to, fb } => if !equal!(a, b, fb, loose_equal) { jump!(to) },
                     Op::JumpStrictEq { a, b, to, fb } => if equal!(a, b, fb, strict_equal) { jump!(to) },
@@ -1179,7 +1185,8 @@ impl<S: Store> Vm<S> {
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
-                    | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } => ok!(self.object_op(op, r, &at)),
+                    | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
+                    | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                 }
                 continue 'run;

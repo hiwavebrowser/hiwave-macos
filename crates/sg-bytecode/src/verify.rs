@@ -148,6 +148,9 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
     if let Op::DefineMember { kind, .. } = op {
         need((0..=3).contains(&kind), Fault::Shape);
     }
+    if let Op::IteratorClose { quiet, .. } = op {
+        need((0..=1).contains(&quiet), Fault::Shape);
+    }
     if let Op::DefinePrivate { kind, .. } = op {
         need((0..=1).contains(&kind), Fault::Shape);
     }

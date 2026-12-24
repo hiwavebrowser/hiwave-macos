@@ -233,6 +233,17 @@ ops! {
     /// The loop's next key, as a string; with no key left, a jump.
     ForInNext { d: W, a: R, to: To }
 
+    /// What a `for (x of a)` loop reads from: `a[Symbol.iterator]()` in `d` and that object's `next` in `n`. A
+    /// `TypeError` if `a` has no such method or it does not give an object.
+    GetIterator { d: W, n: W, a: R }
+    /// Calls `n` on iterator `i`: the next value, or a jump when the iterator says it is done. A `TypeError` if the
+    /// call does not give an object.
+    IteratorStep { d: W, i: R, n: R, to: To }
+    /// Tells iterator `i` that nothing more will be asked of it, by calling its `return` if it has one. With
+    /// `quiet` 0 the loop is leaving in good order: what the call throws is thrown, and so is a `TypeError` if it
+    /// does not give an object. With `quiet` 1 the loop is already throwing: whatever the call does is dropped.
+    IteratorClose { i: R, quiet: Int8 }
+
     /// Element `index` of the arguments object in `a`, if it was passed, is from now on slot `slot` of the
     /// environment in `env`: the parameter's variable.
     MapArgument { a: R, env: R, index: Argc, slot: Slot }

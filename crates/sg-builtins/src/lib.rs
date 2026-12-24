@@ -9,11 +9,12 @@ mod array;
 mod boolean;
 mod error;
 mod function;
+mod iterator;
 mod math;
 mod object;
 mod symbol;
 
-use sg_vm::{intrinsic, names, symbols, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
+use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.
 type Out<'s> = Result<Local<'s>, Halt>;
@@ -32,6 +33,10 @@ mod kept {
     pub const ABSENT: usize = LIBRARY + 11;
     /// `Symbol.for`'s symbols, by key.
     pub const SYMBOL_REGISTRY: usize = LIBRARY + 12;
+    /// `%IteratorPrototype%`, and the prototypes of the iterators of arrays and of strings.
+    pub const ITERATOR_PROTO: usize = LIBRARY + 13;
+    pub const ARRAY_ITERATOR_PROTO: usize = LIBRARY + 14;
+    pub const STRING_ITERATOR_PROTO: usize = LIBRARY + 15;
 }
 
 /// Every global of the library, in the order the fork's global object has them (`Intl` where a build with it puts
@@ -78,7 +83,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     math::install(&cx)?;
     symbol::install(&cx)?;
     absent(&cx, cx.at(intrinsic::STRING_PROTO), ABSENT_ON_STRINGS)?;
-    absent_at(&cx, cx.at(intrinsic::STRING_PROTO), symbols::ITERATOR)?;
+    iterator::install(&cx)?;
     absent(&cx, cx.at(intrinsic::NUMBER_PROTO), ABSENT_ON_NUMBERS)?;
     absent(&cx, cx.at(intrinsic::BIGINT_PROTO), ABSENT_ON_BIGINTS)?;
     // The realm made `print` before any of these; the fork's shell adds it after them.

@@ -199,6 +199,11 @@ pub enum Class {
     Arguments,
     /// The global object: its named properties are the globals.
     Global,
+    /// What `[].values()` gives: slot 0 is the object it reads (`undefined` once it is done), 1 the next index and
+    /// 2 what it gives of each element.
+    ArrayIterator,
+    /// What `''[Symbol.iterator]()` gives: slot 0 is the string (`undefined` once it is done), 1 the next unit.
+    StringIterator,
 }
 
 /// What calling an object runs.

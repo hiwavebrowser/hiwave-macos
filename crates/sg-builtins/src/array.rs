@@ -3,7 +3,7 @@
 //! Every method here is the specification's generic algorithm: it reads and writes through the object's own
 //! `[[Get]]`, `[[Set]]`, `[[HasProperty]]` and `[[Delete]]`, so it is right for any object and fast for none. The
 //! fast paths come with the heap's element kinds.
-use crate::{absent_at, built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
+use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, symbols, Args, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
 
 /// `2^53 - 1`: the longest an array-like may be.
@@ -21,7 +21,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("at", 1, at::<S>),
         built("concat", 1, concat::<S>),
         lacking("copyWithin"),
-        lacking("entries"),
+        built("entries", 0, crate::iterator::entries::<S>),
         built("every", 1, every::<S>),
         built("fill", 1, fill::<S>),
         built("filter", 1, filter::<S>),
@@ -35,7 +35,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("includes", 1, includes::<S>),
         built("indexOf", 1, index_of::<S>),
         built("join", 1, join::<S>),
-        lacking("keys"),
+        built("keys", 0, crate::iterator::keys::<S>),
         built("lastIndexOf", 1, last_index_of::<S>),
         built("map", 1, map::<S>),
         built("pop", 0, pop::<S>),
@@ -55,25 +55,16 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("unshift", 1, unshift::<S>),
         lacking("with"),
         built("toString", 0, to_string::<S>),
-        built("values", 0, values::<S>),
+        built("values", 0, crate::iterator::values::<S>),
     ];
     members(&cx, proto, &on_prototype)?;
-    link(&cx, proto, array)?;
-    // An array's iterator is its `values`, the one function under both keys, and an arguments object's too.
-    let values = cx.get_named(proto, "values")?;
-    cx.define(proto, symbols::ITERATOR, values, Attrs::HIDDEN)?;
-    cx.keep(intrinsic::ARRAY_VALUES, values);
-    absent_at(&cx, proto, symbols::UNSCOPABLES)
+    link(&cx, proto, array)
 }
 
 fn species<'s, S: Store>(_: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(args.this())
 }
 
-/// The function is there, so that what holds it can be compared and listed; iterators are not built yet.
-fn values<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Err(Halt::Unsupported("array iterator"))
-}
 
 // ---- the pieces every method is made of ----
 

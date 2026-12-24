@@ -287,6 +287,62 @@ impl<S: Store> Vm<S> {
         }
     }
 
+    // ---- iterators ----
+
+    /// `GetIterator(value)`: the object `value[Symbol.iterator]()` gives, and its `next` as it is now.
+    #[inline(never)]
+    pub(crate) fn get_iterator(&self, value: &Cell<S::V>, iterator: &Cell<S::V>, next: &Cell<S::V>) -> R<()> {
+        let method = if value.get().is_nullish() { S::V::undefined() } else { self.get(value, symbols::ITERATOR)? };
+        if self.store.callable(method).is_none() {
+            return Err(self.error(ErrorKind::Type, "The value is not iterable"));
+        }
+        let made = self.call(method, value, &[])?;
+        if !made.is_object() {
+            return Err(self.error(ErrorKind::Type, "Result of the Symbol.iterator method is not an object"));
+        }
+        iterator.set(made);
+        next.set(S::V::undefined());
+        next.set(self.get(iterator, names::NEXT)?);
+        Ok(())
+    }
+
+    /// One turn of an iterator: its next value, or `None` when it says it is done.
+    #[inline(never)]
+    pub(crate) fn iterator_step(&self, iterator: &Cell<S::V>, next: &Cell<S::V>) -> R<Option<S::V>> {
+        let result = self.call(next.get(), iterator, &[])?;
+        if !result.is_object() {
+            return Err(self.error(ErrorKind::Type, "Iterator result is not an object"));
+        }
+        let cx = Scope::open(self);
+        let result = cx.cell(cx.root(result)?)?;
+        let done = self.get(result, names::DONE)?;
+        if crate::interp::truthy(&self.store, done) {
+            return Ok(None);
+        }
+        self.get(result, names::VALUE).map(Some)
+    }
+
+    /// `IteratorClose`. `quiet`: something is being thrown already, and what closing does cannot change that.
+    #[inline(never)]
+    pub(crate) fn iterator_close(&self, iterator: &Cell<S::V>, quiet: bool) -> R<()> {
+        let close = || {
+            let method = self.get(iterator, names::RETURN)?;
+            if method.is_nullish() {
+                return Ok(None);
+            }
+            self.call(method, iterator, &[]).map(Some)
+        };
+        match close() {
+            Err(Halt::Throw) if quiet => {
+                self.store.take_pending();
+                Ok(())
+            }
+            Err(halt) => Err(halt),
+            Ok(Some(result)) if !quiet && !result.is_object() => Err(self.error(ErrorKind::Type, "Iterator result is not an object")),
+            Ok(_) => Ok(()),
+        }
+    }
+
     // ---- has ----
 
     /// `[[HasProperty]]`.

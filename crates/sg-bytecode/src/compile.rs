@@ -24,7 +24,7 @@ use boa_ast::operations::{
     bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
 };
 use boa_ast::scope::{FunctionScopes, Scope};
-use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, IterableLoopInitializer};
+use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, ForOfLoop, IterableLoopInitializer};
 use boa_ast::statement::{Block, ForLoop, LabelledItem, Switch, Try};
 use boa_ast::{Declaration, Expression, Spanned, Statement, StatementList, StatementListItem};
 use boa_interner::{Interner, Sym};
@@ -1697,7 +1697,7 @@ impl<'a> Body<'a, '_> {
             }
             Statement::Try(t) => self.labelled(labels, |f| f.try_statement(t)),
             Statement::ForInLoop(s) => self.for_in(labels, s),
-            Statement::ForOfLoop(_) => unsupported("for-of"),
+            Statement::ForOfLoop(s) => self.for_of(labels, s),
             Statement::With(_) => unsupported("with"),
         };
         self.top = top;
@@ -1826,6 +1826,115 @@ impl<'a> Body<'a, '_> {
             f.asm.bind(next);
             Ok(())
         })
+    }
+
+    /// `for (head of iterable) body`. The iterator is closed whenever the loop is left before the iterator said it
+    /// was done: by `break`, by `return`, by a jump to an outer label, and (whatever closing then does) by a throw.
+    /// So the loop is a `try` whose `finally` is the closing, and which `continue` to this loop passes straight
+    /// through.
+    fn for_of(&mut self, labels: Vec<Sym>, s: &ForOfLoop) -> R {
+        use IterableLoopInitializer as Head;
+        if s.r#await() {
+            return unsupported("async function");
+        }
+        let lexical = match s.initializer() {
+            Head::Let(Binding::Identifier(id)) => Some((id.sym(), Kind::Let)),
+            Head::Const(Binding::Identifier(id)) => Some((id.sym(), Kind::Const)),
+            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_) | PropertyAccess::Private(_)) => None,
+            Head::Var(v) => {
+                let Binding::Identifier(_) = v.binding() else { return unsupported("destructuring") };
+                None
+            }
+            Head::Access(PropertyAccess::Super(_)) => return unsupported("super"),
+            Head::Let(_) | Head::Const(_) | Head::Pattern(_) => return unsupported("destructuring"),
+            Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
+        };
+        let (iterator, method, why, value) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
+        // The iterable is read where the head's name exists and holds nothing yet.
+        let before: Vec<&Scope> = s.iterable_scope().into_iter().collect();
+        if let Some((name, _)) = lexical {
+            self.enter(&before, |_, d| d.push(Decl { name, kind: Kind::Let, value: None }))?;
+        }
+        let iterable = self.temp()?;
+        self.expr_to(s.iterable(), iterable)?;
+        self.asm.emit(Op::GetIterator { d: iterator, n: method, a: iterable });
+        self.free(iterable);
+        if lexical.is_some() {
+            self.leave();
+        }
+        let (top, end, next) = (self.asm.label(), self.asm.label(), self.asm.label());
+        let (start, stop, handler, run) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        let own = self.targets.len();
+        self.targets.push(Target { labels, plain: true, on_break: end, on_continue: Some(next), finally: None });
+        self.targets.push(Target {
+            labels: Vec::new(), plain: false, on_break: run, on_continue: None,
+            finally: Some(Finally { why, value, start: run, exits: Vec::new() }),
+        });
+        self.asm.bind(top);
+        let top_of_temps = self.top;
+        let item = self.temp()?;
+        // What `next` throws is not the loop's to close after: the step is outside the guarded part.
+        self.asm.jump(Op::IteratorStep { d: item, i: iterator, n: method, to: 0 }, end);
+        self.asm.bind(start);
+        let turn: Vec<&Scope> = s.scope().into_iter().collect();
+        match s.initializer() {
+            Head::Identifier(id) => self.write(id.sym(), item)?,
+            Head::Var(v) => self.write(bound_names(v)[0], item)?,
+            Head::Access(p) => {
+                let r = self.reference_of(p, false, false)?;
+                self.store(r, item)?;
+            }
+            _ => {}
+        }
+        if let Some((name, kind)) = lexical {
+            self.enter(&turn, |_, d| d.push(Decl { name, kind, value: None }))?;
+            self.initialise(name, item)?;
+        }
+        self.statement(s.body())?;
+        if lexical.is_some() {
+            self.leave();
+        }
+        self.top = top_of_temps;
+        self.asm.bind(stop);
+        self.asm.bind(next);
+        self.asm.jump(Op::Loop { to: 0 }, top);
+        self.asm.bind(handler);
+        self.asm.handler(start, stop, handler, value);
+        self.asm.emit(Op::LoadInt { d: why, i: 1 });
+        self.asm.bind(run);
+        let exits = self.targets.pop().and_then(|t| t.finally).map(|f| f.exits).unwrap_or_default();
+        self.targets.pop();
+        let n = self.temp()?;
+        for (i, exit) in std::iter::once(None).chain(exits.into_iter().map(Some)).enumerate() {
+            let other = self.asm.label();
+            self.asm.emit(Op::LoadInt { d: n, i: i as i32 + 1 });
+            self.compare_branch(RelationalOp::StrictEqual, why, n, other, false)?;
+            match exit {
+                None => {
+                    self.asm.emit(Op::IteratorClose { i: iterator, quiet: 1 });
+                    self.asm.emit(Op::Throw { a: value });
+                }
+                // The loop's own `continue`: it is not left.
+                Some(Exit::To(label, target)) if target == own && label == next => self.asm.jump(Op::Loop { to: 0 }, top),
+                Some(to @ Exit::To(..)) => {
+                    self.asm.emit(Op::IteratorClose { i: iterator, quiet: 0 });
+                    self.exit(to);
+                }
+                Some(Exit::Return) => {
+                    self.asm.emit(Op::IteratorClose { i: iterator, quiet: 0 });
+                    match self.targets.iter().rev().find_map(|t| t.finally.as_ref()).map(|f| f.value) {
+                        Some(outer) => {
+                            self.asm.emit(Op::Move { d: outer, a: value });
+                            self.exit(Exit::Return);
+                        }
+                        None => self.return_(Some(value))?,
+                    }
+                }
+            }
+            self.asm.bind(other);
+        }
+        self.asm.bind(end);
+        Ok(())
     }
 
     fn switch(&mut self, labels: Vec<Sym>, s: &Switch) -> R {
