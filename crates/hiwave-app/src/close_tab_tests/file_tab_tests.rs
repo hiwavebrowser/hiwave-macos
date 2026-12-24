@@ -20,7 +20,7 @@ use crate::webview_rustkit::RustKitView;
 use crate::{ChromeUi, NavInitiator, UnifiedContentWebView, UserEvent};
 
 /// Serves a page at `/page*`, half a file at `/half` and a file anywhere else; `/turns` is a page once
-/// and then a file. What it was asked for, in order.
+/// and then a file. Nothing may be stored, so every load is a request. What it was asked for, in order.
 fn server() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -45,7 +45,7 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                 p if p.starts_with("/page") => ("text/html", 25, "<title>page</title><p>one"),
                 _ => ("application/zip", 2, "PK"),
             };
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}");
         }
     });
     (base, asked)
