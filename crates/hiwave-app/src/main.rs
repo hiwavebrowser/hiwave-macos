@@ -714,6 +714,7 @@ fn show_live_tab(url: &str, state: &Arc<Mutex<AppState>>, content: &UnifiedConte
     let UnifiedContentWebView::RustKit(ref view) = *content;
     chrome_nav_state(chrome, view.can_go_back(), view.can_go_forward());
     chrome_loading(chrome, view.page_loading());
+    note_page_blocks(view, state, chrome);
     sync_shield_to_chrome(state, chrome);
 }
 
@@ -2084,6 +2085,15 @@ fn sync_workspaces_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeU
     }
 }
 
+/// The shown view's blocked-request count, to the shield badge when it changed.
+#[cfg(target_os = "macos")]
+fn note_page_blocks(view: &webview_rustkit::RustKitView, state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
+    let changed = state.lock().is_ok_and(|mut s| s.set_page_blocked(view.blocked_on_page()));
+    if changed {
+        sync_shield_to_chrome(state, chrome);
+    }
+}
+
 /// What follows a per-site exception change: the shield button's new state, and a reload of the
 /// shown tab when the change is for its site (a page loaded under the old rule keeps what it got).
 fn shield_exception_events(state: &Arc<Mutex<AppState>>, response: &ipc::IpcResponse) -> Vec<UserEvent> {
@@ -2103,14 +2113,12 @@ fn shield_exception_events(state: &Arc<Mutex<AppState>>, response: &ipc::IpcResp
 
 fn sync_shield_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
     if let Ok(s) = state.lock() {
-        let stats = s.shield.get_stats();
         // The shown page's site, for the shield panel's per-site choice (none on the app's pages).
         let site = s.shell.get_active_tab().and_then(|tab| hiwave_shield::site_of_url(&tab.url));
         let site_allowed = site.as_deref().is_some_and(|site| s.shield_exceptions().contains_site(site));
         let payload = serde_json::json!({
             "enabled": s.shield.is_enabled(),
-            "requests_blocked": stats.requests_blocked,
-            "trackers_blocked": stats.trackers_blocked,
+            "requests_blocked": s.page_blocked(),
             "site": site,
             "site_allowed": site_allowed
         });
@@ -2307,7 +2315,6 @@ pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::Con
     // of the statement).
     let s = state.lock().unwrap();
     webview_rustkit::ContentShield {
-        counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         switch: s.shield_switch(),
         exceptions: s.shield_exceptions(),
     }
@@ -3692,9 +3699,8 @@ fn main() {
             .map(|tab| tab.url.to_string())
             .unwrap_or_else(|| NEW_TAB_URL.to_string())
     };
-    // The shield's blocked-request counter and the Settings "shield" switch
-    // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
-    // with MULTI-VIEW-TABS).
+    // The Settings "shield" switch (SHIELD-SETTING-UNWIRED), shared by every
+    // content view (one per tab with MULTI-VIEW-TABS).
     #[cfg(target_os = "macos")]
     let content_shield = content_shield_of(&state);
     // RustKit content webview (macOS with rustkit feature, default)
@@ -4625,6 +4631,7 @@ fn main() {
                         for event in page_update_events(view, own_tab) {
                             let _ = click_proxy.send_event(event);
                         }
+                        note_page_blocks(view, &state_for_events, &chrome_for_events);
                         // The page's console lines, and a new tree after it
                         // changed. No clock: the devtools thread wakes the
                         // window when the open panel's view records (T6b).

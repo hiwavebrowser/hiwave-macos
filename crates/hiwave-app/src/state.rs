@@ -748,6 +748,8 @@ pub struct AppState {
     /// The Settings "shield" switch as the content view's request interceptor reads it, on every
     /// request (SHIELD-SETTING-UNWIRED). `shield_switch()` hands it to a new view.
     shield_switch: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Requests the shield blocked on the shown page, as its view last reported (the shield badge).
+    page_blocked: u64,
 
     /// The per-site exception list as the content views' interceptors read it (shared, so an edit
     /// reaches open views). Its only writer is `apply_shield_setting`, from `user_settings`.
@@ -842,6 +844,7 @@ impl AppState {
             blocked_state_files,
             tab_zoom_levels: HashMap::new(),
             shield_switch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            page_blocked: 0,
             shield_exceptions: hiwave_shield::SiteExceptions::new(),
             tab_audio_playing: HashMap::new(),
             tab_audio_muted: HashMap::new(),
@@ -929,6 +932,16 @@ impl AppState {
     /// the views that are already open as well as new ones.
     pub fn shield_switch(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         self.shield_switch.clone()
+    }
+
+    /// The shown view's count of blocked requests on its page. True when it changed.
+    pub fn set_page_blocked(&mut self, count: u64) -> bool {
+        std::mem::replace(&mut self.page_blocked, count) != count
+    }
+
+    /// Requests blocked on the shown page.
+    pub fn page_blocked(&self) -> u64 {
+        self.page_blocked
     }
 
     /// Turn the shield on or off from a toggle (the toolbar button, the command palette): the
