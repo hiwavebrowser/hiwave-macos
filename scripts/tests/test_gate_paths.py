@@ -194,6 +194,29 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(c([["Terminal", 0, 1, 488, 46, 860, 1150], self.DIALOG]), "UserNotificationCenter")
         self.assertEqual(c([["UserNotificationCenter", 0, 1, 1070, 260, 420, 430]]), "UserNotificationCenter")
 
+    def banner(self, w, h):
+        """The window list of 2026-12-23 22:40, front to back: one banner at the top right of a display of w x h points."""
+        return [["Window Server", 2147483630, 1, w - 24, 1, 28, 28], ["Window Server", 24, 1, 0, 0, w, 30], ["Notification Center", 23, 1, 0, 0, w, h],
+                ["Dock", 20, 1, 0, 0, w, h], ["Google Chrome for Testing", 0, 1, 200, 80, 1280, 832], ["Terminal", 0, 1, 488, 46, 860, 1150],
+                ["Notification Center", -2147483601, 1, 8, 218, 360, 180], ["Finder", -2147483603, 1, 0, 0, w, h],
+                ["WindowManager", -2147483624, 1, 0, 0, w, h], ["Window Server", -2147483626, 1, 0, 0, w, h]]
+
+    def test_a_banner_beside_the_test_area_does_not_cover_it(self):
+        c, wide = self.smoke.covered, self.banner(2560, 1440)
+        self.assertEqual(c(wide), "")
+        self.assertEqual(c(self.banner(1512, 982)), "Notification Center")   # the column reaches the test area
+        self.assertEqual(c([self.DIALOG] + wide), "UserNotificationCenter")
+        self.assertEqual(c(wide[:3] + [self.DIALOG] + wide[3:]), "UserNotificationCenter")
+        for owner in ("Problem Reporter", "UserNotificationCenter", "Some App"):   # as large as the display, but not a banner's window
+            self.assertEqual(c([[owner, 23, 1, 0, 0, 2560, 1440]] + wide), owner)
+        self.assertEqual(c([["Notification Center", 23, 1, 700, 200, 900, 600]] + wide), "Notification Center")   # not the display's size
+        self.assertEqual(c([w for w in wide if w[0] not in self.smoke.NOT_IN_THE_WAY and w[0] != "Finder"]), "Notification Center")   # display unknown
+
+    def test_hwdrive_does_not_stop_on_the_banners_window_either(self):
+        swift = (REPO / "tools/real_window/hwdrive.swift").read_text()
+        check = swift[swift.index("func ownerProblem("):]
+        self.assertIn("guard layer < 20, alpha > 0,", check[:check.index("\n}\n")])   # the banner's window is on layer 23
+
     def requeued(self):
         q = self.tmp / "q"
         return [p.name for p in q.glob("*.cmd")] if q.exists() else []
