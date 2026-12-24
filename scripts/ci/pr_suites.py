@@ -73,9 +73,11 @@ def select(p, tested, engine):
 
 
 def passed_review(reviews, head):
-    """Whether a reviewer of ours passed this very head and none failed it: the text, never the label (scripts/gate/group.py)."""
+    """Whether a reviewer of ours passed this very head and none failed it: the text, never the label (scripts/gate/group.py).
+    Anyone can review a public repository's PR: only the repository's own people count, and no automation's review."""
     said = [(r["body"] or "").split("\n", 1)[0] for r in reviews if r["state"] != "DISMISSED"
-            and r["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR") and r["user"]["type"] == "User"]
+            and r["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR") and (r["user"] or {}).get("type") == "User"
+            and "CURSOR_AUTOMATION" not in (r["body"] or "")]
     said = [s for s in said if re.search(r"\bR2 (PASS|FAIL)\b", s) and head[:7] in s]
     return bool(said) and not any("FAIL" in s for s in said)
 
@@ -95,6 +97,9 @@ def output(**values):
 def choose():
     e = os.environ
     head, pr = e["HEAD_SHA"], e["PR"]
+    if e["HEAD_REPO"] != rs.REPO:
+        print("the head is in another repository: nothing to run")
+        return output(go="false")
     if not passed_review(pages("repos/%s/pulls/%s/reviews?per_page=100" % (rs.REPO, pr)), head):
         print("no R2 PASS at %s: nothing to run" % head[:9])
         return output(go="false")

@@ -4,7 +4,8 @@ name: PR suites
 # crates that depend on those, ran on hosted machines and passed. scripts/ci/pr_suites.py chooses and judges;
 # remote-suites.yml runs them. Once per head, when an "R2 PASS @ <head>" review is there and the PR is not a draft; not
 # per push. A PR without a crate gets the check too, green at once. Every other event leaves no check of that name.
-# Read-only token, no secrets, never for forks.
+# Read-only token, no secrets, never for forks. Anyone can review a PR of a public repository: only a review by the
+# repository's own people starts anything, and its text is compared here and in the script, never put in a command.
 #   again, after a machine was lost: gh run rerun <run id>
 
 on:
@@ -23,6 +24,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
       && !github.event.pull_request.draft && github.event.pull_request.state == 'open'
       && (github.event_name == 'pull_request' || (startsWith(github.event.review.body, 'R2 PASS')
+      && !contains(github.event.review.body, 'CURSOR_AUTOMATION') && github.event.review.user.type == 'User'
       && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -39,6 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           TREE: ${{ runner.temp }}/head

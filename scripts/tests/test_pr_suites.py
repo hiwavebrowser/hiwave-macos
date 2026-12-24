@@ -74,9 +74,24 @@ class Asked(unittest.TestCase):
                       [review("R2 PASS @ " + HEAD, kind="Bot")], [review("see below\nR2 PASS @ " + HEAD)]):
             self.assertFalse(ps.passed_review(other, HEAD), other)
 
-    def choose(self, checks, attempt="1"):
+    def test_a_strangers_and_a_cursor_review_start_nothing(self):
+        line = "R2 PASS @ " + HEAD
+        for who in "NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", "":
+            self.assertFalse(ps.passed_review([review(line, who=who)], HEAD), who)
+        marked = review(line)
+        marked["body"] += "\n<!-- CURSOR_AUTOMATION_ID: 1 -->"
+        self.assertFalse(ps.passed_review([marked], HEAD))
+        self.assertFalse(ps.passed_review([dict(review(line), user=None)], HEAD))
+        # Nor can a stranger's FAIL stop what a reviewer of ours passed.
+        self.assertTrue(ps.passed_review([review(line), review("R2 FAIL @ " + HEAD, who="NONE")], HEAD))
+
+    def test_a_fork_starts_nothing(self):
+        self.assertEqual(self.choose([], repo="stranger/hiwave-macos"), {"go": "false"})
+        self.assertEqual(self.choose([])["go"], "true")
+
+    def choose(self, checks, attempt="1", repo=ps.rs.REPO):
         out = tempfile.NamedTemporaryFile("r", suffix=".out")
-        env = {"HEAD_SHA": HEAD, "PR": "1", "GITHUB_RUN_ATTEMPT": attempt, "TREE": "/t", "BASE_SHA": OLD, "GITHUB_OUTPUT": out.name}
+        env = {"HEAD_REPO": repo, "HEAD_SHA": HEAD, "PR": "1", "GITHUB_RUN_ATTEMPT": attempt, "TREE": "/t", "BASE_SHA": OLD, "GITHUB_OUTPUT": out.name}
         plan = {"linux": [], "mac": [], "edited": [], "later": [], "testless": [], "window": []}
         with mock.patch.dict(ps.os.environ, env), mock.patch.object(ps, "read_plan", return_value=plan), mock.patch.object(
                 ps, "pages", side_effect=lambda p: checks if "check-runs" in p else [review("R2 PASS @ " + HEAD)]), \
@@ -143,6 +158,20 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("secrets", re.sub(r"(?m)^ *#.*", "", self.TEXT))
         for uses in re.findall(r"uses: (\S+)", self.TEXT):
             self.assertRegex(uses, r"^\./|@[0-9a-f]{40}$")
+
+    def test_who_may_start_it(self):
+        asked = re.search(r"(?ms)^  choose:.*?^    if: >-\n(.*?)^    runs-on", self.TEXT).group(1)
+        for words in ("github.event.pull_request.head.repo.full_name == github.repository",
+                      """contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)""",
+                      "!contains(github.event.review.body, 'CURSOR_AUTOMATION')"):
+            self.assertIn(words, asked)
+
+    def test_a_reviews_text_is_never_in_a_command(self):
+        """It is only compared in that one `if`: not in an env, a run line, a name or another expression."""
+        asked = re.search(r"(?ms)^    if: >-\n(.*?)^    runs-on", self.TEXT).group(1)
+        self.assertNotIn("event.review", self.TEXT.replace(asked, ""))
+        for run in re.findall(r"(?ms)^ +(?:- )?run: (.*?)(?=^ {0,8}\S|\Z)", self.TEXT):
+            self.assertNotIn("${{", run)
 
 
 if __name__ == "__main__":
