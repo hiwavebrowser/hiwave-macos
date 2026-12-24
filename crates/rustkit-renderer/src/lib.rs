@@ -70,6 +70,8 @@ use gradient_bake::{GRADIENT_BAKE_BUDGET_TEXELS, GRADIENT_COARSE_TEXELS};
 #[cfg(test)]
 mod gradient_bake_tests;
 #[cfg(test)]
+mod gradient_stops_tests;
+#[cfg(test)]
 mod rounded_clip_stretch_tests;
 #[cfg(test)]
 mod scroll_cost_tests;
