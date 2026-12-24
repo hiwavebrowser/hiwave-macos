@@ -1635,6 +1635,24 @@ mod tests {
         assert_eq!(pick(900, false), (400, false), "upright 900 prefers the upright face");
         assert_eq!(pick(400, true), (700, true), "italic 400 prefers the italic face");
     }
+
+    /// Paint draws a variable face at the weight asked for: `VarProbe.ttf`'s `w` is a box whose
+    /// right edge moves with the weight axis (0.3em wider at 700 than at 400).
+    #[test]
+    fn a_variable_face_is_drawn_at_the_weight_asked_for() {
+        let _slot = slot_guard();
+        let var = include_bytes!("../tests/fixtures/VarProbe.ttf");
+        assert_eq!(install("var-draw", &[face_from("WebfontsTestVar", 400, false, var)]), 1);
+        let width = |weight| {
+            let drawn = crate::macos::GlyphRasterizer::with_style("WebfontsTestVar", 100.0, weight, false)
+                .rasterize_char('w', 0.0)
+                .expect("draws");
+            drawn.1 as i64
+        };
+        let (regular, bold) = (width(400), width(700));
+        assert!((bold - regular - 30).abs() <= 1, "400 draws {regular}px, 700 draws {bold}px");
+        clear();
+    }
 }
 
 /// The Windows registry (DirectWrite faces from the bytes): the macOS registry tests' behaviour,
