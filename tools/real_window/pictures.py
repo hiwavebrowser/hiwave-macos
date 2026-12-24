@@ -152,7 +152,7 @@ def compare(ours, chrome, our_words: list, chrome_words: list) -> dict:
 def worse(now: dict, accepted: dict | None, margin: dict = MARGIN) -> list:
     """The sentences for every measure that is worse than the accepted one by more than its margin."""
     base = accepted or {}
-    return [now["says"]["size"]] * ("size" in now["says"]) + [
+    return [now["says"][k] for k in ("size",) if k in now["says"]] + [
         "%s (%.1f %%, accepted %.1f %%)" % (now["says"].get(k, k), now[k], base.get(k, 0.0))
         for k in margin if now[k] > base.get(k, 0.0) + margin[k]]
 
