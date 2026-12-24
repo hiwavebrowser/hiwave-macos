@@ -1,6 +1,7 @@
 // `<a download>` and attachment navigations in Chrome for Testing: the file each case leaves in the
 // download directory, and where the page went. Chrome runs with its own profile and its own download
 // code (no CDP download behaviour set), so the names on disk are the browser's.
+// (scripts/chrome.sh gives no profile of the caller's, and Playwright saves downloads itself: hence the start here.)
 //   PARITY_CHROME_PATH=<chrome> node tools/parity_oracle/anchor_download_cases.mjs [--write]
 import { spawn } from 'child_process';
 import { createServer } from 'http';
@@ -120,7 +121,9 @@ const profile = join(root, 'profile'), dir = join(root, 'dl');
 mkdirSync(join(profile, 'Default'), { recursive: true });
 mkdirSync(dir);
 writeFileSync(join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: dir, prompt_for_download: false }, safebrowsing: { enabled: false } }));
-const chrome = spawn(process.env.PARITY_CHROME_PATH, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--use-mock-keychain', 'about:blank'], { stdio: 'ignore' });
+const chrome = spawn(process.env.PARITY_CHROME_PATH, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--use-mock-keychain', '--password-store=basic', 'about:blank'], { stdio: 'ignore' });
+process.on('exit', () => chrome.kill());   // whatever ends this script ends Chrome
+setTimeout(() => { console.error('not done after 15 minutes'); process.exit(1); }, 15 * 60 * 1000).unref();
 const portFile = join(profile, 'DevToolsActivePort');
 for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
 const [port, path] = readFileSync(portFile, 'utf8').split('\n');
