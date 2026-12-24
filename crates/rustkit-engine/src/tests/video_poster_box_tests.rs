@@ -59,3 +59,18 @@ fn media_metadata_overrides_a_loaded_poster() {
     assert_eq!(size_with_media("<video id=m poster=/p.png></video>", Some((32, 24))), "32x24");
     assert_eq!(size_with_media("<video id=m poster=/p.png style='width:100px'></video>", Some((32, 24))), "100x75");
 }
+
+/// A centred absolute video takes a loaded poster's size too (Chrome 148: 380,285 40x30).
+#[test]
+fn a_centred_absolute_video_has_its_loaded_posters_size() {
+    let video = "<video id=m poster=/p.png style='position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%'></video>";
+    let html = format!("<!doctype html><body style='margin:0'>{video}</body>");
+    let server = serve_byte_routes(vec![("/", "text/html", html.into_bytes()), ("/p.png", "image/png", POSTER.to_vec())]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    rt().block_on(engine.load_url(view, url)).expect("load_url");
+    let ask = "var r=document.getElementById('m').getBoundingClientRect(); [r.left,r.top,r.width,r.height].join(' ')";
+    let got = engine.execute_script(view, ask).unwrap();
+    assert_eq!(got.trim_start_matches("String(\"").trim_end_matches("\")"), "380 285 40 30");
+}
