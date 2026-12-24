@@ -284,6 +284,8 @@ mod tests {
             referrer_policy: Default::default(),
             destination: crate::RequestDestination::Other,
             mode: None,
+            container: Default::default(),
+            image_set: false,
             is_replay_proxied: false,
             user_activation: false,
             cookie_site: rustkit_http::CookieSite::Unstated,

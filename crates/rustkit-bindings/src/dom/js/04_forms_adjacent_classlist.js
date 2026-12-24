@@ -181,14 +181,10 @@
     HTMLFormElement.prototype.reset = function reset() { resetForm(this); };
     // Navigation from script is not wired; submission stays engine-side.
     HTMLFormElement.prototype.submit = function () {};
-    // `action` is web_reflect.js's: the attribute resolved against the
-    // document's base URL.
+    // `action` (resolved against the document's base URL) and `method` are web_reflect.js's.
     [['name', 'name'], ['target', 'target']].forEach(function (p) {
         accessor(HTMLFormElement.prototype, p[0], function () { return this.getAttribute(p[1]) || ''; },
             function (v) { this.setAttribute(p[1], v); });
-    });
-    getter(HTMLFormElement.prototype, 'method', function () {
-        return (this.getAttribute('method') || '').toLowerCase() === 'post' ? 'post' : 'get';
     });
     // A static snapshot, like the other collections here.
     getter(HTMLFormElement.prototype, 'elements', function () {

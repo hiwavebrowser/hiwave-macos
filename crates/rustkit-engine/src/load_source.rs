@@ -209,6 +209,8 @@ mod tests {
         sources.copy(2, 4);
         assert_eq!(sources.of(Some(3), &url("https://b.test/x")), CookieSite::User);
         assert_eq!(sources.of(Some(4), &url("https://b.test/x")), page());
+        let mut sources = LoadSources::default();
+        sources.note(Some(2), &url("https://b.test/x"), &page());
         fill(&mut sources, Some(2), MAX_IN_TAB);
         sources.copy(2, 5);
         sources.note(Some(5), &url("https://b.test/"), &CookieSite::User);

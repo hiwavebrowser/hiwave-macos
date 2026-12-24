@@ -1108,6 +1108,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_failed_navigation_names_no_url_but_the_shown_documents() {
+        let page = page();
+        let shown = Url::parse("data:text/html,<p id=t>shown</p>").unwrap();
+        let first = page.navigate(shown.clone());
+        wait_complete(&page, first);
+        let port = serve_empty("HTTP/1.1 500 Internal Server Error");
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        let events = events_until_failed(&page, nav_id, Duration::from_secs(20));
+        let named: Vec<&Url> = events
+            .iter()
+            .filter_map(|e| match e {
+                PageEvent::Url { url, nav_id: n } if *n == nav_id => Some(url),
+                _ => None,
+            })
+            .collect();
+        assert!(!named.is_empty() && named.iter().all(|url| **url == shown), "{named:?}");
+        assert_eq!(failed_count(&events), 1, "{events:?}");
+    }
+
     /// A local server answering every request with `head` and an empty body.
     fn serve_empty(head: &'static str) -> u16 {
         use std::io::{Read, Write};
