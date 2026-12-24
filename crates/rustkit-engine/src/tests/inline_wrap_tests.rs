@@ -35,7 +35,7 @@ fn same_as_chrome(group: &str) {
         let near = |text: &str, key: &str| {
             let chrome = case[key].as_f64().unwrap();
             text.parse::<f64>().is_ok_and(|v| match key {
-                "y" if !mac => (v / 20.0).floor() == (chrome / 20.0).floor(),
+                "y" if !mac => ((v + 5.0) / 20.0).floor() == ((chrome + 5.0) / 20.0).floor(),
                 _ => (v - chrome).abs() < 0.6,
             })
         };
