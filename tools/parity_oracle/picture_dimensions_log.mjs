@@ -4,14 +4,22 @@
 //   PARITY_CHROME_PATH=<pinned Chrome for Testing> node tools/parity_oracle/picture_dimensions_log.mjs [--write]
 import { chromium } from 'playwright';
 import { writeFileSync } from 'fs';
+import { deflateSync } from 'zlib';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { getDeterministicLaunchOptions, getPinnedExecutablePath } from './deterministic.mjs';
 
 const PIN = '148.0.7778.216';
-const svg = (w, h, c) => 'data:image/svg+xml;base64,' + Buffer.from(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${c}"/></svg>`).toString('base64');
-const WIDE = svg(120, 40, 'green'), SMALL = svg(30, 30, 'blue'); // natural 120x40 and 30x30
+// A solid PNG of w x h pixels.
+const png = (w, h, [r, g, b]) => {
+  const crc = (d) => { let c = ~0; for (const v of d) { c ^= v; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+  const u32 = (n) => { const o = Buffer.alloc(4); o.writeUInt32BE(n); return o; };
+  const chunk = (type, data) => { const d = Buffer.concat([Buffer.from(type), data]); return Buffer.concat([u32(data.length), d, u32(crc(d))]); };
+  const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(w).fill(Buffer.from([r, g, b])))]);
+  return 'data:image/png;base64,' + Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', Buffer.concat([u32(w), u32(h), Buffer.from([8, 2, 0, 0, 0])])),
+    chunk('IDAT', deflateSync(Buffer.concat(Array(h).fill(row)))), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+};
+const WIDE = png(120, 40, [0, 128, 0]), SMALL = png(30, 30, [0, 0, 255]);
 const pic = (source, img = 'width=25 height=25') => `<picture>${source}<img src="${SMALL}" ${img}></picture>`;
 const src = (attrs, media = '(min-width: 500px)') => `<source srcset="${WIDE}" media="${media}" ${attrs}>`;
 

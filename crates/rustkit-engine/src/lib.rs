@@ -894,6 +894,9 @@ pub(crate) mod image_source;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/image_source_engine_tests.rs"]
 mod image_source_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/picture_dimensions_tests.rs"]
+mod picture_dimensions_tests;
 #[cfg(test)]
 #[path = "tests/computed_read_tests.rs"]
 mod computed_read_tests;
