@@ -28,6 +28,9 @@ use std::cell::Cell;
 
 use crate::{BoxType, LayoutBox, Rect};
 
+mod track_lengths;
+use track_lengths::with_track_lengths;
+
 // ==================== Grid Container ====================
 
 /// A resolved grid track (computed from template).
@@ -2407,20 +2410,13 @@ fn layout_grid_pass(
         None => container.length_to_px(&style.row_gap, container_height),
     };
 
-    // Track lengths that need the container: a column's percentage is of its width, a row's of
-    // its height, `auto` while that is indefinite.
-    let column_px = |l: &Length| Some(container.length_to_px(l, container_width));
-    let row_px = |l: &Length| {
-        (definite_height.is_some() || !crate::flex::has_percentage(l))
-            .then(|| container.length_to_px(l, definite_height.unwrap_or(0.0)))
-    };
-    let template_columns = style.grid_template_columns.resolve_lengths(&column_px);
-    let template_rows = style.grid_template_rows.resolve_lengths(&row_px);
+    let resolved = with_track_lengths(container, container_width, definite_height);
+    let style: &ComputedStyle = resolved.as_ref().unwrap_or(style);
 
     // Create grid layout
     let mut grid = GridLayout::new(
-        &template_columns,
-        &template_rows,
+        &style.grid_template_columns,
+        &style.grid_template_rows,
         &style.grid_auto_columns,
         &style.grid_auto_rows,
         column_gap,
@@ -2456,15 +2452,7 @@ fn layout_grid_pass(
         );
     }
     // Phases 1-4.5: resolve, place and auto-place the items (`place_grid_items`).
-    // Placement adds implicit tracks from the style's auto sizes.
-    let placement_style = (style.grid_auto_columns.has_length() || style.grid_auto_rows.has_length()).then(|| {
-        let mut resolved = ComputedStyle::clone(style);
-        resolved.grid_auto_columns = style.grid_auto_columns.resolve_lengths(&column_px);
-        resolved.grid_auto_rows = style.grid_auto_rows.resolve_lengths(&row_px);
-        resolved
-    });
-    let mut items: Vec<GridItem> =
-        place_grid_items(&mut grid, &container.children, placement_style.as_ref().unwrap_or(style));
+    let mut items: Vec<GridItem> = place_grid_items(&mut grid, &container.children, style);
     if let Some(lent) = &lent_columns {
         clamp_to_lent_tracks(&mut items, &mut grid.columns, lent.sizes.len(), true);
     }
