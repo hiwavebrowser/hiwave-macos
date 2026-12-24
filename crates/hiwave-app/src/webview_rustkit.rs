@@ -100,6 +100,10 @@ pub struct RustKitView {
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
+    /// When the picture of a document the page has left is cleared, if its
+    /// next one has not drawn by then ([`Self::clear_left_page`]).
+    clear_at: Cell<Option<Instant>>,
+    picture_hold: Cell<Duration>,
     window_scroll: RefCell<rustkit_engine::WindowScroll>,
     wheel_mark: Cell<Option<rustkit_engine::InputMark>>,
     /// The view's region when it is stacked over another view (CH3.A3b,
@@ -221,6 +225,11 @@ struct PendingLoad {
 /// the event loop takes its next event. Script that runs inside the poll
 /// is not cut by it; the script budgets bound that.
 const LOAD_SLICE: Duration = Duration::from_millis(8);
+
+/// How long the page before may stay on screen once the next one has replaced
+/// it and has not drawn. Chrome 148 goes blank after about 4 s (3.8 s on the
+/// same site, 4.2 s across sites, with a style sheet that took 9 s).
+const PICTURE_HOLD: Duration = Duration::from_secs(4);
 
 /// How long a load that was cancelled may take to unwind before it is
 /// dropped where it stands.
@@ -924,6 +933,8 @@ impl RustKitView {
             open_requests: RefCell::new(Vec::new()),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
+            clear_at: Cell::new(None),
+            picture_hold: Cell::new(PICTURE_HOLD),
             window_scroll: RefCell::default(),
             wheel_mark: Cell::new(None),
             region: RefCell::new(None),
@@ -1079,7 +1090,7 @@ impl RustKitView {
             // The content thread pumps itself. This thread only reads what
             // the page has already published.
             self.harvest();
-            return None;
+            return self.clear_left_page();
         }
         self.live_runtime.as_ref()?;
         let started = Instant::now();
@@ -2478,7 +2489,33 @@ impl RustKitView {
         self.host_view
     }
 
+    /// The picture on screen may outlive its document for `picture_hold`, so
+    /// a page that draws soon replaces it without a blank frame between. Not
+    /// if the next page may not keep it (`ContentThread::cleared_nav`).
+    /// After that the view is empty until the new page draws. How long until
+    /// then, while the old picture is held.
+    fn clear_left_page(&self) -> Option<Duration> {
+        let thread = self.content.as_ref()?;
+        let current = thread.committed_nav();
+        let mut latest = self.latest_commit.borrow_mut();
+        if latest.as_ref().is_none_or(|frame| frame.document >= current) {
+            self.clear_at.set(None);
+            return None;
+        }
+        let now = Instant::now();
+        let at = self.clear_at.get().unwrap_or(now + self.picture_hold.get());
+        let kept = latest.as_ref().is_some_and(|frame| frame.document >= thread.cleared_nav());
+        if kept && now < at {
+            self.clear_at.set(Some(at));
+            return Some(at - now);
+        }
+        self.clear_at.set(None);
+        *latest = latest.take().map(|frame| rustkit_engine::FrameCommit { document: current, ..frame.emptied() });
+        None
+    }
+
     fn present_latest(&self) {
+        let _ = self.clear_left_page();
         let Some(commit) = self.latest_commit.borrow().clone() else {
             return;
         };
@@ -2767,6 +2804,9 @@ impl IWebContent for RustKitView {
         }
     }
 }
+
+#[cfg(test)]
+mod left_page_tests;
 
 #[cfg(test)]
 mod window_page_tests;

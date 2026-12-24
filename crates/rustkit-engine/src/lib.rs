@@ -2698,6 +2698,17 @@ impl ViewState {
         }
     }
 
+    /// Before navigation `nav_id` commits `next`: whether the window may keep the page's picture
+    /// until `next` draws. As Chrome 148 (`Navigator::DidNavigate`): for a page of the same origin,
+    /// and for any page once the person has pressed or typed in this one.
+    fn clear_picture_for(&self, next: &Url, nav_id: u64) {
+        let same_origin = self.url.as_ref().is_some_and(|url| url.origin() == next.origin());
+        let used = self.bindings.as_ref().is_some_and(|b| b.media_activated());
+        if !same_origin && !used {
+            self.control.clear_picture(nav_id);
+        }
+    }
+
     /// Drops what belonged to the last document. Both load paths call
     /// this where they store the new one, before anything is laid out.
     fn reset_for_new_document(&mut self) {
@@ -2808,6 +2819,10 @@ impl ViewState {
         self.lay.sheet_cache.borrow_mut().clear();
         self.lay.prepared_sheets.borrow_mut().take();
         self.initial_layout_deferred = false;
+        // Its boxes and picture too: until the new document is laid out
+        // there is nothing of it to draw or to hit.
+        self.layout = None;
+        self.display_list = None;
         self.images_attempted.clear();
         self.stopped_images.clear();
     }
