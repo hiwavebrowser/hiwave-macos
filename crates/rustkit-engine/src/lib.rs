@@ -421,6 +421,8 @@ mod data_attr_write_tests;
 #[path = "tests/decode_pool_tests.rs"]
 mod decode_pool_tests;
 mod nav_cancel;
+mod page_health;
+pub use page_health::PageFailure;
 pub use nav_cancel::NavCanceller;
 use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[cfg(all(test, feature = "headless"))]
@@ -4998,6 +5000,7 @@ impl Engine {
 
 
 /// Builder for Engine.
+#[derive(Clone)]
 pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,
