@@ -824,7 +824,10 @@ fn author_svg_paint_matching_bench() {
         ));
     }
     let document = Rc::new(Document::parse_html(&html).expect("parse"));
-    let Some(engine) = layout_only_engine() else { return };
+    let Some(engine) = layout_only_engine() else {
+        eprintln!("SKIPPED: no GPU adapter");
+        return;
+    };
     let started = std::time::Instant::now();
     for _ in 0..3 {
         engine.cache_svg_paint_styles(&document, EngineViewId::new(), Some((800.0, 600.0)));
@@ -844,10 +847,14 @@ fn author_svg_paint_matching_bench() {
 fn a_views_layout_export_keeps_its_svg_shapes_after_another_view_relaid_out() {
     let mut engine = match EngineBuilder::new().javascript_enabled(false).build() {
         Ok(e) => e,
-        Err(_) => return, // no GPU adapter; nothing to assert
+        Err(_) => {
+            eprintln!("SKIPPED: no GPU adapter");
+            return;
+        }
     };
     let bounds = rustkit_viewhost::Bounds { x: 0, y: 0, width: 400, height: 300 };
     let (Ok(a), Ok(b)) = (engine.create_headless_view(bounds), engine.create_headless_view(bounds)) else {
+        eprintln!("SKIPPED: no GPU adapter");
         return;
     };
     // The same tree in both views (so NodeIds coincide), under different

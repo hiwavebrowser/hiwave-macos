@@ -154,7 +154,21 @@ fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
         .to_string()
 }
 
+/// Every test that plays or probes media calls this, through its file's helper, before it starts. It asks the
+/// engine's own `canPlayType`, so a build that learns to decode runs them with no change here. Without an answer
+/// the test fails at once; only on Linux does `scripts/ci/remote_suites.py` read [`NO_DECODER`] as "not judged".
+/// On macOS it is a failure like any other: there the engine has to decode.
+#[track_caller]
+pub(crate) fn needs_decoder() {
+    let mime = "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"";
+    assert!(!crate::media::can_play_type(mime).is_empty(), "{NO_DECODER}: canPlayType refuses {mime}");
+}
+
+/// How [`needs_decoder`] says so; remote_suites.py looks for the same words.
+const NO_DECODER: &str = "NO MEDIA DECODER IN THIS BUILD";
+
 fn open(server: &MediaServer) -> (Engine, EngineViewId, tokio::runtime::Runtime) {
+    needs_decoder();
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine
         .create_headless_view(Bounds {
