@@ -2069,4 +2069,8 @@ fn repeated_tiles_cover_the_box_from_where_the_image_is_placed() {
         assert_eq!(starts(&tiles_in_a_box(100.0, 200.0, (offset, 0.0), BackgroundRepeat::Repeat)), want, "{offset}");
     }
     assert_eq!(tiles_in_a_box(2.0, 200.0, (0.0, 0.0), BackgroundRepeat::RepeatX).len(), 150);
+    // `round` fits a whole number of tiles, with no sliver of one more.
+    for n in 1..200_usize {
+        assert_eq!(tiles_in_a_box(300.0 / n as f32, 200.0, (0.0, 0.0), BackgroundRepeat::Round).len(), n);
+    }
 }

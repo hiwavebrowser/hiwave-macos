@@ -38,6 +38,7 @@ pub fn background_tiles(
     let mut adjusted_bg_height = bg_height;
     let mut spacing_x = 0.0_f32;
     let mut spacing_y = 0.0_f32;
+    let mut most = (MAX_BACKGROUND_TILES, MAX_BACKGROUND_TILES);
 
     match repeat {
         BackgroundRepeat::Space => {
@@ -70,6 +71,7 @@ pub fn background_tiles(
             // Scale image to fit exactly
             adjusted_bg_width = container.width / repetitions_x;
             adjusted_bg_height = container.height / repetitions_y;
+            most = (repetitions_x as usize, repetitions_y as usize);
 
             // Start at container edge for round mode
             start_x = container.x;
@@ -108,6 +110,7 @@ pub fn background_tiles(
         tile_run(start_x, adjusted_bg_width, spacing_x, tile_x, steps, container.x, container.width);
     let (y0, step_y, rows) =
         tile_run(start_y, adjusted_bg_height, spacing_y, tile_y, steps, container.y, container.height);
+    let (columns, rows) = (columns.min(most.0), rows.min(most.1));
     let (right, bottom) = (container.x + container.width, container.y + container.height);
     for row in 0..rows.min(MAX_BACKGROUND_TILES / columns.max(1) + 2) {
         for column in 0..columns {
