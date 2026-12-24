@@ -148,21 +148,28 @@ fn a_style_write_reads_back_serialized() {
     assert_eq!(read, "matrix(1, 0, 0, 1, 10, 5)");
 }
 
-/// The #866 R1's 124 cases (its own pages, not this file's). Each says what it
+/// How many of the R1 pages one test may load. A test holds the GPU guard from its first engine to its
+/// end, and every GPU test queued behind it fails once it has held the guard for
+/// [`crate::test_gpu::MAX_WAIT`] (T23: all the pages in one test held it 131 s, and 11 unrelated tests
+/// failed). Pages are counted, not seconds: with a limit in seconds a loaded machine failed this test
+/// (64 s at load 40, every read right).
+const R1_PAGES_A_TEST: usize = 32;
+const R1_PARTS: usize = 4;
+
+fn r1_doc() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../../tools/parity_oracle/computed_read_r1_cases.json")).expect("r1 cases")
+}
+
+/// The #866 R1's cases (its own pages, not this file's), the `part`-th share. Each says what it
 /// must read: Chromium's answer, or what develop read before this change where
 /// the engine still cannot answer (`base`), or `gap` (neither, listed in the PR).
-#[test]
-fn r1_cases() {
-    const R1: &str = include_str!("../../../../tools/parity_oracle/computed_read_r1_cases.json");
-    let doc: serde_json::Value = serde_json::from_str(R1).expect("r1 cases");
-    // Take the guard first so the clock counts this test's hold, not its
-    // wait behind other GPU tests.
-    crate::test_gpu::hold_for_this_test();
-    let started = std::time::Instant::now();
+fn r1_part(part: usize) {
+    let doc = r1_doc();
+    let cases = doc["cases"].as_array().expect("cases");
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let mut wrong = Vec::new();
     let mut counts = std::collections::BTreeMap::new();
-    for c in doc["cases"].as_array().expect("cases") {
+    for c in cases.iter().skip(part * R1_PAGES_A_TEST).take(R1_PAGES_A_TEST) {
         let s = |k: &str| c[k].as_str().unwrap_or("").to_string();
         let id = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("view");
         engine.load_html(id, &s("html")).expect("load");
@@ -183,22 +190,35 @@ fn r1_cases() {
         }
         let _ = engine.destroy_view(id);
     }
-    eprintln!("r1 reads: {counts:?}");
+    eprintln!("r1 reads, part {part}: {counts:?}");
     assert!(wrong.is_empty(), "{} wrong\n{}", wrong.len(), wrong.join("\n"));
-    within_half_the_gpu_guard("r1_cases", started);
 }
 
-/// A test holds the GPU guard from its first engine to its end, and every GPU
-/// test queued behind it times out after [`crate::test_gpu::MAX_WAIT`]. A
-/// test here must finish inside half of that, so a loaded machine still has
-/// headroom (T23: `r1_cases` held it 131 s and 11 unrelated tests failed).
-fn within_half_the_gpu_guard(name: &str, started: std::time::Instant) {
-    let held = started.elapsed();
-    let limit = crate::test_gpu::MAX_WAIT / 2;
-    assert!(
-        held < limit,
-        "{name} held the GPU test guard {:.1}s, over half its {}s limit; split it",
-        held.as_secs_f64(),
-        crate::test_gpu::MAX_WAIT.as_secs()
-    );
+// The gate runs these apart from the rest by the prefix `computed_read_tests::r1_cases`.
+#[test]
+fn r1_cases_1() {
+    r1_part(0);
+}
+
+#[test]
+fn r1_cases_2() {
+    r1_part(1);
+}
+
+#[test]
+fn r1_cases_3() {
+    r1_part(2);
+}
+
+#[test]
+fn r1_cases_4() {
+    r1_part(3);
+}
+
+/// Cases added past the last part would run nowhere.
+#[test]
+fn r1_cases_all_have_a_part() {
+    let n = r1_doc()["cases"].as_array().expect("cases").len();
+    assert!(n > (R1_PARTS - 1) * R1_PAGES_A_TEST, "{n} cases leave a part empty");
+    assert!(n <= R1_PARTS * R1_PAGES_A_TEST, "{n} cases: add an `r1_cases_{}`", R1_PARTS + 1);
 }

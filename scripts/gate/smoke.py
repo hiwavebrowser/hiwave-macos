@@ -21,15 +21,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import limits  # noqa: E402
 import paths  # noqa: E402
 
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
 CONTEXT = "aftermath-smoke"
 STARTUP_CHECK = "a2_chrome_boots"
 HID_IDLE_S = 180
-DISK_FLOOR_GB = int(os.environ.get("SMOKE_DISK_FLOOR_GB", "150"))
 LANE_DEADLINE_S = int(os.environ.get("SMOKE_LANE_DEADLINE_S", "5400"))     # the whole lane phase
 WINDOW_WAIT_S = int(os.environ.get("SMOKE_WINDOW_WAIT_S", "5400"))         # every wait in the window phase, together
+SHARED_LOAD_MAX = float(os.environ.get("SMOKE_SHARED_LOAD_MAX", 40))   # an app check beside other jobs (18 cores)
 DRIVER_S = int(os.environ.get("SMOKE_DRIVER_S", "1800"))
 # The dev profile shares its build with the suites' (deps are opt-level 2); SMOKE_APP_PROFILE=parity for opt 3.
 APP_PROFILE = os.environ.get("SMOKE_APP_PROFILE", "dev")
@@ -146,10 +147,7 @@ def lane(a) -> int:
     if not pl["smoke"]:
         post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
-    free = shutil.disk_usage(wt).free // (1 << 30)
-    if free < DISK_FLOOR_GB:
-        post(sha, "failure", "not run: %d GB free < %d" % (free, DISK_FLOOR_GB), a.post)
-        return 2
+    wait_for(lambda: disk_low(wt), "disk", t0 + LANE_DEADLINE_S, 60)   # the runner checked it too, a moment ago
     window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]
     steps = [("app", shlex.split(APP_BUILD), None)] if window else []
@@ -202,6 +200,11 @@ def lane(a) -> int:
     save(out, st)
     post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
+
+
+def disk_low(path: Path) -> str:
+    free, floor = shutil.disk_usage(path).free // (1 << 30), limits.get("DISK_BUILD_MIN_GB")
+    return "disk %d GB free < %d" % (free, floor) if free < floor else ""
 
 
 def ran_nothing(crate: str, n: int, pl: dict) -> bool:
@@ -328,7 +331,7 @@ def stop_shards() -> list[str]:
             cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
         except (OSError, IndexError, ValueError):
             continue
-        if "/running/%s.cmd" % name in cmd or cmd.startswith(exe):
+        if "/running/%s.cmd" % name in cmd or cmd.startswith(exe):   # lane_job.sh passes the signal on
             try:
                 os.kill(pid, signal.SIGTERM)
                 said.append("%s pid %d stopped" % (name, pid))
@@ -408,10 +411,11 @@ def rw_smoke_checks() -> list[str]:
     return [l.split()[0] for l in (HERE / "rw_smoke.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
 
 
-def queue_window(a, out: Path) -> int:
-    """The window phase as a serial-queue job: the real window never runs in a lane."""
+def queue_window(a, out: Path, again: int = 0) -> int:
+    """The window phase as a serial-queue job: the real window never runs in a lane. Each further try has a name of its own
+    (`-w2`, ...): the serial runner moves a job's file to done/ by name when the job ends, a new one under that name included."""
     q = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
-    name = "%s-w" % out.name
+    name = "%s-w%s" % (out.name, again + 1 if again else "")
     body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for #%d (scripts/gate/smoke.py)\n" % (name, a.pr)
     body += "export PATH=%s\n" % shlex.quote(os.environ.get("PATH", ""))
     body += "cd %s && %s %s window --out %s --wt %s%s%s\n" % (
@@ -480,11 +484,71 @@ def wait_for(cond, what: str, until: float, every: int = 30) -> None:
         if not why:
             return
         if time.time() >= until:
-            raise Deadline("%s: still %s after the %ds window wait" % (what, why, WINDOW_WAIT_S))
+            raise Deadline("%s: still waiting: %s" % (what, why))
         if why != said:
             say("waiting: %s" % why)
             said = why
         time.sleep(every)
+
+
+TEST_AREA = (600, 100, 1360, 940)   # x, y, w, h: where the driver's app window opens and is resized (points)
+COVER_TRIES = 12   # about four hours of a window nobody closes
+COVER_WAIT_S = int(os.environ.get("SMOKE_COVER_WAIT_S", "1200"))   # then the job goes to the back of the queue, build kept
+NOT_IN_THE_WAY = {"Window Server", "Dock", "WindowManager", "Control Center", "SystemUIServer", "Spotlight", "TextInputMenuAgent"}
+LIST_WINDOWS = """ObjC.import("CoreGraphics"); ObjC.import("Foundation");
+var a = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)), o = [];
+for (var i = 0; i < a.count; i++) { var w = ObjC.deepUnwrap(a.objectAtIndex(i)), b = w.kCGWindowBounds;
+  o.push([w.kCGWindowOwnerName || "?", w.kCGWindowLayer, w.kCGWindowAlpha, b.X, b.Y, b.Width, b.Height]); }
+JSON.stringify(o);"""
+
+
+def screen_windows() -> list:
+    """[[owner, layer, alpha, x, y, w, h]] of what is on screen, front to back; owner names need no permission."""
+    try:
+        r = subprocess.run(["osascript", "-l", "JavaScript", "-e", LIST_WINDOWS], capture_output=True, text=True, timeout=30)
+        return json.loads(r.stdout) if r.returncode == 0 else []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []   # the driver's own check still refuses to click through another window
+
+
+def covered(windows: list) -> str:
+    """Who covers the test area with a window an ordinary one cannot go in front of (a system dialog, a crash report), or "".
+    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those."""
+    x, y, w, h = TEST_AREA
+    for owner, layer, alpha, bx, by, bw, bh in windows:
+        over = bx < x + w and bx + bw > x and by < y + h and by + bh > y
+        if over and alpha > 0 and owner not in NOT_IN_THE_WAY and (layer > 0 or owner == "UserNotificationCenter"):
+            return owner
+    return ""
+
+
+def cover_reason() -> str:
+    who = covered(screen_windows())
+    return "a window of %s covers the test area; not touched" % who if who else ""
+
+
+class Covered(Exception):
+    """Another program's window is in the way: this is not the PR's failure."""
+
+
+def dropped_checks(wt: Path, base: str, unknown: list) -> list:
+    """Of the checks the PR's driver has not, those it had where the PR began and that the PR still lists in rw_smoke.txt:
+    the PR took away a check it does not say it retires. A check newer than the PR is in neither."""
+    def at(ref, path):
+        r = subprocess.run(["git", "-C", str(wt), "show", "%s:%s" % (ref, path)], capture_output=True, text=True, timeout=30)
+        return r.stdout if r.returncode == 0 else ""
+    before, listed = at(base, "tools/real_window/driver.py"), at("HEAD", "scripts/gate/rw_smoke.txt").split()
+    return [c for c in unknown if '"%s"' % c in before and c in listed]
+
+
+def known_checks(wt: Path, checks: list) -> tuple[list, list]:
+    """(checks this checkout's driver has, those it has not). The list comes from develop's rw_smoke.txt; a PR cut before a
+    check was added has an older driver, which refuses the whole run (exit 2) on a name it does not know (#2228)."""
+    text = (wt / "tools/real_window/driver.py").read_text(errors="replace")
+    has = [c for c in checks if '"%s"' % c in text]
+    if STARTUP_CHECK not in has:   # not a list we can read: the driver judges the names itself
+        return checks, []
+    return has, [c for c in checks if c not in has]
 
 
 def window(a) -> int:
@@ -500,17 +564,25 @@ def window(a) -> int:
     t_wait = time.time()
     until = t_wait + WINDOW_WAIT_S
     try:
-        # gate.smoke, the smoke's own marker (gate.busy means a timed run only): new lane jobs and CI jobs wait on it.
+        # Shared by default: the checks run beside lane and CI jobs. Emptying the machine first left 18 cores idle for
+        # 19 minutes at a time with jobs queued (2026-12-21), and timing rows are report-only here anyway.
+        # SMOKE_WINDOW_EXCLUSIVE=1 puts up gate.smoke, which new lane and CI jobs wait on, and waits for the lanes.
+        exclusive = os.environ.get("SMOKE_WINDOW_EXCLUSIVE") == "1"
+        load_max = store.load_max if exclusive else SHARED_LOAD_MAX
         while True:   # re-check it names us: another taker may race
             wait_for(lambda: "a timed run or another smoke holds the machine" if timed_holds(share, me) else "", "marker", until)
+            if not exclusive:
+                break
             mark(share, "smoke", what)
             if holder(share, "smoke") == me and not timed_holds(share, me):
                 break
             unmark(share, "smoke")
-        wait_for(lambda: ("lane jobs running: %s" % ",".join(lanes_running(qdir))) if lanes_running(qdir) else
+        busy = lambda: ("a timed run holds the machine" if timed_holds(share, me) else   # one may start while we wait
+                 "lane jobs running: %s" % ",".join(lanes_running(qdir)) if exclusive and lanes_running(qdir) else
                  "the real-window lock is held" if store.lock.exists() else
-                 "load %.1f >= %g" % (load1(), store.load_max) if load1() >= store.load_max else
-                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "", "drain", until)
+                 "load %.1f >= %g" % (load1(), load_max) if load1() >= load_max else
+                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "")
+        wait_for(busy, "drain", until)
         pf = subprocess.run([str(store.hwdrive_pre), "preflight"], capture_output=True, text=True, timeout=60).stdout
         try:
             pfj = json.loads(pf)
@@ -519,12 +591,34 @@ def window(a) -> int:
         if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
-        store.lock.mkdir()   # free a moment ago; gate.smoke keeps the lanes and CI from starting meanwhile
+        while True:
+            cover_until = min(until, time.time() + COVER_WAIT_S)
+            try:
+                wait_for(cover_reason, "test area", cover_until)
+            except Deadline as e:
+                raise Covered(str(e)) from None
+            wait_for(busy, "lock", until)
+            try:
+                store.lock.mkdir()
+            except FileExistsError:   # another window took it first: wait again, it is not the PR's failure
+                continue
+            if not timed_holds(share, me):
+                break
+            store.lock.rmdir()   # a timed run started in between: it goes first
         t0 = time.time()
         try:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
         finally:
             store.lock.rmdir()
+    except Covered as e:
+        st["covered"] = st.get("covered", 0) + 1
+        save(out, st)
+        if st["covered"] > COVER_TRIES:
+            post(sha, "failure", "held, no check failed: %s (%d times)" % (e, COVER_TRIES), a.post)
+            return 3
+        post(sha, "pending", "waiting: %s" % e, a.post)
+        a.pr = st["pr"]
+        return queue_window(a, out, st["covered"])   # at the back, with its build: the jobs that need no window go on meanwhile
     finally:
         unmark(share, "smoke")
 
@@ -539,6 +633,12 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
         if rc or n == 0:
             failed.append("window tests %s" % args.split(" --test ", 1)[-1])
     rw = out / ("rw-%s" % run_id)   # this run's own dir: an older result.json cannot be read as this run's
+    checks, unknown = known_checks(Path(a.wt), checks) if checks else ([], [])
+    if unknown:
+        say("not in this PR's driver, not run: %s" % ",".join(unknown))
+        gone = dropped_checks(Path(a.wt), st.get("base", ""), unknown)
+        if gone:
+            failed.append("the PR removes window checks its rw_smoke.txt still lists: %s" % ",".join(gone))
     if checks:
         shutil.rmtree(rw, ignore_errors=True)
         with open(out / "logs" / "rw.log", "w") as f:
@@ -575,6 +675,8 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
             if red:   # checks failed before the stop: a result, not an interruption (#2116, 2026-12-21)
                 post(sha, "failure", "%s; then stopped: %s" % ("; ".join(red), stop.group(1)[:60]), a.post)
                 return 1
+            if "window is over the point" in stop.group(1):   # only now: nothing failed and nothing panicked before it
+                raise Covered("another program's window came over the test area: %s" % stop.group(1)[:100])
             post(sha, "failure", "held, no check failed: real window stopped: %s; not retried" % stop.group(1)[:80], a.post)
             return 3
         if drc is None:
@@ -597,6 +699,7 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
                 failed.append("real window FAIL %s%s%s" % (",".join(fails) or "-", "; missing %s" % ",".join(missing) if missing else "",
                                                           "; driver rc %d" % drc if rc_unexplained else ""))
     note = "; timing report-only: %s" % ",".join(timing) if timing else ""
+    note += "; not in this PR's driver: %s" % ",".join(unknown) if unknown else ""
     if failed:
         post(sha, "failure", "%s (%s)%s" % ("; ".join(failed), mins(total), note), a.post)
         return 1
