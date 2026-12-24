@@ -484,7 +484,7 @@
         var ms = ATTACHED.get(id);
         if (!ms) return null;
         var m = STATE.get(ms);
-        return m.init ? JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]') : [];
+        return JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]');
     };
     // The attached element took a decode error: appends throw from here on.
     __rk.mseErrored = function (id) {
