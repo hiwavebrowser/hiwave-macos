@@ -1398,6 +1398,9 @@ mod clock_chain_live_tests;
 #[path = "tests/inserted_script_live_tests.rs"]
 mod inserted_script_live_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_filter_tests.rs"]
+mod script_filter_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/vm_interrupt_tests.rs"]
 mod vm_interrupt_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -3780,6 +3783,8 @@ pub struct Engine {
     /// (`docs/design/MEDIA_AVF.md` §3.2). `None` (the default until step 6): media
     /// elements load their metadata and nothing more.
     media_backend: Option<Arc<dyn rustkit_media::host::MediaBackend>>,
+    /// The shield's script filters for a document's URL ([`ScriptFilter`]); `None`: none.
+    script_filter: Option<ScriptFilter>,
     /// DIALOGS: what shows the pages' alerts, confirms and prompts
     /// ([`Engine::set_dialog_handler`]); every page's bindings ask it.
     dialogs: Rc<std::cell::RefCell<Option<EngineDialogHandler>>>,
@@ -4279,6 +4284,7 @@ impl Engine {
             presenter,
             page_commits: HashMap::new(),
             media_backend: None,
+            script_filter: None,
             dialogs: Rc::default(),
             nav_seq,
             host_reentry_override: None,
@@ -5054,10 +5060,22 @@ impl Engine {
 }
 
 
+/// For a document's URL, the texts that keep its page scripts from running: the shield's
+/// curated script filters for that site (see `rustkit_js::JsRuntime::set_script_filter`).
+pub type ScriptFilter = Arc<dyn Fn(&Url) -> Vec<String> + Send + Sync>;
+
+impl Engine {
+    /// Filter the page scripts of each document loaded from now on (see [`ScriptFilter`]).
+    pub fn set_script_filter(&mut self, filter: Option<ScriptFilter>) {
+        self.script_filter = filter;
+    }
+}
+
 /// Builder for Engine.
 pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,
+    script_filter: Option<ScriptFilter>,
     /// MEDIA-AVF step 3 (`avfoundation_media`).
     #[cfg(target_os = "macos")]
     avf_media: bool,
@@ -5069,6 +5087,7 @@ impl EngineBuilder {
         Self {
             config: EngineConfig::default(),
             interceptor: None,
+            script_filter: None,
             #[cfg(target_os = "macos")]
             avf_media: false,
         }
@@ -5077,6 +5096,12 @@ impl EngineBuilder {
     /// Set a request interceptor for filtering network requests.
     pub fn request_interceptor(mut self, interceptor: rustkit_net::RequestInterceptor) -> Self {
         self.interceptor = Some(interceptor);
+        self
+    }
+
+    /// Filter page scripts by the shield's curated script filters (see [`ScriptFilter`]).
+    pub fn script_filter(mut self, filter: ScriptFilter) -> Self {
+        self.script_filter = Some(filter);
         self
     }
 
@@ -5216,6 +5241,7 @@ impl EngineBuilder {
         let media = self.media_backend();
         let mut engine = Engine::with_interceptor(self.config, self.interceptor)?;
         engine.media_backend = media;
+        engine.script_filter = self.script_filter;
         Ok(engine)
     }
 
@@ -5225,6 +5251,7 @@ impl EngineBuilder {
         let media = self.media_backend();
         let mut engine = Engine::new_page(self.config, self.interceptor, nav_seq)?;
         engine.media_backend = media;
+        engine.script_filter = self.script_filter;
         Ok(engine)
     }
 

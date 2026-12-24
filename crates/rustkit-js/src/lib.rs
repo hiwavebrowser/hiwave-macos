@@ -916,6 +916,8 @@ pub struct JsRuntime {
     sources: source_context::ScriptSources,
     /// A test's view of every source handed to the engine (`tap_sources`).
     source_tap: Option<std::rc::Rc<dyn Fn(&str)>>,
+    /// See [`JsRuntime::set_script_filter`].
+    script_filter: ScriptFilter,
     /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
     /// parsed from source text so far. A realm build installs the same sources in every realm.
     embedder_parses: u64,
@@ -1013,9 +1015,10 @@ impl JsRuntime {
         let pixel_slot = bytes::PixelSlot::default();
         let sync_net = SyncNet::default();
         let modal = Modal::default();
+        let script_filter = ScriptFilter::default();
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         #[cfg(feature = "boa")]
-        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &deadline, &mut context);
+        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
         // what the documents of a frame tree must agree on (which events
         // are the engine's) is kept there, not once per realm. Like the
@@ -1070,6 +1073,7 @@ impl JsRuntime {
             blobs,
             sources: source_context::ScriptSources::default(),
             source_tap: None,
+            script_filter,
             embedder_parses: 0,
             #[cfg(feature = "boa")]
             kept: Vec::new(),
@@ -1103,7 +1107,7 @@ impl JsRuntime {
             let outer = self.enter_realm(id);
             let console = self.setup_console();
             // The new realm's own host object, made in it.
-            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.modal, &self.deadline, &mut self.context);
+            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.modal, &self.script_filter, &self.deadline, &mut self.context);
             if let Ok(shared) = self.host.get(boa_engine::js_string!("shared"), &mut self.context) {
                 let _ = host.set(boa_engine::js_string!("shared"), shared, false, &mut self.context);
             }
@@ -2051,8 +2055,20 @@ impl JsRuntime {
         self.source_tap = tap;
     }
 
+    /// Keep from running any page script (named, an inline one or a string timer) whose text
+    /// contains one of `texts`: the shield's curated script filters for this document's site
+    /// (uBlock Origin's `##^script:has-text`). It is not run at all, as if the page never had
+    /// it; the embedder's own scripts are not filtered.
+    pub fn set_script_filter(&mut self, texts: Vec<String>) {
+        *self.script_filter.borrow_mut() = texts;
+    }
+
     fn evaluate(&mut self, source: &str, path: Option<&str>, documents: bool, install: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
+        if (documents || path.is_some()) && filtered(&self.script_filter, source) {
+            info!(script = path.unwrap_or("unnamed"), "Page script not run: a shield script filter matches it");
+            return Ok(JsValue::Undefined);
+        }
         #[cfg(feature = "boa")]
         handle::release_collected();
         trace!(len = source.len(), "Evaluating script");
@@ -3180,9 +3196,18 @@ fn outside_script<T>(open: &ExecutionDeadline, wait: impl FnOnce() -> T) -> T {
     answer
 }
 
+/// Texts that keep a page script from running ([`JsRuntime::set_script_filter`]), shared with
+/// `__rk.runDocumentScript`.
+type ScriptFilter = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
 /// DIALOGS: the slot behind `__rk.modal` (see [`JsRuntime::set_modal_handler`]).
 #[cfg(feature = "boa")]
 type Modal = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str, &str) -> String>>>>;
+
+/// Whether a shield script filter keeps `source` from running ([`JsRuntime::set_script_filter`]).
+fn filtered(filter: &ScriptFilter, source: &str) -> bool {
+    filter.borrow().iter().any(|text| source.contains(text.as_str()))
+}
 
 /// The host object [`JsRuntime::evaluate_with_host`] hands the embedder's
 /// scripts: natives that write into `diag`, built here, before any script.
@@ -3194,6 +3219,7 @@ fn host_object(
     pixels: &bytes::PixelSlot,
     sync_net: &SyncNet,
     modal: &Modal,
+    script_filter: &ScriptFilter,
     deadline: &std::rc::Rc<ExecutionDeadline>,
     context: &mut boa_engine::Context,
 ) -> boa_engine::JsObject {
@@ -3246,12 +3272,18 @@ fn host_object(
     // nothing is converted, so no script runs to be read), and nothing is
     // kept afterwards on any path. The embedder's own `eval` and `Function`
     // stay the embedder's.
-    let run_document_script = NativeFunction::from_fn_ptr(|_this, args, context| {
+    let filter = script_filter.clone();
+    // SAFETY: the closure holds only an `Rc` of strings, no GC handle.
+    let run_document_script = unsafe { NativeFunction::from_closure(move |_this, args, context| {
         use boa_engine::vm::{ErrorDetail, ErrorDetailScope};
         let Some(text) = args.first().and_then(|text| text.as_string()) else {
             return Err(boa_engine::JsNativeError::typ().with_message("document text must be a string").into());
         };
         let text = text.to_std_string_escaped();
+        if filtered(&filter, &text) {
+            info!("Inserted page script not run: a shield script filter matches it");
+            return Ok(boa_engine::JsValue::undefined());
+        }
         // A failure before any of the text's code ran (it does not parse,
         // it declares a name again) is the document's own, as its code is.
         let script = {
@@ -3261,7 +3293,7 @@ fn host_object(
                 .map_err(|error| error.or_detail_withheld(false))?
         };
         script.evaluate(context).map_err(|error| error.or_detail_withheld(false))
-    });
+    }) };
     let compile_document_function = NativeFunction::from_fn_ptr(|_this, args, context| {
         let (Some(parameters), Some(body)) =
             (args.first().and_then(|text| text.as_string()), args.get(1).and_then(|text| text.as_string()))

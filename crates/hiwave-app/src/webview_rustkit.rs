@@ -794,8 +794,10 @@ impl RustKitView {
         let counter_clone = blocked_counter.clone();
         if let Some((shield, counter)) = shield.zip(blocked_counter) {
             info!("RustKit engine with shield ad-blocking enabled");
+            let filter = hiwave_shield_intercept::script_filter(Some(shield.switch.clone()), Some(shield.exceptions.clone()));
             let interceptor = create_shield_interceptor_for_view(counter, shield.switch, shield.exceptions);
             builder = builder.request_interceptor(interceptor);
+            builder = builder.script_filter(filter);
         }
 
         let (handle, endpoint, content, surface, host_view, view_id) = if content_thread_enabled() {
