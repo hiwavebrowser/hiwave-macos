@@ -28,6 +28,7 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -306,9 +307,26 @@ def wait_alone(limit_s: float | None = None, every_s: int = 30) -> list[str]:
     return busy
 
 
-def config_text(number: int, good: int, base: str, base_tree: str, head: str, wt: Path, floors: dict, day: bool) -> str:
+ACCEPTED = "scripts/gate/wpt_accepted.toml"
+
+
+def accepted_values(wt: Path, head: str) -> list[dict]:
+    """The WPT values a person accepted, from the commit under test: an entry comes in through a PR, never by hand on the machine."""
+    if not git(wt, "ls-tree", "--name-only", head, ACCEPTED):
+        return []
+    out = tomllib.loads(git(wt, "show", "%s:%s" % (head, ACCEPTED))).get("value", [])
+    for v in out:
+        if set(v) != {"case", "from", "to", "merge", "why"} or not re.search(r"#issuecomment-\d+$", str(v["why"])):
+            raise RuntimeError("%s: an entry is {case, from, to, merge, why}, `why` the GitHub comment with the reason: %s" % (ACCEPTED, v))
+    return out
+
+
+def config_text(number: int, good: int, base: str, base_tree: str, head: str, wt: Path, floors: dict, day: bool, accepted=()) -> str:
     """The batch config of a tip run: one member, develop's tip, on the last green base."""
     skip = "stages_skip = %s\n" % json.dumps(list(DAY_SKIP)) if day else ""
+    if accepted:
+        skip += "accepted_moves = [%s]\n" % ", ".join("{case = %s, from = %s, to = %s, link = %s}" % (
+            json.dumps(v["case"]), v["from"], v["to"], json.dumps(v["why"])) for v in accepted)
     return ('number = %d\nprevious = %d\ntier = "full"\nbase = "%s"\nbase_tree = "%s"\nworktree = "%s"\n'
             'gate0_warnings = 36\nrenderer_warnings = 0\nrw_set = "smoke"\nrs_pair = "never"\n%s\n[floors]\n%s\n'
             '[[member]]\npr = 0\ntip = true\nhead = "%s"\ntier = "full"\nmovers = "toward-chrome"\n'
@@ -322,7 +340,7 @@ def counts(times: str) -> dict:
 
 
 def suite_crates() -> dict:
-    return {n: re.search(r"-p (\S+)", a).group(1) for n, a, _ in stages.SUITES}
+    return {n: a.split()[2] for n, a, _ in stages.SUITES if a.startswith("test -p ")}
 
 
 def landings(wt, base: str, head: str, paths=()) -> list[str]:
@@ -436,6 +454,10 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
         import tip_search
         lines += ["## Which merge", ""] + ["- " + w for w in tip_search.words(info["search"]) + ([info["search_broke"]] if info.get("search_broke") else [])]
         lines += ["  - left: " + s for res in info["search"].values() for r in res.values() if len(r.get("left", ())) <= 12 for s in r.get("left", ())] + [""]
+    if info.get("accepted"):
+        used = accepted_used(run)
+        lines += ["## Accepted WPT values", ""] + ["- %s: %s -> %s, merge #%s, %s: %s" % (v["case"], v["from"], v["to"], v["merge"], v["why"],
+                  "used" if v["case"] in used else "not used by this run") for v in info["accepted"]] + [""]
     judge = judge_lines(times)
     if judge:
         lines += ["## To judge by hand", ""]
@@ -444,6 +466,16 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
         lines += ["- " + l for l in judge] + [""]
     lines += ["## Landings", ""] + ["- " + l for l in info["landings"]] + ["", "Run dir: %s" % run.name, ""]
     return "\n".join(lines)
+
+
+def accepted_used(run: Path) -> list[str]:
+    f = run / stages.ACCEPTED_FILE
+    return [x["case"] for x in json.loads(f.read_text())["accepted"]] if f.exists() else []
+
+
+def accepted_words(run: Path) -> str:
+    n = len(accepted_used(run))
+    return "; %d accepted WPT value%s used" % (n, "" if n == 1 else "s") if n else ""
 
 
 STATES = {"GREEN": "success", "NEEDS JUDGING": "pending", "NOT FINISHED": "error", "RED": "failure"}
@@ -549,11 +581,11 @@ def run_locked(day: bool, post: bool, at: dict, idle: bool = False) -> int:
     if not floors:   # without them the counts stage has nothing to check and passes
         raise RuntimeError("no test counts in the base run %d" % good)
     git(wt, "checkout", "-q", "--detach", base)
-    cfg = store.config(number)
-    cfg.write_text(config_text(number, good, base, git(wt, "rev-parse", base + "^{tree}"), head, wt, floors, day))
+    cfg, accepted = store.config(number), accepted_values(wt, head)
+    cfg.write_text(config_text(number, good, base, git(wt, "rev-parse", base + "^{tree}"), head, wt, floors, day, accepted))
     hold = state_dir() / ("tip-report-only-" + time.strftime("%Y%m%d"))   # by hand: this day's runs set no base
     info = {"number": number, "good": good, "base": base, "head": head, "day": day, "landings": landings(wt, base, head),
-            "report_only": hold.exists()}
+            "report_only": hold.exists(), "accepted": accepted}
     say("tip %s against %s (bank %d): %d landings" % (head[:9], base[:9], good, len(info["landings"])))
     flaky.note_run(store.root, number)
     t0 = time.time()
@@ -581,7 +613,7 @@ def run_locked(day: bool, post: bool, at: dict, idle: bool = False) -> int:
                 "NOT FINISHED": "NOT FINISHED: " + ", ".join(info["not_run"] or ["stopped"])}[info["result"]]
         if note := window_note(times, info["red"]):
             desc = "%s; %s" % ("RED: " + ", ".join(info["red"]) if info["red"] else "NOT FINISHED, no red", note)
-        desc += rerun_words(times)
+        desc += rerun_words(times) + accepted_words(rd)
         state_ = STATES[info["result"]] if not (info["report_only"] and info["result"] == "GREEN") else "pending"
         post_status(head, state_, ("report-only, " if info["report_only"] else "") + desc)
     prune_runs(store, keep=(number, st["good"]))

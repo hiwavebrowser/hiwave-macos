@@ -814,7 +814,20 @@ impl EndpointSide {
                 self.report_ipc(engine);
             }
             PageCmd::SetVisible { visible } => {
+                let shown = visible && !self.visible;
                 self.visible = visible;
+                engine.set_page_hidden(self.view, !visible);
+                if shown {
+                    // VT2: nothing was painted while hidden; the first shown frame is current, at
+                    // the size the window gave it meanwhile (a resize queued just before the show).
+                    if let Err(e) = engine.flush_pending_resize(self.view) {
+                        tracing::debug!(error = %e, "layout after a resize failed");
+                    }
+                    if let Err(e) = engine.render_view(self.view) {
+                        tracing::debug!(error = %e, "the frame on showing the page failed");
+                    }
+                    self.publish_commit(engine);
+                }
             }
             PageCmd::ClearCookies => {
                 engine.clear_cookies();
@@ -839,6 +852,8 @@ impl EndpointSide {
                 let _ = reply.send(turn);
                 self.after_page_change(engine);
             }
+            // VT2: a hidden page paints nothing (its tab is behind another, its window minimised).
+            PageCmd::Render { .. } if !self.visible => {}
             PageCmd::Render { every } => {
                 if let Err(e) = engine.flush_pending_resize(self.view) {
                     tracing::debug!(error = %e, "layout after a resize failed");
@@ -1217,7 +1232,7 @@ impl EndpointSide {
             let forward = |side: &std::cell::RefCell<&mut EndpointSide>| {
                 let mut side = side.borrow_mut();
                 let side = &mut **side;
-                forward_events(&mut side.engine_events, &side.events, &mut side.last_commit, &mut side.failed_nav, nav_id, wake);
+                forward_events(&mut side.engine_events, &side.events, &mut side.last_commit, &mut side.failed_nav, nav_id, wake, side.visible);
             };
             loop {
                 // Polled on the runtime's waker via the sleep below: a fetch
@@ -1499,10 +1514,16 @@ impl EndpointSide {
             &mut self.failed_nav,
             nav_id,
             wake,
+            self.visible,
         );
     }
 
     fn publish_commit(&mut self, engine: &mut Engine) {
+        // VT2: a hidden page presents nothing; showing it publishes its frame (`SetVisible`).
+        if !self.visible {
+            self.report_accessibility(engine);
+            return;
+        }
         let Some(commit) = engine.latest_commit(self.view).cloned() else {
             return;
         };
@@ -2264,6 +2285,8 @@ fn forward_events(
     failed_nav: &mut u64,
     nav_id: u64,
     wake: bool,
+    // VT2: false while the page is hidden: its frames are not sent (`SetVisible` sends the frame).
+    paint: bool,
 ) {
     let Some(rx) = engine_events.as_mut() else {
         return;
@@ -2315,7 +2338,7 @@ fn forward_events(
             }
             EngineEvent::ViewFocused { .. } => vec![PageEvent::Focused(true)],
             EngineEvent::FrameCommitted(commit) => {
-                if commit.list.is_none() {
+                if commit.list.is_none() || !paint {
                     Vec::new()
                 } else {
                     let key = (commit.nav_generation, commit.generation, commit.scroll_offset);
@@ -2642,6 +2665,34 @@ mod tests {
         endpoint.drain(None);
         assert_eq!(handle.last_sent_nav_id(), 1);
         let _ = handle.drain_events();
+    }
+
+    /// VT2 (R2 on #2128): a resize queued just before a hidden page is shown, with no turn
+    /// between, is laid out for the first shown frame; that frame is not the old size's.
+    #[test]
+    fn a_resize_queued_just_before_showing_is_in_the_first_shown_frame() {
+        let (handle, mut endpoint) = pair();
+        let (tx, _loaded) = oneshot::channel();
+        handle.send(PageCmd::LoadHtml {
+            html: "<div style='height:2000px'>a</div>".into(),
+            nav_id: 0,
+            internal_page: false,
+            reply: tx,
+        });
+        handle.send(PageCmd::Render { every: false });
+        endpoint.drain(None);
+        handle.send(PageCmd::SetVisible { visible: false });
+        endpoint.drain(None);
+        let _ = handle.drain_events();
+        let (tx, _resized) = oneshot::channel();
+        handle.send(PageCmd::Resize { bounds: Bounds { x: 0, y: 0, width: 600, height: 500 }, scale: 1.0, reply: tx });
+        handle.send(PageCmd::SetVisible { visible: true });
+        endpoint.drain(None);
+        let first = handle.drain_events().into_iter().find_map(|event| match event {
+            PageEvent::Commit(commit) => Some(commit.laid_out_for),
+            _ => None,
+        });
+        assert_eq!(first, Some((600, 500)), "the first frame after showing");
     }
 
     /// CLOCK3: the window thread's live turn (`PumpLive`, the loop with the

@@ -230,8 +230,28 @@ impl InterceptHandler for ShieldInterceptHandler {
         // Privacy pin 2026-09-29: interception happens BEFORE bytes; the
         // census counts every attempt per destination so "blocked" is a
         // measured quantity, not an inference from failures.
+        self.census.attempted(request.destination);
+        self.intercept_hop(request)
+    }
+
+    /// The verdict, which a redirect's target gets without being counted as another attempt.
+    fn intercept_hop(&self, request: &Request) -> InterceptAction {
+        let verdict = self.judge(request);
+        if let InterceptAction::BlockedBy(reason) = &verdict {
+            let dest = request.destination;
+            self.census.blocked(dest);
+            self.blocked_count.fetch_add(1, Ordering::Relaxed);
+            debug!(host = %rustkit_net::origin_for_log(&request.url), ?dest, list = %reason.list, "Shield blocked request");
+            if let Some(ref callback) = self.on_blocked {
+                callback(request.url.as_str());
+            }
+        }
+        verdict
+    }
+
+    /// The verdict alone: no block is counted or reported.
+    fn judge(&self, request: &Request) -> InterceptAction {
         let dest = request.destination;
-        self.census.attempted(dest);
 
         // Global kill-switch (debugging): HIWAVE_SHIELD_OFF=1 wins over
         // everything, read once per process.
@@ -275,17 +295,7 @@ impl InterceptHandler for ShieldInterceptHandler {
             }
         };
 
-        if let Some(reason) = blocked {
-            self.census.blocked(dest);
-            self.blocked_count.fetch_add(1, Ordering::Relaxed);
-            debug!(host = %rustkit_net::origin_for_log(&request.url), ?dest, list = %reason.list, "Shield blocked request");
-            if let Some(ref callback) = self.on_blocked {
-                callback(request.url.as_str());
-            }
-            InterceptAction::BlockedBy(reason)
-        } else {
-            InterceptAction::Allow
-        }
+        blocked.map_or(InterceptAction::Allow, InterceptAction::BlockedBy)
     }
 }
 
@@ -813,6 +823,32 @@ mod tests {
         let census = handler.census_snapshot();
         assert_eq!(census[2].0, 1, "attempts still counted while disabled");
         assert_eq!(census[2].1, 0);
+    }
+
+    /// A redirect's target gets the same verdict as a request, and the census counts the request once.
+    #[test]
+    fn a_redirect_hop_is_judged_but_is_no_new_attempt() {
+        let handler = ShieldInterceptHandler::new();
+        let page = Some("https://news.example/");
+        let ask = |url: &str| test_request_with(url, RequestDestination::Image, page);
+        assert!(matches!(handler.intercept(&ask("https://news.example/out?to=ad")), InterceptAction::Allow));
+        assert!(matches!(handler.intercept_hop(&ask("https://news.example/again")), InterceptAction::Allow));
+        assert!(matches!(handler.intercept_hop(&ask("https://doubleclick.net/pixel.gif")), InterceptAction::BlockedBy(_)));
+        // A cached response's hop: judged, and counted where the request is refused for good.
+        assert!(matches!(handler.judge(&ask("https://doubleclick.net/pixel.gif")), InterceptAction::BlockedBy(_)));
+        assert_eq!(handler.census_snapshot()[3], (1, 1));
+        assert_eq!(handler.blocked_count(), 1);
+    }
+
+    /// An exception holds for where a redirect leads as for where it starts: the page's site decides.
+    #[test]
+    fn a_redirect_on_an_excepted_site_may_lead_to_a_tracker() {
+        let (handler, exceptions) = excepting(&["yahoo.com"]);
+        let hop = test_request_with("https://doubleclick.net/pixel.gif", RequestDestination::Image, Some("https://www.yahoo.com/"));
+        handler.top_level_committed(&Url::parse("https://www.yahoo.com/").unwrap());
+        assert!(matches!(handler.intercept_hop(&hop), InterceptAction::Allow));
+        exceptions.remove("yahoo.com");
+        assert!(matches!(handler.intercept_hop(&hop), InterceptAction::BlockedBy(_)));
     }
 
     /// SHIELD-SETTING-UNWIRED: the switch a view's handler is built with is the Settings switch, so

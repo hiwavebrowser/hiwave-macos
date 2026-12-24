@@ -36,7 +36,7 @@ AGAIN_S = 600        # one of those runs; a test that hangs must not cost the su
 AGAIN_MAX = 100      # more failed tests than this are not a few that a loaded machine cut off
 AGAIN_ROW = 3        # needed in so many tip runs in a row: a person has to look
 # cargo flags that take a value: the word after one is not a test-name filter
-VALUE_FLAGS = {"-p", "--package", "--features", "-F", "--bin", "--test", "--example", "--bench", "-j", "--jobs",
+VALUE_FLAGS = {"-p", "--package", "--features", "-F", "--bin", "--test", "--example", "--bench", "-j", "--jobs", "--exclude",
                "--target", "--target-dir", "--profile", "--manifest-path", "--color", "--message-format"}
 
 

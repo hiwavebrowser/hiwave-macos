@@ -2486,6 +2486,138 @@ class Driver:
                     bool(ipc) and "zzqa3" in ipc.group(1), ipc.group(1) if ipc else "no navigate")
         self.expect(c, "the page did not hear the typed text", not self.fixture.seen("beacon?a3-key-z", mark))
 
+    def vt_minimise_restore(self):
+        """VT2 (R2 on #2128), view per tab off (the default app): a minimised window's page is hidden as in Chrome 148 (timers on 1 s wakes, no animation frame, a fetch still completes); restored, a frame comes at once and timers run at full rate."""
+        c = "vt_minimise_restore"
+        if not self.open_page(c, "vt_minimise.html"):
+            return
+        if not self.can_input:
+            return self.not_run(c, "minimise and restore", self.why_not("Accessibility"))
+        pid = self.app.proc.pid
+        self.expect(c, "the page's script ran", self.fixture.wait("beacon?vtmin-ready", 10, self.since))
+        time.sleep(1.0)
+        self.hid_guard(("minimize", pid))
+        mark = self.fixture.mark()
+        code, out = self.hw("minimize", pid, 1)
+        self.expect(c, "the window minimised", code == 0, json.dumps(out))
+        self.expect(c, "minimised, the page heard visibilitychange (hidden)",
+                    self.fixture.wait("beacon?vtmin-hidden", 5, mark))
+        self.expect(c, "a fetch made while minimised completed while hidden",
+                    self.fixture.wait("beacon?vtmin-net-done-hidden", 5, mark))
+        time.sleep(3.0)
+        mark = self.fixture.mark()
+        code, out = self.hw("minimize", pid, 0)
+        self.expect(c, "the window was restored", code == 0, json.dumps(out))
+        self.hw("activate", pid)
+        self.fixture.wait("beacon?vtmin-after-ticks=", 6, mark)
+        def got(prefix):
+            rows = self.fixture.seen("beacon?vtmin-" + prefix, mark)
+            return rows[0].split("beacon?vtmin-" + prefix, 1)[1] if rows else None
+        shown = got("visible-")
+        m = re.match(r"ticks=(\d+)-frames=(\d+)-ms=(\d+)", shown or "")
+        self.expect(c, "restored, the page heard visibilitychange (visible)", bool(m), shown or "no beacon")
+        if m:
+            ticks, frames, ms = map(int, m.groups())
+            # Chrome 148, a silent hidden tab: a 10 ms interval ran 1-3 times a second, no frame.
+            self.expect(c, "minimised, a 10 ms interval ran on 1 s wakes", ticks <= 3 * (ms // 1000 + 1),
+                        "%d runs in %d ms" % (ticks, ms))
+            self.expect(c, "minimised, no animation frame ran", frames == 0, "%d frames" % frames)
+        frame = got("frame-ms=")
+        self.expect_timed(c, "restored, an animation frame ran", 500, frame is not None,
+                          int(frame) if frame and frame.isdigit() else None, frame or "")
+        after = got("after-ticks=")
+        self.expect(c, "restored, the 10 ms interval ran at full rate (>= 30 in 1 s)",
+                    after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
+
+    def vt_hide_show(self):
+        """VT2 (R1 on #2128): with the app hidden (Cmd+H), the main window's page is hidden. Shown again
+        from another app's "Show All" (no focus) or from the Dock (with the focus), it paints and runs its
+        timers at once. A window minimised while the app is hidden and shown stays hidden."""
+        c = "vt_hide_show"
+        if not self.open_page(c, "vt_minimise.html"):
+            return
+        if not self.can_input:
+            return self.not_run(c, "hide and show the app", self.why_not("Accessibility"))
+        pid = self.app.proc.pid
+        self.expect(c, "the page's script ran", self.fixture.wait("beacon?vtmin-ready", 10, self.since))
+        time.sleep(1.0)
+
+        def got(prefix, mark):
+            rows = self.fixture.seen("beacon?vtmin-" + prefix, mark)
+            return rows[0].split("beacon?vtmin-" + prefix, 1)[1] if rows else None
+
+        def hide(how):
+            self.hid_guard(("hide", pid))
+            mark = self.fixture.mark()
+            code, out = self.hw("hide", pid, 1)
+            self.expect(c, how + ": the app hid", code == 0, json.dumps(out))
+            self.expect(c, how + ": hidden, the page heard visibilitychange (hidden)",
+                        self.fixture.wait("beacon?vtmin-hidden", 5, mark))
+            time.sleep(2.0)
+            self.expect(c, how + ": while the app is hidden, its page stays hidden",
+                        got("visible-", mark) is None, got("visible-", mark) or "")
+
+        def to_front(what):
+            # The other app the hide made frontmost keeps the focus unless HiWave can take it back.
+            self.hw("activate", pid)
+            time.sleep(0.5)
+            if self.frontmost_pid() == pid:
+                return True
+            self.not_run(c, what, "HiWave could not be brought to the front (frontmost pid %s)" % self.frontmost_pid())
+            return False
+
+        # "Show All" from another app's menu shows HiWave without the focus: no focus event says so.
+        if self.frontmost_pid() != pid and not to_front("show-all: hide and show without the focus"):
+            return
+        hide("show-all")
+        mark = self.fixture.mark()
+        code, out = self.hw("hide", pid, 0)
+        self.expect(c, "show-all: the app showed again", code == 0, json.dumps(out))
+        front = self.frontmost_pid()
+        self.expect(c, "show-all: shown without the focus", front != pid, "frontmost pid %s" % front)
+        self.fixture.wait("beacon?vtmin-after-ticks=", 6, mark)
+        self.expect(c, "show-all: the page heard visibilitychange (visible)", got("visible-", mark) is not None)
+        frame = got("frame-ms=", mark)
+        self.expect_timed(c, "show-all: an animation frame ran", 500, frame is not None,
+                          int(frame) if frame and frame.isdigit() else None, frame or "")
+        after = got("after-ticks=", mark)
+        self.expect(c, "show-all: the 10 ms interval ran at full rate (>= 30 in 1 s)",
+                    after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
+
+        # The Dock: shown and activated.
+        if not to_front("dock: hide and show from the Dock"):
+            return
+        hide("dock")
+        mark = self.fixture.mark()
+        code, out = self.hw("hide", pid, 0)
+        self.hw("activate", pid)
+        self.expect(c, "dock: the app showed again", code == 0, json.dumps(out))
+        self.fixture.wait("beacon?vtmin-after-ticks=", 6, mark)
+        self.expect(c, "dock: the page heard visibilitychange (visible)", got("visible-", mark) is not None)
+        after = got("after-ticks=", mark)
+        self.expect(c, "dock: the 10 ms interval ran at full rate (>= 30 in 1 s)",
+                    after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
+
+        # Minimised, then the app hidden and shown: the window is still off screen, its page hidden.
+        if not to_front("minimised: hide and show the app"):
+            return
+        self.hid_guard(("minimize", pid))
+        mark = self.fixture.mark()
+        code, out = self.hw("minimize", pid, 1)
+        self.expect(c, "minimised: the window minimised", code == 0, json.dumps(out))
+        self.expect(c, "minimised: the page heard visibilitychange (hidden)",
+                    self.fixture.wait("beacon?vtmin-hidden", 5, mark))
+        self.hw("hide", pid, 1)
+        self.hw("hide", pid, 0)   # its window stays off screen: code 2 is expected here
+        time.sleep(2.0)
+        self.expect(c, "minimised: hiding and showing the app leaves its page hidden",
+                    got("visible-", mark) is None, got("visible-", mark) or "")
+        mark = self.fixture.mark()
+        self.hw("minimize", pid, 0)
+        self.hw("activate", pid)
+        self.expect(c, "minimised: restored, the page heard visibilitychange (visible)",
+                    self.fixture.wait("beacon?vtmin-visible-", 5, mark))
+
     def n1_cmd_t_typed_url(self):
         """NEWTAB-URL-NO-LOAD: with the keyboard on the page, Cmd+T opens a tab whose address bar has the keyboard (Chrome 148: the omnibox is focused), so a URL typed with no click loads."""
         c = "n1_cmd_t_typed_url"
@@ -4289,7 +4421,7 @@ class Driver:
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
-              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "a3_resize", "e12_input_select_all", "e4_contextmenu",
+              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "vt_minimise_restore", "vt_hide_show", "a3_resize", "e12_input_select_all", "e4_contextmenu",
               "e4_contextmenu_prevented", "e4_dblclick_selects_word", "e4_drag", "e4_cursor_hand", "e4_tooltip",
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",

@@ -35,6 +35,8 @@ mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
 mod mixed_content;
+#[cfg(test)]
+mod redirect_intercept_tests;
 pub mod policy;
 pub mod security;
 
@@ -201,23 +203,46 @@ fn admit_hop(request: &Request, next: &Url) -> Result<(), NetError> {
     }
 }
 
+type Interceptor = Arc<RwLock<RequestInterceptor>>;
+
+/// Everything a redirect's target is put to before it is asked for: mixed content, then the interceptor.
+/// A navigation is neither's business. `cached`: the redirect is a cached response's.
+fn vet_hop(request: &Request, next: &Url, interceptor: Option<&Interceptor>, cached: bool) -> Result<(), NetError> {
+    if request.destination == RequestDestination::Document {
+        return Ok(());
+    }
+    admit_hop(request, next)?;
+    let Some(interceptor) = interceptor else { return Ok(()) };
+    // Nothing writes to it once the loader is made; if that changes, a hop nobody could judge is refused.
+    let verdict = interceptor.try_read().map_err(|_| None).and_then(|i| i.permits_hop(request, next, cached));
+    verdict.map_err(|reason| {
+        let list = reason.as_ref().map_or("", |r| r.list.as_str());
+        warn!(url = %origin_for_log(next), %list, "Redirect blocked by interceptor");
+        NetError::Blocked(reason)
+    })
+}
+
 /// The checks a redirect passes before its target is asked: the CORS check on the hop that answered, against the
-/// Origin its chain gives it, then [`admit_hop`] on its target, whose refusal goes to `refused`. The second is held
-/// to the document alone, whatever the chain did to the Origin.
-fn hop_check(request: &Request, refused: &Arc<std::sync::Mutex<Option<NetError>>>) -> Option<rustkit_http::HopCheck> {
+/// Origin its chain gives it, then [`vet_hop`] on its target, whose refusal goes to `refused`. The second is held to
+/// the document and the request's own type, whatever the chain did to the Origin.
+fn hop_check(
+    request: &Request,
+    interceptor: Option<&Interceptor>,
+    refused: &Arc<std::sync::Mutex<Option<NetError>>>,
+) -> Option<rustkit_http::HopCheck> {
     let cors = cors_hop_check(request);
-    if !matches!(request.container, Container::Document(Some(_))) || request.destination == RequestDestination::Document {
+    if request.destination == RequestDestination::Document {
         return cors;
     }
     let mut asked = request.clone();
-    (asked.body, asked.headers) = (None, HeaderMap::new());
-    let refused = refused.clone();
+    asked.body = None;
+    let (refused, interceptor) = (refused.clone(), interceptor.cloned());
     Some(Arc::new(move |url: &Url, origin: &str, response: &HeaderMap| {
         if let Some(cors) = &cors {
             cors(url, origin, response)?;
         }
         let next = response.get(http::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| url.join(to).ok());
-        next.map_or(Ok(()), |next| admit_hop(&asked, &next)).map_err(|why| {
+        next.map_or(Ok(()), |next| vet_hop(&asked, &next, interceptor.as_ref(), false)).map_err(|why| {
             let text = why.to_string();
             *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
             text
@@ -819,7 +844,7 @@ impl Default for LoaderConfig {
 pub struct ResourceLoader {
     client: HttpClient,
     config: LoaderConfig,
-    interceptor: Option<Arc<RwLock<RequestInterceptor>>>,
+    interceptor: Option<Interceptor>,
     cache: Arc<MemoryCache>,
 }
 
@@ -916,7 +941,7 @@ impl ResourceLoader {
         let Some(filter) = &self.interceptor else { return true };
         let Ok(filter) = filter.try_read() else { return false };
         filter.permits_origin(&request.url)
-            && !matches!(filter.decide(request), InterceptAction::Block | InterceptAction::BlockedBy(_))
+            && !matches!(filter.judge(request), InterceptAction::Block | InterceptAction::BlockedBy(_))
     }
 
     /// [`fetch`](Self::fetch), refusing a response body larger than `max_body` bytes
@@ -1178,7 +1203,7 @@ impl ResourceLoader {
                                 check(&current.url, &rustkit_http::hop_origin(origin_chain.as_ref(), &sent), &response.headers)
                                     .map_err(|why| NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))?;
                             }
-                            admit_hop(&request, &next_url)?;
+                            vet_hop(&request, &next_url, self.interceptor.as_ref(), false)?;
                             // Each hop keeps the origin restriction (the WPT harness): before hops were
                             // followed here, the address policy refused a foreign one (R1 on #1683).
                             if let Some(interceptor) = &self.interceptor {
@@ -1254,7 +1279,7 @@ impl ResourceLoader {
                 (hit.redirect_chain.is_empty() || client.follows_redirects())
                     && (!hit.any_address || client.reaches_any_address())
                     && hit.body.len() <= client.body_limit()
-                    && hops_of(hit).all(|hop| admit_hop(&request, hop).is_ok())
+                    && hops_of(hit).all(|hop| vet_hop(&request, hop, self.interceptor.as_ref(), true).is_ok())
             });
             if let Some(cached) = hit {
                 debug!(url = %request.url, "Serving from cache");
@@ -1324,7 +1349,7 @@ impl ResourceLoader {
                 request.body.clone(),
                 rustkit_http::RedirectHooks {
                     referer: rule,
-                    check: hop_check(&request, &refused),
+                    check: hop_check(&request, self.interceptor.as_ref(), &refused),
                     cookies: cookies_per_hop(&request),
                     cors: fetch_metadata::mode(&request) == "cors",
                 },
@@ -2925,7 +2950,7 @@ mod cors_chain_hop_tests {
         r.credentials = CredentialsMode::SameOrigin;
         r.container = Container::Document(Some(page));
         let refused = Arc::new(Mutex::new(None));
-        let check = hop_check(&r, &refused).expect("a check");
+        let check = hop_check(&r, None, &refused).expect("a check");
         let ask = |hop: &str, origin: &str, allow: Option<&'static str>, to: &'static str| {
             let mut response = HeaderMap::new();
             response.insert(http::header::LOCATION, HeaderValue::from_static(to));
