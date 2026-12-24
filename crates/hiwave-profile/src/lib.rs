@@ -230,12 +230,13 @@ impl CookieProfile {
         };
         let (cookies, dropped) = store.load();
         let restored = cookies.len();
-        // What the jar's cap left out goes from the file too.
+        // What the jar left out (its cap, a name that breaks its own rule) goes from the file too.
+        // Logged as a count: never a name or a site.
         let capped = jar.restore(cookies);
         tracing::info!(restored = restored - capped.len(), dropped = dropped + capped.len(), "profile: cookies restored");
         let capped: Vec<CookieChange> = capped.into_iter().map(CookieChange::Remove).collect();
         if let Err(e) = store.apply(&capped) {
-            tracing::warn!(error = %e, "profile: could not drop the cookies past the cap");
+            tracing::warn!(error = %e, "profile: could not drop the cookies left out");
         }
         let (tx, writer) = store.start().map_err(OpenFailure::Other)?;
         let sink = tx.clone();

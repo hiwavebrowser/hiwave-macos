@@ -259,3 +259,34 @@ fn a_positioned_box_that_escapes_a_clip_is_painted() {
     }
     assert_eq!(lists(&engine, view), lists0 + 3);
 }
+
+/// A child that says `inherit` for what its parent animates moves with it: such
+/// a frame is built, not patched onto the parent's box alone. A child that says
+/// it for something else (`box-sizing`) costs nothing.
+#[test]
+fn a_child_that_inherits_the_animated_property_moves_with_its_parent() {
+    for (from, to, inherit) in [
+        ("opacity:1", "opacity:.2", "opacity:inherit"),
+        ("background-color:red", "background-color:blue", "background:inherit"),
+        ("transform:translateX(9px)", "transform:translateX(90px)", "transform:inherit"),
+        ("border-left-color:red", "border-left-color:blue", "border-left:inherit"),
+    ] {
+        let page = |child: &str| {
+            format!(
+                "<!doctype html><style>body{{margin:0}}@keyframes k{{from{{{from}}}to{{{to}}}}}\
+                 #p{{height:40px;border:3px solid;animation:k 2s linear infinite}} b{{display:block;height:9px;{child}}}</style>\
+                 <div id=p><b></b></div>"
+            )
+        };
+        let (mut engine, view, _server) = load(&page(inherit));
+        for i in 0..3 {
+            frame(&mut engine, view);
+            let shown = list(&engine, view);
+            assert_eq!(shown, list_by_a_full_relayout(&mut engine, view), "{inherit}, frame {i}");
+        }
+        let (mut engine, view, _server) = load(&page("box-sizing:inherit"));
+        let before = (painted_frames(&engine, view), relayouts(&engine, view));
+        frame(&mut engine, view);
+        assert_eq!((painted_frames(&engine, view), relayouts(&engine, view)), (before.0 + 1, before.1), "{from}");
+    }
+}
