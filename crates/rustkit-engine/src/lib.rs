@@ -562,6 +562,8 @@ mod inline_mid_line_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/inline_wrap_tests.rs"]
 mod inline_wrap_tests;
+#[path = "tests/wrapped_link_click_tests.rs"]
+mod wrapped_link_click_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;

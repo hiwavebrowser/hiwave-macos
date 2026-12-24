@@ -1,0 +1,57 @@
+{
+ "chrome": "148.0.7778.216",
+ "css": "body{margin:0;font:10px/20px Ahem;width:200px}p{margin:0}",
+ "ask": "(function () {\n  var p = document.getElementById('p').getBoundingClientRect(), lines = [];\n  for (var y = 10; y < p.height; y += 20) {\n    var line = '';\n    for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }\n    lines.push(line);\n  }\n  return lines.join('|');\n})()",
+ "cases": [
+  {
+   "name": "a link over three lines",
+   "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+  },
+  {
+   "name": "two links",
+   "body": "<p id=p>xxxx <a id=b>xxx xxx</a> <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "pppppbbbbbbbpaaaaapp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+  },
+  {
+   "name": "a link in a span",
+   "body": "<p id=p>xxxx <span id=s>xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</span> xxx</p>",
+   "chrome": "pppppssssaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaassspppppppppppp"
+  },
+  {
+   "name": "a link that holds a bold run",
+   "body": "<p id=p>xxxx xxx <a id=a>xxxxx <b>xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
+   "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+  },
+  {
+   "name": "a link that starts the next line",
+   "body": "<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+   "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp"
+  },
+  {
+   "name": "centred",
+   "body": "<p id=p style=\"text-align:center\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "ppppppppppppaaaaappp|ppaaaaaaaaaaaaaaappp|ppppaaaaappppppppppp"
+  },
+  {
+   "name": "to the right",
+   "body": "<p id=p style=\"text-align:right\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "pppppppppppppppaaaaa|pppppaaaaaaaaaaaaaaa|ppppppppaaaaappppppp"
+  },
+  {
+   "name": "a paragraph that is all link",
+   "body": "<p id=p><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+   "chrome": "aaaaaaaaaaaaaaaapppp|aaaaaaaaaapppppppppp"
+  },
+  {
+   "name": "a link that keeps its line breaks",
+   "body": "<p id=p>xxxx <a id=a style=\"white-space:pre-wrap\">xxx xx\nxxxx\nxx</a> xxx</p>",
+   "chrome": "pppppaaaaaappppppppp|aaaapppppppppppppppp|aapppppppppppppppppp"
+  },
+  {
+   "name": "after a float, a link that starts the next line",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+   "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp"
+  }
+ ]
+}
