@@ -3407,6 +3407,12 @@ impl DomBindings {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// A handle on the `blob:` URLs this document may read that outlives a borrow of the bindings (the engine's image and
+    /// stylesheet loads and its display list ask it).
+    pub fn blob_urls(&self) -> rustkit_js::BlobUrls {
+        self.runtime.borrow().blob_urls(self.runtime.realm)
+    }
+
     /// The external classic scripts script inserted since the last call,
     /// oldest first. The engine fetches each and runs it as that element's
     /// script ([`Self::set_current_script`], then [`Self::fire_script_event`]).

@@ -112,6 +112,7 @@ mod inspector_glue;
 mod svg_computed;
 mod media;
 mod console_log;
+mod blob_images;
 pub mod console_file;
 mod relayout_cause;
 mod selection;
@@ -308,6 +309,9 @@ mod dialogs_tests;
 #[path = "tests/nav_initiator_metadata_tests.rs"]
 mod nav_initiator_metadata_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/negative_calc_tests.rs"]
+mod negative_calc_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_body_tests.rs"]
 mod nested_body_tests;
 mod inspector_page;
@@ -418,6 +422,12 @@ mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/inspector_network_tests.rs"]
 mod inspector_network_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_loader_tests.rs"]
+mod blob_loader_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_image_tests.rs"]
+mod blob_image_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
@@ -913,6 +923,9 @@ pub(crate) mod image_source;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/image_source_engine_tests.rs"]
 mod image_source_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/picture_dimensions_tests.rs"]
+mod picture_dimensions_tests;
 #[cfg(test)]
 #[path = "tests/computed_read_tests.rs"]
 mod computed_read_tests;
@@ -1141,6 +1154,9 @@ mod css_transitions_svg_paint_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_box_tests.rs"]
 mod media_box_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_video_tests.rs"]
+mod flex_video_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_controls_tests.rs"]
 mod media_controls_tests;
@@ -1640,6 +1656,18 @@ mod border_shorthand_no_style_tests;
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/absolute_last_pass_tests.rs"]
+mod absolute_last_pass_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/nested_absolute_work_tests.rs"]
+mod nested_absolute_work_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_containing_width_tests.rs"]
+mod abspos_containing_width_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_controls_tests.rs"]
+mod abspos_controls_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1982,6 +2010,8 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// What is behind the `blob:` URL this load is of ([`Engine::blob_of`]).
+    blob: Option<(bytes::Bytes, String)>,
     /// The document whose security the requests are held to: this one, or the https one above it.
     document: Option<Url>,
     /// The images asked for were picked from a `srcset` or a `<picture>`.
@@ -1996,6 +2026,7 @@ impl SubresourceReferrer {
             .referrer_policy(self.policy)
             .container(rustkit_net::Container::Document(self.document.clone()))
             .destination(destination);
+        request.blob = self.blob.clone();
         request.image_set = self.image_set;
         if destination == RequestDestination::Image {
             request = request.header(
@@ -2173,6 +2204,8 @@ struct DocState {
     /// display list reads what they drew while the page's own scripts have
     /// the bindings out of the view (`run_page_scripts`).
     canvases: Option<rustkit_bindings::CanvasSource>,
+    /// The `blob:` URLs the document may read, held apart from the bindings for the same reason.
+    blob_urls: Option<rustkit_js::BlobUrls>,
     /// Each canvas's paint from the last display list, by node
     /// (`canvas_paint::CanvasPaint`): a canvas whose recording and box did
     /// not change is not painted again.
@@ -2731,6 +2764,7 @@ impl ViewState {
         self.lay.shown_images.borrow_mut().clear();
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
+        *self.lay.blob_images.borrow_mut() = blob_images::BlobImages::default();
         self.lay.select_popup.borrow_mut().take();
         self.lay.validity_bubble.take();
         self.lay.select_popup_release.set(false);
@@ -2788,6 +2822,7 @@ impl ViewState {
         // (Prometheus, #905 R1: a failed bindings creation must not leave
         // the old page's canvases painting into same-id nodes).
         self.canvases = None;
+        self.blob_urls = None;
         self.canvas_paints.clear();
         // The last document's requests are nobody's now.
         self.live_requests.clear();
@@ -4375,6 +4410,7 @@ impl Engine {
                 display_list: None,
                 bindings: None,
                 canvases: None,
+                blob_urls: None,
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
@@ -5461,6 +5497,10 @@ mod css_wide_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/css_value_pages_tests.rs"]
 mod css_value_pages_tests;
+
+#[cfg(test)]
+#[path = "tests/color_space_tests.rs"]
+mod color_space_tests;
 
 #[cfg(test)]
 #[path = "tests/style_share_tests.rs"]

@@ -2345,6 +2345,7 @@ fn layout_grid_pass(
     lent_rows: Option<LentTracks>,
     row_floors: &[f32],
 ) -> GridPassReport {
+    let _walk = crate::positioned::ContainingBlockWalk::inside(container);
     let style = &container.style;
 
     // Skip if not a grid container
@@ -3302,15 +3303,7 @@ fn layout_grid_pass(
                             };
                             grandchild
                                 .layout_with_definite_height(&item_cb, item_cb.content.height);
-                            // `item_cb` is this grandchild's REAL containing
-                            // block, which `layout` above cannot know: the
-                            // generic path has to assume it may have been
-                            // handed a static-position stand-in. The re-anchor
-                            // is where that is asserted, and it is what
-                            // re-justifies an inset-stretched flex line in the
-                            // used height instead of in the flow cursor
-                            // (image-gallery's `.aspect-box > .content`).
-                            grandchild.reanchor_absolute(&item_cb);
+                            // Phase 9.9 anchors an absolute one, once the item is final.
                         } else {
                             trace!("Phase 9: abs/fixed grandchild, static grid item — skip");
                         }
@@ -4460,9 +4453,7 @@ fn layout_grid_pass(
     // reads Static for `position: relative`. A static item is not the
     // containing block and its abspos children are left alone.
     for child in container.children.iter_mut() {
-        if child.style.display == Display::None
-            || matches!(child.style.position, rustkit_css::Position::Static)
-        {
+        if child.style.display == Display::None || !child.is_abspos_containing_block() {
             continue;
         }
         child.reanchor_absolute_children();
