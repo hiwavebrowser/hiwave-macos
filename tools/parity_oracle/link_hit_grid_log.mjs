@@ -84,8 +84,8 @@ const ABOVE_AND_BELOW = Object.fromEntries([
   [80, ['a bold word', 'a span with margins', 'a span with margins first', 'a span with margins last']],
 ].flatMap(([points, shapes]) => shapes.map((shape) => [shape, points])));
 const LATELY = { 'a big word': 80, 'padding, a span with margins last': 80, 'a wide icon last': 56 };
-// The next word starts too far left, on the link's last letter; a high icon last is on the wrong line.
-const OFF = { 'a low icon first': 4, 'a low icon last': 4, 'a high icon first': 4, 'a high icon last': 46, 'an icon in the middle of its line': 4,
+// The next word starts too far left, on the link's last letter.
+const OFF = { 'a low icon first': 4, 'a low icon last': 4, 'a high icon first': 4, 'a high icon last': 4, 'an icon in the middle of its line': 4,
   'a moved icon': 4, 'a picture': 4, 'padding, a low icon first': 8, 'padding and a border': 12 };
 const gap = (mode, shape) => {
   if (AS_CHROME[mode].includes(shape)) return {};
@@ -151,11 +151,15 @@ const rule = `(function () {
     var c = css(e), size = px(c.fontSize), lines = [], line;
     if (c.display !== 'inline') return [box(e)];
     held(e, []).forEach(function (h) {
+      // Something high beside two lines is on the one that it goes on from.
+      var from = !h.text && lines.filter(function (l) { return Math.abs(h.l - l.r) < 1; }).pop(), last = line;
+      if (from) line = from;
       var beside = line && (Math.abs(h.l - line.r) < 10.6 || Math.abs(line.l - h.r) < 10.6);
       if (!beside || (h.text && line.text && Math.abs(h.base - line.base) > 8)) lines.push(line = { l: h.l, r: h.r, base: h.base, text: h.text });
       else {
         line.l = Math.min(line.l, h.l); line.r = Math.max(line.r, h.r);
         if (h.text && !line.text) { line.base = h.base; line.text = true; }
+        line = last || line;
       }
     });
     if (!lines.length) return [box(e)];

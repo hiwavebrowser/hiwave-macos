@@ -713,18 +713,18 @@ impl LayoutBox {
     /// the first piece and its right edge after the last (the layout puts them there in either
     /// direction). `None` where its own box is the one piece.
     fn wrapped_inline_pieces(&self) -> Option<Vec<Rect>> {
-        self.inline_pieces().filter(|pieces| pieces.len() > 1 || !on_one_line(&self.dimensions.border_box(), &pieces[0]))
+        self.inline_pieces(|line| !on_one_line(&self.dimensions.content, line))
     }
 
     /// The same for an inline on one line in a wrapped one: a word of another size there has its own box
     /// beside its letters. `None` where that box is where they are (it can have round corners).
     fn moved_inline_pieces(&self) -> Option<Vec<Rect>> {
         let own = self.dimensions.border_box();
-        self.inline_pieces().filter(|pieces| pieces.len() > 1 || (own.y - pieces[0].y).abs() >= 1.0)
+        self.inline_pieces(|_| true).filter(|pieces| pieces.len() > 1 || (own.y - pieces[0].y).abs() >= 1.0)
     }
 
-    /// The pieces of an inline on any number of lines, `None` without one.
-    fn inline_pieces(&self) -> Option<Vec<Rect>> {
+    /// The pieces of an inline on any number of lines, a single line only if `one` takes what is on it.
+    fn inline_pieces(&self, one: impl Fn(&Rect) -> bool) -> Option<Vec<Rect>> {
         if !matches!(self.box_type, BoxType::Inline) || self.style.display != rustkit_css::Display::Inline {
             return None;
         }
@@ -738,7 +738,14 @@ impl LayoutBox {
         };
         let mut lines: Vec<(Rect, Held)> = Vec::new();
         for item in held {
-            match lines.last_mut() {
+            // Something high can be beside more than one line; it is on the one that it goes on from.
+            let goes_on = |(line, by): &(Rect, Held)| {
+                !matches!(item.1.box_type, BoxType::Text(_))
+                    && (line.right() - item.0.x).abs() < 1.0
+                    && on_one_line(&by.0, &item.0)
+            };
+            let at = lines.iter().rposition(goes_on).unwrap_or(lines.len().saturating_sub(1));
+            match lines.get_mut(at) {
                 Some((line, by)) if on_one_line(&by.0, &item.0) => {
                     *line = union_reach(Some(*line), Some(item.0)).unwrap_or(*line);
                     if says(item.1) > says(by.1) {
@@ -748,7 +755,7 @@ impl LayoutBox {
                 _ => lines.push((item.0, item)),
             }
         }
-        if lines.is_empty() {
+        if lines.is_empty() || (lines.len() == 1 && !one(&lines[0].1 .0)) {
             return None;
         }
         let height = self.inline_content_area().0;
