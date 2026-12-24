@@ -2308,12 +2308,24 @@ class Driver:
             self.expect(c, how + ": while the app is hidden, its page stays hidden",
                         got("visible-", mark) is None, got("visible-", mark) or "")
 
+        def to_front(what):
+            # The other app the hide made frontmost keeps the focus unless HiWave can take it back.
+            self.hw("activate", pid)
+            time.sleep(0.5)
+            if self.frontmost_pid() == pid:
+                return True
+            self.not_run(c, what, "HiWave could not be brought to the front (frontmost pid %s)" % self.frontmost_pid())
+            return False
+
         # "Show All" from another app's menu shows HiWave without the focus: no focus event says so.
+        if self.frontmost_pid() != pid and not to_front("show-all: hide and show without the focus"):
+            return
         hide("show-all")
         mark = self.fixture.mark()
         code, out = self.hw("hide", pid, 0)
         self.expect(c, "show-all: the app showed again", code == 0, json.dumps(out))
-        self.expect(c, "show-all: shown without the focus", out.get("frontmost") is False, json.dumps(out))
+        front = self.frontmost_pid()
+        self.expect(c, "show-all: shown without the focus", front != pid, "frontmost pid %s" % front)
         self.fixture.wait("beacon?vtmin-after-ticks=", 6, mark)
         self.expect(c, "show-all: the page heard visibilitychange (visible)", got("visible-", mark) is not None)
         frame = got("frame-ms=", mark)
@@ -2324,8 +2336,8 @@ class Driver:
                     after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
 
         # The Dock: shown and activated.
-        self.hw("activate", pid)
-        time.sleep(0.5)
+        if not to_front("dock: hide and show from the Dock"):
+            return
         hide("dock")
         mark = self.fixture.mark()
         code, out = self.hw("hide", pid, 0)
@@ -2338,8 +2350,8 @@ class Driver:
                     after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
 
         # Minimised, then the app hidden and shown: the window is still off screen, its page hidden.
-        self.hw("activate", pid)
-        time.sleep(0.5)
+        if not to_front("minimised: hide and show the app"):
+            return
         self.hid_guard(("minimize", pid))
         mark = self.fixture.mark()
         code, out = self.hw("minimize", pid, 1)

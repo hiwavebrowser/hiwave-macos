@@ -515,8 +515,22 @@ case "focused":
 case "activate":
     requireInput()
     let ok = NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows]) ?? false
+    func isFront() -> Bool {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))   // NSWorkspace updates on the run loop
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
     usleep(300_000)
-    emit(["activated": ok, "frontmost": NSWorkspace.shared.frontmostApplication?.processIdentifier == pid])
+    var front = isFront()
+    var viaAX = false
+    if !front && AXIsProcessTrusted() {
+        // A tool that is not frontmost may not hand the focus to another app (cooperative
+        // activation); Accessibility, the grant input already needs, still raises it.
+        let err = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        viaAX = err == .success
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        while viaAX && !front && DispatchTime.now().uptimeNanoseconds < t0 + 1_000_000_000 { front = isFront() }
+    }
+    emit(["activated": ok, "frontmost": front, "via_ax": viaAX])
 
 case "move":
     requireInput()
@@ -689,13 +703,14 @@ case "hide":
     let asked = hide ? target.hide() : target.unhide()
     let t0 = DispatchTime.now().uptimeNanoseconds
     var onScreen = mainWindow(pid)?.onScreen
-    while asked, onScreen != !hide, DispatchTime.now().uptimeNanoseconds < t0 + 2_000_000_000 {
+    while onScreen != !hide, DispatchTime.now().uptimeNanoseconds < t0 + 2_000_000_000 {
         usleep(5_000)
         onScreen = mainWindow(pid)?.onScreen
     }
-    emit(["hidden": hide, "asked": asked, "is_hidden": target.isHidden, "on_screen": onScreen.map { $0 as Any } ?? NSNull(),
-          "frontmost": NSWorkspace.shared.frontmostApplication?.processIdentifier == pid],
-         code: asked && onScreen == !hide ? 0 : 2)
+    // Judged by what happened: `hide()`/`unhide()` can answer false for another app and still do it.
+    let done = target.isHidden == hide && onScreen == !hide
+    emit(["hidden": hide, "asked": asked, "is_hidden": target.isHidden, "on_screen": onScreen.map { $0 as Any } ?? NSNull()],
+         code: done ? 0 : 2)
 
 case "minimize":
     // `minimize <pid> 1|0`: minimise or restore the app's first window through Accessibility (the
