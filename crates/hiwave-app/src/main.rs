@@ -3230,6 +3230,25 @@ mod chrome_ipc_log_tests {
         }
         assert!(message_logs.is_empty(), "a message's text is logged: {message_logs:?}");
 
+        // The vault and the ad blocker log no site and no user name.
+        let mut site_logs: Vec<String> = Vec::new();
+        for (file, text) in [
+            ("hiwave-vault", include_str!("../../hiwave-vault/src/lib.rs")),
+            ("hiwave-shield", include_str!("../../hiwave-shield/src/lib.rs")),
+        ] {
+            for mac in ["info!(", "warn!(", "debug!(", "trace!(", "error!("] {
+                for (at, _) in text.match_indices(mac) {
+                    let call = text[at..].split(");").next().unwrap_or("");
+                    // What stands outside the quotes.
+                    let args: String = call.split('"').step_by(2).collect();
+                    if ["domain", "url", "host", "username", "password"].iter().any(|w| args.contains(w) || call.contains(&format!("{{{w}"))) {
+                        site_logs.push(format!("{file}: {}", call.lines().next().unwrap_or("").trim()));
+                    }
+                }
+            }
+        }
+        assert!(site_logs.is_empty(), "a log line names a site: {site_logs:?}");
+
         // No statement in the app's own code posts credentials into a page: not in main.rs and not
         // in ipc/autofill.rs (where the delivery now lives), and across wrapped lines. The chrome's
         // own `window.ipc.postMessage(..)` to the app is the other direction and is fine.
