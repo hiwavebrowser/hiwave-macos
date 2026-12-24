@@ -24,6 +24,8 @@ pub mod images;
 pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
+mod declared_faces;
+mod font_stand_ins;
 #[cfg(target_os = "macos")]
 mod list_faces;
 pub mod margin_collapse;
@@ -44,6 +46,7 @@ pub(crate) use paint::{parse_length, ShapeClip};
 #[cfg(test)]
 pub(crate) use paint::border_dash_pattern;
 mod baseline;
+pub use declared_faces::DeclaredFaces;
 pub use baseline::{half_leading, normal_line_height, resolve_line_height, run_line_height};
 #[allow(unused_imports)]
 pub(crate) use baseline::{
@@ -216,7 +219,7 @@ pub use scroll::{
     StickyState, WheelDeltaMode,
 };
 pub use text::{
-    apply_text_transform, collapse_whitespace, DeclaredFaces, FontCache, FontCacheKey, FontDisplay, FontFaceRule,
+    apply_text_transform, collapse_whitespace, FontCache, FontCacheKey, FontDisplay, FontFaceRule,
     FontFamilyChain, FontLoader, LineHeight, PositionedGlyph, ShapedRun, TextDecoration, TextError,
     TextMetrics, TextShaper, TopLevelSite, TARGET_FONT_BACKEND, TEXT_METRICS_ARE_FONT_DERIVED,
     TEXT_SHAPER_BACKEND,

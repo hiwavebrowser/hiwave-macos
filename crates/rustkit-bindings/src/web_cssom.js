@@ -97,8 +97,8 @@
             var name = d.slice(0, i).trim(), value = d.slice(i + 1).trim(), important = false;
             if (!name) return;
             if (name.slice(0, 2) !== '--') name = name.toLowerCase();
-            var m = /\s*!\s*important\s*$/i.exec(value);
-            if (m) { important = true; value = value.slice(0, m.index); }
+            var m = /!\s*important$/i.exec(value);
+            if (m) { important = true; value = value.slice(0, m.index).trimEnd(); }
             setDecl(out, name, value, important);
         });
         return out;
@@ -185,20 +185,21 @@
     getter(CSSRule.prototype, 'parentStyleSheet', function () { return this._sheet; });
     getter(CSSRule.prototype, 'parentRule', function () { return null; });
     getter(CSSStyleRule.prototype, 'selectorText', function () { return this._selector; }, function (v) {
-        // Consume whole strings and escapes before collapsing CSS whitespace.
-        var tokens = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\\(?:[\da-fA-F]{1,6}[\t\n\f\r ]?|[\s\S])|\/\*[\s\S]*?\*\/|[\t\n\f\r ]+|./g;
-        var text = '', space = false, comment = false;
+        // Consume whole strings and escapes before collapsing CSS whitespace. A comment not closed runs to the end.
+        var tokens = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\\(?:[\da-fA-F]{1,6}[\t\n\f\r ]?|[\s\S])|\/\*[\s\S]*?(?:\*\/|$)|[\t\n\f\r ]+|./g;
+        var text = [], last = '', space = false, comment = false;
         for (var token of String(v).match(tokens) || []) {
             if (token.slice(0, 2) === '/*') { comment = true; continue; }
             if (/^[\t\n\f\r ]/.test(token)) { space = true; continue; }
             // A comment ends a token. Do not join two name tokens into one.
-            if (comment && !space && /[\w-]$/.test(text) && /^[\w-]/.test(token)) return;
-            if (space && text) text += ' ';
-            text += token;
+            if (comment && !space && last && /[\w-]/.test(last) && /^[\w-]/.test(token)) return;
+            if (space && last) text.push(' ');
+            text.push(token);
+            last = token[token.length - 1];
             space = false;
             comment = false;
         }
-        v = text;
+        v = text.join('');
         if (!v || /[{};]/.test(v)) return;
         this._selector = v; this._raw = null; changed(this._sheet);
     });
@@ -617,7 +618,7 @@
     // A size: a non-negative length or percentage, a sizing keyword or a function; `auto` for a size
     // and a min size, `none` for a max size (Chrome: CSS.supports('inline-size', 'red') is false).
     var SIZE_FN = /^(calc|min|max|clamp|fit-content|var|env)\(/;
-    var SIZE_LEN = /^(0|\+?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?(px|em|rem|%|ex|ch|lh|rlh|vw|vh|vi|vb|vmin|vmax|[sld]v[whib]|[sld]vmin|[sld]vmax|cq[whib]|cqmin|cqmax|cm|mm|q|in|pt|pc))$/;
+    var SIZE_LEN = /^(0|\+?(\d+(?:\.\d+)?|\.\d+)(e[+-]?\d+)?(px|em|rem|%|ex|ch|lh|rlh|vw|vh|vi|vb|vmin|vmax|[sld]v[whib]|[sld]vmin|[sld]vmax|cq[whib]|cqmin|cqmax|cm|mm|q|in|pt|pc))$/;
     function sizeOk(kind) {
         return function (v) {
             if (SIZE_LEN.test(v) || SIZE_FN.test(v)) return true;
@@ -677,8 +678,14 @@
             else if (c === '(') depth++;
             else if (c === ')') depth--;
             else if (depth === 0 && /\s/.test(c)) {
-                var w = /^\s+(and|or)\s+/i.exec(s.slice(i));
-                if (w) { parts.push(s.slice(start, i)); ops.push(w[1].toLowerCase()); i += w[0].length - 1; start = i + 1; }
+                var at = i, word;
+                while (at < s.length && /\s/.test(s[at])) at++;
+                word = /^(and|or)\s/i.exec(s.slice(at, at + 4));
+                if (!word) { i = at - 1; continue; }
+                parts.push(s.slice(start, i)); ops.push(word[1].toLowerCase());
+                at += word[0].length;
+                while (at < s.length && /\s/.test(s[at])) at++;
+                i = at - 1; start = at;
             }
         }
         parts.push(s.slice(start));

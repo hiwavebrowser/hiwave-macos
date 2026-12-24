@@ -298,6 +298,7 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | rendering and images | A Linux build of this tree has no FreeType shaper and uses the 0.5em stub text shaper. | #503 | A FreeType shaper in this tree (hiwave-linux has one). | yes |
 | rendering and images | No disclosure triangle is drawn before a summary, so a default summary differs from Chrome by the marker and its indent. | #508 | Z2-D2 list markers | yes |
 | rendering and images | document.fonts never loads a font; FontFace.load() resolves but nothing is installed in the engine. | #513 | Install FontFace fonts in the engine. | yes |
+| rendering and images | `font-variation-settings` keeps the first 64 axes in tag order and drops the rest; a font's axes past the first 64 stay at their defaults. | #2318 | Raise `MAX_FONT_AXES` if a real font needs more. | yes |
 | rendering and images | The cursor does not change, so there is no pointer hand for cursor: pointer. | #523 | Apply the CSS cursor property to the native cursor. | yes |
 | DOM and parsing | Custom elements support autonomous elements only; customized built-ins via extends or is= are refused or absent. | #465 | Implement customized built-in elements (extends / is=). | yes |
 | DOM and parsing | adoptedCallback is not provided because there is only one document. | #465 | Multi-document support with adoptedCallback. | yes |

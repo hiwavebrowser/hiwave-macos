@@ -6783,10 +6783,10 @@ impl Renderer {
         height: u32,
         rgba_data: &[u8],
     ) -> Result<(), RendererError> {
-        if rgba_data.len() != (width * height * 4) as usize {
+        if rgba_data.len() != (width as usize) * (height as usize) * 4 {
             return Err(RendererError::TextureUpload(format!(
                 "Invalid image data size: expected {} bytes, got {}",
-                width * height * 4,
+                (width as usize) * (height as usize) * 4,
                 rgba_data.len()
             )));
         }

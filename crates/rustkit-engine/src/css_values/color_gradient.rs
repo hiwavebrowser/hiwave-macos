@@ -829,7 +829,7 @@ pub(crate) fn shorthand_layer_parts(
     };
     // A math function: a position or size value, resolved or not.
     let math = |lower: &str| {
-        ["calc(", "min(", "max(", "clamp("]
+        ["calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem("]
             .iter()
             .any(|f| lower.starts_with(f))
     };

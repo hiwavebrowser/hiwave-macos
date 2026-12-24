@@ -912,6 +912,7 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, generation);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         // The page is this URL's from here on (after redirects): the shield's per-site exceptions
@@ -967,6 +968,9 @@ impl Engine {
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            if let Some(filter) = &self.script_filter {
+                bindings.set_script_filter(filter(&url));
+            }
             if bench_hook {
                 bindings.evaluate(work_counters::BENCH_HOOK_JS).map_err(|e| EngineError::JsError(e.to_string()))?;
             }
@@ -1485,6 +1489,7 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, watch.nav_id);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc("document-replace", "url=about:blank");
@@ -1826,7 +1831,7 @@ impl Engine {
             .views
             .get(&id)
             .and_then(|v| v.document.as_ref().map(|d| (v, d)))
-            .map(|(v, d)| self.discover_external_stylesheets(d.as_ref(), v.base_url().as_ref()))
+            .map(|(v, d)| self.discover_stylesheet_links(d.as_ref(), v.base_url().as_ref()))
             .unwrap_or_default();
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -1834,7 +1839,7 @@ impl Engine {
         if view.nav_id != nav_id || !view.control.nav_cancelled(nav_id) {
             return;
         }
-        view.sheet_urls_seen.extend(held_links);
+        view.sheet_urls_seen.extend(held_links.into_iter().map(|link| link.request));
         // Before the commit the word is the shown page's, whose script
         // keeps running: the cancel is of the load, not of that page.
         let committed = view.control.nav_committed(nav_id);

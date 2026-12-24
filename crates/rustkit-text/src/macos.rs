@@ -13,6 +13,9 @@ use foreign_types_shared::ForeignType;
 use thiserror::Error;
 
 use crate::{GlyphFace, Variation};
+use crate::macos_axes::with_font_options;
+use crate::macos_listed::listed_font;
+use crate::macos_marks::compose;
 use rustkit_css::font_options::FontOptions;
 
 /// Errors that can occur in text shaping
@@ -640,39 +643,6 @@ pub fn has_emoji_property(ch: char) -> bool {
     icu_binary_property(ch, UCHAR_EMOJI)
 }
 
-/// Whether `ch` is a combining mark (Unicode general category M): it belongs to the letter before it.
-/// Selectors and joiners are not counted ([`crate::is_default_ignorable`]).
-pub fn is_combining_mark(ch: char) -> bool {
-    #[link(name = "icucore")]
-    extern "C" {
-        fn u_charType(c: i32) -> i8;
-    }
-    // Mn, Me and Mc in ICU's `UCharCategory`.
-    // SAFETY: a pure lookup on a code point; ICU accepts any i32.
-    ch >= '\u{300}' && (6..=8).contains(&unsafe { u_charType(ch as i32) }) && !crate::is_default_ignorable(ch)
-}
-
-/// The letter `letter` and `mark` compose to (NFC): `e` and U+0301 are `é`.
-pub fn compose(letter: char, mark: char) -> Option<char> {
-    use std::ffi::c_void;
-    #[link(name = "icucore")]
-    extern "C" {
-        fn unorm2_getNFCInstance(error: *mut i32) -> *const c_void;
-        fn unorm2_composePair(norm: *const c_void, a: i32, b: i32) -> i32;
-    }
-    let mut error = 0;
-    // SAFETY: the instance is ICU's own, never freed; `error` outlives the call. A negative result
-    // is no composition.
-    let composed = unsafe {
-        let nfc = unorm2_getNFCInstance(&mut error);
-        if error > 0 || nfc.is_null() {
-            return None;
-        }
-        unorm2_composePair(nfc, letter as i32, mark as i32)
-    };
-    u32::try_from(composed).ok().and_then(char::from_u32)
-}
-
 fn icu_binary_property(ch: char, which: i32) -> bool {
     #[link(name = "icucore")]
     extern "C" {
@@ -1077,123 +1047,6 @@ pub fn named_font(name: &str, size: f64) -> Option<CTFont> {
     }
 }
 
-/// Reading and setting a Core Text font's variation axes, by tag. (Core Graphics sets them by name,
-/// and Core Text then overrides an optical size set that way with the text size's.)
-mod axes {
-    use super::CTFont;
-    use core_foundation::base::{CFType, TCFType};
-    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
-    use core_foundation::number::CFNumber;
-    use core_foundation::string::{CFString, CFStringRef};
-    use core_text::font::CTFontRef;
-    use core_text::font_descriptor::{kCTFontVariationAttribute, new_from_attributes, CTFontDescriptorRef};
-
-    extern "C" {
-        static kCTFontVariationAxisIdentifierKey: CFStringRef;
-        static kCTFontVariationAxisMinimumValueKey: CFStringRef;
-        static kCTFontVariationAxisMaximumValueKey: CFStringRef;
-        fn CTFontCopyVariation(font: CTFontRef) -> CFDictionaryRef;
-        fn CTFontCreateCopyWithAttributes(
-            font: CTFontRef,
-            size: f64,
-            matrix: *const std::ffi::c_void,
-            attributes: CTFontDescriptorRef,
-        ) -> CTFontRef;
-    }
-
-    /// `font` at its size with its axes at `values`. They replace the font's own, so an axis left
-    /// out stands at the file's default.
-    pub(crate) fn with(font: CTFont, values: &[(u32, f32)]) -> CTFont {
-        if values.is_empty() {
-            return font;
-        }
-        let pairs: Vec<(CFNumber, CFType)> = values
-            .iter()
-            .map(|&(tag, value)| (CFNumber::from(i64::from(tag)), CFNumber::from(f64::from(value)).as_CFType()))
-            .collect();
-        let values = CFDictionary::from_CFType_pairs(&pairs);
-        // SAFETY: a constant string Core Text exports.
-        let key = unsafe { CFString::wrap_under_get_rule(kCTFontVariationAttribute) };
-        let descriptor = new_from_attributes(&CFDictionary::from_CFType_pairs(&[(key, values.as_CFType())]));
-        // SAFETY: `font` and `descriptor` are live, and the copy follows the create rule.
-        unsafe {
-            let copy = CTFontCreateCopyWithAttributes(
-                font.as_concrete_TypeRef(),
-                font.pt_size(),
-                std::ptr::null(),
-                descriptor.as_concrete_TypeRef(),
-            );
-            if copy.is_null() { font } else { CTFont::wrap_under_create_rule(copy) }
-        }
-    }
-
-    /// The values `font` has set, those at the file's default left out.
-    pub(super) fn set_in(font: &CTFont) -> Vec<(u32, f32)> {
-        // SAFETY: a copied dictionary of numbers by number, or null.
-        let values: CFDictionary<CFNumber, CFNumber> = unsafe {
-            let values = CTFontCopyVariation(font.as_concrete_TypeRef());
-            if values.is_null() {
-                return Vec::new();
-            }
-            CFDictionary::wrap_under_create_rule(values)
-        };
-        let (keys, numbers) = values.get_keys_and_values();
-        keys.into_iter()
-            .zip(numbers)
-            .filter_map(|(key, number)| {
-                // SAFETY: borrowed from `values`, which outlives them.
-                let (key, number) = unsafe { (CFNumber::wrap_under_get_rule(key.cast()), CFNumber::wrap_under_get_rule(number.cast())) };
-                Some((u32::try_from(key.to_i64()?).ok()?, number.to_f64()? as f32))
-            })
-            .collect()
-    }
-
-    /// Each axis's tag and limits.
-    pub(super) fn of(font: &CTFont) -> Vec<(u32, f32, f32)> {
-        let Some(axes) = font.get_variation_axes() else { return Vec::new() };
-        // SAFETY: constant strings Core Text exports.
-        let [id, low, high] = unsafe {
-            [kCTFontVariationAxisIdentifierKey, kCTFontVariationAxisMinimumValueKey, kCTFontVariationAxisMaximumValueKey]
-                .map(|key| CFString::wrap_under_get_rule(key))
-        };
-        axes.iter()
-            .filter_map(|axis| {
-                let number = |key: &CFString| axis.find(key)?.downcast::<CFNumber>()?.to_f64();
-                let (low, high) = (number(&low)? as f32, number(&high)? as f32);
-                (low <= high).then_some((number(&id)? as u32, low, high))
-            })
-            .collect()
-    }
-}
-pub(crate) use axes::with as with_axes;
-
-/// An installed font with `request`'s `font-variation-settings` (the registry sets a web face's).
-/// The system font's weight is one of its axes, so what the font has set is kept; `font-stretch`
-/// moves its width (Chrome 148).
-pub fn with_font_options(font: CTFont, request: &crate::FaceRequest) -> CTFont {
-    const WDTH: [u8; 4] = *b"wdth";
-    let Some(options) = &request.options else { return font };
-    let system = options.stretch != 100.0 && font.family_name().starts_with('.');
-    let stretch = system.then_some((WDTH, options.stretch));
-    // The settings come last: they win.
-    let asked: Vec<([u8; 4], f32)> = stretch.into_iter().chain(options.variations.iter().copied()).collect();
-    if asked.is_empty() {
-        return font;
-    }
-    let limits = axes::of(&font);
-    let mut values = axes::set_in(&font);
-    let mut changed = false;
-    for (tag, value) in &asked {
-        let tag = u32::from_be_bytes(*tag);
-        if let Some((_, low, high)) = limits.iter().find(|(t, ..)| *t == tag) {
-            values.retain(|(t, _)| *t != tag);
-            values.push((tag, value.clamp(*low, *high)));
-            changed = true;
-        }
-    }
-    if changed { with_axes(font, &values) } else { font }
-}
-
 /// Create a CTFont with the specified family and size.
 ///
 /// `family` may be a raw CSS font-family LIST ("system-ui, -apple-system,
@@ -1364,11 +1217,6 @@ mod face_table {
     pub(super) struct Faces {
         /// `(face id, size bits)` to the font layout shaped with.
         pub(super) fonts: HashMap<(u64, u32), CTFont>,
-        /// `GlyphFace::Listed` numbers to the face's id and its font (at the size it was first
-        /// shaped at), and back.
-        pub(super) listed: HashMap<u16, (u64, CTFont)>,
-        numbers: HashMap<u64, u16>,
-        next: u16,
     }
 
     pub(super) fn with<R>(f: impl FnOnce(&mut Faces) -> R) -> R {
@@ -1394,24 +1242,6 @@ mod face_table {
             }
             self.fonts.insert(key, font.clone());
         }
-
-        /// The `Listed` number of face `id`. Numbers wrap at 65536 but at most `MAX_FONTS` are held,
-        /// so a number is reused only long after the runs that named it are gone.
-        pub(super) fn number(&mut self, id: u64, font: &CTFont) -> u16 {
-            if let Some(&n) = self.numbers.get(&id) {
-                return n;
-            }
-            if self.listed.len() >= MAX_FONTS {
-                self.listed.clear();
-                self.numbers.clear();
-                crate::webfonts::bump_generation();
-            }
-            let n = self.next;
-            self.next = n.wrapping_add(1);
-            self.numbers.insert(id, n);
-            self.listed.insert(n, (id, font.clone()));
-            n
-        }
     }
 }
 
@@ -1434,19 +1264,6 @@ pub fn intern_face(font: &CTFont, size: f32, web_face: u64, weight: u16, italic:
 /// The font `intern_face` recorded for `face` at `size`, if it is still held.
 pub fn face_font(face: u64, size: f32) -> Option<CTFont> {
     face_table::with(|faces| faces.fonts.get(&(face, size.to_bits())).cloned())
-}
-
-/// Record `font` as a face characters of a run are drawn from beside its own ([`intern_face`]'s
-/// arguments), and return what names it on the display list.
-pub fn intern_listed_face(font: &CTFont, size: f32, web_face: u64, weight: u16, italic: bool) -> GlyphFace {
-    let (id, _) = intern_face(font, size, web_face, weight, italic);
-    GlyphFace::Listed(face_table::with(|faces| faces.number(id, font)))
-}
-
-/// The face id (as [`intern_face`]) and font of `GlyphFace::Listed(number)`, if still held. The font
-/// is at whatever size it was first shaped at.
-pub fn listed_font(number: u16) -> Option<(u64, CTFont)> {
-    face_table::with(|faces| faces.listed.get(&number).cloned())
 }
 
 /// Rasterize glyphs to bitmaps using Core Text/Core Graphics
@@ -2326,12 +2143,7 @@ fn width_factor(ch: char) -> f32 {
 /// maps a surrogate pair to the real glyph in the high-surrogate slot and 0 in
 /// the low slot, so we read `glyphs[0]`. Returns `None` if the font has no
 /// glyph for the char.
-/// The glyph `font` has for `ch`.
-pub fn glyph_for(font: &CTFont, ch: char) -> Option<u16> {
-    color_glyph_id(font, ch)
-}
-
-fn color_glyph_id(font: &CTFont, ch: char) -> Option<u16> {
+pub(crate) fn color_glyph_id(font: &CTFont, ch: char) -> Option<u16> {
     let mut buf = [0u16; 2];
     let units = ch.encode_utf16(&mut buf).len();
     let mut glyphs = [0u16; 2];

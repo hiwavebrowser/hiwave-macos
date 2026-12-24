@@ -143,17 +143,42 @@ impl ImagePlan {
 /// the fetches still out at the budget.
 pub(crate) type LoadedSheets = (
     Vec<SheetLink>,
-    std::collections::HashMap<Url, Option<Stylesheet>>,
-    Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>>,
+    std::collections::HashMap<SheetRequest, Option<Stylesheet>>,
+    Vec<script_net::LiveFuture<(SheetRequest, Option<Stylesheet>)>>,
 );
 
 /// One `<link rel=stylesheet href>` of the document (CH2.E20): the element
-/// and its resolved URL. Its `media` attribute is read when the cascade
+/// and what it asks for. Its `media` attribute is read when the cascade
 /// places the sheet (`sheet_document_order`), so a change applies at once.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SheetLink {
     pub(crate) owner: NodeId,
+    pub(crate) request: SheetRequest,
+}
+
+/// What a stylesheet link asks for. Two links that agree on all of it share one fetch and its outcome.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SheetRequest {
     pub(crate) url: Url,
+    /// Its `crossorigin` (a CORS request).
+    pub(crate) cors: Option<rustkit_net::CredentialsMode>,
+    /// Its `integrity`: what the body must match.
+    pub(crate) integrity: Option<String>,
+}
+
+impl SheetRequest {
+    /// `link`'s request for `href`; `None` when that does not resolve.
+    pub(crate) fn of(link: &Node, href: &str, base: Option<&Url>) -> Option<Self> {
+        let url = match base {
+            Some(base) => base.join(href).ok()?,
+            None => Url::parse(href).ok()?,
+        };
+        Some(Self {
+            url,
+            cors: script_cors::credentials(link.get_attribute("crossorigin")),
+            integrity: link.get_attribute("integrity").filter(|v| !v.is_empty()).map(str::to_string),
+        })
+    }
 }
 
 /// What an image pass fetched ([`Engine::fetch_planned_images`]). Raster
@@ -504,7 +529,7 @@ impl Engine {
     ) -> Vec<Url> {
         self.discover_stylesheet_links(document, base_url)
             .into_iter()
-            .map(|link| link.url)
+            .map(|link| link.request.url)
             .collect()
     }
 
@@ -519,12 +544,8 @@ impl Engine {
                 continue;
             }
             let Some(href) = style_preload_href(&link_el) else { continue };
-            let resolved = match base_url {
-                Some(base) => base.join(href).ok(),
-                None => Url::parse(href).ok(),
-            };
-            if let Some(url) = resolved {
-                links.push(SheetLink { owner: link_el.id, url });
+            if let Some(request) = SheetRequest::of(&link_el, href, base_url) {
+                links.push(SheetLink { owner: link_el.id, request });
             }
         }
         links
@@ -542,13 +563,9 @@ impl Engine {
                 continue;
             }
             let Some(href) = stylesheet_href(&link_el) else { continue };
-            let resolved = match base_url {
-                Some(base) => base.join(href).ok(),
-                None => Url::parse(href).ok(),
-            };
-            if let Some(url) = resolved {
-                debug!(url = %url_for_log(&url), "Discovered external stylesheet");
-                links.push(SheetLink { owner: link_el.id, url });
+            if let Some(request) = SheetRequest::of(&link_el, href, base_url) {
+                debug!(url = %url_for_log(&request.url), "Discovered external stylesheet");
+                links.push(SheetLink { owner: link_el.id, request });
             }
         }
 
@@ -700,11 +717,11 @@ impl Engine {
         let base_url = view.base_url();
         let base_url = base_url.as_ref();
         let links = self.discover_stylesheet_links(document.as_ref(), base_url);
-        let mut seen: std::collections::HashSet<Url> = std::collections::HashSet::new();
-        let urls: Vec<Url> = links
+        let mut seen: std::collections::HashSet<SheetRequest> = std::collections::HashSet::new();
+        let requests: Vec<SheetRequest> = links
             .iter()
-            .filter(|link| seen.insert(link.url.clone()))
-            .map(|link| link.url.clone())
+            .filter(|link| seen.insert(link.request.clone()))
+            .map(|link| link.request.clone())
             .collect();
 
         // link_sheets reconstructs the cascade from the links in document order.
@@ -714,23 +731,23 @@ impl Engine {
 
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
-        let fetches = urls
+        let fetches = requests
             .into_iter()
-            .map(|url| {
+            .map(|request| {
                 let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = Box::pin(Self::fetch_stylesheet(
                     self.loader.clone(),
                     view.inspector.clone(),
-                    referrer.get_for(url.clone(), RequestDestination::Style),
-                    url.clone(),
+                    referrer.get_for(request.url.clone(), RequestDestination::Style),
+                    request.clone(),
                     deadline,
                     view.url.clone(),
                 ));
                 async move {
                     match tokio::time::timeout_at(deadline, &mut fetch).await {
-                        Ok(sheet) => (url, Ok(sheet)),
+                        Ok(sheet) => (request, Ok(sheet)),
                         Err(_) => {
-                            warn!(url = %url_for_log(&url), "Stylesheet over the subresource budget; it is applied when it arrives");
-                            (url, Err(fetch))
+                            warn!(url = %url_for_log(&request.url), "Stylesheet over the subresource budget; it is applied when it arrives");
+                            (request, Err(fetch))
                         }
                     }
                 }
@@ -741,13 +758,13 @@ impl Engine {
             .await;
         let mut sheets = std::collections::HashMap::new();
         let mut late = Vec::new();
-        for (url, outcome) in fetched {
+        for (request, outcome) in fetched {
             match outcome {
                 Ok(sheet) => {
-                    sheets.insert(url, sheet);
+                    sheets.insert(request, sheet);
                 }
-                Err(fetch) => late.push(Box::pin(async move { (url, fetch.await) })
-                    as script_net::LiveFuture<(Url, Option<Stylesheet>)>),
+                Err(fetch) => late.push(Box::pin(async move { (request, fetch.await) })
+                    as script_net::LiveFuture<(SheetRequest, Option<Stylesheet>)>),
             }
         }
         // What the live loop must not request again (CH2.E20).
@@ -768,14 +785,14 @@ impl Engine {
     /// turn, after the window's `load`; Chrome fires it before.
     pub(crate) fn fire_sheet_link_events(&mut self, id: EngineViewId) -> bool {
         let Some(view) = self.views.get_mut(&id) else { return false };
-        let due: Vec<(NodeId, Url, bool)> = view
+        let due: Vec<(NodeId, SheetRequest, bool)> = view
             .sheet_links
             .iter()
             .chain(view.style_preloads.iter())
-            .filter(|link| view.sheet_link_events.get(&link.owner) != Some(&link.url))
+            .filter(|link| view.sheet_link_events.get(&link.owner) != Some(&link.request))
             .filter_map(|link| {
-                let outcome = view.fetched_sheets.get(&link.url)?;
-                Some((link.owner, link.url.clone(), outcome.is_some()))
+                let outcome = view.fetched_sheets.get(&link.request)?;
+                Some((link.owner, link.request.clone(), outcome.is_some()))
             })
             .collect();
         if due.is_empty() {
@@ -790,11 +807,11 @@ impl Engine {
         // next turn. Marking them all first left those links silent for
         // good, the hang this exists to end (#1661 R1 hazard 1).
         let mut fired = 0;
-        for (owner, url, loaded) in &due {
+        for (owner, request, loaded) in &due {
             // A preceding listener can detach or repoint this link, or change
             // the document's base URL. Only dispatch the resource it still
             // names. A link that is also a preload occurs twice in `due`.
-            if view.doc.sheet_link_events.get(owner) == Some(url) || !Self::node_connected(document, owner.raw()) {
+            if view.doc.sheet_link_events.get(owner) == Some(request) || !Self::node_connected(document, owner.raw()) {
                 continue;
             }
             let Some(link) = document.get_node(*owner) else { continue };
@@ -802,11 +819,7 @@ impl Engine {
                 continue;
             }
             let Some(href) = stylesheet_href(&link).or_else(|| style_preload_href(&link)) else { continue };
-            let current = match view.base_url() {
-                Some(base) => base.join(href).ok(),
-                None => Url::parse(href).ok(),
-            };
-            if current.as_ref() != Some(url) {
+            if SheetRequest::of(&link, href, view.base_url().as_ref()).as_ref() != Some(request) {
                 continue;
             }
             let event = if *loaded { "load" } else { "error" };
@@ -818,7 +831,7 @@ impl Engine {
                     sent
                 }))
             });
-            view.doc.sheet_link_events.insert(*owner, url.clone());
+            view.doc.sheet_link_events.insert(*owner, request.clone());
             fired += 1;
             if caught.is_err() {
                 warn!(?id, "A stylesheet link listener's turn panicked; the view's script is retired");
@@ -869,21 +882,21 @@ impl Engine {
         };
         view.sheets_checked_for = Some(generation);
         for link in links.iter().chain(preloads.iter()) {
-            let url = &link.url;
-            if !view.sheet_urls_seen.insert(url.clone()) {
+            let request = &link.request;
+            if !view.sheet_urls_seen.insert(request.clone()) {
                 continue;
             }
-            info!(url = %url_for_log(url), "Fetching a stylesheet a script inserted");
+            info!(url = %url_for_log(&request.url), "Fetching a stylesheet a script inserted");
             let fetch = Self::fetch_stylesheet(
                 loader.clone(),
                 inspector.clone(),
-                referrer.get_for(url.clone(), RequestDestination::Style),
-                url.clone(),
+                referrer.get_for(request.url.clone(), RequestDestination::Style),
+                request.clone(),
                 deadline,
                 page.clone(),
             );
-            let url = url.clone();
-            view.live_sheets.push(Box::pin(async move { (url, fetch.await) }));
+            let request = request.clone();
+            view.live_sheets.push(Box::pin(async move { (request, fetch.await) }));
         }
         view.style_preloads = preloads;
         // A move past an inline sheet (or a remove and reinsert) can
@@ -896,10 +909,10 @@ impl Engine {
         }
         // New links restyle when their sheets land. Media changes already
         // took effect in the build triggered by the DOM change itself.
-        let effective = |links: &[SheetLink], fetched: &std::collections::HashMap<Url, Option<Stylesheet>>| {
+        let effective = |links: &[SheetLink], fetched: &std::collections::HashMap<SheetRequest, Option<Stylesheet>>| {
             links
                 .iter()
-                .filter(|link| fetched.get(&link.url).is_some_and(Option::is_some))
+                .filter(|link| fetched.get(&link.request).is_some_and(Option::is_some))
                 .cloned()
                 .collect::<Vec<SheetLink>>()
         };
@@ -916,16 +929,22 @@ impl Engine {
     /// fetch still out at the load's budget can finish on a live turn.
     /// `page`: the document's URL. A sheet that came from its origin, every
     /// redirect hop included, or from a `data:` URL, keeps its text for the CSSOM
-    /// (`Stylesheet::cssom_text`); another origin's does not, as no CORS
-    /// request is made for it (CSSOM §6.1 origin-clean flag).
+    /// (`Stylesheet::cssom_text`), as does one a `crossorigin` link asked for and the CORS check allowed;
+    /// another origin's does not (CSSOM §6.1 origin-clean flag). A sheet CORS or `integrity` refuses is a
+    /// failed fetch.
     pub(crate) async fn fetch_stylesheet(
         loader: Arc<ResourceLoader>,
         inspector: Arc<Inspector>,
         request: Request,
-        url: Url,
+        sheet: SheetRequest,
         deadline: tokio::time::Instant,
         page: Option<Url>,
     ) -> Option<Stylesheet> {
+        let SheetRequest { url, cors, integrity } = sheet;
+        let request = match cors {
+            Some(credentials) => script_cors::cors_request(request, credentials),
+            None => request,
+        };
         info!(url = %url_for_log(&url), "Loading external stylesheet");
         // A sheet still loading at the deadline is recorded over budget.
         let guard = inspector
@@ -933,18 +952,33 @@ impl Engine {
             .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
         match loader.fetch(request).await {
             Ok(response) => {
-                let received = guard.map(|g| g.received(&response));
+                let mut received = guard.map(|g| g.received(&response));
                 let same_origin = |u: &Url| page.as_ref().is_some_and(|p| p.origin() == u.origin());
                 // A `data:` fetch with no redirect is a basic response, so
                 // origin-clean though its origin is opaque (#1687 R1 nit 1).
                 let data = response.url.scheme() == "data" && response.redirect_chain.is_empty();
                 let origin_clean = data
                     || (same_origin(&response.url) && response.redirect_chain.iter().all(|(hop, _)| same_origin(hop)));
+                if let (Some(credentials), false, true) = (cors, data, response.ok()) {
+                    // A document with no URL has an opaque origin.
+                    let document = page.clone().or_else(|| Url::parse("about:blank").ok());
+                    if let Err(why) = script_cors::check(document.as_ref(), &response, credentials) {
+                        warn!(%why, url = %url_for_log(&url), "Stylesheet refused by the CORS check");
+                        if let Some(received) = received.take() {
+                            received.fail(FailureStage::Cors, "CORS refused");
+                        }
+                        return None;
+                    }
+                }
+                let origin_clean = origin_clean || cors.is_some();
                 if response.ok() {
-                    let text = response.text().await;
+                    let text = response.text_with_integrity(integrity.as_deref(), origin_clean).await;
                     if let Some(received) = received {
                         match &text {
                             Ok(css_text) => received.read(css_text.len()),
+                            Err(rustkit_net::NetError::Integrity(_)) => {
+                                received.fail(FailureStage::Policy, inspector::INTEGRITY_REFUSED)
+                            }
                             Err(_) => received.fail(FailureStage::Decode, "body is not UTF-8"),
                         }
                     }

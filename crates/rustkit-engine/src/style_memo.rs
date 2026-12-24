@@ -394,7 +394,7 @@ pub(crate) fn absolutize_root_font_size(style: &mut ComputedStyle, viewport: Opt
         | Length::Vmax(_)
         | Length::Min(_)
         | Length::Max(_)
-        | Length::Clamp(_)
+        | Length::Clamp(_) | Length::Round(_)
         | Length::Calc(_)) => viewport.map(|(vw, vh)| {
             other.to_px_with_viewport(INITIAL, INITIAL, INITIAL, vw, vh).max(0.0)
         }),

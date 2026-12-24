@@ -67,8 +67,8 @@ fn a_mixed_run_takes_each_character_from_its_own_face() {
         assert_eq!(run.glyphs[3].face, GlyphFace::Primary, "{list}: the space is the first available font's");
         assert!(crate::GlyphRun::freeze(&run, 0.0).is_none(), "two faces are not one run");
         let GlyphFace::Listed(number) = run.glyphs[1].face else { unreachable!() };
-        let (_, font) = rustkit_text::macos::listed_font(number).expect("held for paint");
-        assert_eq!(rustkit_text::macos::glyph_for(&font, '\u{6F22}'), Some(run.glyphs[1].glyph_id));
+        let (_, font) = rustkit_text::macos_listed::listed_font(number).expect("held for paint");
+        assert_eq!(rustkit_text::macos_listed::glyph_for(&font, '\u{6F22}'), Some(run.glyphs[1].glyph_id));
     }
 }
 
@@ -97,7 +97,7 @@ fn a_range_keeps_a_character_off_a_face_that_has_it() {
 fn an_installed_family_in_the_list_comes_before_the_systems_choice() {
     let run = shape("list-none", &[], "Helvetica, \"Hiragino Mincho ProN\"", "a\u{6F22}");
     let GlyphFace::Listed(number) = run.glyphs[1].face else { panic!("{:?}", run.glyphs[1].face) };
-    let (_, font) = rustkit_text::macos::listed_font(number).unwrap();
+    let (_, font) = rustkit_text::macos_listed::listed_font(number).unwrap();
     assert_eq!(font.family_name(), "Hiragino Mincho ProN");
 }
 
@@ -140,7 +140,8 @@ fn a_listed_apple_emoji_has_chromes_advance() {
 }
 
 /// A letter and its marks are drawn from one face: the first family that has all of them (a font
-/// with the composed letter has them), else the system's font. Widths of each character, or letter
+/// with the composed letter has them), then the system's font for the letter if it has the marks, else
+/// the run's own font, with its box for what it lacks. Widths of each character, or letter
 /// with its marks, in Chrome 148 at 20px. MarkA has `a` and `e` (1em); MarkB also `é`; MarkC (1.5em)
 /// and MarkG (1.2em) have U+0301, G also `é`; MarkD only U+0301; MarkE and MarkF U+0915, F also U+093E.
 #[test]
@@ -190,11 +191,18 @@ fn a_letter_and_its_marks_come_from_one_face() {
         ("A, C", "a\u{301}", &[30.0]),
         ("A, C", "\u{301}a", &[0.0, 20.0]),
         ("A, Helvetica", "a\u{20DD}a", &[40.0, 20.0]),
+        ("D, A", "a\u{20DD}", &[60.0]),
+        ("A, E", "\u{915}\u{302}", &[40.0]),
+        ("E", "\u{915}\u{93E}\u{302}", &[60.0]),
+        ("serif", "a\u{20DD}", &[23.33]),
+        ("serif", "1\u{20E3}", &[24.45]),
+        ("A", "e\u{361}a", &[20.0, 20.0]),
+        ("serif", "e\u{361}a", &[8.88, 8.88]),
     ] {
         let run = shape("list-marks", &faces, list, text);
         let mut widths: Vec<f32> = Vec::new();
         for (ch, glyph) in text.chars().zip(&run.glyphs) {
-            let mark = matches!(ch, '\u{301}' | '\u{302}' | '\u{93E}' | '\u{20DD}');
+            let mark = matches!(ch, '\u{301}' | '\u{302}' | '\u{361}' | '\u{93E}' | '\u{20DD}' | '\u{20E3}');
             match widths.last_mut() {
                 Some(last) if mark => *last += glyph.advance,
                 _ => widths.push(glyph.advance),
