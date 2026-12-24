@@ -285,6 +285,8 @@ mod tests {
             destination: crate::RequestDestination::Other,
             mode: None,
             csp: None,
+            container: Default::default(),
+            image_set: false,
             is_replay_proxied: false,
             user_activation: false,
         }

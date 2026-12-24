@@ -75,13 +75,15 @@ pub(crate) fn allows(csp: &Csp, directive: &str, url: &str) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct ImagePolicy {
     csp: Option<Arc<Csp>>,
+    /// The document its images are upgraded for: a policy is asked about the URL that would go out.
+    document: Option<Url>,
     /// The answers so far, under this many policies.
     known: RefCell<(usize, HashMap<String, bool>)>,
 }
 
 impl ImagePolicy {
-    pub(crate) fn new(csp: Option<Arc<Csp>>) -> Self {
-        ImagePolicy { csp, known: RefCell::default() }
+    pub(crate) fn new(csp: Option<Arc<Csp>>, document: Option<Url>) -> Self {
+        ImagePolicy { csp, document, known: RefCell::default() }
     }
 
     /// `hops`: where the image came from, when it is in the cache.
@@ -97,7 +99,12 @@ impl ImagePolicy {
         let context = CspContext::new(csp.clone());
         let Ok(parsed) = Url::parse(url) else { return false };
         let allowed = |url: &Url, redirected| context.check(RequestDestination::Image, url, redirected).is_ok();
-        let refused = !allowed(&parsed, false) || hops(&parsed).iter().any(|hop| *hop != parsed && !allowed(hop, true));
+        let asked = match self.document.as_ref().map(|page| rustkit_net::mixed_content(page, &parsed, RequestDestination::Image, false)) {
+            Some(rustkit_net::MixedContent::Upgraded(url)) => url,
+            _ => parsed.clone(),
+        };
+        let refused = !allowed(&asked, false)
+            || hops(&parsed).iter().any(|hop| *hop != parsed && *hop != asked && !allowed(hop, true));
         // Only an answer that cannot change is kept: the hops are known once the image is in.
         if refused || parsed.scheme() == "data" {
             known.1.insert(if url.len() > 256 { return refused } else { url.to_string() }, refused);
