@@ -612,6 +612,8 @@ enum Stage {
         /// The wall-clock time ([`MediaElements::wall`]) the position was last moved at
         /// while playing; None when it does not move (paused, seeking, waiting).
         clock: Option<f64>,
+        /// How long before buffered data a position still plays it (`mse::range_at`).
+        near: f64,
     },
 }
 
@@ -930,6 +932,7 @@ impl MediaElements {
             .as_array()
             .and_then(|v| Some((v.first()?.as_u64()? as u32, v.get(1)?.as_u64()? as u32)));
         let init = status["init"].as_bool().unwrap_or(false);
+        let near_now = status["near"].as_f64().unwrap_or(0.0);
         let ended = status["state"].as_str() == Some("ended");
         let Some(e) = self.elements.get_mut(&node) else {
             return false;
@@ -940,11 +943,13 @@ impl MediaElements {
             data,
             changed,
             source_ended,
+            near,
             ..
         } = &mut e.stage
         else {
             return false;
         };
+        *near = near_now;
         *source_ended = ended;
         let before = (e.state.clone(), *metadata, *data);
         let mut kinds: Vec<(&'static str, MediaState)> = Vec::new();
@@ -977,7 +982,7 @@ impl MediaElements {
             // At the end of an ended MediaSource the last frame is all there is to have:
             // HAVE_ENOUGH_DATA stays (Chrome 148 play_through: rs 4 once ended).
             let at_end = ended && buffered.last().is_some_and(|r| (t - r.1).abs() < 1e-3);
-            let covered = at_end || buffered.iter().any(|&(s, end)| s <= t + 1e-6 && t < end);
+            let covered = at_end || rustkit_media::mse::range_at(&buffered, t, near_now).is_some();
             if e.state.error.is_some() {
                 // After a decode error the readiness stays where it was.
             } else if e.state.seeking {
@@ -1355,6 +1360,7 @@ impl MediaElements {
                 clock,
                 source_ended,
                 audio,
+                near,
                 ..
             } = &mut e.stage
             else {
@@ -1384,16 +1390,11 @@ impl MediaElements {
                     continue;
                 }
             }
-            let source_ended = *source_ended;
+            let (source_ended, near) = (*source_ended, *near);
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
             let next = (t + (now - at) * rate).max(0.0);
-            let range_end = e
-                .state
-                .buffered
-                .iter()
-                .find(|&&(s, end)| s <= t + EPS && t < end)
-                .map(|r| r.1);
+            let range_end = rustkit_media::mse::range_at(&e.state.buffered, t, near).map(|r| r.1);
             let duration = e.state.duration.filter(|d| d.is_finite());
             if let (true, Some(d)) = (source_ended, duration) {
                 if next >= d - EPS && range_end.is_none_or(|end| end >= d - 1e-3) {
@@ -1761,6 +1762,7 @@ impl MediaElements {
                             presented: false,
                             source_ended: false,
                             clock: None,
+                            near: 0.0,
                         };
                         self.queue(raw, "loadstart");
                         continue;
