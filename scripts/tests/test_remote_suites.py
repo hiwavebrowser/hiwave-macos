@@ -96,6 +96,7 @@ class RemoteSuites(unittest.TestCase):
         def download(cmd):
             for job, body in logs.items():
                 d = Path(cmd[cmd.index("-D") + 1]) / ("log-mac-0" if "##RS os macOS" in body else "log-linux-0")
+                d = d.with_name("log-linux-%s" % job[-4]) if rs.PART.search(job) else d  # a part has a job of its own
                 d.mkdir(parents=True, exist_ok=True)
                 (d / (job + ".txt")).write_text(body)
             for name in "log-judge", "log-verdict":  # the workflow's two placeholders
@@ -232,9 +233,12 @@ class RemoteSuites(unittest.TestCase):
         p = rs.plan(["rustkit-css", "rustkit-net", "rustkit-engine:a", "rustkit-engine:b::c", "rustkit-css",
                      "rustkit-engine", "hiwave-app"])
         self.assertEqual([[s["id"] for s in j["suites"]] for j in p["linux"]],
-                         [["rustkit-css", "rustkit-net", "rustkit-engine-a+b-c"], ["rustkit-engine"]])
+                         [["rustkit-css", "rustkit-net", "rustkit-engine-a+b-c"], ["rustkit-engine.1of3"], ["rustkit-engine.2of3"], ["rustkit-engine.3of3"]])
+        self.assertEqual([s["part"] for j in p["linux"][1:] for s in j["suites"]], ["1/3", "2/3", "3/3"])
+        (alone,) = rs.plan(["rustkit-engine@mac"])["mac"]
+        self.assertNotIn("part", alone["suites"][0])
         self.assertEqual(p["linux"][0]["suites"][2]["filter"], "a b::c")
-        self.assertEqual([j["draws"] for j in p["linux"]], [True, True])
+        self.assertEqual([j["draws"] for j in p["linux"]], [True] * 4)
         self.assertEqual([[s["id"] for s in j["suites"]] for j in p["mac"]], [["hiwave-app"]])
         self.assertFalse(rs.plan(["rustkit-css"])["linux"][0]["draws"])
 
@@ -370,20 +374,163 @@ class RemoteSuites(unittest.TestCase):
                 ("no log", None, "no result")):
             logs = {css: good[css], **({js: text} if text else {})}
             got = self.judged(logs, both)
-            self.assertEqual(got, "RED rustkit-js: " + word, what)
-        self.assertEqual(self.judged({}, []), "RED nothing ran")
+            self.assertEqual(got, ("NO RESULT" if word == "no result" else "RED") + " rustkit-js: " + word, what)
+        self.assertEqual(self.judged({}, []), "NO RESULT nothing ran")
+        # A failure is not hidden behind a suite that has no result.
+        self.assertEqual(self.judged({js: log((HEAD, ["a"]), job=js, crate=js)}, both), "RED rustkit-css: no result; rustkit-js: 1 failed")
+
+    @mock.patch.object(rs, "PARTS", 2)
+    @mock.patch.object(rs, "not_judged", dict)  # these logs have none of the listed tests
+    def test_a_suite_in_parts_is_one_suite_and_every_listed_test_ran_in_one_of_them(self):
+        engine = "rustkit-engine"
+
+        def part(k, lists=6, names=11, bad=(), commit=HEAD, run=RUN):  # each part passes 3 tests
+            text = log((commit, list(bad)), job="%s.%dof2" % (engine, k), crate=engine, ran=("p%d" % k,), run=run)
+            return text.replace("     Running", "##RS lists %s\n##RS names %s\n     Running" % (lists, names))
+
+        crash = part(1)
+        crash = crash[:crash.index("test result")] + "process didn't exit successfully: x %s(signal: 11, SIGSEGV)\n##RS test rc=101 s=1\n" % ("t " * 9999)
+        jobs, status = rs.plan([engine])["linux"], ("hosted " + engine, HEAD)
+        for what, one, two, code, word in (
+                ("all ran", part(1), part(2), 0, "green"),
+                ("one between the parts", part(1, 7), part(2, 7), 1, "the parts ran 6 tests, the list has 7"),
+                ("one in both parts", part(1, 5), part(2, 5), 1, "the parts ran 6 tests, the list has 5"),
+                ("two lists", part(1, 6), part(2, 7), 1, "the parts ran 6 tests, the list has 6 and 7"),
+                ("no list", part(1), part(2).replace("##RS lists 6\n", ""), 1, "the parts ran 6 tests, the list has 6 and none"),
+                ("two lists of one length", part(1), part(2, names=12), 1, "the parts had different lists of 6 tests"),
+                ("one failed", part(1), part(2, 7, bad=["a"]), 1, "1 failed"),
+                ("one crashed", crash, part(2), 1, "the parts ran 3 tests, the list has 6"),
+                ("one does not end", part(1)[:part(1).index("test result")], part(2), 2, "timed out"),
+                ("a part is lost", part(1), None, 2, None),
+                ("a part is of another run", part(1), part(2, run="778"), 2, None),
+                ("a part is of another commit", part(1), part(2, commit=OTHER), 2, None),
+                ("the same part twice", part(1), part(1), 2, None)):
+            logs = {"%s.%dof2" % (engine, n): t for n, t in ((1, one), (2, two)) if t}
+            got, text = self.run_main(["b", engine], logs, jobs=("linux-1 a", "linux-2 b"))
+            self.assertEqual(got, code, what + "\n" + text)
+            self.assertEqual(self.posted, {status: ("success" if code == 0 else "failure", word)} if word else {}, what)
+            self.assertEqual(self.judged(logs, jobs), "green " + engine if code == 0 else
+                             "RED %s: %s" % (engine, word) if word else "NO RESULT %s: no result" % engine, what)
+            self.assertLess(len(text), 9000, what)
+            if what == "one crashed":
+                self.assertIn("process didn't exit successfully", text)
+                self.assertIn("SIGSEGV", text)
+        self.assertEqual(self.run_main(["--attach", RUN], {engine + ".1of2": part(1)}, jobs=("linux-1", "linux-2"))[0], 2)
+
+    @mock.patch.object(rs, "not_judged", dict)
+    def test_a_test_that_skipped_itself_is_no_pass(self):
+        crate = "rustkit-renderer"
+        no_gpu, other = "SKIP: no GPU adapter", "SKIP: no cached EasyList/EasyPrivacy on this machine"
+
+        def body(why, system="Linux", ran=("a", "b", "c"), job=crate, filters=""):
+            text = log((HEAD, []), job=job, crate=crate, system=system, ran=ran, filters=filters)
+            return text.replace("test result", "##RS skipped a %s\ntest result" % why)
+        for system, why, code, said in (("Linux", no_gpu, 1, "1 tests found no GPU and skipped themselves"), ("macOS", no_gpu, 0, "green"),
+                                        ("Linux", other, 0, "green"), ("Linux", "Skipping test: no engine (NoAdapter)", 1, "1 tests found no GPU and skipped themselves")):
+            job = crate + ("@linux" if system == "Linux" else "")
+            got, text = self.run_main(["b", job], {rs.item(job)[1]["id"]: body(why, system, job=rs.item(job)[1]["id"])},
+                                      jobs=("linux-0 a" if system == "Linux" else "mac-0 a",))
+            self.assertEqual(got, code, text)
+            self.assertIn(": 2 passed, 0 failed", text)
+            self.assertIn("SKIPPED THEMSELVES, not counted as passed: 1 tests: a (%s)" % why, text)
+            self.assertEqual([v[1] for v in self.posted.values()], [said])
+        # The only test of a filter skipped itself: nothing was judged.
+        job = rs.item("rustkit-css:a")[1]["id"]
+        text = log((HEAD, []), job=job, ran=("a",), filters="a").replace("test result", "##RS skipped a %s\ntest result" % other)
+        self.assertEqual(self.run_main(["b", "rustkit-css:a"], {job: text})[0], 2)
+
+    def test_the_workflow_logs_the_skips_and_no_other_output_of_passed_tests(self):
+        lines = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8").splitlines()
+        at = next(i for i, l in enumerate(lines) if l.strip() == "SKIPS: >-")
+        program = " ".join(l.strip() for l in lines[at + 1:at + 3])
+        said = ("running 4 tests\ntest m::a ... ok\ntest m::b ... ok\ntest m::c ... FAILED\ntest m::d ... ok\n\nsuccesses:\n\n"
+                "---- m::a stdout ----\nSKIPPED canvas_gpu: no GPU adapter\n\n---- m::b stdout ----\nlayout-skipped 4, chatter\n\n"
+                "---- m::d stdout ----\nHIWAVE_GC_POLICY is set: skipped (x)\n\n\nsuccesses:\n    m::a\n    m::b\n    m::d\n\n"
+                "failures:\n\n---- m::c stdout ----\nSKIP: said by a failed test\nboom\n\nfailures:\n    m::c\n\n"
+                "test result: FAILED. 3 passed; 1 failed; 0 ignored\n")
+        got = subprocess.run(["perl", "-ne", program], input=said, capture_output=True, text=True)
+        self.assertEqual((got.returncode, got.stderr), (0, ""))
+        self.assertEqual(got.stdout, "running 4 tests\ntest m::a ... ok\ntest m::b ... ok\ntest m::c ... FAILED\ntest m::d ... ok\n\n"
+                         "##RS skipped m::a SKIPPED canvas_gpu: no GPU adapter\n##RS skipped m::d HIWAVE_GC_POLICY is set: skipped (x)\n"
+                         + said[said.index("failures:"):])
+
+    def workflow_step(self):
+        """(the shell of the workflow's Run step, {the programs in its env})"""
+        lines = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8").splitlines()
+        lines = lines[next(i for i, l in enumerate(lines) if l == "      - name: Run"):]
+
+        def block(head):
+            at = next(i for i, l in enumerate(lines) if l.strip() == head)
+            deep = len(lines[at]) - len(lines[at].lstrip()) + 2
+            end = next(i for i in range(at + 1, len(lines)) if lines[i].strip() and not lines[i].startswith(" " * deep))
+            return [line[deep:] for line in lines[at + 1:end]]
+        return "\n".join(block("run: |")), {name: " ".join(block(name + ": >-")) for name in ("GUARD", "SKIPS")}
+
+    def test_a_suite_past_its_limit_is_stopped_and_names_the_tests_that_ran(self):
+        shell, programs = self.workflow_step()
+        self.assertIn("stop=$((SECONDS + 55 * 60))", shell)
+        cargo = """#!/bin/bash
+case "$*" in *--no-run*) exit 0;; *--list*) for t in a b c d e f g h i j k l; do echo "m::$t: test"; done;;
+*) echo '     Running unittests src/lib.rs (x)'; echo 'test m::a ... ok'; echo 'test m::c ... FAILED'; [ -z "$SLOW" ] || echo "test m::d has been running for over 60 seconds"
+   [ -z "$FLOOD" ] || yes chatter | head -200; [ -z "$DONE" ] || exit 0; sleep 60 & sleep 60;; esac"""
+        two = {"TIME": "2", "SLOW": ""}
+        full = "MemTotal: 16000000 kB\nMemAvailable: %d kB\nSwapTotal: 4000000 kB\nSwapFree: %d kB\n"
+        for what, env, why, running in (
+                ("its time is over", two, "timed out", "m::b m::d m::e"),
+                ("a test cargo called slow comes first", dict(two, SLOW="1"), "timed out", "m::d"),
+                ("the machine is full", {"TIME": "50", "MEM": full % (900000, 200000)}, "out of memory", "m::b m::d m::e"),
+                ("the memory is full and the swap is not", dict(two, MEM=full % (900000, 3000000)), "timed out", "m::b m::d m::e"),
+                ("a test writes without end", {"TIME": "50", "FLOOD": "1", "MEM": full % (9000000, 0)}, "too much output", "m::b m::d m::e"),
+                ("it ends by itself", {"TIME": "50", "DONE": "1", "MEM": full % (9000000, 0)}, None, None)):
+            with tempfile.TemporaryDirectory() as d:
+                for name, text in (("git", "#!/bin/bash"), ("nproc", "#!/bin/bash\necho 3"), ("cargo", cargo)):
+                    (Path(d) / name).write_text(text + "\n")
+                    (Path(d) / name).chmod(0o755)
+                (Path(d) / "mem").write_text(env.get("MEM", ""))
+                job = {"id": "x", "suites": [{"id": "rustkit-css", "crate": "rustkit-css", "args": "", "filter": "", "part": None}]}
+                got = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", shell.replace("55 * 60", env["TIME"])], cwd=d, capture_output=True, text=True, timeout=30,
+                    env={"PATH": d + ":/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin", "RUNNER_TEMP": d, "JOB": json.dumps(job), "RED": "", "SHA": HEAD, "OLD": "200001010000",
+                         "GITHUB_RUN_ID": RUN, "RUNNER_OS": "Linux", "GITHUB_STEP_SUMMARY": "/dev/null", "MEMINFO": d + "/mem",
+                         "SLOW": env.get("SLOW", ""), "FLOOD": env.get("FLOOD", ""), "DONE": env.get("DONE", ""),
+                         **programs, "GUARD": programs["GUARD"].replace("3e8", "1000")})
+                self.assertEqual(got.returncode, 0, got.stderr)
+                code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": (Path(d) / "out" / "rustkit-css.txt").read_text()})
+                self.assertEqual("##RS memory and swap least" in got.stdout, "MEM" in env, what)
+            if why:
+                self.assertEqual(self.posted, {("hosted rustkit-css", HEAD): ("failure", "%s; running then: %s" % (why, running))}, what + text)
+                self.assertEqual(code, 2, text)
+                self.assertIn("    FAILED m::c\n    STOPPED, %s; running then: %s\n" % (why, running), text)
+            else:
+                self.assertNotIn("STOPPED", text)
+
+    def test_the_workflow_gives_each_listed_name_to_one_part(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8")
+        (names,) = [l for l in workflow.splitlines() if l.strip().startswith("read -ra filter <<<") and "/list" in l]
+        count = "\n".join(l.partition(" | tee")[0] for l in workflow.splitlines() if 'echo "##RS lists' in l or 'echo "##RS names' in l)
+        with tempfile.TemporaryDirectory() as d:
+            # web_storage.rs has a test with two #[test] lines: the program lists it twice, and runs it twice when asked once.
+            (Path(d) / "list").write_text("a: test\nb::c: test\nb::c: test\nd: test\ne: test\n\n5 tests, 0 benchmarks\n")
+            sums = set()
+            for part, want in (("1/2", "a d"), ("2/2", "b::c e"), ("2/3", "b::c")):
+                got = subprocess.run(["bash", "-c", '%s\n%s\necho "${filter[*]}"' % (count, names)], capture_output=True, text=True,
+                                     env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": d, "PART": part})
+                self.assertRegex(got.stdout, r"\A##RS lists 5\n##RS names \d+\n%s\n\Z" % want, got.stderr)
+                sums.add(got.stdout.splitlines()[1])
+            self.assertEqual(len(sums), 1)
 
     def test_the_last_job_knows_the_list_the_filters_and_the_red_proof(self):
         crate = "rustkit-layout"
         listed = sorted(rs.not_judged()[crate])[:2]
         jobs = rs.plan([crate])["linux"]
-        self.assertEqual(self.judged({crate: log((HEAD, listed), job=crate, crate=crate)}, jobs), "green " + crate)
+        self.assertEqual(self.judged({crate: log((HEAD, listed), job=crate, crate=crate)}, jobs),
+                         "green rustkit-layout (2 known Linux failures not judged, 13 listed tests did not run)")
         self.assertEqual(self.judged({crate: log((HEAD, listed + ["mine"]), job=crate, crate=crate)}, jobs),
-                         "RED rustkit-layout: 1 failed")
+                         "RED rustkit-layout: 1 failed (2 known Linux failures not judged, 13 listed tests did not run)")
         jobs = rs.plan([crate + ":mine"])["linux"]
         job = jobs[0]["suites"][0]["id"]
         one = lambda *c, ran=("mine",): {job: log(*c, job=job, crate=crate, filters="mine", ran=ran)}  # noqa: E731
-        self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs), "RED %s: no test judged" % job)
+        self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs), "NO RESULT %s: no test judged" % job)
         two = rs.plan([crate + ":mine", crate + ":other"])["linux"]
         name = two[0]["suites"][0]["id"]
         text = log((HEAD, []), job=name, crate=crate, filters="mine", ran=("mine",))
@@ -391,6 +538,17 @@ class RemoteSuites(unittest.TestCase):
         self.assertEqual(self.judged(one((RED, ["mine"]), (HEAD, [])), jobs, RED), "green " + job)
         self.assertEqual(self.judged(one((RED, []), (HEAD, [])), jobs, RED),
                          "RED %s: red-then-green not proven" % job)
+
+    def test_the_last_jobs_name_has_room_for_every_suite(self):
+        crates = ["rustkit-" + c for c in ("layout", "engine", "renderer", "bindings")]
+        with mock.patch.object(rs, "not_judged", lambda: {c: {"m::a": True, "m::b": True} for c in crates}):
+            for n, bad, want in (
+                    (4, ["mine"], "RED (8 listed tests not judged) " + "; ".join("%s: 1 failed" % c for c in crates)),
+                    (4, [], "green (8 listed tests not judged) " + ", ".join(crates)),
+                    (1, ["mine"], "RED rustkit-layout: 1 failed (1 known Linux failure not judged, 1 listed test did not run)")):
+                logs = {c: log((HEAD, ["m::a"] + bad), job=c, crate=c) for c in crates[:n]}
+                jobs = [{"suites": [{"id": c, "filter": ""} for c in crates[:n]]}]
+                self.assertEqual(self.judged(logs, jobs), want)
 
     def test_the_verdict_jobs_are_no_suites_of_the_run(self):
         jobs = {"linux-0 rustkit-css": "success", "judge": "success", "VERDICT x": "failure"}
@@ -408,6 +566,27 @@ class RemoteSuites(unittest.TestCase):
             body = logs[css]
             self.assertEqual(self.run_main(["b", css], {css: body[:body.index(cut)]})[0], 2)
             self.assertEqual(self.posted, said)
+
+    def test_a_verdict_says_how_many_listed_tests_failed_or_did_not_run(self):
+        crate, a, b = "rustkit-layout", "m::a", "m::b"
+        whole = log((HEAD, [a, b]), job=crate, crate=crate)
+        ignored = whole.replace("test m::b ... FAILED", "test m::b ... ignored, why").replace("2 failed; 0 ignored", "1 failed; 1 ignored")
+        itself = log((HEAD, [a]), job=crate, crate=crate, ran=("t", b)).replace("##RS test", "##RS skipped m::b no font\n##RS test")
+        one, none = "1 known Linux failure not judged", "1 listed test did not run"
+        for what, text, said in (
+                ("both failed", whole, "green; 2 known Linux failures not judged"),
+                ("one passed", log((HEAD, [a]), job=crate, crate=crate, ran=("t", b)), "green; " + one),
+                ("both passed", log((HEAD, []), job=crate, crate=crate, ran=("t", a, b)), "green"),
+                ("one is not there", log((HEAD, [a]), job=crate, crate=crate), "green; %s, %s" % (one, none)),
+                ("one is ignored", ignored, "green; %s, %s" % (one, none)),
+                ("one skipped itself", itself, "green; %s, %s" % (one, none)),
+                ("neither is there", log((HEAD, []), job=crate, crate=crate), "green; 2 listed tests did not run"),
+                ("another failed too", log((HEAD, [a, b, "c"]), job=crate, crate=crate), "1 failed; 2 known Linux failures not judged"),
+                ("only what the filter asks for", log((HEAD, []), job=crate, crate=crate, filters="t"), "green"),
+                ("macOS has no list", log((HEAD, []), job=crate, crate=crate, system="macOS"), "green")):
+            with mock.patch.object(rs, "not_judged", lambda: {crate: {a: True, b: False}}):
+                self.run_main(["b", crate], {crate: text})
+            self.assertEqual([d for _, d in self.posted.values()], [said], what)
 
     def test_a_status_names_the_tests_and_the_system(self):
         name = lambda f="", system="Linux": rs.status_name(log((HEAD, []), filters=f, system=system))  # noqa: E731

@@ -100,6 +100,9 @@ pub enum IpcMessage {
     OpenCommandPalette,
     CloseCommandPalette,
 
+    /// Delete the crash reports saved on this computer (CRASH-REPORTS).
+    DeleteCrashReports,
+
     // Shield (ad blocking)
     GetShieldStats,
     ToggleShield {

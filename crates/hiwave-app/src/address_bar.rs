@@ -198,6 +198,8 @@ pub(crate) fn page_update_events(view: &webview_rustkit::RustKitView, own_tab: O
             out.push(UserEvent::UpdateUrl(url.clone()));
             out.push(UserEvent::UpdateActiveTabUrl(url));
         }
+    }
+    if updates.history {
         out.push(UserEvent::NavigationStateChanged { can_go_back: view.can_go_back(), can_go_forward: view.can_go_forward() });
     }
     if let Some(title) = updates.title.filter(|_| own_tab.is_none()) {

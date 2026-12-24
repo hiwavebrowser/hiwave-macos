@@ -3098,6 +3098,49 @@
             font-weight: 600;
         }
 
+        /* The notices under the toolbar, one below the other when more than one shows. */
+        .toolbar-notices {
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 12px;
+            right: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            z-index: 229;
+        }
+
+        /* After a crash: a bar under the toolbar, never modal. */
+        .crash-notice {
+            max-width: 640px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+            color: var(--text-primary);
+            font-size: 13px;
+        }
+
+        .crash-notice button {
+            padding: 5px 10px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+
+        .crash-notice button:hover {
+            border-color: var(--accent);
+        }
+
         /* The shown site is excepted: the shield lets everything through here. */
         .shield-btn.site-allowed {
             background: rgba(245, 158, 11, 0.12);
@@ -3132,10 +3175,6 @@
 
         /* The saved cookies are in use elsewhere: a bar under the toolbar, never modal. */
         .cookie-notice {
-            position: absolute;
-            top: calc(100% + 6px);
-            left: 50%;
-            transform: translateX(-50%);
             max-width: 640px;
             display: flex;
             align-items: center;
@@ -3147,7 +3186,6 @@
             box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
             color: var(--text-primary);
             font-size: 13px;
-            z-index: 228;
         }
 
         .cookie-notice button {
@@ -3876,9 +3914,17 @@
             </div>
 
             <div class="loading-indicator" id="loadingIndicator"></div>
-            <div class="cookie-notice hidden" id="cookieNotice" role="status">
-                <span id="cookieNoticeText"></span>
-                <button type="button" id="cookieNoticeClose" aria-label="Close">&times;</button>
+            <div class="toolbar-notices">
+                <div class="crash-notice hidden" id="crashNotice" role="status">
+                    <span id="crashNoticeText"></span>
+                    <button type="button" id="crashNoticeShow">Show report</button>
+                    <button type="button" id="crashNoticeDelete">Delete</button>
+                    <button type="button" id="crashNoticeClose" aria-label="Close">&times;</button>
+                </div>
+                <div class="cookie-notice hidden" id="cookieNotice" role="status">
+                    <span id="cookieNoticeText"></span>
+                    <button type="button" id="cookieNoticeClose" aria-label="Close">&times;</button>
+                </div>
             </div>
         </div>
 
@@ -6304,6 +6350,26 @@
                 }
             },
 
+            // HiWave crashed since the last start, or a report could not be deleted ('failed').
+            showCrashNotice: function(what) {
+                const bar = document.getElementById('crashNotice');
+                if (!bar || !what) return;
+                document.getElementById('crashNoticeText').textContent = what === 'failed'
+                    ? 'The crash report could not be deleted.'
+                    : 'HiWave ran into a problem last time. A report was saved on this computer only.';
+                if (bar.classList.contains('hidden')) {
+                    bar.classList.remove('hidden');
+                    expandChromePanel();
+                }
+            },
+
+            hideCrashNotice: function() {
+                const bar = document.getElementById('crashNotice');
+                if (!bar || bar.classList.contains('hidden')) return;
+                bar.classList.add('hidden');
+                collapseChromePanel();
+            },
+
             // Another HiWave has the saved cookies ('held'), or let go of them after that was shown
             // ('free').
             showCookieNotice: function(what) {
@@ -6621,6 +6687,7 @@
                 history: v => hiwaveChrome.updateHistory(v),
                 downloads: v => hiwaveChrome.updateDownloads(v),
                 blocklist: v => hiwaveChrome.updateBlocklist(v),
+                crash: v => hiwaveChrome.showCrashNotice(v),
                 cookies: v => hiwaveChrome.showCookieNotice(v),
             };
             const STATE_MIN_INTERVAL_MS = 200;
@@ -6799,6 +6866,21 @@
 
         document.getElementById('refreshBtn').addEventListener('click', () => {
             sendIpc('reload');
+        });
+
+        document.getElementById('crashNoticeShow').addEventListener('click', (event) => {
+            event.stopPropagation();
+            sendIpc('create_tab', { url: 'hiwave://crash-report' });
+            hiwaveChrome.hideCrashNotice();
+        });
+        document.getElementById('crashNoticeDelete').addEventListener('click', (event) => {
+            event.stopPropagation();
+            sendIpc('delete_crash_reports');
+            hiwaveChrome.hideCrashNotice();
+        });
+        document.getElementById('crashNoticeClose').addEventListener('click', (event) => {
+            event.stopPropagation();
+            hiwaveChrome.hideCrashNotice();
         });
 
         // Shield button: the per-site panel (the global switch is in it, and in the sidebar).

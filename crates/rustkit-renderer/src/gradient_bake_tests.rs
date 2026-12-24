@@ -299,6 +299,43 @@ fn gradient_bake_paints_in_list_order_under_and_over_its_neighbours() {
     assert_eq!(r.last_frame_stats().gradient_bakes, 1);
 }
 
+/// Gradients side by side (a repeated background) are drawn in one pass, in list order.
+#[test]
+fn gradient_bake_gradients_that_touch_share_a_pass() {
+    let gpu = gpu_or_skip!();
+    let tile = |k: usize| {
+        let at = Rect::new((k % 20) as f32 * 20.0, (k / 20) as f32 * 20.0, 20.0, 20.0);
+        lin(at, 90.0, opaque(), false, 0.0)
+    };
+    let mut list: Vec<DisplayCommand> = (0..300).map(tile).collect();
+    let mut r = renderer(&gpu, false);
+    r.passes.take();
+    let got = draw(&gpu, &mut r, &list, (0.0, 0.0));
+    assert_eq!(r.passes.take(), 1, "300 tiles side by side");
+    let (n, most) = diff(&reference(&gpu, &list, (0.0, 0.0)), &got);
+    assert!(n == 0, "{n} pixels differ from the quads' frame, by up to {most}");
+    // Over and under images, text and other gradients.
+    list.extend([
+        image(30.0, 30.0, 80.0, 80.0),
+        lin(Rect::new(50.0, 50.0, 200.0, 100.0), 90.0, translucent(), false, 0.0),
+        lin(Rect::new(90.0, 20.0, 60.0, 200.0), 180.0, opaque(), false, 0.0),
+        image(100.0, 60.0, 30.0, 30.0),
+        text("text", 100.0, 150.0, c(255, 255, 255, 1.0)),
+        lin(Rect::new(80.0, 140.0, 40.0, 40.0), 90.0, opaque(), false, 0.0),
+        fill(200.0, 180.0, 60.0, 60.0, c(10, 200, 10, 1.0)),
+        lin(Rect::new(220.0, 200.0, 60.0, 60.0), 90.0, opaque(), false, 0.0),
+        fill(240.0, 220.0, 20.0, 60.0, c(10, 10, 200, 0.5)),
+        DisplayCommand::PushClipRounded { rect: Rect::new(300.0, 100.0, 80.0, 80.0), radius: BorderRadius::uniform(30.0) },
+        lin(Rect::new(300.0, 100.0, 40.0, 80.0), 180.0, opaque(), false, 0.0),
+        lin(Rect::new(340.0, 100.0, 40.0, 80.0), 180.0, opaque(), false, 0.0),
+        fill(330.0, 130.0, 20.0, 20.0, c(255, 255, 255, 1.0)),
+        DisplayCommand::PopClip,
+    ]);
+    let got = draw(&gpu, &mut r, &list, (0.0, 0.0));
+    let past = past(&reference(&gpu, &list, (0.0, 0.0)), &got, 1);
+    assert!(past == 0, "{past} pixels differ from the quads' frame");
+}
+
 // ---- 4. The bake does not depend on the scroll offset; long thin gradients tile ----
 
 #[test]

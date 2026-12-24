@@ -80,6 +80,14 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::OpenCommandPalette => handle_open_command_palette(state),
         IpcMessage::CloseCommandPalette => handle_close_command_palette(state),
 
+        IpcMessage::DeleteCrashReports => {
+            let Ok(s) = state.lock() else { return IpcResponse::error("Failed to lock state") };
+            match hiwave_crash::Reports::open(&crate::crash_reports::dir(&s.config.data_dir)).delete_all() {
+                Ok(()) => IpcResponse::success(serde_json::json!({ "deleted": true })),
+                Err(e) => IpcResponse::error(format!("Failed to delete crash reports: {e}")),
+            }
+        }
+
         // Shield commands
         IpcMessage::GetShieldStats => handle_get_shield_stats(state),
         IpcMessage::ToggleShield { enabled } => handle_toggle_shield(state, enabled),

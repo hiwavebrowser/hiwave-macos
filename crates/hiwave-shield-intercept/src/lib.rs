@@ -316,6 +316,25 @@ static READY: AtomicBool = AtomicBool::new(false);
 /// The worker builds its engine naming matched rules (see [`name_matched_rules`]).
 static NAME_RULES: AtomicBool = AtomicBool::new(false);
 
+/// The shield's curated script filters for a document's URL (`hiwave_shield::script_filters`),
+/// as the engine asks for them; none while `switch` (the shield's on/off) is
+/// off, or on a site in `exceptions`.
+pub fn script_filter(
+    switch: Option<Arc<AtomicBool>>,
+    exceptions: Option<SiteExceptions>,
+) -> Arc<dyn Fn(&Url) -> Vec<String> + Send + Sync> {
+    Arc::new(move |url: &Url| {
+        // The user allowed the page's site: its scripts run as its requests go through.
+        if exceptions.as_ref().is_some_and(|sites| sites.allows_page(url)) {
+            return Vec::new();
+        }
+        if switch.as_ref().is_some_and(|on| !on.load(Ordering::Relaxed)) {
+            return Vec::new();
+        }
+        hiwave_shield::script_filters::for_url(url)
+    })
+}
+
 /// Build the filter engine so a block names its rule and list (the event
 /// log's `failure.blocked_by`). The rule text costs about 9 MB, so only a
 /// tool that reports it asks (parity-capture `--shield`); call it before
@@ -570,6 +589,7 @@ mod tests {
             mode: None,
             container: Default::default(),
             image_set: false,
+            blob: None,
             is_replay_proxied: false,
             user_activation: false,
         }
@@ -930,6 +950,23 @@ mod tests {
         exceptions.add("itv.co.uk");
         exceptions.remove("bbc.co.uk");
         assert!(blocked(&handler, tracker, RequestDestination::Script, "https://www.bbc.co.uk/news"));
+    }
+
+    /// An excepted site gets no script filter: the shield is off for the page as a whole. The list and the
+    /// switch are the app's own, so the next page follows an edit of either.
+    #[test]
+    fn a_page_on_an_excepted_site_has_no_script_filter() {
+        let (switch, exceptions) = (Arc::new(AtomicBool::new(true)), SiteExceptions::from_sites(["example.com"]));
+        let filter = script_filter(Some(switch.clone()), Some(exceptions.clone()));
+        let filtered = |url: &str| !filter(&Url::parse(url).unwrap()).is_empty();
+        let (page, news) = ("https://www.yahoo.com/", "https://news.yahoo.com/story");
+        assert!(filtered(page) && filtered(news), "another site's exception changes nothing");
+        exceptions.add("yahoo.com");
+        assert!(!filtered(page) && !filtered(news), "excepted, subdomains too");
+        exceptions.remove("yahoo.com");
+        assert!(filtered(page), "no longer excepted");
+        switch.store(false, Ordering::Relaxed);
+        assert!(!filtered(page), "the shield is off");
     }
 
     /// The hook travels through rustkit-net's interceptor to the shield handler.
