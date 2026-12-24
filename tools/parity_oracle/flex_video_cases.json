@@ -99,6 +99,11 @@
    "name": "row-ratio-padding",
    "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;align-items:flex-start}#v{flex:1;aspect-ratio:4;padding:5px 10px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
    "chrome_boxes": "r:0:0:600:155 v:0:0:600:155"
+  },
+  {
+   "name": "row-ratio-auto",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{flex:1;aspect-ratio:auto 2}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:300 v:0:0:600:300"
   }
  ],
  "chrome": "148.0.7778.216"
