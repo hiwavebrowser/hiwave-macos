@@ -970,6 +970,36 @@ mod tests {
     }
 
     #[test]
+    fn a_page_reaches_the_budget_only_with_many_large_outlines() {
+        // A round shape with a wavy edge, `side` px wide.
+        let blob = |side: f32| {
+            let at = |k: usize, r: f32| {
+                let angle = k as f32 * std::f32::consts::PI / 12.0;
+                ((0.5 + r * angle.cos()) * side, (0.5 + r * angle.sin()) * side)
+            };
+            let curve = |k: usize| Segment::Cubic(at(3 * k + 1, 0.5), at(3 * k + 2, 0.45), at(3 * k + 3, 0.48));
+            let outline = std::iter::once(Segment::Line(at(0, 0.48))).chain((0..8).map(curve)).collect();
+            PathShape::new(vec![outline], false, false).expect("a shape")
+        };
+        // At its full size: whatever else the page draws, or this many when it opens and this many that change in
+        // every frame.
+        for (side, always, at_once, every_frame) in [
+            (24.0, true, 6_000, 700),
+            (100.0, true, 1_100, 140),
+            (200.0, true, 500, 60),
+            (400.0, false, 250, 30),
+            (800.0, false, 120, 15),
+            (1200.0, false, 80, 10),
+        ] {
+            let mut masks = PathMasks::default();
+            masks.mask(&blob(side), PLAIN, VIEW).expect("drawn");
+            let cost = masks.work.spent;
+            assert_eq!((cost <= WORK_FLOOR, masks.work.rough), (always, 0), "{side} px: {cost}");
+            assert!(cost * at_once <= WORK_SAVED && cost * every_frame <= WORK_PER_FRAME, "{side} px: {cost}");
+        }
+    }
+
+    #[test]
     fn a_tile_no_line_crosses_is_what_its_pixels_are() {
         let mut seed = 7u32;
         let mut random = |below: u32| {
