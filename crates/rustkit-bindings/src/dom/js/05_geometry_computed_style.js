@@ -122,7 +122,8 @@
         'clip-path': 'none', 'column-count': 'auto', 'column-gap': 'normal', 'container': 'none',
         'container-name': 'none', 'container-type': 'normal', 'cursor': 'auto', 'filter': 'none', 'flex': '0 1 auto',
         'flex-basis': 'auto', 'flex-flow': 'row nowrap', 'flex-grow': '0', 'flex-shrink': '1',
-        'flex-wrap': 'nowrap', 'font': '16px Times', 'gap': 'normal', 'grid-area': 'auto',
+        'flex-wrap': 'nowrap', 'font': '16px Times', 'font-optical-sizing': 'auto', 'font-stretch': '100%',
+        'font-variation-settings': 'normal', 'gap': 'normal', 'grid-area': 'auto',
         'grid-auto-columns': 'auto', 'grid-auto-flow': 'row', 'grid-auto-rows': 'auto',
         'grid-column': 'auto', 'grid-column-end': 'auto', 'grid-column-start': 'auto',
         'grid-row': 'auto', 'grid-row-end': 'auto', 'grid-row-start': 'auto',
@@ -215,7 +216,7 @@
         if (name === 'border-color' || name === 'overflow') return /\s/.test(t.replace(/\([^)]*\)/g, ''));
         if (name === 'vertical-align') return /[0-9]/.test(t);
         if (name === 'aspect-ratio') return t.indexOf('/') < 0 && t.indexOf('.') >= 0;
-        return name === 'flex-flow' || name === 'background-position-x' || name === 'background-position-y';
+        return name === 'background-position-x' || name === 'background-position-y';
     }
     var LOSSY_LONGHANDS = {
         'transition': ['transition-property', 'transition-duration', 'transition-delay', 'transition-timing-function'],
@@ -370,6 +371,8 @@
                 // animation or transition) reads the engine's row: the
                 // animation is above the inline text in the cascade.
                 if (slot && N.animated(slot.gen, slot.id, name)) continue;
+                // The published rows are the whole answer: the text may be `initial` or in another order.
+                if (raw && !stale && (name === 'font-variation-settings' || name === 'font-stretch' || name === 'font-optical-sizing')) continue;
                 if (name === 'opacity') {
                     // #861: a plain value is seen at once, as a number in 0..1.
                     // What needs the cascade (`calc()`, `var()`, `inherit`) or
@@ -396,7 +399,8 @@
     }
     // What a pseudo-element reads: its own cascaded rows, or, with no rule
     // that set `content`, the initial values and what it inherits.
-    var INHERITED = ['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing',
+    var INHERITED = ['color', 'font-family', 'font-optical-sizing', 'font-size', 'font-stretch', 'font-style',
+        'font-variation-settings', 'font-weight', 'letter-spacing',
         'line-height', 'text-align', 'text-transform', 'visibility', 'white-space'];
     function pseudoMap(m, own, pseudo) {
         var isBox = pseudo === '::before' || pseudo === '::after';
@@ -510,17 +514,19 @@
             } });
         Object.defineProperty(decl, 'length', { configurable: true, enumerable: false,
             get: function () { return names().length; } });
-        return new Proxy(decl, {
+        return new Proxy(decl, styleTraps({
             get: function (t, p, r) {
                 if (typeof p !== 'string') return Reflect.get(t, p, r);
                 var c0 = p.charCodeAt(0);
                 if (c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p)) return names()[+p];
-                if (p in t) return Reflect.get(t, p, r);
+                // `cssFloat` is on the prototype too (STYLE-IN); read it here as before.
+                if (p === 'cssFloat') return mapOf('style')['float'] || '';
+                if (p in t && (STYLE_NAMES[p] === undefined || !styleNamed(t, p))) return Reflect.get(t, p, r);
                 var n = p.indexOf('--') === 0 ? p : kebab(p).replace(/^webkit-/, '-webkit-');
-                return p === 'cssFloat' ? (mapOf('style')['float'] || '') : read(n);
+                return read(n);
             },
-            set: function (t, p) { if (typeof p === 'string' && !(p in t)) ro(); return false; }
-        });
+            set: function (t, p) { if (typeof p === 'string' && (STYLE_NAMES[p] !== undefined || !(p in t))) ro(); return false; }
+        }, function () { return names().length; }, function (t, i) { return names()[i]; }, true));
     }
     g.getComputedStyle = function getComputedStyle(el, pseudo) {
         if (!el || el.nodeType !== 1) {

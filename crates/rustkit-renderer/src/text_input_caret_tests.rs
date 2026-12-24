@@ -114,8 +114,10 @@ fn install_subset_family() -> bool {
     let face = |data: Arc<Vec<u8>>| rustkit_text::webfonts::WebFontFace {
         family: "SubsetSans".to_string(),
         weight: 400,
+        weights: None,
+        stretches: None,
+        variations: Vec::new(),
         italic: false,
-        range: Default::default(),
         data,
         unicode_range: Vec::new(),
     };

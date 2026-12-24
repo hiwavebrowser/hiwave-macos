@@ -31,7 +31,9 @@ fn install(faces: &[(&str, &str)]) {
             family: family.to_string(),
             weight: 400,
             italic: false,
-            range: Default::default(),
+            weights: None,
+            stretches: None,
+            variations: Vec::new(),
             // Each subset is a file of its own.
             data: if family == "Cjk" {
                 let mut file = cjk.to_vec();

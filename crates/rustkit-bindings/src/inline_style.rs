@@ -214,7 +214,7 @@ pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
             }
             None => (value.into_iter().collect(), false),
         };
-        if name.is_empty() || value.is_empty() || has_bad_url(&value) {
+        if name.is_empty() || value.is_empty() || refused(&name, &value) {
             continue;
         }
         all.push(Decl { name, value, important });
@@ -314,7 +314,7 @@ pub(crate) fn set_property(decls: &[Decl], name: &str, value: &str, priority: &s
     if value.is_empty() {
         return remove_property(decls, &name).1;
     }
-    if has_bad_url(value) {
+    if refused(&name, value) {
         return None;
     }
     let important = priority.to_lowercase() == "important";
@@ -342,6 +342,12 @@ pub(crate) fn remove_property(decls: &[Decl], name: &str) -> (String, Option<Vec
         return (old, None);
     }
     (old, Some(kept))
+}
+
+/// Whether a declaration is dropped as it is written: a bad url in any property, or a font axis
+/// property whose value the engine would not take either.
+fn refused(name: &str, value: &str) -> bool {
+    has_bad_url(value) || rustkit_css::font_options::is_invalid(name, value)
 }
 
 // ---- The bad-url rule: CSS Syntax 3 §4.3, the tokenizer as far as url tokens need it. ----

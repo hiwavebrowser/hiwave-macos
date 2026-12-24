@@ -17,7 +17,9 @@ fn face(family: &str, data: &[u8], ranges: &[(u32, u32)]) -> WebFontFace {
         family: family.into(),
         weight: 400,
         italic: false,
-        range: Default::default(),
+        weights: None,
+        stretches: None,
+        variations: Vec::new(),
         data: Arc::new(data.to_vec()),
         unicode_range: ranges.to_vec(),
     }
@@ -202,4 +204,25 @@ fn a_letter_and_its_marks_come_from_one_face() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A character drawn from a later family has the element's axis settings there too. `d` in VarProbe
+/// is 1.5em wider at `wdth` 200 than at 50.
+#[test]
+fn a_later_familys_face_stands_at_the_settings_asked_for() {
+    use rustkit_css::font_options::{parse_font_variation_settings, FontOptions};
+    let faces = [
+        face("E", include_bytes!("../../rustkit-text/tests/fixtures/MarkE.ttf"), &[]),
+        face("V", include_bytes!("../../rustkit-text/tests/fixtures/VarProbe.ttf"), &[]),
+    ];
+    let at = |settings: &str| {
+        let variations = parse_font_variation_settings(settings).expect("valid");
+        let list = FontOptions { variations, ..Default::default() }.append_to("E, V");
+        let run = shape("list-axes", &faces, &list, "d");
+        (run.glyphs[0].face, run.glyphs[0].advance)
+    };
+    let ((narrow_face, narrow), (wide_face, wide)) = (at("'wdth' 50"), at("'wdth' 200"));
+    assert!(matches!(narrow_face, GlyphFace::Listed(_)), "{narrow_face:?}");
+    assert_ne!(narrow_face, wide_face, "paint tells them apart");
+    assert!((wide - narrow - 30.0).abs() < 0.05, "{narrow}, {wide}");
 }

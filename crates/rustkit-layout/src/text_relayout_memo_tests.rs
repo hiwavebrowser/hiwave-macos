@@ -373,6 +373,7 @@ impl WrapIn {
             primary: self.primary.clone(),
             fallbacks: self.fallbacks.clone(),
             stand_ins: 0,
+            options: None,
         };
         let lines = crate::text::TextShaper::new()
             .with_spacing(self.letter_spacing, self.word_spacing)

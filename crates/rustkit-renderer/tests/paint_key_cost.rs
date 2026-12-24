@@ -14,7 +14,9 @@ fn paint_key_cost() {
         family: family.into(),
         weight: 400,
         italic: false,
-        range: Default::default(),
+        weights: None,
+        stretches: None,
+        variations: Vec::new(),
         data: ahem.clone(),
         unicode_range,
     };

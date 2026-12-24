@@ -32,7 +32,15 @@ with open(out, "wb") as f:
 PY
 plutil -lint "$P" >/dev/null; cp "$P" "$R/after.plist"
 if [ -z "${INSTALL_LANES_NO_LOAD:-}" ]; then
-  launchctl bootout "gui/$(id -u)/com.hiwave.lanes" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$P"
+  G="gui/$(id -u)"
+  launchctl bootout "$G/com.hiwave.lanes" 2>/dev/null || true
+  # The old entry goes once its runner has ended (up to 5 s, it may be in a sleep). Until then bootstrap fails, and nothing
+  # would be loaded at the end.
+  i=0
+  while launchctl print "$G/com.hiwave.lanes" >/dev/null 2>&1; do
+    i=$((i + 1)); [ "$i" -le "${INSTALL_LANES_WAIT_S:-60}" ] || { echo "the old com.hiwave.lanes is still going away; run this again" >&2; exit 1; }
+    sleep 1
+  done
+  launchctl bootstrap "$G" "$P" || { echo "NOT LOADED: no lanes runner starts. Try: launchctl bootstrap $G $P" >&2; exit 1; }
 fi
 echo "com.hiwave.lanes: $LANES lanes, load $LOAD, from $HERE; receipt $R"
