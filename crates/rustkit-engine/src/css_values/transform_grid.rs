@@ -853,21 +853,13 @@ pub(crate) fn find_matching_paren(s: &str) -> Option<usize> {
 pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
     let value = value.trim();
 
-    // A negative length is not a track size, and drops the template (Chrome 148).
-    if value.starts_with('-') {
-        return None;
-    }
-
-    if value == "auto" {
-        return Some(rustkit_css::TrackSize::Auto);
-    }
-
-    if value == "min-content" {
-        return Some(rustkit_css::TrackSize::MinContent);
-    }
-
-    if value == "max-content" {
-        return Some(rustkit_css::TrackSize::MaxContent);
+    match value {
+        "auto" => return Some(rustkit_css::TrackSize::Auto),
+        "min-content" => return Some(rustkit_css::TrackSize::MinContent),
+        "max-content" => return Some(rustkit_css::TrackSize::MaxContent),
+        // A negative length is not a track size, and drops the template (Chrome 148).
+        _ if value.starts_with('-') => return None,
+        _ => {}
     }
 
     // Check for fr unit
