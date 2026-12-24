@@ -10,6 +10,7 @@ const GAPS: &[(&str, &str)] = &[
     ("nested clips", "a box is not lifted past a clipping box inside another"),
     ("out of the clip box", "a box is not lifted past the clipping box to the context above"),
     ("an absolute box past a static clip, against one outside", "a box is not lifted past the clipping box to the context above"),
+    ("drop-down, relative row, over later content", "a box is not lifted past the clipping box to the context above"),
     ("negative against the clip box's own background", "a negative z-index stays in the clipping box, over its background"),
 ];
 
