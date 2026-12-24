@@ -19,9 +19,9 @@ use std::sync::LazyLock;
 pub const CHROME_COMPAT_MAJOR: u32 = 148;
 
 /// HiWave's product version in the `HiWave/` token and the `HiWave` brand's
-/// full version: the last promoted release (V1.6.0). The release promotion
+/// full version: the last promoted release (V1.7.1). The release promotion
 /// PR bumps it.
-pub const HIWAVE_VERSION: &str = "1.6.0";
+pub const HIWAVE_VERSION: &str = "1.7.1";
 
 /// `navigator.vendor`, as every Chromium-family browser reports it.
 pub const NAVIGATOR_VENDOR: &str = "Google Inc.";

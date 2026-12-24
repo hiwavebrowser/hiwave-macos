@@ -210,7 +210,7 @@ _UA_PLATFORM = ("X11; Linux x86_64" if sys.platform.startswith("linux")
                 else "Windows NT 10.0; Win64; x64" if sys.platform == "win32"
                 else "Macintosh; Intel Mac OS X 10_15_7")
 PRODUCT_UA = ("Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) "
-              "Chrome/148.0.0.0 Safari/537.36 HiWave/1.6.0" % _UA_PLATFORM)
+              "Chrome/148.0.0.0 Safari/537.36 HiWave/1.7.1" % _UA_PLATFORM)
 
 
 def probe_access(url):
