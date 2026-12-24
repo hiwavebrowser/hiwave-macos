@@ -688,23 +688,14 @@ impl layout_ctx::LayoutCtx {
                     style.flex_basis = basis;
                 }
             }
-            "flex-direction" => {
-                style.flex_direction = match value.trim() {
-                    "row" => rustkit_css::FlexDirection::Row,
-                    "row-reverse" => rustkit_css::FlexDirection::RowReverse,
-                    "column" => rustkit_css::FlexDirection::Column,
-                    "column-reverse" => rustkit_css::FlexDirection::ColumnReverse,
-                    _ => rustkit_css::FlexDirection::Row,
-                };
+            "flex-flow" => {
+                if let Some((direction, wrap)) = parse_flex_flow(value) {
+                    style.flex_direction = direction;
+                    style.flex_wrap = wrap;
+                }
             }
-            "flex-wrap" => {
-                style.flex_wrap = match value.trim() {
-                    "nowrap" => rustkit_css::FlexWrap::NoWrap,
-                    "wrap" => rustkit_css::FlexWrap::Wrap,
-                    "wrap-reverse" => rustkit_css::FlexWrap::WrapReverse,
-                    _ => rustkit_css::FlexWrap::NoWrap,
-                };
-            }
+            "flex-direction" => style.flex_direction = flex_direction_keyword(value.trim()).unwrap_or_default(),
+            "flex-wrap" => style.flex_wrap = flex_wrap_keyword(value.trim()).unwrap_or_default(),
             "justify-content" => {
                 // `unsafe` prefixes a position (the positions are unsafe already); `safe X` keeps
                 // the start, which is where it falls back on overflow (there is no safe value yet:
@@ -1827,6 +1818,10 @@ impl layout_ctx::LayoutCtx {
                 style.flex_grow = 0.0;
                 style.flex_shrink = 1.0;
                 style.flex_basis = rustkit_css::FlexBasis::Auto;
+            }
+            "flex-flow" => {
+                style.flex_direction = Default::default();
+                style.flex_wrap = Default::default();
             }
             // Not inherited, so `unset` lands here too: the initial value is
             // `auto`, no ratio.
