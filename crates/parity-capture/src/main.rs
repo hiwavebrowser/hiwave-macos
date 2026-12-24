@@ -2650,6 +2650,8 @@ fn script_log_json(log: &[ScriptRecord]) -> serde_json::Value {
 ///    and must win ties here too.
 /// 3. Inline local image files as `data:` URLs (`inline_local_images`).
 fn preprocess_html(html: &str, html_path: &Path) -> String {
+    // The decoder takes a leading byte-order mark off a page from the network.
+    let html = html.strip_prefix('\u{feff}').unwrap_or(html);
     let base_dir = html_path.parent().unwrap_or_else(|| Path::new("."));
     let mut out = inline_local_images(&inline_stylesheet_links(html, base_dir), base_dir);
 
