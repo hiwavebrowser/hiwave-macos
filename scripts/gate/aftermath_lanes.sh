@@ -75,9 +75,11 @@ ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $
 export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-export_limits() {   # the shared limits (limits.env) into every job's environment, read again for each job
-  local kv
-  for kv in $(python3 "$HERE/limits.py" 2>>"$L"); do export "${kv?}"; done
+export_limits() {   # the shared limits (limits.env) into every job's environment, read again at every look; a complaint is logged once
+  local kv err
+  for kv in $(python3 "$HERE/limits.py" 2>"$Q/limits.err"); do export "${kv?}"; done
+  err=$(cat "$Q/limits.err" 2>/dev/null)
+  [ "$err" = "${LIMITS_SAID:-}" ] || { [ -z "$err" ] || log "$err"; LIMITS_SAID=$err; }
 }
 
 timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)

@@ -143,6 +143,13 @@ class OneAtATime(Bed):
         self.assertGreaterEqual(t["c"] - t["b"], 12)
         self.go.write_text("")
 
+    def test_a_wrong_line_in_the_machines_limits_is_logged_once(self):
+        self.limits(LANES_TYPO=1)
+        self.start()
+        self.until(lambda: "LANES_TYPO" in self.log())
+        time.sleep(11)   # two more looks
+        self.assertEqual(self.log().count("LANES_TYPO"), 1)
+
     def test_the_gap_holds_across_a_restart_of_the_runner(self):
         self.limits(LANES_START_GAP_S=600)
         self.job("a", self.HOLD, age=9)
@@ -180,7 +187,7 @@ class OneAtATime(Bed):
 
 class Quiet(Bed):
     """quiet.sh in a serial job: the lanes start nothing while it waits for its load and while it runs."""
-    def serial(self, body, load, **env):
+    def serial(self, body, load, first="", **env):
         (self.tmp / "share").mkdir(exist_ok=True)
         (self.tmp / "bin").mkdir(exist_ok=True)
         self.load = self.tmp / "load"
@@ -189,7 +196,7 @@ class Quiet(Bed):
         fake.write_text('#!/bin/bash\necho "{ $(cat "%s") 1.00 1.00 }"\n' % self.load)
         fake.chmod(0o755)
         cmd = self.tmp / "video.cmd"
-        cmd.write_text('. "%s" %s\n' % (GATE / "quiet.sh", body))
+        cmd.write_text(first + '. "%s" %s\n' % (GATE / "quiet.sh", body))
         out = open(self.tmp / "video.log", "w")
         p = subprocess.Popen(["bash", str(cmd)], stdin=subprocess.DEVNULL, stdout=out, stderr=out,
                              env={**self.env, "PATH": "%s:%s" % (fake.parent, os.environ["PATH"]), "QUIET_POLL_S": "0.3", **env})
@@ -218,6 +225,12 @@ class Quiet(Bed):
         self.assertEqual(p.wait(20), 7)   # the job's own exit code
         self.assertFalse(self.mark.exists())
         self.until(lambda: self.order.exists() and len(self.order.read_text().split()) == 2)
+
+    def test_a_strict_job_runs_and_prints_the_load_at_both_ends(self):
+        p = self.serial('10\necho video-runs\necho 42.00 > "%s"' % (self.tmp / "load"), "1.00", first="set -euo pipefail\n")
+        self.assertEqual(p.wait(20), 0, self.said())
+        self.assertRegex(self.said(), r"(?s)quiet: load 1\.00, waited.*video-runs.*quiet: load 42\.00 at the end")
+        self.assertFalse(self.mark.exists())
 
     def test_a_load_that_stays_high_is_not_run_and_lets_the_queue_go_on(self):
         p = self.serial("10\necho video-runs", "10.00", QUIET_MAX_S="2")
