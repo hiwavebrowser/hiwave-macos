@@ -70,6 +70,17 @@ fn without_the_bridge_there_is_no_fetch() {
 }
 
 #[test]
+fn a_fetchs_integrity_goes_with_its_request() {
+    let b = bindings();
+    ev(&b, "fetch('/a', { integrity: 'sha256-a' }); 'ok'");
+    assert_eq!(one_request(&b).integrity, "sha256-a");
+    ev(&b, "fetch(new Request('/a', { integrity: 'sha256-b' })); 'ok'");
+    assert_eq!(one_request(&b).integrity, "sha256-b");
+    ev(&b, "fetch('/a'); 'ok'");
+    assert_eq!(one_request(&b).integrity, "");
+}
+
+#[test]
 fn headers_are_case_insensitive_combined_and_sorted() {
     let b = bindings();
     assert_eq!(

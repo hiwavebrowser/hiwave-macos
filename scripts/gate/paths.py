@@ -172,7 +172,8 @@ def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | N
 
 
 def changed(repo: Path, base: str, head: str) -> list[str]:
-    r = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", "%s...%s" % (base, head)],
+    """A moved file counts at both its places: the crate that lost it is tested too."""
+    r = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", "--no-renames", "%s...%s" % (base, head)],
                        capture_output=True, text=True, check=True)
     return [l for l in r.stdout.splitlines() if l.strip()]
 

@@ -41,6 +41,42 @@ fn set_later(
     })
 }
 
+/// Gives the script a `trip()` that counts its calls.
+fn count_trips(context: &mut Context) -> &'static AtomicU64 {
+    use boa_engine::{js_string, JsValue, NativeFunction};
+    // A `&'static` is `Copy`, which the safe closure constructor asks for.
+    let trips: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+    context
+        .register_global_callable(
+            js_string!("trip"),
+            0,
+            NativeFunction::from_copy_closure(move |_, _, _| {
+                trips.fetch_add(1, Ordering::SeqCst);
+                Ok(JsValue::undefined())
+            }),
+        )
+        .unwrap();
+    trips
+}
+
+/// Sets `word` to `value` from another thread once the script has made a trip, and returns the trips it
+/// had made when the store was done. (Whatever it did before that read, it may do one more after it.)
+fn set_while_it_trips(
+    word: &Arc<AtomicU64>,
+    value: u64,
+    trips: &'static AtomicU64,
+) -> std::thread::JoinHandle<u64> {
+    let word = word.clone();
+    let before = trips.load(Ordering::SeqCst);
+    std::thread::spawn(move || {
+        while trips.load(Ordering::SeqCst) == before {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        word.fetch_max(value, Ordering::SeqCst);
+        trips.load(Ordering::SeqCst)
+    })
+}
+
 /// Runs `source`, which must be stopped, and returns how long after the
 /// word was set it ended.
 fn stopped_after_set(
@@ -115,34 +151,15 @@ fn a_spin_runs_at_most_one_more_back_edge_or_call_once_the_word_is_set() {
 /// did at most one trip of it after the store.)
 #[test]
 fn a_counting_spin_ends_within_one_trip_of_another_threads_store() {
-    use boa_engine::{js_string, JsValue, NativeFunction};
     let (mut context, word) = context_with_word(7);
-    let trips: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
-    context
-        .register_global_callable(
-            js_string!("trip"),
-            0,
-            NativeFunction::from_copy_closure(move |_, _, _| {
-                trips.fetch_add(1, Ordering::SeqCst);
-                Ok(JsValue::undefined())
-            }),
-        )
-        .unwrap();
-    let setter = {
-        let word = word.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            word.fetch_max(7, Ordering::SeqCst);
-            trips.load(Ordering::SeqCst)
-        })
-    };
+    let trips = count_trips(&mut context);
+    let setter = set_while_it_trips(&word, 7, trips);
     let err = context
         .eval(Source::from_bytes("while (true) { trip(); }"))
         .expect_err("the spin is stopped");
     assert!(is_interrupt(&err), "stopped by the interrupt, got {err}");
     let seen_after_store = setter.join().unwrap();
     let total = trips.load(Ordering::SeqCst);
-    assert!(seen_after_store > 0, "the spin was running when the word was set");
     assert!(
         total <= seen_after_store + 1,
         "{} trips after the word was set",
@@ -151,27 +168,16 @@ fn a_counting_spin_ends_within_one_trip_of_another_threads_store() {
 }
 
 /// A spin that never calls the host is stopped by a word another thread
-/// sets, within 50 ms of the store. The clock here is the wall clock across
-/// two threads, so one attempt can be late for a reason that is not the VM's:
-/// the machine ran neither thread for a slice (FLK5: 56 ms at load 25). A
-/// spin gets three attempts and one of them must be in time; a VM that polls
-/// too rarely is late every time, and the two tests above count its polls.
+/// sets: without the stop this test never ends. How soon is what the two
+/// tests above count. The time is printed only: it is the wall clock across
+/// two threads, and depends on when the machine runs them (FLK5: 56 ms at
+/// load 25).
 #[test]
-fn a_pure_spin_stops_soon_after_another_thread_sets_the_word() {
+fn a_pure_spin_is_stopped_by_another_threads_word() {
     for source in SPINS {
-        let mut lates = Vec::new();
-        for _ in 0..3 {
-            let (mut context, word) = context_with_word(7);
-            let late = stopped_after_set(&mut context, &word, 7, source);
-            lates.push(late);
-            if late < Duration::from_millis(50) {
-                break;
-            }
-        }
-        assert!(
-            lates.iter().any(|late| *late < Duration::from_millis(50)),
-            "{source}: stopped {lates:?} after the word was set, in three attempts"
-        );
+        let (mut context, word) = context_with_word(7);
+        let late = stopped_after_set(&mut context, &word, 7, source);
+        println!("{source}: stopped {late:?} after the word was set");
     }
 }
 
@@ -200,6 +206,7 @@ fn try_catch_and_finally_cannot_swallow_the_stop() {
 #[test]
 fn the_stop_unwinds_nested_calls_and_promise_jobs() {
     let (mut context, word) = context_with_word(5);
+    let trips = count_trips(&mut context);
     // Deep in nested calls, from a promise job.
     let source = r#"
         var rejected = false;
@@ -217,21 +224,21 @@ fn the_stop_unwinds_nested_calls_and_promise_jobs() {
     context.set_interrupt_turn(6);
     context
         .eval(Source::from_bytes(
-            "async function spin() { await null; while (true) {} } spin().catch(function () { rejected = true; });",
+            "async function spin() { await null; while (true) { trip(); } } spin().catch(function () { rejected = true; });",
         ))
         .unwrap();
-    let setter = set_later(&word, 6, Duration::from_millis(100));
+    let setter = set_while_it_trips(&word, 6, trips);
     let result = context.run_jobs();
-    let ended = Instant::now();
-    let set_at = setter.join().unwrap();
+    let seen_after_store = setter.join().unwrap();
     // The `Await` reactions return the stop of the body they resume
     // (PATCHES.md), so it reaches `run_jobs`' caller.
     let err = result.expect_err("the async spin is stopped");
     assert!(is_interrupt(&err), "got {err}");
-    let late = ended.saturating_duration_since(set_at);
+    let total = trips.load(Ordering::SeqCst);
     assert!(
-        late < Duration::from_millis(50),
-        "the async spin stopped {late:?} after the word was set"
+        total <= seen_after_store + 1,
+        "the async spin made {} trips after the word was set",
+        total - seen_after_store
     );
     context.set_interrupt_turn(7);
     context.run_jobs().unwrap();
@@ -352,9 +359,17 @@ fn setting_and_clearing_the_word_under_load_never_stops_the_wrong_turn() {
 
     let turn = 400;
     context.set_interrupt_turn(turn);
-    let late = stopped_after_set(&mut context, &word, turn, "while (true) {}");
+    let trips = count_trips(&mut context);
+    let setter = set_while_it_trips(&word, turn, trips);
+    let err = context
+        .eval(Source::from_bytes("while (true) { trip(); }"))
+        .expect_err("the named turn is stopped");
+    assert!(is_interrupt(&err), "stopped by the interrupt, got {err}");
+    let seen_after_store = setter.join().unwrap();
+    let total = trips.load(Ordering::SeqCst);
     assert!(
-        late < Duration::from_millis(50),
-        "stopped {late:?} after the word was set"
+        total <= seen_after_store + 1,
+        "{} trips after the word was set",
+        total - seen_after_store
     );
 }
