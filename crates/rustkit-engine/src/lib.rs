@@ -1033,7 +1033,7 @@ mod aspect_ratio_tests;
 #[cfg(test)]
 #[path = "tests/relative_offset_tests.rs"]
 mod relative_offset_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_aspect_tests.rs"]
 mod svg_aspect_tests;
 #[cfg(test)]
