@@ -4,10 +4,9 @@ name: Remote Suites
 # reads the results. workflow_dispatch runs THIS file from the ref it is dispatched on (develop) and checks out the
 # commit it is asked for, so the tested branch does not need the file. Read-only token, no secrets,
 # plain hosted labels, and only commits on a branch of this repository.
-# A suite's job is green when it DELIVERED a result, so that a job no machine took can be started again without
-# repeating it. The run's last job carries the verdict: its name says it, and it and the run are red unless every
-# suite built, ran to the end and passed (less what ubuntu cannot judge). GitHub hangs these checks on develop's tip,
-# whatever branch was tested: a red VERDICT there names suites of the commit in the run's title, not of develop.
+# Every job is green when it DELIVERED a result: GitHub hangs these checks on develop's tip, whatever branch was
+# tested, and a red mark there would say something false of develop. The verdict is the name of the run's last job, and
+# remote_suites.py posts it as a commit status on the commit that was tested.
 
 on:
   workflow_dispatch:
@@ -122,7 +121,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'hiwavebrowser/hiwave-macos' && (inputs.linux != '[]' || inputs.mac != '[]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs: { line: "${{ steps.judge.outputs.line }}", ok: "${{ steps.judge.outputs.ok }}" }
+    outputs: { line: "${{ steps.judge.outputs.line }}" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { sparse-checkout: scripts/ci, persist-credentials: false }  # the script this file came with
@@ -149,10 +148,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - env: { OK: "${{ needs.judge.outputs.ok }}", LINE: "${{ needs.judge.outputs.line }}" }
-        run: |
-          echo "$LINE" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$OK" = yes ] || { echo "::error::$LINE"; exit 1; }
+      - env: { LINE: "${{ needs.judge.outputs.line }}" }
+        run: echo "$LINE" >> "$GITHUB_STEP_SUMMARY"
 
   # One cache per OS and day: every crate's dependencies and libraries at develop's tip. The script asks for it when
   # the day has none; nothing waits for it. Only develop's tree is ever saved.

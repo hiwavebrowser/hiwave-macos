@@ -299,8 +299,21 @@ def report(name, text, run, want, show):
     return 0 if verdict(runs[-1]) == "green" else 1
 
 
+def in_words(name, text, run, want):
+    """(did the suite pass at the last commit of `want`?, what became of it there, in a few words)"""
+    runs = parse(text) if text and text.startswith("##RS run %s job %s\n" % (run, name)) else []
+    if [r["commit"] for r in runs] != want:
+        return False, "no result"
+    last, what = runs[-1], verdict(runs[-1])
+    if what == "RED":
+        return False, "%d failed" % len(last["names"]) if last["names"] else "failed"
+    if what == "green" and unmatched(text, want[-1]):
+        return False, "no test judged"
+    return what == "green", what.lower()
+
+
 def judge(folder, linux, mac, run, want):
-    """(the line for the last job's name, did everything pass?) from the logs of this run: what GitHub shows of it.
+    """The line for the name of the run's last job, from the logs of this run: what GitHub shows of it.
     A suite without a log counts as one that failed."""
     logs = {}
     for log in Path(folder).glob("log-*/*.txt"):
@@ -311,31 +324,35 @@ def judge(folder, linux, mac, run, want):
     # A job without `suites` is a request from a script older than 2026-12-22: it is the suite.
     for name in dict.fromkeys(s["id"] for j in linux + mac for s in j.get("suites") or [j]):
         text = logs.get(name)
-        code = report(name, text, run, want, 0) if text else 2
-        if not code:
+        if text and not report(name, text, run, want, 0):
             good.append(name)
             continue
-        runs = parse(text) if text else []
-        last = runs[-1] if len(runs) == len(want) else None
-        what = verdict(last) if last else "no result"
-        if len(want) > 1 and last:
-            what = "red-then-green not proven"
-        elif what == "RED":
-            what = "%d failed" % len(last["names"]) if last["names"] else "failed"
-        elif what == "green":  # and yet no result: see `unmatched`
-            what = "no test judged"
-        bad.append("%s: %s" % (name, what.lower()))
+        ok, what = in_words(name, text, run, want)
+        bad.append("%s: %s" % (name, "red-then-green not proven" if ok else what))
     line = ("RED " + "; ".join(bad) if bad else "green " + ", ".join(good)) if bad or good else "RED nothing ran"
-    return line if len(line) <= 200 else line[:197] + "...", bool(good) and not bad
+    return line if len(line) <= 200 else line[:197] + "..."
+
+
+def post(sha, name, ok, what, run):
+    """The suite's verdict as a commit status on the commit it is about, where the merge tool sees it. The run's own
+    checks hang on develop's tip, whatever it tested. A later run of the same suite and filter replaces it. A call that
+    ran no test says nothing of the commit."""
+    if "no test" in what:
+        return
+    told = gh("api", "-X", "POST", "repos/%s/statuses/%s" % (REPO, sha), "-f", "state=" + ("success" if ok else "failure"),
+              "-f", "context=" + ("hosted " + name)[:200], "-f", "description=" + what[:140],
+              "-f", "target_url=https://github.com/%s/actions/runs/%s" % (REPO, run), "--jq", ".state", fatal=False)
+    if not told:
+        print("%-34s its verdict could not be posted on %s" % (name, sha[:9]))
 
 
 def main():
     if sys.argv[1:2] == ["--judge"]:  # in the workflow: the logs' folder; the rest is the run's own environment
         e = os.environ
-        line, ok = judge(sys.argv[2], json.loads(e["LINUX"]), json.loads(e["MAC"]), e["GITHUB_RUN_ID"],
-                         [c for c in (e["RED"], e["SHA"]) if c])
+        line = judge(sys.argv[2], json.loads(e["LINUX"]), json.loads(e["MAC"]), e["GITHUB_RUN_ID"],
+                     [c for c in (e["RED"], e["SHA"]) if c])
         with open(e["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write("line=%s\nok=%s\n" % (line, "yes" if ok else "no"))
+            f.write("line=%s\n" % line)
         print(line)
         return 0
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -435,9 +452,12 @@ def main():
             worst = 2
         elif name in logs:
             worst = max(worst, report(name, logs[name], run, want, a.show))
+            post(want[-1], name, *in_words(name, logs[name], run, want), run)
         else:
             print("%-34s %s" % (name, "NO MACHINE: it never started" if job_of.get(name) in unserved
                                 else "DID NOT RUN (see the run)"))
+            if job_of.get(name) not in unserved:
+                post(want[-1], name, False, "did not run", run)
             worst = 2
     if unserved:
         print("NO MACHINE for %s: GitHub had none free. Not a failure and not a pass: run it later or on aftermath" %

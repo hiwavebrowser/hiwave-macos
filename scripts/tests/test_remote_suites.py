@@ -41,7 +41,7 @@ class RemoteSuites(unittest.TestCase):
         """`attempts`: the job conclusions of the run and of its rerun, one dict {job: conclusion} each."""
         title, audits, ended = [], list(audits), list(ended)
         self.reruns = []
-        self.dispatched, self.cancelled, self.slept = [], [], []
+        self.dispatched, self.cancelled, self.slept, self.posted = [], [], [], {}
         if "--attach" not in argv and "--mac-reason" not in argv:
             argv = [*argv, "--mac-reason", "test"]
 
@@ -54,6 +54,10 @@ class RemoteSuites(unittest.TestCase):
                 self.dispatched.append(f)
                 title.append("remote-suites %s sha=%s red=%s" % (f["tag"], f["sha"], f["red"]))
                 return ""
+            if "/statuses/" in text:
+                f = dict(x.split("=", 1) for x in a if "=" in x)
+                self.posted[f["context"], text.split("/statuses/")[1].split()[0]] = (f["state"], f["description"])
+                return f["state"]
             if a[:2] == ("run", "cancel"):
                 self.cancelled.append(a[2])
                 return ""
@@ -307,7 +311,7 @@ class RemoteSuites(unittest.TestCase):
             self.assertEqual(code, 1, (what, text))
 
     def judged(self, logs, linux, red=""):
-        """What the workflow's last job is called and whether it passes, for these logs and these requested jobs."""
+        """What the workflow's last job is called for these logs and these requested jobs."""
         with tempfile.TemporaryDirectory() as d:
             for name, body in logs.items():
                 (Path(d) / "log-linux-0").mkdir(exist_ok=True)
@@ -318,13 +322,14 @@ class RemoteSuites(unittest.TestCase):
             with mock.patch.dict(rs.os.environ, env), mock.patch.object(sys, "argv", ["x", "--judge", d]), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(rs.main(), 0)
-            return dict(line.split("=", 1) for line in out.read_text().splitlines())
+            (line,) = out.read_text().splitlines()
+            return line.removeprefix("line=")
 
-    def test_the_runs_last_job_is_green_only_when_every_suite_passed(self):
+    def test_the_runs_last_job_says_green_only_when_every_suite_passed(self):
         css, js = "rustkit-css", "rustkit-js"
         both = rs.plan([css, js])["linux"]
         good = {n: log((HEAD, []), job=n, crate=n) for n in (css, js)}
-        self.assertEqual(self.judged(good, both), {"line": "green rustkit-css, rustkit-js", "ok": "yes"})
+        self.assertEqual(self.judged(good, both), "green rustkit-css, rustkit-js")
         body = good[js]
         broken = body[:body.index("##RS build")] + "error[E0599]: no method\n##RS build rc=101 s=1\n"
         for what, text, word in (
@@ -332,38 +337,57 @@ class RemoteSuites(unittest.TestCase):
                 ("does not finish", body[:body.index("test result")], "timed out"),
                 ("fails", log((HEAD, ["a", "b"]), job=js, crate=js), "2 failed"),
                 ("crashes", body.replace("test rc=0", "test rc=101"), "failed"),
-                ("another commit", body.replace(HEAD, OTHER), "timed out"),
+                ("another commit", body.replace(HEAD, OTHER), "no result"),
+                ("another run", body.replace("##RS run ", "##RS run 1"), "no result"),
                 ("no log", None, "no result")):
             logs = {css: good[css], **({js: text} if text else {})}
             got = self.judged(logs, both)
-            self.assertEqual(got["ok"], "no", what)
-            self.assertTrue(got["line"].startswith("RED rustkit-js: "), (what, got))
-            if what != "another commit":
-                self.assertEqual(got["line"], "RED rustkit-js: " + word, what)
-        self.assertEqual(self.judged({}, []), {"line": "RED nothing ran", "ok": "no"})
+            self.assertEqual(got, "RED rustkit-js: " + word, what)
+        self.assertEqual(self.judged({}, []), "RED nothing ran")
 
     def test_the_last_job_knows_the_list_the_filters_and_the_red_proof(self):
         crate = "rustkit-layout"
         listed = sorted(rs.not_judged()[crate])[:2]
         jobs = rs.plan([crate])["linux"]
-        self.assertEqual(self.judged({crate: log((HEAD, listed), job=crate, crate=crate)}, jobs)["ok"], "yes")
-        self.assertEqual(self.judged({crate: log((HEAD, listed + ["mine"]), job=crate, crate=crate)}, jobs)["line"],
+        self.assertEqual(self.judged({crate: log((HEAD, listed), job=crate, crate=crate)}, jobs), "green " + crate)
+        self.assertEqual(self.judged({crate: log((HEAD, listed + ["mine"]), job=crate, crate=crate)}, jobs),
                          "RED rustkit-layout: 1 failed")
         jobs = rs.plan([crate + ":mine"])["linux"]
         job = jobs[0]["suites"][0]["id"]
         one = lambda *c, ran=("mine",): {job: log(*c, job=job, crate=crate, filters="mine", ran=ran)}  # noqa: E731
-        self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs)["line"], "RED %s: no test judged" % job)
-        self.assertEqual(self.judged(one((RED, ["mine"]), (HEAD, [])), jobs, RED), {"line": "green " + job, "ok": "yes"})
-        self.assertEqual(self.judged(one((RED, []), (HEAD, [])), jobs, RED)["line"],
+        self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs), "RED %s: no test judged" % job)
+        self.assertEqual(self.judged(one((RED, ["mine"]), (HEAD, [])), jobs, RED), "green " + job)
+        self.assertEqual(self.judged(one((RED, []), (HEAD, [])), jobs, RED),
                          "RED %s: red-then-green not proven" % job)
 
     def test_the_verdict_jobs_are_no_suites_of_the_run(self):
-        # A red verdict is the suite's failure told again, not a job that delivered nothing.
-        for failing, end, want in (([], "success", 0), (["mine"], "failure", 1)):
-            jobs = {"linux-0 rustkit-css": "success", "judge": "success", "VERDICT x": end}
-            code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, failing))}, attempts=[jobs])
-            self.assertEqual((code, self.reruns), (want, []), text)
-            self.assertNotIn("NO RESULT", text)
+        jobs = {"linux-0 rustkit-css": "success", "judge": "success", "VERDICT x": "failure"}
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, attempts=[jobs])
+        self.assertEqual((code, self.reruns), (0, []), text)
+
+    def test_each_suites_verdict_is_posted_on_the_commit_it_is_about(self):
+        css, js, text_ = "rustkit-css", "rustkit-js", "rustkit-text"
+        logs = {css: log((HEAD, []), job=css, crate=css), js: log((HEAD, ["a"]), job=js, crate=js)}
+        code, text = self.run_main(["b", css, js, text_], logs)
+        self.assertEqual(code, 2, text)
+        self.assertEqual(self.posted, {("hosted " + css, HEAD): ("success", "green"), ("hosted " + js, HEAD): ("failure", "1 failed"),
+                                       ("hosted " + text_, HEAD): ("failure", "did not run")})
+
+    def test_a_red_proof_posts_nothing_red(self):
+        # Red on purpose: nothing on that commit, and on the other only what is true of it, proven or not.
+        for old in (["mine"], []):
+            job = "rustkit-css-mine"
+            self.run_main(["b", "rustkit-css:mine", "--red", "red-rev"],
+                          {job: log((RED, old), (HEAD, []), job=job, filters="mine", ran=("mine",))})
+            self.assertEqual(self.posted, {("hosted " + job, HEAD): ("success", "green")})
+
+    def test_a_call_that_judged_no_test_or_got_no_machine_posts_nothing(self):
+        job = "rustkit-css-mine"
+        code, text = self.run_main(["b", "rustkit-css:mine"], {job: log((HEAD, []), job=job, filters="mine", ran=("other",))})
+        self.assertEqual((code, self.posted), (2, {}), text)
+        jobs = {self.MAC: "cancelled"}
+        code, text = self.run_main(["b", "rustkit-text"], {}, attempts=[jobs, jobs], why=self.NOT_ACQUIRED)
+        self.assertEqual((code, self.posted), (2, {}), text)
 
     def test_a_filter_whose_tests_were_not_judged_is_no_result(self):
         crate, test = "rustkit-layout", sorted(rs.not_judged()["rustkit-layout"])[0]
