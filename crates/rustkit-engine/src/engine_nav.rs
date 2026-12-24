@@ -1313,11 +1313,10 @@ impl Engine {
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
         // Emit events
-        // The document's title now: a script may have changed the markup's.
+        // The document's title now: a script may have changed the markup's, or removed it (empty).
         view.title = view.document.as_ref().and_then(|document| document.title());
-        if let Some(title) = view.title.clone() {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
-        }
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
 
         view.inspector.emit_with(|inspector| InspectorEvent::LoadFinished {
             url: Some(inspector.url(&url)),
