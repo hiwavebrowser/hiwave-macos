@@ -104,11 +104,6 @@ struct HitReach {
     moves: bool,
 }
 
-/// `line`, `height` high about its middle.
-fn centred_in(line: &Rect, height: f32) -> Rect {
-    Rect { y: line.y + (line.height - height) / 2.0, height, ..*line }
-}
-
 fn union_reach(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
     match (a, b) {
         (Some(a), Some(b)) => {
@@ -612,62 +607,6 @@ impl LayoutBox {
             && self.style.pointer_events == rustkit_css::PointerEvents::Auto
     }
 
-    /// Whether the point is on wrapped text held by this box: its own box is as wide as the block, so
-    /// it also covers what is beside its first and last lines (a link's text, the words before the
-    /// link). In an inline the space between the lines is not on the text either.
-    fn on_a_line_of(&self, text: &LayoutBox, x: f32, y: f32) -> bool {
-        let Some(lines) = text.text_line_fragments() else { return true };
-        let height = matches!(self.box_type, BoxType::Inline).then(|| self.inline_content_area().0);
-        lines.iter().any(|line| height.map_or(*line, |h| centred_in(line, h)).contains(x, y))
-    }
-
-    /// The pieces of an inline whose text is on more than one line: on each line as wide as the text
-    /// and as high as the inline's content area, padding and border, with its start edge before the
-    /// first and its end edge after the last. `None` on one line, where its box is the piece.
-    fn wrapped_inline_pieces(&self) -> Option<Vec<Rect>> {
-        fn collect(b: &LayoutBox, lines: &mut Vec<Rect>) {
-            for c in &b.children {
-                match &c.box_type {
-                    BoxType::Text(_) => lines.extend(c.text_line_fragments().unwrap_or_else(|| vec![c.dimensions.content])),
-                    BoxType::Inline if !matches!(c.position, Position::Absolute | Position::Fixed) => collect(c, lines),
-                    _ => {}
-                }
-            }
-        }
-        if !matches!(self.box_type, BoxType::Inline) || self.style.display != rustkit_css::Display::Inline {
-            return None;
-        }
-        let mut lines = Vec::new();
-        collect(self, &mut lines);
-        lines.retain(|line| line.width > 0.0);
-        let (first, last) = (*lines.first()?, *lines.last()?);
-        if last.y < first.y + first.height / 2.0 {
-            return None;
-        }
-        let height = self.inline_content_area().0;
-        let mut pieces: Vec<Rect> = lines.iter().map(|line| centred_in(line, height)).collect();
-        let (padding, border) = (&self.dimensions.padding, &self.dimensions.border);
-        for piece in &mut pieces {
-            piece.y -= padding.top + border.top;
-            piece.height += padding.vertical() + border.vertical();
-        }
-        let (left, right) = (padding.left + border.left, padding.right + border.right);
-        let end = pieces.len() - 1;
-        let (left_piece, right_piece) = if self.style.direction == rustkit_css::Direction::Rtl { (end, 0) } else { (0, end) };
-        pieces[left_piece].x -= left;
-        pieces[left_piece].width += left;
-        pieces[right_piece].width += right;
-        Some(pieces)
-    }
-
-    /// Whether the point is on this box itself.
-    fn holds_point(&self, x: f32, y: f32, inside: bool) -> bool {
-        match self.wrapped_inline_pieces() {
-            Some(pieces) => pieces.iter().any(|piece| piece.contains(x, y)),
-            None => inside && self.border_edge_contains(x, y),
-        }
-    }
-
     /// Whether this box has a corner to round. A run of text can carry its
     /// parent's style, but not its corners.
     fn has_rounded_corner(&self) -> bool {
@@ -1011,9 +950,6 @@ impl LayoutBox {
             {
                 continue;
             }
-            if matches!(child.box_type, BoxType::Text(_)) && !self.on_a_line_of(child, child_x, child_y) {
-                continue;
-            }
             let child_clipped = match child.position {
                 _ if held_here => (flow_clipped, flow_clipped, fixed_clipped),
                 Position::Absolute => (absolute_clipped, absolute_clipped, fixed_clipped),
@@ -1046,7 +982,7 @@ impl LayoutBox {
         // No child was hit, so we are the target, if we can be one: a
         // see-through overlay or a closed menu leaves the point to
         // whatever is under it.
-        if clipped.0 || !self.is_hit_target() || !self.holds_point(x, y, inside) {
+        if !inside || clipped.0 || !self.is_hit_target() || !self.border_edge_contains(x, y) {
             return None;
         }
 
