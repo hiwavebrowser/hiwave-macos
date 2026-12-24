@@ -486,8 +486,8 @@ mod tests {
 
     #[test]
     fn words_with_ascii_and_other_characters_break_as_in_chrome() {
-        for (text, breaks) in [
-            ("https://en.wikipedia.org/", &[][..]),
+        let cases: [(&str, &[usize]); 8] = [
+            ("https://en.wikipedia.org/", &[]),
             ("usr/local/bin and/or", &[14]),
             ("page?query=one", &[5]),
             ("a/\u{4e00}", &[2]),
@@ -495,7 +495,8 @@ mod tests {
             ("a-\u{e9}", &[2]),
             ("a?\u{e9}", &[2]),
             ("one)(two", &[4]),
-        ] {
+        ];
+        for (text, breaks) in cases {
             let mut got = LineBreaker::default().break_offsets(text);
             got.retain(|&o| o < text.len());
             assert_eq!(got, breaks, "{text}");
