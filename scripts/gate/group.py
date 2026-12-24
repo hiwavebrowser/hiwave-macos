@@ -54,6 +54,11 @@ def write(path: Path, d: dict) -> None:
     tmp.rename(path)
 
 
+def changed(wt: Path, base: str, head: str) -> list[str]:
+    """What the PR changes; a moved file counts at both its places."""
+    return smoke.git(wt, "diff", "--name-only", "--no-renames", "%s...%s" % (base, head)).splitlines()
+
+
 # ------------------------------------------------------------------ who may be in it
 
 def unfinished(p: dict, kind: str) -> str:
@@ -148,7 +153,7 @@ def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[
                 why = "its head moved just now"
         if not why:
             m = {**m, "head": head}
-            files = paths.changed(wt, base, head)
+            files = changed(wt, base, head)
             both = [(f, o["pr"]) for f in files for o in taken.get(f, []) if not (exempt(wt, base, head, f) and exempt(wt, base, o["head"], f))]
             code = [f for f in files if m["kind"] == "test" and not (TESTS.search(f) or f == MODULES and exempt(wt, base, head, f))]
             new = None if both or code else merge(wt, at, head)
@@ -214,10 +219,23 @@ def grouped() -> dict:
     return out
 
 
-def back(m: dict, why: str, enabled: bool) -> None:
-    """The member's own check goes back to its place in the queue; without one, the member is red until someone queues it."""
-    state, say = ("pending", "own check queued again; %s" % why) if unpark(m) else ("error", "not checked, queue it by itself: %s" % why)
-    smoke_poll.post_status(m["head"], state, say, enabled)
+def tell(m: dict, state: str, desc: str, enabled: bool) -> bool:
+    """The member's status; False when GitHub did not take it. Never raises: one head must not keep the next from its own."""
+    try:
+        return smoke_poll.post_status(m["head"], state, desc, enabled) is not False
+    except (OSError, subprocess.SubprocessError) as e:
+        smoke.say("status for #%d not posted: %s" % (m["pr"], str(e)[:100]))
+        return False
+
+
+def back(members: list[dict], why: str, enabled: bool) -> None:
+    """The members' own checks go back to their places in the queue, all of them before the first status; a member without
+    one is red until someone queues it. May run twice."""
+    for m in members:
+        unpark(m)
+    for m in members:
+        has = single(m).exists() or (lanes() / "running" / single(m).name).exists()
+        tell(m, *(("pending", "own check queued again; %s" % why) if has else ("error", "not checked, queue it by itself: %s" % why)), enabled)
 
 
 def queue(spec: dict, develop: str, enabled: bool, at: float | None = None) -> str:
@@ -235,7 +253,7 @@ def queue(spec: dict, develop: str, enabled: bool, at: float | None = None) -> s
         os.utime(tmp, (at, at))
     tmp.rename(lanes() / (name + ".cmd"))
     for m in spec["members"]:
-        smoke_poll.post_status(m["head"], "pending", "queued on aftermath in group %s: %s" % (spec["name"], prs), enabled)
+        tell(m, "pending", "queued on aftermath in group %s: %s" % (spec["name"], prs), enabled)
     return name
 
 
@@ -291,9 +309,12 @@ def give_back(a) -> int:
         print("%s: %s" % (a.name, "a job of it still waits or runs" if f.exists() else "no such group"))
         return 2
     for m in json.loads(f.read_text())["members"]:
-        if single(m).with_name(single(m).name + ".grouped").exists():   # the others have heard their result
-            back(m, "%s's job is gone" % a.name, a.post)
-            print("back #%d" % m["pr"])
+        parked = single(m).with_name(single(m).name + ".grouped").exists()
+        if not parked and (single(m).exists() or ((smoke_poll.status_of(m["head"]) or {}).get("state") != "pending")):
+            print("#%d has its own check or a result" % m["pr"])
+            continue
+        back([m], "%s's job is gone" % a.name, a.post)
+        print("#%d %s" % (m["pr"], "back in the queue" if parked else "had no check of its own: queue one"))
     return 0
 
 
@@ -314,13 +335,13 @@ def start(a, wt: Path) -> tuple[str, str] | None:
     ins, outs, commit = choose(wt, base, spec["members"], ask([m["pr"] for m in spec["members"]]))
     for m, why in outs:
         smoke.say("OUT #%d: %s" % (m["pr"], why))
-        back(m, "left %s: %s" % (spec["name"], why), a.post)
+        back([m], "left %s: %s" % (spec["name"], why), a.post)
     if not ins:
         a.posted_sha = None
         return None
     smoke.GROUP.update(members=ins, commit=commit, base=base, tree=smoke.git(wt, "rev-parse", commit + "^{tree}"),
-                       files=[f for f in paths.changed(wt, base, commit) if not all(   # what must not have changed on develop at the merge
-                           f not in paths.changed(wt, base, m["head"]) or exempt(wt, base, m["head"], f) for m in ins)],
+                       files=[f for f in changed(wt, base, commit) if not all(   # what must not have changed on develop at the merge
+                           f not in changed(wt, base, m["head"]) or exempt(wt, base, m["head"], f) for m in ins)],
                        dropped=[{"pr": m["pr"], "why": why} for m, why in outs])
     smoke.say("%s: develop %s + %s = tree %s" % (spec["name"], base[:8], label(smoke.GROUP), smoke.GROUP["tree"]))
     return commit, base
@@ -339,8 +360,7 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
         if moved:
             state, desc = "failure", "%s moved while the group ran, and it merges whole or not at all" % ", ".join(moved)
     if state in ("failure", "error"):
-        for m in spec["members"]:
-            back(m, "%s: %s" % (spec["name"], desc), enabled)
+        back(spec["members"], "%s: %s" % (spec["name"], desc), enabled)
         return
     if state == "success":
         green = {"group": spec["name"], **{k: spec[k] for k in ("base", "tree", "commit", "members", "files", "dropped")},
@@ -348,13 +368,12 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
         f = folder() / ("green" if enabled else "trial") / (spec["name"] + ".json")
         write(f, green)
         if not enabled:   # a trial decides nothing
-            for m in spec["members"]:
-                back(m, "%s was a trial" % spec["name"], enabled)
+            back(spec["members"], "%s was a trial" % spec["name"], enabled)
             return
         desc = "%s tree %s %s; %s" % (spec["name"], spec["tree"][:8], label(spec), desc)
         try:
             for m in spec["members"]:
-                if not any(smoke_poll.post_status(m["head"], state, desc, enabled) is not False or time.sleep(AGAIN_S) for _ in range(3)):
+                if not any(tell(m, state, desc, enabled) or time.sleep(AGAIN_S) for _ in range(3)):
                     raise RuntimeError("GitHub did not take the status for #%d" % m["pr"])
         except BaseException:   # not every head says green: then none is (smoke.guarded posts the failure)
             f.unlink()
@@ -364,7 +383,7 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
         return
     desc = "%s, %d members: %s" % (spec["name"], len(spec["members"]), desc)
     for m in spec["members"]:
-        smoke_poll.post_status(m["head"], state, desc, enabled)
+        tell(m, state, desc, enabled)
 
 
 # ------------------------------------------------------------------ red: which member
@@ -496,7 +515,7 @@ def find(a) -> int:
         smoke.say("queued %s" % queue({"name": name, "members": rest, "window": spec.get("window", False)}, smoke.git(HERE, "rev-parse", "HEAD"), a.post, 1))
     a.posted_sha = None   # each member hears its own result from here on
     for n in bad:
-        smoke_poll.post_status(by[n]["head"], "failure", "FAIL, found in group %s and fails on develop with this PR alone: %s" % (spec["name"], what), a.post)
+        tell(by[n], "failure", "FAIL, found in group %s and fails on develop with this PR alone: %s" % (spec["name"], what), a.post)
         drop_parked(by[n])
     return 1
 

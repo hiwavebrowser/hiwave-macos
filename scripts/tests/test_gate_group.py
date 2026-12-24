@@ -249,6 +249,16 @@ class Start(Bed):
         self.assertEqual(self.ran, [])
 
 
+    def test_a_github_that_hangs_keeps_nobodys_check_parked(self):
+        self.g(self.wt, "remote", "set-url", "origin", self.tmp / "gone")
+        with mock.patch.object(group.smoke_poll, "post_status", side_effect=subprocess.TimeoutExpired("gh", 60)):
+            self.assertEqual(self.lane([1, 2, 3]), 2)
+        self.assertEqual(len(self.queued()), 3)
+        smoke.GROUP["commit"] = "x"
+        smoke.post("x", "failure", "said again", True)   # a second round does not call a queued check missing
+        self.all_back([1, 2, 3], "said again")
+
+
 class Red(Bed):
     def find(self):
         smoke.GROUP.clear()
@@ -443,8 +453,8 @@ class Cut(Bed):
             self.cut(1, 2)
         self.assertEqual(self.queued(), own)
         self.assertFalse((self.tmp / "state/groups/g7.json").exists())
-        with mock.patch.object(group.smoke_poll, "post_status", side_effect=subprocess.TimeoutExpired("gh", 60)), self.assertRaises(subprocess.TimeoutExpired):
-            self.cut(1, 2)   # the job is in the queue already: it has them
+        with mock.patch.object(group.smoke_poll, "post_status", side_effect=subprocess.TimeoutExpired("gh", 60)):
+            self.assertEqual(self.cut(1, 2), 0)   # GitHub hears of it when the job starts
         self.assertEqual([n[:7] for n in self.queued()], ["smk-g7-"])
         self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 2)
 
@@ -465,6 +475,29 @@ class Cut(Bed):
         self.assertIn("OUT  #1 a group that is gone parked its own check: group.py back", self.said)
         self.assertEqual(group.give_back(a), 0)
         self.all_back([1, 2], "g7's job is gone")
+
+    def test_back_also_tells_a_member_that_had_no_check_of_its_own(self):
+        self.own_check(1)
+        self.assertEqual(self.cut(1, 2, 3), 0)
+        next(self.lanes.glob("smk-g7-*.cmd")).unlink()
+        self.posts.clear()
+        with mock.patch.object(group.smoke_poll, "status_of", lambda sha: {"state": "failure" if sha == self.heads[3] else "pending"}):
+            self.assertEqual(group.give_back(types.SimpleNamespace(name="g7", post=True)), 0)
+        self.assertEqual({n: s for n, (s, _) in self.last().items()}, {1: "pending", 2: "error"})   # 3 has heard its result
+        self.assertIn("queue it by itself", self.last()[2][1])
+
+    def test_a_file_moved_into_the_tests_is_not_tests_only(self):
+        self.commit("src.rs", "a\nb\nc\n")
+        self.g(self.src, "checkout", "-q", "--detach", "develop")
+        (self.src / "tests").mkdir()
+        self.g(self.src, "mv", "src.rs", "tests/src.rs")
+        self.g(self.src, "commit", "-q", "-m", "move")
+        self.heads[9] = self.g(self.src, "rev-parse", "HEAD")
+        self.g(self.src, "update-ref", "refs/pull/9/head", self.heads[9])
+        self.g(self.src, "checkout", "-q", "develop")
+        self.github[9] = on_github(self.heads[9])
+        self.assertEqual(self.cut(1, 2, "9:test", queue=False), 0)
+        self.assertIn("OUT  #9 is not tests only (src.rs): it needs r1-clear", self.said)
 
     def test_a_squash_member_keeps_its_kind_and_an_unknown_kind_is_refused(self):
         self.assertEqual(self.cut(1, "2:squash", window=True), 0)
