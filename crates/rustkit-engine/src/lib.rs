@@ -1336,6 +1336,9 @@ mod clipboard_edit_tests;
 #[path = "tests/app_bridge_tests.rs"]
 mod app_bridge_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/deep_markup_tests.rs"]
+mod deep_markup_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/deep_relayout_cost_tests.rs"]
 mod deep_relayout_cost_tests;
 #[cfg(all(test, feature = "headless"))]
