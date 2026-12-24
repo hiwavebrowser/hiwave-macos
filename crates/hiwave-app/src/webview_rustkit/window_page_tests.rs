@@ -335,11 +335,95 @@ fn a_history_step_ends_an_address_on_its_way() {
         w.go("/no-answer", NavInitiator::Browser);
         w.holds(Duration::from_millis(300), |_| {});
         assert!(w.bar.ends_with("/no-answer"), "{name}: {}", w.bar);
-        // The same page again, which does not answer this time.
         assert!(crate::on_history_step(&w.state, &w.chrome, &w.view, step), "{name}");
         w.read_chrome();
-        w.holds(Duration::from_millis(500), |w| w.shows("/once", name));
+        w.shows("/once", name);
+        // Back is from the page on screen. Reload asks for the address again.
+        if name == "back" {
+            assert!(w.until(|w| w.picture() == "green" && !w.loading), "{name}: page A");
+            w.shows("/a", name);
+        }
     }
+}
+
+fn step(w: &mut Window, step: fn(&RustKitView) -> bool) -> bool {
+    let started = crate::on_history_step(&w.state, &w.chrome, &w.view, step);
+    w.read_chrome();
+    started
+}
+
+fn arrives(w: &mut Window, path: &str, what: &str) {
+    let url = format!("{}{path}", w.base);
+    assert!(w.until(|w| w.bar == url && active_tab_url(&w.state) == url && !w.loading), "{what}: at {}", w.bar);
+    w.shows(path, what);
+}
+
+/// The user selects tab `id`.
+fn select(w: &mut Window, id: hiwave_core::types::TabId) {
+    let answer = crate::ipc::commands::handle_message(&w.state, crate::IpcMessage::ActivateTab { id: id.0.to_string() });
+    assert!(matches!(answer, crate::ipc::IpcResponse::Success { .. }), "{answer:?}");
+    crate::show_selected_tab_view(&w.state, &w.view, &w.chrome, id.0, |_| false);
+    w.read_chrome();
+}
+
+#[test]
+fn back_and_forward_stay_in_the_tab() {
+    use crate::webview::IWebContent as _;
+    let mut w = Window::on_a();
+    let first = hiwave_core::types::TabId(w.view.page_tab().unwrap());
+    w.go("/b", NavInitiator::Page);
+    arrives(&mut w, "/b", "the first tab");
+    let second = crate::open_page_tab(&w.state, &format!("{}/a", w.base)).expect("a tab");
+    w.go("/a", NavInitiator::Browser);
+    arrives(&mut w, "/a", "the second tab");
+    assert!(!w.view.can_go_back() && !step(&mut w, |v| v.nav_back()), "the first tab's pages");
+    w.go("/redirect", NavInitiator::Browser);
+    arrives(&mut w, "/b", "the second tab, sent on");
+    // Selected again, each tab is where it was, and has been where it had.
+    select(&mut w, first);
+    arrives(&mut w, "/b", "the first tab again");
+    assert!(!w.view.can_go_forward(), "nothing is ahead");
+    assert!(step(&mut w, |v| v.nav_back()));
+    arrives(&mut w, "/a", "back in the first tab");
+    assert!(!w.view.can_go_back() && w.view.can_go_forward());
+    select(&mut w, second);
+    arrives(&mut w, "/b", "the second tab again");
+    assert!(step(&mut w, |v| v.nav_back()));
+    arrives(&mut w, "/a", "back in the second tab");
+    assert!(!w.view.can_go_back());
+}
+
+#[test]
+fn an_address_whose_page_never_came_is_nowhere_to_go_back_to() {
+    use crate::webview::IWebContent as _;
+    for path in ["/no-answer", "/no-content"] {
+        let mut w = Window::on_a();
+        w.go(path, NavInitiator::Browser);
+        w.holds(Duration::from_millis(300), |_| {});
+        w.view.stop_load();
+        assert!(!w.view.can_go_back(), "{path}");
+        w.go("/b", NavInitiator::Browser);
+        arrives(&mut w, "/b", path);
+        assert!(step(&mut w, |v| v.nav_back()), "{path}");
+        arrives(&mut w, "/a", path);
+        assert!(!w.view.can_go_back(), "{path}");
+    }
+}
+
+/// The address of the page on screen, given again.
+#[test]
+fn a_page_loaded_again_is_one_entry() {
+    use crate::webview::IWebContent as _;
+    let mut w = Window::on_a();
+    w.go("/b", NavInitiator::Browser);
+    arrives(&mut w, "/b", "page B");
+    for by in [NavInitiator::Browser, NavInitiator::Page] {
+        w.go("/b", by);
+        assert!(w.until(|w| !w.loading), "{by:?}");
+    }
+    assert!(step(&mut w, |v| v.nav_back()));
+    arrives(&mut w, "/a", "back");
+    assert!(!w.view.can_go_back());
 }
 
 #[test]
