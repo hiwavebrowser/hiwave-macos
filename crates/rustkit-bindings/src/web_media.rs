@@ -440,6 +440,8 @@ pub(crate) fn install(
     )?;
     // MediaSource, SourceBuffer, SourceBufferList, navigator.mediaCapabilities.
     runtime.install_with_host(include_str!("web_mse.js"))?;
+    // `textTracks`, `addTextTrack`, TextTrack, VTTCue: the model and its events, not painted.
+    runtime.install_with_host(include_str!("web_text_tracks.js"))?;
     Ok(())
 }
 
