@@ -187,11 +187,17 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
 
 
 def job_body(pr: int, sha: str, develop: str, post: bool, source: str | None = None) -> str:
+    """One PR's lane job."""
+    return lane_body(job_name(pr, sha), "pre-merge smoke for #%d at %s (queued by scripts/gate/smoke_poll.py)" % (pr, sha[:8]),
+                     "--pr %d --sha %s" % (pr, shlex.quote(sha)), "smoke%d-%s" % (pr, sha[:8]), [sha], develop, post, source)
+
+
+def lane_body(name: str, what: str, args: str, out: str, heads: list[str], develop: str, post: bool, source: str | None = None,
+              undo: str = "") -> str:
     """A lane job: its own tool copy (develop at queue time), checkout and target, removed after its last phase."""
-    name = job_name(pr, sha)
     q = shlex.quote
     return """#!/bin/bash
-# {name}: pre-merge smoke for #{pr} at {sha8} (queued by scripts/gate/smoke_poll.py)
+# {name}: {what}
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:$PATH GIT_TERMINAL_PROMPT=0
 A=$GATE_ARTIFACT_DIR; J="$A/{name}"; URL=https://github.com/{slug}.git
 fail() {{   # the poller posted pending: a job that cannot start says so, or the head stays pending for good
@@ -208,21 +214,21 @@ done
 git -C "$J-tool" fetch -q origin develop && git -C "$J-tool" checkout -q --detach {develop} || fail "tool checkout"
 cp -cR "$A/lane-target-$LANE_SLOT" "$J-target" 2>/dev/null || mkdir -p "$J-target" || fail target
 cd "$J-wt" || fail cd
-exec python "$J-tool/scripts/gate/smoke.py" lane --pr {pr} --sha {sha} --wt "$J-wt" --out "$A/smoke{pr}-{sha8}" \\
+exec python "$J-tool/scripts/gate/smoke.py" lane {args} --wt "$J-wt" --out "$A/{out}" \\
   --target "$J-target"{post} --remove-after "$J-wt" --remove-after "$J-target" --remove-after "$J-tool" \\
-  --remove-after "$A/smoke{pr}-{sha8}/bins"
-""".format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG, source=q(source or clone_source()),
+  --remove-after "$A/{out}/bins"
+""".format(name=name, what=what, args=args, out=out, develop=q(develop), slug=REPO_SLUG, source=q(source or clone_source()),
            post=" --post" if post else "",
-           fail_post=('gh api -X POST repos/%s/statuses/%s -f state=error -f context=%s '
-                      '-f "description=smoke job could not start: $1" >/dev/null || true' % (REPO_SLUG, q(sha), CONTEXT))
-           if post else ":")
+           fail_post="\n  ".join('gh api -X POST repos/%s/statuses/%s -f state=error -f context=%s '
+                      '-f "description=smoke job could not start: $1" >/dev/null || true' % (REPO_SLUG, q(sha), CONTEXT) for sha in heads)
+           + undo if post else ":" + undo)
 
 
-def post_status(sha: str, state: str, desc: str, enabled: bool) -> None:
+def post_status(sha: str, state: str, desc: str, enabled: bool) -> bool:
+    """False when GitHub did not take it."""
     say("STATUS %s %s %s: %s" % (sha[:8], CONTEXT, state, desc))
-    if enabled:
-        subprocess.run(["gh", "api", "-X", "POST", "repos/%s/statuses/%s" % (REPO_SLUG, sha), "-f", "state=" + state,
-                        "-f", "context=" + CONTEXT, "-f", "description=" + desc[:140]], capture_output=True, timeout=60)
+    return not enabled or subprocess.run(["gh", "api", "-X", "POST", "repos/%s/statuses/%s" % (REPO_SLUG, sha), "-f", "state=" + state,
+                                          "-f", "context=" + CONTEXT, "-f", "description=" + desc[:140]], capture_output=True, timeout=60).returncode == 0
 
 
 def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, post: bool, dry: bool, now: float,
