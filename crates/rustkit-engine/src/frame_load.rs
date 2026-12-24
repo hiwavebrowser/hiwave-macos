@@ -21,26 +21,25 @@ pub(crate) enum FrameAnswer {
 
 /// Fetch an iframe's document for the page at `from`. Its URL is the response's, after redirects; it is
 /// same-origin only when every URL of the chain is the page's origin (one that left and came back is not).
-pub(crate) async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, from: Option<Url>) -> FrameAnswer {
+/// `media`: whether a page can play any.
+pub(crate) async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, from: Option<Url>, media: bool) -> FrameAnswer {
     let ours = |url: &Url| from.as_ref().is_some_and(|page| page.origin() == url.origin());
     match loader.fetch(request).await {
         Ok(response) if response.redirect_chain.iter().any(|(url, _)| !ours(url)) || !ours(&response.url) => FrameAnswer::Blank,
         Ok(response) => {
-            let url = response.url.clone();
-            let headers = Box::new(response.headers.clone());
-            let essence = response.content_type.as_ref().map(|m| m.essence_str().to_ascii_lowercase());
-            let kind = FrameDocumentKind::of(essence.as_deref());
-            // An error status shows its page, as at the top level.
-            if kind == FrameDocumentKind::Download && response.ok() {
-                return FrameAnswer::Kept;
-            }
-            if kind == FrameDocumentKind::Download {
+            let (url, headers, status) = (response.url.clone(), Box::new(response.headers.clone()), response.status);
+            // No content: a blank document, whatever type it names.
+            if matches!(status.as_u16(), 204 | 205) {
                 return FrameAnswer::Document(String::new(), url, headers);
             }
-            match response.html_text().await {
-                Ok((body, _)) => FrameAnswer::Document(kind.markup(body, &url), url, headers),
-                Err(_) => FrameAnswer::Document(String::new(), url, headers),
+            let body = response.bytes().await.unwrap_or_default();
+            let kind = DocumentType::of(&headers, &body, |t| media && !media::can_play_type(t).is_empty());
+            // An error status shows its page, as at the top level.
+            if kind == DocumentType::File && status.is_success() {
+                return FrameAnswer::Kept;
             }
+            let text = if kind.needs_text() { kind.text(&headers, &body) } else { String::new() };
+            FrameAnswer::Document(kind.markup(text, &url), url, headers)
         }
         Err(_) => FrameAnswer::Blank,
     }
@@ -245,8 +244,9 @@ impl Engine {
         let policy = match blank {
             true => policy,
             false => {
-                let own = FetchPolicy::for_page(target.clone(), None);
-                own.set_referrer_policy(self.subresource_referrer(fid).policy);
+                let asks = self.subresource_referrer(fid);
+                let own = FetchPolicy::for_page(target.clone(), None).held_to(asks.document);
+                own.set_referrer_policy(asks.policy);
                 Some(Arc::new(own))
             }
         };

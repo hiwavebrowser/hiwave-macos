@@ -279,10 +279,8 @@ lifecycle event either way.
 
 Recorded where the bindings know they do not implement something and page
 script reaches it: `XMLHttpRequest.open(async=false)`,
-`XMLHttpRequest.responseXML` (read on a finished response whose type is XML,
-or HTML with `responseType = 'document'`: anywhere else it is `null` in
-every browser), `CustomElementRegistry.define(extends)`,
-`ReadableStream.getReader(byob)`, `DOMParser.parseFromString(XML)`. Only
+`CustomElementRegistry.define(extends)`,
+`ReadableStream.getReader(byob)`. Only
 these members are ever recorded (`rustkit_bindings::UNSUPPORTED_MEMBERS`),
 through a native reporter page script cannot reach; the table holds at most
 64 members. One event
