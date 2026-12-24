@@ -508,9 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn a_weight_range_takes_its_first_value() {
-        // CSS Fonts 4 variable-font range. Documented simplification: a face
-        // registered at the low end renders; a rejected rule renders nothing.
+    fn a_weight_range_is_filed_under_its_low_end() {
         let s =
             sheet(r#"@font-face { font-family: Var; src: url(/v.woff2); font-weight: 400 700; }"#);
         assert_eq!(s.font_face_rules()[0].weight, FontWeight(400));

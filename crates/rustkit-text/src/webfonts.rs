@@ -400,7 +400,7 @@ fn matched_weights(face: &WebFontFace) -> (u16, u16) {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::WebFontFace;
-    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::base::TCFType;
     use core_foundation::dictionary::CFDictionary;
     use core_foundation::number::CFNumber;
     use core_foundation::string::{CFString, CFStringRef};
@@ -440,10 +440,9 @@ mod imp {
             if axes.len() as usize != count || !(low <= default && default <= high) {
                 return None;
             }
-            let axes: Vec<CFDictionary<CFString, CFType>> = axes.iter().map(|axis| (*axis).clone()).collect();
             // SAFETY: a constant string Core Graphics exports.
             let key = unsafe { CFString::wrap_under_get_rule(kCGFontVariationAxisName) };
-            let name = axes.get(index)?.find(&key)?.downcast::<CFString>()?;
+            let name = axes.get(index as isize)?.find(&key)?.downcast::<CFString>()?;
             Some(WeightAxis { name, low, default, high, instances: RefCell::default() })
         }
     }
