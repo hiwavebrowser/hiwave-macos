@@ -962,6 +962,17 @@ def prebuild_t262(ctx) -> bool:
     return True
 
 
+def t262_reason(text) -> str:
+    """Why the comparison failed, from what it printed: a gain the list does not know yet is not a new failure."""
+    n = lambda pattern: int((re.search(pattern, text) or [0, 0])[1])
+    said = [s for k, s in (
+        (n(r"new failures standing (\d+)"), "a new failure stands after reruns"),
+        (n(r"not passing and not listed (\d+)"), "a failing run is not in expectations.txt"),
+        (n(r"listed but passing (\d+)"), "a run listed as failing passes now: take its line out of expectations.txt"),
+    ) if k]
+    return "; ".join(said) or "the comparison did not finish (see t262-cmp)"
+
+
 def stage_test262(ctx) -> bool:
     if "t262-build" not in ctx.prebuilt and not prebuild_t262(ctx):
         return False
@@ -977,7 +988,7 @@ def stage_test262(ctx) -> bool:
         if not l.startswith("  GAIN "):
             ctx.note(l[:220])
     if rc:
-        ctx.log("RED test262: a new failure stands after reruns (or the head is off its expectations)")
+        ctx.log("RED test262: " + t262_reason(ctx.logtext("t262-cmp")))
     return rc == 0
 
 
