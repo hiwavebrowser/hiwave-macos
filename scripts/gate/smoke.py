@@ -119,7 +119,7 @@ def tests_run(log: Path) -> int:
 
 
 FAILED_LIST = re.compile(r"^failures:\n((?:    \S+\n)+)\n*test result: FAILED\. \d+ passed; (\d+) failed", re.M)
-OWN_RESULT = re.compile(r"^test result: FAILED\. \d+ passed; (\d+) failed$", re.M)   # a test program without libtest (media_host): it prints no list
+OWN_RESULT = re.compile(r"^test result: FAILED\. \d+ passed; (\d+) failed(?:; \d+ ignored)?$", re.M)   # media_host (no libtest) prints no list; older branches: no "ignored"
 FAILED_TARGETS = re.compile(r"^error: (\d+) targets? failed:$", re.M)   # cargo's last word with --no-fail-fast
 
 

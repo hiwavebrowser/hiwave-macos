@@ -984,6 +984,7 @@ class RepairedTests(unittest.TestCase):
         end = "error: 1 target failed:\n    `-p one --test media_host`\n"
         f = self.smoke.failed_tests
         self.assertEqual(f(lib + own + lib + end, True), ["the_pause"])
+        self.assertEqual(f(lib + own.replace("1 failed\n", "1 failed; 0 ignored\n") + lib + end, True), ["the_pause"])   # its line since #2276
         self.assertEqual(f(lib + own.replace("; 1 failed", "; 2 failed") + end, True), [])   # a failure it does not name
         self.assertEqual(f(lib + own + lib, True), [])                                       # cargo's last word is missing
         self.assertEqual(f(lib + own + end.replace("1 target", "2 targets"), True), [])      # another target crashed
