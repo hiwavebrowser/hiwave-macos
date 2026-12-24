@@ -258,7 +258,7 @@
                     goneTimer = setTimeout(function () { c.panel.style.display = 'none'; }, 1000);
                 }, 250);
             } else {
-                c.panel.style.display = '';
+                c.panel.style.display = 'flex';
                 c.panel.style.transition = 'opacity 0.25s';
                 c.panel.style.opacity = '1';
             }
