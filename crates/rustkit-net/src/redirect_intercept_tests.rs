@@ -5,6 +5,7 @@ use crate::{
     BlockReason, Container, InterceptAction, InterceptHandler, LoaderConfig, NetError, Request, RequestDestination,
     RequestInterceptor, ResourceLoader,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use url::Url;
 use wiremock::matchers::path;
@@ -12,11 +13,19 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 type Heard = Arc<Mutex<Vec<(String, RequestDestination, Option<String>)>>>;
 
-/// Blocks a path that holds `/ads/`, and writes down what it is asked.
-struct Shield(Heard);
+/// Blocks a path that holds `/ads/`, writes down what it is asked, and counts what it blocks.
+struct Shield(Heard, Arc<AtomicUsize>);
 
 impl InterceptHandler for Shield {
     fn intercept(&self, request: &Request) -> InterceptAction {
+        let verdict = self.verdict(request);
+        self.1.fetch_add(usize::from(!matches!(verdict, InterceptAction::Allow)), Ordering::Relaxed);
+        verdict
+    }
+}
+
+impl Shield {
+    fn verdict(&self, request: &Request) -> InterceptAction {
         let page = request.referrer.as_ref().map(Url::to_string);
         self.0.lock().unwrap().push((request.url.path().to_string(), request.destination, page));
         match request.url.path().contains("/ads/") {
@@ -30,6 +39,7 @@ struct Site {
     server: MockServer,
     loader: ResourceLoader,
     heard: Heard,
+    blocks: Arc<AtomicUsize>,
     page: Url,
 }
 
@@ -42,16 +52,16 @@ async fn site(replayed: bool) -> Site {
     for end in ["/ads/pixel", "/fine"] {
         Mock::given(path(end)).respond_with(ResponseTemplate::new(200).set_body_string("x")).mount(&server).await;
     }
-    let heard = Heard::default();
+    let (heard, blocks) = (Heard::default(), Arc::new(AtomicUsize::new(0)));
     let mut interceptor = RequestInterceptor::new();
-    interceptor.add_handler(Arc::new(Shield(heard.clone())));
+    interceptor.add_handler(Arc::new(Shield(heard.clone(), blocks.clone())));
     let here = Url::parse(&server.uri()).unwrap();
     let (page, config) = match replayed {
         true => (Url::parse("http://page.test/").unwrap(), LoaderConfig { replay_proxy: Some(here), ..LoaderConfig::default() }),
         false => (here, LoaderConfig::default()),
     };
     let loader = ResourceLoader::with_interceptor(config, Some(interceptor)).unwrap();
-    Site { server, loader, heard, page }
+    Site { server, loader, heard, blocks, page }
 }
 
 impl Site {
@@ -99,30 +109,47 @@ async fn each_hop_is_heard_once_with_the_requests_type_and_page() {
     }
 }
 
+fn cached(chain: &[&Url], end: Url) -> crate::CachedResponse {
+    let now = std::time::Instant::now();
+    crate::CachedResponse {
+        status: http::StatusCode::OK,
+        headers: Default::default(),
+        body: bytes::Bytes::from_static(b"x"),
+        cached_at: now,
+        expires_at: now + std::time::Duration::from_secs(600),
+        size: 1,
+        url: Some(end),
+        redirect_chain: chain.iter().map(|&url| (url.clone(), http::StatusCode::FOUND)).collect(),
+        redirect_headers: vec![Default::default(); chain.len()],
+        any_address: false,
+    }
+}
+
 /// Another request followed the redirects of a cached response, under rules that may have changed since.
 #[tokio::test]
 async fn a_cache_hit_is_put_to_its_hops() {
     let site = site(false).await;
     let start = Url::parse("https://start.invalid/k").unwrap();
-    let now = std::time::Instant::now();
     for (hop, end, may) in [("/fine", "/k", true), ("/ads/count", "/k", false), ("/fine", "/ads/k", false)] {
         let hop = start.join(hop).unwrap();
-        let cached = crate::CachedResponse {
-            status: http::StatusCode::OK,
-            headers: Default::default(),
-            body: bytes::Bytes::from_static(b"x"),
-            cached_at: now,
-            expires_at: now + std::time::Duration::from_secs(600),
-            size: 1,
-            url: Some(start.join(end).unwrap()),
-            redirect_chain: vec![(start.clone(), http::StatusCode::FOUND), (hop.clone(), http::StatusCode::FOUND)],
-            redirect_headers: vec![Default::default(); 2],
-            any_address: false,
-        };
-        site.loader.cache().put(crate::CacheKey::new(&start), cached);
+        site.loader.cache().put(crate::CacheKey::new(&start), cached(&[&start, &hop], start.join(end).unwrap()));
         let request = Request::get(start.clone()).destination(RequestDestination::Script).container(Container::Browser);
         // Refused, it is loaded for itself, and `.invalid` has no server.
         let answered = site.loader.fetch(request).await.is_ok_and(|r| r.from_cache);
         assert_eq!(answered, may, "by way of {hop} to {end}");
     }
+}
+
+/// A cached response refused for its hop is loaded for itself, and refused there: one block, not two.
+#[tokio::test]
+async fn a_hop_refused_in_the_cache_and_on_the_way_is_one_block() {
+    let site = site(false).await;
+    let (start, ad) = (site.page.join("/b").unwrap(), site.page.join("/ads/pixel").unwrap());
+    site.loader.cache().put(crate::CacheKey::new(&start), cached(&[&start], ad));
+    let request = Request::get(start).destination(RequestDestination::Image).container(Container::Browser);
+    assert!(matches!(site.loader.fetch(request).await, Err(NetError::Blocked(Some(_)))));
+    let heard: Vec<String> = site.heard.lock().unwrap().iter().map(|(path, ..)| path.clone()).collect();
+    assert_eq!(heard, ["/b", "/ads/pixel", "/ads/pixel"], "the request, the cached hop, the live one");
+    assert_eq!(site.asked().await, ["/b"]);
+    assert_eq!(site.blocks.load(Ordering::Relaxed), 1);
 }
