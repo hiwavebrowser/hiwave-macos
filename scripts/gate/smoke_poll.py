@@ -200,7 +200,7 @@ fail() {{   # the poller posted pending: a job that cannot start says so, or the
   rm -rf "$J-tool" "$J-wt" "$J-target"
   exit 4
 }}
-rm -rf "$J-tool" "$J-wt"
+rm -rf "$J-tool" "$J-wt" "$J-target"   # a run a restart ended may have left them
 # local clones (hard links) of the poller's own checkout, pointed at the https remote (ssh has no key here)
 for d in "$J-tool" "$J-wt"; do
   git clone -q --no-checkout {source} "$d" && git -C "$d" remote set-url origin "$URL" || fail clone
