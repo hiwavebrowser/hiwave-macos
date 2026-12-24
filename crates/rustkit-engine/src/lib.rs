@@ -1524,6 +1524,9 @@ mod form_setter_calls_tests;
 #[path = "tests/document_title_tests.rs"]
 mod document_title_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/intl_default_locale_tests.rs"]
+mod intl_default_locale_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/template_in_head_tests.rs"]
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -4273,6 +4276,8 @@ impl Engine {
         nav_seq: Arc<AtomicU64>,
     ) -> Result<Self, EngineError> {
         info!("Initializing RustKit Engine");
+        // Before the first page or worker realm: the engine's Intl answers with the host's locale, as the shim and navigator do.
+        rustkit_bindings::set_host_intl_default_locale();
 
         // Initialize ResourceLoader
         let loader_config = LoaderConfig {

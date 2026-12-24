@@ -80,6 +80,8 @@ objc = "0.2"
 
 [dev-dependencies]
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
+# The host locale an engine start must hand to Intl (intl_default_locale_tests).
+rustkit-common = { path = "../rustkit-common" }
 # The engine's tests share one wgpu device (`Compositor::share_device`, T41b).
 rustkit-compositor = { path = "../rustkit-compositor", features = ["test-support"] }
 # Only to force a collection in navigation_release_tests (M2).
