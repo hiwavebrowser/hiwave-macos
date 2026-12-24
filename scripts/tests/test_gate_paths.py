@@ -6,6 +6,7 @@ Run: python3 scripts/tests/test_gate_paths.py
 """
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -205,6 +206,7 @@ class SmokeHelpers(unittest.TestCase):
                           "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\n"
                           "open(os.path.join(out, 'h3.app.log'), 'w').write(%r)\nprint(%r)\nsys.exit(1)\n" % (
                               {"tally": {}, "assertions": assertions}, app_log, "  STOP (HID safety): %s" % stop if stop else ""))
+        (self.tmp / "t").mkdir(exist_ok=True)   # the build
         share, queue = self.tmp / "share", self.tmp / "q"
         share.mkdir()
         self.fake_machine(share, queue)
@@ -473,6 +475,151 @@ class SmokeHelpers(unittest.TestCase):
         ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
         self.assertEqual(self.run_window_with([ok], window_tests=["test -p x --test macos_w"]), 1)
         self.assertIn("macos_w skipped itself (skipped: no display in this session)", self.posts[-1][1])
+
+    WINDOW = "test -p x --features f --test macos_a --test macos_b"
+
+    def waiting_check(self, tests=(WINDOW,), builds=("macos_a", "macos_b"), prints=""):
+        """A check whose window phase waits, its build in <tmp>/t, and a cargo that names the binaries in there: (args of trim, out)."""
+        import argparse
+        import json
+        import os
+        a, out = self.window_args(checks=("a2_chrome_boots",))
+        wt, target, bin_ = Path(a.wt), self.tmp / "t", self.tmp / "bin"
+        pkg = wt / "crates/x"
+        for d in (target / "debug/deps", pkg, bin_, out / "bins"):
+            d.mkdir(parents=True, exist_ok=True)
+        lines = [{"reason": "compiler-artifact", "target": {"name": "x", "kind": ["lib"]}, "executable": None, "profile": {"test": False}, "manifest_path": str(pkg / "Cargo.toml")}]
+        for n in builds:
+            exe = target / "debug/deps" / (n + "-0123")
+            exe.write_text("#!/bin/bash\necho \"%s in $PWD of $CARGO_PKG_NAME\"\n%s\n" % (n, prints))
+            exe.chmod(0o755)
+            lines.append({**lines[0], "target": {"name": n, "kind": ["test"]}, "executable": str(exe), "profile": {"test": True}})
+        (self.tmp / "said").write_text("\n".join(map(json.dumps, lines)))
+        (bin_ / "cargo").write_text("#!/bin/bash\necho \"$*\" >> %s\ncat %s\n" % (self.tmp / "cargo.log", self.tmp / "said"))
+        (out / "bins/hiwave-th").write_text("app")
+        for f in (bin_ / "cargo", out / "bins/hiwave-th"):
+            f.chmod(0o755)
+        p = unittest.mock.patch.dict(os.environ, {"PATH": "%s:%s" % (bin_, os.environ["PATH"])})
+        p.start()
+        self.addCleanup(p.stop)
+        st = json.loads((out / "smoke.json").read_text())
+        (out / "smoke.json").write_text(json.dumps({**st, "window_tests": list(tests), "lane_s": 5}))
+        import cleanup
+        self.users = []   # who uses the build
+        p = unittest.mock.patch.object(cleanup, "in_use", lambda t: self.users[0] if self.users else None)
+        p.start()
+        self.addCleanup(p.stop)
+        os.environ["GATE_QUEUE_DIR"] = str(self.tmp / "q")
+        self.addCleanup(os.environ.pop, "GATE_QUEUE_DIR", None)
+        (self.tmp / "q").mkdir(exist_ok=True)
+        (self.tmp / "q/out-w.cmd").write_text("cd x && python %s window --out %s\n" % (self.smoke.__file__, out))
+        return argparse.Namespace(cmd="trim", out=str(out), wt=str(wt), remove_after=[str(target)], target=None), out
+
+    def window_after_trim(self, a):
+        import argparse
+        (self.tmp / "share").mkdir()
+        self.fake_machine(self.tmp / "share", self.tmp / "q")
+        (Path(a.wt) / "tools/real_window/driver.py").write_text(
+            "import json, os, sys\nout = sys.argv[sys.argv.index('--out') + 1]\nos.makedirs(out)\n"
+            "json.dump({'tally': {}, 'assertions': [{'check': 'a2_chrome_boots', 'name': 'boots', 'status': 'PASS'}]}, open(out + '/result.json', 'w'))\n")
+        return self.smoke.guarded(self.smoke.window, argparse.Namespace(cmd="window", out=a.out, wt=a.wt, post=False))
+
+    def test_the_window_phase_runs_its_tests_without_the_build(self):
+        a, out = self.waiting_check()
+        self.assertEqual(self.smoke.trim_waiting(a), 0)
+        self.assertFalse((self.tmp / "t").exists())
+        self.assertEqual(sorted(p.name for p in (out / "bins").iterdir()), ["hiwave-th", "macos_a-0123", "macos_b-0123", "window-tests-0.sh"])
+        self.assertEqual(self.window_after_trim(a), 0, self.posts)
+        log = (out / "logs/window-test-0.log").read_text()
+        pkg = (Path(a.wt) / "crates/x").resolve()
+        for n in ("macos_a", "macos_b"):
+            self.assertRegex(log, r"(?m)^     Running tests/%s\.rs \(.*/bins/%s-0123\)\n%s in .*%s of x$" % (n, n, n, "/".join(pkg.parts[-3:])))
+        self.assertEqual(self.smoke.tests_run(out / "logs/window-test-0.log"), 2)
+        self.assertEqual(len((self.tmp / "cargo.log").read_text().splitlines()), 1)   # the window phase never called it
+        self.assertEqual(self.smoke.trim_waiting(a), 1)   # once is enough
+
+    def test_a_window_test_that_fails_skips_itself_or_is_gone_is_red_without_the_build_too(self):
+        for prints, lose, said in (("exit 3", None, "error: test failed, to rerun pass `-p x --test macos_a`"), ("echo skipped: no display", None, "skipped: no display"),
+                                   ("", "macos_b-0123", "macos_b is gone, not run")):
+            with self.subTest(said):
+                self.doCleanups()
+                self.setUp()
+                a, out = self.waiting_check(prints=prints)
+                self.assertEqual(self.smoke.trim_waiting(a), 0)
+                if lose:
+                    (out / "bins" / lose).unlink()
+                self.assertEqual(self.window_after_trim(a), 1)
+                self.assertEqual(self.posts[-1][0], "failure")
+                self.assertIn("macos_a", self.posts[-1][1])
+                self.assertIn(said, (out / "logs/window-test-0.log").read_text())
+
+    def test_a_build_stays_when_a_binary_is_missing_or_it_is_not_this_jobs_own(self):
+        a, _ = self.waiting_check(builds=("macos_a",))
+        self.assertEqual(self.smoke.trim_waiting(a), 1)
+        self.assertTrue((self.tmp / "t/debug").exists())
+        self.doCleanups()
+        self.setUp()
+        a, _ = self.waiting_check()
+        a.remove_after = ["/somewhere/else"]
+        self.assertEqual(self.smoke.trim_waiting(a), 1)
+        self.assertTrue((self.tmp / "t/debug").exists())
+
+    def test_a_window_phase_that_waits_already_keeps_its_build(self):
+        a, out = self.waiting_check()
+        self.users = ["process 7"]
+        build = self.tmp / "t/debug"
+
+        def cover(until):   # it has read smoke.json, then waits under a dialog; meanwhile somebody trims its check
+            self.assertEqual(self.smoke.trim_waiting(a), 1)
+            raise self.smoke.Covered("a window of X covers the test area")
+        with unittest.mock.patch.object(self.smoke, "clear_test_area", cover):
+            self.assertEqual(self.window_after_trim(a), 0)
+        self.assertEqual(self.posts[-1][0], "pending")
+        self.assertTrue(build.exists())
+        self.users = []   # it gave up; now the build can go, and the next try finds what it needs
+        self.assertEqual(self.smoke.trim_waiting(a), 0)
+        self.assertFalse(build.exists())
+        (self.tmp / "share").rename(self.tmp / "share-1")
+        self.assertEqual(self.window_after_trim(a), 0, self.posts)
+        self.assertEqual(self.posts[-1][0], "success")
+
+    def test_a_check_whose_tool_copy_is_older_or_that_does_not_wait_is_not_trimmed(self):
+        a, _ = self.waiting_check()
+        cmd = self.tmp / "q/out-w.cmd"
+        (self.tmp / "old").mkdir()
+        (self.tmp / "old/smoke.py").write_text("# cargo test\n")
+        good = cmd.read_text()
+        cmd.write_text("cd x && python %s window --out o\n" % (self.tmp / "old/smoke.py"))
+        self.assertEqual(self.smoke.trim_waiting(a), 1)
+        cmd.unlink()
+        self.assertEqual(self.smoke.trim_waiting(a), 1)
+        self.assertTrue((self.tmp / "t/debug").exists())
+        (self.tmp / "q/out-w2.cmd.held").write_text(good)   # set aside while it is trimmed
+        self.assertEqual(self.smoke.trim_waiting(a), 0)
+
+    def test_what_a_stopped_run_left_of_a_build_is_no_failure(self):
+        a, _ = self.waiting_check()
+        (self.tmp / "t.gone").mkdir()
+        (self.tmp / "t.gone/x").write_text("")
+        self.assertEqual(self.smoke.trim_waiting(a), 0)
+        self.assertFalse((self.tmp / "t").exists() or (self.tmp / "t.gone").exists())
+        with unittest.mock.patch.object(Path, "rename", side_effect=OSError("busy")):
+            (self.tmp / "t").mkdir()
+            self.smoke.drop_build(self.tmp / "t")   # said, not raised: the lane part is green
+
+    def test_a_check_with_no_window_tests_needs_only_the_app(self):
+        a, out = self.waiting_check(tests=())
+        self.assertEqual(self.smoke.trim_waiting(a), 0)
+        self.assertFalse((self.tmp / "t").exists() or (self.tmp / "cargo.log").exists())
+        self.assertTrue((out / "bins/hiwave-th").exists())
+
+    def test_a_build_that_is_gone_is_a_red_and_not_built_again(self):
+        import shutil
+        a, _ = self.waiting_check()
+        shutil.rmtree(self.tmp / "t")
+        self.assertEqual(self.window_after_trim(a), 1)
+        self.assertIn("window tests not run, their build is gone: macos_a", self.posts[-1][1])
+        self.assertFalse((self.tmp / "cargo.log").exists())
 
     def test_failed_window_tests_are_not_lost_to_a_hid_stop(self):
         ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}

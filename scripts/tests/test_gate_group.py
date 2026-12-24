@@ -615,7 +615,7 @@ class Red(Bed):
 
     def test_window_tests_that_fail_under_a_system_window_are_not_the_prs_failure(self):
         (self.out / "logs").mkdir(parents=True, exist_ok=True)
-        st = {"sha": "f" * 40, "target": "/t", "window_tests": ["test -p one --test macos_a"], "start": 0}
+        st = {"sha": "f" * 40, "target": str(self.tmp), "window_tests": ["test -p one --test macos_a"], "start": 0}
         args = (types.SimpleNamespace(wt=str(self.tmp), post=False), self.out, st, None, [], "r1", 0, 0)
         posts = []
         with mock.patch.object(smoke, "run", lambda *a: (101, 1)), mock.patch.object(smoke, "tests_run", lambda f: 1), \
