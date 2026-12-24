@@ -160,6 +160,8 @@ pub(crate) struct DomHost {
     pub(super) user_edited: HashSet<usize>,
     /// The last control asked to show its validation message (`DomBindings::take_validity_report`).
     pub(super) validity_report: Option<crate::ValidityReport>,
+    /// A control's value or checkedness changed other than by typing (`DomBindings::take_controls_changed`).
+    pub(super) controls_changed: bool,
     /// Forms whose `submit` event was not cancelled, with the button that
     /// submitted each, by NodeId (`DomBindings::take_submit_requests`).
     pub(super) submit_requests: Vec<(usize, Option<usize>)>,
@@ -350,6 +352,7 @@ impl DomHost {
         self.submit_requests.clear();
         self.user_edited.clear();
         self.validity_report = None;
+        self.controls_changed = false;
         self.navigation_requests.clear();
         self.stop_requested = false;
         self.parser_stopped = false;
@@ -373,6 +376,10 @@ impl DomHost {
 
     pub(crate) fn take_validity_report(&mut self) -> Option<crate::ValidityReport> {
         self.validity_report.take()
+    }
+
+    pub(crate) fn take_controls_changed(&mut self) -> bool {
+        std::mem::take(&mut self.controls_changed)
     }
 
     pub(crate) fn take_value_writes(&mut self) -> Vec<(usize, String)> {

@@ -61,6 +61,7 @@ pub(super) fn control_value(host: &mut DomHost, args: &[JsValue]) -> (JsValue, D
         }
     };
     host.value_writes.push((raw, value.clone()));
+    host.controls_changed = true;
     (JsValue::String(value), DomDirty::Layout)
 }
 
@@ -77,6 +78,7 @@ pub(super) fn control_checked(host: &mut DomHost, args: &[JsValue]) -> DomDirty 
         _ => None,
     };
     host.checked_writes.push((node.id.raw(), state));
+    host.controls_changed = true;
     match state {
         Some(checked) => host.checked.insert(node.id.raw(), checked),
         None => host.checked.remove(&node.id.raw()),

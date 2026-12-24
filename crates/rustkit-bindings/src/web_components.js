@@ -535,8 +535,9 @@
     });
     define(proto, 'validationMessage', function () {
         var r = recordOf(this); needAssociated(r, true, 'validationMessage');
-        return !isDisabled(r.el) && !isValid(r) ? r.message : '';
+        return messageNow(r);
     });
+    function messageNow(r) { return !isDisabled(r.el) && !isValid(r) ? r.message : ''; }
     define(proto, 'shadowRoot', function () {
         var r = recordOf(this);
         return shadowHost ? shadowHost.node('root', r.el) || null : null;
@@ -589,7 +590,7 @@
     method(proto, 'reportValidity', function reportValidity() {
         var r = recordOf(this); needAssociated(r, false, 'reportValidity');
         if (isDisabled(r.el) || isValid(r)) return true;
-        if (invalidEvent(r)) __rk.validity.show(r.el, r.message);
+        if (invalidEvent(r)) __rk.validity.show(r.el, function () { return messageNow(r); });
         return false;
     });
     // ARIA defaults: nullable strings, never reflected to the element's own attributes.
@@ -687,7 +688,7 @@
                 ok = false;
                 if (invalidEvent(r) && report) {
                     report = false;
-                    __rk.validity.show(el, r.message);
+                    __rk.validity.show(el, function () { return messageNow(r); });
                 }
             });
             return ok;

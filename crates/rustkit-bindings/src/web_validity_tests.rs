@@ -65,7 +65,7 @@ fn lengths_count_only_what_the_user_typed() {
     b.sync_control_value(node, "abc".into());
     let short = "Please lengthen this text to 5 characters or more (you are currently using 3 characters).";
     assert_eq!(ev(&b, read), format!("true,false,false,{short}"));
-    assert_eq!(b.validation_message(node), short);
+    assert_eq!(b.validation_message(node).unwrap(), short);
     b.sync_control_value(node, "a".into());
     assert!(ev(&b, read).ends_with("(you are currently using 1 character)."));
     b.sync_control_value(node, "abcdefgh".into());
@@ -105,4 +105,15 @@ fn a_pages_own_methods_and_value_do_not_answer_for_the_browser() {
     .unwrap();
     assert!(b.take_submit_requests().is_empty());
     assert!(b.take_validity_report().is_some());
+}
+
+/// One check of a select looks at each of its options a fixed number of times.
+#[test]
+fn a_selects_check_walks_its_options_once() {
+    let options: String = (0..250).map(|i| format!("<option>{i}</option>")).collect();
+    let b = bound(&format!("<select required>{options}</select>"));
+    let read = "(function () { var closest = Element.prototype.closest, seen = 0, s = document.querySelector('select'); \
+                Element.prototype.closest = function (q) { if (this.localName === 'option') seen++; return closest.call(this, q); }; \
+                var valid = s.validity.valid; Element.prototype.closest = closest; return valid + ' ' + seen; })()";
+    assert_eq!(ev(&b, read), "true 250");
 }

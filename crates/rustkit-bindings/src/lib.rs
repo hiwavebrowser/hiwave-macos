@@ -3280,12 +3280,19 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_validity_report()
     }
 
-    /// The message the control `node` would show now: empty once it is valid.
-    pub fn validation_message(&self, node: usize) -> String {
+    /// Whether a click, a pick in a select or script changed a control's value or checkedness since the last call.
+    /// Typing is not counted: the engine makes that change itself.
+    pub fn take_controls_changed(&self) -> bool {
+        self.dom_host.borrow_mut().take_controls_changed()
+    }
+
+    /// The message the control `node` would show now: empty once it is valid. The page's `pattern` runs in it, so
+    /// the caller sets the limit, as for a listener.
+    pub fn validation_message(&self, node: usize) -> Result<String, BindingError> {
         let source = format!("return __rk.validationMessage({node});");
-        match self.runtime.borrow_mut().evaluate_host_turn(&source, &[]) {
-            Ok(JsValue::String(message)) => message,
-            _ => String::new(),
+        match self.runtime.borrow_mut().evaluate_host_turn(&source, &[])? {
+            JsValue::String(message) => Ok(message),
+            _ => Ok(String::new()),
         }
     }
 

@@ -4,7 +4,7 @@
 //! control or above it where there is no room.
 //!
 //! As in Chrome, it goes when the control loses the focus, leaves the page or becomes valid, or after five
-//! seconds (longer for a long message), and follows the message while the user types.
+//! seconds (longer for a long message, up to `MAX_SHOWN`), and follows the message when the control changes.
 
 use super::*;
 use crate::select_popup_engine::viewport_rect_of;
@@ -21,6 +21,9 @@ const ICON_GAP: f32 = 8.0;
 const ARROW: f32 = 8.0;
 const MAX_TEXT: f32 = 320.0;
 const EDGE: f32 = 4.0;
+/// The characters shown of a message, and of the hint below it.
+const MAX_CHARS: usize = 500;
+const MAX_SHOWN: Duration = Duration::from_secs(30);
 const TEXT_COLOR: Color = Color { r: 32, g: 33, b: 36, a: 1.0 };
 const HINT_COLOR: Color = Color { r: 95, g: 99, b: 104, a: 1.0 };
 const ICON_COLOR: Color = Color { r: 232, g: 113, b: 10, a: 1.0 };
@@ -36,9 +39,19 @@ pub(crate) struct ValidityBubble {
 
 impl ValidityBubble {
     fn new(node: usize, message: String, hint: String, now: Instant) -> Self {
+        let (message, hint) = (clip(message), clip(hint));
         let shown = Duration::from_millis(50 * (message.chars().count() + hint.chars().count()) as u64);
-        Self { node, message, hint, until: now + shown.max(Duration::from_secs(5)) }
+        Self { node, message, hint, until: now + shown.clamp(Duration::from_secs(5), MAX_SHOWN) }
     }
+}
+
+/// `text`, cut to [`MAX_CHARS`] with an ellipsis.
+fn clip(mut text: String) -> String {
+    if let Some((end, _)) = text.char_indices().nth(MAX_CHARS) {
+        text.truncate(end);
+        text.push('…');
+    }
+    text
 }
 
 /// `text` in lines no wider than `width` where a space allows it; a line break in the text stays.
@@ -145,21 +158,32 @@ impl Engine {
     pub(crate) fn follow_validity_report(&mut self, id: EngineViewId) {
         let Some(view) = self.views.get(&id) else { return };
         let Some(report) = view.live_bindings().and_then(|bindings| bindings.take_validity_report()) else { return };
-        let now = Instant::now();
-        let bubble = ValidityBubble::new(report.node, report.message, report.hint, now);
-        let wait = bubble.until.saturating_duration_since(now);
+        let bubble = ValidityBubble::new(report.node, report.message, report.hint, Instant::now());
         debug!(?id, node = bubble.node, "Showing a validation message");
         view.lay.validity_bubble.replace(Some(bubble));
         self.repaint_select_popup(id);
-        // An idle page has no turn of its own to take the bubble down in.
-        let _ = std::thread::Builder::new().name("rk-validity-bubble".into()).spawn(move || {
-            std::thread::sleep(wait + Duration::from_millis(20));
-            script_net::poke_live_turn();
-        });
+    }
+
+    /// The bubble's part of a live turn: it follows what a click, a pick or script did to a control, and the loop
+    /// wakes when its time is up, which an idle page has no other turn for.
+    pub(crate) fn validity_bubble_turn(&mut self, id: EngineViewId, out: &mut LivePump) {
+        let Some(view) = self.views.get(&id) else { return };
+        if view.lay.validity_bubble.borrow().is_none() {
+            return;
+        }
+        let changed = view.live_bindings().is_some_and(|bindings| bindings.take_controls_changed());
+        self.update_validity_bubble(id, changed);
+        let until = self.views.get(&id).and_then(|v| v.lay.validity_bubble.borrow().as_ref().map(|b| b.until));
+        if let Some(until) = until {
+            // Rounded up, so the turn it asks for finds the time over.
+            let left = until.saturating_duration_since(Instant::now()).as_millis() as u64 + 1;
+            out.next_timer_ms = Some(out.next_timer_ms.map_or(left, |ms| ms.min(left)));
+        }
     }
 
     /// Take the bubble down when its time is up or its control no longer has the focus or a box; after the
-    /// control changed (`edited`), when it is valid, else show what is wrong with it now.
+    /// control changed (`edited`), when it is valid, else show what is wrong with it now. `edited` runs script:
+    /// never pass it inside a script turn.
     pub(crate) fn update_validity_bubble(&mut self, id: EngineViewId, edited: bool) {
         let Some(view) = self.views.get(&id) else { return };
         let Some((node, message, until)) =
@@ -171,11 +195,14 @@ impl Engine {
         let boxed = view.layout.as_deref().is_some_and(|root| viewport_rect_of(root, node, view.scroll_offset).is_some());
         let mut keep = focused && boxed && Instant::now() < until;
         if keep && edited {
-            let now = view.live_bindings().map(|b| b.validation_message(node)).unwrap_or_default();
+            // Under the live stop, as the page's `pattern` runs. Stopped or threw: no message to show.
+            let now = self.run_listeners(id, node, "input", String::new(), |bindings| bindings.validation_message(node));
+            let now = clip(now);
             keep = !now.is_empty();
             if keep && now == message {
                 return;
             }
+            let Some(view) = self.views.get(&id) else { return };
             if let Some(bubble) = view.lay.validity_bubble.borrow_mut().as_mut().filter(|_| keep) {
                 bubble.message = now;
                 bubble.hint.clear();
@@ -183,6 +210,7 @@ impl Engine {
         } else if keep {
             return;
         }
+        let Some(view) = self.views.get(&id) else { return };
         if !keep {
             view.lay.validity_bubble.take();
         }
@@ -246,5 +274,15 @@ mod tests {
         let shown = |n: usize| ValidityBubble::new(1, "x".repeat(n), String::new(), now).until - now;
         assert_eq!(shown(10), Duration::from_secs(5));
         assert_eq!(shown(200), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_message_of_any_length_is_cut_and_its_time_has_an_end() {
+        let now = Instant::now();
+        let bubble = ValidityBubble::new(1, "é".repeat(100_000), "y\n".repeat(100_000), now);
+        assert_eq!(bubble.message, format!("{}…", "é".repeat(500)));
+        assert_eq!(bubble.hint.chars().count(), 501);
+        assert_eq!(bubble.until - now, Duration::from_secs(30));
+        assert_eq!(clip("x".repeat(500)), "x".repeat(500));
     }
 }

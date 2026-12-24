@@ -563,10 +563,10 @@
     __rk.formState = {
         checked: isChecked,
         radios: radioGroup,
-        options: optionsOf,
-        selected: function (option, select) {
+        // The select's first option and its selected ones, from one walk of its options.
+        options: function (select) {
             var s = states(select, false);
-            return !!s.v[s.opts.indexOf(option)];
+            return { first: s.opts[0], selected: s.opts.filter(function (o, i) { return s.v[i]; }) };
         }
     };
 

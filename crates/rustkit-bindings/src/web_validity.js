@@ -14,6 +14,7 @@
     var F = __rk.formState, URL_ = g.URL, Regex = g.RegExp, D = g.Date;
     var focusOf = g.HTMLElement.prototype.focus, intoView = g.Element.prototype.scrollIntoView;
     var custom = new WeakMap();
+    var own = new WeakMap(); // form-associated custom element -> what reads its message
 
     function getter(proto, name, fn) {
         Object.defineProperty(proto, name, { get: fn, configurable: true, enumerable: true });
@@ -165,8 +166,7 @@
     // ---- the state of a control: its flags, and the message of the first one that holds
     function count(n) { return n + (n === 1 ? ' character' : ' characters'); }
     function selectMissing(el) {
-        var options = F.options(el), first = options[0];
-        var on = options.filter(function (o) { return F.selected(o, el); });
+        var options = F.options(el), first = options.first, on = options.selected;
         if (!on.length) return true;
         var menu = !el.hasAttribute('multiple') && !(parseInt(el.getAttribute('size'), 10) > 1);
         return menu && on.length === 1 && on[0] === first && first.parentNode === el && first.value === '';
@@ -323,9 +323,12 @@
             if (report) show(open, messageOf);
             return { ok: !wrong.length, shown: open.length > 0 };
         },
-        // A form-associated custom element's own message, at `el`.
-        show: function (el, message) { show([el], function () { return message; }); },
+        // A form-associated custom element's own message, at `el`; `messageOf` answers with it.
+        show: function (el, messageOf) {
+            own.set(el, messageOf);
+            show([el], messageOf);
+        },
         // The message a control shows now, for the engine: '' once it is valid.
-        message: messageOf
+        message: function (el) { return (own.get(el) || messageOf)(el); }
     };
 })(globalThis);
