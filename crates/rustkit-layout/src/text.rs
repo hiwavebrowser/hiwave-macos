@@ -4495,8 +4495,11 @@ pub struct FontFaceRule {
     pub family: String,
     /// Font source URL.
     pub src: String,
-    /// Font weight (defaults to normal).
+    /// Font weight (defaults to normal); the low end of a declared range.
     pub weight: FontWeight,
+    /// The weight range the rule declares, if it declares one
+    /// (`webfonts::WebFontFace::weights`).
+    pub weights: Option<(u16, u16)>,
     /// Font style (defaults to normal).
     pub style: FontStyle,
     /// Font stretch (defaults to normal).
@@ -4578,6 +4581,7 @@ pub struct FontCacheKey {
     pub partition: TopLevelSite,
     pub family: String,
     pub weight: u16,
+    pub weights: Option<(u16, u16)>,
     /// Style/stretch stored as their debug discriminant strings: the CSS enums
     /// are not `Hash` in their own crate, and widening a shared type to satisfy
     /// one struct's derive is the wrong direction of change.
@@ -4595,6 +4599,7 @@ impl FontCacheKey {
             partition,
             family: rule.family.clone(),
             weight: rule.weight.0,
+            weights: rule.weights,
             style: format!("{:?}", rule.style),
             stretch: format!("{:?}", rule.stretch),
             src: rule.src.clone(),
@@ -4618,6 +4623,7 @@ pub struct FontLoader {
 struct LoadedFont {
     family: String,
     weight: u16,
+    weights: Option<(u16, u16)>,
     italic: bool,
     data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
@@ -4665,6 +4671,7 @@ impl FontLoader {
         let entry = LoadedFont {
             family: key.family.clone(),
             weight: key.weight,
+            weights: key.weights,
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
@@ -4700,14 +4707,15 @@ impl FontLoader {
         // HashMap order is arbitrary; a stable order keeps the installed set
         // (and its identity tag) the same across relayouts.
         faces.sort_by(|(a, _), (b, _)| {
-            (&a.family, a.weight, &a.style, &a.stretch, &a.src, &a.unicode_range)
-                .cmp(&(&b.family, b.weight, &b.style, &b.stretch, &b.src, &b.unicode_range))
+            (&a.family, a.weight, a.weights, &a.style, &a.stretch, &a.src, &a.unicode_range)
+                .cmp(&(&b.family, b.weight, b.weights, &b.style, &b.stretch, &b.src, &b.unicode_range))
         });
         faces
             .into_iter()
             .map(|(_, f)| rustkit_text::webfonts::WebFontFace {
                 family: f.family.clone(),
                 weight: f.weight,
+                weights: f.weights,
                 italic: f.italic,
                 data: f.data.clone(),
                 unicode_range: f.unicode_range.clone(),
@@ -5426,6 +5434,7 @@ mod tests {
             family: family.to_string(),
             src: src.to_string(),
             weight: FontWeight::NORMAL,
+            weights: None,
             style: FontStyle::Normal,
             stretch: FontStretch::Normal,
             unicode_range: None,
@@ -6545,6 +6554,7 @@ mod font_resolve_tests {
             &[rustkit_text::webfonts::WebFontFace {
                 family: "ShapeMemoTestFace".into(),
                 weight: 400,
+                weights: None,
                 italic: false,
                 data: std::sync::Arc::new(vec![0u8; 64]),
                 unicode_range: Vec::new(),
@@ -6623,6 +6633,7 @@ mod font_resolve_tests {
             &[rustkit_text::webfonts::WebFontFace {
                 family: "FontResolveCacheTestFace".into(),
                 weight: 400,
+                weights: None,
                 italic: false,
                 // Rejected by Core Graphics (as in rustkit-text's own
                 // garbage-bytes test); the set still changed.
