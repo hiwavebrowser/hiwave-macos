@@ -30,7 +30,8 @@ fn server() -> String {
     base
 }
 
-/// `/once` answers its first request only (`once`: it has).
+/// `/once` and `/cut` answer their first request only (`once`: it has): then
+/// one says nothing more and the other hangs up. Nothing is kept in the cache.
 fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool) {
     let mut request = Vec::new();
     let mut buf = [0u8; 2048];
@@ -49,7 +50,8 @@ fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool)
         "/script" => ("200 OK", page("S", &format!("<script src=/no-answer></script>{BLUE}")), false),
         "/headers" => ("200 OK", String::new(), true),
         "/partial" => ("200 OK", page("P", "<p>some"), true),
-        "/once" if !once.swap(true, std::sync::atomic::Ordering::SeqCst) => ("200 OK", page("O", BLUE), false),
+        "/once" | "/cut" if !once.swap(true, std::sync::atomic::Ordering::SeqCst) => ("200 OK", page("O", BLUE), false),
+        "/cut" => return,
         // `/run?<script>`: a page that runs it. Green, so the picture tells it from B.
         run if run.starts_with("/run") => {
             let script = run.split_once('?').map_or(String::new(), |(_, s)| urlencoding::decode(s).unwrap().into_owned());
@@ -66,7 +68,7 @@ fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool)
         }
     };
     let length = body.len() + if stall { 5000 } else { 0 };
-    let _ = write!(stream, "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+    let _ = write!(stream, "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
     if stall {
         std::thread::sleep(Duration::from_secs(25));
     }
@@ -81,6 +83,8 @@ struct Window {
     chrome: RecordingChrome,
     bar: String,
     loading: bool,
+    /// Whether the chrome's Back and Forward buttons work.
+    buttons: (bool, bool),
     _dir: tempfile::TempDir,
 }
 
@@ -90,8 +94,16 @@ impl Window {
         let base = server();
         let (state, dir) = state_with_tab(&format!("{base}/a"));
         let view = RustKitView::headless_content(Bounds::new(0, 0, 400, 300));
-        let mut window =
-            Self { base, view, state, chrome: RecordingChrome::default(), bar: String::new(), loading: false, _dir: dir };
+        let mut window = Self {
+            base,
+            view,
+            state,
+            chrome: RecordingChrome::default(),
+            bar: String::new(),
+            loading: false,
+            buttons: (false, false),
+            _dir: dir,
+        };
         window.go("/a", NavInitiator::Browser);
         assert!(window.until(|w| w.picture() == "green" && !w.loading), "page A did not load");
         window.shows("/a", "page A");
@@ -120,6 +132,7 @@ impl Window {
                 on_tab_page_update(&self.state, &self.chrome, tab, &ChromeUpdates { url, title, settled, ..Default::default() });
             }
             UserEvent::SetLoading(loading) => crate::chrome_loading(&self.chrome, loading),
+            UserEvent::NavigationStateChanged { can_go_back, can_go_forward } => self.buttons = (can_go_back, can_go_forward),
             UserEvent::UpdateUrl(_) | UserEvent::UpdateActiveTabUrl(_) => panic!("the view has a tab: {event:?}"),
             _ => {}
         }
@@ -412,6 +425,61 @@ fn an_address_whose_page_never_came_is_nowhere_to_go_back_to() {
         assert!(step(&mut w, |v| v.nav_back()), "{path}");
         arrives(&mut w, "/a", path);
         assert!(!w.view.can_go_back(), "{path}");
+    }
+}
+
+/// The buttons go by where a Back leads, and by the page on screen again when
+/// that Back ends without its page.
+#[test]
+fn the_buttons_follow_a_step_that_ends_without_its_page() {
+    for path in ["/once", "/cut"] {
+        let mut w = Window::on_a();
+        w.go("/b", NavInitiator::Browser);
+        arrives(&mut w, "/b", "page B");
+        // The entry before the last one answers no second time.
+        w.go(path, NavInitiator::Browser);
+        arrives(&mut w, path, "the page that comes once");
+        w.go("/a", NavInitiator::Browser);
+        arrives(&mut w, "/a", "the last page");
+        assert!(w.until(|w| w.buttons == (true, false)), "{path}: {:?}", w.buttons);
+        assert!(step(&mut w, |v| v.nav_back()), "{path}");
+        if path == "/once" {
+            assert!(w.until(|w| w.buttons == (true, true)), "on its way: {:?}", w.buttons);
+            assert!(w.view.stop_load());
+        }
+        assert!(w.until(|w| !w.view.page_loading() && w.buttons == (true, false)), "{path}: {:?}", w.buttons);
+        w.shows("/a", path);
+    }
+}
+
+/// Reload while another page is on its way, or after it did not come, is the
+/// page on screen again: it stays the entry it was.
+#[test]
+fn a_reload_is_the_entry_of_the_page_it_loads() {
+    for stopped in [false, true] {
+        for back in [false, true] {
+            let mut w = Window::on_a();
+            w.go("/once", NavInitiator::Browser);
+            arrives(&mut w, "/once", "the page that comes once");
+            w.go("/b", NavInitiator::Browser);
+            arrives(&mut w, "/b", "page B");
+            if back {
+                assert!(step(&mut w, |v| v.nav_back()));
+            } else {
+                w.go("/no-answer", NavInitiator::Browser);
+            }
+            w.holds(Duration::from_millis(300), |_| {});
+            if stopped {
+                assert!(w.view.stop_load());
+                w.holds(Duration::from_millis(100), |_| {});
+            }
+            let what = format!("back {back}, stopped {stopped}");
+            assert!(step(&mut w, |v| v.nav_reload()), "{what}");
+            assert!(w.until(|w| !w.view.page_loading() && w.buttons == (true, false)), "{what}: {:?}", w.buttons);
+            w.shows("/b", &what);
+            let list = w.view.history.borrow();
+            assert_eq!(list.shown.paths(), (["/a", "/once", "/b"].map(String::from).to_vec(), 2), "{what}");
+        }
     }
 }
 

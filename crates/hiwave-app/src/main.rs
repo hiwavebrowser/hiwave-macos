@@ -2355,7 +2355,10 @@ pub(crate) fn tab_storage_closed(tab: u64) {
     #[cfg(target_os = "macos")]
     {
         rustkit_engine::close_storage_tab(tab);
-        webview_rustkit::tab_closed(tab);
+        // A view of its own ends with its history.
+        if !tab_views::view_per_tab_enabled() {
+            webview_rustkit::tab_closed(tab);
+        }
     }
     #[cfg(not(target_os = "macos"))]
     let _ = tab;

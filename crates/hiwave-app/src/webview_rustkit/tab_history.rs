@@ -33,10 +33,12 @@ struct Visit {
 }
 
 /// A load on its way.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Coming {
     nav_id: u64,
     entry: Entry,
+    /// The address asked for.
+    url: Url,
     /// The page on screen asked for it (not the user, not a history step).
     by_page: bool,
 }
@@ -45,6 +47,7 @@ struct Coming {
 pub(super) struct TabHistory {
     visits: Vec<Visit>,
     index: usize,
+    /// It stays when the load ends without its page, until the next load.
     coming: Option<Coming>,
     documents: u64,
     /// The navigation that brought the page on screen, if that page is the
@@ -107,7 +110,7 @@ impl TabHistory {
         if nav_id != self.shown {
             return Steps::Nothing;
         }
-        let coming = self.coming.filter(|_| loading);
+        let coming = self.coming.as_ref().filter(|_| loading);
         let mut held = !user && coming.is_some_and(|c| !c.by_page);
         let mut target = None;
         for delta in deltas {
@@ -125,23 +128,29 @@ impl TabHistory {
         }
     }
 
-    pub(super) fn expect(&mut self, nav_id: u64, entry: Entry, by_page: bool) {
-        self.coming = Some(Coming { nav_id, entry, by_page });
+    pub(super) fn expect(&mut self, nav_id: u64, entry: Entry, url: Url, by_page: bool) {
+        self.coming = Some(Coming { nav_id, entry, url, by_page });
     }
 
-    /// What loading the same address again does: the load on its way over
-    /// again, else the page on screen.
-    pub(super) fn again(&self, loading: bool) -> Option<Entry> {
-        match self.coming {
-            Some(coming) if loading => Some(coming.entry),
+    /// Whether a page asked for has not come.
+    pub(super) fn waits(&self) -> bool {
+        self.coming.is_some()
+    }
+
+    /// What a reload of `url` does: the load on its way over again, if that
+    /// is its address, else the page on screen, which stays the entry it is.
+    pub(super) fn again(&self, url: &Url) -> Option<Entry> {
+        match &self.coming {
+            Some(coming) if coming.url == *url => Some(coming.entry),
             _ => (self.shown != 0).then_some(Entry::At(self.index)),
         }
     }
 
     /// It is loaded again, as `nav_id`.
-    pub(super) fn asked_again(&mut self, nav_id: u64, loading: bool) {
-        if let Some(entry) = self.again(loading) {
-            self.expect(nav_id, entry, false);
+    pub(super) fn asked_again(&mut self, nav_id: u64, url: Url) {
+        match self.again(&url) {
+            Some(entry) => self.expect(nav_id, entry, url, false),
+            None => self.coming = None,
         }
     }
 
@@ -178,6 +187,12 @@ impl TabHistory {
         self.apply(coming.entry, url);
         self.shown = nav_id;
         true
+    }
+
+    /// The path of every entry, and which one is on screen.
+    #[cfg(test)]
+    pub(super) fn paths(&self) -> (Vec<String>, usize) {
+        ((0..self.visits.len()).filter_map(|at| Some(self.url(at)?.path().to_string())).collect(), self.index)
     }
 
     pub(super) fn apply(&mut self, entry: Entry, url: &Url) {
@@ -277,7 +292,7 @@ mod tests {
     fn visited(paths: &[&str]) -> TabHistory {
         let mut history = TabHistory::default();
         for (i, path) in paths.iter().enumerate() {
-            history.expect(i as u64 + 1, Entry::Add, false);
+            history.expect(i as u64 + 1, Entry::Add, url(path), false);
             assert!(history.arrived(i as u64 + 1, &url(path)));
         }
         history
@@ -302,22 +317,26 @@ mod tests {
     #[test]
     fn a_load_is_an_entry_once_its_page_is_there() {
         let mut history = visited(&["a", "b"]);
-        history.expect(7, Entry::Add, false);
+        history.expect(7, Entry::Add, url("c"), false);
         assert_eq!(at(&history, -1, true).as_deref(), Some("a"), "from the page on screen");
         assert!(!history.arrived(6, &url("old")), "another load's page");
         assert!(history.arrived(7, &url("c")));
         assert_eq!(at(&history, -1, false).as_deref(), Some("b"));
         assert!(!history.arrived(7, &url("c")), "once");
-        history.expect(8, Entry::Add, false);
-        history.asked_again(9, true);
+        history.expect(8, Entry::Add, url("d"), false);
+        history.asked_again(9, url("d"));
         assert!(history.arrived(9, &url("d")));
+        history.expect(10, Entry::Add, url("e"), false);
+        history.asked_again(11, url("d"));
+        assert!(history.arrived(11, &url("d")));
+        assert_eq!(history.paths(), (["/a", "/b", "/c", "/d"].map(String::from).to_vec(), 3), "the page on screen again");
     }
 
     #[test]
     fn steps_count_from_the_entry_a_step_on_its_way_goes_to() {
         let mut history = visited(&["a", "b", "c"]);
         let (back, _) = history.step(-1, false).unwrap();
-        history.expect(9, back, false);
+        history.expect(9, back, url("b"), false);
         assert_eq!(at(&history, -1, true).as_deref(), Some("a"));
         assert_eq!(at(&history, -1, false).as_deref(), Some("b"), "the step was stopped");
         assert!(history.arrived(9, &url("b")));
@@ -342,7 +361,7 @@ mod tests {
     #[test]
     fn each_tab_has_its_own_history() {
         let mut tabs = TabHistories { shown: visited(&["a", "b"]), ..Default::default() };
-        tabs.shown.expect(3, Entry::Add, false);
+        tabs.shown.expect(3, Entry::Add, url("late"), false);
         tabs.switch(1, 2);
         assert_eq!(current(&tabs.shown), None);
         tabs.shown.apply(Entry::Add, &url("other"));
@@ -384,7 +403,7 @@ mod tests {
             (Entry::At(1), false, true, Some("a")),
         ] {
             let mut history = visited(&["a", "b", "c"]);
-            history.expect(9, entry, by_page);
+            history.expect(9, entry, url("on-its-way"), by_page);
             assert_eq!(to(history.page_steps(3, &[-1], user, true)).as_deref(), want, "{entry:?} {by_page} {user}");
             assert_eq!(to(history.page_steps(3, &[-1], user, false)).as_deref(), Some("b"), "it has ended");
         }
@@ -399,7 +418,7 @@ mod tests {
         assert!(!history.changed(1, HistoryChange::Push(entry("late", None))), "a page that is gone");
         // The browser's Back is to the document before.
         assert_eq!(at(&history, -1, false).as_deref(), Some("z"));
-        history.expect(3, Entry::Add, true);
+        history.expect(3, Entry::Add, url("b"), true);
         assert_eq!(history.place(Entry::Add), HistoryPlace { before: 4, ..Default::default() });
         assert!(history.arrived(3, &url("b")));
         let Steps::To(back, _) = history.page_steps(3, &[-2], false, false) else { panic!() };
@@ -409,7 +428,7 @@ mod tests {
         // Sent on elsewhere, the page gets nothing of the entry's.
         assert_eq!(place.clone().for_document(&url("login")), HistoryPlace { before: 2, after: 2, ..Default::default() });
         assert_eq!(place.clone().for_document(&url("a1#part")), place);
-        history.expect(4, back, false);
+        history.expect(4, back, url("a1"), false);
         assert!(history.arrived(4, &url("a1")));
         assert!(history.changed(4, HistoryChange::Moved(1)));
         assert_eq!(current(&history), Some("a2"));
@@ -421,7 +440,7 @@ mod tests {
         assert_eq!((current(&history), at(&history, 1, false)), (Some("a3"), None));
         // Loaded again it keeps its state.
         history.changed(4, HistoryChange::Replace(entry("a3", Some("3"))));
-        history.asked_again(5, false);
+        history.asked_again(5, url("a3"));
         assert!(history.arrived(5, &url("a3")));
         assert_eq!(history.visits[history.index].entry, entry("a3", Some("3")));
     }
@@ -434,7 +453,7 @@ mod tests {
         }
         assert_eq!((history.visits.len(), current(&history)), (50, Some("a59")));
         assert_eq!(history.place(Entry::Add).before, 49);
-        history.expect(4, Entry::Add, false);
+        history.expect(4, Entry::Add, url("b"), false);
         assert!(history.arrived(4, &url("b")));
         assert_eq!(to(history.page_steps(4, &[-45], false, false)).as_deref(), Some("a15"));
     }
