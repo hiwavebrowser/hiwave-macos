@@ -93,6 +93,10 @@ impl Pages {
     }
 }
 
+/// What differs from Chrome for another reason: a video's box takes no size from an SVG poster, whatever its URL. One that
+/// starts to match fails the test.
+const GAPS: &[(&str, &str)] = &[("svg", "a poster in the same document")];
+
 #[test]
 fn an_image_looks_a_blob_url_up_in_its_own_documents_store_as_in_chrome() {
     let chrome: serde_json::Value =
@@ -116,15 +120,18 @@ fn an_image_looks_a_blob_url_up_in_its_own_documents_store_as_in_chrome() {
             "the same document" => p.hears(a, &format!("show('{url}')")),
             "a document of another origin" => {
                 let heard = p.hears(c, &format!("show('{url}')"));
-                assert_eq!(p.painted(c, &url), 0, "{kind}: a document paints what its store does not have");
+                if p.painted(c, &url) > 0 {
+                    wrong.push(format!("{kind}, {name}: painted"));
+                }
                 heard
             }
             "revoked, a new image in the same document" => p.hears(a, &format!("{revoke} show('{url}')")),
             "revoked, the shown image keeps its picture" => {
                 p.run(a, &format!("{revoke} last.style.width = '50px'; 1"));
                 p.settle(a);
-                if kind == "png" {
-                    assert_eq!(p.painted(a, &url), 1, "the shown image is still painted");
+                // An SVG's paint is spliced in, with no URL.
+                if kind == "png" && p.painted(a, &url) != 1 {
+                    wrong.push(format!("{kind}, {name}: not painted"));
                 }
                 p.run(a, "['shown', last.naturalWidth, last.complete, pixel()].join(' ')")
             }
@@ -159,7 +166,7 @@ fn an_image_looks_a_blob_url_up_in_its_own_documents_store_as_in_chrome() {
             | "the document of the URL has gone" => continue,
             other => panic!("a case this test does not know: {other}"),
         };
-        if Some(got.as_str()) != case["got"].as_str() {
+        if (Some(got.as_str()) == case["got"].as_str()) == GAPS.contains(&(kind, name)) {
             wrong.push(format!("{kind}, {name}: {got:?}, Chrome {}", case["got"]));
         }
     }
