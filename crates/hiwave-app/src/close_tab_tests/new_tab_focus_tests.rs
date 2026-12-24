@@ -219,3 +219,54 @@ fn switching_to_a_live_tab_gives_its_page_the_keyboard() {
     assert!(!bar_focused(&app), "the address bar let go of the focus");
     assert!(content.keyboard_taken.get() >= 1, "the page was given the window's keyboard");
 }
+
+/// A navigation as the event loop handles it (`UserEvent::Navigate`).
+fn navigate(app: &App, url: &str, initiator: crate::NavInitiator) -> RecordingContent {
+    let content = RecordingContent::default();
+    let shown = crate::UnifiedContentWebView::RustKit(std::sync::Arc::new(crate::webview_rustkit::RustKitView::headless_content(
+        rustkit_viewhost::Bounds::new(0, 0, 800, 600),
+    )));
+    let views = std::cell::RefCell::new(crate::tab_views::TabViews::new(false, None, std::sync::Arc::new(shown)));
+    crate::on_navigate_event(&views, url.to_string(), initiator, &app.state, &content, &app.chrome);
+    app.end_turn();
+    content
+}
+
+/// Return in the address bar gives the page the keyboard, as in Chrome, so what is typed next reaches the field the
+/// page marked `autofocus`. The bar lets go of the focus and shows where the tab is going.
+#[test]
+fn return_in_the_address_bar_gives_the_page_the_keyboard() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    type_keys(&app, "example.com");
+    press_return(&app);
+    let url = posted_navigations(&app).pop().expect("a navigation");
+    let content = navigate(&app, &url, crate::NavInitiator::Browser);
+    assert_eq!(content.loads.borrow().as_slice(), ["url https://example.com"]);
+    assert_eq!(content.keyboard_taken.get(), 1, "the page was given the window's keyboard");
+    assert!(!bar_focused(&app), "the address bar let go of the focus");
+    assert_eq!(bar_text(&app), "https://example.com");
+}
+
+/// A page that goes somewhere by itself leaves the keyboard with the person typing in the address bar.
+#[test]
+fn a_pages_own_navigation_leaves_the_address_bar_alone() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    type_keys(&app, "exa");
+    let content = navigate(&app, "https://example.org/next", crate::NavInitiator::Page);
+    assert_eq!(content.loads.borrow().as_slice(), ["url https://example.org/next"]);
+    assert_eq!(content.keyboard_taken.get(), 0, "the page was not given the keyboard");
+    assert!(bar_focused(&app));
+    assert_eq!(bar_text(&app), "exa", "what was typed stays");
+}
+
+/// The start page's address bar keeps the keyboard.
+#[test]
+fn going_to_the_start_page_leaves_the_keyboard_with_the_bar() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    let content = navigate(&app, crate::NEW_TAB_URL, crate::NavInitiator::Browser);
+    assert_eq!(content.keyboard_taken.get(), 0);
+    assert!(bar_focused(&app));
+}

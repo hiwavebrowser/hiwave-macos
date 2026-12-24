@@ -483,6 +483,7 @@ impl Engine {
             return Ok(());
         }
         self.scroll_to_loaded_fragment(id);
+        self.flush_autofocus(id);
         // A resize observation held for a frame gets that frame now: no turn may follow.
         if let Err(e) = self.run_held_observation_frame(id) {
             debug!(?id, ?e, "Held resize observation frame failed");
@@ -1165,6 +1166,7 @@ impl Engine {
         }
         // WEB-STORAGE-ORIGIN: another tab's `localStorage` writes, as this turn's first task.
         self.deliver_storage_events(id);
+        self.flush_autofocus(id);
         // RAF-ONE-ROUND / CLOCK-AT-PRESENT / ANIM-UPDATE-ORDER: the tree's late rounds are the
         // frames of their turns' time, and animations update to that frame time before callbacks.
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {

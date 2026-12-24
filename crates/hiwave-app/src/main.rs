@@ -840,7 +840,7 @@ fn chrome_html_with_bridge() -> String {
 const FOCUS_ADDRESS_BAR_JS: &str =
     "document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();";
 
-/// What a tab switch to a page runs in the chrome: the address bar drops
+/// What a tab switch to a page, or the person's own navigation, runs in the chrome: the address bar drops
 /// what was typed and lets go of the focus, and shows the page's URL (the
 /// state this turn sent, `updateUrl`, which a focused, edited bar skips).
 const RELEASE_ADDRESS_BAR_JS: &str = "(function () { var u = document.getElementById('urlInput'); \
@@ -2205,6 +2205,25 @@ fn on_navigate(
     let tab = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
     views.borrow_mut().arm_open_post_for(tab, &url);
     navigate_content(url, initiator, state, content, chrome)
+}
+
+/// [`on_navigate`] for `UserEvent::Navigate`. Where the person sent the tab themselves (Return in the address bar, a
+/// bookmark), the page takes the keyboard, as in Chrome: what they type next is for it. Not on the start page, whose
+/// address bar has it.
+#[cfg(target_os = "macos")]
+fn on_navigate_event(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    url: String,
+    initiator: NavInitiator,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) {
+    let to_page = initiator == NavInitiator::Browser && !is_new_tab_url(&url);
+    if on_navigate(views, url, initiator, state, content, chrome) == NavOutcome::Followed && to_page {
+        let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
+        content.take_keyboard();
+    }
 }
 
 /// WINDOW-OPEN, as the event loop handles a page's `open` request: the tab it makes, if any, and
@@ -3914,6 +3933,10 @@ fn main() {
         let (ChromeView::RustKit(ref chrome), UnifiedContentWebView::RustKit(ref page)) =
             (&**chrome_webview, &*content_webview);
         rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), page.host_view_raw());
+        // The first page has the keyboard from the start, before a person can have typed in the address bar.
+        if !is_new_tab_url(&initial_url) {
+            page.grab_keyboard();
+        }
         // CH3.A3c: a transparent surface, so its shadows, rounded corners
         // and the find modal's dimming layer reach the page; the region
         // below is then its hit region only.
@@ -4696,7 +4719,7 @@ fn main() {
                     }
                     UserEvent::Navigate(url, initiator) => {
                         #[cfg(target_os = "macos")]
-                        on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        on_navigate_event(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                         #[cfg(not(target_os = "macos"))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
