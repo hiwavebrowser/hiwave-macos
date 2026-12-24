@@ -2175,6 +2175,7 @@ fn sync_history_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) 
 fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi) {
     info!("New tab - navigating to start page");
     claim_view(state, content);
+    content.set_own_load(true);
     load_new_tab(content);
     chrome_url(chrome, "");
     sync_shield_to_chrome(state, chrome);

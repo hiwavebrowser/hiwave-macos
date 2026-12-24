@@ -455,6 +455,51 @@ fn back_and_about_blank_do_not_wait_for_a_stuck_page() {
 }
 
 #[test]
+fn reload_a_new_tab_and_another_tab_do_not_wait_for_a_stuck_page() {
+    type Leave = fn(&mut Window);
+    let ways: [(&str, Leave); 3] = [
+        ("reload", |w| {
+            // The page that got stuck, asked for again, gets stuck again: on a thread of its own.
+            assert!(crate::on_history_step(&w.state, &w.chrome, &w.view, |v| v.nav_reload()));
+        }),
+        ("a new tab", |w| crate::open_new_tab_page(&w.state, &w.view, &w.chrome)),
+        ("another tab", |w| {
+            let url = format!("{}/b", w.base);
+            crate::open_page_tab(&w.state, &url).expect("a tab");
+            w.go("/b", NavInitiator::Browser);
+        }),
+    ];
+    for (what, leave) in ways {
+        let (mut window, _, thread) = stuck_window(STALL);
+        let left = Instant::now();
+        leave(&mut window);
+        assert!(window.until(|w| page_thread(w).is_some_and(|now| now != thread)), "{what}");
+        assert!(left.elapsed() < STALL - Duration::from_secs(1), "{what} waited: {:?}", left.elapsed());
+        if what == "another tab" {
+            assert!(window.until(|w| w.picture() == "blue" && !w.loading));
+            window.shows("/b", what);
+        }
+    }
+}
+
+/// The form is on the stuck page's thread: a new one would ask without it.
+#[test]
+fn a_form_posted_to_a_new_tab_waits_for_the_stuck_page() {
+    let (mut window, _, thread) = stuck_window(Duration::from_secs(2));
+    let url = format!("{}/b", window.base);
+    let post = rustkit_engine::OpenPost {
+        body: b"k=v".to_vec(),
+        content_type: "application/x-www-form-urlencoded".into(),
+        from: Url::parse(&format!("{}/a", window.base)).unwrap(),
+        policy: rustkit_net::ReferrerPolicy::NoReferrer,
+    };
+    window.view.arm_open_post(&url, post);
+    window.go("/b", NavInitiator::Browser);
+    assert!(window.until(|w| w.picture() == "blue"));
+    assert_eq!(page_thread(&window), Some(thread));
+}
+
+#[test]
 fn a_load_the_page_started_waits_for_it() {
     let (mut window, _, thread) = stuck_window(Duration::from_secs(2));
     window.go("/b", NavInitiator::Page);

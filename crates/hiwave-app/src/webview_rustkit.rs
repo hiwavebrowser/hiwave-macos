@@ -1593,11 +1593,13 @@ impl RustKitView {
     /// WINDOW-OPEN: this view's next load of `url` sends `post` (a form's POST to the new tab
     /// this view is, VIEW-PER-TAB).
     pub fn arm_open_post(&self, url: &str, post: rustkit_engine::OpenPost) {
+        self.leaving.posts.set(true);
         self.submit(PageCmd::ArmOpenPost { url: url.to_string(), post });
     }
 
     /// WINDOW-OPEN: forget a POST this view armed for `url`: its new tab loads in another view.
     pub fn disarm_open_post(&self, url: &str) {
+        self.leaving.posts.set(false);
         self.submit(PageCmd::DisarmOpenPost { url: url.to_string() });
     }
 

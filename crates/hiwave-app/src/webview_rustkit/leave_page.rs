@@ -28,6 +28,8 @@ pub(super) enum Load {
 pub(super) struct Leaving {
     /// The next load is the person's own.
     own: Cell<bool>,
+    /// The page's thread holds a form the next load may post.
+    pub(super) posts: Cell<bool>,
     /// The person's load the page has not begun yet, and since when.
     load: RefCell<Option<(Instant, Load)>>,
 }
@@ -41,7 +43,7 @@ impl RustKitView {
 
     /// A load was queued on the page's thread.
     pub(super) fn expect_page(&self, load: impl FnOnce() -> Load) {
-        let own = self.leaving.own.take();
+        let own = self.leaving.own.take() & !self.leaving.posts.take();
         *self.leaving.load.borrow_mut() = own.then(|| (Instant::now(), load()));
     }
 
