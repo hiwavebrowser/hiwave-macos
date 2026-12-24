@@ -180,8 +180,9 @@ const SHAPES: &[Shape] = &[
 ];
 
 /// The most steps a tag may take: a fixed bound inside the parser would pass a
-/// test of growth alone. A tag may look at all of the formatting list, which
-/// is long only in the shapes that fill it.
+/// test of growth alone. In the shapes that fill the formatting list a tag may
+/// read all 512 of it twice, once for the Noah's Ark clause and once to find a
+/// name: keep that 2 * 512, it is what the list is bounded for.
 fn steps_a_tag(shape: &str) -> u64 {
     if shape.starts_with("distinct b") {
         2 * 512
