@@ -1715,6 +1715,8 @@ pub fn net_error_stage(error: &rustkit_net::NetError) -> (FailureStage, &'static
         "policy" => match error {
             rustkit_net::NetError::Blocked(_) => (FailureStage::Policy, "blocked by the shield"),
             rustkit_net::NetError::Integrity(_) => (FailureStage::Policy, INTEGRITY_REFUSED),
+            rustkit_net::NetError::MixedContent => (FailureStage::Policy, "mixed content"),
+            rustkit_net::NetError::NoContainer => (FailureStage::Policy, "no container stated"),
             _ => (FailureStage::Policy, "address not allowed"),
         },
         "redirect" => (FailureStage::HttpError, "too many redirects"),
@@ -2164,7 +2166,10 @@ pub fn net_error_kind(error: &rustkit_net::NetError) -> &'static str {
     use rustkit_http::HttpError;
     use rustkit_net::NetError;
     match error {
-        NetError::Blocked(_) | NetError::Integrity(_) => "policy",
+        NetError::Blocked(_)
+        | NetError::Integrity(_)
+        | NetError::MixedContent
+        | NetError::NoContainer => "policy",
         NetError::Timeout(_) => "timeout",
         NetError::Cancelled => "cancelled",
         NetError::InvalidUrl(_) => "invalid_url",

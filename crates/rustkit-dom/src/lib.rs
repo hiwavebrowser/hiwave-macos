@@ -18,6 +18,7 @@ pub mod forms;
 pub mod images;
 pub mod shadow;
 mod svg_names;
+pub mod xml;
 
 pub use events::{
     AddEventListenerOptions, DomEvent, Event, EventDispatcher, EventId, EventListenerCallback,
@@ -928,6 +929,9 @@ struct DocumentSink {
     saw_declarative_shadow: bool,
     /// A fragment whose context element holds SVG content.
     svg_fragment: bool,
+    /// Open elements the parser has that this stack does not: 1 in a fragment parse, whose root
+    /// `<html>` element is never handed to the sink. Counted by `place_for_a_node`.
+    open_unseen: usize,
     /// Attributes from a second `<html>`/`<body>` start tag (HTML
     /// §13.2.6.4.7), applied once the parse is done: a node's data is not
     /// interior-mutable, and swapping the node mid-parse would orphan the
@@ -945,6 +949,7 @@ impl DocumentSink {
             open_elements: vec![],
             saw_declarative_shadow: false,
             svg_fragment: false,
+            open_unseen: 0,
             attr_merges: Vec::new(),
         }
     }
@@ -1002,6 +1007,22 @@ impl DocumentSink {
             .unwrap_or_else(|| self.doc.root.clone())
     }
 
+    /// Where a new element or comment goes: into the current node, or, while more than
+    /// [`MAX_OPEN_ELEMENTS`] elements are open, beside it. The new element is still opened, so
+    /// everything nested deeper lands on that one level and the tree stops getting deeper. Text is
+    /// not moved: it goes into the current node. This is what Chrome's parser does (Chrome for
+    /// Testing 148.0.7778.216: 600 nested `<div>`s are 511 deep below `<body>`, with 90 side by side
+    /// at the bottom); `tests/html_parser_depth.rs` holds the measurements.
+    fn place_for_a_node(&self) -> Rc<Node> {
+        let current = self.current_parent();
+        if self.open_elements.len() + self.open_unseen > MAX_OPEN_ELEMENTS {
+            if let Some(above) = current.parent() {
+                return above;
+            }
+        }
+        current
+    }
+
     fn create_node(&mut self, node_type: NodeType) -> Rc<Node> {
         let id = NodeId::new(self.doc.next_id.get());
         self.doc.next_id.set(self.doc.next_id.get() + 1);
@@ -1012,6 +1033,11 @@ impl DocumentSink {
         node
     }
 }
+
+/// How many open elements the parser nests before new ones stop going deeper (Chrome's
+/// `kMaximumHTMLParserDOMTreeDepth`). `<html>` and `<body>` count, and so does the root element of a
+/// fragment parse.
+const MAX_OPEN_ELEMENTS: usize = 512;
 
 impl rustkit_html::TreeSink for DocumentSink {
     type NodeId = Rc<Node>;
@@ -1053,7 +1079,7 @@ impl rustkit_html::TreeSink for DocumentSink {
             self.doc.by_id_put(id, &node);
         }
 
-        parent.append_child(node.clone());
+        self.place_for_a_node().append_child(node.clone());
 
         // Push onto stack for nested elements (but not void/self-closing elements)
         // CRITICAL: Void elements like <meta>, <br>, <img> must not stay on the stack
@@ -1079,8 +1105,7 @@ impl rustkit_html::TreeSink for DocumentSink {
 
     fn comment(&mut self, data: String) {
         let node = self.create_node(NodeType::Comment(data));
-        let parent = self.current_parent();
-        parent.append_child(node);
+        self.place_for_a_node().append_child(node);
     }
 
     fn current_node(&self) -> Option<Self::NodeId> {
@@ -1821,6 +1846,7 @@ impl Document {
         }
         let mut sink = DocumentSink::new();
         sink.svg_fragment = svg_context;
+        sink.open_unseen = 1;
         let sink = rustkit_html::parse_fragment_scripted(html, sink, context, scripting)
             .map_err(|e| DomError::ParseError(e.to_string()))?;
         Ok(sink

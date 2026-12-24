@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -31,13 +32,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import config  # noqa: E402
+import limits  # noqa: E402
 import parse  # noqa: E402
 import stages  # noqa: E402
 from store import Store  # noqa: E402
 
 REPO_SLUG = "hiwavebrowser/hiwave-macos"
 SLOTS = {22: "night", 13: "day", 1: "periodic"}   # periodic: the stress nightly and the full real window x2
-DISK_FLOOR_GB = 120        # a run grows its target by up to 40 GB
 TARGET_MAX_GB = 60         # past this the target is dropped and built again
 MIN_GAP_H = 8              # a gate holds the lane jobs: no gate this soon after a night one, no day gate after any
 KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
@@ -258,6 +259,25 @@ def dir_gb(p: Path) -> int:
     return int(out[0]) >> 20 if out else 0
 
 
+def run_gate(cmd: list[str], grace_s: float = 30) -> int:
+    """The gate in a process group of its own, stopped with this process: a stop of the job alone once left gate.py
+    building in the checkout (2026-12-21)."""
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+    old = signal.signal(signal.SIGTERM, stop)
+    p = subprocess.Popen(cmd, start_new_session=True)
+    try:
+        return p.wait()
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGTERM)   # gate.py stops its lanes' own groups itself (lanes.py on_signal)
+            try:
+                p.wait(grace_s)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+        signal.signal(signal.SIGTERM, old)
+
+
 def bank(store, st: dict, number: int, head: str) -> bool:
     if subprocess.run([sys.executable, str(HERE / "gate.py"), "bank", str(number), "--offline"]).returncode:
         return False
@@ -305,8 +325,9 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
         say("target over %d GB: dropped, this run builds from cold" % TARGET_MAX_GB)
         shutil.rmtree(target)
     free = shutil.disk_usage(wt).free >> 30
-    if free < DISK_FLOOR_GB:
-        raise RuntimeError("%d GB free, needs %d" % (free, DISK_FLOOR_GB))
+    floor = limits.get("DISK_GATE_MIN_GB")
+    if free < floor:
+        raise RuntimeError("%d GB free, needs %d" % (free, floor))
     number = int(time.strftime("%y%m%d%H"))
     good, base = st["good"], st["good_sha"]
     rd = store.run_dir(number)
@@ -323,7 +344,7 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
             "report_only": hold.exists()}
     say("tip %s against %s (bank %d): %d landings" % (head[:9], base[:9], good, len(info["landings"])))
     t0 = time.time()
-    rc = subprocess.run([sys.executable, str(HERE / "gate.py"), "run", str(number), "--offline", "--lanes", "--keep-going"]).returncode
+    rc = run_gate([sys.executable, str(HERE / "gate.py"), "run", str(number), "--offline", "--lanes", "--keep-going"])
     info["wall_s"] = int(time.time() - t0)
     times = last_run_text((rd / "times.txt").read_text())
     state = json.loads((rd / "state.json").read_text()) if (rd / "state.json").exists() else {}
