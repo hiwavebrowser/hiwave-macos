@@ -134,8 +134,9 @@ class Begin(unittest.TestCase):
         self.assertIn("MEASURED", self.sh("gate_timed_begin a; echo MEASURED").stdout)
 
     def test_the_quiet_time_is_not_part_of_the_time_to_get_quiet(self):
-        """Quiet at the very end of the give-up time is still in time."""
-        p = self.sh('T=$(date +%s); _gt_why() { [ $(( $(date +%s) - T )) -ge 3 ] || echo "a build / app: x"; }; gate_timed_begin a; echo MEASURED',
+        """Quiet at the very end of the give-up time is still in time. On a clock of its own: it goes on only in `sleep`."""
+        p = self.sh('NOW=1000; date() { [ "$1" = +%s ] && echo $NOW || command date "$@"; }; sleep() { NOW=$((NOW + $1)); }; '
+                    'T=$(date +%s); _gt_why() { [ $(( $(date +%s) - T )) -ge 3 ] || echo "a build / app: x"; }; gate_timed_begin a; echo MEASURED',
                     GATE_BUSY_QUIET=3)
         self.assertIn("MEASURED", p.stdout)
 

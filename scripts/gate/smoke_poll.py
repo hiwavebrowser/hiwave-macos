@@ -266,7 +266,8 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         of = IN_GROUP.match(st.get("description") or "")
         own = re.compile(r"(smk-|smoke)%s-.*" % re.escape(of[1]) if of else r"%s|%s\d*" % (re.escape(name), re.escape(w)))
         held = [age for n, age in holds(q).items() if own.fullmatch(n)]
-        if any(age < HELD_S for age in held) or any(own.fullmatch(f.name[:-4]) for f in q.glob("smoke*-w*.cmd")):   # or back in the queue since the snapshot
+        back = [*q.glob("smoke*-w*.cmd"), *(q / "lanes").glob("*.cmd"), *(f for f in (q / "lanes/running").glob("*.cmd") if alive(f.with_suffix(".pid")))]
+        if any(age < HELD_S for age in held) or any(own.fullmatch(f.name[:-4]) for f in back):   # or let go since the snapshot
             continue
         if not (of or held) and not (q / "done" / (name + ".log")).exists():
             continue   # not this poller's job
