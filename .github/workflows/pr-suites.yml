@@ -1,9 +1,9 @@
 name: PR suites
 
 # The check `pr-suites` on a pull request's head: green only when the suites of every crate the PR touches, and of the
-# crates that depend on those, ran on hosted machines and passed. scripts/ci/pr_suites.py chooses and judges;
-# remote-suites.yml runs them. Once per head, when an "R2 PASS @ <head>" review is there and the PR is not a draft; not
-# per push. A PR without a crate gets the check too, green at once. Every other event leaves no check of that name.
+# crates that depend on those, ran on hosted Linux and passed. What needs macOS runs on our own Mac; the check's line names it.
+# scripts/ci/pr_suites.py chooses and judges, remote-suites.yml runs them. Once per head, when an "R2 PASS @ <head>"
+# review is there and the PR is not a draft; not per push. A PR without a crate gets the check too, green at once. Every other event leaves no check of that name.
 # Read-only token, no secrets, never for forks. Anyone can review a PR of a public repository: only a review by the
 # repository's own people starts anything, and its text is compared here and in the script, never put in a command.
 #   again, after a machine was lost: gh run rerun <run id>
@@ -42,7 +42,6 @@ jobs:
     outputs:
       go: ${{ steps.choose.outputs.go }}
       linux: ${{ steps.choose.outputs.linux }}
-      mac: ${{ steps.choose.outputs.mac }}
       plan: ${{ steps.choose.outputs.plan }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -61,12 +60,11 @@ jobs:
 
   suites:
     needs: choose
-    if: needs.choose.outputs.go == 'true' && (needs.choose.outputs.linux != '[]' || needs.choose.outputs.mac != '[]')
+    if: needs.choose.outputs.go == 'true' && needs.choose.outputs.linux != '[]'
     uses: ./.github/workflows/remote-suites.yml
     with:
       sha: ${{ github.event.pull_request.head.sha }}
       linux: ${{ needs.choose.outputs.linux }}
-      mac: ${{ needs.choose.outputs.mac }}
 
   # Its name is `pr-suites` only when it has something to say: the newest check of that name decides.
   verdict:
@@ -83,6 +81,5 @@ jobs:
       - env:
           PLAN: ${{ needs.choose.outputs.plan }}
           LINUX: ${{ needs.choose.outputs.linux }}
-          MAC: ${{ needs.choose.outputs.mac }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: mkdir -p "$RUNNER_TEMP/logs" && python3 scripts/ci/pr_suites.py verdict "$RUNNER_TEMP/logs"
