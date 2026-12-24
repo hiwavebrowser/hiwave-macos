@@ -3076,10 +3076,16 @@ mod tests {
         slow_server_that_tells(delay, body).0
     }
 
+    /// How long a server stays silent that a test must not wait for. Under the network's 30 s (`NET_LIMIT`),
+    /// whatever the tests' own limits are.
+    const SILENT_FOR: Duration = Duration::from_secs(20);
+    /// `rustkit_net`'s time limit for a request: one that runs into it ends with no answer too.
+    const NET_LIMIT: Duration = Duration::from_secs(30);
+
     /// [`slow_server`], and whether it has begun an answer yet: what ended before that did not wait for it.
-    /// `delay` has to be under the network's 30 s: a request that times out first ends with no answer too.
     fn slow_server_that_tells(delay: Duration, body: &'static str) -> (String, Arc<std::sync::atomic::AtomicBool>) {
         use std::io::{Read, Write};
+        assert!(delay < NET_LIMIT, "the request would time out before the answer, and look like one that nobody waited for");
         let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tells = Arc::clone(&answered);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3317,7 +3323,7 @@ mod tests {
 
     #[test]
     fn stop_cancels_a_slow_load_without_waiting_for_it() {
-        let (url, answered) = slow_server_that_tells(HELD_LIMIT, "<p>never</p>");
+        let (url, answered) = slow_server_that_tells(SILENT_FOR, "<p>never</p>");
         let view = view();
         view.wry_load_url(&url).unwrap();
         assert!(view.is_loading());
@@ -3489,7 +3495,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
 
     #[test]
     fn a_new_load_replaces_the_one_in_progress() {
-        let (slow, answered) = slow_server_that_tells(HELD_LIMIT, "<title>old</title>");
+        let (slow, answered) = slow_server_that_tells(SILENT_FOR, "<title>old</title>");
         let fast = slow_server(Duration::ZERO, "<title>new</title>");
         let view = view();
         view.wry_load_url(&slow).unwrap();
@@ -3942,6 +3948,8 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         let page_log = view_log(&view, mark);
         let stops = budget_stops(&page_log);
         println!("navigation taken in {taken:?}, page requested in {requested:?}, stops logged {stops:?}");
+        // The spin is a timer's callback. With no line for it the log would say nothing about how it ended.
+        assert!(stops.iter().any(|(source, _)| source == "timers"), "the log has no line for the end of the page's timer: {page_log}");
         assert!(
             stops.iter().all(|(_, ran_ms)| *ran_ms < rustkit_engine::LIVE_SCRIPT_STOP_MS),
             "the navigation waited until the live stop ended the page's script: {page_log}"
