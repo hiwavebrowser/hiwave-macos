@@ -1,4 +1,4 @@
-use crate::{BoxType, DisplayList, LayoutBox, Position, Rect};
+use crate::{BoxType, Dimensions, DisplayList, LayoutBox, Position, Rect};
 use rustkit_css::Float;
 
 /// `LayoutBox::hit_overflow`. A note the hit test keeps beside the layout,
@@ -637,6 +637,13 @@ impl LayoutBox {
         lines.iter().any(|line| height.map_or(*line, |h| centred_in(line, h)).contains(x, y))
     }
 
+    /// Whether the inline `child` is one part of an element that a `<br>` or a block in it split
+    /// (`push_child_hoisting_line_breaks`): each part has the element's node, on lines of its own.
+    fn holds_other_parts_of(&self, child: &LayoutBox) -> bool {
+        let part = |c: &&LayoutBox| matches!(c.box_type, BoxType::Inline) && c.node_id == child.node_id;
+        child.node_id.is_some() && self.children.iter().filter(part).nth(1).is_some()
+    }
+
     /// What this inline holds in the flow, in order, a text once for each of its lines. An inline in it
     /// is what it holds, with its margins, borders and padding on the first and the last.
     fn held_on_lines<'a>(&'a self, held: &mut Vec<Held<'a>>) {
@@ -664,12 +671,20 @@ impl LayoutBox {
                 if own.width > 0.0 {
                     held.push((own, c, self));
                 }
-                continue;
+            } else {
+                let (d, last) = (&c.dimensions, held.len() - 1);
+                let left = d.margin.left + d.border.left + d.padding.left;
+                (held[from].0.x, held[from].0.width) = (held[from].0.x - left, held[from].0.width + left);
+                held[last].0.width += d.margin.right + d.border.right + d.padding.right;
             }
-            let (d, last) = (&c.dimensions, held.len() - 1);
-            let left = d.margin.left + d.border.left + d.padding.left;
-            (held[from].0.x, held[from].0.width) = (held[from].0.x - left, held[from].0.width + left);
-            held[last].0.width += d.margin.right + d.border.right + d.padding.right;
+            // A relative box is held where the line put it, not where it moved to (one moved by a
+            // percentage is taken where it is: its containing block is not known here).
+            if c.position == Position::Static && c.style.position == rustkit_css::Position::Relative {
+                let (dx, dy) = c.relative_shift(&Dimensions::default(), false);
+                for (rect, ..) in &mut held[from..] {
+                    (rect.x, rect.y) = (rect.x - dx, rect.y - dy);
+                }
+            }
         }
     }
 
@@ -682,7 +697,9 @@ impl LayoutBox {
             return centred_in(rect, above + below).y + above - ascent;
         }
         if matches!(b.box_type, BoxType::Inline) {
-            return b.dimensions.content.y + Self::content_area_extents(&b.style).0 - ascent;
+            let d = &b.dimensions;
+            let top = rect.y + d.margin.top + d.border.top + d.padding.top;
+            return top + Self::content_area_extents(&b.style).0 - ascent;
         }
         match (b.style.vertical_align, b.line_member_baseline_extents(&parent.style)) {
             (_, Some((above, _))) => rect.y + above - ascent,
@@ -980,8 +997,8 @@ impl LayoutBox {
     }
 
     /// `hit_test_internal` with this box's place in the stacking order (`stack_entries`'s `lifts` and
-    /// `reached`): children are tested in the painter's order, topmost first. `in_wrapped`: it is in an
-    /// inline that is on more than one line.
+    /// `reached`): children are tested in the painter's order, topmost first. `in_wrapped`: it is part of
+    /// an inline that is on more than one line.
     #[allow(clippy::too_many_arguments)]
     fn hit_test_in(
         &self,
@@ -1104,8 +1121,10 @@ impl LayoutBox {
             };
             let child_depth = depth + 1 + entry.via_len;
             let stacking = entry.child_flags(passes_lift);
-            let in_wrapped = matches!((&self.box_type, &child.box_type), (BoxType::Inline, BoxType::Inline))
-                && (in_wrapped || self.wrapped_inline_pieces().is_some());
+            let in_wrapped = matches!(child.box_type, BoxType::Inline)
+                && (in_wrapped
+                    || self.holds_other_parts_of(child)
+                    || (matches!(self.box_type, BoxType::Inline) && self.wrapped_inline_pieces().is_some()));
             if let Some(mut result) = child.hit_test_in(
                 child_x, child_y, child_escaped, child_depth, skip_held_fixed, child_clipped, stacking, in_wrapped,
             ) {

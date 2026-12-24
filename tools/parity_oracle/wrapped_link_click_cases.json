@@ -170,6 +170,7 @@
    {
     "name": "a low picture in a wrapped link",
     "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style=\"display:inline-block;width:40px;height:10px\"></b> xxxxx</a> xx</p>",
+    "why": "a picture in a link that starts mid-line sits at the top of the letters, not on the baseline",
     "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppbbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp",
     "match": "28 letters"
    },

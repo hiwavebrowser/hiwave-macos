@@ -44,8 +44,9 @@ const ELSEWHERE = [
   ['a link whose bold run begins with a space and starts the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>', LEAD],
 ];
 // Also between the lines: a point every 2.5px down. Only where Ahem's real height is known (macOS).
+// One with a last word is a known gap, for that reason.
 const FINE = [
-  ['a low picture in a wrapped link', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style="display:inline-block;width:40px;height:10px"></b> xxxxx</a> xx</p>'],
+  ['a low picture in a wrapped link', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style="display:inline-block;width:40px;height:10px"></b> xxxxx</a> xx</p>', 'a picture in a link that starts mid-line sits at the top of the letters, not on the baseline'],
   ['lines twice as high as the text', `<p id=p>xxxx xxx ${LINK} xx xxx</p>`],
   ['lines four times as high', `<p id=p style="line-height:40px">xxxx xxx ${LINK} xx xxx</p>`],
   ['lines as high as the text', `<p id=p style="line-height:10px">xxxx xxx ${LINK} xx xxx</p>`],

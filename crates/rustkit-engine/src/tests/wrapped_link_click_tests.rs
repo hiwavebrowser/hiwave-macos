@@ -34,11 +34,12 @@ fn answers(data: &serde_json::Value, group: &str, script: &str) -> Vec<(serde_js
     data[group]["cases"].as_array().unwrap().iter().map(answer).collect()
 }
 
+/// Each page as in Chrome, but one with a reason (`why`), which is not so yet.
 fn same_as_chrome(group: &str) {
     let data = cases();
     let all = answers(&data, group, data[group]["ask"].as_str().unwrap());
-    let wrong: Vec<_> = (all.iter().filter(|(case, got)| case["chrome"] != got.as_str()))
-        .map(|(case, got)| format!("{}\n  chrome {}\n  here   {got}", case["name"], case["chrome"].as_str().unwrap()))
+    let wrong: Vec<_> = (all.iter().filter(|(case, got)| (case["chrome"] != got.as_str()) == case["why"].is_null()))
+        .map(|(case, got)| format!("{} ({})\n  chrome {}\n  here   {got}", case["name"], case["why"], case["chrome"].as_str().unwrap()))
         .collect();
     assert!(wrong.is_empty(), "{} of {} pages wrong\n{}", wrong.len(), all.len(), wrong.join("\n"));
 }

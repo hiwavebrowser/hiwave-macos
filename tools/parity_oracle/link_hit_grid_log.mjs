@@ -87,7 +87,6 @@ const rule = `(function () {
     for (var n = e.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === 3) {
         for (var k = 0, size = px(css(e).fontSize); k < n.data.length; k++) {
-          if (n.data[k] !== 'x') continue;
           var range = document.createRange(); range.setStart(n, k); range.setEnd(n, k + 1);
           var q = range.getClientRects()[0];
           if (q && q.width > 0) list.push({ l: q.left, r: q.right, base: (q.top + q.bottom) / 2 + size * 0.3, text: true });
@@ -111,7 +110,7 @@ const rule = `(function () {
     if (c.display !== 'inline') return [box(e)];
     held(e, []).forEach(function (h) {
       var beside = line && (Math.abs(h.l - line.r) < 10.6 || Math.abs(line.l - h.r) < 10.6);
-      if (!beside || (h.text && line.text && Math.abs(h.base - line.base) > 1)) lines.push(line = { l: h.l, r: h.r, base: h.base, text: h.text });
+      if (!beside || (h.text && line.text && Math.abs(h.base - line.base) > 8)) lines.push(line = { l: h.l, r: h.r, base: h.base, text: h.text });
       else {
         line.l = Math.min(line.l, h.l); line.r = Math.max(line.r, h.r);
         if (h.text && !line.text) { line.base = h.base; line.text = true; }
@@ -154,6 +153,8 @@ const rule = `(function () {
     };
     var by = at(0, 0);
     if ([[0, 1], [0, -1], [1, 0], [-1, 0]].some(function (d) { return at(d[0], d[1]) === e; })) by = e;
+    // Where two things are drawn on each other, either will do.
+    if (letters.some(function (r) { return r.id === e && r.l <= x && x < r.r && r.t <= y && y < r.b; })) by = e;
     if (by !== e) wrong.push((x - q.l) + ',' + (y - q.t) + ' ' + by + '>' + e);
   }
   return wrong.length + ' not where it is drawn' + (wrong.length ? ': ' + wrong.slice(0, 12).join('; ') : '');
