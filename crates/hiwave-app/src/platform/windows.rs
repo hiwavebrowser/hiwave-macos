@@ -104,7 +104,13 @@ struct ComForShell {
 
 impl ComForShell {
     fn start() -> Self {
-        Self { started: false }
+        // SAFETY: the reserved pointer is null as required. A success (also "already started in
+        // this mode") is matched by the `CoUninitialize` in `drop`; a refusal (the thread has
+        // COM in the other mode) is not.
+        let code = unsafe {
+            CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+        };
+        Self { started: code >= 0 }
     }
 }
 
