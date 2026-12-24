@@ -1,5 +1,7 @@
-<!doctype html><style>body{margin:0}img,div{display:block;width:40px;height:20px}</style><body><div id="bg"></div><script>
-// `blob:` pictures added while the page loads. Read by blob_image_log.mjs (Chrome) and blob_image_tests.rs.
+<!doctype html><style>body{margin:0}img,div{display:block;width:40px;height:20px}</style><body><div id="bg"></div><div id="mask" style="background-color:green"></div><script>
+// `blob:` pictures added while the page loads. Read by blob_image_log.mjs (Chrome) and blob_image_tests.rs. With `?late` there is
+// one image, and its URL becomes a background and a mask in the `load` listener, after which nothing more loads.
+var late = location.search === '?late';
 var log = [];
 var png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), function (c) { return c.charCodeAt(0); });
 var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"><rect width="7" height="5" fill="green"/></svg>';
@@ -10,16 +12,21 @@ function add(name, src) {
   img.src = src; document.body.appendChild(img);
 }
 function all(when) {
+  if (late) return;
   add(when + ' png', make('png')); add(when + ' svg', make('svg'));
   var gone = make('png'); URL.revokeObjectURL(gone); add(when + ' revoked', gone);
 }
 var shared = make('png');
+function paint() {
+  document.getElementById('bg').style.backgroundImage = 'url("' + shared + '")';
+  document.getElementById('mask').style.maskImage = 'url("' + shared + '")';
+  document.getElementById('bg').getBoundingClientRect();
+}
 all('script');
 document.addEventListener('DOMContentLoaded', function () {
   log.push('DOMContentLoaded');
   all('DOMContentLoaded'); add('DOMContentLoaded shared', shared);
-  document.getElementById('bg').style.backgroundImage = 'url("' + shared + '")';
-  document.getElementById('bg').getBoundingClientRect();
+  if (!late) paint();
 });
-addEventListener('load', function () { log.push('window load'); all('load'); });
+addEventListener('load', function () { log.push('window load'); all('load'); if (late) paint(); });
 </script></body>

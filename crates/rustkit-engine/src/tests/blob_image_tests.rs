@@ -48,8 +48,8 @@ fn serve(page: &'static str) -> Url {
 
 impl Pages {
     /// Two documents of different origins in one engine.
-    fn open() -> Self {
-        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    fn open(live: bool) -> Self {
+        let mut engine = Engine::new(EngineConfig { post_load_requests_live: live, ..EngineConfig::default() }).expect("engine");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let mut view = || {
             let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
@@ -92,7 +92,7 @@ impl Pages {
         let list = self.engine.views[&view].display_list.as_ref().expect("a display list");
         list.commands
             .walk()
-            .filter(|cmd| matches!(cmd, Cmd::Image { url: u, .. } | Cmd::BackgroundImage { url: u, .. } if u == url))
+            .filter(|cmd| matches!(cmd, Cmd::Image { url: u, .. } | Cmd::BackgroundImage { url: u, .. } | Cmd::MaskedColor { url: u, .. } if u == url))
             .count()
     }
 }
@@ -103,12 +103,22 @@ const GAPS: &[(&str, &str)] = &[("svg", "a poster in the same document")];
 
 #[test]
 fn an_image_looks_a_blob_url_up_in_its_own_documents_store_as_in_chrome() {
+    looks_a_blob_url_up_in_its_own_documents_store(false);
+}
+
+/// As the app loads a page.
+#[test]
+fn an_image_looks_a_blob_url_up_in_its_own_documents_store_with_live_requests() {
+    looks_a_blob_url_up_in_its_own_documents_store(true);
+}
+
+fn looks_a_blob_url_up_in_its_own_documents_store(live: bool) {
     let chrome: serde_json::Value =
         serde_json::from_str(include_str!("../../../../tools/parity_oracle/blob_image_cases.json")).expect("cases");
     let mut wrong = Vec::new();
     for case in chrome["cases"].as_array().expect("cases") {
         let (kind, name) = (case["kind"].as_str().unwrap(), case["name"].as_str().unwrap());
-        let mut p = Pages::open();
+        let mut p = Pages::open(live);
         let (a, c) = (p.a, p.c);
         let url = p.run(a, &format!("String(make('{kind}'))"));
         assert!(url.starts_with("blob:http://127.0.0.1:"), "{url}");
@@ -193,7 +203,7 @@ fn a_blob_url_added_while_the_page_loads_is_looked_up_as_in_chrome() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
         let page = serve(include_str!("../../../../tools/parity_oracle/blob_image_loading.html"));
-        rt.block_on(engine.load_url(view, page)).expect("loads");
+        rt.block_on(engine.load_url(view, page.clone())).expect("loads");
         let c = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
         let mut p = Pages { engine, rt, a: view, c };
         p.settle(view);
@@ -201,8 +211,16 @@ fn a_blob_url_added_while_the_page_loads_is_looked_up_as_in_chrome() {
         let log = p.run(view, "log.join('|')");
         let mut log: Vec<String> = log.split('|').map(str::to_string).collect();
         let shared = p.run(view, "String(shared)");
-        if p.painted(view, &shared) != 2 {
-            wrong.push(format!("live {live}: the shared picture is painted {} times, not as an image and a background", p.painted(view, &shared)));
+        if p.painted(view, &shared) != 3 {
+            wrong.push(format!("live {live}: the shared picture is painted {} times, not as an image, a background and a mask", p.painted(view, &shared)));
+        }
+        let mut late = page.clone();
+        late.set_query(Some("late"));
+        p.rt.block_on(p.engine.load_url(view, late)).expect("loads");
+        p.settle(view);
+        let shared = p.run(view, "String(shared)");
+        if p.painted(view, &shared) != 3 {
+            wrong.push(format!("live {live}: a background and a mask from the `load` listener: painted {} times, not 3", p.painted(view, &shared)));
         }
         let at = log.iter().position(|line| line == "window load").expect("the window's load");
         let mut late = log.split_off(at);

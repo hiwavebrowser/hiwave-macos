@@ -200,6 +200,14 @@
    "load png load 1",
    "load revoked error",
    "load svg load 7"
-  ]
+  ],
+  "painted": {
+   "background": "128,255,128,255",
+   "mask": "128,192,128,255"
+  },
+  "painted_late": {
+   "background": "128,255,128,255",
+   "mask": "128,192,128,255"
+  }
  }
 }

@@ -50,6 +50,16 @@ document.head.appendChild(link);
 
 #[test]
 fn a_blob_url_loads_as_an_image_and_as_a_stylesheet() {
+    loads_as_an_image_and_as_a_stylesheet(EngineConfig::default());
+}
+
+/// As the app loads a page.
+#[test]
+fn a_blob_url_loads_as_an_image_and_as_a_stylesheet_with_live_requests() {
+    loads_as_an_image_and_as_a_stylesheet(EngineConfig { post_load_requests_live: true, ..EngineConfig::default() });
+}
+
+fn loads_as_an_image_and_as_a_stylesheet(config: EngineConfig) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -58,7 +68,7 @@ fn a_blob_url_loads_as_an_image_and_as_a_stylesheet() {
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}", PAGE.len());
         }
     });
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(config).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap())).expect("loads");
