@@ -189,6 +189,66 @@ class Survive(Bed):
         self.assertEqual([self.exit_of(n) for n in ("lost", "twice", SHARD, "posts")], ["0", "unknown", "unknown", "unknown"])
         self.assertEqual(self.order.read_text().split(), ["lost"])
 
+    def reboot(self, runner, cut=(), inner=()):
+        """An ordinary restart: the runner and every process get a SIGTERM; then the files are older than the boot."""
+        runner.send_signal(signal.SIGTERM)
+        runner.wait(20)
+        for pidfile in inner:   # a program inside the job goes first, its lane_job.sh a moment later
+            os.kill(int(pidfile.read_text()), signal.SIGTERM)
+        time.sleep(0.4)
+        for name in cut:
+            os.kill(int((self.run_ / (name + ".pid")).read_text().split()[1]), signal.SIGTERM)
+        self.until(lambda: all((self.run_ / (n + ".rc")).exists() for n in cut))
+        for f in self.run_.glob("*.pid"):
+            os.utime(f, (1000, 1000))
+
+    def test_a_job_the_shutdown_ended_runs_again_once_and_one_that_failed_by_itself_does_not(self):
+        self.env["AFTERMATH_LANES"] = "4"
+        go, prog = self.tmp / "go", self.tmp / "prog"
+        self.job("cut", "for i in $(seq 200); do sleep 0.2; done")
+        self.job("inner", 'sleep 60 & echo $! > "%s.tmp"; mv "%s.tmp" "%s"; wait $! || exit 1' % (prog, prog, prog))
+        self.job("failed", 'until [ -e "%s" ]; do sleep 0.1; done; exit 3' % go)
+        self.job("posts", "# no-rerun: it posts a status\nfor i in $(seq 200); do sleep 0.2; done")
+        first = self.start()
+        self.until(lambda: self.order.exists() and len(self.order.read_text().split()) == 4 and prog.exists() and len(list(self.run_.glob("*.pid"))) == 4)
+        first.send_signal(signal.SIGTERM)
+        first.wait(20)
+        go.write_text("")   # it fails by itself, with no runner there to see it
+        self.until(lambda: (self.run_ / "failed.rc").exists())
+        self.reboot(first, cut=("cut", "inner", "posts"), inner=(prog,))
+        prog.unlink()
+        second = self.start()
+        self.until(lambda: self.order.read_text().split().count("cut") == 2 and self.order.read_text().split().count("inner") == 2 and prog.exists())
+        self.until(lambda: self.exit_of("failed") and self.exit_of("posts") and len(list(self.run_.glob("*.pid"))) == 2)
+        self.assertEqual((self.exit_of("failed"), self.exit_of("posts")), ("3", "143"))
+        self.reboot(second, cut=("cut", "inner"), inner=(prog,))
+        self.start()
+        self.until(lambda: self.exit_of("cut") and self.exit_of("inner"))
+        self.until(lambda: not list(self.run_.iterdir()))
+        self.assertEqual((self.exit_of("cut"), self.exit_of("inner")), ("143", "1"))
+        self.assertEqual(sorted(self.order.read_text().split()), ["cut", "cut", "failed", "inner", "inner", "posts"])
+
+    def test_a_job_told_to_stop_just_before_its_runner_is_still_there_after_the_restart(self):
+        self.job("cut", "for i in $(seq 200); do sleep 0.2; done")
+        first = self.start()
+        self.until(lambda: (self.run_ / "cut.pid").exists() and self.order.exists())
+        os.kill(int((self.run_ / "cut.pid").read_text().split()[1]), signal.SIGTERM)
+        self.until(lambda: (self.run_ / "cut.rc").exists())
+        time.sleep(7)   # more than one look of the runner
+        self.assertIsNone(self.exit_of("cut"))
+        self.reboot(first)
+        self.start()
+        self.until(lambda: self.order.read_text().split() == ["cut", "cut"])
+
+    def test_a_job_stopped_by_hand_ends_with_its_code(self):
+        self.env["AFTERMATH_LANES_CUT_WAIT_S"] = "3"
+        self.job("stop", "for i in $(seq 200); do sleep 0.2; done")
+        self.start()
+        self.until(lambda: (self.run_ / "stop.pid").exists() and self.order.exists())
+        os.kill(int((self.run_ / "stop.pid").read_text().split()[1]), signal.SIGTERM)
+        self.until(lambda: self.exit_of("stop"))
+        self.assertEqual((self.exit_of("stop"), self.order.read_text().split()), ("143", ["stop"]))
+
     def test_a_job_alive_as_itself_is_adopted_even_when_the_clock_says_it_is_older_than_the_boot(self):
         go = self.tmp / "go"
         self.job("alive", 'until [ -e "%s" ]; do sleep 0.2; done; exit 4' % go)

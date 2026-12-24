@@ -47,7 +47,7 @@
 # Started by launchd at login and again whenever it ends (install_lanes.sh); a second one refuses to start.
 # Stop it with: kill <pid> (from lanes.log); running jobs finish on their own. Each running job has
 # running/<name>.pid ("<slot> <pid>"): a restarted runner keeps that slot busy while the job lives, then takes its exit
-# code from running/<name>.rc (lane_job.sh). A job the machine's restart killed is queued again, once,
+# code from running/<name>.rc (lane_job.sh). A job the machine's restart ended, a crash or an ordinary one, is queued again, once,
 # unless its script has a line "# no-rerun".
 set -u
 export GATE_STATE_DIR="${GATE_STATE_DIR:-$HOME/repos/gate-state}"
@@ -147,7 +147,7 @@ ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit 
 
 finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
   local s=$1 rc=$2 n=${NAME_OF[$1]}
-  rm -f "$R/$n.rc" "$R/$n.requeued"
+  rm -f "$R/$n.rc" "$R/$n.cut" "$R/$n.requeued"
   local began; began=$(date -r "$R/$n.pid" +%s 2>/dev/null || date +%s)
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
   mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
@@ -163,6 +163,9 @@ reap() {
     p=${PID_OF[$s]}
     # An adopted job is over when its exit code is there: its pid may be another process's by now.
     if ! kill -0 "$p" 2>/dev/null || { [ -n "${ADOPTED[$s]:-}" ] && [ -e "$R/${NAME_OF[$s]}.rc" ]; }; then
+      # Told to stop just now: if that is a shutdown, this runner is next, and the job stays here for the one after the restart.
+      cut_short "${NAME_OF[$s]}" && ! is_shard "${NAME_OF[$s]}" &&
+        [ $(($(date +%s) - $(date -r "$R/${NAME_OF[$s]}.rc" +%s))) -lt "${AFTERMATH_LANES_CUT_WAIT_S:-20}" ] && continue
       if [ -n "${ADOPTED[$s]:-}" ]; then rc=$(left_rc "${NAME_OF[$s]}"); else wait "$p"; rc=$?; fi
       finish "$s" "$rc"
     fi
@@ -174,6 +177,8 @@ left_rc() {   # name: the exit code lane_job.sh left, or "unknown"
   case $rc in ''|*[!0-9]*) echo unknown ;; *) echo "$rc" ;; esac
 }
 
+cut_short() { [ -e "$R/$1.cut" ] && [ -e "$R/$1.rc" ] && [ "$(left_rc "$1")" != 0 ]; }   # name: it got a SIGTERM and did not end well
+
 boot_s() { sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p'; }
 
 runs_job() { ps -ww -o command= -p "$1" 2>/dev/null | grep -qF "/$2.cmd"; }   # pid name: that pid is that job, whatever the clock says
@@ -182,11 +187,11 @@ runs_job() { ps -ww -o command= -p "$1" 2>/dev/null | grep -qF "/$2.cmd"; }   # 
 # that posts, pushes, tags or deletes outside its own folder puts "# no-rerun" on a line of its own.
 may_requeue() { ! is_shard "$1" && [ -e "$R/$1.cmd" ] && [ ! -e "$R/$1.requeued" ] && ! grep -qE '^# no-rerun' "$R/$1.cmd"; }
 
-requeue() {   # name: a job the machine's restart killed runs again from the start, once, in its old place in the queue
+requeue() {   # name: a job the machine's restart ended runs again from the start, once, in its old place in the queue
   log "requeued $1: the machine restarted while it ran"
   mv -f "$D/$1.log" "$D/$1.before-restart.log" 2>/dev/null
   : > "$R/$1.requeued"
-  rm -f "$R/$1.pid"; mv -f "$R/$1.cmd" "$Q/$1.cmd"
+  rm -f "$R/$1.pid" "$R/$1.rc" "$R/$1.cut"; mv -f "$R/$1.cmd" "$Q/$1.cmd"
 }
 
 adopt() {   # after a restart: keep the slot of a job an earlier runner started, or close it out if it is gone
@@ -195,10 +200,12 @@ adopt() {   # after a restart: keep the slot of a job an earlier runner started,
     [ -e "$f" ] || continue
     n=$(basename "$f" .pid); read -r s p < "$f"
     case "$s$p" in ''|*[!0-9]*) log "bad pid file $f"; continue ;; esac
-    if [ -n "$boot" ] && [ "$(date -r "$f" +%s)" -lt "$boot" ] && [ ! -e "$R/$n.rc" ] && ! runs_job "$p" "$n"; then
+    if [ -n "$boot" ] && [ "$(date -r "$f" +%s)" -lt "$boot" ] && { [ ! -e "$R/$n.rc" ] || cut_short "$n"; } && ! runs_job "$p" "$n"; then
       # Started before this boot and not alive as itself (kern.boottime moves when the clock is set): the pid means nothing.
       if may_requeue "$n"; then requeue "$n"; continue; fi
-      PID_OF[$s]=$p; NAME_OF[$s]=$n; ADOPTED[$s]=1; finish "$s" "unknown (the machine restarted while it ran)"; continue
+      PID_OF[$s]=$p; NAME_OF[$s]=$n; ADOPTED[$s]=1
+      if [ -e "$R/$n.rc" ]; then finish "$s" "$(left_rc "$n")"; else finish "$s" "unknown (the machine restarted while it ran)"; fi
+      continue
     fi
     PID_OF[$s]=$p; NAME_OF[$s]=$n
     if [ ! -e "$R/$n.rc" ] && kill -0 "$p" 2>/dev/null; then ADOPTED[$s]=1; log "adopted $n slot $s pid $p (started by an earlier runner)"
@@ -264,7 +271,7 @@ while :; do
       name=$(basename "$next" .cmd)
       mv "$next" "$R/$name.cmd" || { sleep 5; continue; }
       echo "[$(date '+%F %T')] START $name (lane slot $slot)" > "$D/$name.log"
-      rm -f "$R/$name.rc"
+      rm -f "$R/$name.rc" "$R/$name.cut"
       LANE_SLOT=$slot nice -n 10 bash "$HERE/lane_job.sh" "$R/$name.cmd" >> "$D/$name.log" 2>&1 &
       PID_OF[$slot]=$!; NAME_OF[$slot]=$name
       echo "$slot $!" > "$R/$name.pid"
