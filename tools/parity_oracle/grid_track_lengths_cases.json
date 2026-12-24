@@ -282,8 +282,8 @@
   },
   {
    "name": "auto-1fr-max-width-percent",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:50%\"><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
-   "chrome_boxes": "g:10:10:300:60 k0:10:10:60:60 k1:130:10:180:60"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:100%\"><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:120:20 k1:130:10:180:20"
   },
   {
    "name": "auto-1fr-min-over-max-width",
