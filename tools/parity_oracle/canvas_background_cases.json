@@ -4,7 +4,7 @@
  "cases": [
   {
    "name": "html's colour, short page",
-   "html": "<!doctype html><html><style>html{background:#101418}body{margin:0;color:#e6e9ec}</style><body>x",
+   "html": "<!doctype html><html><style>html{background:#101418}body{margin:0;color:#e6e9ec}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -148,7 +148,7 @@
   },
   {
    "name": "html's colour, body with margins",
-   "html": "<!doctype html><html><style>html{background:#101418}</style><body>x",
+   "html": "<!doctype html><html><style>html{background:#101418}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -184,7 +184,7 @@
   },
   {
    "name": "body's colour",
-   "html": "<!doctype html><html><style>body{background:#101418;margin:0}</style><body>x",
+   "html": "<!doctype html><html><style>body{background:#101418;margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -256,7 +256,7 @@
   },
   {
    "name": "html's gradient",
-   "html": "<!doctype html><html><style>html{background:linear-gradient(#101418,#101418)}body{margin:0}</style><body>x",
+   "html": "<!doctype html><html><style>html{background:linear-gradient(#101418,#101418)}body{margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -328,7 +328,7 @@
   },
   {
    "name": "body's gradient",
-   "html": "<!doctype html><html><style>body{margin:0;background:linear-gradient(#101418,#101418)}</style><body>x",
+   "html": "<!doctype html><html><style>body{margin:0;background:linear-gradient(#101418,#101418)}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -364,7 +364,7 @@
   },
   {
    "name": "neither",
-   "html": "<!doctype html><html><style>body{margin:0}</style><body>x",
+   "html": "<!doctype html><html><style>body{margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -400,7 +400,7 @@
   },
   {
    "name": "a transparent body over a white html",
-   "html": "<!doctype html><html><style>html{background:#fff}body{margin:0;background:transparent}</style><body>x",
+   "html": "<!doctype html><html><style>html{background:#fff}body{margin:0;background:transparent}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -436,7 +436,7 @@
   },
   {
    "name": "a variable on the root",
-   "html": "<!doctype html><html><style>:root{--bg:#101418}html{background:var(--bg)}body{margin:0}</style><body>x",
+   "html": "<!doctype html><html><style>:root{--bg:#101418}html{background:var(--bg)}body{margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -472,7 +472,7 @@
   },
   {
    "name": "a dark class on html",
-   "html": "<!doctype html><html class=dark><style>html.dark{background:#101418}body{margin:0}</style><body>x",
+   "html": "<!doctype html><html class=dark><style>html.dark{background:#101418}body{margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -544,7 +544,7 @@
   },
   {
    "name": "color-scheme: dark and no background",
-   "html": "<!doctype html><html><style>:root{color-scheme:dark}body{margin:0}</style><body>x",
+   "html": "<!doctype html><html><style>:root{color-scheme:dark}body{margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -580,7 +580,7 @@
   },
   {
    "name": "color-scheme: light dark and no background",
-   "html": "<!doctype html><html><style>:root{color-scheme:light dark}body{margin:0}</style><body>x",
+   "html": "<!doctype html><html><style>:root{color-scheme:light dark}body{margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -616,7 +616,7 @@
   },
   {
    "name": "color-scheme: dark light and no background",
-   "html": "<!doctype html><html><style>:root{color-scheme:dark light}body{margin:0}</style><body>x",
+   "html": "<!doctype html><html><style>:root{color-scheme:dark light}body{margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
@@ -652,7 +652,7 @@
   },
   {
    "name": "color-scheme: only dark and no background",
-   "html": "<!doctype html><html><style>:root{color-scheme:only dark}body{margin:0}</style><body>x",
+   "html": "<!doctype html><html><style>:root{color-scheme:only dark}body{margin:0}</style><body><div style='height:20px'></div>",
    "scroll": 0,
    "points": [
     [
