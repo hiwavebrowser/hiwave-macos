@@ -53,8 +53,15 @@ def git(wt: Path, *args, check=True) -> str:
     return subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True, check=check).stdout.strip()
 
 
+GROUP: dict = {}   # group.py: the group this run checks. Its test commit is on no PR: a status on it goes to the members' heads
+
+
 def post(sha: str, state: str, desc: str, enabled: bool) -> None:
     """The `aftermath-smoke` commit status on the PR head (description cut to GitHub's 140 characters)."""
+    if GROUP and sha == GROUP["commit"]:
+        import group
+        say("GROUP %s %s: %s" % (GROUP["name"], state, desc))
+        return group.post(GROUP, state, desc, enabled)
     say("STATUS %s %s: %s" % (CONTEXT, state, desc))
     if not enabled:
         return
@@ -205,27 +212,45 @@ def metadata(wt: Path, env: dict) -> dict:
     return json.loads(r.stdout)
 
 
-def lane(a) -> int:
-    t0 = time.time()
-    wt, out = Path(a.wt), Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "logs").mkdir(exist_ok=True)
-    git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
+def pr_head(a, wt: Path) -> tuple[str, str] | None:
+    """(the PR's head, where it left develop), or None when the head is not the asked one."""
     git(wt, "fetch", "-q", "origin", "pull/%d/head" % a.pr)   # alone, so FETCH_HEAD is the PR head
     sha = git(wt, "rev-parse", "FETCH_HEAD")
     if a.sha and a.sha != sha:
         say("pull/%d/head is %s, not the asked %s: stopping" % (a.pr, sha[:8], a.sha[:8]))
         if len(a.sha) == 40:   # a push landed after the poller queued this head: its `pending` must not stay
             post(a.sha, "error", "superseded by %s before the smoke started; not run" % sha[:8], a.post)
-        return 2
-    a.posted_sha = sha
-    git(wt, "checkout", "-q", "--detach", sha)
-    base = git(wt, "merge-base", "origin/develop", sha)
-    st = {"pr": a.pr, "sha": sha, "base": base, "start": t0, "run_id": uuid.uuid4().hex, "results": []}
-    post(sha, "pending", "running: build and suites", a.post)
-    env = {**os.environ, "CARGO_TARGET_DIR": str(a.target or wt / "target"), "CARGO_INCREMENTAL": "0"}
+        return None
+    return sha, git(wt, "merge-base", "origin/develop", sha)
+
+
+def build_env(a, wt: Path, target: str | None = None) -> dict:
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target or a.target or wt / "target"), "CARGO_INCREMENTAL": "0"}
     if os.environ.get("SMOKE_CARGO_JOBS"):
         env["CARGO_BUILD_JOBS"] = os.environ["SMOKE_CARGO_JOBS"]
+    return env
+
+
+def lane(a) -> int:
+    t0 = time.time()
+    wt, out = Path(a.wt), Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "logs").mkdir(exist_ok=True)
+    git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
+    GROUP.clear()
+    if getattr(a, "group", None):
+        import group
+    head = group.start(a, wt) if getattr(a, "group", None) else pr_head(a, wt)
+    if not head:
+        return 2
+    sha, base = head
+    a.posted_sha = sha
+    git(wt, "checkout", "-q", "--detach", sha)
+    st = {"pr": a.pr, "sha": sha, "base": base, "start": t0, "run_id": uuid.uuid4().hex, "results": []}
+    env = build_env(a, wt)
+    if GROUP:
+        st["group"], st["target"] = dict(GROUP), env["CARGO_TARGET_DIR"]
+    post(sha, "pending", "running: build and suites", a.post)
     pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=metadata(wt, env))
     st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "edited", "suites")}
     save(out, st)
@@ -274,6 +299,10 @@ def lane(a) -> int:
     if not failed and pl["suites"] and total == 0 and not window_tests:
         failed.append("suites (0 tests ran)")
     if failed:
+        st["failed"] = failed
+        save(out, st)
+        if GROUP and group.queue_find(a, out, st):
+            return 1
         post(sha, "failure", "FAIL %s (%s)" % (", ".join(failed), mins(time.time() - t0)), a.post)
         return 1
     if not window and not window_tests:
@@ -518,7 +547,7 @@ def queue_window(a, out: Path, again: int = 0) -> int:
     (`-w2`, ...): the serial runner moves a job's file to done/ by name when the job ends, a new one under that name included."""
     q = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
     name = "%s-w%s" % (out.name, again + 1 if again else "")
-    body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for #%d (scripts/gate/smoke.py)\n" % (name, a.pr)
+    body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for %s (scripts/gate/smoke.py)\n" % (name, a.pr if GROUP else "#%d" % a.pr)
     body += "export PATH=%s\n" % shlex.quote(os.environ.get("PATH", ""))
     body += "cd %s && %s %s window --out %s --wt %s%s%s\n" % (
         shlex.quote(str(a.wt)), shlex.quote(sys.executable), shlex.quote(str(HERE / "smoke.py")),
@@ -660,9 +689,11 @@ def window(a) -> int:
     st = json.loads((out / "smoke.json").read_text())
     sha, checks, run_id = st["sha"], st["window"], st["run_id"]
     a.posted_sha = sha
+    GROUP.clear()
+    GROUP.update(st.get("group") or {})
     share = Path(os.environ.get("GATE_BUSY_DIR", "/Users/Shared/hiwave-ci"))
     qdir = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
-    me, what = os.getpid(), "smoke-rw #%d" % st["pr"]
+    me, what = os.getpid(), "smoke-rw #%s" % st["pr"]
     t_wait = time.time()
     until = t_wait + WINDOW_WAIT_S
     try:
@@ -835,11 +866,17 @@ def guarded(fn, a) -> int:
                 say("removed %s" % r)
 
 
+def stop_on_sigterm() -> None:
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM")))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     ln = sub.add_parser("lane")
-    ln.add_argument("--pr", type=int, required=True)
+    who = ln.add_mutually_exclusive_group(required=True)
+    who.add_argument("--pr", type=int)
+    who.add_argument("--group", help="a group's file (group.py): develop plus its members, instead of one PR's head")
     ln.add_argument("--sha", help="stop unless pull/N/head is this commit")
     ln.add_argument("--wt", required=True, help="this job's own checkout")
     ln.add_argument("--out", required=True)
@@ -862,9 +899,10 @@ def main(argv=None) -> int:
         md = json.loads(Path(a.metadata).read_text()) if a.metadata else None
         print(json.dumps(paths.plan(paths.changed(Path(a.wt), a.base, a.head), Path(a.wt), metadata=md), indent=1))
         return 0
-    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM")))
+    stop_on_sigterm()
     return guarded(lane if a.cmd == "lane" else window, a)
 
 
 if __name__ == "__main__":
+    sys.modules["smoke"] = sys.modules["__main__"]   # group.py imports it by name: one GROUP, one Deadline
     sys.exit(main())

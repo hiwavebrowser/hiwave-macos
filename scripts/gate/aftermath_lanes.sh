@@ -36,7 +36,7 @@
 #   - a running smoke's shards go before every other job (next_job);
 #   - none starts while less than DISK_BUILD_MIN_GB is free (limits.env; a smoke's shard: DISK_SHARD_MIN_GB): it keeps its
 #     place in the queue instead of starting and giving up;
-#   - none starts less than LANES_START_GAP_S after the last one, and no full check (smk-pr*) while LANES_FULL_CHECKS_MAX of
+#   - none starts less than LANES_START_GAP_S after the last one, and no full check (smk-pr*, a group's smk-g*) while LANES_FULL_CHECKS_MAX of
 #     them run: other jobs go past it then. A running smoke's shards are free of both (limits.env);
 #   - none starts while a serial job that needs a quiet machine waits or runs (quiet.sh, through gate.smoke);
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
@@ -225,9 +225,9 @@ adopt() {   # after a restart: keep the slot of a job an earlier runner started,
 
 # A running smoke waits for its shards and holds a lane meanwhile: they go before every other job (they are always the
 # newest, and waited behind 50 others on 2026-12-22). smoke.py shard_name.
-SHARD_RE='^smoke[0-9]+-[0-9a-f]+-[0-9a-f]+-.+-s[0-9]+$'
+SHARD_RE='^smoke(g[0-9]+[a-z]?|[0-9]+)-[0-9a-f]+-[0-9a-f]+-.+-s[0-9]+$'
 is_shard() { [[ $1 =~ $SHARD_RE ]]; }
-is_full() { [[ $1 =~ ^smk-pr[0-9]+- ]]; }   # a full check: its build and suites (smoke_poll.py job_name); its window is a serial job
+is_full() { [[ $1 =~ ^smk-(pr[0-9]+|g[0-9]+[a-z]?)- ]]; }   # a full check: its build and suites (smoke_poll.py job_name, group.py); its window is a serial job
 full_high() {   # as many full checks run as may
   local n k=0
   for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do is_full "$n" && k=$((k + 1)); done
@@ -270,7 +270,7 @@ while :; do
   reap
   export_limits
   next=$(next_job)
-  [ -z "$next" ] && full_high && ls "$Q"/smk-pr*.cmd >/dev/null 2>&1 && [ "$said" != full ] && { log "holding: ${LANES_FULL_CHECKS_MAX:-3} full checks run"; said=full; }
+  [ -z "$next" ] && full_high && ls "$Q" | grep -qE "^smk-(pr|g)[0-9].*[.]cmd$" && [ "$said" != full ] && { log "holding: ${LANES_FULL_CHECKS_MAX:-3} full checks run"; said=full; }
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run or a job that needs a quiet machine holds or waits for it"
