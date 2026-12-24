@@ -387,6 +387,25 @@ class SharedFiles(Bed):
                 self.assertEqual(said, "" if ok else "touches %s, as #21 does" % group.MODULES)
                 self.assertEqual(bool(self.two(group.MODULES, self.LIB + "\n", second + "\n", first + "\n")), not ok)   # in either order
 
+    def test_a_tests_only_pr_may_register_tests_there_and_nothing_else(self):
+        was = self.LIB + '\n#[cfg(target_os = "macos")]\nmod prod;\n'
+        (self.src / group.MODULES).parent.mkdir(parents=True)
+        self.commit(group.MODULES, was)
+        for now, ok in ((was.replace("mod two;\n", ""), False), (was.replace('target_os = "macos"', "any()"), False), (was + "mod x_tests;\n", False),
+                        (was + "#[cfg(unix)]\nmod x_tests;\n", False), (was + "#[cfg(test)]\nmod x_tests;\n", True),
+                        (was + '#[cfg(all(test, unix))]\n#[path = "tests/x.rs"]\nmod x_tests;\n', True)):
+            with self.subTest(now[-60:]):
+                head = self.pr(23, group.MODULES, now)
+                ins, outs, _ = group.choose(self.wt, self.g(self.src, "rev-parse", "develop"), [{"pr": 23, "kind": "test"}], {23: on_github(head, labels=("r2-pass",))})
+                self.assertEqual(len(ins), int(ok))
+                self.assertIn("" if ok else "is not tests only", "" if ok else outs[0][1])
+
+    def test_code_beside_an_attribute_on_one_line_is_a_change_to_the_code(self):
+        for line in ("#[cfg(unix)] fn slipped() {} #[cfg(unix)]", '#[cfg(unix)] #[path = "z.rs"] #[cfg(unix)]', "#[cfg(all(test, unix))] fn slipped() {} #[cfg(all(test, unix))]"):
+            with self.subTest(line):
+                self.assertIn("touches", self.two(group.MODULES, self.LIB, "// top\n" + self.LIB, self.LIB + line + "\nmod x;\n"))
+                self.commit(group.MODULES, "")
+
     def test_a_test_module_that_loses_its_cfg_is_a_change_to_the_code(self):
         was = self.LIB + '#[cfg(test)]\n#[path = "tests/x.rs"]\nmod x;\n'
         self.assertIn("touches", self.two(group.MODULES, was, "// top\n" + was, was.replace("#[cfg(test)]\n", "")))
@@ -485,6 +504,21 @@ class Cut(Bed):
             self.assertEqual(group.give_back(types.SimpleNamespace(name="g7", post=True)), 0)
         self.assertEqual({n: s for n, (s, _) in self.last().items()}, {1: "pending", 2: "error"})   # 3 has heard its result
         self.assertIn("queue it by itself", self.last()[2][1])
+
+    def test_back_frees_the_parked_checks_even_when_github_does_not_answer(self):
+        for n in (2, 4):
+            self.own_check(n)
+        self.assertEqual(self.cut(1, 2, 3, 4), 0)
+        next(self.lanes.glob("smk-g7-*.cmd")).unlink()
+        (self.lanes / "running" / self.own_check(3).name).write_text("")   # queued by hand since, and running
+        (self.lanes / self.own_check(3).name).unlink()
+        with mock.patch.object(group.smoke_poll, "status_of", side_effect=ValueError("no answer")):
+            self.said = []
+            with mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
+                self.assertEqual(group.give_back(types.SimpleNamespace(name="g7", post=True)), 0)
+        self.assertEqual([n[:7] for n in self.queued()], ["smk-pr2", "smk-pr4"])
+        self.assertIn("#1 has no check in the queue; its status is unknown (no answer)", self.said)
+        self.assertIn("#3 has its own check", self.said)
 
     def test_a_file_moved_into_the_tests_is_not_tests_only(self):
         self.commit("src.rs", "a\nb\nc\n")
