@@ -3042,7 +3042,7 @@ mod tests {
     #[test]
     fn the_app_s_settings_are_these() {
         let expected = rustkit_engine::EngineConfig {
-            user_agent: rustkit_engine::identity::user_agent(),
+            user_agent: rustkit_engine::identity::user_agent().to_string(),
             javascript_enabled: true,
             cookies_enabled: true,
             script_budget_ms: 15_000,

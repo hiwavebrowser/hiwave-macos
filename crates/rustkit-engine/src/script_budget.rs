@@ -507,7 +507,7 @@ impl EngineConfig {
             // hints) and on `navigator`. A bare "HiWave/1.0 RustKit/1.0" got us
             // rate-limited as a scraper even by Wikimedia (2026-08-05), and the
             // Safari 17.4 claim before this did not match how we connect.
-            user_agent: crate::identity::user_agent(),
+            user_agent: crate::identity::user_agent().to_string(),
             javascript_enabled: true,
             cookies_enabled: true,
             script_budget_ms: LIVE_SCRIPT_BUDGET_MS,

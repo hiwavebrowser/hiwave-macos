@@ -24,7 +24,7 @@ pub(crate) fn load(engine: &mut Engine, view: EngineViewId, url: Url) {
     // One runtime for both: a request that leaves the load unanswered is still out on it.
     rt.block_on(async {
         engine.load_url(view, url).await.expect("load_url");
-        if engine.config().post_load_requests_live {
+        if engine.config.post_load_requests_live {
             live_until_quiet(engine, view).await;
         }
     });
