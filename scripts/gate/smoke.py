@@ -676,6 +676,14 @@ class Covered(Exception):
     """Another program's window is in the way: this is not the PR's failure."""
 
 
+def clear_test_area(until: float) -> None:
+    """Return when nothing covers the test area; Covered after COVER_WAIT_S."""
+    try:
+        wait_for(cover_reason, "test area", min(until, time.time() + COVER_WAIT_S))
+    except Deadline as e:
+        raise Covered(str(e)) from None
+
+
 def dropped_checks(wt: Path, base: str, unknown: list) -> list:
     """Of the checks the PR's driver has not, those it had where the PR began and that the PR still lists in rw_smoke.txt:
     the PR took away a check it does not say it retires. A check newer than the PR is in neither."""
@@ -717,6 +725,7 @@ def window(a) -> int:
         # SMOKE_WINDOW_EXCLUSIVE=1 puts up gate.smoke, which new lane and CI jobs wait on, and waits for the lanes.
         exclusive = os.environ.get("SMOKE_WINDOW_EXCLUSIVE") == "1"
         load_max = store.load_max if exclusive else SHARED_LOAD_MAX
+        clear_test_area(until)   # before any other wait: three minutes without input under a dialog are lost
         while True:   # re-check it names us: another taker may race
             wait_for(lambda: "a timed run or another smoke holds the machine" if timed_holds(share, me) else "", "marker", until)
             if not exclusive:
@@ -740,11 +749,7 @@ def window(a) -> int:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
         while True:
-            cover_until = min(until, time.time() + COVER_WAIT_S)
-            try:
-                wait_for(cover_reason, "test area", cover_until)
-            except Deadline as e:
-                raise Covered(str(e)) from None
+            clear_test_area(until)   # again: one may have come up during the wait
             wait_for(busy, "lock", until)
             try:
                 store.lock.mkdir()
