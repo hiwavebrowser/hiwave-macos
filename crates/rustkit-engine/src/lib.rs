@@ -2985,7 +2985,7 @@ impl Default for EngineConfig {
             script_budget_unit_ns: None,
             script_budget_layout_units_per_element: SCRIPT_LAYOUT_UNITS_PER_ELEMENT,
             script_budget_wall_backstop_ms: 10_000,
-            timer_horizon_ms: 5_000,
+            timer_horizon_ms: LIVE_TIMER_HORIZON_MS,
             script_loop_iteration_limit: 1_000_000_000,
             device_pixel_ratio: 1.0,
             subresource_budget_ms: 8_000,
