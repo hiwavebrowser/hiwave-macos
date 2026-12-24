@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The gate on develop's tip: PRs land one by one, so nothing else runs the full gate over what landed together.
 
-    tip.py poll              launchd (tip.plist): queue what this hour calls for (SLOTS); --slot NAME forces one
+    tip.py poll              launchd (tip.plist), every ten minutes: queue the run that is due (SLOTS), or one while the machine is idle; --slot NAME forces one
     tip.py run [--day]       the job: gate the tip against the last accepted base, every stage, a red one included;
                              write the report and post the `tip-gate` status
     tip.py accept N --by URL a person has judged run N's findings (URL: the GitHub comment that says so): bank it as the base
@@ -40,10 +40,22 @@ import stages  # noqa: E402
 from store import Store  # noqa: E402
 
 REPO_SLUG = "hiwavebrowser/hiwave-macos"
-SLOTS = {22: "night", 13: "day", 1: "periodic"}   # periodic: the stress nightly and the full real window x2
+# day: without the campaign and the UI board. periodic: the stress nightly and the full real window x2, about 3 h. A line more is a run more.
+SLOTS = {
+    "05:00": "day",   # behind the nightly
+    "09:00": "day",
+    "13:00": "day",
+    "17:00": "day",
+    "21:00": "night",
+    "01:50": "periodic",
+}
+DUE_S = 3600               # a slot is still queued this long after its time (the polls come every ten minutes)
+LATE_S = 3600              # not started by then: the status says so
+ALONE_S = 90 * 60          # so long a run waits for the builds that ran when it came up; then it is not run, never beside one
+IDLE_AHEAD_S, IDLE_GAP_S = 90 * 60, 3600   # a run between the slots: no fixed one sooner, and the last one ended so long ago
+NIGHT_FROM, NIGHT_TO = "23:30", "05:00"    # none from here until the nightly has ended
 TARGET_MAX_GB = 60         # past this the target is dropped and built again
-MIN_GAP_H = 8              # a gate holds the lane jobs: no gate this soon after a night one, no day gate after any
-KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
+KEEP_RUNS = 8              # tip run dirs kept; one is ~2 GB
 FIRST_TIP = 20000000       # numbers from here up are tip runs, below are batches
 DAY_SKIP = ("campaign", "board")   # they caught nothing in four weeks: once a night is enough
 FRONT = 946702800          # 2000-01-01: the date that puts a job at the front of the serial queue
@@ -69,6 +81,7 @@ export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false CARGO_INCREMENTAL=0
 """ + STEP + """step python "%s" run%s; rc=$?
 [ $rc -ge 128 ] || step bash "%s" after-tip   # the timed jobs that wait: the lanes are still closed here (20 min at most)
+[ $rc -ne 1 ] || step python "%s"   # a red test: which merge (45 min at most)
 exit "${stopped:-$rc}"
 """
 PERIODIC = """#!/bin/bash
@@ -123,45 +136,170 @@ def queue_job(name: str, body: str, first: bool = False) -> bool:
     return True
 
 
-def hours_since_gate(store, night_only: bool) -> float | None:
-    """Hours since the last tip gate that ran every stage ended (its run dir's tip.json), or None."""
-    ends = []
-    for p in (store.root / "runs").glob("batch*/tip.json"):
-        try:
-            d = json.loads(p.read_text())
-            if not d.get("not_run") and not (night_only and d.get("day")):
-                ends.append(p.stat().st_mtime)
-        except (OSError, ValueError):
-            continue
-    return (time.time() - max(ends)) / 3600 if ends else None
+def last_end(store) -> float:
+    """When the last tip run ended, a red or unfinished one included; 0 when there is none."""
+    return max((p.stat().st_mtime for p in (store.root / "runs").glob("batch*/tip.json")), default=0.0)
 
 
-def too_soon(store, slot: str) -> str | None:
-    """The night set is owed every night: only another night gate holds it back, never a day one."""
-    h = hours_since_gate(store, night_only=slot == "night")
-    return "a tip gate ended %.1f h ago (under %d h)" % (h, MIN_GAP_H) if h is not None and h < MIN_GAP_H else None
+def slot_times(now: float) -> list[tuple[float, str]]:
+    """[(when, kind)] of SLOTS yesterday, today and tomorrow, in order."""
+    days = [time.strftime("%Y-%m-%d ", time.localtime(now + d * 86400)) for d in (-1, 0, 1)]
+    return sorted((time.mktime(time.strptime(day + hm, "%Y-%m-%d %H:%M")), kind) for day in days for hm, kind in SLOTS.items())
 
 
-def poll(slot: str | None) -> int:
-    slot = slot or SLOTS.get(time.localtime().tm_hour)
-    if not slot:
-        say("no slot at this hour")
+def tip_head() -> str | None:
+    """develop's commit on GitHub, None when it cannot be asked."""
+    try:
+        return git(checkout(), "ls-remote", "origin", "refs/heads/develop").split()[0]
+    except (RuntimeError, IndexError):
+        return None
+
+
+def base_state(store) -> dict:
+    try:
+        return json.loads((store.root / "tip.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def job_of(at: float, kind: str) -> str:
+    return "a-gate-tip-%s-%s" % (time.strftime("%Y%m%d-%H%M", time.localtime(at)), kind)
+
+
+def skipped_by_hand(at: float, kind: str) -> str | None:
+    """`tip-skip-<yyyymmdd>-<kind or HHMM>`: a slot left out by hand; the file's text says why."""
+    day, hm = time.strftime("%Y%m%d %H%M", time.localtime(at)).split()
+    for f in (state_dir() / ("tip-skip-%s-%s" % (day, k)) for k in (kind, hm)):
+        if f.exists():
+            return "skipped by hand: " + f.read_text().strip()
+    return None
+
+
+def gate_job(kind: str) -> str:
+    args = "" if kind == "night" else " --day" + (" --idle" if kind == "idle" else "")
+    return JOB % (Path(__file__).resolve(), args, HERE / "timed_queue.sh", HERE / "tip_search.py")
+
+
+def poll(slot: str | None, now: float | None = None) -> int:
+    """Every ten minutes (tip.plist): queue the slot that came up in the last hour, say when a queued one does not start, and
+    start a run between the slots when the machine has nothing to build. `slot`: that kind, now."""
+    now = now or time.time()
+    if slot:
+        queue_slot(now, slot, tip_head())
         return 0
-    if slot == "periodic":   # same job name as the laptop's trigger, which skips when it is queued: never twice
-        name = time.strftime("%Y-%m-%d-02")
+    head = tip_head()
+    for at, kind in slot_times(now):
+        if 0 <= now - at < DUE_S:
+            queue_slot(at, kind, head)
+    say_late(now, head)
+    if why := not_idle(now, head):
+        say("no idle run: %s" % why)
+    else:
+        queue_job(job_of(now, "idle"), gate_job("idle"))   # behind what waits in the serial queue, and it looks again before it starts
+    return 0
+
+
+def queue_slot(at: float, kind: str, head: str | None) -> None:
+    if kind == "periodic":   # same job name as the laptop's trigger, which skips when it is queued: never twice
+        name = time.strftime("%Y-%m-%d-02", time.localtime(at))
         by = [int(time.mktime(time.strptime(name[:10] + h, "%Y-%m-%d %H:%M"))) for h in (" 03:00", " 06:00")]
         queue_job("periodic-" + name, PERIODIC % (*by, name, Path(__file__).resolve(), name), first=True)
-        return 0
-    skip = state_dir() / ("tip-skip-%s-%s" % (time.strftime("%Y%m%d"), slot))   # one slot, by hand; its text says why
-    waiting = sorted(p.name for p in queue_dir().glob("a-gate-tip-*.cmd") if slot == "day" or p.name.endswith("-night.cmd"))
-    why = "skipped by hand: " + skip.read_text().strip() if skip.exists() else \
-        "%s is still queued or running" % waiting[0] if waiting else too_soon(Store(), slot)
+        return
+    waiting = sorted(p.name for p in queue_dir().glob("a-gate-tip-*.cmd") if p.name.endswith("-night.cmd") or (kind == "day" and p.name.endswith("-day.cmd")))
+    why = skipped_by_hand(at, kind) or \
+        ("%s is still queued or running" % waiting[0] if waiting and waiting[0] != job_of(at, kind) + ".cmd" else
+         "develop has not moved since %s was gated" % head[:9] if head and not owed(base_state(Store()), head, kind == "day") else None)
     if why:
-        say("no %s gate: %s" % (slot, why))
-        return 0
-    queue_job("a-gate-tip-%s-%s" % (time.strftime("%Y%m%d"), slot),
-              JOB % (Path(__file__).resolve(), " --day" if slot == "day" else "", HERE / "timed_queue.sh"))
-    return 0
+        say("no %s gate: %s" % (kind, why))
+        return
+    queue_job(job_of(at, kind), gate_job(kind), first=True)
+
+
+def may_build(script: str) -> bool:
+    """As `builds` in aftermath_lanes.sh: every job, unless it says `# no-build` and no line calls a compiler."""
+    code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
+    return not re.search(r"^# no-build(?![\w-])", script, re.M) or bool(COMPILES.search(code))
+
+
+COMPILES = re.compile(r"(?:^|[^\w.-])(?:cargo|rustc|xcodebuild)(?=[\s\"',]|$)", re.M)
+FULL_CHECK = re.compile(r"smk-(?:pr|g)\d|smoke\w+-[0-9a-f]{8}-")   # a pull request's or a group's, its shards and window phase
+TIMED = re.compile(r"gate_timed_begin|quiet\.sh")
+
+
+def working(waiting: bool) -> list[str]:
+    """The full checks, builds and timed jobs that run, with `waiting` also those that wait."""
+    q, got = queue_dir(), []
+    for d, lane in ((q / "lanes/running", True), *(((q / "lanes", True), (q, False)) if waiting else ())):
+        for f in sorted(d.glob("*.cmd")):
+            try:
+                text = f.read_text(errors="replace")
+            except OSError:   # it just ended
+                continue
+            busy = may_build(text) if lane else bool(COMPILES.search(text) or TIMED.search(text) or f.name.startswith(("periodic-", "c2x-")))
+            if not f.name.startswith("a-gate-tip-") and (busy or FULL_CHECK.match(f.name)):
+                got.append(f.stem)
+    return got
+
+
+def not_idle(now: float, head: str | None) -> str | None:
+    """Why no run starts between the slots, None when one may."""
+    hm, store = time.strftime("%H:%M", time.localtime(now)), Store()
+    if hm >= NIGHT_FROM:
+        return "the nightly comes first"
+    if hm < NIGHT_TO:
+        log = queue_dir() / "done" / time.strftime("periodic-%Y-%m-%d-02.log", time.localtime(now))
+        if not (log.exists() and re.search(r"^EXIT ", log.read_text(errors="replace"), re.M)):
+            return "the nightly has not ended"
+    if any(0 <= now - at < DUE_S for at, _ in slot_times(now)):   # it had its turn, or was skipped by hand
+        return "a fixed run was due within the hour"
+    ahead = min(at for at, kind in slot_times(now) if at > now and kind != "periodic") - now
+    if ahead <= IDLE_AHEAD_S:
+        return "a fixed run is %d min away" % (ahead // 60)
+    if now - last_end(store) < IDLE_GAP_S:
+        return "the last run ended %d min ago" % ((now - last_end(store)) // 60)
+    st = base_state(store)
+    if not head or head == st.get("tried") or not owed(st, head, True):
+        return "develop has not moved" if head else "GitHub does not answer"
+    if any(queue_dir().glob("a-gate-tip-*.cmd")):
+        return "one is queued or runs"
+    busy = working(waiting=True)
+    return "%s and %d more run or wait" % (busy[0], len(busy) - 1) if busy else None
+
+
+def say_late(now: float, head: str | None) -> None:
+    """A fixed run that has not started LATE_S after its time shows on develop's commit with the reason, once per reason."""
+    q, store = queue_dir(), Store()
+    for at, kind in slot_times(now):
+        if kind == "periodic" or not LATE_S <= now - at < 4 * 3600 or not head or skipped_by_hand(at, kind) or not owed(base_state(store), head, kind == "day"):
+            continue
+        name = job_of(at, kind)
+        log = q / "done" / (name + ".log")
+        text = log.read_text(errors="replace") if log.exists() else ""
+        if re.search(r"^EXIT |\] tip \w+ against |\] skipped: ", text, re.M) or last_end(store) > at:
+            continue
+        waits = re.findall(r"\] waits for (.*)", text)
+        runs = re.findall(r"\] run (\S+)", (q / "runner.log").read_text(errors="replace")) if (q / "runner.log").exists() else []
+        why = "waits for " + waits[-1] if waits else "never queued: no poll at that time" if not (q / (name + ".cmd")).exists() else \
+            "behind %s in the queue" % runs[-1] if runs else "the queue does not run"
+        line, seen = "%s %s" % (name, why), state_dir() / "tip-late"
+        if seen.exists() and seen.read_text() == line:
+            continue
+        seen.write_text(line)
+        say("late: " + line)
+        post_status(head, "error", "NOT STARTED: due at %s, %s" % (time.strftime("%H:%M", time.localtime(at)), why))
+
+
+def wait_alone(limit_s: float | None = None, every_s: int = 30) -> list[str]:
+    """The lanes start nothing while this job is queued or runs: wait for what still builds there. What still runs after `limit_s` is returned."""
+    end, said = time.time() + (ALONE_S if limit_s is None else limit_s), None
+    while busy := working(waiting=False):
+        if time.time() >= end:
+            break
+        if busy != said:
+            say("waits for %s" % ", ".join(busy))
+            said = busy
+        time.sleep(every_s)
+    return busy
 
 
 def config_text(number: int, good: int, base: str, base_tree: str, head: str, wt: Path, floors: dict, day: bool) -> str:
@@ -290,6 +428,10 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
     for suite, tests, runs, load in reruns(times):
         lines += ["## Green by rerun: %s" % suite, "", "Failed in the whole suite (load %s), then passed %s runs by themselves on the same tree. Each is on the repair list:" % (load, runs), ""]
         lines += ["- %s: %s" % (t, panic) for t, panic in ((t, flaky.panic_of(log_text(run, suite), t)) for t in tests)] + [""]
+    if "search" in info:
+        import tip_search
+        lines += ["## Which merge", ""] + ["- " + w for w in tip_search.words(info["search"]) + ([info["search_broke"]] if info.get("search_broke") else [])]
+        lines += ["  - left: " + s for res in info["search"].values() for r in res.values() if len(r.get("left", ())) <= 12 for s in r.get("left", ())] + [""]
     judge = judge_lines(times)
     if judge:
         lines += ["## To judge by hand", ""]
@@ -346,7 +488,7 @@ def owed(st: dict, head: str, day: bool) -> bool:
     return head not in ((last.get("night"), last.get("day")) if day else (last.get("night"),))
 
 
-def run(day: bool, post: bool) -> int:
+def run(day: bool, post: bool, idle: bool = False) -> int:
     """One run at a time; whatever goes wrong still leaves a report and an `error` status."""
     with open(state_dir() / "tip.lock", "w") as lock:
         try:
@@ -356,7 +498,7 @@ def run(day: bool, post: bool) -> int:
             return 1
         at = {}
         try:
-            return run_locked(day, post, at)
+            return run_locked(day, post, at, idle)
         except Exception as e:  # noqa: BLE001
             text = "# Tip gate: NOT FINISHED\n\n%s: %s\n" % (type(e).__name__, str(e)[:400])
             print(text)
@@ -366,15 +508,26 @@ def run(day: bool, post: bool) -> int:
             return 1
 
 
-def run_locked(day: bool, post: bool, at: dict) -> int:
+def run_locked(day: bool, post: bool, at: dict, idle: bool = False) -> int:
     store, wt = Store(), checkout()
     sp = store.root / "tip.json"
+    if idle and (busy := working(waiting=True)):
+        say("skipped: no longer idle: %s" % ", ".join(busy[:3]))
+        return 0
+    if busy := wait_alone():
+        why = "NOT RUN: %s still ran after %d min" % (", ".join(busy[:3]), ALONE_S // 60)
+        say(why)
+        if post and (sha := tip_head()):
+            post_status(sha, "error", why)
+        return 3
     git(wt, "fetch", "-q", "origin", "develop")
     head = at["head"] = git(wt, "rev-parse", "FETCH_HEAD")
     st = json.loads(sp.read_text())
     if not owed(st, head, day):
         say("skipped: develop has not moved since %s was gated" % head[:9])
         return 0
+    st["tried"] = head   # no idle run on it again, however this one ends
+    sp.write_text(json.dumps(st, indent=1))
     target = wt / "target"
     if target.is_dir() and dir_gb(target) > TARGET_MAX_GB:
         say("target over %d GB: dropped, this run builds from cold" % TARGET_MAX_GB)
@@ -415,7 +568,7 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
     print(text)
     if info["result"] == "GREEN" and not info["report_only"]:
         bank(store, st, number, head)
-    if not info["not_run"]:   # an unfinished run is owed again
+    if not info["not_run"] and "NO TESTS ran" not in times:   # an unfinished run is owed again, and so is one with a suite that ran nothing
         st.setdefault("last", {})["day" if day else "night"] = head
     sp.write_text(json.dumps(st, indent=1))
     if post:
@@ -518,6 +671,7 @@ def main(argv=None) -> int:
     p.add_argument("--slot", choices=sorted(set(SLOTS.values())))
     r = sub.add_parser("run")
     r.add_argument("--day", action="store_true", help="without the campaign and the UI board")
+    r.add_argument("--idle", action="store_true", help="not when a full check, a build or a timed job runs or waits")
     r.add_argument("--no-post", action="store_true")
     c = sub.add_parser("accept")
     c.add_argument("number", type=int)
@@ -539,7 +693,7 @@ def main(argv=None) -> int:
         d = json.loads((rd / "tip.json").read_text())
         print(report(rd, checkout(), d, d["solo"]))
         return 0
-    return run(a.day, not a.no_post)
+    return run(a.day, not a.no_post, a.idle)
 
 
 if __name__ == "__main__":

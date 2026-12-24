@@ -1,32 +1,67 @@
-//! The HTML parser's SVG rules: which parsed elements are in the SVG namespace
-//! and the case their names take there (HTML §13.2.6.5). The tokenizer
-//! lowercases every name, so the tree builder's open-element stack stays
-//! lowercase; only the node the sink makes carries the adjusted name.
+//! Foreign content (HTML §13.2.6.5): the namespaces the parser makes elements
+//! in, and the case SVG and MathML names take there. The tokenizer lowercases
+//! every name.
 
-pub(crate) const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
+/// The namespace of a parsed element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Namespace {
+    #[default]
+    Html,
+    Svg,
+    MathMl,
+}
+
+impl Namespace {
+    pub fn uri(self) -> &'static str {
+        match self {
+            Namespace::Html => "http://www.w3.org/1999/xhtml",
+            Namespace::Svg => "http://www.w3.org/2000/svg",
+            Namespace::MathMl => "http://www.w3.org/1998/Math/MathML",
+        }
+    }
+
+    /// The namespace with this URI; the empty string is HTML, as elsewhere in
+    /// the engine.
+    pub fn from_uri(uri: &str) -> Option<Self> {
+        match uri {
+            "" => Some(Namespace::Html),
+            _ => [Namespace::Html, Namespace::Svg, Namespace::MathMl].into_iter().find(|n| n.uri() == uri),
+        }
+    }
+}
 
 /// HTML integration points in SVG, by their adjusted names: their children
 /// are HTML.
-pub(crate) fn is_html_integration_point(tag_name: &str) -> bool {
+pub fn is_svg_html_integration_point(tag_name: &str) -> bool {
     matches!(tag_name, "foreignObject" | "desc" | "title")
+}
+
+/// MathML text integration points.
+pub(crate) fn is_math_text_integration_point(tag_name: &str) -> bool {
+    matches!(tag_name, "mi" | "mo" | "mn" | "ms" | "mtext")
+}
+
+/// Is an `annotation-xml` with this `encoding` an HTML integration point.
+pub fn is_html_annotation_encoding(encoding: &str) -> bool {
+    encoding.eq_ignore_ascii_case("text/html") || encoding.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
 /// A start tag that leaves foreign content. `font` does so only with `color`,
 /// `face` or `size`.
-pub(crate) fn breaks_out_of_svg(name: &str, attrs: &[(String, String)]) -> bool {
+pub(crate) fn breaks_out(name: &str, mut has_attr: impl FnMut(&str) -> bool) -> bool {
     match name {
         "b" | "big" | "blockquote" | "body" | "br" | "center" | "code" | "dd" | "div" | "dl"
         | "dt" | "em" | "embed" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "head" | "hr" | "i"
         | "img" | "li" | "listing" | "menu" | "meta" | "nobr" | "ol" | "p" | "pre" | "ruby"
         | "s" | "small" | "span" | "strong" | "strike" | "sub" | "sup" | "table" | "tt" | "u"
         | "ul" | "var" => true,
-        "font" => attrs.iter().any(|(k, _)| matches!(k.as_str(), "color" | "face" | "size")),
+        "font" => has_attr("color") || has_attr("face") || has_attr("size"),
         _ => false,
     }
 }
 
 /// The SVG spelling of a lowercased element name.
-pub(crate) fn adjust_tag_name(name: String) -> String {
+pub(crate) fn adjust_svg_tag_name(name: String) -> String {
     let adjusted = match name.as_str() {
         "altglyph" => "altGlyph",
         "altglyphdef" => "altGlyphDef",
@@ -71,7 +106,7 @@ pub(crate) fn adjust_tag_name(name: String) -> String {
 }
 
 /// The SVG spelling of a lowercased attribute name.
-pub(crate) fn adjust_attribute_name(name: String) -> String {
+pub(crate) fn adjust_svg_attribute_name(name: String) -> String {
     let adjusted = match name.as_str() {
         "attributename" => "attributeName",
         "attributetype" => "attributeType",
@@ -134,4 +169,13 @@ pub(crate) fn adjust_attribute_name(name: String) -> String {
         _ => return name,
     };
     adjusted.to_string()
+}
+
+/// The MathML spelling of a lowercased attribute name.
+pub(crate) fn adjust_mathml_attribute_name(name: String) -> String {
+    if name == "definitionurl" {
+        "definitionURL".to_string()
+    } else {
+        name
+    }
 }

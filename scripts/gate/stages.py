@@ -333,6 +333,9 @@ def suite(name, args, secs):
         load = "%.0f at the start, %.0f at the end" % (before, load1())
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
+        if rc == 0 and flaky.on_tip(ctx) and not flaky.count_passed(ctx, name):
+            ctx.log("RED %s: NO TESTS ran" % name)
+            return False
         return rc == 0 or flaky.rerun(ctx, name, args, at_load=load)
     return run
 
