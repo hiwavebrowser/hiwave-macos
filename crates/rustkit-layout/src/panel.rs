@@ -195,6 +195,9 @@ impl DisplayList {
                         && c.sticky_rule.get().is_none()
                         && !c.is_element_scroller()
                         && c.stacking_context.is_none()
+                        // Ordered, and painted, with the context above.
+                        && b.child_paint_z(c).is_none()
+                        && !b.child_forms_stacking_context(c)
                         && plain(c)
                 })
         }

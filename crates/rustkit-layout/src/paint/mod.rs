@@ -3,6 +3,7 @@ mod border_outline;
 mod clip;
 mod command;
 mod form;
+mod lifted;
 mod text;
 
 pub use background::background_tiles;
@@ -652,6 +653,7 @@ impl DisplayList {
         // No sorting or child order allocation for a single ordinary
         // text leaf. The parent's clip, ellipsis and scroll are open.
         // Hit testing can still compute an order on demand.
+        let mut lifted: lifted::Lifted<'_> = None;
         let (negative_z, normal_flow, positive_z) = match layout_box.children.as_slice() {
             [] => Default::default(),
             [child] if Self::plain_text_leaf(child) => {
@@ -667,7 +669,10 @@ impl DisplayList {
             }
             _ => {
                 let order = layout_box.paint_stack_order(self.stack_gen.0, lifts, reached);
-                order.entries(&order.boxes(layout_box))
+                let boxes = order.boxes(layout_box);
+                let layers = order.entries(&boxes);
+                lifted = Some((order, boxes));
+                layers
             }
         };
         let passes_lift = lifts || reached;
@@ -677,13 +682,14 @@ impl DisplayList {
 
         // Render in correct order:
         // 1. Negative z-index layers
+        let mut open = lifted::OpenClips::default();
         for entry in &negative_z {
+            self.turn_to(&mut open, &lifted, entry);
             self.next_stacking = entry.child_flags(passes_lift);
-            self.next_keeps_clips = entry.held_on_path;
-            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units && !entry.lifted;
             self.render_stacking_context(entry.b, z_index, layer);
         }
+        self.close_clips(&mut open);
 
         // 2. In-flow content
         for entry in &normal_flow {
@@ -697,14 +703,15 @@ impl DisplayList {
         // 3. Floats, then the z-index 0 and positive layers. Those paint over the outlines so far.
         for entry in &positive_z {
             if entry.positioned_like {
+                self.close_clips_for_outlines(&mut open, own_outline.is_some());
                 self.flush_outlines(own_outline.take(), unlisted_clip, element_scroll);
             }
+            self.turn_to(&mut open, &lifted, entry);
             self.next_stacking = entry.child_flags(passes_lift);
-            self.next_keeps_clips = entry.held_on_path;
-            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units && !entry.lifted;
             self.render_stacking_context(entry.b, z_index, layer);
         }
+        self.close_clips(&mut open);
 
         if let Some(outer) = outer_outlines {
             self.flush_outlines(own_outline.take(), unlisted_clip, element_scroll);
@@ -819,7 +826,7 @@ impl DisplayList {
             if parent.child_paint_z(child).is_some() || parent.child_forms_stacking_context(child) {
                 continue;
             }
-            let reached = !child.clips_for_stacking();
+            let reached = child.is_lifted_from();
             // child_forms_stacking_context already excludes transforms,
             // filters and opacity. A named animation can still settle faded.
             if reached && !items
