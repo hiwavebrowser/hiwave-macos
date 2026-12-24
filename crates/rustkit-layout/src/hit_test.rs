@@ -684,8 +684,11 @@ impl LayoutBox {
             match &c.box_type {
                 BoxType::LineBreak => continue,
                 BoxType::Text(_) => {
-                    let lines = c.text_line_fragments().unwrap_or_else(|| vec![c.dimensions.content]);
-                    held.extend(lines.into_iter().filter(|line| line.width > 0.0).map(|line| (line, c, self)));
+                    let mut hold = |line: Rect| if line.width > 0.0 { held.push((line, c, self)) };
+                    match c.text_line_fragments() {
+                        Some(lines) => lines.into_iter().for_each(hold),
+                        None => hold(c.dimensions.content),
+                    }
                     continue;
                 }
                 BoxType::Inline if !display.is_atomic_inline() => c.held_on_lines(held),
@@ -713,10 +716,9 @@ impl LayoutBox {
         }
     }
 
-    /// Where the content area of this inline starts on the line that `held` is on.
-    fn content_area_top_beside(&self, (rect, b, parent): &Held) -> f32 {
-        let (height, leading) = self.inline_content_area();
-        let ascent = Self::content_area_extents(&self.style).0;
+    /// Where the content area of an inline starts on the line that something it holds is on.
+    /// The first two: its `inline_content_area`, and how far that is above the baseline.
+    fn content_area_top_beside((height, leading): (f32, f32), ascent: f32, (rect, b, parent): &Held) -> f32 {
         if matches!(b.box_type, BoxType::Text(_)) {
             let (above, below) = Self::content_area_extents(&b.style);
             return centred_in(rect, above + below).y + above - ascent;
@@ -738,14 +740,47 @@ impl LayoutBox {
         self.hit_overflow.1.borrow().as_ref().is_some_and(|mark| mark.wrapped)
     }
 
+    /// The line of an inline that holds one text on one line, and the most it can be hit on. Which piece of
+    /// that it is depends on the font: `holds_point` asks when a point is there, not the mark for every span.
+    fn one_text_line(&self) -> Option<(Rect, Rect)> {
+        let [text] = self.children.as_slice() else { return None };
+        if !matches!((&self.box_type, &text.box_type), (BoxType::Inline, BoxType::Text(_))) {
+            return None;
+        }
+        let line = match text.text_line_fragments().as_deref() {
+            None => text.dimensions.content,
+            Some([line]) => *line,
+            Some(_) => return None,
+        };
+        let (d, own) = (&self.dimensions, self.dimensions.border_box());
+        let (left, top) = (d.padding.left + d.border.left, d.padding.top + d.border.top);
+        let high = centred_in(&line, d.content.height.max(line.height));
+        let most = Rect {
+            x: line.x - left,
+            y: high.y - top,
+            width: line.width + d.padding.horizontal() + d.border.horizontal(),
+            height: high.height + d.padding.vertical() + d.border.vertical(),
+        };
+        Some((line, union_reach(Some(own), Some(most)).unwrap_or(own)))
+    }
+
+    /// Whether an inline on one line, in one on more lines, has its box beside its first piece.
+    fn beside(&self, pieces: &[Rect]) -> bool {
+        (self.dimensions.border_box().y - pieces[0].y).abs() >= 1.0
+    }
+
     /// Find where this inline is hit. In a wrapped inline (`moved`) one on a single line is hit on its piece
     /// too if its own box is beside its letters, as that of a word of another size is.
     fn mark_inline(&self, inlines: u32) {
+        if self.one_text_line().is_some_and(|(line, _)| on_one_line(&self.dimensions.content, &line)) {
+            *self.hit_overflow.1.borrow_mut() = None;
+            return;
+        }
         let found = (1..=INLINE_MARK_LEVELS).contains(&inlines).then(|| self.inline_pieces()).flatten();
         let mark = found.map(|(pieces, first)| InlineMark {
             part: false,
             wrapped: pieces.len() > 1 || !on_one_line(&self.dimensions.content, &first),
-            moved: pieces.len() > 1 || (self.dimensions.border_box().y - pieces[0].y).abs() >= 1.0,
+            moved: pieces.len() > 1 || self.beside(&pieces),
             pieces,
         });
         *self.hit_overflow.1.borrow_mut() = mark.filter(|mark| mark.wrapped || mark.moved).map(Box::new);
@@ -809,16 +844,16 @@ impl LayoutBox {
             }
         }
         let first = lines.first()?.1 .0;
-        let height = self.inline_content_area().0;
+        let (area, ascent) = (self.inline_content_area(), Self::content_area_extents(&self.style).0);
         let (padding, border) = (&self.dimensions.padding, &self.dimensions.border);
         let (left, right) = (padding.left + border.left, padding.right + border.right);
         let piece = |(i, (line, by)): (usize, &(Rect, Held))| {
             let (before, after) = (if i == 0 { left } else { 0.0 }, if i == last { right } else { 0.0 });
             Rect {
                 x: line.x - before,
-                y: self.content_area_top_beside(by) - padding.top - border.top,
+                y: Self::content_area_top_beside(area, ascent, by) - padding.top - border.top,
                 width: line.width + before + after,
-                height: height + padding.vertical() + border.vertical(),
+                height: area.0 + padding.vertical() + border.vertical(),
             }
         };
         Some((lines.iter().enumerate().map(piece).collect(), first))
@@ -826,12 +861,18 @@ impl LayoutBox {
 
     /// Whether the point is on this box itself.
     fn holds_point(&self, x: f32, y: f32, inside: bool, in_wrapped: bool) -> bool {
-        match &*self.hit_overflow.1.borrow() {
-            Some(mark) if (if in_wrapped { mark.moved } else { mark.wrapped }) => {
-                mark.pieces.iter().any(|piece| piece.contains(x, y))
+        if let Some(mark) = &*self.hit_overflow.1.borrow() {
+            let on_pieces = if in_wrapped { mark.moved } else { mark.wrapped };
+            if on_pieces {
+                return mark.pieces.iter().any(|piece| piece.contains(x, y));
             }
-            _ => inside && self.border_edge_contains(x, y),
         }
+        if in_wrapped && self.one_text_line().is_some_and(|(_, most)| most.contains(x, y)) {
+            if let Some((pieces, _)) = self.inline_pieces().filter(|(pieces, _)| self.beside(pieces)) {
+                return pieces[0].contains(x, y);
+            }
+        }
+        inside && self.border_edge_contains(x, y)
     }
 
     /// Whether this box has a corner to round. A run of text can carry its
@@ -1025,6 +1066,7 @@ impl LayoutBox {
         if let Some(mark) = self.hit_overflow.1.borrow().as_ref().filter(|mark| mark.moved) {
             reach = mark.pieces.iter().fold(reach, |reach, piece| union_reach(reach, Some(*piece)));
         }
+        reach = union_reach(reach, self.one_text_line().map(|(_, most)| most));
         if !clips {
             reach = union_reach(reach, flow);
         }
@@ -1186,7 +1228,10 @@ impl LayoutBox {
             {
                 continue;
             }
-            if matches!(child.box_type, BoxType::Text(_)) && !self.on_a_line_of(child, child_x, child_y, in_wrapped) {
+            if matches!(child.box_type, BoxType::Text(_))
+                && child.dimensions.border_box().contains(child_x, child_y)
+                && !self.on_a_line_of(child, child_x, child_y, in_wrapped)
+            {
                 continue;
             }
             let child_clipped = match child.position {
