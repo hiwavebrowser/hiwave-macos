@@ -133,3 +133,18 @@ fn the_style_of_an_inline_dropped_with_its_space_follows_a_restyle() {
     hover(&mut engine, view, (40.0, 10.0));
     assert_eq!(js(&mut engine, view, colour), "rgb(4, 5, 6)", "hovered");
 }
+
+/// Nested flex boxes lay a line out at two widths in turn, wrapped at one of them. A link that starts
+/// with the space of the wrap costs no more layouts than one after a text that ends with it.
+#[test]
+fn a_link_that_wraps_at_its_own_space_is_laid_out_no_more_often() {
+    let visits = |line: &str| {
+        let (open, close) = ("<div style='display:flex'><div style='flex:0 0 70px'>".repeat(8), "</div></div>".repeat(8));
+        let page = format!("<!doctype html><style>body{{font:16px/20px Arial;text-align:center}}</style>{open}{line}{close}");
+        rustkit_layout::take_layout_visits();
+        engine_with(&page);
+        rustkit_layout::take_layout_visits()
+    };
+    let (own, before) = (visits("<a>one</a><a> twothree</a>"), visits("<a>one </a><a>twothree</a>"));
+    assert!(own <= before + before / 10, "{own} layouts for {before}");
+}
