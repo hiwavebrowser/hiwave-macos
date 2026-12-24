@@ -23,6 +23,7 @@ pub mod bidi;
 pub mod line_break;
 pub mod segmentation;
 mod fvar;
+mod unicode_range;
 mod wanted;
 pub mod webfonts;
 
