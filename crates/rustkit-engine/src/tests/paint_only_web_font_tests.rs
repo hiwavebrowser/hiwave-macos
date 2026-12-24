@@ -245,6 +245,7 @@ fn web_faces_hold_while_another_thread_installs_its_own() {
                 variations: Vec::new(),
                 italic: false,
                 data: std::sync::Arc::new(AHEM.to_vec()),
+                wanted: None,
                 unicode_range: Vec::new(),
             }];
             while !stop.load(Ordering::Relaxed) {

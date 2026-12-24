@@ -18,6 +18,7 @@ fn paint_key_cost() {
         stretches: None,
         variations: Vec::new(),
         data: ahem.clone(),
+        wanted: None,
         unicode_range,
     };
     // A CJK family as Google Fonts serves it: about 100 subsets of about 60 ranges.

@@ -21,7 +21,7 @@ use std::sync::Arc;
 /// One face beside the primary that this list has been asked for.
 struct Face {
     source: Source,
-    /// None: the family is not installed.
+    /// None: the family is not installed, or the web face's file is not here.
     font: Option<CTFont>,
     /// Its name on the display list, once a character is drawn from it.
     named: Option<GlyphFace>,
@@ -151,7 +151,7 @@ impl ListFaces {
                     lists.before.push(face);
                 } else if lists.primary_ranges.is_some() {
                     lists.beside.push(face);
-                } else if webfonts::covers(&face.ranges, ' ') {
+                } else if face.is_here() && webfonts::covers(&face.ranges, ' ') {
                     lists.primary_ranges = Some(face.ranges);
                 } else {
                     lists.before.push(face);
@@ -266,7 +266,7 @@ impl ListFaces {
 
     fn web(&self, face: &ListedFace) -> usize {
         self.index_of(Source::Web(face.id), || {
-            Some(face.font(f32::from_bits(self.key.size)))
+            face.font(f32::from_bits(self.key.size))
         })
     }
 

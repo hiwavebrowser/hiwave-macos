@@ -42,6 +42,7 @@ fn install(faces: &[(&str, &str)]) {
             } else {
                 noto.clone()
             },
+            wanted: None,
             unicode_range: webfonts::parse_unicode_range(ranges),
         })
         .collect();

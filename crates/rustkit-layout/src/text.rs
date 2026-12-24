@@ -2825,6 +2825,7 @@ impl TextShaper {
             let chain = font_chain.clone();
             let set = (!system).then(rustkit_text::webfonts::current);
             let spawned = std::thread::Builder::new().name("word-shape-probe".into()).spawn(move || {
+                rustkit_text::webfonts::Wanted::mute_thread();
                 if let Some(set) = &set {
                     rustkit_text::webfonts::install_set(set);
                 }
@@ -5010,6 +5011,7 @@ impl FontLoader {
                 variations: f.variations.clone(),
                 italic: f.italic,
                 data: f.data.clone(),
+                wanted: None,
                 unicode_range: f.unicode_range.clone(),
             })
             .collect()
@@ -6863,6 +6865,7 @@ mod font_resolve_tests {
                 variations: Vec::new(),
                 italic: false,
                 data: std::sync::Arc::new(vec![0u8; 64]),
+                wanted: None,
                 unicode_range: Vec::new(),
             }],
         );
@@ -6946,6 +6949,7 @@ mod font_resolve_tests {
                 // Rejected by Core Graphics (as in rustkit-text's own
                 // garbage-bytes test); the set still changed.
                 data: std::sync::Arc::new(vec![0u8; 64]),
+                wanted: None,
                 unicode_range: Vec::new(),
             }],
         );

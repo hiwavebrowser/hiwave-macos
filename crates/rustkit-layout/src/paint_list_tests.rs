@@ -1832,6 +1832,7 @@ fn a_new_web_font_set_invalidates_text_measurements() {
             variations: Vec::new(),
             italic: false,
             data: std::sync::Arc::new(vec![0u8; 64]),
+            wanted: None,
             unicode_range: Vec::new(),
         }],
     );

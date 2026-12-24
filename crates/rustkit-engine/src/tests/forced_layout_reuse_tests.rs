@@ -243,6 +243,7 @@ fn web_fonts_installed_after_the_read_are_built() {
             variations: Vec::new(),
             italic: false,
             data: std::sync::Arc::new(AHEM.to_vec()),
+            wanted: None,
             unicode_range: Vec::new(),
         };
         rustkit_layout::webfonts::install("forced-reuse-test", &[face]);

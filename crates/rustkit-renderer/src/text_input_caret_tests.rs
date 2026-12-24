@@ -119,6 +119,7 @@ fn install_subset_family() -> bool {
         variations: Vec::new(),
         italic: false,
         data,
+        wanted: None,
         unicode_range: Vec::new(),
     };
     rustkit_text::webfonts::install("caret-subsets", &[face(coptic), face(latin)]) == 2

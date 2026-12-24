@@ -1986,6 +1986,7 @@ mod tests {
             variations: Vec::new(),
             italic: false,
             data: Arc::new(bytes.to_vec()),
+            wanted: None,
             unicode_range: Vec::new(),
         };
         let key = || GlyphKey {

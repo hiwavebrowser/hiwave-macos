@@ -31,7 +31,7 @@
 //! header declares is capped, BEFORE the bytes reach the platform decoder.
 //! A face that fails is dropped and counted as rejected.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Largest font file accepted, as received.
@@ -279,6 +279,32 @@ fn bump_local_generation() {
     LOCAL_GENERATION.with(|g| g.set(g.get() + 1));
 }
 
+/// Set once text asks for a face whose file is not here. Shared with the engine, which then
+/// fetches the file.
+#[derive(Debug, Clone, Default)]
+pub struct Wanted(Arc<AtomicBool>);
+
+thread_local! {
+    static MUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl Wanted {
+    fn set(&self) {
+        if !MUTED.with(std::cell::Cell::get) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// From here on this thread's lookups want no face: it shapes text no page has.
+    pub fn mute_thread() {
+        MUTED.with(|m| m.set(true));
+    }
+}
+
 /// One face as the engine hands it over: raw bytes plus the descriptors the
 /// `@font-face` rule declared for them.
 #[derive(Debug, Clone)]
@@ -294,7 +320,10 @@ pub struct WebFontFace {
     /// The rule's own `font-variation-settings`.
     pub variations: Vec<([u8; 4], f32)>,
     pub italic: bool,
+    /// Empty when `wanted` is set.
     pub data: Arc<Vec<u8>>,
+    /// The file is not here: what tells the engine that text asked for it.
+    pub wanted: Option<Wanted>,
     /// The `unicode-range` the rule declared, as inclusive code point ranges
     /// ([`parse_unicode_range`]); empty when it declared none (the face is a
     /// candidate for every character).
@@ -410,10 +439,20 @@ fn matched_by<'a, F>(faces: &'a [F], asked: (u16, bool, f32), desc: impl Fn(&F) 
 /// The face of a family `ch` is drawn from: the first of [`matched_by`]'s set whose `unicode-range`
 /// covers it. None when the set does not: the character goes to the next family, as in Chrome (pinned
 /// 148: a family with no latin 700 renders bold Latin in the next family, not in its latin 400 face;
-/// an emoji-only family listed first supplies no spaces).
+/// an emoji-only family listed first supplies no spaces). A face whose file is not here is asked for
+/// and passed over.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
-fn select_by<F>(faces: &[F], asked: (u16, bool, f32), ch: char, desc: impl Fn(&F) -> (Matched, &[(u32, u32)])) -> Option<&F> {
-    matched_by(faces, asked, |f| desc(f).0).find(|f| covers(desc(f).1, ch))
+fn select_by<'a, F>(
+    faces: &'a [F],
+    asked: (u16, bool, f32),
+    ch: char,
+    desc: impl Fn(&F) -> (Matched, &[(u32, u32)], Option<&Wanted>),
+) -> Option<&'a F> {
+    matched_by(faces, asked, |f| desc(f).0).filter(|f| covers(desc(f).1, ch)).find(|f| {
+        let wanted = desc(f).2;
+        wanted.into_iter().for_each(Wanted::set);
+        wanted.is_none()
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -467,7 +506,7 @@ mod imp {
         axes: Vec<Axis>,
         /// `content_id` of the bytes `cgfont` was built from.
         id: u64,
-        cgfont: CGFont,
+        file: Result<CGFont, super::Wanted>,
         /// The rule's `unicode-range` (empty: every character).
         ranges: Arc<[(u32, u32)]>,
     }
@@ -478,16 +517,27 @@ mod imp {
         /// Names the file and where its axes stand, the optical size included: paint finds the font
         /// by this at any size.
         pub id: u64,
-        cgfont: CGFont,
+        file: Result<CGFont, super::Wanted>,
         axes: Vec<(u32, f32)>,
         /// Its `unicode-range` (empty: every character); see [`super::covers`].
         pub ranges: Arc<[(u32, u32)]>,
     }
 
     impl ListedFace {
-        /// The face at `size` px, the size it was matched for.
-        pub fn font(&self, size: f32) -> CTFont {
-            crate::macos::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &self.axes)
+        /// The face at `size` px, the size it was matched for. None, and the file is asked for, when
+        /// it is not here.
+        pub fn font(&self, size: f32) -> Option<CTFont> {
+            match &self.file {
+                Ok(cgfont) => Some(crate::macos::with_axes(new_from_CGFont(cgfont, f64::from(size)), &self.axes)),
+                Err(wanted) => {
+                    wanted.set();
+                    None
+                }
+            }
+        }
+
+        pub fn is_here(&self) -> bool {
+            self.file.is_ok()
         }
     }
 
@@ -543,8 +593,9 @@ mod imp {
             values
         }
 
-        fn font(&self, request: &FaceRequest, size: f32) -> CTFont {
-            crate::macos::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &self.axis_values(request, size))
+        fn font(&self, request: &FaceRequest, size: f32) -> Option<CTFont> {
+            let cgfont = self.file.as_ref().ok()?;
+            Some(crate::macos::with_axes(new_from_CGFont(cgfont, f64::from(size)), &self.axis_values(request, size)))
         }
 
         /// The file and where its axes stand: two weights of one file are two faces.
@@ -603,13 +654,19 @@ mod imp {
         }
         let mut families: HashMap<String, Vec<Face>> = HashMap::new();
         let mut accepted = 0usize;
-        for face in faces {
-            if super::inspect(&face.data).is_err() {
-                continue;
-            }
-            let provider = CGDataProvider::from_buffer(face.data.clone());
-            let Ok(cgfont) = CGFont::from_data_provider(provider) else {
-                continue;
+        for (place, face) in faces.iter().enumerate() {
+            let (id, axes, file) = match &face.wanted {
+                Some(wanted) => (place as u64, Vec::new(), Err(wanted.clone())),
+                None => {
+                    if super::inspect(&face.data).is_err() {
+                        continue;
+                    }
+                    let provider = CGDataProvider::from_buffer(face.data.clone());
+                    let Ok(cgfont) = CGFont::from_data_provider(provider) else {
+                        continue;
+                    };
+                    (super::content_id(&face.data), axes_of(&cgfont), Ok(cgfont))
+                }
             };
             accepted += 1;
             families.entry(key(&face.family)).or_default().push(Face {
@@ -617,9 +674,9 @@ mod imp {
                 weights: face.weights,
                 stretches: face.stretches,
                 variations: face.variations.clone(),
-                axes: axes_of(&cgfont),
-                id: super::content_id(&face.data),
-                cgfont,
+                axes,
+                id,
+                file,
                 ranges: face.unicode_range.as_slice().into(),
             });
         }
@@ -644,7 +701,7 @@ mod imp {
         }
     }
 
-    /// Does the active document declare `family`? Case-insensitive, as CSS
+    /// Does the active document declare `family`, its files here or not? Case-insensitive, as CSS
     /// family matching is.
     pub fn is_installed(family: &str) -> bool {
         with_slot(|active| !active.families.is_empty() && active.families.contains_key(&key(family)))
@@ -657,10 +714,10 @@ mod imp {
     /// The face of `family` that can be a run's first available font: `super::select_by` for
     /// U+0020 (CSS Fonts 4 §5.4).
     fn select<'a>(faces: &'a [Face], request: &FaceRequest) -> Option<&'a Face> {
-        super::select_by(faces, asked(request), super::FIRST_AVAILABLE, |f| (f.matched, &f.ranges))
+        super::select_by(faces, asked(request), super::FIRST_AVAILABLE, |f| (f.matched, &f.ranges, f.file.as_ref().err()))
     }
 
-    /// Whether this thread's document registered any face.
+    /// Whether this thread's document declared any face.
     pub fn any_installed() -> bool {
         with_slot(|active| !active.families.is_empty())
     }
@@ -678,7 +735,7 @@ mod imp {
                 super::matched_by(faces, asked(request), |f| f.matched)
                     .map(|f| ListedFace {
                         id: named(f.id, &f.axis_values(request, size)),
-                        cgfont: f.cgfont.clone(),
+                        file: f.file.clone(),
                         axes: f.axis_values(request, size),
                         ranges: f.ranges.clone(),
                     })
@@ -724,7 +781,7 @@ mod imp {
             for family in family_list.split(',') {
                 let family = family.trim().trim_matches('"').trim_matches('\'');
                 if let Some(faces) = active.families.get(&key(family)) {
-                    for f in super::matched_by(faces, asked(&request), |f| f.matched) {
+                    for f in super::matched_by(faces, asked(&request), |f| f.matched).filter(|f| f.file.is_ok()) {
                         (f.face_id(&request), &f.ranges).hash(&mut hasher);
                         any = true;
                     }
@@ -738,7 +795,7 @@ mod imp {
     pub fn lookup(family: &str, request: &FaceRequest, size: f32) -> Option<CTFont> {
         with_slot(|active| {
             let faces = active.families.get(&key(family))?;
-            select(faces, request).map(|f| f.font(request, size))
+            select(faces, request)?.font(request, size)
         })
     }
 
@@ -889,14 +946,16 @@ mod imp {
         matched: super::Matched,
         /// `content_id` of the bytes `face` was built from: its `BYTES` entry.
         id: u64,
-        face: IDWriteFontFace,
+        face: Result<IDWriteFontFace, super::Wanted>,
         /// The rule's `unicode-range` (empty: every character).
         ranges: Vec<(u32, u32)>,
     }
 
     impl Drop for Face {
         fn drop(&mut self) {
-            release(self.id);
+            if self.face.is_ok() {
+                release(self.id);
+            }
         }
     }
 
@@ -998,7 +1057,7 @@ mod imp {
             built
         };
         match face {
-            Some(face) => Some(Face { matched, id, face, ranges: Vec::new() }),
+            Some(face) => Some(Face { matched, id, face: Ok(face), ranges: Vec::new() }),
             None => {
                 release(id);
                 None
@@ -1021,9 +1080,18 @@ mod imp {
         REGISTRATION.with(|registration| {
             let Some(registration) = registration else { return };
             for face in faces {
-                let Ok(container) = super::inspect(&face.data) else { continue };
-                let id = super::content_id(&face.data);
-                let Some(mut built) = build(registration, container, face, id) else { continue };
+                let built = match &face.wanted {
+                    Some(wanted) => Some(Face {
+                        matched: super::Matched::of(face),
+                        id: 0,
+                        face: Err(wanted.clone()),
+                        ranges: Vec::new(),
+                    }),
+                    None => super::inspect(&face.data).ok().and_then(|container| {
+                        build(registration, container, face, super::content_id(&face.data))
+                    }),
+                };
+                let Some(mut built) = built else { continue };
                 built.ranges = face.unicode_range.clone();
                 accepted += 1;
                 families.entry(key(&face.family)).or_default().push(built);
@@ -1058,14 +1126,16 @@ mod imp {
     /// unicode-range subsets resolves to the subset holding Latin text, not
     /// to whichever subset was declared first.
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, (weight, italic, 100.0), super::probe_char(), |f| (f.matched, f.ranges.as_slice()))
+        super::select_by(faces, (weight, italic, 100.0), super::probe_char(), |f| {
+            (f.matched, f.ranges.as_slice(), f.face.as_ref().err())
+        })
     }
 
     /// The registered face of `family` closest to the requested style.
     pub fn lookup(family: &str, weight: u16, italic: bool) -> Option<IDWriteFontFace> {
         with_slot(|active| {
             let faces = active.families.get(&key(family))?;
-            select(faces, weight, italic).map(|f| f.face.clone())
+            select(faces, weight, italic)?.face.clone().ok()
         })
     }
 
@@ -1086,7 +1156,7 @@ mod imp {
     /// The face `face_id` names for a CSS family LIST: the same family, the same selection.
     pub fn lookup_list(family_list: &str, weight: u16, italic: bool) -> Option<IDWriteFontFace> {
         with_slot(|active| {
-            first_registered(active, family_list, weight, italic).map(|f| f.face.clone())
+            first_registered(active, family_list, weight, italic)?.face.clone().ok()
         })
     }
 
@@ -1117,6 +1187,8 @@ mod imp {
         matched: super::Matched,
         id: u64,
         data: Arc<Vec<u8>>,
+        /// The file is not here.
+        wanted: Option<super::Wanted>,
         /// The rule's `unicode-range` (empty: every character).
         ranges: Vec<(u32, u32)>,
     }
@@ -1152,19 +1224,16 @@ mod imp {
             return count;
         }
         let library = freetype::Library::init().ok();
+        // FreeType validates a face (its own copy of the bytes, dropped here); one it rejects (a
+        // WOFF2 without brotli, a broken table) is dropped, not kept as a name.
+        let parses = |data: &Vec<u8>| {
+            super::inspect(data).is_ok()
+                && library.as_ref().is_some_and(|lib| lib.new_memory_face(data.clone(), 0).is_ok())
+        };
         let mut families: HashMap<String, Vec<Face>> = HashMap::new();
         let mut accepted = 0usize;
         for face in faces {
-            if super::inspect(&face.data).is_err() {
-                continue;
-            }
-            // FreeType validates the face (its own copy of the bytes, dropped here); one it
-            // rejects (a WOFF2 without brotli, a broken table) is dropped, not kept as a name.
-            let parses = library
-                .as_ref()
-                .map(|lib| lib.new_memory_face((*face.data).clone(), 0).is_ok())
-                .unwrap_or(false);
-            if !parses {
+            if face.wanted.is_none() && !parses(&face.data) {
                 continue;
             }
             accepted += 1;
@@ -1172,6 +1241,7 @@ mod imp {
                 matched: super::Matched::of(face),
                 id: super::content_id(&face.data),
                 data: face.data.clone(),
+                wanted: face.wanted.clone(),
                 ranges: face.unicode_range.clone(),
             });
         }
@@ -1204,7 +1274,9 @@ mod imp {
     /// unicode-range subsets resolves to the subset holding Latin text, not
     /// to whichever subset was declared first.
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, (weight, italic, 100.0), super::probe_char(), |f| (f.matched, f.ranges.as_slice()))
+        super::select_by(faces, (weight, italic, 100.0), super::probe_char(), |f| {
+            (f.matched, f.ranges.as_slice(), f.wanted.as_ref())
+        })
     }
 
     /// The bytes of this thread's registered face of `family` closest to the requested style.
@@ -1496,6 +1568,7 @@ mod linux_tests {
             variations: Vec::new(),
             italic,
             data: Arc::new(AHEM.to_vec()),
+            wanted: None,
             unicode_range: Vec::new(),
         }
     }
@@ -1548,6 +1621,7 @@ mod linux_tests {
             variations: Vec::new(),
             italic: false,
             data: Arc::new(vec![0u8; 64]),
+            wanted: None,
             unicode_range: Vec::new(),
         };
         assert_eq!(install("l2", &[junk]), 0);
@@ -1577,6 +1651,7 @@ mod linux_tests {
                 variations: Vec::new(),
                 italic: false,
                     data: Arc::new(bytes.to_vec()),
+                    wanted: None,
                 unicode_range: Vec::new(),
             };
             assert_eq!(install(name, &[face]), 0, "{name}");
@@ -1619,6 +1694,7 @@ mod tests {
             variations: Vec::new(),
             italic,
             data: Arc::new(data.to_vec()),
+            wanted: None,
             unicode_range: Vec::new(),
         }
     }
@@ -1723,6 +1799,7 @@ mod tests {
             variations: Vec::new(),
             italic: false,
             data: Arc::new(vec![0u8; 64]),
+            wanted: None,
             unicode_range: Vec::new(),
         };
         let n = install("t3", &[junk]);
@@ -1878,6 +1955,7 @@ mod tests {
             variations: Vec::new(),
             italic: false,
             data: Arc::new(vec![0u8; n]),
+            wanted: None,
             unicode_range: Vec::new(),
         };
         assert_eq!(install("t6", &[short(0), short(11)]), 0);
@@ -1972,7 +2050,7 @@ mod windows_registry_tests {
     const AHEM_WOFF2: &[u8] = include_bytes!("../tests/fixtures/Ahem.woff2");
 
     fn face_from(family: &str, weight: u16, italic: bool, data: &[u8]) -> WebFontFace {
-        WebFontFace { family: family.into(), weight, weights: None, stretches: None, variations: Vec::new(), italic, data: Arc::new(data.to_vec()), unicode_range: Vec::new() }
+        WebFontFace { family: family.into(), weight, weights: None, stretches: None, variations: Vec::new(), italic, data: Arc::new(data.to_vec()), wanted: None, unicode_range: Vec::new() }
     }
 
     /// The registry's byte table and loader count are process-wide: one test at a time.
@@ -2117,7 +2195,7 @@ mod select_by_tests {
     type F = (u16, bool, Vec<(u32, u32)>);
     fn pick(faces: &[F], weight: u16, ch: char) -> Option<usize> {
         let matched = |f: &F| Matched { weights: (f.0, f.0), stretches: (10_000, 10_000), italic: f.1 };
-        select_by(faces, (weight, false, 100.0), ch, |f| (matched(f), f.2.as_slice()))
+        select_by(faces, (weight, false, 100.0), ch, |f| (matched(f), f.2.as_slice(), None))
             .map(|f| faces.iter().position(|g| std::ptr::eq(g, f)).unwrap())
     }
 
@@ -2174,6 +2252,19 @@ mod select_by_tests {
         assert_eq!(pick(&digits_last, 400, 'a'), Some(0));
         let digits_first: Vec<F> = vec![(400, false, vec![(0x30, 0x39)]), (400, false, vec![(0, 0xFF)])];
         assert_eq!(pick(&digits_first, 400, '1'), Some(1));
+    }
+
+    #[test]
+    fn a_face_whose_file_is_not_here_is_asked_for_and_passed_over() {
+        let wanted = [Some(Wanted::default()), None, Some(Wanted::default()), Some(Wanted::default())];
+        let ranges = [vec![], vec![], vec![(0x30, 0x39)], vec![(0x4E00, 0x9FFF)]];
+        let normal = Matched { weights: (400, 400), stretches: (10_000, 10_000), italic: false };
+        let pick = |ch: char| {
+            select_by(&[0usize, 1, 2, 3], (400, false, 100.0), ch, |&i| (normal, &ranges[i], wanted[i].as_ref())).copied()
+        };
+        let asked = || wanted.iter().map(|w| w.as_ref().is_some_and(Wanted::is_set)).collect::<Vec<_>>();
+        assert_eq!((pick('a'), asked()), (Some(1), vec![false; 4]), "no file but its own covers it first");
+        assert_eq!((pick('1'), asked()), (Some(1), vec![false, false, true, false]), "the digits' file is asked for");
     }
 
     /// A family that declares a normal and a condensed face at one weight: text of normal width is
