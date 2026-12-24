@@ -2250,10 +2250,8 @@ class Driver:
     def a3_dropdown_over_page(self):
         """CH3.A3: a chrome popup (the page context menu, opened at the toolbar) paints over the page, takes clicks there, and a page click outside closes it."""
         c = "a3_dropdown_over_page"
-        # The downloads and history panels are placed below the viewport by
-        # their own CSS (top: calc(100% + 6px) of the initial containing
-        # block), so the check opens the chrome's context menu, as a right
-        # click in the toolbar would, 6 s after boot and again at 14 s.
+        # The check opens the chrome's context menu, as a right click in the
+        # toolbar would, 6 s after boot and again at 14 s.
         ran_at = None
         if not self.a3_open(c, {"HIWAVE_RUSTKIT_CHROME_EVAL": self.A3_MENU_JS}):
             return

@@ -35,7 +35,11 @@ pub enum FontDisplayValue {
 pub struct FontFaceRule {
     pub family: String,
     pub src: String,
+    /// The declared weight; the low end of a declared range.
     pub weight: FontWeight,
+    /// The weight range as declared (`700` is 700 to 700), low end first; `None` when the rule
+    /// declares no weight. It bounds a variable font's weight axis.
+    pub weights: Option<(u16, u16)>,
     pub style: FontStyle,
     pub stretch: FontStretch,
     pub unicode_range: Option<String>,
@@ -184,22 +188,19 @@ fn first_fetchable_src(value: &str) -> Option<String> {
     split_top_level_commas(value).iter().find_map(|entry| usable_source(entry))
 }
 
-/// Parse an `@font-face` weight descriptor.
-///
-/// CSS Fonts 4 allows a RANGE here (`font-weight: 400 700`) for variable fonts.
-/// We take the first value and record the simplification rather than rejecting
-/// the rule: a variable font registered at its low end still renders text,
-/// whereas a dropped rule renders none.
-fn parse_font_face_weight(value: &str) -> FontWeight {
-    let first = value.split_whitespace().next().unwrap_or("");
-    match first.to_ascii_lowercase().as_str() {
-        "normal" => FontWeight::NORMAL,
-        "bold" => FontWeight::BOLD,
-        n => n
-            .parse::<u16>()
-            .map(FontWeight)
-            .unwrap_or(FontWeight::NORMAL),
-    }
+/// An `@font-face` weight descriptor as a range: one weight, or the two ends a
+/// variable font declares (`200 900`), in either order; a decimal is rounded.
+/// `None` when it is neither.
+fn parse_font_face_weights(value: &str) -> Option<(u16, u16)> {
+    let one = |word: &str| match word.to_ascii_lowercase().as_str() {
+        "normal" => Some(FontWeight::NORMAL.0),
+        "bold" => Some(FontWeight::BOLD.0),
+        n => n.parse::<f32>().ok().filter(|w| (1.0..=1000.0).contains(w)).map(|w| w.round() as u16),
+    };
+    let mut words = value.split_whitespace();
+    let first = one(words.next()?)?;
+    let second = words.next().map_or(Some(first), one)?;
+    words.next().is_none().then_some((first.min(second), first.max(second)))
 }
 
 fn specified(decl: &Declaration) -> Option<&str> {
@@ -225,7 +226,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
 
     let mut family: Option<String> = None;
     let mut src: Option<String> = None;
-    let mut weight = FontWeight::NORMAL;
+    let mut weights: Option<(u16, u16)> = None;
     let mut style = FontStyle::Normal;
     let mut stretch = FontStretch::Normal;
     let mut unicode_range: Option<String> = None;
@@ -243,7 +244,8 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
                 }
             }
             "src" => src = first_fetchable_src(value),
-            "font-weight" => weight = parse_font_face_weight(value),
+            // A value that is no weight leaves an earlier one standing.
+            "font-weight" => weights = parse_font_face_weights(value).or(weights),
             "font-style" => {
                 style = match value.to_ascii_lowercase().as_str() {
                     "italic" => FontStyle::Italic,
@@ -285,7 +287,8 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
     Some(FontFaceRule {
         family: family?,
         src: src?,
-        weight,
+        weight: weights.map_or(FontWeight::NORMAL, |(low, _)| FontWeight(low)),
+        weights,
         style,
         stretch,
         unicode_range,
@@ -310,6 +313,24 @@ mod tests {
 
     fn sheet(css: &str) -> Stylesheet {
         Stylesheet::parse(css).expect("parse")
+    }
+
+    #[test]
+    fn a_weight_descriptor_is_one_weight_or_a_range() {
+        let weights = |value: &str| {
+            let css = format!("@font-face {{ font-family: V; src: url(v.woff2); {value} }}");
+            let face = sheet(&css).font_face_rules().remove(0);
+            (face.weight.0, face.weights)
+        };
+        assert_eq!(weights("font-weight: 200 900"), (200, Some((200, 900))));
+        assert_eq!(weights("font-weight: 800 200"), (200, Some((200, 800))), "either order");
+        assert_eq!(weights("font-weight: normal bold"), (400, Some((400, 700))));
+        assert_eq!(weights("font-weight: 700"), (700, Some((700, 700))));
+        assert_eq!(weights(""), (400, None), "declares none");
+        assert_eq!(weights("font-weight: 200 900 1000"), (400, None), "not a weight");
+        assert_eq!(weights("font-weight: 300 500; font-weight: nonsense"), (300, Some((300, 500))));
+        assert_eq!(weights("font-weight: 250.4 700.6"), (250, Some((250, 701))));
+        assert_eq!(weights("font-weight: 0 1001"), (400, None), "out of range");
     }
 
     #[test]
@@ -491,9 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn a_weight_range_takes_its_first_value() {
-        // CSS Fonts 4 variable-font range. Documented simplification: a face
-        // registered at the low end renders; a rejected rule renders nothing.
+    fn a_weight_range_is_filed_under_its_low_end() {
         let s =
             sheet(r#"@font-face { font-family: Var; src: url(/v.woff2); font-weight: 400 700; }"#);
         assert_eq!(s.font_face_rules()[0].weight, FontWeight(400));

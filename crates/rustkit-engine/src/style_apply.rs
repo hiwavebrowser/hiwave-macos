@@ -56,9 +56,6 @@ impl layout_ctx::LayoutCtx {
         ) {
             style.padding_v_declared = true;
         }
-        if matches!(property, "line-height" | "font") {
-            style.line_height_declared = true;
-        }
         // The same, side by side (CB3c): top, right, bottom, left.
         {
             let sides = |name: &str| -> &'static [usize] {
@@ -134,7 +131,12 @@ impl layout_ctx::LayoutCtx {
             "unset" => {
                 // For inherited properties (color, font-*), skip (keeps inherited value)
                 // For non-inherited properties, apply initial
-                if is_inherited_property(property) {
+                if property == "line-height" {
+                    // Undeclared again: `resolve_computed_values` inherits it.
+                    style.line_height = rustkit_css::LineHeight::Normal;
+                    style.line_height_declared = false;
+                    return;
+                } else if is_inherited_property(property) {
                     return;
                 } else {
                     self.apply_initial_value(style, property);
@@ -429,37 +431,9 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "line-height" => {
-                // CSS line-height can be:
-                // - "normal" (use font metrics)
-                // - a unitless number (multiplier of font-size)
-                // - a length with units (absolute value)
-                // - a percentage (of font-size, treated as multiplier)
-                if value == "normal" {
-                    style.line_height = rustkit_css::LineHeight::Normal;
-                } else if let Ok(lh) = value.parse::<f32>() {
-                    // Unitless number - multiplier
-                    style.line_height = rustkit_css::LineHeight::Number(lh);
-                } else if let Some(length) = parse_length(value) {
-                    match length {
-                        // Absolute pixel value
-                        rustkit_css::Length::Px(px) => {
-                            style.line_height = rustkit_css::LineHeight::Px(px);
-                        }
-                        // Em is relative to font-size, so treat as multiplier
-                        rustkit_css::Length::Em(em) => {
-                            style.line_height = rustkit_css::LineHeight::Number(em);
-                        }
-                        // Percentage is relative to font-size, treat as multiplier
-                        rustkit_css::Length::Percent(pct) => {
-                            style.line_height = rustkit_css::LineHeight::Number(pct / 100.0);
-                        }
-                        // Rem - convert to multiplier (assuming 16px root font)
-                        rustkit_css::Length::Rem(rem) => {
-                            // This is approximate - ideally we'd track actual root font size
-                            style.line_height = rustkit_css::LineHeight::Px(rem * rustkit_css::root_font_px());
-                        }
-                        _ => {}
-                    }
+                if let Some(line_height) = self.parse_line_height(style, value) {
+                    style.line_height = line_height;
+                    style.line_height_declared = true;
                 }
             }
             "margin" => {
@@ -714,23 +688,14 @@ impl layout_ctx::LayoutCtx {
                     style.flex_basis = basis;
                 }
             }
-            "flex-direction" => {
-                style.flex_direction = match value.trim() {
-                    "row" => rustkit_css::FlexDirection::Row,
-                    "row-reverse" => rustkit_css::FlexDirection::RowReverse,
-                    "column" => rustkit_css::FlexDirection::Column,
-                    "column-reverse" => rustkit_css::FlexDirection::ColumnReverse,
-                    _ => rustkit_css::FlexDirection::Row,
-                };
+            "flex-flow" => {
+                if let Some((direction, wrap)) = parse_flex_flow(value) {
+                    style.flex_direction = direction;
+                    style.flex_wrap = wrap;
+                }
             }
-            "flex-wrap" => {
-                style.flex_wrap = match value.trim() {
-                    "nowrap" => rustkit_css::FlexWrap::NoWrap,
-                    "wrap" => rustkit_css::FlexWrap::Wrap,
-                    "wrap-reverse" => rustkit_css::FlexWrap::WrapReverse,
-                    _ => rustkit_css::FlexWrap::NoWrap,
-                };
-            }
+            "flex-direction" => style.flex_direction = flex_direction_keyword(value.trim()).unwrap_or_default(),
+            "flex-wrap" => style.flex_wrap = flex_wrap_keyword(value.trim()).unwrap_or_default(),
             "justify-content" => {
                 // `unsafe` prefixes a position (the positions are unsafe already); `safe X` keeps
                 // the start, which is where it falls back on overflow (there is no safe value yet:
@@ -1763,6 +1728,56 @@ impl layout_ctx::LayoutCtx {
         }
     }
 
+    /// A `line-height` value: `normal`, a number, a length or a percentage,
+    /// each as written or from a math function (`calc(1.25 / .875)` is a
+    /// number). A negative value is invalid; a negative `calc()` is 0.
+    fn parse_line_height(&self, style: &ComputedStyle, value: &str) -> Option<rustkit_css::LineHeight> {
+        use rustkit_css::LineHeight;
+        let value = value.to_ascii_lowercase();
+        let value = value.as_str();
+        if value == "normal" {
+            return Some(LineHeight::Normal);
+        }
+        let math = value.ends_with(')');
+        if let Some(n) = rustkit_css::parse_number_value(value) {
+            return (math || n >= 0.0).then_some(LineHeight::Number(n.max(0.0)));
+        }
+        let length = parse_length(value)?;
+        let root = rustkit_css::root_font_px();
+        let sum = length.to_calc_sum();
+        let (vw, vh) = match (self.building_viewport(), &sum) {
+            (Some(viewport), _) => viewport,
+            // No viewport to resolve against (ad-hoc builds): only a sum with
+            // no viewport unit has a value.
+            (None, Some(s)) if [s.vw, s.vh, s.vmin, s.vmax] == [0.0; 4] => (0.0, 0.0),
+            (None, _) => return None,
+        };
+        let line_height = match sum {
+            Some(sum) => {
+                let em = sum.em + sum.percent / 100.0;
+                // What is left resolves without the element's font.
+                let rest = rustkit_css::CalcSum { em: 0.0, percent: 0.0, ..sum };
+                let px = rustkit_css::Length::Calc(Box::new(rest)).to_px_with_viewport(0.0, root, 0.0, vw, vh);
+                if em == 0.0 { LineHeight::Px(px) } else { LineHeight::Relative { em, px } }
+            }
+            None if matches!(length, rustkit_css::Length::Auto | rustkit_css::Length::FitContent) => return None,
+            // min(), max() and clamp() take the font size as cascaded so far.
+            None => {
+                let font = match style.font_size {
+                    rustkit_css::Length::Px(px) => px,
+                    _ => 16.0,
+                };
+                LineHeight::Px(length.to_px_with_viewport(font, root, font, vw, vh))
+            }
+        };
+        match line_height {
+            LineHeight::Px(px) if px < 0.0 && !math => None,
+            LineHeight::Relative { em, .. } if em < 0.0 && !math => None,
+            LineHeight::Px(px) => Some(LineHeight::Px(px.max(0.0))),
+            other => Some(other),
+        }
+    }
+
     /// Apply the initial (default) value for a CSS property.
     pub(crate) fn apply_initial_value(&self, style: &mut ComputedStyle, property: &str) {
         match property {
@@ -1804,6 +1819,10 @@ impl layout_ctx::LayoutCtx {
                 style.flex_shrink = 1.0;
                 style.flex_basis = rustkit_css::FlexBasis::Auto;
             }
+            "flex-flow" => {
+                style.flex_direction = Default::default();
+                style.flex_wrap = Default::default();
+            }
             // Not inherited, so `unset` lands here too: the initial value is
             // `auto`, no ratio.
             "aspect-ratio" => {
@@ -1824,7 +1843,10 @@ impl layout_ctx::LayoutCtx {
             "font-weight" => style.font_weight = rustkit_css::FontWeight::NORMAL,
             "font-style" => style.font_style = rustkit_css::FontStyle::Normal,
             "font-family" => style.font_family = rustkit_css::INITIAL_FONT_FAMILY.to_string(),
-            "line-height" => style.line_height = rustkit_css::LineHeight::Normal,
+            "line-height" => {
+                style.line_height = rustkit_css::LineHeight::Normal;
+                style.line_height_declared = true;
+            }
             // A shorthand resets all four sides (it reset only the top, so
             // `padding: 5px; padding: var(--missing)` kept 5px on three).
             "margin" | "padding" | "border-width" => {

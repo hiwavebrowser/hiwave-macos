@@ -143,6 +143,10 @@ mod select_popup_engine;
 #[cfg(test)]
 #[path = "tests/select_popup_engine_tests.rs"]
 mod select_popup_engine_tests;
+mod validity_bubble;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/validity_bubble_tests.rs"]
+mod validity_bubble_tests;
 #[cfg(test)]
 #[path = "tests/select_popup_overlay_tests.rs"]
 mod select_popup_overlay_tests;
@@ -359,6 +363,9 @@ mod script_net_t7_tests;
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
 #[cfg(test)]
+#[path = "tests/frame_window_tests.rs"]
+mod frame_window_tests;
+#[cfg(test)]
 #[path = "tests/frames_stage2_tests.rs"]
 mod frames_stage2_tests;
 #[cfg(test)]
@@ -393,6 +400,9 @@ mod frame_stage_timer_tests;
 #[cfg(test)]
 #[path = "tests/frame_sandbox_tests.rs"]
 mod frame_sandbox_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/integrity_tests.rs"]
+mod integrity_tests;
 #[cfg(test)]
 #[path = "tests/inspector_tests.rs"]
 mod inspector_tests;
@@ -411,6 +421,9 @@ mod inspector_network_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/parser_script_event_tests.rs"]
+mod parser_script_event_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_lifecycle_tests.rs"]
 mod script_lifecycle_tests;
@@ -770,6 +783,9 @@ mod fixed_zindex_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/lifted_clip_tests.rs"]
 mod lifted_clip_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/clip_stacking_tests.rs"]
+mod clip_stacking_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/hit_test_cost_tests.rs"]
 mod hit_test_cost_tests;
@@ -1148,6 +1164,9 @@ mod media_mse_attach_tests;
 #[path = "tests/media_mse_audio_tests.rs"]
 mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_autoplay_tests.rs"]
+mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_decode_error_tests.rs"]
 mod media_mse_decode_error_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1156,6 +1175,9 @@ mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_play_tests.rs"]
 mod media_mse_play_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_start_gap_tests.rs"]
+mod media_mse_start_gap_tests;
 // macOS only: it reads the AVFoundation audio output (`mse_audio`, macOS-only).
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/media_mse_switch_tests.rs"]
@@ -1163,6 +1185,9 @@ mod media_mse_switch_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_play_tests.rs"]
 mod media_play_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_tracks_tests.rs"]
+mod text_tracks_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/replaced_float_avoid_tests.rs"]
 mod replaced_float_avoid_tests;
@@ -1551,8 +1576,17 @@ mod mouse_surface_tests;
 #[path = "tests/grid_flexible_row_tests.rs"]
 mod grid_flexible_row_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_order_tests.rs"]
+mod grid_order_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/css_env_tests.rs"]
+mod css_env_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_flow_tests.rs"]
+mod flex_flow_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_block_axis_align_tests.rs"]
 mod grid_block_axis_align_tests;
@@ -1583,6 +1617,9 @@ mod grid_justify_content_auto_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_sparse_step1_tests.rs"]
 mod grid_sparse_step1_tests;
+#[cfg(test)]
+#[path = "tests/grid_track_limit_tests.rs"]
+mod grid_track_limit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/unitless_zero_tests.rs"]
 mod unitless_zero_tests;
@@ -1688,12 +1725,18 @@ mod zero_size_overflow_clip_tests;
 #[cfg(test)]
 #[path = "tests/table_engine_tests.rs"]
 mod table_engine_tests;
+#[cfg(test)]
+#[path = "tests/anonymous_table_tests.rs"]
+mod anonymous_table_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/ws_beside_block_replaced_tests.rs"]
 mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/shadow_focus_nav_tests.rs"]
 mod shadow_focus_nav_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/slotchange_tests.rs"]
+mod slotchange_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/shadow_tree_tests.rs"]
 mod shadow_tree_tests;
@@ -2216,7 +2259,7 @@ struct DocState {
     /// Stylesheet fetches still out: the load's past its subresource
     /// budget (Z row S6) and those for links scripts inserted (CH2.E20).
     /// Each lands in `fetched_sheets` under its URL on a live turn.
-    live_sheets: Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>>,
+    live_sheets: Vec<script_net::LiveFuture<(SheetRequest, Option<Stylesheet>)>>,
     /// The document's `<link rel=stylesheet>` elements in document order,
     /// each with its resolved URL: the load's, then as the live loop
     /// finds them. `external_stylesheets` is the sheet of each link whose
@@ -2230,17 +2273,17 @@ struct DocState {
     /// (`sheet_document_order`; #984 second HOLD: every external sheet
     /// used to come after every `<style>` sheet).
     external_sheet_owners: Rc<Vec<NodeId>>,
-    /// Every sheet this document has fetched, by URL; `None` when the
-    /// fetch failed or the body was not a sheet. A URL is fetched once per
+    /// Every sheet this document has fetched, by request (URL, `crossorigin`, `integrity`); `None` when the
+    /// fetch failed or the body was not a sheet. A request is made once per
     /// document (`sheet_urls_seen`) however many links name it.
-    fetched_sheets: std::collections::HashMap<Url, Option<Stylesheet>>,
+    fetched_sheets: std::collections::HashMap<SheetRequest, Option<Stylesheet>>,
     /// Every stylesheet link URL this document has requested, the load's
     /// and those its scripts inserted since (CH2.E20), so a link is
     /// fetched once.
-    sheet_urls_seen: std::collections::HashSet<Url>,
+    sheet_urls_seen: std::collections::HashSet<SheetRequest>,
     /// YAHOO-Y1: the stylesheet links that have fired `load` or `error`, by
     /// owner, with the URL they fired for (an `href` change fires again).
-    sheet_link_events: std::collections::HashMap<NodeId, Url>,
+    sheet_link_events: std::collections::HashMap<NodeId, SheetRequest>,
     /// YAHOO-Y1: the document's `<link rel=preload as=style>` elements: each
     /// URL is fetched once into `fetched_sheets` (a stylesheet link naming
     /// it later takes that sheet) and the link fires `load` or `error`.
@@ -2554,7 +2597,7 @@ impl ViewState {
             .sheet_links
             .iter()
             .filter_map(|link| {
-                let sheet = self.fetched_sheets.get(&link.url)?.as_ref()?;
+                let sheet = self.fetched_sheets.get(&link.request)?.as_ref()?;
                 Some((link.owner, sheet.cssom_text.clone()))
             })
             .collect();
@@ -2676,6 +2719,7 @@ impl ViewState {
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
         self.lay.select_popup.borrow_mut().take();
+        self.lay.validity_bubble.take();
         self.lay.select_popup_release.set(false);
         self.lay.select_popup_opening_press.set(false);
         self.lay.element_scrolls.borrow_mut().clear();
@@ -2925,7 +2969,7 @@ pub struct EngineConfig {
     /// one starts (load budget fix B, owner 2026-12-02).
     pub live_script_stop_ms: Option<u64>,
     /// Copy, cut and paste use the system clipboard (macOS `NSPasteboard`,
-    /// CH2.E3) instead of an in-memory one. Off by default: tests and
+    /// CH2.E3; on Windows the Windows clipboard) instead of an in-memory one. Off by default: tests and
     /// captures must not touch the user's clipboard. The app turns it on.
     pub system_clipboard: bool,
     /// The embedder loads the URL a page's script asks for
@@ -3175,6 +3219,7 @@ struct ScriptFeed {
     slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>>,
     driver: Option<futures::future::LocalBoxFuture<'static, ()>>,
     prefetch: module_prefetch::ModulePrefetch,
+    rules: Rc<module_prefetch::ModuleRules>,
 }
 
 impl ScriptFeed {
@@ -3205,7 +3250,7 @@ impl ScriptFeed {
             0,
             Err(ScriptOutcome::Skipped("script fetch lost")),
             false,
-            ScriptFetched { kind, fetch: None, arrived: None, without_detail: false },
+            ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: false },
         ))
     }
 
@@ -3244,10 +3289,12 @@ impl ScriptFeed {
 
 /// What the Inspector's `script` record says about how a page script was
 /// loaded (`inspector::ScriptEnd`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ScriptFetched {
     /// `parser`, `defer`, `async` or `module`.
     kind: &'static str,
+    /// The URL it was asked for as; `None` for an inline script.
+    requested: Option<Url>,
     /// How long its fetch took; `None` for an inline script.
     fetch: Option<std::time::Duration>,
     /// When its body or failure arrived; `None` for an inline script.
@@ -3346,6 +3393,8 @@ pub enum FetchFailure {
     /// A `crossorigin` script whose response the CORS check refused (the reason). Chrome 148 does not run
     /// it either, and its element hears `error` (SCRIPT-CROSSORIGIN-MODE).
     Cors(String),
+    /// A script whose response its `integrity` does not allow. It does not run and its element hears `error`.
+    Integrity(rustkit_net::integrity::IntegrityError),
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -3360,6 +3409,7 @@ impl std::fmt::Display for FetchFailure {
             },
             FetchFailure::Transport(message) => f.write_str(message),
             FetchFailure::Cors(why) => write!(f, "CORS: {why}"),
+            FetchFailure::Integrity(why) => write!(f, "integrity: {why}"),
         }
     }
 }
@@ -3393,7 +3443,7 @@ fn load_lost_a_script(log: &[ScriptRecord]) -> bool {
         let lost_in_chromium_too = matches!(
             record.outcome,
             ScriptOutcome::Nomodule
-                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_))
+                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_) | FetchFailure::Integrity(_))
         );
         !callback && !lost_in_chromium_too && record.outcome != ScriptOutcome::Ran
     })
@@ -5346,6 +5396,10 @@ mod page_script_tests;
 
 
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/canvas_background_tests.rs"]
+mod canvas_background_tests;
+
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/hit_rounded_corner_tests.rs"]
 mod hit_rounded_corner_tests;
 
@@ -5374,6 +5428,9 @@ mod incremental_restyle_tests;
 // DisplayList::build, selector_matches, compute_style_for_element,
 // load_html) on one Engine; `Engine::new` takes the GPU test guard
 // (hiwave-windows #51).
+#[cfg(all(test, windows, feature = "headless"))]
+#[path = "tests/windows_clipboard_tests.rs"]
+mod windows_clipboard_tests;
 #[cfg(test)]
 #[path = "tests/windows_engine_pins.rs"]
 mod windows_engine_pins;

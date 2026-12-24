@@ -673,6 +673,9 @@ pub struct Renderer {
     /// reference the one-submit frame is compared against.
     #[cfg(test)]
     immediate_submits: bool,
+    /// Tests: the passes recorded into frame encoders since last taken (`recorded`).
+    #[cfg(test)]
+    passes: frame_stats::SubmitCounter,
     /// Tests: the x of every caret drawn, in order.
     #[cfg(test)]
     caret_probe: Vec<f32>,
@@ -971,6 +974,8 @@ impl Renderer {
             arena: std::sync::Mutex::new(DrawArena::default()),
             #[cfg(test)]
             immediate_submits: false,
+            #[cfg(test)]
+            passes: Default::default(),
             #[cfg(test)]
             caret_probe: Vec::new(),
             #[cfg(test)]
@@ -1488,6 +1493,8 @@ impl Renderer {
     /// a time (`per_pass`) submits it at once, as tests can have every
     /// frame do (`immediate_submits`).
     fn recorded(&self) {
+        #[cfg(test)]
+        self.passes.bump();
         if self.per_pass {
             self.submit_frame();
             return;
@@ -6772,10 +6779,10 @@ impl Renderer {
         height: u32,
         rgba_data: &[u8],
     ) -> Result<(), RendererError> {
-        if rgba_data.len() != (width * height * 4) as usize {
+        if rgba_data.len() != (width as usize) * (height as usize) * 4 {
             return Err(RendererError::TextureUpload(format!(
                 "Invalid image data size: expected {} bytes, got {}",
-                width * height * 4,
+                (width as usize) * (height as usize) * 4,
                 rgba_data.len()
             )));
         }
