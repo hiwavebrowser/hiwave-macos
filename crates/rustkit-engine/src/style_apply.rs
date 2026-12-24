@@ -714,41 +714,14 @@ impl layout_ctx::LayoutCtx {
                     style.flex_basis = basis;
                 }
             }
-            // One of each at most, in any order; an omitted half is its initial value.
             "flex-flow" => {
-                let (mut direction, mut wrap) = (None, None);
-                for token in value.to_ascii_lowercase().split_whitespace() {
-                    match token {
-                        "row" | "row-reverse" | "column" | "column-reverse" if direction.is_none() => {
-                            direction = Some(token.to_string());
-                        }
-                        "nowrap" | "wrap" | "wrap-reverse" if wrap.is_none() => wrap = Some(token.to_string()),
-                        _ => return,
-                    }
+                if let Some((direction, wrap)) = parse_flex_flow(value) {
+                    style.flex_direction = direction;
+                    style.flex_wrap = wrap;
                 }
-                if direction.is_none() && wrap.is_none() {
-                    return;
-                }
-                self.apply_style_property(style, "flex-direction", direction.as_deref().unwrap_or("row"));
-                self.apply_style_property(style, "flex-wrap", wrap.as_deref().unwrap_or("nowrap"));
             }
-            "flex-direction" => {
-                style.flex_direction = match value.trim() {
-                    "row" => rustkit_css::FlexDirection::Row,
-                    "row-reverse" => rustkit_css::FlexDirection::RowReverse,
-                    "column" => rustkit_css::FlexDirection::Column,
-                    "column-reverse" => rustkit_css::FlexDirection::ColumnReverse,
-                    _ => rustkit_css::FlexDirection::Row,
-                };
-            }
-            "flex-wrap" => {
-                style.flex_wrap = match value.trim() {
-                    "nowrap" => rustkit_css::FlexWrap::NoWrap,
-                    "wrap" => rustkit_css::FlexWrap::Wrap,
-                    "wrap-reverse" => rustkit_css::FlexWrap::WrapReverse,
-                    _ => rustkit_css::FlexWrap::NoWrap,
-                };
-            }
+            "flex-direction" => style.flex_direction = flex_direction_keyword(value.trim()).unwrap_or_default(),
+            "flex-wrap" => style.flex_wrap = flex_wrap_keyword(value.trim()).unwrap_or_default(),
             "justify-content" => {
                 // `unsafe` prefixes a position (the positions are unsafe already); `safe X` keeps
                 // the start, which is where it falls back on overflow (there is no safe value yet:
