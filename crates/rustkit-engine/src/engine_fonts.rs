@@ -552,7 +552,7 @@ async fn fetch_web_font(
 ) -> Result<Vec<u8>, String> {
     // A font is a CORS request (CSS Fonts 4 §11.2), its cookies sent to the document's origin only.
     let credentials = rustkit_net::CredentialsMode::SameOrigin;
-    let document = request.referrer.clone();
+    let document = request.referrer.clone().or_else(|| Url::parse("about:blank").ok());
     let request = script_cors::cors_request(request, credentials);
     let load = async {
         let guard = inspector
