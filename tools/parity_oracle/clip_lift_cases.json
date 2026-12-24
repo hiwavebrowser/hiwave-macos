@@ -253,6 +253,106 @@
    "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div><div style=\"overflow:hidden;height:100px;margin-top:-100px\"><div id=n style=\"position:relative;height:100px;\"></div></div>",
    "hit": "n",
    "red": false
+  },
+  {
+   "name": "contained, over a block pulled up",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:relative;height:100px;\"></div></div><div id=n style=\"width:100px;height:100px;margin-top:-100px\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "contained, cut",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:relative;height:100px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "contained, z-index 1 over a later relative box",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:relative;height:100px;z-index:1\"></div></div><div id=n style=\"width:100px;height:100px;position:relative;margin-top:-100px\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "contained, under a later relative box",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:relative;height:100px;\"></div></div><div id=n style=\"width:100px;height:100px;position:relative;margin-top:-100px\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "contained, scrolled into place",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div style=\"height:125px\"></div><div id=t style=\"position:relative;height:100px;\"></div><div style=\"height:300px\"></div></div><div id=n style=\"width:100px;height:100px;margin-top:-100px\"></div>",
+   "scroll": 125,
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "contained, scrolled out",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:relative;height:100px;\"></div><div style=\"height:300px\"></div></div><div id=n style=\"width:100px;height:100px;margin-top:-100px\"></div>",
+   "scroll": 125,
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "contained, faded, over a block pulled up",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"opacity:.99;height:100px\"></div></div><div id=n style=\"width:100px;height:100px;margin-top:-100px\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "contained, faded, cut",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"opacity:.99;height:100px\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "contained and faded with a drop-down in it",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div style=\"opacity:.99;height:10px\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "contained, sticky, scrolled",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:sticky;top:0;height:100px\"></div><div style=\"height:300px\"></div></div><div id=n style=\"width:100px;height:100px;margin-top:-100px\"></div>",
+   "scroll": 125,
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "contained in two, the inner cuts",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:relative;height:100px;\"></div></div></div><div id=n style=\"width:100px;height:100px;margin-top:-100px\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "contained in two, the outer cuts",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:relative;height:100px;\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "contained in a scrolled bar that holds it",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;overflow:auto;width:100px;height:100px\"><div style=\"height:400px\"></div><div id=t style=\"position:absolute;left:0;top:125px;width:100px;height:100px\"></div></div><div id=n style=\"width:100px;height:100px;margin-top:-100px\"></div>",
+   "scroll": 125,
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "a clipping menu past a bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=m style=\"position:absolute;left:0;top:30px;width:100px;height:70px;overflow:hidden\"><div id=t style=\"position:relative;height:90px;top:-10px\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "contained in a bar in a drop-down past a bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=m style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div style=\"overflow:hidden;height:70px\"><div id=t style=\"position:relative;height:100px;\"></div></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "contained, z-index -1, under the bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px;background:#00f\"><div id=t style=\"position:relative;height:100px;z-index:-1\"></div></div>",
+   "hit": "box",
+   "red": false
   }
  ]
 }

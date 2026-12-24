@@ -49,6 +49,24 @@ add('z-index 1 with a later relative box in the same bar',tall(whole('z-index:1'
 add('a z-index 2 box in the same bar',tall(whole('z-index:1')+over('z-index:2')));
 add('a later faded box in the same bar',tall(whole()+`<div id=n style="opacity:.99;height:100px"></div>`));
 add('a later relative box in the next bar',tall(whole())+`<div style="overflow:hidden;height:100px;margin-top:-100px">${over()}</div>`);
+// Boxes the clipping box does contain: ordered with the rest of the page too, but cut and scrolled with it.
+const row=(style='',h=100)=>`<div id=t style="position:relative;height:${h}px;${style}"></div>`; const pull='margin-top:-100px';
+add('contained, over a block pulled up',tall(row())+after(pull));
+add('contained, cut',bar(row())+after());
+add('contained, z-index 1 over a later relative box',tall(row('z-index:1'))+after('position:relative;'+pull));
+add('contained, under a later relative box',tall(row())+after('position:relative;'+pull));
+add('contained, scrolled into place',tall('<div style="height:125px"></div>'+row()+'<div style="height:300px"></div>')+after(pull),125);
+add('contained, scrolled out',tall(row()+'<div style="height:300px"></div>')+after(pull),125);
+add('contained, faded, over a block pulled up',tall(`<div id=t style="opacity:.99;height:100px"></div>`)+after(pull));
+add('contained, faded, cut',bar(`<div id=t style="opacity:.99;height:100px"></div>`)+after());
+add('contained and faded with a drop-down in it',bar(`<div style="opacity:.99;height:10px">${menu()}</div>`)+after());
+add('contained, sticky, scrolled',tall('<div id=t style="position:sticky;top:0;height:100px"></div><div style="height:300px"></div>')+after(pull),125);
+add('contained in two, the inner cuts',tall(bar(row()))+after(pull));
+add('contained in two, the outer cuts',bar(tall(row()))+after());
+add('contained in a scrolled bar that holds it',`<div id=box style="position:relative;overflow:auto;width:100px;height:100px"><div style="height:400px"></div><div id=t style="position:absolute;left:0;top:125px;width:100px;height:100px"></div></div>`+after(pull),125);
+add('a clipping menu past a bar',bar(`<div id=m style="position:absolute;left:0;top:30px;width:100px;height:70px;overflow:hidden">${row('top:-10px',90)}</div>`)+after());
+add('contained in a bar in a drop-down past a bar',bar(menu('',`<div style="overflow:hidden;height:70px">${row()}</div>`,'m'))+after());
+add('contained, z-index -1, under the bar',tall(row('z-index:-1')).replace('width:100px;height:100px','width:100px;height:100px;background:#00f'));
 const b=await chromium.launch({executablePath:process.env.PARITY_CHROME_PATH}); const p=await b.newPage({viewport:{width:400,height:300}});
 for(const x of c){await p.setContent(x.html); if(x.scroll) await p.evaluate(y=>{document.getElementById('box').scrollTop=y;},x.scroll); x.hit=await p.evaluate(()=>{const e=document.elementFromPoint(50,50);return e.id||e.localName;});
   const png='data:image/png;base64,'+(await p.screenshot()).toString('base64');

@@ -6,13 +6,7 @@ use super::*;
 const CASES: &str = include_str!("../../../../tools/parity_oracle/clip_stacking_cases.json");
 
 /// Cases that differ and why. One that starts to match fails the test.
-const GAPS: &[(&str, &str)] = &[
-    ("nested clips", "a box is not lifted past a clipping box inside another"),
-    ("out of the clip box", "a box is not lifted past the clipping box to the context above"),
-    ("an absolute box past a static clip, against one outside", "a box is not lifted past the clipping box to the context above"),
-    ("drop-down, relative row, over later content", "a box is not lifted past the clipping box to the context above"),
-    ("negative against the clip box's own background", "a negative z-index stays in the clipping box, over its background"),
-];
+const GAPS: &[(&str, &str)] = &[];
 
 /// A box that a clipping box above it does not contain, against what comes after the clipping box
 /// (`tools/parity_oracle/clip_lift_log.mjs`).
