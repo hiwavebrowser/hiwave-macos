@@ -90,6 +90,9 @@ struct TrackBuffer {
     need_sync: bool,
     ranges: Vec<Span>,
     frames: Vec<CodedFrame>,
+    /// The longest frame this track was ever given. Removing it changes nothing, as in Chrome 148
+    /// (media_mse_start_gap_cft148, long_removed_half).
+    longest: f64,
 }
 
 /// Ranges this close are one range: rounding of frame times, not a gap.
@@ -123,10 +126,10 @@ pub fn near(buffers: &[&SourceBuffer]) -> f64 {
 }
 
 impl TrackBuffer {
-    /// Twice the longest frame: frames that follow each other within it have no gap
-    /// (Chrome 148, at 10 and 25 frames/s: media_mse_start_gap_cft148).
+    /// Twice the longest frame: two frames that start within it have no gap between them
+    /// (Chrome 148, at 10 and 25 frames/s and with one frame of 2 s: media_mse_start_gap_cft148).
     fn near(&self) -> f64 {
-        2.0 * self.frames.iter().map(|f| f.duration).fold(0.0, f64::max)
+        2.0 * self.longest
     }
 }
 
@@ -248,6 +251,7 @@ impl SourceBuffer {
                     need_sync: true,
                     ranges: Vec::new(),
                     frames: Vec::new(),
+                    longest: 0.0,
                 })
                 .collect();
         } else {
@@ -371,10 +375,16 @@ impl SourceBuffer {
             // New frames replace the ones they overlap, and the old frames that depended
             // on those go up to the next sync frame (MSE §3.5.8 step 14).
             remove_frames(t, from, to);
+            // A hole counts from the start of the frame before it: what is left of `near` at that
+            // frame's end.
+            let longest = mine.iter().map(|f| f.duration).fold(t.longest, f64::max);
+            t.longest = longest;
+            let left = |f: Option<&CodedFrame>| f.map_or(0.0, |f| 2.0 * longest - f.duration).max(JOIN);
+            let by_start = |a: &&CodedFrame, b: &&CodedFrame| a.pts.total_cmp(&b.pts);
+            let before = left(t.frames.iter().filter(|f| f.pts < from).max_by(by_start));
+            let after = left(mine.iter().max_by(by_start));
             t.frames.extend(mine);
-            // Two frame lengths between frame starts: one between a frame's end and the next.
-            let join = (t.near() / 2.0).max(JOIN);
-            add_span(&mut t.ranges, (group_start.min(from), to), join);
+            add_span(&mut t.ranges, (group_start.min(from), to), before, after);
             t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
         }
         Ok(count)
@@ -619,11 +629,12 @@ fn intersect_all(mut lists: Vec<Vec<Span>>, extend_to: Option<f64>) -> Vec<Span>
     out
 }
 
-/// Adds a span to sorted, disjoint ranges, joining what is within `join` of it.
-fn add_span(ranges: &mut Vec<Span>, (mut s, mut e): Span, join: f64) {
+/// Adds a span to sorted, disjoint ranges, joining a range that ends at most `before` its start or
+/// starts at most `after` its end.
+fn add_span(ranges: &mut Vec<Span>, (mut s, mut e): Span, before: f64, after: f64) {
     let mut out = Vec::with_capacity(ranges.len() + 1);
     for &(a, b) in ranges.iter() {
-        if b + join < s || e + join < a {
+        if b + before < s || e + after < a {
             out.push((a, b));
         } else {
             (s, e) = (s.min(a), e.max(b));
@@ -1058,6 +1069,7 @@ mod tests {
             timescale: 1,
             edit_start: 0,
             need_sync: false,
+            longest: 1.0,
             ranges: vec![(0.0, 5.0)],
             frames: vec![
                 frame(0.0, true),
@@ -1095,6 +1107,7 @@ mod tests {
             timescale: 1,
             edit_start: 0,
             need_sync: false,
+            longest: 1.0,
             ranges: vec![(0.0, 4.0), (6.0, 7.0)],
             // I0 B1 P2 (decode order I0 P2 B1), then I3, a gap, then P6 (from I3).
             frames: vec![
@@ -1209,6 +1222,7 @@ mod tests {
             timescale: 30,
             edit_start: 0,
             need_sync: false,
+            longest: 0.0,
             ranges: vec![],
             frames: vec![],
         });
@@ -1248,6 +1262,7 @@ mod tests {
             timescale: 10,
             edit_start: 0,
             need_sync: false,
+            longest: 0.0,
             ranges: vec![],
             frames: vec![],
         });
