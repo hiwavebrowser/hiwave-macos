@@ -46,6 +46,7 @@ const BLOCK: (&str, &str) = ("<div>", "</div>");
 const INLINE_BLOCK: (&str, &str) = ("<div style=\"display:inline-block\"><span>a</span>", "</div>");
 const FLOAT: (&str, &str) = ("<div style=\"float:left\">", "</div>");
 const ABSPOS: (&str, &str) = ("<div style=\"position:absolute;inset:0\">", "</div>");
+const FIXED: (&str, &str) = ("<div style=\"position:fixed;inset:0\">", "</div>");
 
 /// Elements in the page (a stand-in for boxes: every `div` makes one, plus html and body).
 fn boxes(html: &str) -> u64 {
@@ -54,7 +55,7 @@ fn boxes(html: &str) -> u64 {
 
 #[test]
 fn plain_blocks_and_abspos_are_laid_out_once_each() {
-    for parts in [&[BLOCK][..], &[ABSPOS][..]] {
+    for parts in [&[BLOCK][..], &[ABSPOS][..], &[FIXED, ABSPOS, BLOCK][..]] {
         let html = nest(parts, 24);
         let (v, b) = (visits(&html), boxes(&html));
         assert!(v <= b + b / 4, "{v} visits for {b} boxes: {html:.80}");
