@@ -3362,6 +3362,11 @@ impl DomBindings {
         runtime.blob_record(self.runtime.realm, url)
     }
 
+    /// Whether [`Self::blob_url_record`] has an answer, without copying it.
+    pub fn has_blob_url(&self, url: &str) -> bool {
+        self.runtime.borrow().has_blob(self.runtime.realm, url)
+    }
+
     /// The external classic scripts script inserted since the last call,
     /// oldest first. The engine fetches each and runs it as that element's
     /// script ([`Self::set_current_script`], then [`Self::fire_script_event`]).

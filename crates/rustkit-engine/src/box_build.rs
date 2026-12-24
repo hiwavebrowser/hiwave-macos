@@ -397,7 +397,12 @@ impl layout_ctx::LayoutCtx {
                         .then(|| Engine::video_poster_target(attributes, self.building_base_url().as_ref()))
                         .flatten()
                         .map(|(_, u)| u);
-                    let cached = target.as_ref().and_then(|u| self.image_manager.get_cached(u));
+                    let answer = target.as_ref().and_then(|u| match layout_ctx::is_blob_url(u.as_str()) {
+                        true => self.with_building_lay(|lay| lay.blob_images.borrow().answer(node.id.raw(), u.as_str())).flatten(),
+                        false => Some(true),
+                    });
+                    let target = target.filter(|_| answer != Some(false));
+                    let cached = target.as_ref().filter(|_| answer.is_some()).and_then(|u| self.image_manager.get_cached(u));
                     // A poster still on its way (or that never comes) changes the box when it lands, and a reused
                     // tree refreshes only `<img>` boxes: such a build is not kept. One built from a cached poster is.
                     if target.is_some() && cached.is_none() {

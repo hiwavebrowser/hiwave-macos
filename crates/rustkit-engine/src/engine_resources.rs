@@ -134,9 +134,9 @@ pub(crate) struct ImagePlan {
 }
 
 impl ImagePlan {
-    /// Nothing to fetch.
+    /// Nothing to fetch and nothing to lay out for.
     pub(crate) fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.svg_urls.is_empty()
+        self.pending.is_empty() && self.svg_urls.is_empty() && self.already_loaded == 0
     }
 }
 
@@ -623,11 +623,11 @@ impl Engine {
     }
 
     /// The `poster` of every `<video>` that names one: a video with no media is sized by it.
-    pub(crate) fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(String, Url)> {
+    pub(crate) fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(usize, String, Url)> {
         let mut posters = Vec::new();
         for video in document.get_elements_by_tag_name_shadow_including("video") {
             let NodeType::Element { attributes, .. } = &video.node_type else { continue };
-            posters.extend(Self::video_poster_target(attributes, base_url));
+            posters.extend(Self::video_poster_target(attributes, base_url).map(|(src, url)| (video.id.raw(), src, url)));
         }
         posters
     }
@@ -1093,6 +1093,58 @@ impl Engine {
         Some((bytes.into(), kind))
     }
 
+    /// Asks the store of `id`'s document about each `blob:` URL of `elements` (raw NodeId, source, URL) that has no answer
+    /// yet, and leaves out the elements it had nothing for: they name no picture. Returns those, and how many elements the
+    /// answer changes the paint of now.
+    pub(crate) fn ask_for_blobs(&self, id: EngineViewId, elements: &mut Vec<(usize, String, Url)>) -> (Vec<usize>, usize) {
+        let (mut nothing, mut changed) = (Vec::new(), 0);
+        let Some(view) = self.views.get(&id).filter(|_| elements.iter().any(|(_, _, url)| url.scheme() == "blob")) else {
+            return (nothing, changed);
+        };
+        let mut blobs = view.lay.blob_images.borrow_mut();
+        elements.retain(|(node, _, url)| {
+            if let Some(had) = blobs.answer(*node, url.as_str()) {
+                if !had {
+                    nothing.push(*node);
+                }
+                return had;
+            }
+            let had = view.doc.bindings.as_ref().is_some_and(|b| b.has_blob_url(url.as_str()));
+            blobs.asked.insert(*node, (url.to_string(), had));
+            if had {
+                blobs.had.insert(url.to_string());
+                changed += usize::from(self.loaded_image_size(url).is_some());
+            } else {
+                nothing.push(*node);
+                changed += usize::from(view.lay.shown_images.borrow().get(node).is_some_and(|image| image.shown.is_some()));
+            }
+            had
+        });
+        if changed > 0 {
+            // A kept box tree has the sizes from before the answer.
+            self.lctx.svg_images.set(self.lctx.svg_images.get() + 1);
+        }
+        (nothing, changed)
+    }
+
+    /// Whether `view`'s document may paint `url`, absolute: a `blob:` one only if its store had it, for an element or, when a
+    /// background or a mask first names it, now.
+    pub(crate) fn may_paint(&self, id: EngineViewId, url: &str, background: bool) -> bool {
+        if !layout_ctx::is_blob_url(url) {
+            return true;
+        }
+        let Some(view) = self.views.get(&id) else { return false };
+        let mut blobs = view.lay.blob_images.borrow_mut();
+        if !background {
+            return blobs.had.contains(url);
+        }
+        let had = blobs.backgrounds.contains(url) || view.doc.bindings.as_ref().is_some_and(|b| b.has_blob_url(url));
+        if had {
+            blobs.backgrounds.insert(url.to_string());
+        }
+        had
+    }
+
     /// [`Self::blob_of`] each of `urls` that has one.
     pub(crate) fn blobs_of<'u>(
         &self,
@@ -1119,7 +1171,12 @@ impl Engine {
         // The URLs the document itself shows, when an `<img>` outside it
         // asks for one too (E54): what only such an element asks for is
         // fetched, and no layout follows its arrival.
-        let detached = Self::detached_img_elements(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &elements, &env);
+        let mut detached =
+            Self::detached_img_elements(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &elements, &env);
+        let (mut no_blob, mut answered) = self.ask_for_blobs(id, &mut elements);
+        let (more, of_detached) = self.ask_for_blobs(id, &mut detached);
+        no_blob.extend(more);
+        answered += of_detached;
         let shown: std::collections::HashSet<Url> = match detached.is_empty() {
             true => Default::default(),
             false => elements.iter().map(|(_, _, url)| url.clone()).collect(),
@@ -1148,7 +1205,7 @@ impl Engine {
         {
             let nothing = Self::img_naming_nothing(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &env);
             let mut failed = view.lay.failed_images.borrow_mut();
-            if nothing.iter().any(|node| !failed.nothing_heard.contains(node)) {
+            if nothing.iter().chain(&no_blob).any(|node| !failed.nothing_heard.contains(node)) {
                 failed.due = true;
             }
         }
@@ -1196,7 +1253,9 @@ impl Engine {
         for (_, url) in &backgrounds {
             offscreen.remove(url);
         }
-        let posters = Self::video_posters(document.as_ref(), base_url);
+        let mut posters = Self::video_posters(document.as_ref(), base_url);
+        answered += self.ask_for_blobs(id, &mut posters).1;
+        let posters: Vec<(String, Url)> = posters.into_iter().map(|(_, src, url)| (src, url)).collect();
         for (_, url) in backgrounds.iter().chain(&posters) {
             image_sets.remove(url);
         }
@@ -1219,7 +1278,8 @@ impl Engine {
 
         let mut pending = Vec::new();
         let mut svg_urls = Vec::new();
-        let mut loaded = 0;
+        // An image whose picture was there before the store's answer paints it (or stops to) with a layout.
+        let mut loaded = answered;
         let mut requested = std::collections::HashSet::new();
         for (_src, url) in images {
             if image_manager.is_cached(&url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()) {
@@ -1980,7 +2040,9 @@ impl Engine {
         };
         let mut loaded = view.lay.loaded_images.borrow_mut();
         let mut failed = view.lay.failed_images.borrow_mut();
+        let mut blobs = view.lay.blob_images.borrow_mut();
         for raw in writes {
+            blobs.asked.remove(&raw);
             loaded.heard.remove(&raw);
             loaded.gave_up_heard.remove(&raw);
             failed.heard.remove(&raw);
@@ -2074,6 +2136,18 @@ impl Engine {
         // The images with something to load now; a detached one not among them (its `src`
         // cleared, empty or no URL) has no load out.
         let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();
+        // One whose store had nothing hears `error`, below; one that has not been asked for hears later.
+        let mut no_blob = Vec::new();
+        {
+            let blobs = view.lay.blob_images.borrow();
+            elements.retain(|(node, _, url)| {
+                let answer = blobs.answer(*node, url.as_str());
+                if answer == Some(false) {
+                    no_blob.push(*node);
+                }
+                answer == Some(true)
+            });
+        }
         let mut still_failed = std::collections::HashSet::new();
         let mut still_loaded = std::collections::HashSet::new();
         let mut still_gave_up = std::collections::HashSet::new();
@@ -2122,7 +2196,8 @@ impl Engine {
         }
         // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing hears `error`
         // once for it; it has no load out, so it leaves the detached list.
-        let nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
+        let mut nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
+        nothing.extend(no_blob);
         failed.nothing_heard.retain(|node| nothing.contains(node));
         for node in nothing {
             still_failed.insert(node);

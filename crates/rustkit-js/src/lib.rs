@@ -2605,6 +2605,19 @@ impl JsRuntime {
         }
     }
 
+    /// Whether [`Self::blob_bytes`] has an answer, without copying it.
+    pub fn has_blob(&self, realm: RealmId, url: &str) -> bool {
+        #[cfg(feature = "boa")]
+        {
+            self.blobs.borrow().get(realm.0, url.split('#').next().unwrap_or(url)).is_some()
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = (realm, url);
+            false
+        }
+    }
+
     /// [`Self::blob_bytes`] with the Blob's type.
     pub fn blob_record(&self, realm: RealmId, url: &str) -> Option<(Vec<u8>, String)> {
         let bytes = self.blob_bytes(realm, url)?;
