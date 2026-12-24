@@ -127,6 +127,8 @@ pub(crate) struct ImagePlan {
     /// what scripts added. A CSS background is always `css`.
     pub(crate) initiator: &'static str,
     pub(crate) css_urls: std::collections::HashSet<Url>,
+    /// The http URLs only a `srcset` or a `<picture>` names, for the mixed content rules.
+    pub(crate) image_sets: std::collections::HashSet<Url>,
 }
 
 impl ImagePlan {
@@ -1123,6 +1125,20 @@ impl Engine {
                 failed.due = true;
             }
         }
+        let mut image_sets = std::collections::HashSet::new();
+        if elements.iter().any(|(_, _, url)| url.scheme() == "http") {
+            let from_set = |node: usize| {
+                document.get_node(rustkit_dom::NodeId::new(node)).is_some_and(|node| {
+                    let in_picture = node.parent().is_some_and(|p| p.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("picture")));
+                    in_picture || node.get_attribute("srcset").is_some()
+                })
+            };
+            let (sets, plain): (Vec<_>, Vec<_>) = elements.iter().partition(|(node, _, _)| from_set(*node));
+            image_sets.extend(sets.into_iter().map(|(_, _, url)| url.clone()));
+            for (_, _, url) in plain {
+                image_sets.remove(url);
+            }
+        }
         // The `<img>` elements asking for a URL that has failed: who is
         // owed an `error` (LAT9-r1). Nothing is collected on a page with
         // no failed image.
@@ -1153,8 +1169,12 @@ impl Engine {
         for (_, url) in &backgrounds {
             offscreen.remove(url);
         }
+        let posters = Self::video_posters(document.as_ref(), base_url);
+        for (_, url) in backgrounds.iter().chain(&posters) {
+            image_sets.remove(url);
+        }
         images.extend(backgrounds);
-        images.extend(Self::video_posters(document.as_ref(), base_url));
+        images.extend(posters);
         if only_new {
             images.retain(|(_, url)| !view.images_attempted.contains(url));
         }
@@ -1250,6 +1270,7 @@ impl Engine {
             inspector,
             initiator: if only_new { "script" } else { "parser" },
             css_urls,
+            image_sets,
         }))
     }
 
@@ -1535,8 +1556,10 @@ impl Engine {
             inspector,
             initiator,
             css_urls,
+            image_sets,
         } = plan;
         let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_IMAGE_LOADS));
+        let of_sets = Arc::new(SubresourceReferrer { image_set: true, ..referrer.clone() });
         let referrer = Arc::new(referrer);
         let mut started: Vec<script_net::LiveFuture<FetchedImages>> = Vec::new();
         if already_loaded > 0 {
@@ -1545,6 +1568,7 @@ impl Engine {
         let svgs = svg_urls.into_iter().map(|url| (url, true));
         let rasters = pending.into_iter().map(|url| (url, false));
         for (url, svg) in svgs.chain(rasters) {
+            let from_set = image_sets.contains(&url);
             let job = ImageJob {
                 initiator: if css_urls.contains(&url) { "css" } else { initiator },
                 url,
@@ -1552,7 +1576,7 @@ impl Engine {
                 slots: slots.clone(),
                 start_by,
                 budget,
-                referrer: referrer.clone(),
+                referrer: if from_set { of_sets.clone() } else { referrer.clone() },
                 loader: loader.clone(),
                 image_manager: image_manager.clone(),
                 nav,
@@ -2238,6 +2262,9 @@ impl Engine {
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            // A frame inside an https page is held to it, whatever its own URL (`about:blank`, `data:`).
+            document: self.frame_ancestry_urls(id).into_iter().flatten().find(|url| url.scheme() == "https").or_else(|| view.url.clone()),
+            image_set: false,
         }
     }
 

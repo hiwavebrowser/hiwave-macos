@@ -60,7 +60,7 @@ impl ContentWebViewOps for ContentWebView {
         }
     }
 
-    fn set_storage_tab(&self, tab: u64) {
+    fn set_storage_tab(&self, tab: u64) -> bool {
         match self {
             ContentWebView::RustKit(v) => v.set_storage_tab(tab),
         }
