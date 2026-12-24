@@ -44,6 +44,53 @@ fn width(engine: &mut Engine, view: EngineViewId) -> String {
     engine.execute_script(view, "document.getElementById('t').offsetWidth").expect("script")
 }
 
+/// Where HiWave asks for other files than Chrome, and which.
+const KNOWN: &[(&str, &[&str])] = &[];
+
+/// Which font files each page fetches: Chrome 148's answers for 67 pages
+/// (`web_font_use_chrome148.json`: the page, the files, and the late sheet some pages link).
+#[test]
+fn each_page_fetches_the_font_files_chrome_148_does() {
+    let cases: std::collections::BTreeMap<String, (String, Vec<String>, String)> =
+        serde_json::from_str(include_str!("web_font_use_chrome148.json")).expect("cases");
+    let mut wrong = Vec::new();
+    for (name, (page, chrome, sheet)) in &cases {
+        let mut routes: Vec<_> =
+            ["/reg.ttf", "/bold.ttf", "/b.ttf", "/digits.ttf", "/lower.ttf", "/cjk.ttf", "/first.ttf", "/second.ttf"]
+                .into_iter()
+                .chain(["/all.ttf", "/slow.ttf", "/inframe.ttf", "/inshadow.ttf"])
+                .map(|path| (path, "font/ttf", AHEM.to_vec()))
+                .collect();
+        routes.push(("/l.css", "text/css", sheet.as_bytes().to_vec()));
+        routes.push(("/", "text/html", page.as_bytes().to_vec()));
+        let server = serve_byte_routes(routes);
+        let mut engine =
+            Engine::new(EngineConfig { nested_contexts: true, ..EngineConfig::default() }).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 1280, height: 800 })
+            .expect("view");
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        let (rt, start) = (rt(), std::time::Instant::now());
+        rt.block_on(engine.load_url(view, url)).expect("load");
+        let want: Vec<&str> = match KNOWN.iter().find(|(known, _)| known == name) {
+            Some((_, ours)) => ours.to_vec(),
+            None => chrome.iter().map(String::as_str).collect(),
+        };
+        // Long enough for a file nobody should ask for, longer for one that is still to come.
+        let mut turns = 0;
+        while turns < 15 || (turns < 150 && fonts_asked(&server) != want) {
+            rt.block_on(engine.pump_live(view, start.elapsed().as_millis() as u64));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            turns += 1;
+        }
+        let ours = fonts_asked(&server);
+        if ours != want {
+            wrong.push(format!("{name}: {ours:?}, expected {want:?}, Chrome {chrome:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}: {wrong:#?}", wrong.len(), cases.len());
+}
+
 /// Live turns until `done`, or five seconds.
 fn pump_until(engine: &mut Engine, view: EngineViewId, mut done: impl FnMut(&mut Engine) -> bool) -> bool {
     let (rt, start) = (rt(), std::time::Instant::now());
