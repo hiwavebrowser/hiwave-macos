@@ -323,6 +323,8 @@ pub struct InsertedScript {
     pub inserted_at: std::time::Instant,
     /// Its `crossorigin` attribute when it had one (SCRIPT-CROSSORIGIN-MODE: a CORS request).
     pub crossorigin: Option<String>,
+    /// Its `integrity` attribute when it was inserted: what its response must match to run.
+    pub integrity: Option<String>,
 }
 
 /// Mouse event data for JavaScript binding.
@@ -5120,12 +5122,27 @@ impl DomBindings {
 
     /// Parse and start a module (see `JsRuntime::begin_module`).
     pub fn begin_module(&self, url: &str, source: &str) -> Result<rustkit_js::ModuleHandle, String> {
-        self.runtime.borrow_mut().begin_module(url, source)
+        self.begin_module_served(url, url, source)
     }
 
-    /// The URLs a module graph has asked for since the last call.
-    pub fn take_module_requests(&self) -> Vec<String> {
+    /// Parse and start the module asked for as `url` and served from `served` (`JsRuntime::begin_module_served`).
+    pub fn begin_module_served(&self, url: &str, served: &str, source: &str) -> Result<rustkit_js::ModuleHandle, String> {
+        self.runtime.borrow_mut().begin_module_served(url, served, source)
+    }
+
+    /// The modules a graph has asked for since the last call.
+    pub fn take_module_requests(&self) -> Vec<rustkit_js::WantedModule> {
         self.runtime.borrow_mut().take_module_requests()
+    }
+
+    /// An element of this document's markup names the module `url` (`JsRuntime::name_module`).
+    pub fn name_module(&self, url: &str, integrity: Option<&str>) {
+        self.runtime.borrow_mut().name_module(url, integrity);
+    }
+
+    /// The integrity metadata this document holds the module at `url` to, if any (`JsRuntime::module_integrity`).
+    pub fn module_integrity(&self, url: &str) -> Option<String> {
+        self.runtime.borrow_mut().module_integrity(url)
     }
 
     /// Dynamic `import()` calls that rejected since the last call.
@@ -5137,16 +5154,21 @@ impl DomBindings {
     /// module is registered as the script it is ([`Self::register_script`]):
     /// reported in full only when the URL asked for and the URL it was
     /// served from are both of this document's origin.
-    pub fn supply_module(&self, requested: &str, outcome: Result<rustkit_js::FetchedModule, String>) {
+    pub fn supply_module(
+        &self,
+        requested: impl Into<rustkit_js::WantedModule>,
+        outcome: Result<rustkit_js::FetchedModule, String>,
+    ) {
+        let requested = requested.into();
         if let Ok(fetched) = &outcome {
             let document = self.document_url();
-            let muted = match (Url::parse(requested), Url::parse(&fetched.final_url)) {
+            let muted = match (Url::parse(&requested.url), Url::parse(&fetched.final_url)) {
                 (Ok(asked), Ok(landed)) => script_without_detail(document.as_ref(), [&asked], &landed),
                 _ => true,
             };
             self.register_script(&fetched.final_url, &fetched.final_url, muted);
         }
-        self.runtime.borrow_mut().supply_module(requested, outcome);
+        self.runtime.borrow_mut().supply_module(&requested, outcome);
     }
 
     /// This document's URL, as [`Self::set_location`] last gave it.
