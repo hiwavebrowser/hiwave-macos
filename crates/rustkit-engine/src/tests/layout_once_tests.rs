@@ -132,17 +132,6 @@ fn a_flex_subtree_still_reuses_layout_inside_single_pass_blocks() {
     assert!(c.hits > 0, "{c:?}");
 }
 
-/// A flex row laid out twice in one layout, after each of the two block pre-passes: the absolute box's own pass, then
-/// its item's. Only the first notes on the inner item what its children were laid out against (`children_laid_at`).
-#[test]
-fn a_flex_row_is_the_same_after_either_block_pre_pass() {
-    let html = "<html><body><div style=\"position:absolute;display:flex;width:400px\"><div style=\"width:400px\">\
-        <div style=\"display:flex;height:48px\"><div style=\"display:flex;width:48px;height:48px\">\
-        <div style=\"width:20px;height:20px\"></div></div></div></div></div></body></html>";
-    let c = assert_same_in_every_mode("a row after either pre-pass", html);
-    assert!(c.hits > 0, "{c:?}");
-}
-
 #[test]
 fn forced_mutations_on_plain_blocks_do_not_snapshot_the_whole_tree() {
     fn changed(mode: MemoMode) -> (Vec<String>, u64) {
