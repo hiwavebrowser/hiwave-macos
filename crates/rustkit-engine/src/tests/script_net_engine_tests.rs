@@ -12,11 +12,7 @@ fn load(config: EngineConfig, routes: Vec<(&'static str, &'static str, String)>)
         .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
         .expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    crate::as_the_app_tests::load(&mut engine, view, url);
     (engine, view, server)
 }
 
@@ -34,15 +30,17 @@ setTimeout(function () { ask('/timer', 'timer'); }, 100);
 
 #[test]
 fn requests_from_scripts_handlers_and_timers_are_all_answered_during_the_load() {
-    let (mut engine, view, server) = load(
-        EngineConfig::default(),
-        vec![("/", "text/html", ORIGIN_PAGE.to_string())],
-    );
-    let log = engine.execute_script(view, "log.join(',')").unwrap();
-    assert_eq!(log, r#"String("script:200,load:200,timer:200")"#);
-    // The page itself, plus the three requests (distinct URLs: the loader
-    // caches a repeated GET).
-    assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 4);
+    for config in crate::as_the_app_tests::both() {
+        let (mut engine, view, server) = load(
+            config,
+            vec![("/", "text/html", ORIGIN_PAGE.to_string())],
+        );
+        let log = engine.execute_script(view, "log.join(',')").unwrap();
+        assert_eq!(log, r#"String("script:200,load:200,timer:200")"#);
+        // The page itself, plus the three requests (distinct URLs: the loader
+        // caches a repeated GET).
+        assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
 }
 
 /// Off: the bridge does not exist on the page at all.
@@ -94,17 +92,19 @@ xhr('http://127.0.0.2:' + location.port + '/secret', 'denied');
 window.addEventListener('load', function () { xhr('/after-load', 'load'); });
 setTimeout(function () { xhr('/timer', 'timer'); }, 100);
 </script></head><body>hi</body></html>"#;
-    let (mut engine, view, server) = load(
-        EngineConfig::default(),
-        vec![("/", "text/html", page.to_string())],
-    );
-    let log = engine.execute_script(view, "log.join('|')").unwrap();
-    assert_eq!(
-        log,
-        r#"String("get:200:/hello|post:200:posted body|denied:error|load:200:/after-load|timer:200:/timer")"#
-    );
-    // The page, plus four fetched requests; the refused one never connected.
-    assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 5);
+    for config in crate::as_the_app_tests::both() {
+        let (mut engine, view, server) = load(
+            config,
+            vec![("/", "text/html", page.to_string())],
+        );
+        let log = engine.execute_script(view, "log.join('|')").unwrap();
+        assert_eq!(
+            log,
+            r#"String("get:200:/hello|post:200:posted body|denied:error|load:200:/after-load|timer:200:/timer")"#
+        );
+        // The page, plus four fetched requests; the refused one never connected.
+        assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 5);
+    }
 }
 
 /// fetch() through a real page load: a GET, a POST that echoes its JSON
@@ -125,17 +125,19 @@ setTimeout(function () {
     fetch('/timer').then(function (r) { return r.text(); }).then(function (t) { log.push('timer:' + t); });
 }, 100);
 </script></head><body>hi</body></html>"#;
-    let (mut engine, view, server) = load(
-        EngineConfig::default(),
-        vec![("/", "text/html", page.to_string())],
-    );
-    let log = engine.execute_script(view, "log.slice().sort().join('|')").unwrap();
-    assert_eq!(
-        log,
-        r#"String("denied:TypeError:Failed to fetch|get:200:/hello|load:/after-load|post:7|timer:/timer")"#
-    );
-    // The page, plus four fetched requests; the refused one never connected.
-    assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 5);
+    for config in crate::as_the_app_tests::both() {
+        let (mut engine, view, server) = load(
+            config,
+            vec![("/", "text/html", page.to_string())],
+        );
+        let log = engine.execute_script(view, "log.slice().sort().join('|')").unwrap();
+        assert_eq!(
+            log,
+            r#"String("denied:TypeError:Failed to fetch|get:200:/hello|load:/after-load|post:7|timer:/timer")"#
+        );
+        // The page, plus four fetched requests; the refused one never connected.
+        assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 5);
+    }
 }
 
 /// The live loop (Z lane I0): a request made after the load, here by the
@@ -189,17 +191,41 @@ fn a_fetch_made_after_the_load_is_answered_on_a_later_live_turn() {
     assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
+/// One live turn, and how long it took.
+fn timed_turn(
+    engine: &mut Engine,
+    view: EngineViewId,
+    rt: &tokio::runtime::Runtime,
+    elapsed_ms: u64,
+) -> (LivePump, std::time::Duration) {
+    let began = std::time::Instant::now();
+    let turn = rt.block_on(engine.pump_live(view, elapsed_ms));
+    (turn, began.elapsed())
+}
+
+/// The turns in `held` waited for nothing: their median is within 50 ms of the median of turns the same
+/// page took with nothing to wait for. A machine that stands still makes one turn slow, not most of them.
+fn assert_no_wait(mut idle: Vec<std::time::Duration>, mut held: Vec<std::time::Duration>) {
+    idle.sort_unstable();
+    held.sort_unstable();
+    println!("turns with nothing open {idle:?}, turns that took what the server holds {held:?}");
+    assert!(
+        held[held.len() / 2] < idle[idle.len() / 2] + std::time::Duration::from_millis(50),
+        "turns that took what the server holds lasted {held:?}, turns with nothing open {idle:?}"
+    );
+}
+
 /// The loop that calls `pump_live` is the app's UI thread, so a turn may not
-/// wait for the network. A request the server holds (300 ms here, three
-/// seconds in tools/real_window's `h1_slow`) used to hold the turn that
-/// took it, up to two seconds, and then fail: the window took no input and
-/// drew nothing meanwhile, and a slower request never arrived. The turn
-/// returns with the request still out, the page's timers run on the turns
-/// in between, and the turn after the answer comes delivers it.
+/// wait for the network. A request the server holds (until the test lets it
+/// go here, three seconds in tools/real_window's `h1_slow`) used to hold the
+/// turn that took it, up to two seconds, and then fail: the window took no
+/// input and drew nothing meanwhile, and a slower request never arrived. The
+/// turn returns with the request still out, the page's timers run on the
+/// turns in between, and the turn after the answer comes delivers it.
 #[test]
 fn a_slow_request_does_not_hold_the_live_turn() {
     let page = r#"<html><body style="margin:0"><div style="height:40px">early</div></body></html>"#;
-    let (mut engine, view, _server) = load(
+    let (mut engine, view, server) = load(
         EngineConfig::default(),
         vec![("/", "text/html", page.to_string())],
     );
@@ -208,8 +234,9 @@ fn a_slow_request_does_not_hold_the_live_turn() {
             view,
             "window.log = []; window.ticks = 0; window.ticksAtAnswer = -1; \
              setInterval(function () { ticks += 1; }, 10); \
-             fetch('/slow').then(function (r) { return r.text(); }).then(function (t) { \
-               ticksAtAnswer = ticks; log.push('slow:' + t); });",
+             window.ask = function (path) { \
+               fetch(path).then(function (r) { return r.text(); }).then(function (t) { \
+                 if (ticksAtAnswer < 0) ticksAtAnswer = ticks; log.push(t); }); };",
         )
         .unwrap();
 
@@ -218,28 +245,34 @@ fn a_slow_request_does_not_hold_the_live_turn() {
         .enable_all()
         .build()
         .unwrap();
-    let started = std::time::Instant::now();
-    let first = rt.block_on(engine.pump_live(view, 16));
-    let held = started.elapsed();
-    assert!(
-        held < std::time::Duration::from_millis(150),
-        "the turn that took a request the server holds for 300 ms lasted {held:?}"
-    );
-    assert_eq!((first.requests, first.in_flight), (0, 1));
+    let idle: Vec<_> = (0..5).map(|_| timed_turn(&mut engine, view, &rt, 16).1).collect();
+    // The server answers only once `release` is called, below: every turn until then returned without
+    // an answer. Each of these takes one request more.
+    let mut held = Vec::new();
+    for n in 1..=5 {
+        engine.execute_script(view, &format!("ask('/gate{n}')")).unwrap();
+        let (turn, took) = timed_turn(&mut engine, view, &rt, 16);
+        assert_eq!((turn.requests, turn.in_flight), (0, n), "a turn ended a request the server holds");
+        held.push(took);
+    }
+    assert_no_wait(idle, held);
+    assert_eq!(engine.execute_script(view, "log.join('|')").unwrap(), r#"String("")"#);
 
-    let mut turns = 0;
-    while engine.execute_script(view, "log.join('|')").unwrap() == r#"String("")"# {
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "the slow request never arrived");
+    server.release();
+    let released = std::time::Instant::now();
+    while engine.execute_script(view, "log.length === 5").unwrap() != "Boolean(true)" {
+        assert!(released.elapsed() < std::time::Duration::from_secs(60), "the slow requests never arrived");
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.block_on(engine.pump_live(view, 5));
-        turns += 1;
     }
-    assert_eq!(engine.execute_script(view, "log.join('|')").unwrap(), r#"String("slow:/slow")"#);
-    assert!(turns > 3, "the answer came on turn {turns}; it should take many 5 ms turns");
+    assert_eq!(
+        engine.execute_script(view, "log.sort().join('|')").unwrap(),
+        r#"String("/gate1|/gate2|/gate3|/gate4|/gate5")"#
+    );
     // The page's clock ran while the request was out.
     let ticks = engine.execute_script(view, "ticksAtAnswer").unwrap();
     let ticks: f64 = ticks.trim_start_matches("Number(").trim_end_matches(')').parse().unwrap();
-    assert!(ticks >= 3.0, "only {ticks} 10 ms ticks ran while a 300 ms request was out");
+    assert!(ticks >= 3.0, "only {ticks} 10 ms ticks ran in the turns the requests were out");
 }
 
 /// The same for an image a script adds after the load (tools/real_window's
@@ -252,45 +285,62 @@ fn a_slow_image_added_by_a_script_does_not_hold_the_live_turn() {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="red"/></svg>"#;
     let (mut engine, view, server) = load(
         EngineConfig::default(),
-        vec![("/", "text/html", page.to_string()), ("/held.svg", "image/svg+xml", svg.to_string())],
+        vec![
+            ("/", "text/html", page.to_string()),
+            ("/gate1.svg", "image/svg+xml", svg.to_string()),
+            ("/gate2.svg", "image/svg+xml", svg.to_string()),
+            ("/gate3.svg", "image/svg+xml", svg.to_string()),
+        ],
     );
-    let image = format!("http://127.0.0.1:{}/held.svg", server.port);
-    engine
-        .execute_script(
-            view,
-            "setTimeout(function () { \
-               var img = document.createElement('img'); img.setAttribute('src', '/held.svg'); \
-               document.body.appendChild(img); }, 10);",
-        )
-        .unwrap();
+    let images: Vec<String> = (1..=3).map(|n| format!("http://127.0.0.1:{}/gate{n}.svg", server.port)).collect();
+    let kept = |engine: &Engine| {
+        let cache = engine.lctx.svg_cache.borrow();
+        images.iter().filter(|image| cache.contains_key(*image)).count()
+    };
+    let append = |engine: &mut Engine, what: &str| {
+        engine
+            .execute_script(
+                view,
+                &format!("setTimeout(function () {{ document.body.appendChild(document.createElement('img')){what}; }}, 10);"),
+            )
+            .unwrap();
+    };
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
-    let started = std::time::Instant::now();
-    let first = rt.block_on(engine.pump_live(view, 16));
-    let held = started.elapsed();
-    assert!(first.relaid_out, "the turn lays out what its timer appended");
-    assert!(
-        held < std::time::Duration::from_millis(150),
-        "the turn that found an image the server holds for 300 ms lasted {held:?}"
-    );
-    assert!(!engine.lctx.svg_cache.borrow().contains_key(&image));
+    // The control: turns that append an image with nothing to fetch.
+    let mut idle = Vec::new();
+    for _ in 0..3 {
+        append(&mut engine, "");
+        let (turn, took) = timed_turn(&mut engine, view, &rt, 16);
+        assert!(turn.relaid_out, "the turn lays out what its timer appended");
+        idle.push(took);
+    }
+    // The server holds the images until `release`, below: every turn until then returned without them.
+    let mut held = Vec::new();
+    for n in 1..=3 {
+        append(&mut engine, &format!(".setAttribute('src', '/gate{n}.svg')"));
+        let (turn, took) = timed_turn(&mut engine, view, &rt, 16);
+        assert!(turn.relaid_out, "the turn lays out what its timer appended");
+        held.push(took);
+        assert!(!timed_turn(&mut engine, view, &rt, 5).0.relaid_out, "nothing changed while image {n} is held");
+    }
+    assert_eq!(kept(&engine), 0);
+    assert_no_wait(idle, held);
 
-    let mut turns = 0;
-    loop {
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "the slow image never arrived");
+    server.release();
+    let released = std::time::Instant::now();
+    let mut seen = 0;
+    while seen < 3 {
+        assert!(released.elapsed() < std::time::Duration::from_secs(60), "{seen} of 3 slow images arrived");
         std::thread::sleep(std::time::Duration::from_millis(5));
         let turn = rt.block_on(engine.pump_live(view, 5));
-        turns += 1;
-        if engine.lctx.svg_cache.borrow().contains_key(&image) {
-            assert!(turn.relaid_out, "the turn that keeps the image lays the page out again");
-            break;
-        }
-        assert!(!turn.relaid_out, "nothing changed on turn {turns}");
+        let now = kept(&engine);
+        assert_eq!(turn.relaid_out, now > seen, "a turn lays the page out again when it keeps an image, and only then");
+        seen = now;
     }
-    assert!(turns > 3, "the image came on turn {turns}; it should take many 5 ms turns");
-    // The page and the image, once.
-    assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    // The page and each image, once.
+    assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 4);
 }

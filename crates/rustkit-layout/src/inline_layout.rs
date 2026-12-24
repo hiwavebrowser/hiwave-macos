@@ -464,7 +464,8 @@ impl LayoutBox {
                 out = Some((own, lh, pitch));
             }
         }
-        for c in &mut b.children {
+        // Text in a box out of the flow is on none of these lines.
+        for c in b.children.iter_mut().filter(|c| c.is_in_flow_child()) {
             if let Some(found) = Self::set_wrapped_pitch(c, strut) {
                 out = Some(found);
             }
@@ -489,7 +490,9 @@ impl LayoutBox {
                     ));
                 }
             }
-            for c in &b.children {
+            // A box out of the flow has lines of its own: a menu's hidden
+            // panel must not make the line its menu is written in taller.
+            for c in b.children.iter().filter(|c| c.is_in_flow_child()) {
                 walk(c, left, out);
             }
         }

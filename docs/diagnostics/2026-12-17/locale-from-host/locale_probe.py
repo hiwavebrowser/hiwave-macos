@@ -20,7 +20,7 @@ for langs in cases:
     seen.clear()
     prof = tempfile.mkdtemp(prefix='lp-')
     env = dict(os.environ, LANGUAGE=':'.join(l.replace('-', '_') for l in langs), LANG=langs[0].replace('-', '_') + '.UTF-8', LC_ALL='')
-    cmd = [CHROME, '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check', f'--user-data-dir={prof}', *([f'--accept-lang={os.environ["ACCEPT_LANG"]}'] if os.environ.get('ACCEPT_LANG') else []), f'http://127.0.0.1:{port}/']
+    cmd = [CHROME, '--use-mock-keychain', '--password-store=basic', '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check', f'--user-data-dir={prof}', *([f'--accept-lang={os.environ["ACCEPT_LANG"]}'] if os.environ.get('ACCEPT_LANG') else []), f'http://127.0.0.1:{port}/']
     xv = subprocess.Popen([os.environ.get('XVFB', 'Xvfb'), ':97', '-screen', '0', '800x600x24', '-nolisten', 'tcp'], stderr=subprocess.DEVNULL); time.sleep(1); env['DISPLAY'] = ':97'
     p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(40):

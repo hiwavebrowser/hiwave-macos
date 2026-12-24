@@ -5,8 +5,10 @@
 //! in comments are the standard's.
 
 use crate::foreign::{self, Namespace};
+use crate::open_elements::{class, Handle, Open, OpenElements};
 use crate::tokenizer::{content_state, Comment, TagAttrs, TextState, Token, Tokenizer};
 use crate::{ParseOptions, TreeSink};
+use std::hash::{BuildHasher, RandomState};
 
 /// Quirks mode for the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -79,77 +81,51 @@ enum Mode {
     AfterAfterFrameset,
 }
 
-/// Facts about an element that depend only on its name and namespace, looked
-/// up once when it is opened. `search` is not special in Chrome 148.
-mod class {
-    /// The "special" category (§13.2.4.2).
-    pub const SPECIAL: u8 = 1;
-    /// Ends the default scope.
-    pub const SCOPE: u8 = 2;
-    /// Closed by "generate implied end tags".
-    pub const IMPLIED_END: u8 = 4;
-    /// `table`, `tbody`, `tfoot`, `thead`, `tr`: content is foster-parented.
-    pub const TABLE: u8 = 8;
-    /// An HTML integration point.
-    pub const HTML_POINT: u8 = 16;
-    /// A MathML text integration point.
-    pub const MATH_TEXT_POINT: u8 = 32;
-}
-
-fn classify(name: &str, namespace: Namespace, html_annotation: bool) -> u8 {
+/// The `class` of an element. `search` is not special in Chrome 148.
+fn classify(name: &str, namespace: Namespace, html_annotation: bool) -> u16 {
     use class::*;
+    const FOREIGN: u16 = SPECIAL | SCOPE | ITEM_END;
     match namespace {
-        Namespace::Html => match name {
-            "applet" | "caption" | "html" | "td" | "th" | "marquee" | "object" | "select" | "template" => SPECIAL | SCOPE,
-            "table" => SPECIAL | SCOPE | TABLE,
-            "tbody" | "tfoot" | "thead" | "tr" => SPECIAL | TABLE,
-            "dd" | "dt" | "li" | "p" => SPECIAL | IMPLIED_END,
+        Namespace::Html => HTML | match name {
+            "caption" | "html" | "td" | "th" | "template" => SPECIAL | SCOPE | ITEM_END | MODE,
+            "applet" | "marquee" | "object" | "select" => SPECIAL | SCOPE | ITEM_END,
+            "table" => SPECIAL | SCOPE | ITEM_END | MODE | TABLE,
+            "tbody" | "tfoot" | "thead" | "tr" => SPECIAL | ITEM_END | MODE | TABLE,
+            "body" | "colgroup" | "frameset" | "head" => SPECIAL | ITEM_END | MODE,
+            "p" => SPECIAL | IMPLIED_END,
+            "dd" | "dt" | "li" => SPECIAL | ITEM_END | IMPLIED_END,
+            "address" | "div" => SPECIAL,
             "optgroup" | "option" | "rb" | "rp" | "rt" | "rtc" => IMPLIED_END,
-            "address" | "area" | "article" | "aside" | "base" | "basefont" | "bgsound" | "blockquote" | "body"
-            | "br" | "button" | "center" | "col" | "colgroup" | "details" | "dir" | "div" | "dl" | "embed"
-            | "fieldset" | "figcaption" | "figure" | "footer" | "form" | "frame" | "frameset" | "h1" | "h2" | "h3"
-            | "h4" | "h5" | "h6" | "head" | "header" | "hgroup" | "hr" | "iframe" | "img" | "input" | "keygen"
-            | "link" | "listing" | "main" | "menu" | "meta" | "nav" | "noembed" | "noframes" | "noscript" | "ol"
-            | "param" | "plaintext" | "pre" | "script" | "section" | "source" | "style" | "summary"
-            | "textarea" | "title" | "track" | "ul" | "wbr" | "xmp" => SPECIAL,
+            "area" | "article" | "aside" | "base" | "basefont" | "bgsound" | "blockquote" | "br" | "button" | "center"
+            | "col" | "details" | "dir" | "dl" | "embed" | "fieldset" | "figcaption" | "figure" | "footer" | "form"
+            | "frame" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hgroup" | "hr" | "iframe" | "img"
+            | "input" | "keygen" | "link" | "listing" | "main" | "menu" | "meta" | "nav" | "noembed" | "noframes"
+            | "noscript" | "ol" | "param" | "plaintext" | "pre" | "script" | "section" | "source" | "style"
+            | "summary" | "textarea" | "title" | "track" | "ul" | "wbr" | "xmp" => SPECIAL | ITEM_END,
             _ => 0,
         },
-        Namespace::Svg if foreign::is_svg_html_integration_point(name) => SPECIAL | SCOPE | HTML_POINT,
-        Namespace::MathMl if foreign::is_math_text_integration_point(name) => SPECIAL | SCOPE | MATH_TEXT_POINT,
-        Namespace::MathMl if name == "annotation-xml" => SPECIAL | SCOPE | if html_annotation { HTML_POINT } else { 0 },
+        Namespace::Svg if foreign::is_svg_html_integration_point(name) => FOREIGN | HTML_POINT,
+        Namespace::MathMl if foreign::is_math_text_integration_point(name) => FOREIGN | MATH_TEXT_POINT,
+        Namespace::MathMl if name == "annotation-xml" => FOREIGN | if html_annotation { HTML_POINT } else { 0 },
         _ => 0,
     }
 }
 
-/// An entry of the stack of open elements.
-#[derive(Clone)]
-struct Open<N> {
-    node: N,
-    name: String,
-    namespace: Namespace,
-    class: u8,
-    /// How many times over the adoption agency nested content in here.
-    wrapped: usize,
-}
-
-impl<N> Open<N> {
-    fn is(&self, name: &str) -> bool {
-        self.namespace == Namespace::Html && self.name == name
-    }
-
-    fn is_any(&self, names: &[&str]) -> bool {
-        self.namespace == Namespace::Html && names.contains(&self.name.as_str())
-    }
-
-    fn has(&self, class: u8) -> bool {
-        self.class & class != 0
-    }
-}
-
 /// An entry of the list of active formatting elements (§13.2.4.3).
-enum Formatting<N> {
+enum Formatting {
     Marker,
-    Element { node: N, name: String, attrs: Vec<(String, String)> },
+    Element(Listed),
+}
+
+struct Listed {
+    /// Its element, which may be closed.
+    element: Handle,
+    name: String,
+    attrs: Vec<(String, String)>,
+    /// Equal for equal names and attributes in any order.
+    hash: u64,
+    /// What a copy of it counts in `TreeBuilder::copies`.
+    weight: usize,
 }
 
 /// Where a node goes.
@@ -178,7 +154,38 @@ enum Scope {
 /// `kMaximumHTMLParserDOMTreeDepth`). A fragment's root counts.
 const MAX_OPEN: usize = 512;
 
+/// How deep an element or comment gets: where the one opened with `MAX_OPEN`
+/// open goes. An end tag can take an element off the
+/// stack and leave its content where it is, so without this the tree could be
+/// deeper than the stack nests. Chrome lets it.
+const MAX_DEPTH: usize = MAX_OPEN + 1;
+
+/// How many elements after the last marker the formatting list keeps: as many
+/// as the tree nests. Chrome keeps them all.
+const MAX_LISTED: usize = MAX_OPEN;
+
+/// What a parse may spend on copies of formatting elements, and what each
+/// token adds. A copy costs one, and more with long attributes. Chrome has no
+/// such bound: `<b>`s left open in one block are copied into every later one.
+const COPIES: usize = 1 << 16;
+const COPIES_A_TOKEN: usize = 16;
+
 const HEADINGS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6"];
+
+/// Count `n` steps through the open elements or the formatting list, in tests.
+#[inline(always)]
+fn step(n: usize) {
+    #[cfg(test)]
+    crate::work_tests::STEPS.with(|steps| steps.set(steps.get() + n as u64));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+fn sorted(attrs: &[(String, String)]) -> Vec<&(String, String)> {
+    let mut sorted: Vec<_> = attrs.iter().collect();
+    sorted.sort_unstable();
+    sorted
+}
 
 fn is_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{c}' | '\r' | ' ')
@@ -275,8 +282,15 @@ pub struct TreeBuilder<S: TreeSink> {
     mode: Mode,
     /// The mode "text" and "in table text" go back to.
     original_mode: Mode,
-    open: Vec<Open<S::NodeId>>,
-    active: Vec<Formatting<S::NodeId>>,
+    open: OpenElements<S::NodeId>,
+    /// The deepest an element was put, and how much deeper than it was put a
+    /// node can be since.
+    deepest: usize,
+    sunk: usize,
+    active: Vec<Formatting>,
+    /// What is left to spend on copies of formatting elements.
+    copies: usize,
+    hasher: RandomState,
     template_modes: Vec<Mode>,
     foster_parenting: bool,
     frameset_ok: bool,
@@ -292,7 +306,7 @@ pub struct TreeBuilder<S: TreeSink> {
     quirks_mode: QuirksMode,
     fragment: Option<FragmentContext>,
     head: Option<S::NodeId>,
-    form: Option<S::NodeId>,
+    form: Option<Handle>,
     scripting: bool,
     declarative_shadow_roots: bool,
     /// The state the start tag just processed puts the tokenizer in.
@@ -306,8 +320,12 @@ impl<S: TreeSink> TreeBuilder<S> {
             sink,
             mode: Mode::Initial,
             original_mode: Mode::InBody,
-            open: Vec::new(),
+            open: OpenElements::new(),
+            deepest: 0,
+            sunk: 0,
             active: Vec::new(),
+            copies: COPIES,
+            hasher: RandomState::new(),
             template_modes: Vec::new(),
             foster_parenting: false,
             frameset_ok: true,
@@ -331,13 +349,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         let mut builder = Self::new(sink, options);
         builder.quirks_mode = context.quirks;
         let root = builder.sink.document();
-        builder.open.push(Open {
-            node: root,
-            name: "html".to_string(),
-            namespace: Namespace::Html,
-            class: classify("html", Namespace::Html, false),
-            wrapped: 0,
-        });
+        builder.open.push(root, "html".to_string(), Namespace::Html, classify("html", Namespace::Html, false), 0);
         if context.namespace == Namespace::Html {
             builder.next_state = Some(content_state(&context.name, options.scripting));
             if context.name == "template" {
@@ -372,6 +384,7 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     /// One token from the tokenizer.
     fn accept(&mut self, mut token: Token) {
+        self.copies = self.copies.saturating_add(COPIES_A_TOKEN);
         if std::mem::take(&mut self.ignore_lf) {
             if let Token::Characters(text) = &mut token {
                 if text.starts_with('\n') {
@@ -436,7 +449,7 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     /// The adjusted current node (§13.2.4.2): the fragment's context element
     /// while only the root is open. Its namespace, name and class.
-    fn adjusted_current(&self) -> Option<(Namespace, &str, u8)> {
+    fn adjusted_current(&self) -> Option<(Namespace, &str, u16)> {
         if let (Some(context), true) = (&self.fragment, self.open.len() == 1) {
             let class = classify(&context.name, context.namespace, context.html_annotation);
             return Some((context.namespace, &context.name, class));
@@ -483,59 +496,47 @@ impl<S: TreeSink> TreeBuilder<S> {
         self.current().is_some_and(|e| e.is_any(names))
     }
 
-    fn index_of(&self, node: &S::NodeId) -> Option<usize> {
-        self.open.iter().rposition(|e| self.sink.same_node(&e.node, node))
-    }
-
-    /// Is an element that `target` takes in this scope (§13.2.4.2).
-    fn scoped(&self, scope: Scope, target: impl Fn(&Open<S::NodeId>) -> bool) -> bool {
-        for entry in self.open.iter().rev() {
-            if target(entry) {
-                return true;
-            }
-            let bounds = match scope {
-                Scope::Table => entry.is_any(&["html", "table", "template"]),
-                _ if entry.has(class::SCOPE) => true,
-                Scope::ListItem => entry.is_any(&["ol", "ul"]),
-                Scope::Button => entry.is("button"),
-                Scope::Default => false,
-            };
-            if bounds {
-                return false;
-            }
-        }
-        false
+    /// Is the open element at `target` in this scope (§13.2.4.2).
+    fn scoped(&self, scope: Scope, target: Option<usize>) -> bool {
+        let end = match scope {
+            Scope::Table => self.open.top_of(&["table", "template"]),
+            Scope::Default => self.open.top_in(class::SCOPE),
+            Scope::ListItem => self.open.top_in(class::SCOPE).max(self.open.top_of(&["ol", "ul"])),
+            Scope::Button => self.open.top_in(class::SCOPE).max(self.open.top_named("button")),
+        };
+        step(1);
+        target.is_some() && target >= end
     }
 
     fn in_scope(&self, name: &str) -> bool {
-        self.scoped(Scope::Default, |e| e.is(name))
+        self.scoped(Scope::Default, self.open.top_named(name))
     }
 
     fn in_table_scope(&self, name: &str) -> bool {
-        self.scoped(Scope::Table, |e| e.is(name))
+        self.scoped(Scope::Table, self.open.top_named(name))
+    }
+
+    fn p_in_button_scope(&self) -> bool {
+        let p = self.open.top_named("p");
+        p.is_some() && self.scoped(Scope::Button, p)
     }
 
     fn has_open_template(&self) -> bool {
-        self.open.iter().any(|e| e.is("template"))
+        self.open.top_named("template").is_some()
     }
 
     fn pop(&mut self) -> Option<Open<S::NodeId>> {
-        (!self.open.is_empty()).then(|| self.close(self.open.len() - 1))
+        self.close(self.open.top()?)
     }
 
-    /// Take the entry at `at` off the stack. How deep its content was wrapped
-    /// is now a fact about the content of the one below.
-    fn close(&mut self, at: usize) -> Open<S::NodeId> {
-        let entry = self.open.remove(at);
-        if let Some(below) = at.checked_sub(1).and_then(|i| self.open.get_mut(i)) {
-            below.wrapped = below.wrapped.max(entry.wrapped);
-        }
-        entry
+    fn close(&mut self, at: usize) -> Option<Open<S::NodeId>> {
+        step(1);
+        self.open.close(at)
     }
 
     /// Pop everything from `at` on.
     fn close_from(&mut self, at: usize) {
-        while self.open.len() > at {
+        while self.open.top() >= Some(at) {
             self.pop();
         }
     }
@@ -584,7 +585,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn close_p_in_button_scope(&mut self) {
-        if self.scoped(Scope::Button, |e| e.is("p")) {
+        if self.p_in_button_scope() {
             self.close_p();
         }
     }
@@ -602,71 +603,74 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn appropriate_mode(&self) -> Mode {
-        for (i, entry) in self.open.iter().enumerate().rev() {
-            let last = i == 0;
-            let (name, namespace) = match &self.fragment {
-                Some(context) if last => (context.name.as_str(), context.namespace),
-                _ => (entry.name.as_str(), entry.namespace),
-            };
-            if namespace == Namespace::Html {
-                match name {
-                    "td" | "th" if !last => return Mode::InCell,
-                    "tr" => return Mode::InRow,
-                    "tbody" | "thead" | "tfoot" => return Mode::InTableBody,
-                    "caption" => return Mode::InCaption,
-                    "colgroup" => return Mode::InColumnGroup,
-                    "table" => return Mode::InTable,
-                    "template" => return self.template_modes.last().copied().unwrap_or(Mode::InTemplate),
-                    "head" if !last => return Mode::InHead,
-                    "body" => return Mode::InBody,
-                    "frameset" => return Mode::InFrameset,
-                    "html" if self.head.is_none() => return Mode::BeforeHead,
-                    "html" => return Mode::AfterHead,
-                    _ => {}
-                }
-            }
+        let Some(at) = self.open.top_in(class::MODE) else { return Mode::InBody };
+        // Nothing but the root is left: the fragment's context stands for it.
+        let last = at == 0;
+        let name = match (&self.fragment, self.open.get(at)) {
+            (Some(context), _) if last && context.namespace != Namespace::Html => return Mode::InBody,
+            (Some(context), _) if last => context.name.as_str(),
+            (_, Some(entry)) => entry.name.as_str(),
+            (_, None) => return Mode::InBody,
+        };
+        match name {
+            "td" | "th" if !last => Mode::InCell,
+            "tr" => Mode::InRow,
+            "tbody" | "thead" | "tfoot" => Mode::InTableBody,
+            "caption" => Mode::InCaption,
+            "colgroup" => Mode::InColumnGroup,
+            "table" => Mode::InTable,
+            "template" => self.template_modes.last().copied().unwrap_or(Mode::InTemplate),
+            "head" if !last => Mode::InHead,
+            "frameset" => Mode::InFrameset,
+            "html" if self.head.is_none() => Mode::BeforeHead,
+            "html" => Mode::AfterHead,
+            _ => Mode::InBody,
         }
-        Mode::InBody
     }
 
     // ---- Inserting nodes (§13.2.6.1) ----
 
     /// The appropriate place for inserting a node, with an override target
-    /// given by its index on the stack.
-    fn place_in(&self, target: usize) -> Place<S::NodeId> {
-        let entry = &self.open[target];
-        if !(self.foster_parenting && entry.has(class::TABLE)) {
-            return Place::LastChildOf(entry.node.clone());
+    /// given by its place on the stack, and how deep the node then is.
+    fn place_in(&self, target: usize) -> Option<(Place<S::NodeId>, usize)> {
+        step(1);
+        let inside = |at: usize| self.open.get(at).map(|e| (Place::LastChildOf(e.node.clone()), e.depth + 1));
+        if !(self.foster_parenting && self.open.get(target)?.has(class::TABLE)) {
+            return inside(target);
         }
-        let template = self.open.iter().rposition(|e| e.is("template"));
-        let table = self.open.iter().rposition(|e| e.is("table"));
+        let template = self.open.top_named("template");
+        let table = self.open.top_named("table");
         match (template, table) {
-            (Some(template), table) if table.is_none_or(|table| template > table) => {
-                Place::LastChildOf(self.open[template].node.clone())
+            (Some(template), table) if Some(template) > table => inside(template),
+            (_, Some(table)) => {
+                let entry = self.open.get(table)?;
+                if self.sink.parent(&entry.node).is_some() {
+                    return Some((Place::Before(entry.node.clone()), entry.depth));
+                }
+                inside(self.open.below(table).unwrap_or(0))
             }
-            (_, Some(table)) if self.sink.parent(&self.open[table].node).is_some() => {
-                Place::Before(self.open[table].node.clone())
-            }
-            (_, Some(table)) if table > 0 => Place::LastChildOf(self.open[table - 1].node.clone()),
-            _ => Place::LastChildOf(self.open[0].node.clone()),
+            _ => inside(0),
         }
     }
 
-    fn place(&self) -> Place<S::NodeId> {
-        self.place_in(self.open.len() - 1)
+    fn place(&self) -> Option<(Place<S::NodeId>, usize)> {
+        self.place_in(self.open.top()?)
     }
 
     /// Where a new element or comment goes: with more than `MAX_OPEN` elements
     /// open, beside the element it would have gone into. It is still opened,
     /// so the tree gets no deeper. Text, and what is foster-parented, is not
     /// moved.
-    fn place_for_node(&self) -> Place<S::NodeId> {
-        match self.place() {
-            Place::LastChildOf(parent) if self.open.len() > MAX_OPEN => {
-                Place::LastChildOf(self.sink.parent(&parent).unwrap_or(parent))
+    fn place_for_node(&self) -> Option<(Place<S::NodeId>, usize)> {
+        let (place, depth) = self.place()?;
+        if let Place::LastChildOf(parent) = &place {
+            if self.open.len() > MAX_OPEN || depth + self.sunk > MAX_DEPTH {
+                if let Some(above) = self.sink.parent(parent) {
+                    return Some((Place::LastChildOf(above), depth - 1));
+                }
             }
-            place => place,
         }
+        Some((place, depth))
     }
 
     fn put(&mut self, place: Place<S::NodeId>, node: S::NodeId) {
@@ -678,10 +682,10 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn insert_text(&mut self, text: &str) {
-        if text.is_empty() || self.open.is_empty() {
+        if text.is_empty() {
             return;
         }
-        let place = self.place();
+        let Some((place, _)) = self.place() else { return };
         let same = match (&self.text_place, &place) {
             (Some(Place::LastChildOf(a)), Place::LastChildOf(b)) | (Some(Place::Before(a)), Place::Before(b)) => {
                 self.sink.same_node(a, b)
@@ -706,7 +710,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn insert_comment(&mut self, comment: Comment) {
-        let place = self.place_for_node();
+        let Some((place, _)) = self.place_for_node() else { return };
         let comment = self.make_comment(comment);
         self.put(place, comment);
     }
@@ -721,31 +725,39 @@ impl<S: TreeSink> TreeBuilder<S> {
         self.comment_in(document, comment);
     }
 
-    /// Insert an element without opening it.
-    fn insert_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> S::NodeId {
+    /// Insert an element without opening it. Its node, and how deep it is.
+    fn insert_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> (S::NodeId, usize) {
         let place = self.place_for_node();
         let node = self.sink.create_element(name, namespace, attrs);
+        let Some((place, depth)) = place else { return (node, 0) };
         self.put(place, node.clone());
-        node
+        (node, depth)
     }
 
-    fn open_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> S::NodeId {
+    fn open_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> Handle {
         let html_annotation = namespace == Namespace::MathMl
             && name == "annotation-xml"
             && attrs.iter().any(|(n, v)| n == "encoding" && foreign::is_html_annotation_encoding(v));
         let class = classify(&name, namespace, html_annotation);
-        let node = self.insert_element(name.clone(), namespace, attrs);
-        self.open.push(Open { node: node.clone(), name, namespace, class, wrapped: 0 });
-        node
+        let (node, depth) = self.insert_element(name.clone(), namespace, attrs);
+        self.deepest = self.deepest.max(depth);
+        self.open.push(node, name, namespace, class, depth)
     }
 
     /// "Insert an HTML element for the token".
-    fn insert_html(&mut self, tag: Tag) -> S::NodeId {
+    fn insert_html(&mut self, tag: Tag) -> Handle {
         self.open_element(tag.name, Namespace::Html, tag.attrs.into_vec())
     }
 
-    fn insert_implied(&mut self, name: &str) -> S::NodeId {
+    fn insert_implied(&mut self, name: &str) -> Handle {
         self.open_element(name.to_string(), Namespace::Html, Vec::new())
+    }
+
+    /// Open the head and remember it.
+    fn insert_head(&mut self, attrs: Vec<(String, String)>) {
+        let head = self.open_element("head".to_string(), Namespace::Html, attrs);
+        self.head = self.open.get(head.at).map(|e| e.node.clone());
+        self.mode = Mode::InHead;
     }
 
     /// Insert an element and pop it at once.
@@ -767,45 +779,91 @@ impl<S: TreeSink> TreeBuilder<S> {
     fn push_formatting(&mut self, tag: Tag) {
         let name = tag.name.clone();
         let attrs = tag.attrs.clone().into_vec();
-        let node = self.insert_html(tag);
+        let element = self.insert_html(tag);
+        let hash = self.hasher.hash_one((&name, sorted(&attrs)));
+        let bytes: usize = attrs.iter().map(|(n, v)| n.len() + v.len()).sum();
+        let weight = 1 + attrs.len() + bytes / 64;
         // The Noah's Ark clause: at most three alike after the last marker.
-        let mut alike = 0;
-        let mut earliest = None;
+        let (mut alike, mut listed) = (0, 0);
+        let (mut third, mut first) = (None, None);
         for (i, entry) in self.active.iter().enumerate().rev() {
-            match entry {
-                Formatting::Marker => break,
-                Formatting::Element { name: n, attrs: a, .. } => {
-                    if *n == name && a.len() == attrs.len() && attrs.iter().all(|x| a.contains(x)) {
-                        alike += 1;
-                        earliest = Some(i);
-                    }
-                }
+            step(1);
+            let Formatting::Element(entry) = entry else { break };
+            listed += 1;
+            first = Some(i);
+            if entry.hash == hash && entry.name == name && sorted(&entry.attrs) == sorted(&attrs) {
+                alike += 1;
+                third = Some(i);
             }
         }
-        if let (true, Some(i)) = (alike >= 3, earliest) {
-            self.active.remove(i);
+        if let (true, Some(i)) = (alike >= 3, third) {
+            self.unlist(i);
+        } else if let (true, Some(i)) = (listed >= MAX_LISTED, first) {
+            self.unlist(i);
         }
-        self.active.push(Formatting::Element { node, name, attrs });
+        self.set_listed(element, true);
+        self.active.push(Formatting::Element(Listed { element, name, attrs, hash, weight }));
+    }
+
+    fn set_listed(&mut self, element: Handle, listed: bool) {
+        if let Some(entry) = self.open.find(element).and_then(|at| self.open.get_mut(at)) {
+            entry.listed = listed;
+        }
+    }
+
+    /// Take the entry at `i` off the formatting list.
+    fn unlist(&mut self, i: usize) {
+        if let Formatting::Element(entry) = self.active.remove(i) {
+            self.set_listed(entry.element, false);
+        }
+    }
+
+    /// Close the element at `at` and take it off the formatting list.
+    fn end_listed(&mut self, at: usize) {
+        let listed = self.open.get(at).filter(|e| e.listed).map(|e| e.handle(at));
+        if let Some(i) = listed.and_then(|element| self.active_index_of(element)) {
+            self.unlist(i);
+        }
+        self.close(at);
     }
 
     fn clear_active_to_marker(&mut self) {
         while let Some(entry) = self.active.pop() {
-            if matches!(entry, Formatting::Marker) {
-                break;
+            match entry {
+                Formatting::Marker => break,
+                Formatting::Element(entry) => self.set_listed(entry.element, false),
             }
         }
     }
 
-    fn active_index_of(&self, node: &S::NodeId) -> Option<usize> {
-        self.active.iter().rposition(|e| matches!(e, Formatting::Element { node: n, .. } if self.sink.same_node(n, node)))
+    fn listed(&self, i: usize) -> Option<&Listed> {
+        match self.active.get(i) {
+            Some(Formatting::Element(entry)) => Some(entry),
+            _ => None,
+        }
+    }
+
+    /// Where `element` is in the formatting list after the last marker. What
+    /// is asked for is a formatting element found there, or open above one.
+    fn active_index_of(&self, element: Handle) -> Option<usize> {
+        for (i, entry) in self.active.iter().enumerate().rev() {
+            step(1);
+            match entry {
+                Formatting::Marker => return None,
+                Formatting::Element(entry) if entry.element.same(element) => return Some(i),
+                _ => {}
+            }
+        }
+        None
     }
 
     /// The last active element named `name` after the last marker.
     fn active_named(&self, name: &str) -> Option<usize> {
         for (i, entry) in self.active.iter().enumerate().rev() {
+            step(1);
             match entry {
                 Formatting::Marker => return None,
-                Formatting::Element { name: n, .. } if n == name => return Some(i),
+                Formatting::Element(entry) if entry.name == name => return Some(i),
                 _ => {}
             }
         }
@@ -813,27 +871,67 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn reconstruct_active_formatting(&mut self) {
-        let is_open = |b: &Self, i: usize| match &b.active[i] {
-            Formatting::Marker => true,
-            Formatting::Element { node, .. } => b.index_of(node).is_some(),
-        };
         let mut from = self.active.len();
-        while from > 0 && !is_open(self, from - 1) {
+        let mut weight = 0;
+        while let Some(entry) = from.checked_sub(1).and_then(|i| self.listed(i)) {
+            step(1);
+            if self.open.find(entry.element).is_some() {
+                break;
+            }
+            weight += entry.weight;
             from -= 1;
         }
+        if weight > self.copies {
+            self.active.truncate(from);
+            return;
+        }
+        self.copies -= weight;
         for i in from..self.active.len() {
-            let Formatting::Element { name, attrs, .. } = &self.active[i] else { continue };
-            let (name, attrs) = (name.clone(), attrs.clone());
-            let new = self.open_element(name, Namespace::Html, attrs);
-            if let Formatting::Element { node, .. } = &mut self.active[i] {
-                *node = new;
+            let Some(entry) = self.listed(i) else { continue };
+            let element = self.open_element(entry.name.clone(), Namespace::Html, entry.attrs.clone());
+            self.set_listed(element, true);
+            if let Formatting::Element(entry) = &mut self.active[i] {
+                entry.element = element;
             }
+        }
+    }
+
+    /// Pay for a copy of the formatting element at `i`, if there is enough.
+    fn copy_of(&mut self, i: usize) -> Option<(String, Vec<(String, String)>)> {
+        let entry = self.listed(i)?;
+        let left = self.copies.checked_sub(entry.weight)?;
+        let copy = (entry.name.clone(), entry.attrs.clone());
+        self.copies = left;
+        Some(copy)
+    }
+
+    /// How much deeper than now the content of `furthest` can be once the
+    /// adoption agency has moved it to `depth`, `None` for past the bound.
+    fn sinks(&self, element_at: usize, furthest_at: usize, depth: usize) -> Option<usize> {
+        // At most three elements between the two stay between them.
+        let mut between = 0;
+        let mut at = self.open.above(element_at);
+        while at != Some(furthest_at) && between < 3 {
+            between += 1;
+            at = at.and_then(|at| self.open.above(at));
+        }
+        let content = depth + between + 1;
+        let sinks = content.saturating_sub(self.open.get(furthest_at)?.depth);
+        (self.deepest.max(content) + self.sunk + sinks <= MAX_DEPTH || sinks == 0).then_some(sinks)
+    }
+
+    /// Put a copy in the place of the open element at `at`, the formatting
+    /// element at `i`.
+    fn replace(&mut self, at: usize, copy: S::NodeId, i: usize) {
+        let handle = self.open.replace(at, copy);
+        if let (Some(handle), Some(Formatting::Element(entry))) = (handle, self.active.get_mut(i)) {
+            entry.element = handle;
         }
     }
 
     /// The adoption agency algorithm (§13.2.6.4.7) for an end tag `subject`.
     fn adoption_agency(&mut self, subject: &str) {
-        if self.current().is_some_and(|e| e.is(subject) && self.active_index_of(&e.node).is_none()) {
+        if self.current().is_some_and(|e| e.is(subject) && !e.listed) {
             self.pop();
             return;
         }
@@ -842,89 +940,108 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.any_other_end_tag(subject);
                 return;
             };
-            let Formatting::Element { node: element, name, attrs } = &self.active[formatting] else { return };
-            let (element, name, attrs) = (element.clone(), name.clone(), attrs.clone());
-            let Some(element_at) = self.index_of(&element) else {
-                self.active.remove(formatting);
+            let Some(element_at) = self.listed(formatting).and_then(|e| self.open.find(e.element)) else {
+                self.unlist(formatting);
                 return;
             };
             // Not in scope: something above it bounds the scope.
-            if self.open[element_at + 1..].iter().any(|e| e.has(class::SCOPE)) {
+            if self.open.top_in(class::SCOPE) > Some(element_at) {
                 return;
             }
-            let Some(furthest_at) = (element_at + 1..self.open.len()).find(|i| self.open[*i].has(class::SPECIAL)) else {
+            if self.open.top_in(class::SPECIAL) < Some(element_at) {
                 self.close_from(element_at);
-                self.active.remove(formatting);
+                self.unlist(formatting);
                 return;
-            };
-            self.flush_text();
-            let furthest = self.open[furthest_at].node.clone();
-            let mut bookmark = formatting;
-            let mut last = furthest.clone();
-            let wrapped = self.open[furthest_at].wrapped;
-            let mut at = furthest_at;
-            let mut inner = 0;
-            loop {
-                inner += 1;
-                at -= 1;
-                if at == element_at {
-                    break;
-                }
-                let mut listed = self.active_index_of(&self.open[at].node);
-                if let (true, Some(i)) = (inner > 3, listed) {
-                    self.active.remove(i);
-                    if i < bookmark {
-                        bookmark -= 1;
-                    }
-                    listed = None;
-                }
-                let Some(i) = listed else {
-                    self.close(at);
-                    continue;
-                };
-                let Formatting::Element { node, name, attrs } = &mut self.active[i] else { continue };
-                let clone = self.sink.create_element(name.clone(), Namespace::Html, attrs.clone());
-                *node = clone.clone();
-                self.open[at].node = clone.clone();
-                if self.sink.same_node(&last, &furthest) {
-                    bookmark = i + 1;
-                }
-                self.sink.detach(&last);
-                self.sink.append(&clone, last);
-                last = clone;
             }
-            self.sink.detach(&last);
-            let place = self.place_in(element_at - 1);
-            self.put(place, last);
-            // The clone nests the content of the furthest block one deeper:
-            // past the bound the element just ends.
-            if wrapped >= MAX_OPEN {
-                if let Some(i) = self.active_index_of(&element) {
-                    self.active.remove(i);
-                }
-                self.close(element_at);
-                continue;
-            }
-            if let Some(i) = self.index_of(&furthest) {
-                self.open[i].wrapped += 1;
-            }
-            let clone = self.sink.create_element(name.clone(), Namespace::Html, attrs.clone());
-            self.sink.reparent_children(&furthest, &clone);
-            self.sink.append(&furthest, clone.clone());
-            if let Some(i) = self.active_index_of(&element) {
-                self.active.remove(i);
-                if i < bookmark {
-                    bookmark -= 1;
-                }
-            }
-            let bookmark = bookmark.min(self.active.len());
-            self.active.insert(bookmark, Formatting::Element { node: clone.clone(), name: name.clone(), attrs });
-            let mut entry = self.close(element_at);
-            entry.node = clone;
-            if let Some(furthest_at) = self.index_of(&furthest) {
-                self.open.insert(furthest_at + 1, entry);
+            if !self.adopt(formatting, element_at) {
+                return;
             }
         }
+    }
+
+    /// One pass of the agency's outer loop, for the formatting element at
+    /// `element_at` with a special element above it.
+    fn adopt(&mut self, mut formatting: usize, element_at: usize) -> bool {
+        let mut above = self.open.above(element_at);
+        while let Some(at) = above.filter(|at| self.open.get(*at).is_some_and(|e| !e.has(class::SPECIAL))) {
+            step(1);
+            above = self.open.above(at);
+        }
+        let (Some(furthest_at), Some(ancestor)) = (above, self.open.below(element_at)) else { return false };
+        let Some((place, depth)) = self.place_in(ancestor) else { return false };
+        let sinks = self.sinks(element_at, furthest_at, depth);
+        let copy = if sinks.is_some() { self.copy_of(formatting) } else { None };
+        let (Some(sinks), Some((name, attrs))) = (sinks, copy) else {
+            // Past a bound the element just ends, and with it those between
+            // the two: the next end tag would walk past them again.
+            self.unlist(formatting);
+            let mut at = Some(element_at);
+            while let Some(here) = at.filter(|at| *at != furthest_at) {
+                at = self.open.above(here);
+                self.end_listed(here);
+            }
+            return true;
+        };
+        self.sunk += sinks;
+        self.flush_text();
+        let Some(furthest) = self.open.get(furthest_at).map(|e| e.node.clone()) else { return false };
+        let mut bookmark = formatting;
+        let mut last = furthest.clone();
+        let mut next = self.open.below(furthest_at);
+        let mut inner = 0;
+        while let Some(at) = next.filter(|at| *at != element_at) {
+            inner += 1;
+            next = self.open.below(at);
+            let Some(entry) = self.open.get(at) else { break };
+            let listed = if entry.listed { self.active_index_of(entry.handle(at)) } else { None };
+            let copy = if inner > 3 { None } else { listed.and_then(|i| self.copy_of(i)) };
+            let (Some(i), Some((name, attrs))) = (listed, copy) else {
+                if let Some(i) = listed {
+                    self.unlist(i);
+                    bookmark -= usize::from(i < bookmark);
+                    formatting -= usize::from(i < formatting);
+                }
+                self.close(at);
+                continue;
+            };
+            let clone = self.sink.create_element(name, Namespace::Html, attrs);
+            self.replace(at, clone.clone(), i);
+            if self.sink.same_node(&last, &furthest) {
+                bookmark = i + 1;
+            }
+            self.sink.detach(&last);
+            self.sink.append(&clone, last);
+            last = clone;
+        }
+        self.sink.detach(&last);
+        self.put(place, last);
+        let clone = self.sink.create_element(name, Namespace::Html, attrs);
+        self.sink.reparent_children(&furthest, &clone);
+        self.sink.append(&furthest, clone.clone());
+        self.replace(element_at, clone, formatting);
+
+        // In the list the clone goes to the bookmark, on the stack to just
+        // above the furthest block.
+        let places = self.open.move_above(element_at, furthest_at);
+        for (i, at) in places.iter().enumerate() {
+            step(1);
+            let Some(entry) = self.open.get_mut(*at) else { continue };
+            entry.depth = depth + i;
+            self.deepest = self.deepest.max(entry.depth);
+            let handle = entry.handle(*at);
+            if self.form.is_some_and(|form| form.same(handle)) {
+                self.form = Some(handle);
+            }
+            if entry.listed {
+                if let Some(Formatting::Element(entry)) = self.active_index_of(handle).map(|i| &mut self.active[i]) {
+                    entry.element = handle;
+                }
+            }
+        }
+        let entry = self.active.remove(formatting);
+        bookmark -= usize::from(formatting < bookmark);
+        self.active.insert(bookmark.min(self.active.len()), entry);
+        true
     }
 
     // ---- The insertion modes (§13.2.6.4) ----
@@ -962,8 +1079,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         let node = self.sink.create_element("html".to_string(), Namespace::Html, attrs);
         let document = self.sink.document();
         self.put(Place::LastChildOf(document), node.clone());
-        let class = classify("html", Namespace::Html, false);
-        self.open.push(Open { node, name: "html".to_string(), namespace: Namespace::Html, class, wrapped: 0 });
+        self.open.push(node, "html".to_string(), Namespace::Html, classify("html", Namespace::Html, false), 1);
         self.mode = Mode::BeforeHead;
     }
 
@@ -988,11 +1104,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             Token::Doctype { .. } => return,
             Token::Comment(data) => return self.insert_comment(data),
             Token::StartTag { ref name, .. } if name == "html" => return self.in_body(token),
-            Token::StartTag { name, attrs, self_closing } if name == "head" => {
-                self.head = Some(self.insert_html(Tag { name, attrs, self_closing }));
-                self.mode = Mode::InHead;
-                return;
-            }
+            Token::StartTag { name, attrs, .. } if name == "head" => return self.insert_head(attrs.into_vec()),
             Token::EndTag { name } if !matches!(name.as_str(), "head" | "body" | "html" | "br") => return,
             Token::Characters(text) => match split_space(&text) {
                 (_, "") => return,
@@ -1000,8 +1112,8 @@ impl<S: TreeSink> TreeBuilder<S> {
             },
             token => token,
         };
-        self.head = Some(self.insert_implied("head"));
-        self.again_in(Mode::InHead, token);
+        self.insert_head(Vec::new());
+        self.process(token);
     }
 
     /// Insert the whitespace `text` starts with. The rest, if any.
@@ -1039,9 +1151,10 @@ impl<S: TreeSink> TreeBuilder<S> {
                         match self.declarative_shadow_root(&tag) {
                             // The shadow root stands for the template's
                             // content: what follows goes into it.
-                            Some(root) => {
+                            Some((root, depth)) => {
                                 let class = classify("template", Namespace::Html, false);
-                                self.open.push(Open { node: root, name: tag.name, namespace: Namespace::Html, class, wrapped: 0 });
+                                self.deepest = self.deepest.max(depth);
+                                self.open.push(root, tag.name, Namespace::Html, class, depth);
                             }
                             None => {
                                 self.insert_html(tag);
@@ -1077,17 +1190,22 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     /// §13.2.6.4.4: the shadow root of a `<template shadowrootmode>` that is
-    /// a child of an element of this parse.
-    fn declarative_shadow_root(&mut self, tag: &Tag) -> Option<S::NodeId> {
+    /// a child of an element of this parse, and how deep it is.
+    fn declarative_shadow_root(&mut self, tag: &Tag) -> Option<(S::NodeId, usize)> {
         let mode = tag.attrs.get("shadowrootmode")?;
         let valid = mode.eq_ignore_ascii_case("open") || mode.eq_ignore_ascii_case("closed");
-        // A shadow root has no parent to go beside: none past the bound.
-        if !self.declarative_shadow_roots || !valid || !(2..=MAX_OPEN).contains(&self.open.len()) {
+        // The root itself is not a host.
+        if !self.declarative_shadow_roots || !valid || self.open.len() < 2 {
+            return None;
+        }
+        let (host, depth) = self.current().map(|e| (e.node.clone(), e.depth + 1))?;
+        // Content past the bound goes beside its parent, and a shadow root has
+        // nothing beside it: the first element in one must be within the bound.
+        if self.open.len() >= MAX_OPEN || depth + self.sunk >= MAX_DEPTH {
             return None;
         }
         self.flush_text();
-        let host = self.current()?.node.clone();
-        self.sink.attach_declarative_shadow(&host, &tag.attrs)
+        Some((self.sink.attach_declarative_shadow(&host, &tag.attrs)?, depth))
     }
 
     /// The `</template>` steps, with a template open.
@@ -1164,15 +1282,9 @@ impl<S: TreeSink> TreeBuilder<S> {
                 match (in_head, self.head.clone()) {
                     (true, Some(head)) => {
                         let class = classify("head", Namespace::Html, false);
-                        self.open.push(Open {
-                            node: head.clone(),
-                            name: "head".to_string(),
-                            namespace: Namespace::Html,
-                            class,
-                            wrapped: 0,
-                        });
+                        let head = self.open.push(head, "head".to_string(), Namespace::Html, class, 2);
                         self.in_head(token);
-                        if let Some(at) = self.index_of(&head) {
+                        if let Some(at) = self.open.find(head) {
                             self.close(at);
                         }
                         return;
@@ -1224,8 +1336,9 @@ impl<S: TreeSink> TreeBuilder<S> {
         match tag.name.as_str() {
             "html" => {
                 if self.fragment.is_none() && !self.has_open_template() {
-                    let root = self.open[0].node.clone();
-                    self.sink.add_attrs_if_missing(&root, tag.attrs.into_vec());
+                    if let Some(root) = self.open.root() {
+                        self.sink.add_attrs_if_missing(&root.node, tag.attrs.into_vec());
+                    }
                 }
             }
             "base" | "basefont" | "bgsound" | "link" | "meta" | "noframes" | "script" | "style" | "template" | "title" => {
@@ -1233,16 +1346,18 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.in_head(Token::StartTag { name, attrs, self_closing });
             }
             "body" => {
-                if self.open.get(1).is_some_and(|e| e.is("body")) && !self.has_open_template() {
+                if self.has_open_template() {
+                    return;
+                }
+                if let Some(body) = self.open.second().filter(|e| e.is("body")) {
                     self.frameset_ok = false;
-                    let body = self.open[1].node.clone();
-                    self.sink.add_attrs_if_missing(&body, tag.attrs.into_vec());
+                    self.sink.add_attrs_if_missing(&body.node, tag.attrs.into_vec());
                 }
             }
             "frameset" => {
-                if self.frameset_ok && self.open.get(1).is_some_and(|e| e.is("body")) {
+                let body = self.open.second().filter(|e| self.frameset_ok && e.is("body")).map(|e| e.node.clone());
+                if let Some(body) = body {
                     self.flush_text();
-                    let body = self.open[1].node.clone();
                     self.sink.detach(&body);
                     self.close_from(1);
                     self.insert_html(tag);
@@ -1296,6 +1411,14 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.insert_html(tag);
                 self.next_state = Some(TextState::PlainText);
             }
+            _ => self.start_inline(tag),
+        }
+    }
+
+    /// The rest of the start tags "in body": most first reopen the formatting
+    /// elements.
+    fn start_inline(&mut self, tag: Tag) {
+        match tag.name.as_str() {
             "button" => {
                 if self.in_scope("button") {
                     self.generate_implied_end_tags("");
@@ -1306,15 +1429,13 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.frameset_ok = false;
             }
             "a" => {
-                if let Some(i) = self.active_named("a") {
-                    let Formatting::Element { node, .. } = &self.active[i] else { return };
-                    let node = node.clone();
+                if let Some(a) = self.active_named("a").and_then(|i| self.listed(i)).map(|e| e.element) {
                     self.adoption_agency("a");
-                    if let Some(i) = self.active_index_of(&node) {
-                        self.active.remove(i);
+                    if let Some(i) = self.active_index_of(a) {
+                        self.unlist(i);
                     }
-                    if let Some(i) = self.index_of(&node) {
-                        self.close(i);
+                    if let Some(at) = self.open.find(a) {
+                        self.close(at);
                     }
                 }
                 self.reconstruct_active_formatting();
@@ -1442,17 +1563,13 @@ impl<S: TreeSink> TreeBuilder<S> {
     /// The loop of the `li` and `dd`/`dt` start tags: close an open item of
     /// the same list.
     fn close_list_item(&mut self, names: &[&str]) {
-        for i in (0..self.open.len()).rev() {
-            let entry = &self.open[i];
-            if entry.is_any(names) {
-                let name = entry.name.clone();
-                self.generate_implied_end_tags(&name);
-                self.pop_through(&name);
-                return;
-            }
-            if entry.has(class::SPECIAL) && !entry.is_any(&["address", "div", "p"]) {
-                return;
-            }
+        let item = self.open.top_of(names);
+        if item < self.open.top_in(class::ITEM_END) {
+            return;
+        }
+        if let Some(name) = item.and_then(|at| self.open.get(at)).map(|e| e.name.clone()) {
+            self.generate_implied_end_tags(&name);
+            self.pop_through(&name);
         }
     }
 
@@ -1484,23 +1601,21 @@ impl<S: TreeSink> TreeBuilder<S> {
                     return;
                 }
                 let Some(form) = self.form.take() else { return };
-                let Some(at) = self.index_of(&form) else { return };
-                if self.open[at + 1..].iter().any(|e| e.has(class::SCOPE)) {
+                let Some(at) = self.open.find(form) else { return };
+                if self.open.top_in(class::SCOPE) > Some(at) {
                     return;
                 }
                 self.generate_implied_end_tags("");
-                if at < self.open.len() {
-                    self.close(at);
-                }
+                self.close(at);
             }
             "p" => {
-                if !self.scoped(Scope::Button, |e| e.is("p")) {
+                if !self.p_in_button_scope() {
                     self.insert_implied("p");
                 }
                 self.close_p();
             }
             "li" => {
-                if self.scoped(Scope::ListItem, |e| e.is("li")) {
+                if self.scoped(Scope::ListItem, self.open.top_named("li")) {
                     self.generate_implied_end_tags("li");
                     self.pop_through("li");
                 }
@@ -1512,7 +1627,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                 }
             }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                if self.scoped(Scope::Default, |e| e.is_any(HEADINGS)) {
+                if self.scoped(Scope::Default, self.open.top_of(HEADINGS)) {
                     self.generate_implied_end_tags("");
                     self.pop_through_any(HEADINGS);
                 }
@@ -1537,15 +1652,11 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn any_other_end_tag(&mut self, name: &str) {
-        for i in (0..self.open.len()).rev() {
-            if self.open[i].is(name) {
-                self.generate_implied_end_tags(name);
-                self.close_from(i);
-                return;
-            }
-            if self.open[i].has(class::SPECIAL) {
-                return;
-            }
+        step(1);
+        let Some(at) = self.open.top_named(name) else { return };
+        if Some(at) >= self.open.top_in(class::SPECIAL) {
+            self.generate_implied_end_tags(name);
+            self.close_from(at);
         }
     }
 
@@ -1773,7 +1884,7 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     /// Close the open table section and process the token "in table".
     fn close_table_body(&mut self, token: Token) {
-        if self.scoped(Scope::Table, |e| e.is_any(&["tbody", "thead", "tfoot"])) {
+        if self.scoped(Scope::Table, self.open.top_of(&["tbody", "thead", "tfoot"])) {
             self.clear_back_to_table_body();
             self.pop();
             self.again_in(Mode::InTable, token);
@@ -1849,7 +1960,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                     "caption" | "col" | "colgroup" | "tbody" | "td" | "tfoot" | "th" | "thead" | "tr"
                 ) =>
             {
-                if self.scoped(Scope::Table, |e| e.is_any(&["td", "th"])) {
+                if self.scoped(Scope::Table, self.open.top_of(&["td", "th"])) {
                     self.close_cell();
                     self.process(token);
                 }
@@ -1883,8 +1994,11 @@ impl<S: TreeSink> TreeBuilder<S> {
                 }
             }
             Token::Eof => {
+                // Each mode a template leaves to comes back here for the next.
                 if self.has_open_template() {
-                    self.close_template();
+                    while self.has_open_template() {
+                        self.close_template();
+                    }
                     self.process(token);
                 }
             }
@@ -1894,8 +2008,10 @@ impl<S: TreeSink> TreeBuilder<S> {
     fn after_body(&mut self, token: Token) {
         let token = match token {
             Token::Comment(data) => {
-                let root = self.open[0].node.clone();
-                return self.comment_in(root, data);
+                if let Some(root) = self.open.root().map(|e| e.node.clone()) {
+                    self.comment_in(root, data);
+                }
+                return;
             }
             token => token,
         };
@@ -2038,18 +2154,12 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.leave_foreign_content(Token::EndTag { name });
             }
             Token::EndTag { name } => {
-                for i in (1..self.open.len()).rev() {
-                    if self.open[i].namespace == Namespace::Html {
-                        return self.process_in(self.mode, Token::EndTag { name });
-                    }
-                    if self.open[i].name.eq_ignore_ascii_case(&name) {
-                        self.close_from(i);
-                        return;
-                    }
-                }
-                // Down to a fragment's root, which is an HTML element.
-                if self.open.len() > 1 {
-                    self.process_in(self.mode, Token::EndTag { name });
+                step(1);
+                match self.open.top_foreign(&name) {
+                    Some(at) if Some(at) > self.open.top_in(class::HTML) => self.close_from(at),
+                    // Down to a fragment's root, which is an HTML element.
+                    _ if self.open.len() > 1 => self.process_in(self.mode, Token::EndTag { name }),
+                    _ => {}
                 }
             }
         }

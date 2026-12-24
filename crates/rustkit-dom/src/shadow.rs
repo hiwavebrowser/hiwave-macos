@@ -25,8 +25,7 @@ pub enum ShadowRootMode {
 pub struct ShadowRootInit {
     pub mode: ShadowRootMode,
     pub delegates_focus: bool,
-    /// `slotAssignment: "manual"`. Manual assignment (`slot.assign()`) is
-    /// not implemented: under it no node is assigned to any slot.
+    /// `slotAssignment: "manual"`: a slot has the nodes `slot.assign()` gave it, whatever their names.
     pub manual_slot_assignment: bool,
     /// `cloneNode` on the host clones the root too.
     pub clonable: bool,
@@ -149,7 +148,7 @@ impl Node {
             return Vec::new();
         };
         if init.manual_slot_assignment {
-            return Vec::new();
+            return crate::slot_changes::manually_assigned(&root, &host, self.id);
         }
         let name = self.get_attribute("name").unwrap_or("");
         if find_slot(&root, name).map(|s| s.id) != Some(self.id) {
@@ -169,7 +168,7 @@ impl Node {
         }
         let root = self.parent()?.shadow_root()?;
         if root.shadow_root_init()?.manual_slot_assignment {
-            return None;
+            return crate::slot_changes::manual_slot_of(&root, self.id);
         }
         find_slot(&root, slottable_name(self))
     }
@@ -195,12 +194,12 @@ impl Node {
     }
 }
 
-fn is_slottable(node: &Node) -> bool {
+pub(crate) fn is_slottable(node: &Node) -> bool {
     matches!(node.node_type, NodeType::Element { .. } | NodeType::Text(_))
 }
 
 /// A slottable's name: an element's `slot` attribute; text has none.
-fn slottable_name(node: &Node) -> &str {
+pub(crate) fn slottable_name(node: &Node) -> &str {
     node.get_attribute("slot").unwrap_or("")
 }
 
@@ -385,6 +384,7 @@ impl Document {
         *root.shadow.borrow_mut() = Some(ShadowLink::Host(Rc::downgrade(host), init, declarative));
         *host.shadow.borrow_mut() = Some(ShadowLink::Root(root.clone()));
         self.shadow_roots.set(self.shadow_roots.get() + 1);
+        crate::slot_changes::arm();
         Ok(root)
     }
 

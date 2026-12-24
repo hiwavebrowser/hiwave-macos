@@ -24,6 +24,8 @@ import threading
 import time
 from pathlib import Path
 
+import parse
+
 ALARM_WORDS = ("RED ", "STOP", "GATE DONE", "HELD", "INVALID", "NOTE-JUDGE")
 
 
@@ -282,8 +284,14 @@ class Ctx:
                 signal_groups(groups | tree_groups(p.pid), signal.SIGKILL)
 
     def cargo(self, name: str, args: str, timeout_s: int = 3600, env: dict | None = None) -> int:
-        return self.sh(name, ["nice", "-n", "19", self.store.cargo, *shlex.split(args)], timeout_s=timeout_s,
-                       env={"CARGO_TARGET_DIR": str(self.target), "CARGO_BUILD_JOBS": str(self.store.cargo_jobs), **(env or {})})
+        rc = self.sh(name, ["nice", "-n", "19", self.store.cargo, *shlex.split(args)], timeout_s=timeout_s,
+                     env={"CARGO_TARGET_DIR": str(self.target), "CARGO_BUILD_JOBS": str(self.store.cargo_jobs), **(env or {})})
+        cut = parse.cut_short(self.logtext(name)) if rc == 0 else []
+        if cut:   # cargo calls a test program that ended with exit code 0 in the middle of its suite a success
+            self.log("RED %s: %s" % (name, "; ".join(cut)))
+            with open(self.dir / "logs" / (name + ".log"), "a") as f:
+                f.write("error: test failed: %s\n" % "; ".join(cut))
+        return rc or 101 * bool(cut)
 
     def logtext(self, name: str) -> str:
         p = self.dir / "logs" / (name + ".log")

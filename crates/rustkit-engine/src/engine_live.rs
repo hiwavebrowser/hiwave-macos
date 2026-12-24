@@ -498,13 +498,9 @@ impl Engine {
             .url
             .clone()
             .unwrap_or_else(|| Url::parse("about:blank").expect("about:blank parses"));
-        let title = view.title.clone();
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
         view.inspector
             .emit_with(|inspector| InspectorEvent::LoadFinished {
                 url: Some(inspector.url(&url)),
@@ -693,17 +689,19 @@ impl Engine {
                         }
                         continue;
                     }
+                    // No content: a blank document, whatever type it names.
+                    Ok(response) if matches!(response.status.as_u16(), 204 | 205) => (String::new(), response.url.clone()),
                     Ok(response) if response.ok() => {
-                        let url = response.url.clone();
-                        let essence = response.content_type.as_ref().map(|m| m.essence_str().to_ascii_lowercase());
-                        let kind = FrameDocumentKind::of(essence.as_deref());
-                        if kind == FrameDocumentKind::Download {
+                        let (url, headers) = (response.url.clone(), response.headers.clone());
+                        let body = response.bytes().await.unwrap_or_default();
+                        let kind = DocumentType::of(&headers, &body, |t| self.plays(t));
+                        if kind == DocumentType::File {
                             // Chrome downloads it: the frame keeps its
                             // initial document and hears no `load`.
                             continue;
                         }
-                        let body = response.text().await.unwrap_or_default();
-                        (kind.markup(body, &url), url)
+                        let text = if kind.needs_text() { kind.text(&headers, &body) } else { String::new() };
+                        (kind.markup(text, &url), url)
                     }
                     Ok(response) => (String::new(), response.url.clone()),
                     // No response to decide on (the loader refused a
@@ -770,7 +768,11 @@ impl Engine {
             child.set_media_playback(self.media_backend.is_some());
             // The images its canvases draw: what the frame's own image loads
             // put in the engine's image store, as for a top-level page.
-            child.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            child.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                self.lctx.image_manager.clone(),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&fid).map(|view| view.lay.clone()),
+            )));
             // What a top-level page's bindings are given at load, for the
             // frame's: the engine's selector matcher (without it script's
             // `querySelector` fell back to the bindings' own, which does not
@@ -791,6 +793,7 @@ impl Engine {
             self.attach_editing(fid, &child);
             if let Some(frame) = self.views.get_mut(&fid) {
                 frame.canvases = Some(child.canvas_source());
+                frame.blob_urls = Some(child.blob_urls());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());
                 frame.doc.script_policy = policy.clone();
@@ -831,17 +834,36 @@ impl Engine {
                 child.evaluate(
                 "JSON.stringify(Array.prototype.map.call(document.querySelectorAll('script'), function (s) { \
                    var t = (s.getAttribute('type') || '').trim().toLowerCase(); \
-                   return [s.getAttribute('src'), s.textContent, t === 'module' ? 'module' : (t === '' || /javascript|ecmascript/.test(t)) ? 'classic' : '']; }))",
+                   return [s.getAttribute('src'), s.textContent, t === 'module' || t === 'importmap' ? t : (t === '' || /javascript|ecmascript/.test(t)) ? 'classic' : '', s.getAttribute('integrity')]; }))",
                 )
             };
-            let scripts: Vec<(Option<String>, String, String)> = match listed {
+            let scripts: Vec<(Option<String>, String, String, Option<String>)> = match listed {
                 Ok(rustkit_js::JsValue::String(json)) => serde_json::from_str(&json).unwrap_or_default(),
                 _ => Vec::new(),
             };
+            // The frame's own import maps and integrity rules, before any of its modules.
+            child.set_module_base(target.as_str());
+            for (src, text, kind, _) in &scripts {
+                if kind == "importmap" && src.is_none() {
+                    if let Err(e) = child.add_import_map(text) {
+                        debug!(error = %e, "frames: an import map is not usable");
+                    }
+                }
+            }
+            if let Some(document) = self.views.get(&fid).and_then(|v| v.document.clone()).filter(|_| !scripts.is_empty()) {
+                document.traverse(|node| {
+                    if let Some((url, integrity)) = module_prefetch::named_module(node, &target) {
+                        child.name_module(&url, integrity.as_deref());
+                    }
+                });
+            }
+            if let Some(page) = &page_url {
+                child.set_module_base(page.as_str());
+            }
             // Module scripts are deferred: after the classic ones, in order.
             let mut modules: Vec<(String, String)> = Vec::new();
-            for (index, (src, text, kind)) in scripts.into_iter().enumerate() {
-                if kind.is_empty() {
+            for (index, (src, text, kind, integrity)) in scripts.into_iter().enumerate() {
+                if kind.is_empty() || kind == "importmap" {
                     continue;
                 }
                 let is_module = kind == "module";
@@ -856,7 +878,13 @@ impl Engine {
                             Ok(response) if response.ok() => {
                                 // What its `error` events may say, from where it was served in the end.
                                 child.register_script(url.as_str(), url.as_str(), script_error_detail::of_response(Some(&target), &response));
-                                (response.text().await.unwrap_or_default(), url.to_string())
+                                let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
+                                let integrity = if is_module { child.module_integrity(url.as_str()) } else { integrity };
+                                match response.text_with_integrity(integrity.as_deref(), eligible).await {
+                                    Ok(text) => (text, url.to_string()),
+                                    Err(rustkit_net::NetError::Integrity(_)) => continue,
+                                    Err(_) => (String::new(), url.to_string()),
+                                }
                             }
                             _ => continue,
                         }
@@ -889,13 +917,14 @@ impl Engine {
                             break;
                         }
                         for requested in wanted {
-                            let outcome = match Url::parse(&requested) {
+                            let outcome = match Url::parse(&requested.url) {
                                 Ok(u) if u.origin() == target.origin() => {
                                     match loader.fetch(referrer.get_for(u.clone(), RequestDestination::Script)).await {
                                         Ok(response) if response.ok() => {
                                             let final_url = response.url.to_string();
+                                            let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
                                             response
-                                                .text()
+                                                .text_with_integrity(requested.integrity.as_deref(), eligible)
                                                 .await
                                                 .map(|source| rustkit_js::FetchedModule { final_url, source })
                                                 .map_err(|e| e.to_string())
@@ -1138,7 +1167,8 @@ impl Engine {
     /// tree's turn is on one clock, so its frames' turns take the same.
     pub(crate) async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         self.spread_retirement(id);
-        let out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        let mut out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        self.validity_bubble_turn(id, &mut out);
         // A panic in this view's turn retires the views that share its runtime now, not at the next
         // pump: an input event into a frame in between must not run script in the panicked runtime.
         self.spread_retirement(id);
@@ -1663,7 +1693,7 @@ impl Engine {
                     .await
                     .into_iter();
                 while !script_js_exhausted() && !script_js_resume_would_be_stopped() {
-                    let Some((url, outcome)) = arrived.next() else {
+                    let Some((wanted, outcome)) = arrived.next() else {
                         break;
                     };
                     out.requests += 1;
@@ -1672,7 +1702,7 @@ impl Engine {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             #[cfg(test)]
                             timer_turn_tests_hook::at("module");
-                            bindings.supply_module(&url, outcome)
+                            bindings.supply_module(&wanted, outcome)
                         }))
                     });
                     if supplied.is_err() {
@@ -1691,10 +1721,10 @@ impl Engine {
                 // for the next turn.
                 if !script_js_exhausted() {
                     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_module_requests())) {
-                        Ok(urls) => live_modules.extend(script_net::start_live_modules(
+                        Ok(wanted) => live_modules.extend(script_net::start_live_modules(
                             &policy,
                             &loader,
-                            urls,
+                            wanted,
                             document,
                             tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT,
                             live_modules_started,
@@ -1891,13 +1921,13 @@ impl Engine {
         let mut styles_nothing = true;
         let viewport = self.view_viewport(id);
         if let Some(view) = self.views.get_mut(&id) {
-            for (url, sheet) in late_sheets {
-                if sheet.is_some() && view.sheet_links.iter().any(|link| link.url == url) {
+            for (request, sheet) in late_sheets {
+                if sheet.is_some() && view.sheet_links.iter().any(|link| link.request == request) {
                     sheets_arrived += 1;
-                    let replaced = view.fetched_sheets.get(&url).is_some_and(Option::is_some);
+                    let replaced = view.fetched_sheets.get(&request).is_some_and(Option::is_some);
                     styles_nothing &= !replaced && sheet.as_ref().is_some_and(|s| sheet_styles_nothing(s, viewport));
                 }
-                view.fetched_sheets.insert(url, sheet);
+                view.fetched_sheets.insert(request, sheet);
             }
             if sheets_arrived > 0 {
                 view.rebuild_link_sheets();

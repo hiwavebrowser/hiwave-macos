@@ -220,7 +220,7 @@ fn console_text() -> EngineConfig {
 fn load_page(config: EngineConfig, routes: Vec<Route>) -> (Engine, EngineViewId, TestServer) {
     let server = serve(routes);
     let (mut engine, view) = inspected_engine(config);
-    runtime().block_on(engine.load_url(view, server.url("/"))).expect("load_url");
+    crate::as_the_app_tests::load(&mut engine, view, server.url("/"));
     (engine, view, server)
 }
 
@@ -336,14 +336,14 @@ fn an_unsupported_api_is_recorded_once_per_page_with_its_count() {
 for (var i = 0; i < 3; i++) {
   try { new ReadableStream().getReader({ mode: 'byob' }); } catch (e) {}
 }
-try { new DOMParser().parseFromString('<a/>', 'text/xml'); } catch (e) {}
+try { customElements.define('x-a', class extends HTMLElement {}, { extends: 'p' }); } catch (e) {}
 </script></body></html>";
     let (engine, view, server) = load_page(EngineConfig::default(), vec![Route::html("/", page)]);
     assert_eq!(
         only(&described(&engine, view, server.port), &["unsupported_api"]),
         vec![
             "unsupported_api ReadableStream.getReader(byob) @inline#1:3:39",
-            "unsupported_api DOMParser.parseFromString(XML) @inline#1:5:38",
+            "unsupported_api CustomElementRegistry.define(extends) @inline#1:5:28",
         ]
     );
     let counts: Vec<(String, u64)> = engine
@@ -357,7 +357,7 @@ try { new DOMParser().parseFromString('<a/>', 'text/xml'); } catch (e) {}
         counts,
         vec![
             ("ReadableStream.getReader(byob)".to_string(), 3),
-            ("DOMParser.parseFromString(XML)".to_string(), 1)
+            ("CustomElementRegistry.define(extends)".to_string(), 1)
         ]
     );
 }
@@ -1431,30 +1431,40 @@ Promise.reject(new Error('frag https://h.test/f#a(b)SECRET_FR.'));
     assert!(!all.contains("SECRET") && !all.contains("u:p@"), "{all}");
 }
 
-/// `responseXML` is null in every browser for a response that is not a
-/// document: reading it there is not an unsupported API.
+/// `responseXML`: the parsed document of an XML response, once per response; null for any other type and for XML that is
+/// not well-formed. With `responseType = 'document'` an HTML page is parsed too (XHR "document response").
 #[test]
-fn reading_response_xml_of_a_non_document_is_not_unsupported() {
+fn an_xhr_response_is_read_as_a_document() {
     let page = "<html><body><script>
-var x = new XMLHttpRequest(); typeof x.responseXML; x.responseXML === null;
-x.open('GET', '/data.json'); x.onload = function () { for (var i = 0; i < 5; i++) x.responseXML; };
-x.send();
-var y = new XMLHttpRequest(); y.open('GET', '/doc.xml'); y.onload = function () { y.responseXML; y.responseXML; }; y.send();
+window.out = [];
+function get(url, type, done) {
+  var x = new XMLHttpRequest(); x.open('GET', url); x.responseType = type;
+  x.onload = function () { out.push(url + ' ' + done(x)); }; x.send();
+}
+get('/data.json', '', function (x) { return x.responseXML === null; });
+get('/doc.xml', '', function (x) { var d = x.responseXML; return [d.documentElement.nodeName, d === x.responseXML, d.contentType].join(); });
+get('/bad.xml', '', function (x) { return x.responseXML === null; });
+get('/icon.svg', 'document', function (x) { return x.response.documentElement.firstChild.nodeName + (x.response === x.responseXML); });
+get('/page.html', 'document', function (x) { return x.response.title; });
+get('/page.html', '', function (x) { return x.responseXML === null; });
 </script></body></html>";
-    let (engine, view, server) = load_page(
+    let (mut engine, view, _server) = load_page(
         EngineConfig::default(),
         vec![
             Route::html("/", page),
             Route::ok("/data.json", "application/json", "{}"),
-            Route::ok("/doc.xml", "application/xml", "<a/>"),
+            Route::ok("/doc.xml", "application/xml; charset=utf-8", "<a/>"),
+            Route::ok("/bad.xml", "text/xml", "<a><b></a>"),
+            Route::ok("/icon.svg", "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg'><path/></svg>"),
+            Route::html("/page.html", "<title>T</title>"),
         ],
     );
-    assert_eq!(
-        only(&described(&engine, view, server.port), &["unsupported_api"]),
-        vec!["unsupported_api XMLHttpRequest.responseXML @inline#1:5:100"]
+    let out = engine.execute_script(view, "out.sort().join('; ')").unwrap();
+    assert!(
+        out.contains("/bad.xml true; /data.json true; /doc.xml a,true,application/xml; /icon.svg pathtrue; /page.html T; /page.html true"),
+        "{out}"
     );
-    let counts: Vec<u64> = engine.inspector(view).unwrap().unsupported_apis().iter().map(|u| u.count).collect();
-    assert_eq!(counts, vec![2]);
+    assert!(only(&described(&engine, view, 0), &["unsupported_api"]).is_empty());
 }
 
 // ---- Review R1 hold (#676 @ bf40c73c) ----
@@ -1546,24 +1556,26 @@ throw new Error('TLA_TIMER');
 await Promise.resolve();
 throw new Error('TLA_MICRO');
 </script></body></html>";
-    let (engine, view, _server) = load_page(EngineConfig::default(), vec![Route::html("/", page)]);
-    let mut errors: Vec<(String, String, String, bool)> = records(&engine, view)
-        .into_iter()
-        .filter_map(|r| match r.event {
-            InspectorEvent::ScriptError { name, message, script, unhandled_rejection, value, message_len, .. } => {
-                Some((name, shown_message(&message, &value, message_len), script, unhandled_rejection))
-            }
-            _ => None,
-        })
-        .collect();
-    errors.sort();
-    assert_eq!(
-        errors,
-        vec![
-            ("Error".to_string(), "<error len=9>".to_string(), "inline#1".to_string(), false),
-            ("Error".to_string(), "<error len=9>".to_string(), "inline#2".to_string(), false),
-        ]
-    );
+    for config in crate::as_the_app_tests::both() {
+        let (engine, view, _server) = load_page(config, vec![Route::html("/", page)]);
+        let mut errors: Vec<(String, String, String, bool)> = records(&engine, view)
+            .into_iter()
+            .filter_map(|r| match r.event {
+                InspectorEvent::ScriptError { name, message, script, unhandled_rejection, value, message_len, .. } => {
+                    Some((name, shown_message(&message, &value, message_len), script, unhandled_rejection))
+                }
+                _ => None,
+            })
+            .collect();
+        errors.sort();
+        assert_eq!(
+            errors,
+            vec![
+                ("Error".to_string(), "<error len=9>".to_string(), "inline#1".to_string(), false),
+                ("Error".to_string(), "<error len=9>".to_string(), "inline#2".to_string(), false),
+            ]
+        );
+    }
 }
 
 // ---- Review R1 hold, round 2 (#676 @ 56cbdfed) ----

@@ -344,3 +344,78 @@ fn cdata_and_search_as_chrome_148() {
     assert_eq!(body_of("<a><search>x</a>y"), "a(search(\"x\")),\"y\"");
     assert_eq!(support::fragment("<input><option>", "select").brief(), "input,option");
 }
+
+/// The copy of a formatting element has its attributes in the source's order.
+#[test]
+fn a_copied_formatting_element_keeps_the_order_of_its_attributes() {
+    let tree = support::document("<p><b z=1 a=2 m=3>x</p>y");
+    let orders: Vec<Vec<&str>> = tree
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.kind {
+            support::Kind::Element(name, _, attrs) if name == "b" => Some(attrs.iter().map(|a| a.0.as_str()).collect()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(orders, [["z", "a", "m"], ["z", "a", "m"]]);
+}
+
+/// Each text of the page, with the `href` of the link it is in.
+fn links_of(html: &str) -> String {
+    let tree = support::document(html);
+    let link = |mut node: usize| loop {
+        match &tree.nodes[node].kind {
+            support::Kind::Element(name, _, attrs) if name == "a" => return attrs[0].1.clone(),
+            _ => match tree.nodes[node].parent {
+                Some(parent) => node = parent,
+                None => return "-".to_string(),
+            },
+        }
+    };
+    let mut texts = Vec::new();
+    let mut todo = vec![0];
+    while let Some(node) = todo.pop() {
+        if let support::Kind::Text(data) = &tree.nodes[node].kind {
+            texts.push(format!("{data}:{}", link(node)));
+        }
+        todo.extend(tree.nodes[node].children.iter().rev());
+    }
+    texts.join(" ")
+}
+
+/// After its eight passes the adoption agency leaves a copy of the first link
+/// open in the list, and only the first link itself is taken off it. Chrome
+/// for Testing 148.0.7778.216 on the same markup.
+#[test]
+fn a_second_link_leaves_the_copy_of_the_first_listed() {
+    let mut wrong = Vec::new();
+    for (html, wanted) in [
+        (
+            "<a href=1>o<div*7><a href=2>in</a>t</div>t</div>t</div>t</div>t</div>t</div>t</div>t",
+            "o:1 in:2 t:- t:- t:- t:- t:- t:- t:- t:-",
+        ),
+        (
+            "<a href=1>o<div*8><a href=2>in</a>t</div>t</div>t</div>t</div>t</div>t</div>t</div>t</div>t",
+            "o:1 in:2 t:1 t:1 t:1 t:1 t:1 t:1 t:1 t:1 t:1",
+        ),
+        (
+            "<a href=1>o<div*9><a href=2>in</a>t</div>t</div>t</div>t</div>t</div>t</div>t</div>t</div>t</div>t",
+            "o:1 in:2 t:1 t:1 t:1 t:1 t:1 t:1 t:1 t:1 t:1 t:1",
+        ),
+        (
+            "<a href=1>o<div*8><a href=2>in</div>t</div>t</div>t<a href=3>in</a>t</div>t</div>t</a>t",
+            "o:1 in:2 t:2 t:2 t:2 in:3 t:1 t:1 t:1 t:-",
+        ),
+        ("<a href=1>o<b>p<div*8><a href=2>in</a>t</div>t</b>t</div>t</div>t", "o:1 p:1 in:2 t:1 t:1 t:1 t:1 t:1"),
+        ("<a href=1>o<div*17><a href=2>in</a>t<a href=3>in</a>t</div>t</div>t</div>t", "o:1 in:2 t:1 in:3 t:1 t:1 t:1 t:1"),
+        ("<a href=1>o<div*8></a>t</div>t</div>t<a href=2>in</a>t</div>t", "o:1 t:1 t:1 t:1 in:2 t:- t:-"),
+    ] {
+        let (before, rest) = html.split_once("<div*").unwrap();
+        let (count, after) = rest.split_once('>').unwrap();
+        let got = links_of(&(before.to_string() + &"<div>".repeat(count.parse().unwrap()) + after));
+        if got != wanted {
+            wrong.push(format!("{html}\n  {got}\n  {wanted}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}

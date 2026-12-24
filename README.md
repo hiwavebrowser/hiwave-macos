@@ -14,7 +14,9 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
   on a content thread, off the window's thread.
 - Draws its own UI (tabs, address bar, sidebar, panels) with RustKit.
 - Blocks ads and trackers inside the engine (`hiwave-shield`, built on
-  Brave's `adblock-rust`). No extension needed.
+  Brave's `adblock-rust`). No extension needed. On a few sites that blank
+  the page when ads are blocked, it also keeps one script from running;
+  Settings > Shield lists them (`hiwave-shield/src/script_filters.rs`).
 - Sends referrers with `strict-origin-when-cross-origin` by default, as
   Chrome does.
 - Browser features: tabs, workspaces, the Shelf (parked tabs that age and

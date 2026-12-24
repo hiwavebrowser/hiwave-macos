@@ -52,6 +52,10 @@ fn trees() {
     }
 }
 
+fn distinct(n: usize) -> String {
+    (0..n).map(|i| format!("<b id=b{i}>")).collect()
+}
+
 /// `HTML_CASE` names the markup: prints the time to parse it.
 #[test]
 #[ignore = "a tool: needs HTML_CASE"]
@@ -67,6 +71,9 @@ fn hostile() {
         "misnest-a" => "<a><div>".repeat(N / 50),
         "foster" => format!("<table>{}", "<i>x</i>".repeat(N)),
         "foster-text" => format!("<table>{}", "x<tr>".repeat(N)),
+        "a-under-objects" => "<object>".repeat(N) + &"<a>".repeat(N),
+        "text-between-tables" => "<table>x<tr>y</table>".repeat(N),
+        "body-tags" => (0..N).fold("<body>".to_string(), |s, i| s + "<body a" + &i.to_string() + ">"),
         "end-tags" => "</p>".repeat(N),
         "end-tags-deep" => format!("{}{}", "<div>".repeat(1000), "</x>".repeat(N)),
         "attributes" => format!("<p{}>", (0..N).fold(String::new(), |s, i| s + " a" + &i.to_string() + "=1")),
@@ -76,6 +83,17 @@ fn hostile() {
         "references" => "&".repeat(1 << 20),
         "less-than" => "<".repeat(1 << 20),
         "raw-ends" => format!("<textarea>{}", "</textareb>".repeat(N)),
+        "div-heading-ends" => "<div>".repeat(N) + &"</h1>".repeat(N),
+        "div-forms" => "<div>".repeat(N) + &"<form>".repeat(N),
+        "table-div" => format!("<table>{}", "<div>".repeat(N)),
+        "heading-object" => format!("<h1><object>{}{}", "<div>".repeat(N), "</h1>".repeat(N)),
+        "b-around-div" => format!("<b>{}{}", "<div>".repeat(N), "</b>".repeat(N)),
+        "div-tables" => "<div>".repeat(N) + &"<table></table>".repeat(N),
+        "templates" => "<template>".repeat(N),
+        "b-children" => format!("<b><p>{}</b>", "<br>".repeat(N)),
+        "distinct-b" => distinct(N),
+        "distinct-b-ends" => distinct(N) + "<p>x" + &"</b>".repeat(N),
+        "reopened" => format!("<div>{}</div>{}", distinct(N / 5), "<div>x</div>".repeat(N / 5)),
         "many-siblings" => "<p>x".repeat(N * 4),
         other => panic!("no case {other}"),
     };

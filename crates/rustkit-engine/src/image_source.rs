@@ -29,6 +29,8 @@ pub struct Env {
 pub struct Pick {
     pub url: String,
     pub density: f32,
+    /// The `<picture>` source it came from, by its place in `sources`. `None`: the `<img>`'s own.
+    pub source: Option<usize>,
 }
 
 /// A parsed `srcset` candidate: a URL and either a pixel density (`x`) or a width (`w`).
@@ -103,14 +105,11 @@ fn parse_srcset(srcset: &str) -> Vec<Candidate> {
     out
 }
 
-/// The image types RustKit decodes. A `<source type>` outside this list is skipped, so a page
-/// offering AVIF first still gets its fallback.
+/// The image types RustKit decodes (the decoder's own answer, plus SVG). A `<source type>` outside
+/// them is skipped, so a page offering a format first that this build cannot decode (AVIF off
+/// macOS) still gets its fallback.
 fn type_supported(mime: &str) -> bool {
-    let mime = mime.trim().to_ascii_lowercase();
-    matches!(
-        mime.as_str(),
-        "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" | "image/bmp" | "image/svg+xml" | "image/x-icon" | "image/vnd.microsoft.icon"
-    )
+    rustkit_image::decodes_type(mime) || mime.trim().eq_ignore_ascii_case("image/svg+xml")
 }
 
 /// One `sizes` length in CSS px: `px`, `vw`, `vh`, `em`/`rem` (16 px), a bare 0, or a math
@@ -128,7 +127,7 @@ fn size_px(token: &str, env: &Env) -> Option<f32> {
             length @ (rustkit_css::Length::Calc(_)
             | rustkit_css::Length::Min(..)
             | rustkit_css::Length::Max(..)
-            | rustkit_css::Length::Clamp(..)) => {
+            | rustkit_css::Length::Clamp(..) | rustkit_css::Length::Round(..)) => {
                 let px = length.to_px_with_viewport(16.0, 16.0, 0.0, env.viewport_w, env.viewport_h);
                 px.is_finite().then_some(px.max(0.0))
             }
@@ -222,7 +221,7 @@ fn pick_candidate(candidates: &[Candidate], slot: f32, dpr: f32) -> Option<Pick>
         .iter()
         .find(|(d, _)| *d >= dpr)
         .or_else(|| with_density.last())?;
-    Some(Pick { url: chosen.1.url.clone(), density: chosen.0 })
+    Some(Pick { url: chosen.1.url.clone(), density: chosen.0, source: None })
 }
 
 /// The candidates and size slot of one source of images.
@@ -246,7 +245,7 @@ fn pick_from(set: &SourceAttrs<'_>, env: &Env, with_src: bool) -> Option<Pick> {
 /// the first `<source>` whose `media` matches, whose `type` is supported and that offers a
 /// usable `srcset` decides; otherwise the `<img>`'s own `srcset`, else its `src`.
 pub fn select_source(img: &SourceAttrs<'_>, sources: &[SourceAttrs<'_>], env: &Env) -> Option<Pick> {
-    for source in sources {
+    for (place, source) in sources.iter().enumerate() {
         if let Some(mime) = source.mime {
             if !type_supported(mime) {
                 continue;
@@ -263,13 +262,13 @@ pub fn select_source(img: &SourceAttrs<'_>, sources: &[SourceAttrs<'_>], env: &E
             continue;
         }
         if let Some(pick) = pick_from(source, env, false) {
-            return Some(pick);
+            return Some(Pick { source: Some(place), ..pick });
         }
     }
     if let Some(pick) = pick_from(img, env, true) {
         return Some(pick);
     }
-    img.src.map(str::trim).filter(|s| !s.is_empty()).map(|s| Pick { url: s.to_string(), density: 1.0 })
+    img.src.map(str::trim).filter(|s| !s.is_empty()).map(|s| Pick { url: s.to_string(), density: 1.0, source: None })
 }
 
 #[cfg(test)]

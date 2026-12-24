@@ -202,6 +202,12 @@ pub(super) fn node_info(
             JsValue::String(out)
         }
         "content" => node_id(templates.get(&node.id.raw()).cloned()),
+        // A doctype's own ids.
+        "publicId" | "systemId" => match &node.node_type {
+            NodeType::DocumentType { public_id, .. } if field == "publicId" => JsValue::String(public_id.clone()),
+            NodeType::DocumentType { system_id, .. } => JsValue::String(system_id.clone()),
+            _ => JsValue::Undefined,
+        },
         // The NodeId of the node's Document node, 0 for the page's (HTML2).
         "owner" => JsValue::Number(node.owner_document_id() as f64),
         _ => JsValue::Undefined,

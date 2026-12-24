@@ -17,6 +17,8 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
+pub mod slot_changes;
+pub mod xml;
 
 pub use events::{
     AddEventListenerOptions, DomEvent, Event, EventDispatcher, EventId, EventListenerCallback,
@@ -656,6 +658,7 @@ impl Node {
         // Add to children
         self.children.borrow_mut().push(child.clone());
         self.note_meta_referrer(&child);
+        slot_changes::note_inserted(self, &child);
     }
 
     /// META-REFERRER-STICKY: `inserted` (now under this node) sets its document's referrer policy
@@ -730,6 +733,7 @@ impl Node {
             }
         }
         if let Some(parent) = self.parent() {
+            slot_changes::note_removed(&parent, self);
             note_mutation();
             note_form_tree_change(self);
             parent.end_sheet();
@@ -743,7 +747,11 @@ impl Node {
             }
 
             // Remove from parent's children
-            parent.children.borrow_mut().retain(|c| !Rc::ptr_eq(c, self));
+            let mut siblings = parent.children.borrow_mut();
+            if let Some(at) = child_index(&siblings, self) {
+                siblings.remove(at);
+            }
+            drop(siblings);
 
             // Clear our parent reference
             *self.parent.borrow_mut() = None;
@@ -776,7 +784,7 @@ impl Node {
         note_form_tree_change(&new_child);
         // Find the index of the reference node
         let mut children = self.children.borrow_mut();
-        let ref_idx = children.iter().position(|c| Rc::ptr_eq(c, &reference));
+        let ref_idx = child_index(&children, &reference);
 
         if let Some(idx) = ref_idx {
             self.end_sheet();
@@ -798,6 +806,7 @@ impl Node {
             children.insert(idx, new_child.clone());
             drop(children);
             self.note_meta_referrer(&new_child);
+            slot_changes::note_inserted(self, &new_child);
         } else {
             // Reference not found, append at end
             drop(children);
@@ -952,6 +961,17 @@ pub fn style_element_text(element: &Node) -> String {
     text
 }
 
+/// Where `node` is in `children`, searched from both ends: the parser moves
+/// first and last children, of which there can be many.
+fn child_index(children: &[Rc<Node>], node: &Rc<Node>) -> Option<usize> {
+    let last = children.len().checked_sub(1)?;
+    (0..=last / 2).find_map(|i| {
+        #[cfg(test)]
+        CHILD_VISITS.with(|v| v.set(v.get() + 1));
+        [i, last - i].into_iter().find(|at| Rc::ptr_eq(&children[*at], node))
+    })
+}
+
 /// Sink that parses HTML into nodes of a Document.
 struct DocumentSink<'a> {
     doc: &'a Document,
@@ -967,16 +987,20 @@ struct DocumentSink<'a> {
     /// runs during `Document::parse_html` (scripts run after it). Streaming
     /// or `document.write` parsing would need the merge applied at once,
     /// i.e. interior-mutable attributes.
-    attr_merges: Vec<(NodeId, Vec<(String, String)>)>,
+    attr_merges: HashMap<NodeId, Vec<(String, String)>>,
+    /// The whole text of each text node that was joined to, written into the
+    /// node once at the end: a node's data cannot grow in place.
+    grown: HashMap<NodeId, String>,
 }
 
 impl<'a> DocumentSink<'a> {
     fn new(doc: &'a Document, root: Rc<Node>) -> Self {
-        Self { doc, root, shadow_roots: Vec::new(), attr_merges: Vec::new() }
+        Self { doc, root, shadow_roots: Vec::new(), attr_merges: HashMap::new(), grown: HashMap::new() }
     }
 
     /// What is left once the parser has ended.
     fn finish(mut self) {
+        self.write_joined_texts();
         self.apply_attr_merges();
         // A shadow tree's ids are not its document's.
         if self.shadow_roots.is_empty() {
@@ -1009,14 +1033,13 @@ impl<'a> DocumentSink<'a> {
                 continue;
             };
             let mut merged = attributes.clone();
-            let mut changed = false;
+            let mut names: HashSet<String> = attributes.keys().cloned().collect();
             for (name, value) in attrs {
-                if !merged.contains_key(&name) {
+                if names.insert(name.clone()) {
                     merged.insert(name, value);
-                    changed = true;
                 }
             }
-            if changed {
+            if merged.len() > attributes.len() {
                 let data = NodeType::Element {
                     tag_name: tag_name.clone(),
                     namespace: namespace.clone(),
@@ -1040,8 +1063,25 @@ impl<'a> DocumentSink<'a> {
     fn joined(&mut self, before: Option<Rc<Node>>, text: &str) -> bool {
         let Some(before) = before else { return false };
         let NodeType::Text(data) = &before.node_type else { return false };
-        self.doc.replace_node_data(before.id, NodeType::Text(format!("{data}{text}")));
+        self.grown.entry(before.id).or_insert_with(|| data.clone()).push_str(text);
         true
+    }
+
+    /// Write `grown` in one pass over the children of each parent: there can be
+    /// many joined texts beside each other.
+    fn write_joined_texts(&mut self) {
+        let mut grown = std::mem::take(&mut self.grown);
+        let parents: HashMap<NodeId, Rc<Node>> =
+            grown.keys().filter_map(|id| self.doc.get_node(*id)?.parent()).map(|p| (p.id, p)).collect();
+        for parent in parents.values() {
+            for (at, child) in parent.children().into_iter().enumerate() {
+                #[cfg(test)]
+                CHILD_VISITS.with(|v| v.set(v.get() + 1));
+                if let Some(text) = grown.remove(&child.id) {
+                    self.doc.replace_child_data(child, Some(at), NodeType::Text(text));
+                }
+            }
+        }
     }
 }
 
@@ -1123,8 +1163,12 @@ impl rustkit_html::TreeSink for DocumentSink<'_> {
     }
 
     fn reparent_children(&mut self, from: &Rc<Node>, to: &Rc<Node>) {
-        for child in from.children() {
+        let children = from.children();
+        // The last first: taking the first out moves all the others.
+        for child in children.iter().rev() {
             child.remove_from_parent();
+        }
+        for child in children {
             to.append_child(child);
         }
     }
@@ -1137,7 +1181,7 @@ impl rustkit_html::TreeSink for DocumentSink<'_> {
 
     fn add_attrs_if_missing(&mut self, target: &Rc<Node>, attrs: Vec<(String, String)>) {
         if !attrs.is_empty() {
-            self.attr_merges.push((target.id, attrs));
+            self.attr_merges.entry(target.id).or_default().extend(attrs);
         }
     }
 }
@@ -1634,8 +1678,16 @@ impl Document {
         if Rc::ptr_eq(&old, &self.root) {
             return None;
         }
+        let at = old.parent().and_then(|p| child_index(&p.children.borrow(), &old));
+        Some(self.replace_child_data(old, at, node_type))
+    }
+
+    /// `replace_node_data` for `old`, which is its parent's child `at`.
+    fn replace_child_data(&self, old: Rc<Node>, at: Option<usize>, node_type: NodeType) -> Rc<Node> {
+        let id = old.id;
         note_mutation();
         note_form_data_change(&old.node_type, &node_type);
+        slot_changes::note_data(&old, &node_type);
         let new = Node::new(id, node_type);
         new.event_target.adopt_listeners(&old.event_target);
         *new.adopted_styles.borrow_mut() = std::mem::take(&mut *old.adopted_styles.borrow_mut());
@@ -1682,11 +1734,9 @@ impl Document {
 
         let parent = old.parent.borrow_mut().take();
         if let Some(p) = parent.as_ref().and_then(|w| w.upgrade()) {
-            for slot in p.children.borrow_mut().iter_mut() {
-                if Rc::ptr_eq(slot, &old) {
-                    *slot = new.clone();
-                    break;
-                }
+            let mut siblings = p.children.borrow_mut();
+            if let Some(slot) = at.and_then(|at| siblings.get_mut(at)) {
+                *slot = new.clone();
             }
         }
         *new.parent.borrow_mut() = parent;
@@ -1732,7 +1782,7 @@ impl Document {
                 }
             }
         }
-        Some(new)
+        new
     }
 
     /// Parse `html` as the contents of a `context` element (the HTML
@@ -2274,8 +2324,12 @@ mod windows_parser_pins {
 thread_local! {
     /// #1488: how many id-table entries data writes visited (`Document::replace_node_data`).
     static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
+    /// Children looked at to find one.
+    static CHILD_VISITS: Cell<u64> = const { Cell::new(0) };
 }
 
+#[cfg(test)]
+mod child_visit_tests;
 #[cfg(test)]
 mod form_encoding_tests;
 #[cfg(test)]

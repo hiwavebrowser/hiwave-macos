@@ -6,9 +6,21 @@
 use super::web_worker_tests::{bound, ev, pump_until, serve};
 use super::*;
 
+/// The process-wide host language override and the engine's default locale are shared by two tests; they take turns.
+pub(super) static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// One test owns the process-wide language override.
 #[test]
 fn a_page_and_its_worker_read_the_host_languages() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            rustkit_common::locale::set_host_languages(None);
+            rustkit_js::set_intl_default_locale("en-US");
+        }
+    }
+    let _reset = Reset;
     rustkit_common::locale::set_host_languages(Some(vec!["en_GB.UTF-8".to_string(), "fr-FR".to_string()]));
     let b = bound();
 
@@ -22,5 +34,15 @@ fn a_page_and_its_worker_read_the_host_languages() {
     serve(&b, "postMessage(navigator.language + '|' + JSON.stringify(navigator.languages));");
     assert!(pump_until(&b, "seen !== null"), "no answer");
     assert_eq!(ev(&b, "String(seen)"), "en-GB|[\"en-GB\"]");
+
+    // The engine's own Intl follows the same host, once the engine has said so at start (Chrome: `en-GB` stays, `fr-FR` -> `fr`).
+    set_host_intl_default_locale();
+    // ListFormat reports the default as given; Collator and PluralRules resolve `en-GB` to the `en` data they ship (engine-owned, pinned elsewhere).
+    let probe = "new Intl.ListFormat().resolvedOptions().locale";
+    assert_eq!(ev(&bound(), probe), "en-GB");
+    rustkit_common::locale::set_host_languages(Some(vec!["fr-FR".to_string()]));
+    set_host_intl_default_locale();
+    assert_eq!(ev(&bound(), probe), "fr");
     rustkit_common::locale::set_host_languages(None);
+    assert!(rustkit_js::set_intl_default_locale("en-US"));
 }

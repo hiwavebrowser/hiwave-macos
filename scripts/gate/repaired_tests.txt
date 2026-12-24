@@ -1,0 +1,33 @@
+# Tests that failed only because the machine was busy, and were repaired on develop. The smoke of a branch cut before the
+# repair runs such a test once more by itself when nothing else in its suite failed (smoke.py Repaired). A fifth column
+# allows more runs, for an old version that can fail on a quiet machine too; the status says how many it took.
+# A line has no effect on a branch that contains the repair's commit, nor before that commit is on develop.
+# Take a line out when no open PR is older than its repair. A test that is still being judged does not belong here.
+# crate          test                                                                                    repair's commit                          PR    runs
+parity-capture   tests::whether_a_later_script_runs_does_not_depend_on_how_long_the_earlier_one_took     9242af4bd09a60e215100a5dcabd132bdbc9220a #2196
+rustkit-engine   checked_sibling_tests::sibling_steps_above_the_subject_stay_linear_in_the_sibling_count 164244a5762dd72c0b49deb335bc7a7f2c93b552 #2244
+rustkit-engine   computed_read_tests::r1_cases                                                           0289682d908cac816840afe0724534dfb59130d3 #2249
+rustkit-engine   hover_restyle_tests::a_hover_on_a_long_feed_builds_a_few_of_its_boxes                   80e067f0bccd6a3195c46d14bf0086ae16f52d91 #2272
+rustkit-engine   media_mse_switch_tests::the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead 80e067f0bccd6a3195c46d14bf0086ae16f52d91 #2272 3
+rustkit-engine   remote_font_tests::remote_web_fonts_are_fetched_concurrently                            80e067f0bccd6a3195c46d14bf0086ae16f52d91 #2272
+rustkit-engine   live_timer_slice_tests::a_page_that_chains_zero_delay_timers_gets_turns_of_one_slice    6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276
+rustkit-engine   media_mse_play_tests::it_plays_through_to_the_end_of_stream                             6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276 3
+rustkit-http     tests::concurrent_https_requests_with_failing_roots_do_not_stall_the_runtime            6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276
+rustkit-media    play_moves_the_time_and_pause_holds_it                                                  6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276 3
+rustkit-renderer layer_cost_tests::fifty_opacity_layers_cost_far_less_than_a_pass_per_layer              6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276
+rustkit-engine   hover_restyle_tests::a_marketplace_shaped_sheet_hovers_on_the_short_path_in_a_few_ms    0ce3cbcdca88bbead8284cead84e5bf41ce27898 #2299
+hiwave-app       webview_rustkit::tests::content_thread_a_chrome_eval_round_trips_within_50_ms_while_the_page_is_held 6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+hiwave-app       webview_rustkit::tests::content_thread_a_click_is_taken_within_100_ms_while_a_page_script_spins_and_is_not_dropped 6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+hiwave-app       webview_rustkit::tests::content_thread_a_url_bar_navigation_lands_within_100_ms_while_a_page_script_spins 6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+hiwave-app       webview_rustkit::tests::a_slow_load_gives_the_event_loop_back_at_once                   6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+hiwave-app       webview_rustkit::tests::stop_cancels_a_slow_load_without_waiting_for_it                 6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+hiwave-app       webview_rustkit::tests::a_new_load_replaces_the_one_in_progress                         6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+hiwave-app       webview_rustkit::tests::a_slow_live_turn_is_not_followed_at_once_by_another             6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+rustkit-engine   script_net_engine_tests::a_slow_request_does_not_hold_the_live_turn                     6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+rustkit-engine   script_net_engine_tests::a_slow_image_added_by_a_script_does_not_hold_the_live_turn     6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+rustkit-js       a_pure_spin_stops_soon_after_another_thread_sets_the_word                               6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+rustkit-js       the_stop_unwinds_nested_calls_and_promise_jobs                                          6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+rustkit-js       setting_and_clearing_the_word_under_load_never_stops_the_wrong_turn                     6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+rustkit-js       a_finally_cannot_swallow_the_stop                                                       6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+rustkit-js       a_finally_that_does_not_end_is_stopped_at_the_grace                                     6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303
+rustkit-net      policy::tests::a_request_queued_behind_the_cap_reports_its_wait                         6265b9c9d1c5909512f20bfe0a0b0b2770570cd4 #2303

@@ -56,7 +56,7 @@ fn server() -> String {
 fn show(app: &App, content: &RustKitView, tab: u64, path: &str) {
     app.handle(IpcMessage::ActivateTab { id: tab.to_string() });
     crate::show_selected_tab(&app.state, content, &app.chrome, tab);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + crate::EVENT_LIMIT;
     loop {
         if !content.step_load() {
             content.process_events();
