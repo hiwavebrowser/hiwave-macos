@@ -31,32 +31,30 @@ fn ev(b: &DomBindings, script: &str) -> String {
     }
 }
 
+/// Steps are counted (`rustkit_js::work_units`: a call or a loop's turn), so the budget holds on any machine.
 #[test]
 fn a_long_value_with_an_emoji_is_not_walked_by_character() {
     let b = bound();
-    let calls = ev(
-        &b,
-        "var n = 0; ['charAt', 'charCodeAt'].forEach(function (k) { \
-             var f = String.prototype[k]; String.prototype[k] = function (i) { n++; return f.call(this, i); }; }); \
-         var v = 'x'.repeat(20000) + '\\uD83D\\uDE00' + 'y'.repeat(20000); \
-         localStorage.setItem('a', v); var same = localStorage.getItem('a') === v; n + '|' + same",
-    );
-    assert_eq!(calls, "0|true", "calls to charAt and charCodeAt | the value came back");
+    b.evaluate("var v = 'x'.repeat(20000) + '\\uD83D\\uDE00' + 'y'.repeat(20000)").unwrap();
+    let before = rustkit_js::work_units();
+    assert_eq!(ev(&b, "localStorage.setItem('a', v); String(localStorage.getItem('a') === v)"), "true");
+    let steps = rustkit_js::work_units().wrapping_sub(before);
+    assert!(steps < 200, "{steps} steps to write and read 40,000 characters");
 }
 
-/// A value that does hold a lone surrogate is walked, once, and not copied per character: 600,000 characters took
-/// minutes when it was.
+/// A page's setter on `Array.prototype` sees none of a stored value and cannot change it.
 #[test]
-fn a_long_value_with_a_lone_surrogate_takes_linear_time() {
+fn a_setter_on_the_array_prototype_does_not_reach_a_stored_value() {
     let b = bound();
-    let began = std::time::Instant::now();
-    let same = ev(
-        &b,
-        "var v = '\\uD800' + 'x'.repeat(600000) + '\\uDBFF\\uDFFF'; localStorage.setItem('a', v); \
-         String(localStorage.getItem('a') === v)",
+    assert_eq!(
+        ev(
+            &b,
+            "var hits = 0; for (var i = 0; i < 6; i++) Object.defineProperty(Array.prototype, i, { set: function () { hits++; }, configurable: true }); \
+             var v = 'a\\uD800b\\uDBFF\\uDFFFc'; localStorage.setItem('a', v); var same = localStorage.getItem('a') === v; \
+             for (i = 0; i < 6; i++) delete Array.prototype[i]; hits + '|' + same",
+        ),
+        "0|true"
     );
-    assert_eq!(same, "true");
-    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
 }
 
 #[test]

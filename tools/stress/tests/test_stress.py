@@ -1533,3 +1533,18 @@ def test_the_deny_log_counts_only_when_this_run_s_own_canary_is_seen_in_it(tmp_p
     monkeypatch.setattr(run, "sandbox_denials", log2)
     denials, ok = run.deny_log_check(0, 1, {4242}, tmp_path)
     assert ok and denials == ["x(4242) network-outbound remote:*:80"], (denials, ok)
+
+
+def test_without_stress_suites_the_runner_stops_and_never_reads_a_home_folder(tmp_path):
+    """~/zg-measure is another seat's and off limits, reading included: no default may lead there."""
+    import os
+    import subprocess
+    here = pathlib.Path(run.__file__).resolve().parent
+    trap = tmp_path / "zg-measure" / "stress-suites" / "Speedometer" / ".git"
+    trap.mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if k != "STRESS_SUITES"} | {"HOME": str(tmp_path)}
+    for cmd in ([sys.executable, str(here / "run.py"), "--suite", "speedometer", "--engine", "hiwave-headless", "--binary", "/bin/echo"],
+                ["bash", str(here / "fetch.sh")]):
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        assert r.returncode != 0 and "STRESS_SUITES" in r.stderr, r.stderr
+    assert "zg-measure" not in "".join((here / f).read_text().split("def suites_dir")[0] for f in ("run.py", "report.py", "fetch.sh"))

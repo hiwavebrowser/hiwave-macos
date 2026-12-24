@@ -984,6 +984,23 @@ pub(crate) fn install(
         }),
     )?;
 
+    // `user_edited(gen, id)`: whether the user, not script or the markup, last changed the control's value.
+    reg.with_host("__rustkit_dom_user_edited", 2, |h, args| {
+        let host = h.borrow();
+        JsValue::Boolean(host.node(args).is_some_and(|node| host.user_edited.contains(&node.id.raw())))
+    })?;
+
+    // `report_validity(gen, id, message, hint)`: the control shows its validation message.
+    reg.with_host("__rustkit_dom_report_validity", 4, |h, args| {
+        let mut host = h.borrow_mut();
+        let node = host.node(args).map(|node| node.id.raw());
+        if let (Some(node), Some(message)) = (node, string_arg(args, 2)) {
+            let hint = string_arg(args, 3).unwrap_or_default().to_string();
+            host.validity_report = Some(crate::ValidityReport { node, message: message.to_string(), hint });
+        }
+        JsValue::Null
+    })?;
+
     // `stop()`: window.stop(). Nothing is loading here; the engine takes the flag.
     reg.with_host("__rustkit_dom_stop", 0, |h, _| {
         h.borrow_mut().stop_script_navigations();
@@ -1020,14 +1037,14 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `inserted_script(id, url, in_order, crossorigin)`: script inserted this element
+    // `inserted_script(id, url, in_order, crossorigin, integrity)`: script inserted this element
     // with this absolute `src`; `in_order` when it is not async (it runs
-    // after the in-order scripts inserted before it); its `crossorigin` attribute or null.
+    // after the in-order scripts inserted before it); its `crossorigin` and `integrity` attributes or null.
     // Nothing is fetched here; the engine takes the queue, with where the page inserted it.
     let h = reg.host.clone();
     reg.runtime.register_host_function_with_caller(
         "__rustkit_dom_inserted_script",
-        4,
+        5,
         Box::new(move |args, caller| {
             if let (Some(JsValue::Number(id)), Some(JsValue::String(url))) = (args.first(), args.get(1)) {
                 let in_order = matches!(args.get(2), Some(JsValue::Boolean(true)));
@@ -1040,16 +1057,17 @@ pub(crate) fn install(
                         in_order,
                         inserted_by: caller,
                         inserted_at: std::time::Instant::now(),
-                        crossorigin: match args.get(3) {
-                            Some(JsValue::String(value)) => Some(value.clone()),
-                            _ => None,
-                        },
+                        crossorigin: string_arg(args, 3).map(str::to_string),
+                        integrity: string_arg(args, 4).map(str::to_string),
                     });
                 }
             }
             JsValue::Null
         }),
     )?;
+
+    // `module_script(url, integrity)`: what to `import()` for an inserted module script's `src`.
+    reg.runtime.register_module_script_function("__rustkit_dom_module_script")?;
 
     // `set_adopted(gen, id, json)`: CSS text of `node`'s adoptedStyleSheets,
     // a JSON array of strings in array order. An empty string is a disabled

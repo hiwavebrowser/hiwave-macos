@@ -548,6 +548,11 @@
         var target = typeof id === 'number' ? wrap(id) : null;
         return !!(target && pickOption && pickOption(target, index));
     };
+    // The message a control shows now (web_validity.js).
+    __rk.validationMessage = function (id) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        return target && __rk.validity ? __rk.validity.message(target) : '';
+    };
     // Enter in a field (web_forms.js's implicit submission).
     var implicitSubmit = null;
     __rk.implicitSubmit = function (id) {
