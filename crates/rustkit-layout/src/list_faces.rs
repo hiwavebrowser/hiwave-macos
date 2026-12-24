@@ -14,7 +14,7 @@ use core_text::font::CTFont;
 use rustkit_css::{FontStretch, FontStyle, FontWeight};
 use rustkit_text::macos::{apple_emoji_advance, blink_ascent, glyph_advance, is_color_face};
 use rustkit_text::macos_listed::{glyph_for, intern_listed_face, listed_font};
-use rustkit_text::macos_marks::{compose, is_combining_mark};
+use rustkit_text::macos_marks::{compose, is_combining_mark, is_nonspacing_mark};
 use rustkit_text::webfonts::{self, ListedFace};
 use rustkit_text::{FaceRequest, GlyphFace, Variation};
 use std::cell::{OnceCell, RefCell};
@@ -252,9 +252,22 @@ impl ListFaces {
                 }
             }
         }
-        // A letter with a mark no listed face has: one system face for both, where there is one.
-        let mark = *cluster.get(1)?;
-        let (font, _) = rustkit_text::macos::fallback_face_for(primary, mark)?;
+        // Marks no listed face has together with their letter: the system's face for the letter, if
+        // it has all of it, else the run's own face, a missing glyph's box and all. A missing
+        // non-spacing mark takes no width, but in the Indic scripts it does (Chrome 148).
+        if cluster.len() == 1 || rustkit_text::macos::has_emoji_presentation(cluster[0]) {
+            return None;
+        }
+        let own = |&c: &char| {
+            let glyph = glyph_for(primary, c).filter(|_| self.primary_covers(c)).unwrap_or(0);
+            let folded = glyph == 0 && cluster[0] < '\u{900}' && is_nonspacing_mark(c);
+            ListedGlyph { face: None, glyph, folded, index: 0 }
+        };
+        self.system(cluster, primary).or_else(|| Some(cluster.iter().map(own).collect()))
+    }
+
+    fn system(&self, cluster: &[char], primary: &CTFont) -> Option<Vec<ListedGlyph>> {
+        let (font, _) = rustkit_text::macos::fallback_face_for(primary, cluster[0])?;
         glyphs_in(&font, cluster, |_| true)?;
         let size = f32::from_bits(self.key.size);
         let named = intern_listed_face(&font, size, self.key.request().face_key(0), self.key.weight, self.key.italic);
