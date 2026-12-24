@@ -303,6 +303,268 @@
     "exit a",
     "cuechange []"
    ]
+  },
+  "cues_across_a_new_source": {
+   "paused": true,
+   "steps": {
+    "playing": {
+     "log": [
+      "enter a",
+      "cuechange [a]",
+      "enter b",
+      "cuechange [a,b]"
+     ],
+     "active": [
+      "a",
+      "b"
+     ],
+     "cues": [
+      "a",
+      "b"
+     ],
+     "tracks": 1,
+     "mode": "hidden"
+    },
+    "right_after_load": {
+     "log": [],
+     "active": [],
+     "cues": [
+      "a",
+      "b"
+     ],
+     "tracks": 1,
+     "mode": "hidden"
+    },
+    "emptied": {
+     "log": [],
+     "active": [],
+     "cues": [
+      "a",
+      "b"
+     ],
+     "tracks": 1,
+     "mode": "hidden"
+    },
+    "without_a_source": {
+     "log": [],
+     "active": [],
+     "cues": [
+      "a",
+      "b"
+     ],
+     "tracks": 1,
+     "mode": "hidden"
+    },
+    "open": {
+     "log": [],
+     "active": [],
+     "cues": [
+      "a",
+      "b"
+     ],
+     "tracks": 1,
+     "mode": "hidden"
+    },
+    "metadata": {
+     "log": [],
+     "active": [],
+     "cues": [
+      "a",
+      "b"
+     ],
+     "tracks": 1,
+     "mode": "hidden"
+    },
+    "data": {
+     "log": [],
+     "active": [],
+     "cues": [
+      "a",
+      "b"
+     ],
+     "tracks": 1,
+     "mode": "hidden"
+    },
+    "after_a_seek": {
+     "log": [
+      "enter a",
+      "enter b",
+      "cuechange [a,b]"
+     ],
+     "active": [
+      "a",
+      "b"
+     ],
+     "cues": [
+      "a",
+      "b"
+     ],
+     "tracks": 1,
+     "mode": "hidden"
+    }
+   }
+  },
+  "a_seek_forward_while_playing": {
+   "log": [
+    "enter b",
+    "cuechange [b]"
+   ],
+   "active": [
+    "b"
+   ]
+  },
+  "a_seek_over_a_cue_that_pauses": {
+   "log": [],
+   "paused": false
+  },
+  "a_seek_back_while_playing": {
+   "log": [
+    "enter a",
+    "exit c",
+    "cuechange [a]"
+   ],
+   "active": [
+    "a"
+   ]
+  },
+  "very_short_cues_while_playing": {
+   "log": [
+    "enter short",
+    "exit short",
+    "enter none",
+    "exit none",
+    "enter backwards",
+    "exit backwards"
+   ],
+   "active": []
+  },
+  "changes_while_playing": {
+   "add": {
+    "now": [
+     "a",
+     "b",
+     "n"
+    ],
+    "log": [
+     "enter n",
+     "cuechange [a,b,n]"
+    ],
+    "later": [
+     "a",
+     "b",
+     "n"
+    ]
+   },
+   "remove": {
+    "now": [
+     "b",
+     "n"
+    ],
+    "log": [],
+    "later": [
+     "b",
+     "n"
+    ]
+   },
+   "move_away": {
+    "now": [
+     "b"
+    ],
+    "log": [],
+    "later": [
+     "b"
+    ]
+   },
+   "move_back": {
+    "now": [
+     "b",
+     "n"
+    ],
+    "log": [
+     "enter n",
+     "cuechange [b,n]"
+    ],
+    "later": [
+     "b",
+     "n"
+    ]
+   },
+   "longer": {
+    "now": [
+     "n",
+     "b"
+    ],
+    "log": [
+     "enter n",
+     "cuechange [n,b]"
+    ],
+    "later": [
+     "n",
+     "b"
+    ]
+   },
+   "disable": {
+    "now": null,
+    "log": [],
+    "later": null
+   },
+   "hide": {
+    "now": [
+     "n",
+     "b"
+    ],
+    "log": [
+     "enter n",
+     "enter b",
+     "cuechange [n,b]"
+    ],
+    "later": [
+     "n",
+     "b"
+    ]
+   }
+  },
+  "the_interfaces": {
+   "first": [
+    "listener",
+    "on"
+   ],
+   "kept": [
+    "listener",
+    "on",
+    "second"
+   ],
+   "again": [
+    "listener",
+    "second",
+    "on"
+   ],
+   "seen": [
+    true,
+    false,
+    false
+   ],
+   "proto": "TypeError: Illegal invocation",
+   "child": "TypeError: Illegal invocation",
+   "track": "activeCues,addCue,cues,id,kind,label,language,mode,oncuechange,removeCue",
+   "list": "getTrackById,length,onaddtrack,onchange,onremovetrack",
+   "cues": "getCueById,length",
+   "cue": "endTime,id,onenter,onexit,pauseOnExit,startTime,track",
+   "own": [
+    "0",
+    "1",
+    "2"
+   ],
+   "has": [
+    true,
+    false
+   ],
+   "write": "TypeError",
+   "texts": [
+    "c3",
+    "c1",
+    "c0"
+   ]
   }
  }
 }

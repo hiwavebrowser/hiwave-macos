@@ -120,4 +120,77 @@ window.TEXT_TRACK_CASES = {
     await v.play(); await wait(1200);
     return { paused: v.paused, near: v.currentTime >= 0.4 && v.currentTime < 0.9, log };
   },
+  // The active cues when the source goes and another comes: at each step, and the events until the next.
+  async cues_across_a_new_source() {
+    const { v, t, log } = await playing([cue(0, 9, 'a'), cue(0.2, 9, 'b')]);
+    await v.play();
+    while (v.currentTime < 0.4) await wait(20);
+    const steps = {}, note = (name) => { steps[name] = { log: log.splice(0), active: texts(t.activeCues), cues: texts(t.cues), tracks: v.textTracks.length, mode: t.mode }; };
+    note('playing');
+    v.addEventListener('emptied', () => note('emptied'), { once: true });
+    v.removeAttribute('src'); v.load();
+    note('right_after_load'); await wait(150); note('without_a_source');
+    const ms = new MediaSource(), open = until(ms, 'sourceopen'), meta = until(v, 'loadedmetadata'), data = until(v, 'canplay'), put = async (f) => {
+      const done = until(sb, 'updateend'); sb.appendBuffer(await (await fetch('/v64/' + f)).arrayBuffer()); await done;
+    };
+    v.src = URL.createObjectURL(ms); await open; note('open');
+    const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.42E01E"');
+    await put('init.mp4'); await meta; await wait(100); note('metadata');
+    await put('seg1.m4s'); await data; await wait(100); note('data');
+    const seeked = until(v, 'seeked'); v.currentTime = 0.5; await seeked; await wait(100); note('after_a_seek');
+    return { paused: v.paused, steps };
+  },
+  // Seeks while the video plays: cues between the two positions were not played.
+  async a_seek_forward_while_playing() {
+    const { v, t, log } = await playing([cue(0, 0.2, 'a'), cue(1, 1.2, 'jumped'), cue(1.3, 1.5, 'jumped too'), cue(2, 4, 'b')]);
+    await v.play(); while (v.currentTime < 0.4) await wait(10);
+    log.length = 0; v.currentTime = 2.2; await until(v, 'seeked'); await wait(150); v.pause();
+    return { log, active: texts(t.activeCues) };
+  },
+  async a_seek_over_a_cue_that_pauses() {
+    const j = cue(1, 1.2, 'jumped'); j.pauseOnExit = true;
+    const { v, log } = await playing([j]);
+    await v.play(); while (v.currentTime < 0.4) await wait(10);
+    v.currentTime = 2; await until(v, 'seeked'); await wait(150);
+    return { log, paused: v.paused };
+  },
+  async a_seek_back_while_playing() {
+    const { v, t, log } = await playing([cue(0, 0.7, 'a'), cue(0.75, 0.8, 'b'), cue(0.8, 3, 'c')]);
+    await v.play(); while (v.currentTime < 1) await wait(10);
+    log.length = 0; v.currentTime = 0.1; await until(v, 'seeked'); await wait(100); v.pause();
+    return { log, active: texts(t.activeCues) };
+  },
+  // Played over, not jumped: cues shorter than any step, of no length, and ending before they start.
+  async very_short_cues_while_playing() {
+    const { v, t, log } = await playing([cue(0.3, 0.301, 'short'), cue(0.5, 0.5, 'none'), cue(0.8, 0.7, 'backwards')]);
+    await v.play(); while (v.currentTime < 1.2) await wait(10); v.pause(); await wait(50);
+    // `cuechange` comes once or twice for one of these, as the steps fall.
+    return { log: log.filter((l) => !l.startsWith('cuechange')), active: texts(t.activeCues) };
+  },
+  async changes_while_playing() {
+    const { v, t, log } = await playing([cue(0, 9, 'a'), cue(0, 9, 'b')]);
+    await v.play(); await wait(200); const out = {}, step = async (name, f) => { log.length = 0; f(); const now = texts(t.activeCues); await wait(100); out[name] = { now, log: log.slice(), later: texts(t.activeCues) }; };
+    const n = cue(0, 9, 'n'); n.onenter = () => log.push('enter n'); n.onexit = () => log.push('exit n');
+    await step('add', () => t.addCue(n)); await step('remove', () => t.removeCue(t.cues[0]));
+    await step('move_away', () => { n.startTime = 8; }); await step('move_back', () => { n.startTime = 0; });
+    await step('longer', () => { n.endTime = 10; }); await step('disable', () => { t.mode = 'disabled'; }); await step('hide', () => { t.mode = 'hidden'; });
+    v.pause(); return out;
+  },
+  async the_interfaces() {
+    const v = video(), l = v.textTracks, log = []; let seen;
+    const on = (e) => { log.push('on'); seen = [e.isTrusted, e.bubbles, e.cancelable]; };
+    l.addEventListener('addtrack', () => log.push('listener')); l.onaddtrack = on;
+    v.addTextTrack('metadata'); await wait(50); const first = log.splice(0);
+    l.addEventListener('addtrack', () => log.push('second')); l.onaddtrack = (e) => on(e);
+    v.addTextTrack('metadata'); await wait(50); const kept = log.splice(0);
+    l.onaddtrack = null; l.onaddtrack = on; v.addTextTrack('metadata'); await wait(50);
+    const keys = (C) => Object.keys(C.prototype).sort().join();
+    const t = v.textTracks[0]; for (let i = 0; i < 4; i++) t.addCue(cue(4 - i, 9, 'c' + i));
+    t.removeCue(t.cues[1]);
+    return {
+      first, kept, again: log, seen, proto: tried(() => HTMLMediaElement.prototype.textTracks), child: tried(() => HTMLVideoElement.prototype.textTracks),
+      track: keys(TextTrack), list: keys(TextTrackList), cues: keys(TextTrackCueList), cue: keys(TextTrackCue),
+      own: Object.keys(t.cues), has: [2 in t.cues, 3 in t.cues], write: tried(() => { 'use strict'; t.cues[0] = 1; }).split(':')[0], texts: texts(t.cues),
+    };
+  },
 };

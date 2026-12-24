@@ -75,3 +75,54 @@ fn a_disabled_track_has_no_cue_events() {
 fn a_cue_added_or_removed_at_the_current_time_counts_at_once() {
     same_as_chrome("a_cue_added_or_removed_now");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_new_source_drops_the_active_cues() {
+    same_as_chrome("cues_across_a_new_source");
+}
+
+/// The seek is made while the video plays: what lies between was not played.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_seek_while_playing_skips_the_cues_between() {
+    same_as_chrome("a_seek_forward_while_playing");
+    same_as_chrome("a_seek_over_a_cue_that_pauses");
+    same_as_chrome("a_seek_back_while_playing");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_cue_shorter_than_a_step_still_starts_and_ends() {
+    same_as_chrome("very_short_cues_while_playing");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cues_can_change_while_the_video_plays() {
+    same_as_chrome("changes_while_playing");
+}
+
+#[test]
+fn the_interfaces_look_as_in_chrome() {
+    same_as_chrome("the_interfaces");
+}
+
+/// A film's worth of cues: adding or removing one touches one index of the list, not all of them.
+#[test]
+fn a_cue_added_to_a_long_list_defines_one_index() {
+    let mut page = Page::open();
+    let got = page.case(
+        "const t = document.createElement('video').addTextTrack('metadata'), real = Object.defineProperty; let n = 0;
+         Object.defineProperty = (...a) => { n++; return real(...a); };
+         const run = (f) => { n = 0; const at = performance.now(); f(); return [n, performance.now() - at]; };
+         const add = run(() => { for (let i = 0; i < 2000; i++) t.addCue(new VTTCue(i, i + 1, 'x')); });
+         const first = run(() => t.addCue(new VTTCue(0, 1, 'first')));
+         const remove = run(() => { while (t.cues.length) t.removeCue(t.cues[0]); });
+         Object.defineProperty = real;
+         return { add, first, remove };",
+    );
+    println!("2,000 cues: [indexes defined, ms] {got}");
+    let defined = |k: &str| got[k][0].as_u64().unwrap();
+    assert!(defined("add") <= 2000 && defined("first") <= 1 && defined("remove") == 0, "{got}");
+}
