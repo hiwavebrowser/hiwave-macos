@@ -1,0 +1,16 @@
+window 0
+document 0
+html 0
+body 0
+div 0
+svg 0
+HTMLElement 0
+Document 0
+createEvent NotSupportedError
+DocumentTouch undefined
+createTouch false
+points 0
+coarse false
+fine true
+hover true
+attribute heard 1

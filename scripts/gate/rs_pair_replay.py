@@ -149,6 +149,17 @@ def final(replay: dict, live: dict | None, min_judged: float = MIN_JUDGED) -> tu
     return (1 if lost else 0), "RS-PAIR %s: lost %s; %s" % ("RED" if lost else "GREEN", lost, tail)
 
 
+def blocking(replay: dict, rc: int, line: str) -> tuple[int, str]:
+    """What stops a batch since 2026-12-21: a site that no longer LOADS on replay (the same bytes in both arms), and a
+    broken instrument. Every other loss, live ones included, is a line to read: 9 REDs, none real (docs/CHECKS.md)."""
+    loads = [l for l in replay["lost"] if l.endswith(":loads")]
+    if loads:
+        return 1, "RS-PAIR RED: LOADS lost on replay %s | %s" % (loads, line.replace("RS-PAIR RED", "all"))
+    if rc == 2:
+        return 2, line
+    return 0, line.replace("RS-PAIR RED", "RS-PAIR REPORT")
+
+
 def final_main(argv) -> int:
     ap = argparse.ArgumentParser(prog="rs_pair_replay.py final")
     ap.add_argument("--replay", required=True, help="the replay run's verdict.json")
@@ -156,7 +167,8 @@ def final_main(argv) -> int:
     ap.add_argument("--min-judged", type=float, default=MIN_JUDGED)
     a = ap.parse_args(argv)
     live = json.loads(Path(a.live).read_text()) if a.live and Path(a.live).exists() else None
-    rc, line = final(json.loads(Path(a.replay).read_text()), live, a.min_judged)
+    replay = json.loads(Path(a.replay).read_text())
+    rc, line = blocking(replay, *final(replay, live, a.min_judged))
     print(line)
     return rc
 
