@@ -401,7 +401,9 @@ impl LayoutBox {
                 || !matches!(self.position, Position::Absolute | Position::Fixed)
                 || (matches!(self.style.height, Length::Auto) && {
                     let offsets = self.resolved_offsets(containing_block);
-                    offsets.top.is_none() || offsets.bottom.is_none()
+                    offsets.top.is_none()
+                        || offsets.bottom.is_none()
+                        || self.control_alignment_in_insets().1.is_some()
                 }));
         for child in &mut self.children {
             child.percent_height_is_auto = content_sized
