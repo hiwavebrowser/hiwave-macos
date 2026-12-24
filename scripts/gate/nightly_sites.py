@@ -15,8 +15,8 @@ has popular and rare sites and ten nights cover the list. A site counts when Chr
 no HTTP error, no challenge page, a frame that is not blank. HiWave loads it on the same terms; a challenge or an HTTP
 error is "blocked", not loaded, whatever the status says. A miss is tried again once. WORSE is measured, not remembered:
 what HiWave misses twice is run with last night's binary too. A site or task that breaks the harness costs only itself.
-HiWave runs with the app's settings (app_flags). A site where the script budget refused scripts is named in the report,
-and its first screen is not scored. The first full pass (each of the ten parts once, both browsers on the same night)
+HiWave runs with the app's settings (app_flags). A site whose scripts the app's own limit refused is a loss, named
+with their number: users get the same page. It is scored like every other site and stays in every count. The first full pass (each of the ten parts once, both browsers on the same night)
 with these settings is the baseline, <state dir>/nightly/baseline-app.json; nights before them do not count for it. The 12-04 run used another harness and site set: its rates are history, never set beside these.
 Results: <state dir>/nightly/<date>/, nightly-latest.md.
 """
@@ -192,7 +192,7 @@ def hiwave(binary: Path, url: str, d: Path, chrome: dict) -> dict:
     loads = bool(loads and not http_error(res) and not gate)
     out = {"loads": loads, "blocked": bool(gate or http_error(res)), "status": "crash" if is_crash(res) else res["status"], "exit": code, "s": round(time.time() - t0, 1)}
     out["refused"] = refused(scripts)
-    if loads and chrome["words"] and not out["refused"]:   # a page without some of its scripts is no picture of the site
+    if loads and chrome["words"]:
         got = board.words(text)
         out["readable"] = len(chrome["words"] & got) / len(chrome["words"]) >= board.READABLE_MIN
     if not loads:
@@ -230,7 +230,7 @@ def measure(rank: int, domain: str, binary: Path, prev: Path | None, out: Path) 
     if ch["loads"] and not hw["loads"]:
         again = hiwave(binary, url, d / "h2", ch)
         crashes += [again["cause"]] if again["status"] == "crash" else []
-        hw = {**again, "flaky": True, "first_cause": hw["cause"]} if again["loads"] else hw
+        hw = {**again, "flaky": True, "first_cause": hw["cause"], "refused": max(hw.get("refused", 0), again.get("refused", 0))} if again["loads"] else hw
         if not again["loads"] and prev:
             rec["previous"] = hiwave(prev, url, d / "p1", ch)["loads"]
     rec.update(chrome=ch["loads"], chrome_why=ch["why"], hiwave=hw, crashes=crashes)
@@ -295,6 +295,7 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
     blocked = [s for s in miss if s["hiwave"].get("blocked")]
     worse = [s for s in miss if s.get("previous")]
     crash = [s for s in sites if s["crashes"]]
+    cut = sorted((s for s in sites if s["hiwave"].get("refused")), key=lambda s: -s["hiwave"]["refused"])
     text = [s for s in real if "readable" in s["hiwave"]]
     ok = lambda side: sum(1 for t in tk if t[side].get("pass") is True)  # noqa: E731
     tworse = [t for t in tk if t.get("previous")]
@@ -308,11 +309,9 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
          "| home-page tasks that pass, on fixed recordings | %s | %s |" % (
              ("%d of %d" % (ok("hiwave"), len(tk)), "%d of %d" % (ok("chrome"), len(tk))) if tk else ("not run: " + info["tasks_why"], "")),
          "| sites that crashed it (first or second try) | %d | |" % len(crash),
+         "| sites with scripts refused in the app's own limit | %d | |" % len(cut),
          "| worse than last night's binary | %s | |" % ("%d sites, %d tasks" % (len(worse), len(tworse)) if info["prev"] else "no earlier binary to compare"), "",
          "Part %d of %d of the list. Binary: %s; last night's %s. %d min." % (info["part"], PARTS, info["bin"], info["prev"] or "none", info["min"]), ""]
-    cut = [s for s in sites if s["hiwave"].get("refused")]
-    L += ["Scripts refused by the budget (first screen not scored): %s." % (
-        ", ".join("%s %d" % (s["site"], s["hiwave"]["refused"]) for s in cut) or "none"), ""]
     lost = [s for s in rows if "hiwave" not in s]
     if lost:
         L += ["**Not measured: %d sites** (%s)." % (len(lost), ", ".join("%s: %s" % (s["site"], s.get("skipped") or s.get("error")) for s in lost[:12])
@@ -324,6 +323,9 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
               for t in tworse] + [""]
     if crash:
         L += ["## Crashes", ""] + ["- %s: %s" % (s["site"], "; ".join(s["crashes"])) for s in crash] + [""]
+    if cut:
+        L += ["## Scripts refused in the app's own limit", "", "Users get these pages without those scripts. The sites are in all counts above.", ""]
+        L += ["- %d %s: %d scripts%s" % (s["rank"], s["site"], s["hiwave"]["refused"], "" if s["hiwave"]["loads"] else ", and it did not load") for s in cut] + [""]
     if miss:
         L += ["## Sites Chrome loads and HiWave does not", ""]
         L += ["- %d %s: %s" % (s["rank"], s["site"], s["hiwave"]["cause"]) for s in sorted(miss, key=lambda s: s["rank"])] + [""]

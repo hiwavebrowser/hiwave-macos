@@ -51,14 +51,14 @@ class Loads(unittest.TestCase):
             self.assertIn(flag, self.cmd)
         self.assertEqual(self.cmd[self.cmd.index("--script-budget-ms") + 1], str(ns.board.app_budget_ms()))
 
-    def test_a_page_whose_scripts_the_budget_refused_is_not_scored(self):
+    def test_refused_scripts_are_counted_and_the_page_is_scored_all_the_same(self):
         ran, cut = {"outcome": "ran", "detail": None}, {"outcome": "over_budget", "detail": None}
         large = {"outcome": "skipped", "detail": "too large to run inside the script budget"}
         chrome = {**CHROME, "words": {"hello"}}
         whole = self.capture({"status": "ok"}, text="hello", scripts=[ran, {"outcome": "skipped", "detail": "nomodule"}], chrome=chrome)
         self.assertEqual((whole["refused"], whole["readable"]), (0, True))
         part = self.capture({"status": "ok"}, text="hello", scripts=[ran, cut, large], chrome=chrome)
-        self.assertEqual((part["loads"], part["refused"], "readable" in part), (True, 2, False))
+        self.assertEqual((part["loads"], part["refused"], part["readable"]), (True, 2, True))
 
     def test_a_drawn_page_loads_and_a_blank_one_does_not(self):
         self.assertTrue(self.capture({"status": "ok"})["loads"])
@@ -117,6 +117,7 @@ class Worse(unittest.TestCase):
 
     def test_a_second_try_that_loads_is_a_load_and_its_first_crash_still_counts(self):
         rec, calls = self.run_site([{**BAD, "status": "crash", "cause": "CRASH: exit -11"}, OK])
+        self.assertEqual(self.run_site([{**BAD, "refused": 3}, OK])[0]["hiwave"]["refused"], 3)
         self.assertEqual((rec["hiwave"]["loads"], rec["hiwave"]["flaky"], rec["crashes"]), (True, True, ["CRASH: exit -11"]))
 
 
@@ -176,11 +177,16 @@ class Report(unittest.TestCase):
         self.assertIn("- 2 b.example: blank; no error logged", text)
         self.assertIn("**Not measured: 1 sites** (d.example: time limit)", text)
         self.assertNotIn("c.example", text)
-        self.assertIn("Scripts refused by the budget (first screen not scored): none.", text)
-        rows[0]["hiwave"] = {**OK, "refused": 17}
-        text = ns.report("2026-12-21", rows, tk, self.INFO)
-        self.assertIn("Scripts refused by the budget (first screen not scored): a.example 17.", text)
-        self.assertIn("Chrome's words | 0 of 0 |", text)
+        self.assertIn("| sites with scripts refused in the app's own limit | 0 |", text)
+        self.assertNotIn("## Scripts refused", text)
+
+    def test_refused_scripts_are_a_loss_and_the_site_stays_in_every_count(self):
+        rows = [{"rank": 1, "site": "a.example", "chrome": True, "crashes": [], "hiwave": {**OK, "readable": True, "refused": 17}},
+                {"rank": 2, "site": "b.example", "chrome": True, "crashes": [], "hiwave": {**BAD, "refused": 209}}]
+        text = ns.report("2026-12-21", rows, [], self.INFO)
+        for line in ("| sites with scripts refused in the app's own limit | 2 |", "of the 2 of 2 Chrome loads tonight | 1 (50%) | 2 |", "Chrome's words | 1 of 1 |",
+                     "- 2 b.example: 209 scripts, and it did not load\n- 1 a.example: 17 scripts\n", "- 2 b.example: blank; no error logged"):
+            self.assertIn(line, text)
 
     def test_the_baseline_is_the_first_full_pass_and_does_not_move(self):
         with tempfile.TemporaryDirectory() as d:
