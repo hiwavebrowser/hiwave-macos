@@ -46,6 +46,8 @@ pub struct FrameStats {
     /// Bytes written to the glyph atlases, by every walk of the frame: bitmaps, and atlases cleared to
     /// start over.
     pub glyph_bytes: u64,
+    /// Whether that reached the frame's glyph budget and very large glyphs are missing.
+    pub glyphs_left_out: bool,
     /// Quads handed to the GPU (colors, glyphs, images).
     pub quads: u64,
     /// Outline clip masks (`PushClipPath`) rasterised on the CPU and

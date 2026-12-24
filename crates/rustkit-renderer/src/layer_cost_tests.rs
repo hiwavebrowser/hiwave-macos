@@ -716,7 +716,7 @@ fn two_very_large_headings_lose_no_letter() {
         let got = draw_frame(&gpu, &mut r, SIZE, &list);
         let stats = r.last_frame_stats();
         eprintln!("frame {frame}: {stats:?}");
-        assert!(stats.per_pass, "{stats:?}");
+        assert!(stats.per_pass && !stats.glyphs_left_out, "{stats:?}");
         assert_eq!(visibly_differing(&want, &got), 0, "frame {frame}");
     }
 }
@@ -755,6 +755,7 @@ fn a_frame_of_very_large_glyphs_stays_within_its_budget() {
             eprintln!("{what}, {how}: {} MB, {:?}, {stats:?}", stats.glyph_bytes >> 20, start.elapsed());
             assert!(stats.glyph_bytes > 100 << 20, "{what}, {how}: the case must be a large one");
             assert!(stats.glyph_bytes <= most, "{what}, {how}: {} MB", stats.glyph_bytes >> 20);
+            assert!(stats.glyphs_left_out, "{what}, {how}: {stats:?}");
             assert_eq!(visibly_differing(&want, &got), 0, "{what}, {how}: the text after them");
         }
     }

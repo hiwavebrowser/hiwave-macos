@@ -1700,9 +1700,10 @@ impl Renderer {
         self.kind_stats.clear();
         self.glyph_cache.begin_frame();
         let before = self.glyph_cache.resets();
+        self.glyph_cache.begin_walk(glyph::Walk::Whole(1));
         let drawn = self.execute_once(parts, target);
-        let resets = self.glyph_cache.resets() - before;
-        if drawn.is_err() || resets == 0 {
+        let stopped = self.glyph_cache.end_walk();
+        if drawn.is_err() || (self.glyph_cache.resets() == before && !stopped) {
             return self.finish_frame(drawn);
         }
         // The glyph atlas filled up and started over while this frame was
@@ -1714,18 +1715,19 @@ impl Renderer {
         // reset wrong). Drop the recording and record the frame again:
         // every glyph it needs is placed after the reset now, as long as
         // one frame's glyphs fit in the atlas. Once at most, and not when
-        // the atlas started over twice in one walk: then the frame alone
-        // holds more than one atlas and a second walk could not fit either.
+        // the walk stopped at a second start: then the frame alone holds
+        // more than one atlas and a second walk could not fit either.
         // The stats describe the walk that is shown.
         self.discard_frame();
-        if resets == 1 {
+        if !stopped {
             self.stats = fresh_stats(1, false);
             self.submits.take();
             self.arena_bytes.take();
             self.kind_stats.clear();
-            let before = self.glyph_cache.resets();
+            self.glyph_cache.begin_walk(glyph::Walk::Whole(0));
             let drawn = self.execute_once(parts, target);
-            if drawn.is_err() || self.glyph_cache.resets() == before {
+            let stopped = self.glyph_cache.end_walk();
+            if drawn.is_err() || !stopped {
                 return self.finish_frame(drawn);
             }
             self.discard_frame();
@@ -1741,8 +1743,13 @@ impl Renderer {
         self.glyph_cache.start_over(&self.queue);
         self.per_pass = true;
         self.glyph_cache.hold_when_full(true);
+        self.glyph_cache.begin_walk(glyph::Walk::Passes);
         let drawn = self.execute_once(parts, target);
+        self.glyph_cache.end_walk();
         self.glyph_cache.hold_when_full(false);
+        if self.glyph_cache.any_left_out {
+            tracing::warn!("One frame's glyph work has a budget: its largest glyphs are left out");
+        }
         self.per_pass = false;
         self.finish_frame(drawn)
     }
@@ -1754,6 +1761,7 @@ impl Renderer {
         self.stats.bytes_uploaded = self.arena_bytes.take();
         self.stats.draws = self.draw_counter.take();
         self.stats.glyph_bytes = self.glyph_cache.written();
+        self.stats.glyphs_left_out = self.glyph_cache.any_left_out;
         self.trim_layer_slots();
         drawn
     }
@@ -6350,6 +6358,10 @@ impl Renderer {
                 run.font_size,
             ) {
                 Some(entry) => entries.push(entry),
+                // Its place stays empty; the run is drawn.
+                None if self.glyph_cache.left_out() => {
+                    entries.push(GlyphEntry { tex_coords: [0.0; 4], offset: [0.0; 2], advance: 0.0 })
+                }
                 None => return false,
             }
         }

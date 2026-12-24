@@ -576,7 +576,31 @@ pub struct GlyphCache {
     color_full: bool,
     /// Bytes of glyph bitmaps and cleared atlases written since [`begin_frame`](Self::begin_frame).
     written: u64,
+    walk: Walk,
+    /// This walk needed the atlas to start over once more than it may: it is not the one shown.
+    stopped: bool,
+    /// The glyph asked for last was left out for the budget.
+    left_out: bool,
+    /// Glyphs left out of the frame.
+    pub(crate) any_left_out: bool,
 }
+
+/// What the renderer walks the frame for, which bounds the glyphs it makes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Walk {
+    /// Not a frame.
+    #[default]
+    Free,
+    /// Shown only if the atlases start over at most this many times.
+    Whole(u32),
+    /// A pass at a time, within [`GLYPH_BUDGET`].
+    Passes,
+}
+
+/// Bytes one frame may write to the glyph atlases before it leaves out glyphs over
+/// [`LARGE_GLYPH_PX`] a side.
+const GLYPH_BUDGET: u64 = 256 << 20;
+const LARGE_GLYPH_PX: u32 = 256;
 
 /// The largest glyph the atlas takes, in px a side.
 #[cfg(target_os = "macos")]
@@ -759,6 +783,10 @@ impl GlyphCache {
             full: false,
             color_full: false,
             written: 0,
+            walk: Walk::Free,
+            stopped: false,
+            left_out: false,
+            any_left_out: false,
         })
     }
 
@@ -786,6 +814,71 @@ impl GlyphCache {
     /// A frame starts: what it writes is counted from here.
     pub(crate) fn begin_frame(&mut self) {
         self.written = 0;
+        self.any_left_out = false;
+    }
+
+    pub(crate) fn begin_walk(&mut self, walk: Walk) {
+        self.walk = walk;
+    }
+
+    /// Whether the walk stopped making glyphs, so that it cannot be shown.
+    pub(crate) fn end_walk(&mut self) -> bool {
+        self.walk = Walk::Free;
+        std::mem::take(&mut self.stopped)
+    }
+
+    fn over_budget(&self) -> bool {
+        self.walk == Walk::Passes && self.written >= GLYPH_BUDGET
+    }
+
+    fn leave_out(&mut self) {
+        self.left_out = true;
+        self.any_left_out = true;
+    }
+
+    /// Whether the last glyph asked for is `None` because the budget leaves it out.
+    pub(crate) fn left_out(&self) -> bool {
+        self.left_out
+    }
+
+    /// Asked before a glyph at `size` px is rasterized: whether not to.
+    fn refuses(&mut self, size: f32) -> bool {
+        self.left_out = false;
+        if self.stopped {
+            return true;
+        }
+        if size > LARGE_GLYPH_PX as f32 && self.over_budget() {
+            self.leave_out();
+        }
+        self.left_out
+    }
+
+    /// Asked before a bitmap is written, as a small font may hold a large glyph.
+    fn too_large(&mut self, width: u32, height: u32) -> bool {
+        let refused = width.max(height) > LARGE_GLYPH_PX && self.over_budget();
+        if refused {
+            self.leave_out();
+        }
+        refused
+    }
+
+    /// An atlas is full and nobody waits to empty it: whether it may start over.
+    fn may_start_over(&mut self) -> bool {
+        match self.walk {
+            Walk::Whole(0) => {
+                self.stopped = true;
+                false
+            }
+            Walk::Whole(left) => {
+                self.walk = Walk::Whole(left - 1);
+                true
+            }
+            Walk::Passes if self.over_budget() => {
+                self.leave_out();
+                false
+            }
+            Walk::Passes | Walk::Free => true,
+        }
     }
 
     /// See [`FrameStats::glyph_bytes`](crate::FrameStats::glyph_bytes).
@@ -798,9 +891,9 @@ impl GlyphCache {
         self.hold = hold;
     }
 
-    /// A glyph found its atlas full while held.
+    /// A glyph found its atlas full while held, or the walk stopped.
     pub(crate) fn is_full(&self) -> bool {
-        self.full || self.color_full
+        self.full || self.color_full || self.stopped
     }
 
     /// Start over what [`is_full`](Self::is_full) reported.
@@ -875,6 +968,9 @@ impl GlyphCache {
         if let Some(entry) = self.color_entries.get(&key) {
             return entry.clone().map(|entry| (entry, true));
         }
+        if self.refuses(size_px(key.font_size)) {
+            return None;
+        }
 
         match Self::raster_for(&key, face) {
             Some(rustkit_text::macos::GlyphRaster::Mask(raster)) => self
@@ -912,6 +1008,9 @@ impl GlyphCache {
         if let Some(entry) = self.tint_entries.get(&key) {
             return entry.clone();
         }
+        if self.refuses(size_px(key.font_size)) {
+            return None;
+        }
 
         match Self::raster_for(&key, face) {
             Some(rustkit_text::macos::GlyphRaster::Mask(raster)) => {
@@ -932,7 +1031,9 @@ impl GlyphCache {
                     &key,
                     (alpha, width, height, advance, bearing_x, bearing_y),
                 );
-                self.tint_entries.insert(key, entry.clone());
+                if entry.is_some() {
+                    self.tint_entries.insert(key, entry.clone());
+                }
                 entry
             }
             None => {
@@ -1045,6 +1146,9 @@ impl GlyphCache {
         if let Some(entry) = self.color_entries.get(key) {
             return entry.clone();
         }
+        if self.refuses(size_px(key.font_size)) {
+            return None;
+        }
 
         #[cfg(windows)]
         let raster = rasterize_glyph_directwrite_color(key, size_px(key.font_size));
@@ -1068,6 +1172,9 @@ impl GlyphCache {
     ) -> Option<GlyphEntry> {
         let (rgba, gw, gh, advance, bearing_x, bearing_y) = raster;
         let (rgba, gw, gh) = fit_glyph(rgba, gw, gh, 4);
+        if self.too_large(gw, gh) {
+            return None;
+        }
 
         let (ax, ay) = self.allocate_color_space(queue, gw + 2, gh + 2)?;
         self.written += rgba.len() as u64;
@@ -1122,6 +1229,9 @@ impl GlyphCache {
                 self.color_full = true;
                 return None;
             }
+            if !self.may_start_over() {
+                return None;
+            }
             tracing::warn!("Color glyph atlas full, clearing cache");
             self.reset_color_atlas(queue);
         }
@@ -1155,6 +1265,9 @@ impl GlyphCache {
     ) -> Option<GlyphEntry> {
         if let Some(entry) = self.entries.get(key) {
             return Some(entry.clone());
+        }
+        if self.refuses(size_px(key.font_size)) {
+            return None;
         }
 
         // Rasterize using fallback (simple rectangle placeholder)
@@ -1263,6 +1376,9 @@ impl GlyphCache {
     ) -> Option<GlyphEntry> {
         let (bitmap, glyph_width, glyph_height, advance, bearing_x, bearing_y) = raster;
         let (bitmap, glyph_width, glyph_height) = fit_glyph(bitmap, glyph_width, glyph_height, 1);
+        if self.too_large(glyph_width, glyph_height) {
+            return None;
+        }
 
         // PAINT-0 (P0c atlas A/B): FNV-1a over the rasterized bitmap. If the
         // metrics-normal build produces identical hashes to flat-1.2, the
@@ -1345,10 +1461,16 @@ impl GlyphCache {
         if let Some(entry) = self.run_entries.get(key) {
             return Some(entry.clone());
         }
+        if self.refuses(key.raster_size()) {
+            return None;
+        }
 
         let (bitmap, glyph_width, glyph_height, advance, bearing_x, bearing_y) =
             rasterize_run_glyph(key, shaped_size)?;
         let (bitmap, glyph_width, glyph_height) = fit_glyph(bitmap, glyph_width, glyph_height, 1);
+        if self.too_large(glyph_width, glyph_height) {
+            return None;
+        }
 
         let (atlas_x, atlas_y) = self.allocate_space(queue, glyph_width + 2, glyph_height + 2)?;
         self.written += bitmap.len() as u64;
@@ -1433,6 +1555,9 @@ impl GlyphCache {
         if self.next_y + height > self.atlas_size {
             if self.hold {
                 self.full = true;
+                return None;
+            }
+            if !self.may_start_over() {
                 return None;
             }
             tracing::warn!("Glyph atlas full, clearing cache");
