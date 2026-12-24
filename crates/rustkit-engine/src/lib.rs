@@ -913,6 +913,9 @@ pub(crate) mod image_source;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/image_source_engine_tests.rs"]
 mod image_source_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/picture_dimensions_tests.rs"]
+mod picture_dimensions_tests;
 #[cfg(test)]
 #[path = "tests/computed_read_tests.rs"]
 mod computed_read_tests;
@@ -1639,6 +1642,18 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/absolute_last_pass_tests.rs"]
+mod absolute_last_pass_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/nested_absolute_work_tests.rs"]
+mod nested_absolute_work_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_containing_width_tests.rs"]
+mod abspos_containing_width_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_controls_tests.rs"]
+mod abspos_controls_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;

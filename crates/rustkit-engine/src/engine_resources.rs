@@ -580,28 +580,14 @@ impl Engine {
         attributes: &rustkit_dom::AttrMap,
         env: &image_source::Env,
     ) -> Option<image_source::Pick> {
-        // The `<source>` elements before the `<img>` in its `<picture>`.
-        let mut owned: Vec<(Option<String>, Option<String>, Option<String>, Option<String>)> = Vec::new();
-        if let Some(parent) = node.parent() {
-            if parent.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("picture")) {
-                for child in parent.children() {
-                    if child.id.raw() == node.id.raw() {
-                        break;
-                    }
-                    if child.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("source")) {
-                        owned.push((
-                            child.get_attribute("srcset").map(str::to_string),
-                            child.get_attribute("sizes").map(str::to_string),
-                            child.get_attribute("media").map(str::to_string),
-                            child.get_attribute("type").map(str::to_string),
-                        ));
-                    }
-                }
-            }
-        }
+        let elements = Self::picture_sources(node);
+        let owned: Vec<_> = elements
+            .iter()
+            .map(|el| ["srcset", "sizes", "media", "type"].map(|name| el.get_attribute(name).map(str::to_string)))
+            .collect();
         let sources: Vec<image_source::SourceAttrs<'_>> = owned
             .iter()
-            .map(|(srcset, sizes, media, mime)| image_source::SourceAttrs {
+            .map(|[srcset, sizes, media, mime]| image_source::SourceAttrs {
                 srcset: srcset.as_deref(),
                 sizes: sizes.as_deref(),
                 media: media.as_deref(),
@@ -617,6 +603,34 @@ impl Engine {
             src: attributes.get("src").map(String::as_str),
         };
         image_source::select_source(&img, &sources, env)
+    }
+
+    /// The `<source>` elements before the `<img>` `node` in its `<picture>`.
+    fn picture_sources(node: &Node) -> Vec<Rc<Node>> {
+        let picture = node.parent().filter(|p| p.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("picture")));
+        let Some(picture) = picture else { return Vec::new() };
+        let before = picture.children().into_iter().take_while(|child| child.id.raw() != node.id.raw());
+        before.filter(|child| child.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("source"))).collect()
+    }
+
+    /// The `width` or `height` (`name`) an `<img>` gets from attributes, as a CSS length. A chosen `<source>` with either of the two
+    /// stands in for the `<img>`: the one it lacks is not given. One it has that is no number leaves the `<img>`'s (Chrome 148).
+    pub(crate) fn image_dimension(
+        node: &Node,
+        attributes: &rustkit_dom::AttrMap,
+        pick: Option<&image_source::Pick>,
+        name: &str,
+    ) -> Option<rustkit_css::Length> {
+        let length = |v: &str| html_dimension(v, false).and_then(|v| rustkit_css::parse_length(&v));
+        let own = attributes.get(name).and_then(|v| length(v));
+        let source = pick
+            .and_then(|p| p.source)
+            .and_then(|place| Self::picture_sources(node).into_iter().nth(place))
+            .filter(|el| el.get_attribute("width").is_some() || el.get_attribute("height").is_some());
+        match source {
+            Some(el) => el.get_attribute(name).and_then(|v| length(v).or(own)),
+            None => own,
+        }
     }
 
     /// The viewport and DPR an image source is selected for in `view`.

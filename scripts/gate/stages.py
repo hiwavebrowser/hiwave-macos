@@ -325,10 +325,15 @@ def stage_members(ctx) -> bool:
 def suite(name, args, secs):
     def run(ctx) -> bool:
         flaky.clear(ctx, name)
-        rc = ctx.cargo(name, args, timeout_s=secs)
+        cmd, _, rest = args.partition(" -- ")
+        if flaky.on_tip(ctx):   # every test program runs, or a rerun could make a suite green whose later ones never did
+            cmd += " --no-fail-fast"
+        before = load1()
+        rc = ctx.cargo(name, cmd + (" -- " + rest if rest else ""), timeout_s=secs)
+        load = "%.0f at the start, %.0f at the end" % (before, load1())
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
-        return rc == 0 or flaky.rerun(ctx, name, args)
+        return rc == 0 or flaky.rerun(ctx, name, args, at_load=load)
     return run
 
 
@@ -1276,6 +1281,7 @@ def stage_realwindow(ctx) -> bool:
 # Caught nothing from 2026-11-20 to 12-17 (docs/CHECKS.md): only on develop's tip, at night (tip.py), or when a batch
 # asks with `nightly_checks = true` (a large layout or paint change).
 NIGHTLY_ONLY = ("campaign", "board")
+TIP_ONLY = ("rest", "engineit", "imageit")   # a batch's own full checks run every crate it touches
 
 
 def stages(batch) -> list[tuple[str, str, object]]:
@@ -1298,7 +1304,8 @@ def stages(batch) -> list[tuple[str, str, object]]:
         out += rest
     out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
-    off = set(batch.stages_skip) | (set() if any(getattr(m, "tip", False) for m in batch.members) or batch.nightly_checks else set(NIGHTLY_ONLY))
+    tip = any(getattr(m, "tip", False) for m in batch.members)
+    off = set(batch.stages_skip) | set(() if tip or batch.nightly_checks else NIGHTLY_ONLY) | set(() if tip else TIP_ONLY)
     return [s for s in out if s[1] in tiers and s[0] not in off]
 
 
