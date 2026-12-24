@@ -18,8 +18,14 @@
 //! IDC_SELECT_TAB_0..7 are not among them), so a page that cancels Cmd+L
 //! or Cmd+2 in time keeps it.
 //!
-//! The page thread here is a fake: a thread that answers after a delay, or
-//! never. The main menu's items count what reaches them. Runs without the
+//! The page here is the test itself: it answers when a check says so, or
+//! never. The main menu's items count what reaches them.
+//!
+//! How long a wait may take is judged against a control: a timer of the
+//! same 100 ms on the same queue, armed right after the press. A busy
+//! machine delays both (a hosted Mac ran a chord's menu item 311 ms after
+//! its press), a view that waits too long delays only the chord.
+//! Runs without the
 //! test harness: AppKit only makes windows on the main thread. The window is
 //! never shown.
 
@@ -41,7 +47,6 @@ fn main() {
     use rustkit_viewhost::{drain_input, finish_key_equivalent, Bounds, InputKind, ViewHost};
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     static FOCUS_URL: AtomicUsize = AtomicUsize::new(0);
@@ -57,10 +62,36 @@ fn main() {
         RAN.lock().unwrap().push(("2", Instant::now()));
     }
 
+    // The controls: when the timer armed after each press fired.
+    static CONTROLS: std::sync::Mutex<Vec<Option<Instant>>> = std::sync::Mutex::new(Vec::new());
+    extern "C" {
+        static _dispatch_main_q: std::ffi::c_void;
+        fn dispatch_time(when: u64, delta: i64) -> u64;
+        fn dispatch_after_f(
+            when: u64,
+            queue: *const std::ffi::c_void,
+            context: *mut std::ffi::c_void,
+            work: extern "C" fn(*mut std::ffi::c_void),
+        );
+    }
+    extern "C" fn control_fired(context: *mut std::ffi::c_void) {
+        CONTROLS.lock().unwrap()[context as usize] = Some(Instant::now());
+    }
+
     const CMD: u64 = 1 << 20;
-    // The answer bound the view keeps, and the real-window gate's 250 ms.
+    // The answer bound the view keeps, and how much later than its control
+    // a chord may run: together the real-window gate's 250 ms.
     const BOUND: Duration = Duration::from_millis(100);
-    const GATE: Duration = Duration::from_millis(250);
+    const LATER: Duration = Duration::from_millis(150);
+    // Only a hang reaches this.
+    const HANG: Duration = Duration::from_secs(20);
+
+    #[derive(Clone, Copy)]
+    struct Press {
+        token: u64,
+        control: usize,
+        at: Instant,
+    }
 
     unsafe {
         let _pool = NSAutoreleasePool::new(nil);
@@ -129,8 +160,9 @@ fn main() {
                 keyCode: keycode]
         };
         // The window's turn: AppKit offers the chord to the key view first.
-        let press = |keycode: u16, ch: &str| -> u64 {
+        let press = |keycode: u16, ch: &str| -> Press {
             drain_input();
+            let at = Instant::now();
             let taken: bool = msg_send![page, performKeyEquivalent: chord(keycode, ch)];
             assert!(taken, "the view takes the chord for the page");
             let tokens: Vec<u64> = drain_input()
@@ -141,49 +173,51 @@ fn main() {
                 })
                 .collect();
             assert_eq!(tokens.len(), 1, "one chord to the page: {tokens:?}");
-            tokens[0]
+            let control = {
+                let mut controls = CONTROLS.lock().unwrap();
+                controls.push(None);
+                controls.len() - 1
+            };
+            let when = dispatch_time(0, BOUND.as_nanos() as i64);
+            dispatch_after_f(when, std::ptr::addr_of!(_dispatch_main_q), control as *mut std::ffi::c_void, control_fired);
+            Press { token: tokens[0], control, at }
         };
-        // The main thread's loop for `span`: the run loop turns, and the
-        // fake page thread's answers come back as the app hands them over.
-        let run = |span: Duration, answers: &mpsc::Receiver<(u64, bool)>| {
+        // The main thread's loop for `span`.
+        let run = |span: Duration| {
             let until = Instant::now() + span;
             while Instant::now() < until {
-                let _: () = msg_send![class!(NSRunLoop), currentRunLoop];
                 let date: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.002f64];
                 let rl: id = msg_send![class!(NSRunLoop), currentRunLoop];
                 let _: () = msg_send![rl, runUntilDate: date];
-                while let Ok((token, claimed)) = answers.try_recv() {
-                    finish_key_equivalent(token, claimed);
-                }
             }
         };
-        // Run until `counter` moves (or `limit`); how long it took.
-        let run_until_moves = |counter: &AtomicUsize, limit: Duration, answers: &mpsc::Receiver<(u64, bool)>| -> Option<Duration> {
+        // Run until `done`; false after `HANG`.
+        let run_until = |done: &dyn Fn() -> bool| -> bool {
             let start = Instant::now();
-            let before = counter.load(Ordering::SeqCst);
-            while start.elapsed() < limit {
-                run(Duration::from_millis(2), answers);
-                if counter.load(Ordering::SeqCst) != before {
-                    return Some(start.elapsed());
+            while !done() {
+                if start.elapsed() > HANG {
+                    return false;
                 }
+                run(Duration::from_millis(2));
             }
-            None
+            true
         };
-        // The fake page thread: answers `token` after `after`, or never.
-        let page_thread = |token: u64, claimed: bool, after: Option<Duration>| -> mpsc::Receiver<(u64, bool)> {
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || match after {
-                Some(after) => {
-                    std::thread::sleep(after);
-                    let _ = tx.send((token, claimed));
-                }
-                None => {
-                    // Never answers: the load holds the thread past the test.
-                    std::thread::sleep(Duration::from_secs(5));
-                    drop(tx);
-                }
-            });
-            rx
+        let control = |p: Press| CONTROLS.lock().unwrap()[p.control];
+        // Run until `p`'s wait is certainly over, whatever the machine does:
+        // its control has fired, and then some more for what should not come.
+        let run_past = |p: Press| {
+            assert!(run_until(&|| control(p).is_some()), "the control timer never fired");
+            run(LATER);
+        };
+        // Whether the menu ran `p`'s chord at `ran`: not before its bound
+        // (`SLACK`: a timer may fire a hair early), and not long after the
+        // control. Call it when the control has fired.
+        const SLACK: Duration = Duration::from_millis(5);
+        let on_time = |p: Press, ran: Instant| -> bool {
+            ran.saturating_duration_since(p.at) >= BOUND - SLACK && control(p).is_some_and(|c| ran.saturating_duration_since(c) < LATER)
+        };
+        let told = |p: Press, ran: Instant| -> String {
+            format!("{:?} after the press, its control {:?}", ran.saturating_duration_since(p.at), control(p).map(|c| c.saturating_duration_since(p.at)))
         };
         let count = |c: &AtomicUsize| c.load(Ordering::SeqCst);
         let mut failures: Vec<String> = Vec::new();
@@ -194,128 +228,130 @@ fn main() {
             }
         };
 
+        // A chord the page still has `after` its press. A machine that lets
+        // the whole bound go by meanwhile has not asked the question: again.
+        let press_and_wait = |keycode: u16, ch: &str, counter: &AtomicUsize, after: Duration| -> Press {
+            for _ in 0..20 {
+                let before = count(counter);
+                let p = press(keycode, ch);
+                run(after);
+                if count(counter) == before && control(p).is_none() {
+                    return p;
+                }
+                run_past(p);
+            }
+            panic!("{after:?} after a press its wait was over, 20 times: the view does not wait, or the machine is far too busy");
+        };
+        let last_run = || RAN.lock().unwrap().last().expect("the menu ran").1;
+
         // 1. In time, not claimed: the menu runs once, at the answer.
+        let p = press_and_wait(37, "l", &FOCUS_URL, Duration::from_millis(10));
         let before = count(&FOCUS_URL);
-        let answers = page_thread(press(37, "l"), false, Some(Duration::from_millis(10)));
-        let took = run_until_moves(&FOCUS_URL, Duration::from_secs(1), &answers);
-        run(Duration::from_millis(300), &answers);
+        finish_key_equivalent(p.token, false);
+        let at_the_answer = count(&FOCUS_URL) - before;
+        run_past(p);
         check(
-            count(&FOCUS_URL) == before + 1 && took.is_some_and(|t| t < BOUND),
-            format!("Cmd+L answered unclaimed in 10 ms: the menu ran once, after {took:?} ({} runs)", count(&FOCUS_URL) - before),
+            at_the_answer == 1 && count(&FOCUS_URL) == before + 1,
+            format!("Cmd+L answered unclaimed in 10 ms: the menu ran {at_the_answer} times at the answer, {} in all", count(&FOCUS_URL) - before),
         );
 
         // 2. In time, claimed: the page keeps Cmd+L (not reserved in Chromium).
+        let p = press_and_wait(37, "l", &FOCUS_URL, Duration::from_millis(10));
         let before = count(&FOCUS_URL);
-        let answers = page_thread(press(37, "l"), true, Some(Duration::from_millis(10)));
-        run(Duration::from_millis(400), &answers);
+        finish_key_equivalent(p.token, true);
+        run_past(p);
         check(
             count(&FOCUS_URL) == before,
             format!("Cmd+L claimed in 10 ms: the page keeps it ({} menu runs)", count(&FOCUS_URL) - before),
         );
 
-        // 3. Never answered (the load holds the page's thread): the menu
-        //    runs within the bound, once.
-        let before = count(&FOCUS_URL);
-        let answers = page_thread(press(37, "l"), false, None);
-        let took = run_until_moves(&FOCUS_URL, Duration::from_secs(2), &answers);
-        run(Duration::from_millis(300), &answers);
-        check(
-            took.is_some_and(|t| t >= BOUND - Duration::from_millis(5) && t < GATE) && count(&FOCUS_URL) == before + 1,
-            format!("Cmd+L never answered: the menu ran after {took:?} (bound {BOUND:?}, gate {GATE:?}), {} runs", count(&FOCUS_URL) - before),
-        );
-
-        // 4. Answered unclaimed late (400 ms): the menu ran at the bound;
-        //    the late answer does not run it again.
-        let before = count(&FOCUS_URL);
-        let answers = page_thread(press(37, "l"), false, Some(Duration::from_millis(400)));
-        let took = run_until_moves(&FOCUS_URL, Duration::from_secs(2), &answers);
-        run(Duration::from_millis(500), &answers);
-        check(
-            took.is_some_and(|t| t < GATE) && count(&FOCUS_URL) == before + 1,
-            format!("Cmd+L answered unclaimed at 400 ms: menu after {took:?}, {} runs (late answer dropped)", count(&FOCUS_URL) - before),
-        );
-
-        // 5. Answered claimed late: the menu ran at the bound; the late claim
-        //    is dropped (it cannot take the chord back).
-        let before = count(&FOCUS_URL);
-        let answers = page_thread(press(37, "l"), true, Some(Duration::from_millis(400)));
-        let took = run_until_moves(&FOCUS_URL, Duration::from_secs(2), &answers);
-        run(Duration::from_millis(500), &answers);
-        check(
-            took.is_some_and(|t| t < GATE) && count(&FOCUS_URL) == before + 1,
-            format!("Cmd+L claimed at 400 ms: menu after {took:?}, {} runs (late claim dropped)", count(&FOCUS_URL) - before),
-        );
+        // 3 to 5. Not answered in time (the load holds the page's thread):
+        //    the menu runs at the bound, once. An answer after that, claimed
+        //    or not, is dropped: it neither runs the menu again nor takes
+        //    the chord back.
+        for late in [None, Some(false), Some(true)] {
+            let before = count(&FOCUS_URL);
+            let p = press(37, "l");
+            let came = run_until(&|| count(&FOCUS_URL) != before);
+            run_past(p);
+            let in_time = came && on_time(p, last_run());
+            if let Some(claimed) = late {
+                finish_key_equivalent(p.token, claimed);
+                run(LATER);
+            }
+            check(
+                in_time && count(&FOCUS_URL) == before + 1,
+                format!("Cmd+L not answered (late answer, claimed: {late:?}): the menu ran {}, {} runs",
+                    if came { told(p, last_run()) } else { "never".into() }, count(&FOCUS_URL) - before),
+            );
+        }
 
         // 6. Every page-first chord, not only Cmd+L: Cmd+2 kept in time,
         //    and bounded when the page is held.
+        let p = press_and_wait(19, "2", &SELECT_TAB_2, Duration::from_millis(20));
         let before = count(&SELECT_TAB_2);
-        let answers = page_thread(press(19, "2"), true, Some(Duration::from_millis(20)));
-        run(Duration::from_millis(400), &answers);
+        finish_key_equivalent(p.token, true);
+        run_past(p);
         check(
             count(&SELECT_TAB_2) == before,
             format!("Cmd+2 claimed in 20 ms: the page keeps it ({} menu runs)", count(&SELECT_TAB_2) - before),
         );
         let before = count(&SELECT_TAB_2);
-        let answers = page_thread(press(19, "2"), false, Some(Duration::from_secs(1)));
-        let took = run_until_moves(&SELECT_TAB_2, Duration::from_secs(2), &answers);
-        run(Duration::from_millis(1100), &answers);
+        let p = press(19, "2");
+        let came = run_until(&|| count(&SELECT_TAB_2) != before);
+        run_past(p);
+        let in_time = came && on_time(p, last_run());
+        finish_key_equivalent(p.token, false);
+        run(LATER);
         check(
-            took.is_some_and(|t| t < GATE) && count(&SELECT_TAB_2) == before + 1,
-            format!("Cmd+2 answered at 1 s: menu after {took:?}, {} runs", count(&SELECT_TAB_2) - before),
+            in_time && count(&SELECT_TAB_2) == before + 1,
+            format!("Cmd+2 answered late: the menu ran {}, {} runs", if came { told(p, last_run()) } else { "never".into() }, count(&SELECT_TAB_2) - before),
         );
 
         // 7. Two chords held at once each get their own bound and one menu run.
-        let before = count(&FOCUS_URL);
+        RAN.lock().unwrap().clear();
         let a = press(37, "l");
         let b = press(37, "l");
-        let answers = page_thread(a, false, None);
-        let took = run_until_moves(&FOCUS_URL, Duration::from_secs(2), &answers);
-        run(Duration::from_millis(300), &answers);
-        finish_key_equivalent(b, false);
-        finish_key_equivalent(a, true);
+        run_until(&|| RAN.lock().unwrap().len() >= 2);
+        run_past(b);
+        finish_key_equivalent(b.token, false);
+        finish_key_equivalent(a.token, true);
+        let ran = RAN.lock().unwrap().clone();
         check(
-            took.is_some_and(|t| t < GATE) && count(&FOCUS_URL) == before + 2,
-            format!("two held Cmd+L: first menu run after {took:?}, {} runs in all", count(&FOCUS_URL) - before),
+            ran.len() == 2 && on_time(a, ran[0].1) && on_time(b, ran[1].1),
+            format!("two held Cmd+L: {:?}", ran.iter().zip([a, b]).map(|((_, at), p)| told(p, *at)).collect::<Vec<_>>()),
         );
 
         // 8. Two quick presses while the page's thread is held (a second
         //    Cmd+2 30 ms after the first, then a Cmd+L): each waits out its
         //    own bound, and the menu runs them in the order pressed, none
-        //    before its own bound and each inside the gate (#1015 R1
-        //    nit 4). A later one can run some tens of ms past its bound:
+        //    before its own bound and each soon after its own control (#1015
+        //    R1 nit 4). A later one can run some tens of ms past its bound:
         //    its timer waits on the main thread behind the menu run before
         //    it (measured 102 / 129 / 151 ms after the three presses). The
         //    page's answers, when they come, run nothing more.
         RAN.lock().unwrap().clear();
         let gap = Duration::from_millis(30);
-        let (_, quiet) = mpsc::channel::<(u64, bool)>();
-        let first_at = Instant::now();
         let first = press(19, "2");
-        run(gap, &quiet);
-        let second_at = Instant::now();
+        run(gap);
         let second = press(19, "2");
-        run(gap, &quiet);
-        let third_at = Instant::now();
+        run(gap);
         let third = press(37, "l");
-        run(Duration::from_millis(400), &quiet);
+        run_until(&|| RAN.lock().unwrap().len() >= 3);
+        run_past(third);
         let ran = RAN.lock().unwrap().clone();
         let names: Vec<&str> = ran.iter().map(|(name, _)| *name).collect();
-        let after: Vec<Duration> = ran
-            .iter()
-            .zip([first_at, second_at, third_at])
-            .map(|((_, at), pressed)| at.saturating_duration_since(pressed))
-            .collect();
-        let slack = Duration::from_millis(5);
+        let pressed = [first, second, third];
         check(
-            names == ["2", "2", "l"]
-                && after.iter().all(|t| *t >= BOUND - slack && *t < GATE)
-                && ran.windows(2).all(|w| w[1].1 >= w[0].1 + gap - slack),
-            format!("Cmd+2, Cmd+2, Cmd+L 30 ms apart, page held: the menu ran {names:?} in press order, each {after:?} after its own press"),
+            names == ["2", "2", "l"] && ran.iter().zip(pressed).all(|((_, at), p)| on_time(p, *at)),
+            format!("Cmd+2, Cmd+2, Cmd+L 30 ms apart, page held: the menu ran {names:?} in press order: {:?}",
+                ran.iter().zip(pressed).map(|((_, at), p)| told(p, *at)).collect::<Vec<_>>()),
         );
-        for token in [third, second, first] {
-            finish_key_equivalent(token, false);
+        for p in [third, second, first] {
+            finish_key_equivalent(p.token, false);
         }
-        finish_key_equivalent(first, true);
+        finish_key_equivalent(first.token, true);
+        run(LATER);
         let runs = RAN.lock().unwrap().len();
         check(runs == 3, format!("their late answers run nothing more ({runs} runs)"));
 
@@ -323,21 +359,21 @@ fn main() {
         //    before the bound, and its answer comes after: the menu does
         //    not run (#1015 R1 nit 1). A chord whose wait ran out is no
         //    longer the page's to take.
+        let p = press_and_wait(37, "l", &FOCUS_URL, Duration::from_millis(40));
         let before = count(&FOCUS_URL);
-        let token = press(37, "l");
-        run(Duration::from_millis(40), &quiet);
-        let took = rustkit_viewhost::claim_key_equivalent(token);
-        run(Duration::from_millis(300), &quiet);
-        finish_key_equivalent(token, true);
+        let took = rustkit_viewhost::claim_key_equivalent(p.token);
+        run_past(p);
+        finish_key_equivalent(p.token, true);
         check(
             took && count(&FOCUS_URL) == before,
-            format!("a chord the page took at 40 ms and answered at 340 ms: the page's ({} menu runs)", count(&FOCUS_URL) - before),
+            format!("a chord the page took at 40 ms and answered after its bound: the page's ({} menu runs)", count(&FOCUS_URL) - before),
         );
         let before = count(&FOCUS_URL);
-        let token = press(37, "l");
-        run(Duration::from_millis(300), &quiet);
-        let took = rustkit_viewhost::claim_key_equivalent(token);
-        finish_key_equivalent(token, false);
+        let p = press(37, "l");
+        run_until(&|| count(&FOCUS_URL) != before);
+        run_past(p);
+        let took = rustkit_viewhost::claim_key_equivalent(p.token);
+        finish_key_equivalent(p.token, false);
         check(
             !took && count(&FOCUS_URL) == before + 1,
             format!("a chord whose wait ran out is the menu's, not the page's to take ({} menu runs)", count(&FOCUS_URL) - before),
