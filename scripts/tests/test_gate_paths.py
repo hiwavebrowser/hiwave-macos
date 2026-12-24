@@ -104,6 +104,31 @@ class PathMap(unittest.TestCase):
         self.assertTrue({"rustkit-engine", "rustkit-layout"} <= set(fx["edited"]))
         self.assertTrue(smoke.ran_nothing("rustkit-engine", 0, fx))
 
+    def test_a_file_moved_between_crates_runs_both_crates_suites(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d).resolve()
+            g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+            g("init", "-q", "-b", "develop")
+            for c in ("rustkit-dom", "rustkit-text"):
+                (repo / "crates" / c / "src").mkdir(parents=True)
+                (repo / "crates" / c / "Cargo.toml").write_text('[package]\nname = "%s"\n' % c)
+                (repo / "crates" / c / "src/lib.rs").write_text("// %s\n" % c)
+            (repo / "crates/rustkit-dom/src/moved.rs").write_text("".join("line %d\n" % i for i in range(30)))
+            g("add", "crates")
+            g("commit", "-q", "-m", "base")
+            base = g("rev-parse", "HEAD")
+            g("mv", "crates/rustkit-dom/src/moved.rs", "crates/rustkit-text/src/moved.rs")
+            g("commit", "-q", "-m", "move")
+            self.assertTrue(g("diff", "--name-status", "-M", base, "HEAD").startswith("R100"))
+            files = paths.changed(repo, base, "HEAD")
+            self.assertEqual(files, ["crates/rustkit-dom/src/moved.rs", "crates/rustkit-text/src/moved.rs"])
+            names = ("rustkit-dom", "rustkit-text", "rustkit-other")
+            meta = {"workspace_members": [n + " 0.1" for n in names],
+                    "packages": [{"name": n, "id": n + " 0.1", "dependencies": [], "targets": [{"name": n, "kind": ["lib"]}]} for n in names]}
+            self.assertEqual([s["crate"] for s in paths.plan(files, repo, metadata=meta)["suites"]], ["rustkit-dom", "rustkit-text"])
+
     def test_suites_run_the_touched_crate_and_its_workspace_reverse_dependencies(self):
         p = plan("crates/rustkit-layout/src/flex.rs", metadata=META)
         self.assertEqual([s["crate"] for s in p["suites"]], ["hiwave-app", "parity-capture", "rustkit-engine", "rustkit-layout"])
