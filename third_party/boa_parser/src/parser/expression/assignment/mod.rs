@@ -18,6 +18,7 @@ use crate::{
     lexer::{Error as LexError, InputElement, TokenKind},
     parser::{
         AllowAwait, AllowIn, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        cursor::Level,
         expression::{
             FormalParameterListOrExpression,
             assignment::{
@@ -88,7 +89,17 @@ where
     type Output = Expression;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Expression> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Own)?;
+        Ok(parsed)
+    }
+}
+
+impl AssignmentExpression {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Expression> {
         cursor.set_goal(InputElement::RegExp);
 
         match cursor.peek(0, interner).or_abrupt()?.kind() {
@@ -125,18 +136,21 @@ where
                     1
                 };
 
-                let peek_1 = cursor.peek(1, interner).or_abrupt()?.kind().clone();
+                // HIWAVE PATCH (module-export-end): the source may end after a variable named `async`.
+                let peek_1 = cursor.peek(1, interner)?.map(|t| t.kind().clone());
                 if !cursor
-                    .peek_is_line_terminator(skip_n, interner)
-                    .or_abrupt()?
-                    && (matches!(peek_1, TokenKind::Punctuator(Punctuator::OpenParen))
+                    .peek_is_line_terminator(skip_n, interner)?
+                    .unwrap_or(true)
+                    && (matches!(peek_1, Some(TokenKind::Punctuator(Punctuator::OpenParen)))
                         || (matches!(
                             peek_1,
-                            TokenKind::IdentifierName(_)
-                                | TokenKind::Keyword((
-                                    Keyword::Yield | Keyword::Await | Keyword::Of,
-                                    _
-                                ))
+                            Some(
+                                TokenKind::IdentifierName(_)
+                                    | TokenKind::Keyword((
+                                        Keyword::Yield | Keyword::Await | Keyword::Of,
+                                        _
+                                    ))
+                            )
                         ) && matches!(
                             cursor.peek(2, interner).or_abrupt()?.kind(),
                             TokenKind::Punctuator(Punctuator::Arrow)

@@ -328,7 +328,17 @@ pub(super) fn utc_t(t: f64, hooks: &dyn HostHooks) -> f64 {
         return f64::NAN;
     }
 
-    t - f64::from(local_timezone_offset_seconds(t, hooks)) * MS_PER_SECOND
+    // HIWAVE PATCH (date-local-offset): `t` is a local time and the host answers for an instant. Zones are less than a day
+    // from UTC, so the instants a day to each side have the offsets in force before and after any change near `t`.
+    let offset = |t| f64::from(local_timezone_offset_seconds(t, hooks)) * MS_PER_SECOND;
+    let (before, after) = (offset(t - MS_PER_DAY), offset(t + MS_PER_DAY));
+
+    // A local time that occurs twice is the earlier one, and one that is skipped is read with the offset before the change.
+    if before == after || offset(t - before) == before || offset(t - after) != after {
+        t - before
+    } else {
+        t - after
+    }
 }
 
 /// Abstract operation `MakeTime ( hour, min, sec, ms )`
@@ -675,7 +685,7 @@ pub(super) fn to_date_string_t(tv: f64, hooks: &dyn HostHooks) -> JsString {
         &date_string(t),
         js_str!(" "),
         &time_string(t),
-        &time_zone_string(t, hooks)
+        &time_zone_string(tv, hooks)
     )
 }
 

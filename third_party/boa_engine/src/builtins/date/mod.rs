@@ -1699,7 +1699,7 @@ impl Date {
         // 6. Return the string-concatenation of TimeString(t) and TimeZoneString(tv).
         Ok(JsValue::from(js_string!(
             &time_string(t),
-            &time_zone_string(t, context.host_hooks().as_ref())
+            &time_zone_string(tv, context.host_hooks().as_ref())
         )))
     }
 

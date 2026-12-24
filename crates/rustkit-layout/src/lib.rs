@@ -924,6 +924,9 @@ pub struct LayoutBox {
     /// `colspan` / `rowspan` of a table cell (and `span` of a column or
     /// column group), from the HTML attributes. 1×1 for every other box.
     pub table_span: table::TableSpan,
+    /// A table's intrinsic widths as last measured, for the measuring pass that found them
+    /// (`table::MeasuredWidths`). A copy of the box starts without them.
+    pub(crate) table_widths: table::MeasuredWidths,
     /// On a table box: the caption height table.rs moved the border box
     /// down by, and the top margin it wrote, so a pass that re-lays out the
     /// contents without recomputing the box (flex relayout) does not shift
@@ -1035,6 +1038,7 @@ impl LayoutBox {
             abspos_cb_hint: None,
             root_element_height: None,
             table_span: table::TableSpan::default(),
+            table_widths: table::MeasuredWidths::default(),
             table_caption_shift: None,
             context_floats: None,
             layout_memo: None,

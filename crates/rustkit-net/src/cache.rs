@@ -454,6 +454,10 @@ pub fn cache_eligibility(
     None
 }
 
+/// The longest a response is kept by its own word: what RFC 9111 §1.2.2 gives a delta-seconds value too large to
+/// hold. (Chromium 148 cuts it to its largest `TimeDelta`, net/http/http_response_headers.cc.)
+const MAX_AGE_LIMIT_SECS: u64 = 1 << 31;
+
 /// Parse Cache-Control header to determine TTL.
 pub fn parse_cache_control(headers: &HeaderMap) -> Option<Duration> {
     let cc = headers.get("cache-control")?.to_str().ok()?;
@@ -467,8 +471,11 @@ pub fn parse_cache_control(headers: &HeaderMap) -> Option<Duration> {
     for directive in cc.split(',') {
         let directive = directive.trim();
         if directive.starts_with("max-age=") {
-            if let Ok(secs) = directive[8..].parse::<u64>() {
-                return Some(Duration::from_secs(secs));
+            let age = &directive[8..];
+            if !age.is_empty() && age.bytes().all(|b| b.is_ascii_digit()) {
+                // More digits than a u64 holds is past the limit too.
+                let secs = age.parse::<u64>().unwrap_or(MAX_AGE_LIMIT_SECS);
+                return Some(Duration::from_secs(secs.min(MAX_AGE_LIMIT_SECS)));
             }
         }
     }
@@ -481,6 +488,25 @@ mod tests {
     use super::*;
     use http::HeaderValue;
     
+    #[test]
+    fn a_max_age_has_a_limit() {
+        let limit = 1 << 31;
+        for (value, seconds) in [
+            ("max-age=600", Some(600)),
+            ("public, max-age=2147483648", Some(limit)),
+            ("max-age=2147483649", Some(limit)),
+            ("max-age=18446744073709551615", Some(limit)),
+            ("max-age=99999999999999999999999", Some(limit)),
+            ("max-age=-1", None),
+            ("max-age=1e3", None),
+            ("max-age=", None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("cache-control", HeaderValue::from_static(value));
+            assert_eq!(parse_cache_control(&headers), seconds.map(Duration::from_secs), "{value}");
+        }
+    }
+
     #[test]
     fn test_cache_put_get() {
         let cache = MemoryCache::new();
