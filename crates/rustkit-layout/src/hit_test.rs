@@ -713,6 +713,18 @@ impl LayoutBox {
     /// the first piece and its right edge after the last (the layout puts them there in either
     /// direction). `None` where its own box is the one piece.
     fn wrapped_inline_pieces(&self) -> Option<Vec<Rect>> {
+        self.inline_pieces().filter(|pieces| pieces.len() > 1 || !on_one_line(&self.dimensions.border_box(), &pieces[0]))
+    }
+
+    /// The same for an inline on one line in a wrapped one: a word of another size there has its own box
+    /// beside its letters. `None` where that box is where they are (it can have round corners).
+    fn moved_inline_pieces(&self) -> Option<Vec<Rect>> {
+        let own = self.dimensions.border_box();
+        self.inline_pieces().filter(|pieces| pieces.len() > 1 || (own.y - pieces[0].y).abs() >= 1.0)
+    }
+
+    /// The pieces of an inline on any number of lines, `None` without one.
+    fn inline_pieces(&self) -> Option<Vec<Rect>> {
         if !matches!(self.box_type, BoxType::Inline) || self.style.display != rustkit_css::Display::Inline {
             return None;
         }
@@ -736,7 +748,7 @@ impl LayoutBox {
                 _ => lines.push((item.0, item)),
             }
         }
-        if lines.is_empty() || (lines.len() == 1 && on_one_line(&self.dimensions.content, &lines[0].1 .0)) {
+        if lines.is_empty() {
             return None;
         }
         let height = self.inline_content_area().0;
@@ -755,8 +767,9 @@ impl LayoutBox {
     }
 
     /// Whether the point is on this box itself.
-    fn holds_point(&self, x: f32, y: f32, inside: bool) -> bool {
-        match self.wrapped_inline_pieces() {
+    fn holds_point(&self, x: f32, y: f32, inside: bool, in_wrapped: bool) -> bool {
+        let pieces = if in_wrapped { self.moved_inline_pieces() } else { self.wrapped_inline_pieces() };
+        match pieces {
             Some(pieces) => pieces.iter().any(|piece| piece.contains(x, y)),
             None => inside && self.border_edge_contains(x, y),
         }
@@ -946,7 +959,7 @@ impl LayoutBox {
         }
         let clips = self.clips_hit_overflow();
         let mut reach = Some(own);
-        for piece in self.wrapped_inline_pieces().into_iter().flatten() {
+        for piece in self.moved_inline_pieces().into_iter().flatten() {
             reach = union_reach(reach, Some(piece));
         }
         if !clips {
@@ -1149,7 +1162,7 @@ impl LayoutBox {
         // No child was hit, so we are the target, if we can be one: a
         // see-through overlay or a closed menu leaves the point to
         // whatever is under it.
-        if clipped.0 || !self.is_hit_target() || !self.holds_point(x, y, inside) {
+        if clipped.0 || !self.is_hit_target() || !self.holds_point(x, y, inside, in_wrapped) {
             return None;
         }
 
