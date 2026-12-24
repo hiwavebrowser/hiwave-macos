@@ -3,7 +3,7 @@
 //   PARITY_CHROME_PATH=<pinned Chrome for Testing> node tools/parity_oracle/blob_image_log.mjs [--write]
 import { chromium } from 'playwright';
 import { createServer } from 'http';
-import { writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { getDeterministicLaunchOptions, getPinnedExecutablePath } from './deterministic.mjs';
@@ -106,7 +106,22 @@ for (const [name, other, revoke] of [['a background in the same document', false
   console.log('png', name.padEnd(56), got);
   cases.push({ kind: 'png', name, got });
 }
-await browser.close(); one.close(); two.close();
+// Pictures added while the page loads: which are heard before the window's `load`, and which after it.
+const loadingPage = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'blob_image_loading.html'));
+const three = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(loadingPage));
+await new Promise((done) => three.listen(0, '127.0.0.1', done));
+let loading;
+for (let i = 0; i < 5; i++) {
+  const page = await browser.newPage();
+  await page.goto(at(three)); await page.waitForTimeout(500);
+  const log = await page.evaluate(() => log), at_load = log.indexOf('window load');
+  const seen = { before_load: log.slice(0, at_load).sort(), after_load: log.slice(at_load + 1).sort() };
+  if (loading && JSON.stringify(seen) !== JSON.stringify(loading)) throw new Error('two loads differ');
+  loading = seen;
+  await page.close();
+}
+console.log('loading', JSON.stringify(loading));
+await browser.close(); one.close(); two.close(); three.close();
 if (process.argv.includes('--write')) {
-  writeFileSync(join(dirname(fileURLToPath(import.meta.url)), 'blob_image_cases.json'), JSON.stringify({ chrome: PIN, cases }, null, 1) + '\n');
+  writeFileSync(join(dirname(fileURLToPath(import.meta.url)), 'blob_image_cases.json'), JSON.stringify({ chrome: PIN, cases, loading }, null, 1) + '\n');
 }

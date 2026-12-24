@@ -184,5 +184,22 @@
    "name": "revoked, a background in the same document",
    "got": "not painted (255,255,255)"
   }
- ]
+ ],
+ "loading": {
+  "before_load": [
+   "DOMContentLoaded",
+   "DOMContentLoaded png load 1",
+   "DOMContentLoaded revoked error",
+   "DOMContentLoaded shared load 1",
+   "DOMContentLoaded svg load 7",
+   "script png load 1",
+   "script revoked error",
+   "script svg load 7"
+  ],
+  "after_load": [
+   "load png load 1",
+   "load revoked error",
+   "load svg load 7"
+  ]
+ }
 }

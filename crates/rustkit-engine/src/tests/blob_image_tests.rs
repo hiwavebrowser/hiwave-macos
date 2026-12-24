@@ -31,12 +31,16 @@ struct Pages {
 }
 
 fn origin() -> Url {
+    serve(PAGE)
+}
+
+fn serve(page: &'static str) -> Url {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let _ = stream.read(&mut [0u8; 4096]);
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}", PAGE.len());
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
         }
     });
     Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
@@ -171,4 +175,57 @@ fn an_image_looks_a_blob_url_up_in_its_own_documents_store_as_in_chrome() {
         }
     }
     assert!(wrong.is_empty(), "{} differ from Chrome 148:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Images added by the page's scripts, by `DOMContentLoaded` and by `load`. The app has `post_load_requests_live` on: then what
+/// was added before `load` is heard before it, as in Chrome.
+#[test]
+fn a_blob_url_added_while_the_page_loads_is_looked_up_as_in_chrome() {
+    let chrome: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tools/parity_oracle/blob_image_cases.json")).expect("cases");
+    let list = |key: &str| -> Vec<String> {
+        chrome["loading"][key].as_array().expect(key).iter().map(|line| line.as_str().unwrap().to_string()).collect()
+    };
+    let (before, after) = (list("before_load"), list("after_load"));
+    let mut wrong = Vec::new();
+    for live in [true, false] {
+        let mut engine = Engine::new(EngineConfig { post_load_requests_live: live, ..EngineConfig::default() }).expect("engine");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+        let page = serve(include_str!("../../../../tools/parity_oracle/blob_image_loading.html"));
+        rt.block_on(engine.load_url(view, page)).expect("loads");
+        let c = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+        let mut p = Pages { engine, rt, a: view, c };
+        p.settle(view);
+        p.settle(view);
+        let log = p.run(view, "log.join('|')");
+        let mut log: Vec<String> = log.split('|').map(str::to_string).collect();
+        let shared = p.run(view, "String(shared)");
+        if p.painted(view, &shared) != 2 {
+            wrong.push(format!("live {live}: the shared picture is painted {} times, not as an image and a background", p.painted(view, &shared)));
+        }
+        let at = log.iter().position(|line| line == "window load").expect("the window's load");
+        let mut late = log.split_off(at);
+        late.remove(0);
+        if !live {
+            // Off, an image added before `load` can be heard after it: only what each heard is compared.
+            late.append(&mut log);
+            late.sort();
+            let mut all = [before.clone(), after.clone()].concat();
+            all.sort();
+            if late != all {
+                wrong.push(format!("live {live}: {late:?}, Chrome {all:?}"));
+            }
+            continue;
+        }
+        log.sort();
+        late.sort();
+        if log != before {
+            wrong.push(format!("before load: {log:?}, Chrome {before:?}"));
+        }
+        if late != after {
+            wrong.push(format!("after load: {late:?}, Chrome {after:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "differs from Chrome 148:\n{}", wrong.join("\n"));
 }

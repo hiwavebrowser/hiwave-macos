@@ -1,0 +1,25 @@
+<!doctype html><style>body{margin:0}img,div{display:block;width:40px;height:20px}</style><body><div id="bg"></div><script>
+// `blob:` pictures added while the page loads. Read by blob_image_log.mjs (Chrome) and blob_image_tests.rs.
+var log = [];
+var png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), function (c) { return c.charCodeAt(0); });
+var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"><rect width="7" height="5" fill="green"/></svg>';
+function make(kind) { return URL.createObjectURL(kind === 'svg' ? new Blob([svg], { type: 'image/svg+xml' }) : new Blob([png], { type: 'image/png' })); }
+function add(name, src) {
+  var img = new Image();
+  img.onload = function () { log.push(name + ' load ' + img.naturalWidth); }; img.onerror = function () { log.push(name + ' error'); };
+  img.src = src; document.body.appendChild(img);
+}
+function all(when) {
+  add(when + ' png', make('png')); add(when + ' svg', make('svg'));
+  var gone = make('png'); URL.revokeObjectURL(gone); add(when + ' revoked', gone);
+}
+var shared = make('png');
+all('script');
+document.addEventListener('DOMContentLoaded', function () {
+  log.push('DOMContentLoaded');
+  all('DOMContentLoaded'); add('DOMContentLoaded shared', shared);
+  document.getElementById('bg').style.backgroundImage = 'url("' + shared + '")';
+  document.getElementById('bg').getBoundingClientRect();
+});
+addEventListener('load', function () { log.push('window load'); all('load'); });
+</script></body>
