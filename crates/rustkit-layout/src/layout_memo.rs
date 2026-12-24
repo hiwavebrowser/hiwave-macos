@@ -176,6 +176,8 @@ struct BoxOutputs {
     text_line_pitch: Option<f32>,
     /// INLINE-MID-LINE: a wrapped inline's (line boxes, end x, line height), the x relative here.
     inline_flow_end: Option<(usize, f32, f32)>,
+    /// The inline loop of the block around a run sets it, in the layout that is recorded.
+    starts_wrapped_line: bool,
 }
 
 struct MemoEntry {
@@ -274,7 +276,6 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
         b.children.len().hash(h);
         for c in &b.children {
             c.percent_height_is_auto.hash(h);
-            c.starts_wrapped_line.hash(h);
             c.context_floats.is_some().hash(h);
             roots.push(c.formatting_root);
             *floats |= c.float != Float::None;
@@ -344,8 +345,6 @@ fn classify_every_field(b: &LayoutBox) {
         containing_block_index: _,
         pseudo_animation_key: _,
         edge_spaces_taken: _,
-        // Set on a run by the inline loop before laying it out: `input_fingerprint` hashes it.
-        starts_wrapped_line: _,
         // Written by layout and held in `BoxOutputs`.
         dimensions: _,
         text_lines: _,
@@ -357,6 +356,7 @@ fn classify_every_field(b: &LayoutBox) {
         abspos_cb_hint: _,
         text_line_pitch: _,
         inline_flow_end: _,
+        starts_wrapped_line: _,
         // INLINE-MID-LINE: set by the block's inline loop on an inline just before laying it out and
         // taken by that layout, so it is `None` between layouts. Its pen and line are relative to the
         // block, which is what the key's width and margin context already describe.
@@ -414,6 +414,7 @@ fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
                 abspos_cb_hint: c.abspos_cb_hint.map(|r| Rect { x: r.x - ox, y: r.y - oy, ..r }),
                 text_line_pitch: c.text_line_pitch,
                 inline_flow_end: c.inline_flow_end.map(|(n, x, lh)| (n, x - ox, lh)),
+                starts_wrapped_line: c.starts_wrapped_line,
             });
             if !walk(c, ox, oy, out) {
                 return false;
@@ -450,6 +451,7 @@ fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
             c.abspos_cb_hint = o.abspos_cb_hint.map(|r| Rect { x: r.x + ox, y: r.y + oy, ..r });
             c.text_line_pitch = o.text_line_pitch;
             c.inline_flow_end = o.inline_flow_end.map(|(n, x, lh)| (n, x + ox, lh));
+            c.starts_wrapped_line = o.starts_wrapped_line;
             walk(c, ox, oy, it);
         }
     }
@@ -541,6 +543,7 @@ impl BoxOutputs {
                 _ => false,
             }
             && self.percent_height_is_auto == other.percent_height_is_auto
+            && self.starts_wrapped_line == other.starts_wrapped_line
             && close_floats(&self.context_floats, &other.context_floats)
             && match (self.children_laid_at, other.children_laid_at) {
                 (None, None) => true,
