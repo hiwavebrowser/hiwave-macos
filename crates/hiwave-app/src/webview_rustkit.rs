@@ -1206,7 +1206,7 @@ impl RustKitView {
         self.load_url_blocking(url.as_str());
         let mut history = self.history.borrow_mut();
         if self.content.is_some() {
-            history.shown.expect(self.accepted_nav.get(), entry);
+            history.shown.expect(self.accepted_nav.get(), entry, url.clone());
         } else {
             // Flag off nothing reads the page's reports.
             history.shown.apply(entry, url.clone());
@@ -1224,11 +1224,10 @@ impl RustKitView {
         let url = self.current_url.borrow().clone();
         match url {
             Some(u) => {
-                let coming = *self.loading.borrow();
                 self.load_url_blocking(&u);
-                if coming {
-                    self.history.borrow_mut().shown.asked_again(self.accepted_nav.get());
-                }
+                let url = Url::parse(&u).map(String::from).unwrap_or(u);
+                self.history.borrow_mut().shown.asked_again(self.accepted_nav.get(), &url);
+                self.chrome_updates.borrow_mut().history = true;
                 true
             }
             None => false,
@@ -2052,6 +2051,7 @@ impl RustKitView {
     pub fn stop_load(&self) -> bool {
         if let Some(thread) = &self.content {
             thread.stop();
+            self.page_did_not_come();
             return self.loading.replace(false);
         }
         if self.is_loading() {
@@ -2063,6 +2063,14 @@ impl RustKitView {
         }
         let _ = self.ask(|reply| PageCmd::Stop { reply });
         true
+    }
+
+    /// The load on its way is over: where Back and Forward lead goes by the
+    /// page on screen again.
+    fn page_did_not_come(&self) {
+        if self.history.borrow().shown.waits() {
+            self.chrome_updates.borrow_mut().history = true;
+        }
     }
 
     /// Whether a flag-off load yielded after `DOMContentLoaded` and its
@@ -2283,6 +2291,9 @@ impl RustKitView {
                         if url.is_some_and(|url| self.history.borrow_mut().shown.arrived(nav_id, &url)) {
                             self.chrome_updates.borrow_mut().history = true;
                         }
+                    }
+                    if matches!(state, LoadState::Complete | LoadState::Failed { .. }) {
+                        self.page_did_not_come();
                     }
                     let mut updates = self.chrome_updates.borrow_mut();
                     match &state {

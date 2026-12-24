@@ -23,8 +23,9 @@ pub(super) enum Entry {
 pub(super) struct TabHistory {
     entries: Vec<Url>,
     index: usize,
-    /// The load on its way, by its navigation id.
-    coming: Option<(u64, Entry)>,
+    /// The load on its way, by its navigation id, and the address asked for.
+    /// It stays when the load ends without its page, until the next load.
+    coming: Option<(u64, Entry, Url)>,
 }
 
 impl TabHistory {
@@ -41,28 +42,35 @@ impl TabHistory {
     /// Forward still on its way (`loading`) goes to.
     pub(super) fn step(&self, delta: isize, loading: bool) -> Option<(Entry, Url)> {
         let from = match self.coming {
-            Some((_, Entry::At(to))) if loading => to,
+            Some((_, Entry::At(to), _)) if loading => to,
             _ => self.index,
         };
         let to = from.checked_add_signed(delta)?;
         Some((Entry::At(to), self.entries.get(to)?.clone()))
     }
 
-    pub(super) fn expect(&mut self, nav_id: u64, entry: Entry) {
-        self.coming = Some((nav_id, entry));
+    pub(super) fn expect(&mut self, nav_id: u64, entry: Entry, url: Url) {
+        self.coming = Some((nav_id, entry, url));
     }
 
-    /// The load on its way was asked for again, as `nav_id`.
-    pub(super) fn asked_again(&mut self, nav_id: u64) {
-        if let Some((nav, _)) = &mut self.coming {
-            *nav = nav_id;
+    /// Whether a page asked for has not come.
+    pub(super) fn waits(&self) -> bool {
+        self.coming.is_some()
+    }
+
+    /// Reload asked for `url`, as `nav_id`: the load on its way again, or
+    /// the page on screen, which stays the entry it is.
+    pub(super) fn asked_again(&mut self, nav_id: u64, url: &str) {
+        match &mut self.coming {
+            Some((nav, _, asked)) if asked.as_str() == url => *nav = nav_id,
+            _ => self.coming = None,
         }
     }
 
     /// The page of load `nav_id` is there, at `url` (after any redirect).
     /// Whether that load was one of this history's.
     pub(super) fn arrived(&mut self, nav_id: u64, url: &Url) -> bool {
-        let Some((_, entry)) = self.coming.take_if(|(nav, _)| *nav == nav_id) else { return false };
+        let Some((_, entry, _)) = self.coming.take_if(|(nav, ..)| *nav == nav_id) else { return false };
         self.apply(entry, url.clone());
         true
     }
@@ -144,22 +152,25 @@ mod tests {
     #[test]
     fn a_load_is_an_entry_once_its_page_is_there() {
         let mut history = visited(&["a", "b"]);
-        history.expect(7, Entry::Add);
+        history.expect(7, Entry::Add, url("c"));
         assert_eq!(at(&history, -1, true).as_deref(), Some("a"), "from the page on screen");
         assert!(!history.arrived(6, &url("old")), "another load's page");
         assert!(history.arrived(7, &url("c")));
         assert_eq!(at(&history, -1, false).as_deref(), Some("b"));
         assert!(!history.arrived(7, &url("c")), "once");
-        history.expect(8, Entry::Add);
-        history.asked_again(9);
+        history.expect(8, Entry::Add, url("d"));
+        history.asked_again(9, url("d").as_str());
         assert!(history.arrived(9, &url("d")));
+        history.expect(10, Entry::Add, url("e"));
+        history.asked_again(11, url("d").as_str());
+        assert!(!history.arrived(11, &url("d")), "the page on screen again");
     }
 
     #[test]
     fn steps_count_from_the_entry_a_step_on_its_way_goes_to() {
         let mut history = visited(&["a", "b", "c"]);
         let (back, _) = history.step(-1, false).unwrap();
-        history.expect(9, back);
+        history.expect(9, back, url("b"));
         assert_eq!(at(&history, -1, true).as_deref(), Some("a"));
         assert_eq!(at(&history, -1, false).as_deref(), Some("b"), "the step was stopped");
         assert_eq!(at(&history, 2, true), None);
@@ -186,7 +197,7 @@ mod tests {
     #[test]
     fn each_tab_has_its_own_history() {
         let mut tabs = TabHistories { shown: visited(&["a", "b"]), ..Default::default() };
-        tabs.shown.expect(3, Entry::Add);
+        tabs.shown.expect(3, Entry::Add, url("late"));
         tabs.switch(1, 2);
         assert_eq!(at(&tabs.shown, 0, false), None);
         tabs.shown.apply(Entry::Add, url("other"));
