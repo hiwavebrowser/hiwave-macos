@@ -134,28 +134,37 @@ fn the_style_of_an_inline_dropped_with_its_space_follows_a_restyle() {
     assert_eq!(js(&mut engine, view, colour), "rgb(4, 5, 6)", "hovered");
 }
 
-/// Nested flex boxes lay a line out at two widths in turn, wrapped at one of them. A link that starts
-/// with the space of the wrap costs no more layouts than one after a text that ends with it, and the
-/// layout memo (checked: each reuse is laid out again and compared) leaves its letters in place.
+/// A line laid out at two widths in turn, wrapped at the narrower one: in a flex row that a wrapper
+/// with a percentage height has laid out twice. A link that starts with the space of the wrap costs no
+/// more layouts than one after a text that ends with it. The layout memo (checked: each reuse is laid
+/// out again and compared) leaves its letters in place.
 #[test]
 fn a_link_that_wraps_at_its_own_space_is_laid_out_no_more_often() {
     use rustkit_layout::layout_memo::{set_memo_min_subtree, set_memo_mode, MemoMode};
     set_memo_min_subtree(Some(1));
     for align in ["left", "center", "right"] {
-        let laid = |line: &str, mode: MemoMode| {
-            let (open, close) = ("<div style='display:flex'><div style='flex:0 0 70px'>".repeat(8), "</div></div>".repeat(8));
-            let page = format!("<!doctype html><style>body{{font:16px/20px Arial;text-align:{align}}}</style>{open}{line}{close}");
-            set_memo_mode(Some(mode));
-            rustkit_layout::take_layout_visits();
-            let (mut engine, view) = engine_with(&page);
-            let visits = rustkit_layout::take_layout_visits();
-            (js(&mut engine, view, LETTERS), visits)
-        };
-        let (own, before) = ("<a>one</a><a> twothree</a>", "<a>one </a><a>twothree</a>");
-        let ((letters, visits), (_, most)) = (laid(own, MemoMode::On), laid(before, MemoMode::On));
-        assert!(visits <= most + most / 10, "{align}: {visits} layouts for {most}");
-        assert_eq!(letters, laid(own, MemoMode::Off).0, "{align}");
-        assert_eq!(letters, laid(own, MemoMode::Verify).0, "{align}");
+        for depth in [1, 4] {
+            let laid = |line: &str, mode: MemoMode| {
+                let (open, close) = (
+                    "<div style='display:flex;height:300px'><div style='flex:1'><div style='height:100%'>".repeat(depth),
+                    "</div></div></div>".repeat(depth),
+                );
+                let page = format!(
+                    "<!doctype html><style>body{{margin:0;font:16px/20px Arial;text-align:{align}}}</style><div style='width:100px'>{open}\
+                     <div style='display:flex'><div style='flex:1'>{line}</div><div style='flex:1'>x</div></div>{close}</div>"
+                );
+                set_memo_mode(Some(mode));
+                rustkit_layout::take_layout_visits();
+                let (mut engine, view) = engine_with(&page);
+                let visits = rustkit_layout::take_layout_visits();
+                (js(&mut engine, view, LETTERS), visits)
+            };
+            let (own, before) = ("<a>aaaa</a><a> bbbb</a>", "<a>aaaa </a><a>bbbb</a>");
+            let ((letters, visits), (_, most)) = (laid(own, MemoMode::On), laid(before, MemoMode::On));
+            assert!(visits <= most, "{align}, {depth} levels: {visits} layouts for {most}");
+            assert_eq!(letters, laid(own, MemoMode::Off).0, "{align}, {depth} levels");
+            assert_eq!(letters, laid(own, MemoMode::Verify).0, "{align}, {depth} levels");
+        }
     }
     set_memo_mode(None);
     set_memo_min_subtree(None);
