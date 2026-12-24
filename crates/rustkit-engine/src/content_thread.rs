@@ -591,6 +591,9 @@ mod tests {
         crate::page_protocol::IDLE_WAIT.set(Some(Duration::from_secs(3_600)));
         let page = page();
         crate::page_protocol::IDLE_WAIT.set(None);
+        let mut loaded = page.load_html("<p>x</p>");
+        let loaded = wait_recv(&mut loaded, Duration::from_secs(60));
+        assert!(loaded.expect("the load waited for the idle wait to end").is_ok());
         for n in 0..10 {
             let mut answer = page.eval(&format!("'answer {n}'"));
             let answer = wait_recv(&mut answer, Duration::from_secs(60));

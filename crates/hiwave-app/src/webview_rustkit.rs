@@ -3871,13 +3871,15 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     /// The callback calls `spin()`: Boa's loop limit (row JS1) counts per call frame, so the live stop
     /// (30 s, LIVE_SCRIPT_STOP_MS), not the iteration cap, ends it.
     fn spin_the_page(view: &RustKitView) -> oneshot::Receiver<Result<String, String>> {
-        // The console keeps the lines of earlier documents, so each spin has a line of its own.
-        static SPINS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let line = format!("spin {} began", SPINS.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        // The console keeps the lines of earlier documents, so each spin has a line of its own. It keeps a
+        // string's length, not its text (`inspector.rs`), so the length is what tells them apart.
+        static SPINS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1_000);
+        let length = SPINS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let line = format!("<string len={length}>");
         let _ = view.devtools_ask(rustkit_engine::DevtoolsQuery::Attach(true));
         let _ = read(view, &format!(
             "function spin(){{var x=0;for(var i=0;i<20000;i++){{x+=i;}}return x;}} \
-             setTimeout(function () {{ console.log('{line}'); while (true) {{ spin(); }} }}, 30); 'armed'"
+             setTimeout(function () {{ console.log('x'.repeat({length})); while (true) {{ spin(); }} }}, 30); 'armed'"
         ));
         let deadline = Instant::now() + Duration::from_secs(60);
         let mut asked = view.devtools_ask(rustkit_engine::DevtoolsQuery::Console { since: 0 });
@@ -3887,7 +3889,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
             std::thread::sleep(Duration::from_millis(2));
             match asked.try_recv() {
                 Ok(rustkit_engine::DevtoolsAnswer::Console(console))
-                    if console.entries.iter().any(|e| e.message.contains(&line)) =>
+                    if console.entries.iter().any(|e| e.message == line) =>
                 {
                     break;
                 }
