@@ -63,9 +63,11 @@
     function transformOf(el) {
         var text = el.getAttribute('transform'), m = [1, 0, 0, 1, 0, 0];
         if (!text) return null;
-        var re = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g, hit;
-        while ((hit = re.exec(text))) {
-            var a = hit[2].split(/[\s,]+/).filter(function (s) { return s !== ''; }).map(Number);
+        var head = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(/g, hit;
+        while ((hit = head.exec(text))) {
+            var close = text.indexOf(')', head.lastIndex);
+            if (close < 0) break;
+            var a = text.slice(head.lastIndex, close).split(/[\s,]+/).filter(function (s) { return s !== ''; }).map(Number);
             if (a.some(function (n) { return !isFinite(n); })) return null;
             var t = null, r;
             switch (hit[1]) {
@@ -84,6 +86,7 @@
             }
             if (!t) return null;
             m = multiply(m, t);
+            head.lastIndex = close + 1;
         }
         return m;
     }
@@ -180,7 +183,7 @@
     }
     // A length attribute's value in user units (`whole` for 100%); `NaN` when it is not a length.
     function parseLength(el, v, whole) {
-        var m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([a-z]*|%)$/i.exec(v);
+        var m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)\s*([a-z]*|%)$/i.exec(v);
         if (!m) return NaN;
         var n = parseFloat(m[1]), unit = m[2].toLowerCase();
         if (unit === '%') return whole * n / 100;
@@ -449,7 +452,7 @@
     var getAttr = uncurry(g.Element.prototype.getAttribute), setAttr = uncurry(g.Element.prototype.setAttribute);
     var NewWeakMap = WeakMap, mapGet = uncurry(WeakMap.prototype.get), mapSet = uncurry(WeakMap.prototype.set);
     var reExec = uncurry(RegExp.prototype.exec), strCode = uncurry(String.prototype.charCodeAt);
-    var strSlice = uncurry(String.prototype.slice);
+    var strIndexOf = uncurry(String.prototype.indexOf), strSlice = uncurry(String.prototype.slice);
     var toNumber = Number, finite = isFinite, cos = Math.cos, sin = Math.sin, tan = Math.tan, minOf = Math.min;
     var PI = Math.PI, TypeErr = TypeError, DOMExc = g.DOMException;
     function desc(value, enumerable) {
@@ -591,10 +594,12 @@
     }
     // An attribute's text as records; an unreadable list is empty.
     function parseList(text) {
-        var out = newItems(), re = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g, hit;
+        var out = newItems(), head = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(/g, hit;
         if (!text) return out;
-        while ((hit = reExec(re, text))) {
-            var a = numbersIn(hit[2]), n = a.n, rec = null;
+        while ((hit = reExec(head, text))) {
+            var close = strIndexOf(text, ')', head.lastIndex);
+            if (close < 0) break;
+            var a = numbersIn(strSlice(text, head.lastIndex, close)), n = a.n, rec = null;
             for (var k = 0; k < n; k++) if (!finite(a[k])) return newItems();
             switch (hit[1]) {
                 case 'matrix': if (n === 6) rec = record(T_MATRIX, 0, six(a[0], a[1], a[2], a[3], a[4], a[5])); break;
@@ -608,6 +613,7 @@
             }
             if (!rec) return newItems();
             itemsAdd(out, rec);
+            head.lastIndex = close + 1;
         }
         return out;
     }

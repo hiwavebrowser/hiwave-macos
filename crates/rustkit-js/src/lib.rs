@@ -59,6 +59,21 @@ thread_local! {
     static DIAG_NAV: Cell<u64> = const { Cell::new(0) };
 }
 
+/// The locale the engine's Intl answers `DefaultLocale ( )` with, for every context of the process (`en-US` until set; the embedder
+/// maps the host's locale itself: rustkit-common's `host_intl_locale`). `false`, and no change, for a tag that is not a well-formed
+/// locale identifier, and with the engine built without Boa.
+pub fn set_intl_default_locale(tag: &str) -> bool {
+    #[cfg(feature = "boa")]
+    {
+        boa_engine::builtins::intl::set_default_locale(tag)
+    }
+    #[cfg(not(feature = "boa"))]
+    {
+        let _ = tag;
+        false
+    }
+}
+
 /// The kind of turn whose script is running: `load`, `live`, `navigation-teardown`.
 /// Empty when no turn has been marked. Restored when the guard drops.
 pub fn set_diag_turn(turn: &'static str) {
@@ -438,6 +453,21 @@ pub fn regexp_exec_result_counts() -> (u64, u64) {
 #[doc(hidden)]
 pub fn regexp_exec_result_counts() -> (u64, u64) {
     (0, 0)
+}
+
+/// How many times a regular expression match has read the interrupt word in this process: once for every few
+/// thousand steps of the matcher. Tests.
+#[cfg(feature = "boa")]
+#[doc(hidden)]
+pub fn regexp_polls() -> u64 {
+    boa_engine::vm_stats::regexp_polls()
+}
+
+/// Without the Boa engine nothing is matched here.
+#[cfg(not(feature = "boa"))]
+#[doc(hidden)]
+pub fn regexp_polls() -> u64 {
+    0
 }
 
 /// How many times a regular expression pattern has been compiled to a matcher in this process (a
@@ -916,6 +946,8 @@ pub struct JsRuntime {
     sources: source_context::ScriptSources,
     /// A test's view of every source handed to the engine (`tap_sources`).
     source_tap: Option<std::rc::Rc<dyn Fn(&str)>>,
+    /// See [`JsRuntime::set_script_filter`].
+    script_filter: ScriptFilter,
     /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
     /// parsed from source text so far. A realm build installs the same sources in every realm.
     embedder_parses: u64,
@@ -958,6 +990,46 @@ fn script_phase<T>(phase: &'static str, bytes: usize, run: impl FnOnce() -> T) -
     tracing::debug!(target: "rustkit_js::script_phases", phase, bytes,
         elapsed_us = start.elapsed().as_micros() as u64);
     result
+}
+
+/// What is behind the blob URLs one document may read ([`JsRuntime::blob_urls`]). It answers without the runtime, so also
+/// while that runs script.
+#[derive(Clone)]
+pub struct BlobUrls {
+    #[cfg(feature = "boa")]
+    blobs: bytes::Blobs,
+    #[cfg(feature = "boa")]
+    realm: RealmId,
+}
+
+impl BlobUrls {
+    /// Whether something is behind `url` (its fragment is not part of the name).
+    pub fn has(&self, url: &str) -> bool {
+        #[cfg(feature = "boa")]
+        {
+            self.blobs.borrow().get(self.realm.0, url.split('#').next().unwrap_or(url)).is_some()
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = url;
+            false
+        }
+    }
+
+    /// The bytes behind `url` and the Blob's type.
+    pub fn record(&self, url: &str) -> Option<(Vec<u8>, String)> {
+        #[cfg(feature = "boa")]
+        {
+            let store = self.blobs.borrow();
+            let record = store.get(self.realm.0, url.split('#').next().unwrap_or(url))?;
+            Some((record.bytes.clone(), record.kind.clone()))
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = url;
+            None
+        }
+    }
 }
 
 impl JsRuntime {
@@ -1013,9 +1085,10 @@ impl JsRuntime {
         let pixel_slot = bytes::PixelSlot::default();
         let sync_net = SyncNet::default();
         let modal = Modal::default();
+        let script_filter = ScriptFilter::default();
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         #[cfg(feature = "boa")]
-        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &deadline, &mut context);
+        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
         // what the documents of a frame tree must agree on (which events
         // are the engine's) is kept there, not once per realm. Like the
@@ -1070,6 +1143,7 @@ impl JsRuntime {
             blobs,
             sources: source_context::ScriptSources::default(),
             source_tap: None,
+            script_filter,
             embedder_parses: 0,
             #[cfg(feature = "boa")]
             kept: Vec::new(),
@@ -1103,7 +1177,7 @@ impl JsRuntime {
             let outer = self.enter_realm(id);
             let console = self.setup_console();
             // The new realm's own host object, made in it.
-            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.modal, &self.deadline, &mut self.context);
+            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.modal, &self.script_filter, &self.deadline, &mut self.context);
             if let Ok(shared) = self.host.get(boa_engine::js_string!("shared"), &mut self.context) {
                 let _ = host.set(boa_engine::js_string!("shared"), shared, false, &mut self.context);
             }
@@ -1727,6 +1801,29 @@ impl JsRuntime {
         }
     }
 
+    /// Give the entered realm's host object a symbol under each name that no page can come by:
+    /// properties it keys are in no list of keys and reach no proxy trap.
+    pub fn define_private_symbols(&mut self, names: &[&str]) -> Result<(), JsError> {
+        self.realm_gone()?;
+        #[cfg(feature = "boa")]
+        {
+            let host = self.entered_host();
+            for name in names {
+                let name = boa_engine::JsString::from(*name);
+                let symbol = boa_engine::JsSymbol::new_private(Some(name.clone()))
+                    .ok_or_else(|| JsError::ExecutionError("no symbols left".into()))?;
+                host.create_data_property_or_throw(name, symbol, &mut self.context)
+                    .map_err(|e| JsError::ExecutionError(e.to_string()))?;
+            }
+            Ok(())
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = names;
+            Err(JsError::NotInitialized)
+        }
+    }
+
     /// [`reserve_host_slots`](Self::reserve_host_slots) for the object
     /// every realm's host object holds as `shared`: each name is an own
     /// property of it from now on. A name it already has (a later realm
@@ -2051,8 +2148,20 @@ impl JsRuntime {
         self.source_tap = tap;
     }
 
+    /// Keep from running any page script (named, an inline one or a string timer) whose text
+    /// contains one of `texts`: the shield's curated script filters for this document's site
+    /// (uBlock Origin's `##^script:has-text`). It is not run at all, as if the page never had
+    /// it; the embedder's own scripts are not filtered.
+    pub fn set_script_filter(&mut self, texts: Vec<String>) {
+        *self.script_filter.borrow_mut() = texts;
+    }
+
     fn evaluate(&mut self, source: &str, path: Option<&str>, documents: bool, install: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
+        if (documents || path.is_some()) && filtered(&self.script_filter, source) {
+            info!(script = path.unwrap_or("unnamed"), "Page script not run: a shield script filter matches it");
+            return Ok(JsValue::Undefined);
+        }
         #[cfg(feature = "boa")]
         handle::release_collected();
         trace!(len = source.len(), "Evaluating script");
@@ -2605,21 +2714,15 @@ impl JsRuntime {
         }
     }
 
-    /// [`Self::blob_bytes`] with the blob's type, for a host function (which runs while the runtime is
-    /// borrowed): it reads the store the page's URLs are in when it is called.
-    pub fn blob_reader(&self, realm: RealmId) -> impl Fn(&str) -> Option<(Vec<u8>, String)> {
-        #[cfg(feature = "boa")]
-        {
-            let blobs = self.blobs.clone();
-            move |url: &str| {
-                let name = url.split('#').next().unwrap_or(url);
-                blobs.borrow().get(realm.0, name).map(|record| (record.bytes.clone(), record.kind.clone()))
-            }
-        }
+    /// The blob URLs the document in `realm` may read, as a handle of their own.
+    pub fn blob_urls(&self, realm: RealmId) -> BlobUrls {
         #[cfg(not(feature = "boa"))]
-        {
-            let _ = realm;
-            |_: &str| None
+        let _ = realm;
+        BlobUrls {
+            #[cfg(feature = "boa")]
+            blobs: self.blobs.clone(),
+            #[cfg(feature = "boa")]
+            realm,
         }
     }
 
@@ -3198,9 +3301,18 @@ fn outside_script<T>(open: &ExecutionDeadline, wait: impl FnOnce() -> T) -> T {
     answer
 }
 
+/// Texts that keep a page script from running ([`JsRuntime::set_script_filter`]), shared with
+/// `__rk.runDocumentScript`.
+type ScriptFilter = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
 /// DIALOGS: the slot behind `__rk.modal` (see [`JsRuntime::set_modal_handler`]).
 #[cfg(feature = "boa")]
 type Modal = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str, &str) -> String>>>>;
+
+/// Whether a shield script filter keeps `source` from running ([`JsRuntime::set_script_filter`]).
+fn filtered(filter: &ScriptFilter, source: &str) -> bool {
+    filter.borrow().iter().any(|text| source.contains(text.as_str()))
+}
 
 /// The host object [`JsRuntime::evaluate_with_host`] hands the embedder's
 /// scripts: natives that write into `diag`, built here, before any script.
@@ -3212,6 +3324,7 @@ fn host_object(
     pixels: &bytes::PixelSlot,
     sync_net: &SyncNet,
     modal: &Modal,
+    script_filter: &ScriptFilter,
     deadline: &std::rc::Rc<ExecutionDeadline>,
     context: &mut boa_engine::Context,
 ) -> boa_engine::JsObject {
@@ -3264,12 +3377,18 @@ fn host_object(
     // nothing is converted, so no script runs to be read), and nothing is
     // kept afterwards on any path. The embedder's own `eval` and `Function`
     // stay the embedder's.
-    let run_document_script = NativeFunction::from_fn_ptr(|_this, args, context| {
+    let filter = script_filter.clone();
+    // SAFETY: the closure holds only an `Rc` of strings, no GC handle.
+    let run_document_script = unsafe { NativeFunction::from_closure(move |_this, args, context| {
         use boa_engine::vm::{ErrorDetail, ErrorDetailScope};
         let Some(text) = args.first().and_then(|text| text.as_string()) else {
             return Err(boa_engine::JsNativeError::typ().with_message("document text must be a string").into());
         };
         let text = text.to_std_string_escaped();
+        if filtered(&filter, &text) {
+            info!("Inserted page script not run: a shield script filter matches it");
+            return Ok(boa_engine::JsValue::undefined());
+        }
         // A failure before any of the text's code ran (it does not parse,
         // it declares a name again) is the document's own, as its code is.
         let script = {
@@ -3279,7 +3398,7 @@ fn host_object(
                 .map_err(|error| error.or_detail_withheld(false))?
         };
         script.evaluate(context).map_err(|error| error.or_detail_withheld(false))
-    });
+    }) };
     let compile_document_function = NativeFunction::from_fn_ptr(|_this, args, context| {
         let (Some(parameters), Some(body)) =
             (args.first().and_then(|text| text.as_string()), args.get(1).and_then(|text| text.as_string()))
@@ -3308,12 +3427,15 @@ fn host_object(
     let open = deadline.clone();
     // SAFETY: the closure holds `Rc`s to plain Rust state (no GC handles).
     let net_sync = unsafe {
-        NativeFunction::from_closure(move |_this, args, _context| {
+        NativeFunction::from_closure(move |_this, args, context| {
             let Some(handler) = slot.borrow().clone() else {
                 return Ok(boa_engine::JsValue::null());
             };
             let request = args.first().and_then(boa_engine::JsValue::as_string).map(|s| s.to_std_string_escaped()).unwrap_or_default();
             let answer = outside_script(&open, || handler(&request));
+            // The page was left or stopped meanwhile: its script ends here, not in the
+            // `catch` a network error would run.
+            context.check_interrupt_now()?;
             Ok(boa_engine::JsValue::from(boa_engine::JsString::from(answer.as_str())))
         })
     };

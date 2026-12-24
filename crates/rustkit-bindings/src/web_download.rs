@@ -68,10 +68,11 @@ impl SharedDownloads {
 
 /// `__rustkit_download_request(url, name)`: false when the link is to be followed instead.
 pub(crate) fn install(runtime: &mut JsRuntime, realm: RealmId) -> Result<SharedDownloads, JsError> {
+    let blobs = runtime.blob_urls(realm);
     let downloads = SharedDownloads(Rc::new(Downloads {
         waiting: RefCell::default(),
         document: RefCell::new(Url::parse("about:blank").expect("about:blank")),
-        blob: Box::new(runtime.blob_reader(realm)),
+        blob: Box::new(move |url| blobs.record(url)),
     }));
     let asked = downloads.clone();
     runtime.register_host_function(

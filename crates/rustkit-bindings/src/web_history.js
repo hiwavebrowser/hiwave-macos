@@ -86,7 +86,9 @@
             rest = rest.slice(1);
             if (rest.indexOf(quote) >= 0) rest = rest.slice(0, rest.indexOf(quote));
         }
-        return { seconds: m[1] === '' ? 0 : parseInt(m[1], 10), url: rest.replace(/[\t\n\f\r ]+$/, '') };
+        var end = rest.length;
+        while (end > 0 && '\t\n\f\r '.indexOf(rest[end - 1]) >= 0) end--;
+        return { seconds: m[1] === '' ? 0 : parseInt(m[1], 10), url: rest.slice(0, end) };
     }
     function refreshOnLoad() {
         var metas = g.document && g.document.getElementsByTagName ? g.document.getElementsByTagName('meta') : [];

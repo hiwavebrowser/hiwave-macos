@@ -47,6 +47,17 @@ class Config(unittest.TestCase):
         self.assertEqual([n for n in night if n not in day], ["campaign", "board"])
 
 
+def setUpModule():
+    """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
+    global quiet
+    quiet = mock.patch.object(runner, "load1", lambda: 0.0)
+    quiet.start()
+
+
+def tearDownModule():
+    quiet.stop()
+
+
 class KeepGoing(unittest.TestCase):
     def run_stages(self, d, keep_going):
         b = batch()
@@ -154,8 +165,9 @@ class Report(unittest.TestCase):
             info = {"number": 1, "good": 2, "base": base, "head": git(wt, "rev-parse", "HEAD"), "day": False,
                     "landings": tip.landings(wt, base, "HEAD"), "wall_s": 60,
                     "result": "RED", "red": ["net"], "not_run": ["wpt"]}
-            text = tip.report(run, wt, info, {"net": {"a::b": False}})
-            self.assertIn("a::b (fails alone too)", text)
+            (run / "logs/net.again.json").write_text(json.dumps({"runs": 5, "passed": {"a::b": 3}}))
+            text = tip.report(run, wt, info, {"net": tip.again(run, "net"), "gone": tip.again(run, "gone")})
+            self.assertIn("a::b (passed 3 of 5 runs by itself)", text)
             self.assertIn("touch crates/rustkit-net: #11 title 11\n", text)
             self.assertNotIn("RED js", text)
             self.assertIn("Did not run: wpt", text)
@@ -251,7 +263,7 @@ class Queue(unittest.TestCase):
                 log.write_text("")
                 stubs = 'python() { echo gate >> "%s"; return %d; }; bash() { echo "$2" >> "%s"; }\n' % (log, rc, log)
                 p = subprocess.run(["bash", "-c", stubs + job], env={**os.environ, "HOME": d})
-                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"]))
+                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"] + ["gate"] * (rc == 1)))   # red: then the search
 
 
 class Verdict(unittest.TestCase):
@@ -269,6 +281,33 @@ class Verdict(unittest.TestCase):
 
     def test_a_window_nobody_could_use_did_not_run_and_did_not_fail(self):
         self.assertEqual(tip.verdict(1, "HELD rw1: held: the machine was in use", ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+        # its window tests ran before the driver was stopped: their red stands
+        both = "RED window tests: macos_live_click did not run\nHELD rw1: held: HID"
+        self.assertEqual(tip.verdict(1, both, ["realwindow"], [])[0], "RED")
+
+    HELD = "[1] HELD rw1: held: window part not judged: a system window covers the test area (X); not touched"
+
+    def test_a_system_window_in_the_way_leaves_the_rest_its_verdict_and_is_never_green(self):
+        self.assertEqual(tip.verdict(1, self.HELD, ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+        self.assertEqual(tip.verdict(1, self.HELD, ["js", "realwindow"], []), ("RED", ["js"], ["realwindow"]))
+        self.assertEqual(tip.window_note(self.HELD, []), "window part not judged: a system window covers the test area")
+        self.assertEqual(tip.window_note("HELD rw1: held: the machine was in use for 30 min", []), "")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "times.txt").write_text(self.HELD + "\n")
+            info = dict(number=1, head="a" * 40, base="b" * 40, good=0, landings=[], day=True, wall_s=60, not_run=["realwindow"])
+            fine = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+            bad = tip.report(Path(d), None, {**info, "result": "RED", "red": ["test262"]}, {})
+        for text in (fine, bad):
+            self.assertIn("**Window part not judged: a system window covers the test area.**", text)
+            self.assertNotIn("## RED realwindow", text)
+        self.assertIn("Of the other stages, none is red.", fine)
+        self.assertNotIn("stopped before its stages ran", fine)
+        self.assertIn("## RED test262", bad)
+        with tempfile.TemporaryDirectory() as d:   # a finding to judge is shown, but such a run cannot be accepted
+            (Path(d) / "times.txt").write_text(self.HELD + "\nNOTE-JUDGE A/B google: MOVER\n")
+            text = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+        self.assertIn("NOTE-JUDGE A/B google", text)
+        self.assertNotIn("tip.py accept", text)
 
     def test_a_failed_check_in_a_tip_runs_real_window_is_red(self):
         body = Path(stages.__file__).read_text()
@@ -322,6 +361,19 @@ class Run(unittest.TestCase):
             posts, banked, st = self.go(d, "NOTE-JUDGE A/B google: MOVER")
             self.assertEqual((posts[0][0], banked, st["good_sha"]), ("pending", [], A))
             self.assertIn("NEEDS JUDGING: 1", posts[0][1])
+
+    def test_a_run_that_is_green_by_rerun_is_banked_and_its_status_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            line = "[9] RERUN headless: 2 failed, then passed 5 of 5 runs by themselves (load 12 at the start, 48 at the end): a::b, c::d"
+            posts, banked, st = self.go(d, line)
+            self.assertEqual((posts[0][0], len(banked)), ("success", 1))
+            self.assertIn("; 2 tests failed, then passed 5 reruns (headless)", posts[0][1])
+            self.assertLessEqual(len(posts[0][1]), 140)
+            text = (Path(d) / "tip-latest.md").read_text()
+            self.assertIn("## Green by rerun: headless", text)
+            self.assertIn("load 12 at the start, 48 at the end", text)
+            self.assertIn("- c::d: no panic text", text)
+            self.assertEqual([json.loads(l)["ran"] for l in (Path(d) / "store/repair-list.jsonl").read_text().splitlines()], [True])
 
     def test_a_report_only_day_sets_no_base_and_posts_no_success(self):
         with tempfile.TemporaryDirectory() as d:
@@ -401,15 +453,15 @@ class Stopped(unittest.TestCase):
         import time
         with tempfile.TemporaryDirectory() as d:
             pids = Path(d) / "pids"
-            child = "import os,subprocess,time;p=subprocess.Popen(['sleep','60']);open(%r,'w').write('%%d %%d'%%(os.getpid(),p.pid));time.sleep(60)" % str(pids)
+            child = "import os,subprocess,time;p=subprocess.Popen(['sleep','300']);open(%r,'w').write('%%d %%d'%%(os.getpid(),p.pid));time.sleep(300)" % str(pids)
             job = subprocess.Popen([sys.executable, "-c", "import sys;sys.path.insert(0,%r);import tip;tip.run_gate([sys.executable,'-c',%r])" % (str(GATE), child)])
-            end = time.time() + 20
+            end = time.time() + 60
             while not (pids.exists() and pids.read_text()) and time.time() < end:
                 time.sleep(0.1)
             job.send_signal(signal.SIGTERM)
-            self.assertEqual(job.wait(20), 143)
+            self.assertEqual(job.wait(60), 143)
             for pid in map(int, pids.read_text().split()):
-                for _ in range(50):
+                for _ in range(600):
                     try:
                         os.kill(pid, 0)
                         time.sleep(0.1)
@@ -423,26 +475,28 @@ class Stopped(unittest.TestCase):
         """The runner knows the job by its shell's pid. The shell waits for what it stopped: until then the lanes stay closed."""
         import signal
         by = (1, 2)
-        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE"), "gate"), (tip.JOB % ("TIP", "", "QUEUE"), "after"),
+        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE", "SEARCH"), "gate"), (tip.JOB % ("TIP", "", "QUEUE", "SEARCH"), "after"),
                           (tip.PERIODIC % (*by, "n", "TIP", "n"), "gate")):
             for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                 with tempfile.TemporaryDirectory() as d, self.subTest(slow=slow, sig=sig, job=job[12:60]):
                     log, pid = Path(d) / "log", Path(d) / "pid"
                     work = ('#!/bin/bash\necho %s >> "' + str(log) + '"\n[ %s = ' + slow + ' ] || exit 0\n'
                             'trap \'kill $C; sleep 0.5; echo stopped >> "' + str(log) + '"; exit 143\' TERM\n'
-                            'sleep 60 & C=$!; echo $C > "' + str(pid) + '.new"; mv "' + str(pid) + '.new" "' + str(pid) + '"; wait\n')
+                            'sleep 300 & C=$!; echo $C > "' + str(pid) + '.new"; mv "' + str(pid) + '.new" "' + str(pid) + '"; wait\n')
                     bins = Path(d) / ".venvs/gate/bin"
                     bins.mkdir(parents=True)
                     for f, n in ((bins / "python", "gate"), (Path(d) / "periodic.sh", "gate"), (Path(d) / "QUEUE", "after")):
                         f.write_text(work % (n, n))
                         f.chmod(0o755)
-                    p = subprocess.Popen(["bash", "-c", job], env={**os.environ, "HOME": d}, cwd=d, start_new_session=True)
-                    end = time.time() + 10
+                    # a lane job is started in the background, so SIGINT is ignored there, and a shell cannot trap what it inherits ignored
+                    p = subprocess.Popen(["bash", "-c", job], env={**os.environ, "HOME": d}, cwd=d, start_new_session=True,
+                                         preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)])
+                    end = time.time() + 60
                     while not pid.exists() and time.time() < end:
                         time.sleep(0.05)
                     child = int(pid.read_text())
                     p.send_signal(sig)   # to the shell alone
-                    self.assertEqual(p.wait(10), 143)
+                    self.assertEqual(p.wait(50), 143)   # its step would go on for 300 s
                     self.assertEqual(log.read_text().split(), (["gate"] if slow == "gate" else ["gate", "after"]) + ["stopped"])
                     with self.assertRaises(ProcessLookupError):
                         os.kill(child, 0)

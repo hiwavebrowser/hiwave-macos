@@ -215,6 +215,8 @@ fn a_restored_tab_at_a_file_does_not_save_it_at_every_start() {
     for own_thread in [true, false] {
         let window = Window::at("/a.zip", own_thread);
         assert_eq!(window.tabs(), [crate::NEW_TAB_URL], "own_thread={own_thread}");
+        window.view.nav_reload();
+        window.settle();
         let restored = window.app.active().unwrap();
         let page = window.open("/page");
         window.load(page, "/page");
