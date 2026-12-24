@@ -84,6 +84,8 @@ def item(spec):
     crate, at, where = crate.partition("@")
     if at and where not in ("mac", "linux"):
         die("%s: only @mac or @linux" % spec)
+    if "|" in filt:  # the workflow's separator: the rest of the filter would be lost
+        die("%s: no | in a filter" % spec)
     mac = where == "mac" or (not at and crate in MAC)
     return mac, {"id": re.sub(r"[^A-Za-z0-9_.-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
                  "filter": filt}
@@ -101,10 +103,13 @@ def plan(specs):
             continue
         if same:
             same[0]["filter"] += " " + i["filter"]
-            same[0]["id"] = (same[0]["id"] + "+" + re.sub(r"[^A-Za-z0-9_.-]+", "-", i["filter"]))[:120]
+            same[0]["id"] = (same[0]["id"] + "+" + re.sub(r"[^A-Za-z0-9_.-]+", "-", i["filter"]))
         else:
             suites[name].append(i)
     for name, all_ in suites.items():
+        for s in all_:  # the id names a file and a status: short, and never the same for other filters
+            if len(s["id"]) > 120:
+                s["id"] = s["id"][:111] + "-" + hashlib.sha1(s["filter"].encode()).hexdigest()[:8]
         big = [s for s in all_ if s["crate"] == "rustkit-engine" and not s["filter"]]
         for n, group in enumerate([[s for s in all_ if s not in big]] + [[s] for s in big]):
             if group:
@@ -322,8 +327,11 @@ def judge(folder, linux, mac, run, want):
         logs[named.group(1) if named else log.name] = text
     bad, good = [], []
     # A job without `suites` is a request from a script older than 2026-12-22: it is the suite.
-    for name in dict.fromkeys(s["id"] for j in linux + mac for s in j.get("suites") or [j]):
+    for name, asked in {s["id"]: s.get("filter") or "" for j in linux + mac for s in j.get("suites") or [j]}.items():
         text = logs.get(name)
+        if text and asked not in re.findall(r"(?m)^##RS filter (.*)$", text)[:1]:
+            bad.append("%s: ran other tests than asked" % name)
+            continue
         if text and not report(name, text, run, want, 0):
             good.append(name)
             continue
@@ -339,8 +347,16 @@ def post(sha, name, ok, what, run):
     ran no test says nothing of the commit."""
     if "no test" in what:
         return
+    context = ("hosted " + name)[:200]
+    # An older run that is read late must not replace a newer one's.
+    newer = [u for u in gh("api", "--paginate", "repos/%s/commits/%s/statuses?per_page=100" % (REPO, sha), "--jq",
+                           ".[]|[.context,.target_url]|@json", fatal=False).splitlines()
+             for c, u in [json.loads(u)] if c == context and int((re.findall(r"/runs/(\d+)", u or "") or [0])[0]) > int(run)]
+    if newer:
+        print("%-34s not posted on %s: a newer run of the same tests has" % (name, sha[:9]))
+        return
     told = gh("api", "-X", "POST", "repos/%s/statuses/%s" % (REPO, sha), "-f", "state=" + ("success" if ok else "failure"),
-              "-f", "context=" + ("hosted " + name)[:200], "-f", "description=" + what[:140],
+              "-f", "context=" + context, "-f", "description=" + what[:140],
               "-f", "target_url=https://github.com/%s/actions/runs/%s" % (REPO, run), "--jq", ".state", fatal=False)
     if not told:
         print("%-34s its verdict could not be posted on %s" % (name, sha[:9]))
@@ -465,7 +481,8 @@ def main():
         worst = 2
     # With --attach the suites asked for are not known here.
     lost = [j[0] for j in jobs if j[2] != "success" and j[0] not in unserved]
-    if lost or len(list(out.glob("log-*"))) < len(jobs) - len(unserved):
+    folders = {d.name for d in out.glob("log-*")} - {"log-judge", "log-verdict"}  # those two hold no suite's log
+    if lost or len(folders) < len(jobs) - len(unserved):
         print("NO RESULT from every job: %s" % (", ".join(lost) or "a log is missing"))
         worst = 2
     print("logs: %s" % out)

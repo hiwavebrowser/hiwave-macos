@@ -37,7 +37,7 @@ def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux
 
 class RemoteSuites(unittest.TestCase):
     def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), audits=((),), titles=(), started=0,
-                 attempts=None, why="", ended=("completed",)):
+                 attempts=None, why="", ended=("completed",), before=()):
         """`attempts`: the job conclusions of the run and of its rerun, one dict {job: conclusion} each."""
         title, audits, ended = [], list(audits), list(ended)
         self.reruns = []
@@ -54,6 +54,8 @@ class RemoteSuites(unittest.TestCase):
                 self.dispatched.append(f)
                 title.append("remote-suites %s sha=%s red=%s" % (f["tag"], f["sha"], f["red"]))
                 return ""
+            if "/statuses?" in text:
+                return "\n".join(json.dumps(x) for x in before)
             if "/statuses/" in text:
                 f = dict(x.split("=", 1) for x in a if "=" in x)
                 self.posted[f["context"], text.split("/statuses/")[1].split()[0]] = (f["state"], f["description"])
@@ -96,6 +98,8 @@ class RemoteSuites(unittest.TestCase):
                 d = Path(cmd[cmd.index("-D") + 1]) / ("log-mac-0" if "##RS os macOS" in body else "log-linux-0")
                 d.mkdir(parents=True, exist_ok=True)
                 (d / (job + ".txt")).write_text(body)
+            for name in "log-judge", "log-verdict":  # the workflow's two placeholders
+                (Path(cmd[cmd.index("-D") + 1]) / name).mkdir(parents=True)
             return ""
 
         def rerun(cmd, **_):
@@ -356,6 +360,10 @@ class RemoteSuites(unittest.TestCase):
         job = jobs[0]["suites"][0]["id"]
         one = lambda *c, ran=("mine",): {job: log(*c, job=job, crate=crate, filters="mine", ran=ran)}  # noqa: E731
         self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs), "RED %s: no test judged" % job)
+        two = rs.plan([crate + ":mine", crate + ":other"])["linux"]
+        name = two[0]["suites"][0]["id"]
+        text = log((HEAD, []), job=name, crate=crate, filters="mine", ran=("mine",))
+        self.assertEqual(self.judged({name: text}, two), "RED %s: ran other tests than asked" % name)
         self.assertEqual(self.judged(one((RED, ["mine"]), (HEAD, [])), jobs, RED), "green " + job)
         self.assertEqual(self.judged(one((RED, []), (HEAD, [])), jobs, RED),
                          "RED %s: red-then-green not proven" % job)
@@ -372,6 +380,26 @@ class RemoteSuites(unittest.TestCase):
         self.assertEqual(code, 2, text)
         self.assertEqual(self.posted, {("hosted " + css, HEAD): ("success", "green"), ("hosted " + js, HEAD): ("failure", "1 failed"),
                                        ("hosted " + text_, HEAD): ("failure", "did not run")})
+
+    def test_a_lost_log_is_noticed_when_the_suites_asked_for_are_not_known(self):
+        named = "remote-suites x sha=%s red=" % HEAD
+        for logs, jobs in (({}, 1), ({"rustkit-css": log((HEAD, []))}, 2)):
+            code, text = self.run_main(["--attach", RUN], logs, jobs=["linux-%d x" % i for i in range(jobs)], titles=(named,))
+            self.assertEqual(code, 2, text)
+            self.assertIn("a log is missing", text)
+
+    def test_an_older_run_read_late_replaces_no_newer_verdict(self):
+        url = "https://github.com/x/actions/runs/%d"
+        for run, posted in ((int(RUN) + 1, 0), (int(RUN) - 1, 1)):
+            self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))},
+                          before=[["other", url % 999], ["hosted rustkit-css", url % run]])
+            self.assertEqual(len(self.posted), posted)
+
+    def test_long_filters_that_begin_alike_have_names_of_their_own(self):
+        one, two = (rs.plan(["rustkit-css:" + "a" * 100, "rustkit-css:" + "b" * 30 + x])["linux"][0]["suites"][0]["id"]
+                    for x in "cd")
+        self.assertNotEqual(one, two)
+        self.assertLessEqual(max(len(one), len(two)), 120)
 
     def test_a_red_proof_posts_nothing_red(self):
         # Red on purpose: nothing on that commit, and on the other only what is true of it, proven or not.

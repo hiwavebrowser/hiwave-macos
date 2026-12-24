@@ -133,13 +133,13 @@ jobs:
           MAC: ${{ inputs.mac }}
           SHA: ${{ inputs.sha }}
           RED: ${{ inputs.red }}
-        run: mkdir -p "$RUNNER_TEMP/logs" && python3 scripts/ci/remote_suites.py --judge "$RUNNER_TEMP/logs" | tee "$RUNNER_TEMP/line.json"
+        run: mkdir -p "$RUNNER_TEMP/logs" && python3 scripts/ci/remote_suites.py --judge "$RUNNER_TEMP/logs" | tee "$RUNNER_TEMP/line"
       # A script from before 2026-12-24 wants one log-* a job and else calls a green run "a log is missing": one for
       # this job, one for the next. Delete both steps in January.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: log-judge, path: "${{ runner.temp }}/line.json", overwrite: true, retention-days: 1 }
+        with: { name: log-judge, path: "${{ runner.temp }}/line", overwrite: true, retention-days: 1 }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: log-verdict, path: "${{ runner.temp }}/line.json", overwrite: true, retention-days: 1 }
+        with: { name: log-verdict, path: "${{ runner.temp }}/line", overwrite: true, retention-days: 1 }
 
   verdict:
     needs: judge
