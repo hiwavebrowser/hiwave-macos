@@ -812,7 +812,10 @@ impl Client {
             }
         })
         .await
-        .map_err(|_| HttpError::Timeout)??;
+        .map_err(|_| HttpError::Timeout)
+        .and_then(|answer| answer);
+        debug!(target: "rustkit_http::answers", "{}", answer_line(&method, &url, response.as_ref().ok().map(|r| r.status)));
+        let response = response?;
 
         // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
         if let Some(jar) = jar {
@@ -1979,9 +1982,23 @@ pub mod blocking {
     }
 }
 
+/// How a request was answered, for a log people may pass on: method, host, path and status, no
+/// query, user name or header. `RUST_LOG=off,rustkit_http::answers=debug` logs these lines alone.
+fn answer_line(method: &Method, url: &Url, status: Option<StatusCode>) -> String {
+    let status = status.map_or("failed".to_string(), |s| s.as_u16().to_string());
+    format!("{status} {method} {}{}", url.host_str().unwrap_or(""), url.path())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_line_has_no_query_or_user_name() {
+        let url = Url::parse("https://me:secret@www.example.com:8443/a/b?token=1#x").unwrap();
+        assert_eq!(answer_line(&Method::POST, &url, Some(StatusCode::FORBIDDEN)), "403 POST www.example.com/a/b");
+        assert_eq!(answer_line(&Method::GET, &url, None), "failed GET www.example.com/a/b");
+    }
 
     /// The profile's UA travels with its client hints, right after it, and a
     /// caller's own copies of either never reach the wire: the header and
