@@ -1567,6 +1567,9 @@ mod mouse_surface_tests;
 #[path = "tests/grid_flexible_row_tests.rs"]
 mod grid_flexible_row_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_order_tests.rs"]
+mod grid_order_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
