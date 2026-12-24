@@ -112,11 +112,13 @@ impl DocumentType {
                     escape(url.as_str())
                 )
             }
+            // In the middle, never larger than the window. Chrome centres it with `position: absolute`,
+            // `margin: auto` and a `max-height` in percent, which the layout here gives no height.
             Self::Media => format!(
                 "<html><head><meta name=\"viewport\" content=\"width=device-width\"></head>\
-                 <body style=\"margin: 0; background: rgb(0, 0, 0);\">\
-                 <video controls=\"\" autoplay=\"\" name=\"media\" style=\"position: absolute; inset: 0; margin: auto; \
-                 max-width: 100%; max-height: 100%;\" src=\"{}\"></video></body></html>",
+                 <body style=\"margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center; \
+                 background: rgb(0, 0, 0);\"><video controls=\"\" autoplay=\"\" name=\"media\" \
+                 style=\"flex: none; max-width: 100vw; max-height: 100vh;\" src=\"{}\"></video></body></html>",
                 escape(url.as_str())
             ),
             Self::File => String::new(),

@@ -34,6 +34,8 @@ const COLOR_STEPS: &[u8] = include_bytes!("../../../../fixtures/media/color-step
 enum OnLoad {
     /// Ready, at the fixture's size and duration.
     Ready,
+    /// Ready, with sound and no picture.
+    Sound,
     /// The item fails.
     Fail,
     /// No answer (a command the host has not run yet).
@@ -111,6 +113,10 @@ fn ready(player: PlayerId, size: (f64, f64)) -> Snapshot {
     }
 }
 
+fn sound(player: PlayerId) -> Snapshot {
+    Snapshot { natural_size: None, ..ready(player, (0.0, 0.0)) }
+}
+
 impl MediaBackend for FakeHost {
     fn send(&self, command: Command) {
         let player = command.player();
@@ -129,6 +135,7 @@ impl MediaBackend for FakeHost {
                 state.commands.push(("load", player));
                 match self.on_load {
                     OnLoad::Ready => Some(ready(player, (64.0, 48.0))),
+                    OnLoad::Sound => Some(sound(player)),
                     OnLoad::Fail => Some(Snapshot {
                         player,
                         status: ItemStatus::Failed,
@@ -150,6 +157,7 @@ impl MediaBackend for FakeHost {
             | Command::Rate { .. }
             | Command::Volume { .. } => Some(match self.on_load {
                 OnLoad::Ready => ready(player, (64.0, 48.0)),
+                OnLoad::Sound => sound(player),
                 _ => Snapshot {
                     player,
                     paused: true,
@@ -215,6 +223,7 @@ impl Page {
             ("/", "text/html", html.into_bytes()),
             ("/color-steps.mp4", "video/mp4", COLOR_STEPS.to_vec()),
             ("/again.mp4", "video/mp4", COLOR_STEPS.to_vec()),
+            ("/tone.wav", "audio/wav", silence()),
             ("/next", "text/html", b"<p>next".to_vec()),
             ("/a%20pic.png", "image/png", PIXEL.to_vec()),
             ("/note.txt", "text/plain", b"a <b>b</b>\n  c".to_vec()),
@@ -678,6 +687,64 @@ fn a_direct_link_shows_what_it_names() {
     assert_eq!(go(AskedBy::User, "/a%20pic.png", "document.title + '|' + document.querySelector('img').naturalWidth"), "a pic.png|1");
     assert_eq!(go(AskedBy::User, "/note.txt", "document.querySelector('pre').textContent === 'a <b>b</b>\\n  c'"), "true");
     assert_eq!(go(AskedBy::User, "/data.json", "document.querySelector('pre').textContent.length + '|' + document.querySelectorAll('i').length"), "12|0");
+}
+
+/// One second of silence.
+fn silence() -> Vec<u8> {
+    let mut wav = b"RIFF\x64\x1f\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x40\x1f\0\0".to_vec();
+    wav.resize(44 + 8000, 128);
+    wav
+}
+
+/// Open `path` as if its address were typed, until its player is ready.
+fn direct_player(page: &mut Page, path: &str) {
+    let url = Url::parse(&format!("http://127.0.0.1:{}{path}", page._server.port)).unwrap();
+    page.engine.load_asked_by(page.view, &url, AskedBy::User);
+    page.rt.block_on(page.engine.load_url(page.view, url)).expect("load");
+    page.until("document.querySelector('video').readyState === 4");
+    for _ in 0..4 {
+        page.pump();
+    }
+}
+
+const PLACE: &str = "(function () { var r = document.querySelector('video').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); })()";
+
+/// The video is seen, in the middle and no larger than the window, and its controls work. It played in a box of no size.
+#[test]
+fn a_direct_video_is_seen_in_the_middle() {
+    let host = FakeHost::new(OnLoad::Ready);
+    let mut page = Page::open(Some(host.clone()), "<p>start");
+    direct_player(&mut page, "/again.mp4");
+    // As in Chrome 148: 64x48 at (368, 276) in a window of 800x600.
+    assert_eq!(page.read(PLACE), "118,76,64,48");
+    let player = host.players()[0];
+    for (rgb, name) in [([255, 0, 0], "red"), ([0, 0, 255], "blue")] {
+        host.push_frame(player, rgb);
+        for _ in 0..4 {
+            page.pump();
+        }
+        // Above the controls.
+        assert_eq!(nearest(page.pixel(150, 80)), name);
+    }
+    assert_eq!(nearest(page.pixel(20, 20)), "black");
+
+    host.report(ready(player, (1280.0, 640.0)));
+    page.until("document.querySelector('video').videoWidth === 1280");
+    page.pump();
+    assert_eq!(page.read(PLACE), "0,25,300,150");
+    // The play button is 48x48, 78 below the top of a player this size.
+    page.engine.click_at_point(page.view, 24.0, 127.0);
+    page.pump();
+    assert_eq!(page.read("document.querySelector('video').paused"), "true");
+}
+
+/// A sound's player has the size Chrome 148 gives it.
+#[test]
+fn a_direct_sound_shows_its_player() {
+    let mut page = Page::open(Some(FakeHost::new(OnLoad::Sound)), "<p>start");
+    direct_player(&mut page, "/tone.wav");
+    assert_eq!(page.read(PLACE), "0,25,300,150");
+    assert_eq!(page.read("document.querySelector('video').paused"), "false");
 }
 
 /// With no player for it, a video is a file to save.
