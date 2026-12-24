@@ -143,6 +143,12 @@ fn nested_percent_grids_fill_their_rows_at_every_level() {
     let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
     for nest in [Nest::Grows, Nest::Deep] {
         // PROBE (to remove): which layouts give the final heights.
+        if matches!(nest, Nest::Deep) {
+            std::env::set_var("RUSTKIT_GRID_PCT_TRACE", "1");
+            engine.load_html(id, &nested_percent_grids(2, nest)).expect("load_html");
+            std::env::remove_var("RUSTKIT_GRID_PCT_TRACE");
+            println!("PROBE traced Deep 2");
+        }
         for memo in [rustkit_layout::layout_memo::MemoMode::Off, rustkit_layout::layout_memo::MemoMode::On] {
             rustkit_layout::layout_memo::set_memo_mode(Some(memo));
             let before = (rustkit_layout::grid::percent_reruns_for_test(), rustkit_layout::grid::percent_pass_depth_seen());

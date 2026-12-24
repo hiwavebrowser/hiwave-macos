@@ -4569,6 +4569,20 @@ fn layout_grid_pass(
         PERCENT_CAPPED.with(|n| n.set(n.get() + 1));
         PERCENT_CAPPED_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
+    // PROBE (to remove)
+    if std::env::var_os("RUSTKIT_GRID_PCT_TRACE").is_some() {
+        eprintln!(
+            "GRIDPCT w={:.0} h={:.0} floors={} cyclic={:?} deferred_inside={} measuring={} depth={} needed={}",
+            container.dimensions.content.width,
+            container.dimensions.content.height,
+            row_floors.len(),
+            cyclic_items,
+            deferred_inside,
+            MEASURING.with(|m| m.get()),
+            PERCENT_PASS_DEPTH.with(|d| d.get()),
+            needed
+        );
+    }
     let rerun_floors = if needed {
         PERCENT_RERUNS.with(|n| n.set(n.get() + 1));
         Some((0..grid.rows.len()).map(|i| grid.rows[i].size.max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))).collect())
