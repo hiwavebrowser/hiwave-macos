@@ -415,7 +415,7 @@ impl Engine {
         let key_of = |rule: &rustkit_css::FontFaceRule| {
             rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(rule))
         };
-        self.lctx.font_loader.set_rule_order(&partition, rules.iter().map(key_of).collect());
+        self.lctx.font_loader.rule_order.set(&partition, rules.iter().map(key_of).collect());
         let mut loaded = 0;
         for rule in rules {
             let key = key_of(rule);
@@ -566,7 +566,7 @@ impl layout_ctx::LayoutCtx {
         // The tag names the installed set; the loader only ever grows a
         // partition, so partition + count identifies it exactly, with the
         // version of the order the rules are in.
-        let tag = format!("{}#{}#{}", partition.as_str(), faces.len(), self.font_loader.rule_order_version());
+        let tag = format!("{}#{}#{}", partition.as_str(), faces.len(), self.font_loader.rule_order.version());
         let accepted = rustkit_layout::webfonts::install(&tag, &faces);
         if accepted < faces.len() {
             debug!(

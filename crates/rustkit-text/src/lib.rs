@@ -115,7 +115,7 @@ pub enum GlyphFace {
     Fallback { emoji: bool },
     /// Another face of the font-family list (macOS): a web face whose `unicode-range` has the
     /// character, or a later family that has the glyph. The number names the face
-    /// (`macos::listed_font`).
+    /// (`macos_listed::listed_font`).
     Listed(u16),
     /// A default-ignorable (a variation selector, a joiner): zero advance,
     /// nothing drawn.
@@ -164,6 +164,10 @@ pub fn is_default_ignorable(c: char) -> bool {
 pub mod macos;
 #[cfg(target_os = "macos")]
 pub mod macos_axes;
+#[cfg(target_os = "macos")]
+pub mod macos_listed;
+#[cfg(target_os = "macos")]
+pub mod macos_marks;
 
 #[cfg(target_os = "macos")]
 pub use macos::{TextShaper, ShapedText, FontMetrics as MacOSFontMetrics};

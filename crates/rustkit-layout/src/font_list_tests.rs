@@ -66,8 +66,8 @@ fn a_mixed_run_takes_each_character_from_its_own_face() {
         assert_eq!(run.glyphs[3].face, GlyphFace::Primary, "{list}: the space is the first available font's");
         assert!(crate::GlyphRun::freeze(&run, 0.0).is_none(), "two faces are not one run");
         let GlyphFace::Listed(number) = run.glyphs[1].face else { unreachable!() };
-        let (_, font) = rustkit_text::macos::listed_font(number).expect("held for paint");
-        assert_eq!(rustkit_text::macos::glyph_for(&font, '\u{6F22}'), Some(run.glyphs[1].glyph_id));
+        let (_, font) = rustkit_text::macos_listed::listed_font(number).expect("held for paint");
+        assert_eq!(rustkit_text::macos_listed::glyph_for(&font, '\u{6F22}'), Some(run.glyphs[1].glyph_id));
     }
 }
 
@@ -96,7 +96,7 @@ fn a_range_keeps_a_character_off_a_face_that_has_it() {
 fn an_installed_family_in_the_list_comes_before_the_systems_choice() {
     let run = shape("list-none", &[], "Helvetica, \"Hiragino Mincho ProN\"", "a\u{6F22}");
     let GlyphFace::Listed(number) = run.glyphs[1].face else { panic!("{:?}", run.glyphs[1].face) };
-    let (_, font) = rustkit_text::macos::listed_font(number).unwrap();
+    let (_, font) = rustkit_text::macos_listed::listed_font(number).unwrap();
     assert_eq!(font.family_name(), "Hiragino Mincho ProN");
 }
 
