@@ -326,9 +326,10 @@ class SharedFiles(Bed):
 
     def test_the_groups_file_leaves_a_shared_file_out_only_when_every_change_to_it_is_exempt(self):
         tests = '#[cfg(test)]\n#[path = "tests/x.rs"]\nmod x;\n'
-        for first, listed in ((self.LIB.replace("mod one;\n", "mod one;\nmod more;\n"), []), (self.LIB.replace("a::b", "a::c"), [group.MODULES])):
+        for old, new, listed in (("mod one;\n", "mod one;\nmod more;\n", []), ("a::b", "a::c", [group.MODULES])):
             with self.subTest(listed):
-                self.two(group.MODULES, self.LIB + "// %d\n" % len(listed), first, self.LIB + tests)
+                was = "// %d\n" % len(listed) + self.LIB
+                self.two(group.MODULES, was, was.replace(old, new), was + tests)
                 self.heads = {n: self.g(self.src, "rev-parse", "refs/pull/%d/head" % n) for n in ((21, 22) if not listed else (21,))}
                 self.github = {n: on_github(h) for n, h in self.heads.items()}
                 self.assertEqual(self.lane(list(self.heads)), 0)
