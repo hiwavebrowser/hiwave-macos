@@ -393,9 +393,9 @@ fn a_doctype_among_several_nodes_goes_into_a_document() {
     let b = bound();
     let script = r#"
             var r = [], I = document.implementation;
-            function dt() { return I.createHTMLDocument('').doctype; }
+            function dt() { return I.createHTMLDocument('').firstChild; }
             function run(f) {
-              var d = I.createHTMLDocument('t'), t = d.doctype, h = d.createElement('html'), root = d.documentElement, inner = root.innerHTML, s;
+              var d = I.createHTMLDocument('t'), t = d.firstChild, h = d.createElement('html'), root = d.documentElement, inner = root.innerHTML, s;
               try { f(d, t, h, root); s = 'ok'; } catch (e) { s = e.name; }
               s += ':' + Array.from(d.childNodes).map(function (n) { return n === t ? '!' : n === root ? 'R' : n === h ? 'h' : n.nodeType === 8 ? 'c' : '?'; }).join('');
               r.push(s + ':' + (root.innerHTML === inner) + ':' + (t.parentNode === null) + ':' + (h.parentNode === null));
@@ -428,7 +428,7 @@ fn a_doctype_among_several_nodes_goes_into_a_document() {
     );
 }
 
-/// #805: no call gives page script a fragment or an element that holds a doctype. Each line: result, does the
+/// #805: none of these calls puts a doctype into a fragment or an element. Each line: result, does the
 /// destination hold one? Recorded in Chrome 148.0.7778.216.
 #[test]
 fn page_script_gets_no_doctype_into_a_fragment_or_an_element() {
@@ -436,7 +436,7 @@ fn page_script_gets_no_doctype_into_a_fragment_or_an_element() {
     let script = r#"
             var r = [], I = document.implementation, div = document.createElement('div');
             function has(n) { return Array.from(n.childNodes).some(function (c) { return c.nodeType === 10; }); }
-            function dt() { return I.createHTMLDocument('').doctype; }
+            function dt() { return I.createHTMLDocument('').firstChild; }
             function p() { return document.createElement('p'); }
             function run(n, f) { var s; try { f(n); s = 'ok'; } catch (e) { s = e.name; } r.push(s + ':' + has(n)); }
             var frag = document.createDocumentFragment();
