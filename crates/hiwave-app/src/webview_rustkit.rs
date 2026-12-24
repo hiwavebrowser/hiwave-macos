@@ -4,7 +4,7 @@
 //! It wraps `rustkit_engine::Engine` and provides a WRY-like interface.
 
 
-use super::shield_adapter::create_shield_interceptor_with_switch;
+use super::shield_adapter::create_shield_interceptor_for_view;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
@@ -14,7 +14,7 @@ use rustkit_engine::{
 use rustkit_viewhost::Bounds;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tao::window::Window;
@@ -60,6 +60,9 @@ pub struct ChromeUpdates {
     pub loading: Option<bool>,
     /// The URL of a load that completed since the last take (history).
     pub finished: Option<String>,
+    /// The last load asked for has replaced the document, or ended without
+    /// doing so: an address shown while it was pending is over.
+    pub settled: bool,
 }
 
 /// PAGE-RECOVERY: what the view told its page thread that a new thread must
@@ -67,7 +70,6 @@ pub struct ChromeUpdates {
 #[derive(Default)]
 struct Recovery {
     bounds: Cell<Option<Bounds>>,
-    storage_tab: Cell<Option<u64>>,
     /// The app's own page in an app-owned view, loaded again after a failure.
     app_page: RefCell<Option<String>>,
     /// The page that failed: what Reload loads while its error page shows.
@@ -164,6 +166,11 @@ pub struct RustKitView {
     transparent: Cell<bool>,
     /// The view ID within the engine. `None` after [`PageCmd::Close`].
     view_id: Option<EngineViewId>,
+    /// The app's tab whose page this view shows ([`Self::set_storage_tab`]).
+    page_tab: Cell<Option<u64>>,
+    /// The view was emptied for another tab and no page has come since: the
+    /// earlier page's accessibility tree, sent late, is not kept.
+    emptied: Cell<bool>,
     /// Current URL (cached).
     current_url: RefCell<Option<String>>,
     /// Current title (cached).
@@ -360,6 +367,18 @@ fn should_attach_cookie_profile(
     persist_cookies && test_hooks_env.is_none() && test_sidebar_env.is_none()
 }
 
+/// [`should_attach_cookie_profile`] for this process; the real-window checks' own key allows it too.
+#[cfg(not(test))]
+fn attaches_cookie_profile(persist_cookies: bool) -> bool {
+    let var = |name: &str| std::env::var(name).ok();
+    (persist_cookies && test_cookie_key().is_some())
+        || should_attach_cookie_profile(
+            persist_cookies,
+            var("HIWAVE_TEST_HOOKS").as_deref(),
+            var("HIWAVE_TEST_SIDEBAR").as_deref(),
+        )
+}
+
 /// Remove the on-disk cookie database, its SQLite sidecar files (`-wal`, `-shm`) and damaged
 /// copies moved aside. False when one stayed.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -401,20 +420,146 @@ fn set_cookies_unreachable(why: Option<String>) {
     *COOKIES_UNREACHABLE.lock().unwrap_or_else(|e| e.into_inner()) = why;
 }
 
-/// Attach the profile to the shared jar, recording why when it cannot be.
+/// COOKIE-LOCK: another HiWave has the saved cookies, most often one that is still closing. This is
+/// the wait for it to let go.
 #[cfg(not(test))]
-fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_dir: &std::path::Path) {
+#[derive(Default)]
+struct CookieWait {
+    /// Stops the wait under way, when there is one.
+    stop: Option<Arc<AtomicBool>>,
+    /// Told when a wait that had been shown to the user ended with the cookies taken over.
+    shown: Option<Box<dyn FnOnce() + Send>>,
+}
+
+#[cfg(not(test))]
+static COOKIE_WAIT: std::sync::Mutex<CookieWait> = std::sync::Mutex::new(CookieWait { stop: None, shown: None });
+#[cfg(not(test))]
+static COOKIE_WAIT_OVER: std::sync::Condvar = std::sync::Condvar::new();
+
+#[cfg(not(test))]
+fn cookie_wait() -> std::sync::MutexGuard<'static, CookieWait> {
+    COOKIE_WAIT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How often the file is tried while another HiWave has it.
+#[cfg(not(test))]
+const COOKIE_WAIT_PAUSE: Duration = Duration::from_millis(100);
+
+/// Take the saved cookies over once the other HiWave lets go. Lock order: the slot, then the wait.
+#[cfg(not(test))]
+fn wait_for_cookie_profile(waiting: hiwave_profile::Waiting) {
+    let stop = Arc::new(AtomicBool::new(false));
+    cookie_wait().stop = Some(stop.clone());
+    let stopped = stop.clone();
+    waiting.take_over_when_free(content_cookie_jar(), COOKIE_WAIT_PAUSE, stop, move |taken| {
+        let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if stopped.load(Ordering::Acquire) {
+            // Keeping cookies was turned off at this moment: its delete was put off to the next start.
+            return;
+        }
+        let shown = {
+            let mut wait = cookie_wait();
+            wait.stop = None;
+            wait.shown.take()
+        };
+        match taken {
+            Ok(profile) => {
+                *slot = Some(profile);
+                set_cookies_unreachable(None);
+                if let Some(tell) = shown {
+                    tell();
+                }
+            }
+            Err(why) => {
+                warn!(error = %why, "profile: saved cookies cannot be used this run");
+                set_cookies_unreachable(Some(why));
+            }
+        }
+        COOKIE_WAIT_OVER.notify_all();
+    });
+}
+
+/// Run `then(true)` at once when no other HiWave has the saved cookies. Otherwise run it when they
+/// are taken over, or `then(false)` after `limit`, on another thread; `freed` is then called if
+/// they are taken over later. The first page waits for this, so that it is not shown signed out.
+#[cfg(not(test))]
+pub(crate) fn when_cookies_are_ready(
+    limit: Duration,
+    then: impl FnOnce(bool) + Send + 'static,
+    freed: impl FnOnce() + Send + 'static,
+) {
+    if cookie_wait().stop.is_none() {
+        return then(true);
+    }
+    std::thread::spawn(move || {
+        let (mut wait, _) = COOKIE_WAIT_OVER
+            .wait_timeout_while(cookie_wait(), limit, |wait| wait.stop.is_some())
+            .unwrap_or_else(|e| e.into_inner());
+        let ready = wait.stop.is_none();
+        if !ready {
+            wait.shown = Some(Box::new(freed));
+        }
+        drop(wait);
+        then(ready);
+    });
+}
+
+/// The real-window checks' own cookie key (`HIWAVE_TEST_COOKIE_KEY=1`), so that a check on a
+/// throwaway profile can keep cookies without the login Keychain. Never in a shipped build.
+#[cfg(not(test))]
+fn test_cookie_key() -> Option<hiwave_profile::FixedKey> {
+    let asked = cfg!(any(debug_assertions, feature = "test-hooks")) && std::env::var("HIWAVE_TEST_COOKIE_KEY").is_ok_and(|v| v == "1");
+    asked.then_some(hiwave_profile::FixedKey([7; 32]))
+}
+
+/// Attach the profile to the shared jar, recording why when it cannot be. Answers what Settings
+/// must tell the user then.
+#[cfg(not(test))]
+fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_dir: &std::path::Path) -> Option<String> {
+    const IN_USE: &str = "Another HiWave window has the saved cookies. Cookies are kept in memory here until it closes.";
     if slot.is_some() {
-        return;
+        return None;
+    }
+    if cookie_wait().stop.is_some() {
+        return Some(IN_USE.into());
     }
     let jar = content_cookie_jar();
-    match hiwave_profile::CookieProfile::open(&jar, &data_dir.join(PROFILE_SUBDIR), &hiwave_profile::KeychainKey) {
+    let dir = data_dir.join(PROFILE_SUBDIR);
+    let opened = match test_cookie_key() {
+        Some(key) => hiwave_profile::CookieProfile::open(&jar, &dir, &key),
+        None => hiwave_profile::CookieProfile::open(&jar, &dir, &hiwave_profile::KeychainKey),
+    };
+    match opened {
         Ok(profile) => {
             *slot = Some(profile);
             set_cookies_unreachable(None);
+            None
         }
-        Err(why) => set_cookies_unreachable(Some(why)),
+        Err(failure) => {
+            let why = failure.to_string();
+            set_cookies_unreachable(Some(why.clone()));
+            match failure {
+                hiwave_profile::OpenFailure::InUse(waiting) => {
+                    wait_for_cookie_profile(waiting);
+                    Some(IN_USE.into())
+                }
+                hiwave_profile::OpenFailure::Other(_) => {
+                    Some(format!("Cookies are kept in memory only until HiWave restarts ({why})."))
+                }
+            }
+        }
     }
+}
+
+/// Give up the wait for another HiWave's cookie file, if one is under way. Call with the slot held.
+#[cfg(not(test))]
+fn stop_cookie_wait() {
+    let mut wait = cookie_wait();
+    wait.shown = None;
+    if let Some(stop) = wait.stop.take() {
+        stop.store(true, Ordering::Release);
+    }
+    COOKIE_WAIT_OVER.notify_all();
 }
 
 /// Keeping cookies is off: stop the writer and delete the files once it has finished. Answers
@@ -423,6 +568,7 @@ fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_
 fn turn_off_cookie_profile(data_dir: &std::path::Path) -> Option<String> {
     let profile = {
         let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+        stop_cookie_wait();
         content_cookie_jar().set_observer(Box::new(|_| {}));
         slot.take()
     };
@@ -456,11 +602,11 @@ pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: b
         }
         return;
     }
-    if !should_attach_cookie_profile(persist_cookies, test_hooks.as_deref(), test_sidebar.as_deref()) {
+    if !attaches_cookie_profile(persist_cookies) {
         return;
     }
     let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
-    attach_cookie_profile(&mut slot, data_dir);
+    let _ = attach_cookie_profile(&mut slot, data_dir);
 }
 
 /// Apply a runtime change to the Settings `persist_cookies` toggle: turning it
@@ -473,16 +619,21 @@ pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist
     let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
     let notice = apply_site_storage(data_dir, persist_cookies);
     if persist_cookies {
-        if should_attach_cookie_profile(true, test_hooks.as_deref(), test_sidebar.as_deref()) {
+        if attaches_cookie_profile(true) {
             let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
-            attach_cookie_profile(&mut slot, data_dir);
+            return join_notices(notice, attach_cookie_profile(&mut slot, data_dir));
         }
         return notice;
     }
     if test_hooks.is_some() || test_sidebar.is_some() {
         return notice;
     }
-    match (notice, turn_off_cookie_profile(data_dir)) {
+    join_notices(notice, turn_off_cookie_profile(data_dir))
+}
+
+#[cfg(not(test))]
+fn join_notices(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
         (a, b) => a.or(b),
     }
@@ -544,18 +695,22 @@ pub(crate) fn clear_saved_cookies(data_dir: &std::path::Path) -> Result<(), Stri
     result
 }
 
-/// Flush pending persistent cookie writes before process exit (`Drop` does not
-/// run on `static`s at exit). Bounded to [`COOKIE_FLUSH_TIMEOUT`]. Idempotent
-/// when called on both main-window `CloseRequested` and `Event::LoopDestroyed`.
+/// Before the process exits: write what is pending and close the cookie file, so that a HiWave
+/// started right away finds it free. Bounded to [`COOKIE_FLUSH_TIMEOUT`]. The second call, on
+/// `Event::LoopDestroyed` after the main window's `CloseRequested`, finds nothing left to do.
 #[cfg(not(test))]
-pub(crate) fn flush_cookie_profile_on_exit() {
+pub(crate) fn close_profile_on_exit() {
     if !rustkit_engine::flush_site_storage() {
         warn!("site storage: localStorage writes did not finish before exit");
     }
-    let slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(profile) = slot.as_ref() {
-        if !profile.flush(COOKIE_FLUSH_TIMEOUT) {
-            warn!("profile: cookie flush did not finish cleanly before exit");
+    let profile = {
+        let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+        stop_cookie_wait();
+        slot.take()
+    };
+    if let Some(profile) = profile {
+        if !profile.close(COOKIE_FLUSH_TIMEOUT) {
+            warn!("profile: the cookie file did not close cleanly before exit");
         }
     }
 }
@@ -582,7 +737,12 @@ pub(crate) fn clear_saved_cookies(_data_dir: &std::path::Path) -> Result<(), Str
 }
 
 #[cfg(test)]
-pub(crate) fn flush_cookie_profile_on_exit() {}
+pub(crate) fn close_profile_on_exit() {}
+
+#[cfg(test)]
+pub(crate) fn when_cookies_are_ready(_limit: Duration, then: impl FnOnce(bool) + Send + 'static, _freed: impl FnOnce() + Send + 'static) {
+    then(true);
+}
 
 /// The builder for an app-owned page (chrome, shelf, Inspector, settings):
 /// no shared cookie jar. Its engine keeps a jar of its own, empty, so a
@@ -685,6 +845,15 @@ fn render_every_wake() -> bool {
     *EVERY_WAKE.get_or_init(|| std::env::var("HIWAVE_RENDER_EVERY_WAKE").is_ok_and(|v| v == "1"))
 }
 
+/// What a content view's shield shares with the app: the blocked-request counter, the Settings
+/// "shield" switch and the per-site exception list.
+#[derive(Clone)]
+pub struct ContentShield {
+    pub counter: Arc<AtomicU64>,
+    pub switch: Arc<AtomicBool>,
+    pub exceptions: hiwave_shield::SiteExceptions,
+}
+
 impl RustKitView {
     /// An app-owned page's view (chrome, shelf, Inspector, settings): no
     /// shield, no shared cookie jar.
@@ -696,7 +865,7 @@ impl RustKitView {
     /// reading the Settings "shield" switch on every request, so turning it
     /// off reaches this view while it is open (SHIELD-SETTING-UNWIRED), and
     /// the cookie jar every tab shares.
-    pub fn content(window: &Window, bounds: Bounds, shield: (Arc<AtomicU64>, Arc<AtomicBool>)) -> HiWaveResult<Self> {
+    pub fn content(window: &Window, bounds: Bounds, shield: ContentShield) -> HiWaveResult<Self> {
         Self::build(window, bounds, content_view_builder(), Some(shield))
     }
 
@@ -704,9 +873,9 @@ impl RustKitView {
         window: &Window,
         bounds: Bounds,
         builder: EngineBuilder,
-        shield: Option<(Arc<AtomicU64>, Arc<AtomicBool>)>,
+        shield: Option<ContentShield>,
     ) -> HiWaveResult<Self> {
-        let blocked_counter = shield.as_ref().map(|(counter, _)| counter.clone());
+        let blocked_counter = shield.as_ref().map(|shield| shield.counter.clone());
         info!("Creating RustKit view");
 
         // Get raw window handle from TAO window
@@ -719,9 +888,9 @@ impl RustKitView {
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
-        if let Some((counter, switch)) = shield {
+        if let Some(shield) = shield {
             info!("RustKit engine with shield ad-blocking enabled");
-            let interceptor = create_shield_interceptor_with_switch(counter, switch);
+            let interceptor = create_shield_interceptor_for_view(shield.counter, shield.switch, shield.exceptions);
             builder = builder.request_interceptor(interceptor);
         }
 
@@ -857,6 +1026,8 @@ impl RustKitView {
             region: RefCell::new(None),
             transparent: Cell::new(false),
             view_id,
+            page_tab: Cell::new(None),
+            emptied: Cell::new(false),
             current_url: RefCell::new(None),
             current_title: RefCell::new(None),
             chrome_updates: RefCell::new(ChromeUpdates::default()),
@@ -1099,6 +1270,11 @@ impl RustKitView {
         true
     }
 
+    /// Whether this view was sent to any URL yet.
+    pub fn has_navigated(&self) -> bool {
+        !self.history.borrow().is_empty()
+    }
+
     /// Reload the current page.
     pub fn nav_reload(&self) -> bool {
         let failed = self.recovery.failed_url.borrow().clone();
@@ -1134,9 +1310,28 @@ impl RustKitView {
     /// Never dropped (#1839 R1): an inline page busy with a load gets it on
     /// its channel, and [`Self::load_url_blocking`] applies it before the
     /// tab's own load starts.
-    pub fn set_storage_tab(&self, tab: u64) {
-        self.recovery.storage_tab.set(Some(tab));
+    ///
+    /// A view that showed another tab is emptied: its picture here, its
+    /// document before the page reads anything sent after this. Whether the
+    /// view was not this tab's until now.
+    pub fn set_storage_tab(&self, tab: u64) -> bool {
+        let before = self.page_tab.replace(Some(tab));
         self.submit_queued(PageCmd::SetStorageTab { tab });
+        if before.is_some_and(|before| before != tab) {
+            let mut latest = self.latest_commit.borrow_mut();
+            *latest = latest.take().map(|frame| frame.emptied());
+            self.emptied.set(true);
+            *self.accessibility.borrow_mut() = None;
+            if let Some(id) = self.input_view().filter(|_| self.accessibility_on.get()) {
+                rustkit_viewhost::set_accessibility_tree(id, None);
+            }
+        }
+        before != Some(tab)
+    }
+
+    /// The app's tab whose page this view shows, once it has loaded one.
+    pub fn page_tab(&self) -> Option<u64> {
+        self.page_tab.get()
     }
 
     /// Route OS keyboard delivery to the content view (first responder).
@@ -1826,6 +2021,7 @@ impl RustKitView {
         self.cancel_load();
         self.revive();
         self.recovery.failed_url.borrow_mut().take();
+        self.chrome_updates.borrow_mut().settled = false;
 
         if let Some(thread) = &self.content {
             // Signal cancel and the interrupt before the command is queued.
@@ -2163,6 +2359,14 @@ impl RustKitView {
         }
         let url = self.recovery.failed_url.borrow().clone().or_else(|| self.current_url.borrow().clone());
         let _ = self.load_html_doc(&failed_page_html(failure, url.as_deref()), false);
+        // The address bar shows the page that failed; an address still pending is over.
+        {
+            let mut updates = self.chrome_updates.borrow_mut();
+            updates.settled = true;
+            if let Some(url) = url.clone().filter(|u| Url::parse(u).is_ok_and(|u| shown_in_address_bar(&u))) {
+                updates.url = Some(url);
+            }
+        }
         *self.recovery.failed_url.borrow_mut() = url;
     }
 
@@ -2189,7 +2393,7 @@ impl RustKitView {
         if self.app_owned.get() {
             thread.set_app_owned(true);
         }
-        if let Some(tab) = self.recovery.storage_tab.get() {
+        if let Some(tab) = self.page_tab.get() {
             thread.enqueue(PageCmd::SetStorageTab { tab });
         }
         if !*self.visible.borrow() {
@@ -2252,17 +2456,26 @@ impl RustKitView {
                         LoadState::Started => {
                             updates.started = true;
                             updates.loading = Some(true);
+                            updates.settled = false;
+                        }
+                        LoadState::Committed => {
+                            updates.settled = true;
+                            self.emptied.set(false);
                         }
                         LoadState::Complete => {
                             updates.loading = Some(false);
+                            updates.settled = true;
                             let url = self.current_url.borrow().clone();
                             if let Some(url) = url.filter(|u| Url::parse(u).is_ok_and(|u| shown_in_address_bar(&u))) {
                                 updates.finished = Some(url);
                             }
                         }
-                        LoadState::Failed { .. } => updates.loading = Some(false),
+                        LoadState::Failed { .. } => {
+                            updates.loading = Some(false);
+                            updates.settled = true;
+                        }
                     }
-                    *self.loading.borrow_mut() = matches!(state, LoadState::Started);
+                    *self.loading.borrow_mut() = matches!(state, LoadState::Started | LoadState::Committed);
                 }
                 PageEvent::NavigateRequested {
                     url,
@@ -2317,6 +2530,11 @@ impl RustKitView {
         }
         info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog waiting for the window");
         *self.dialog.borrow_mut() = Some((request, reply));
+    }
+
+    /// DIALOGS: whether the page has a dialog the window has not shown.
+    pub fn dialog_waiting(&self) -> bool {
+        self.dialog.borrow().is_some()
     }
 
     /// DIALOGS: the page's dialog the window has not shown, while the page
@@ -2387,7 +2605,7 @@ impl RustKitView {
     }
 
     fn keep_accessibility(&self, tree: Arc<rustkit_viewhost::AxSnapshot>) {
-        if !self.accessibility_on.get() {
+        if !self.accessibility_on.get() || self.emptied.get() {
             return;
         }
         // Never an older tree over a newer one (the view host drops it too).
@@ -2733,6 +2951,9 @@ impl IWebContent for RustKitView {
         }
     }
 }
+
+#[cfg(test)]
+mod window_page_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4568,6 +4789,9 @@ window.go = function () {\
         broken.wry_load_url(&url).unwrap();
         wait_for_text(&broken, "This page stopped working");
         assert!(!broken.page_loading(), "the spinner stops");
+        let shown = broken.take_chrome_updates();
+        assert_eq!((shown.url.as_deref(), shown.settled), (Some(url.as_str()), true), "the bar shows the page that failed");
+        assert_eq!(broken.recovery.restarts.borrow().len(), 1, "one failure, one new thread");
         assert!(read(&other, "window.kept").contains("kept"), "the other tab's page is the same document");
         // The toolbar's Reload asks for the page that failed, not for the error page.
         assert!(broken.nav_reload());

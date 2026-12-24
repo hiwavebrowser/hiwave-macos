@@ -962,6 +962,17 @@ mod tests {
         assert!(ran.contains("undefined"), "the cancelled eval ran anyway: {ran}");
     }
 
+    /// The window asks right after it starts a thread, before that thread has run.
+    #[test]
+    fn a_thread_that_has_not_run_yet_has_not_failed() {
+        for _ in 0..5 {
+            let page = page();
+            assert_eq!(page.failure(), None, "just started");
+            page.restart(Bounds::new(0, 0, 300, 200)).expect("restart");
+            assert_eq!(page.failure(), None, "just restarted");
+        }
+    }
+
     #[test]
     fn a_page_that_panics_is_replaced_and_its_view_loads_again() {
         let page = page();
@@ -1230,6 +1241,26 @@ mod tests {
             Some(shown_url.as_str()),
             "the window was left showing the failed URL: {events:?}"
         );
+    }
+
+    #[test]
+    fn a_failed_navigation_names_no_url_but_the_shown_documents() {
+        let page = page();
+        let shown = Url::parse("data:text/html,<p id=t>shown</p>").unwrap();
+        let first = page.navigate(shown.clone());
+        wait_complete(&page, first);
+        let port = serve_empty("HTTP/1.1 500 Internal Server Error");
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        let events = events_until_failed(&page, nav_id, Duration::from_secs(20));
+        let named: Vec<&Url> = events
+            .iter()
+            .filter_map(|e| match e {
+                PageEvent::Url { url, nav_id: n } if *n == nav_id => Some(url),
+                _ => None,
+            })
+            .collect();
+        assert!(!named.is_empty() && named.iter().all(|url| **url == shown), "{named:?}");
+        assert_eq!(failed_count(&events), 1, "{events:?}");
     }
 
     /// A local server answering every request with `head` and an empty body.

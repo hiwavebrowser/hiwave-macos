@@ -32,15 +32,33 @@ pub(crate) fn hang_limit() -> Duration {
     })
 }
 
-fn now_ms() -> u64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+#[cfg(not(test))]
+fn process_start() -> Instant {
+    Instant::now()
 }
 
-#[derive(Debug, Default)]
+/// Tests run in a process that is already older than [`HANG_LIMIT`].
+#[cfg(test)]
+fn process_start() -> Instant {
+    Instant::now().checked_sub(HANG_LIMIT * 2).expect("the machine has been up for two minutes")
+}
+
+fn now_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(process_start).elapsed().as_millis() as u64
+}
+
+#[derive(Debug)]
 pub(crate) struct Progress {
     at: AtomicU64,
     idle: AtomicBool,
+}
+
+/// A page is as old as its record: a new thread has not been stuck since the process began.
+impl Default for Progress {
+    fn default() -> Self {
+        Self { at: AtomicU64::new(now_ms()), idle: AtomicBool::new(false) }
+    }
 }
 
 impl Progress {
@@ -81,6 +99,12 @@ impl Drop for Waiting<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_page_is_not_stuck_however_old_the_process_is() {
+        assert!(now_ms() >= HANG_LIMIT.as_millis() as u64);
+        assert!(Progress::default().stuck_for() < Duration::from_secs(1));
+    }
 
     #[test]
     fn only_an_awake_page_is_stuck() {
