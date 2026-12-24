@@ -214,7 +214,7 @@
   },
   {
    "name": "two lines at a calc line-height",
-   "html": "<!doctype html><style>body{margin:0}#t{font:14px Arial;line-height:calc(1.25/.875);width:100px}</style><body><p id=t style='margin:0'>two lines of text wrapped here</p></body>",
+   "html": "<!doctype html><style>body{margin:0}#t{font:14px Arial;line-height:calc(1.25/.875);width:100px}</style><body><p id=t style='margin:0'>two<br>lines</p></body>",
    "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
    "chrome": "0|0|100|40"
   },
