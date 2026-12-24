@@ -318,6 +318,9 @@ def lane(a) -> int:
     st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "edited", "suites")}
     save(out, st)
     say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))
+    if bare := paths.testless(wt, sha, paths.changed(wt, base, sha)):   # known now, not after half an hour (ran_nothing)
+        say("WARNING: this changes %s, which has no test: 0 tests ran is red" % ", ".join(bare))
+        post(sha, "pending", "running: build and suites; will end red: no test in %s" % ", ".join(bare), a.post)
     if not pl["smoke"]:
         post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0

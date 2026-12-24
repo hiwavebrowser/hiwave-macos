@@ -105,6 +105,34 @@ class PathMap(unittest.TestCase):
         self.assertTrue({"rustkit-engine", "rustkit-layout"} <= set(fx["edited"]))
         self.assertTrue(smoke.ran_nothing("rustkit-engine", 0, fx))
 
+    def test_a_change_to_a_crate_without_any_test_is_named_before_the_check_runs(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            r = Path(d)
+            def put(name, text):
+                (r / name).parent.mkdir(parents=True, exist_ok=True)
+                (r / name).write_text(text)
+            def commit():
+                for c in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
+                    subprocess.run(["git", "-C", d, *c], check=True)
+                return subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", d], check=True)
+            for name, rs, toml in (("bare", "#[cfg(test)]\nfn latest() {}", ""), ("unit", "#[test]\nfn a() {}", ""), ("own", "", "[[test]]\nname = 'w'\nharness = false"),
+                                   ("wait", "#[tokio::test(start_paused = true)]\nasync fn a() {}", ""), ("many", "proptest! {}", "")):
+                put("crates/%s/Cargo.toml" % name, '[package]\nname = "the-%s"\n%s\n' % (name, toml))
+                put("crates/%s/src/lib.rs" % name, rs)
+            old = commit()
+            files = ["crates/%s/src/lib.rs" % n for n in ("bare", "unit", "own", "wait", "many")] + ["Cargo.toml", "docs/a.md"]
+            self.assertEqual(paths.testless(r, old, files), ["the-bare"])
+            self.assertEqual(paths.testless(r, old, ["crates/bare/src/gone.rs"]), ["the-bare"])   # a file the change deletes
+            self.assertEqual(paths.testless(r, old, ["crates/unit/src/lib.rs", "docs/a.md"]), [])
+            put("crates/bare/tests/first.rs", "#[test]\nfn a() {}")
+            new = commit()
+            self.assertEqual(paths.testless(r, new, files), [])   # the change brings the first test
+            self.assertEqual(paths.testless(r, old, files), ["the-bare"])   # the commit counts, not the checkout
+            self.assertEqual(paths.testless(r, "0" * 40, files), [])   # a git that fails is no warning
+
     def test_a_file_moved_between_crates_runs_both_crates_suites(self):
         import subprocess
         import tempfile
