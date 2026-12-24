@@ -486,37 +486,54 @@ def drop_build(target: Path) -> None:
     """The lane part's build, 3 to 12 GB: with a system dialog open a dozen of them waited for their window phase at once."""
     free, t0 = shutil.disk_usage(target.parent).free, time.time()
     gone = target.with_name(target.name + ".gone")
-    target.rename(gone)
-    shutil.rmtree(gone, ignore_errors=True)
+    try:
+        shutil.rmtree(gone, ignore_errors=True)   # a stopped run may have left one
+        target.rename(gone)
+        shutil.rmtree(gone, ignore_errors=True)
+    except OSError as e:   # the space only; what the window phase needs is in place
+        say("the build could not be removed: %s: %s" % (type(e).__name__, e))
+        return
     say("the build is gone, the window phase has what it needs: %.1f GB freed in %.0f s" % (
         (shutil.disk_usage(target.parent).free - free) / 2**30, time.time() - t0))
 
 
-def trim(a, out: Path, st: dict, env: dict) -> None:
-    """Keep the window phase's binaries and let the build go; only a build this job owns (--remove-after)."""
+def trim(a, out: Path, st: dict, env: dict, busy=None) -> bool:
+    """Keep the window phase's binaries and let the build go; only a build this job owns (--remove-after). busy(target): who
+    still uses it, asked when `window_bins` is saved already: a window phase that starts after that reads it."""
     target = Path(st["target"])
     if str(target) not in (getattr(a, "remove_after", None) or []) or not target.is_dir():
-        return
+        return False
     try:
         st["window_bins"] = keep_window_tests(st["window_tests"], Path(a.wt), out, env)
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         say("the build stays for the window phase: %s: %s" % (type(e).__name__, str(e)[:300]))
-        return
+        return False
     save(out, st)
+    if busy and (who := busy(target)):
+        say("the build stays: %s" % who)
+        return False
     drop_build(target)
+    return True
 
 
 def trim_waiting(a) -> int:
+    """`smoke.py trim`. A window phase that runs, or only waits for the screen, keeps the smoke.json it began with and writes
+    it back when it gives up: its build stays (in_use finds it by its arguments)."""
+    import cleanup
     out = Path(a.out)
     st = json.loads((out / "smoke.json").read_text())
-    if "lane_s" not in st or st.get("failed") or "window_bins" in st:
-        say("nothing to trim: %s" % ("trimmed before" if "window_bins" in st else "its lane part is not done and green"))
+    if "lane_s" not in st or st.get("failed") or not Path(st["target"]).is_dir():
+        say("nothing to trim: its lane part is not done and green, or its build is gone")
+        return 1
+    jobs = [f for pat in ("-w*.cmd", "-w*.cmd.held") for f in qdir_of().glob(out.name + pat)]
+    tools = [m.group(1) for f in jobs for m in [re.search(r"(\S+/smoke\.py) window ", f.read_text())] if m]
+    if not tools or any("window_bins" not in Path(t).read_text() for t in tools):   # an older one would build it all again, with the window held
+        say("not trimmed: %s" % ("the tool copy of its window phase does not know window_bins" if tools else "no window phase of it waits"))
         return 1
     if st["window"] and not os.access(out / "bins/hiwave-th", os.X_OK):
         say("not trimmed: bins/hiwave-th is not there")
         return 1
-    trim(a, out, st, build_env(a, Path(a.wt), st["target"]))
-    return 0 if "window_bins" in st else 1
+    return 0 if trim(a, out, st, build_env(a, Path(a.wt), st["target"]), cleanup.in_use) else 1
 
 
 SHARDS: dict[str, str] = {}   # lane shard job name -> its test binary, for stop_shards

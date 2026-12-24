@@ -504,6 +504,15 @@ class SmokeHelpers(unittest.TestCase):
         self.addCleanup(p.stop)
         st = json.loads((out / "smoke.json").read_text())
         (out / "smoke.json").write_text(json.dumps({**st, "window_tests": list(tests), "lane_s": 5}))
+        import cleanup
+        self.users = []   # who uses the build
+        p = unittest.mock.patch.object(cleanup, "in_use", lambda t: self.users[0] if self.users else None)
+        p.start()
+        self.addCleanup(p.stop)
+        os.environ["GATE_QUEUE_DIR"] = str(self.tmp / "q")
+        self.addCleanup(os.environ.pop, "GATE_QUEUE_DIR", None)
+        (self.tmp / "q").mkdir(exist_ok=True)
+        (self.tmp / "q/out-w.cmd").write_text("cd x && python %s window --out %s\n" % (self.smoke.__file__, out))
         return argparse.Namespace(cmd="trim", out=str(out), wt=str(wt), remove_after=[str(target)], target=None), out
 
     def window_after_trim(self, a):
@@ -554,6 +563,49 @@ class SmokeHelpers(unittest.TestCase):
         a.remove_after = ["/somewhere/else"]
         self.assertEqual(self.smoke.trim_waiting(a), 1)
         self.assertTrue((self.tmp / "t/debug").exists())
+
+    def test_a_window_phase_that_waits_already_keeps_its_build(self):
+        a, out = self.waiting_check()
+        self.users = ["process 7"]
+        build = self.tmp / "t/debug"
+
+        def cover(until):   # it has read smoke.json, then waits under a dialog; meanwhile somebody trims its check
+            self.assertEqual(self.smoke.trim_waiting(a), 1)
+            raise self.smoke.Covered("a window of X covers the test area")
+        with unittest.mock.patch.object(self.smoke, "clear_test_area", cover):
+            self.assertEqual(self.window_after_trim(a), 0)
+        self.assertEqual(self.posts[-1][0], "pending")
+        self.assertTrue(build.exists())
+        self.users = []   # it gave up; now the build can go, and the next try finds what it needs
+        self.assertEqual(self.smoke.trim_waiting(a), 0)
+        self.assertFalse(build.exists())
+        (self.tmp / "share").rename(self.tmp / "share-1")
+        self.assertEqual(self.window_after_trim(a), 0, self.posts)
+        self.assertEqual(self.posts[-1][0], "success")
+
+    def test_a_check_whose_tool_copy_is_older_or_that_does_not_wait_is_not_trimmed(self):
+        a, _ = self.waiting_check()
+        cmd = self.tmp / "q/out-w.cmd"
+        (self.tmp / "old").mkdir()
+        (self.tmp / "old/smoke.py").write_text("# cargo test\n")
+        good = cmd.read_text()
+        cmd.write_text("cd x && python %s window --out o\n" % (self.tmp / "old/smoke.py"))
+        self.assertEqual(self.smoke.trim_waiting(a), 1)
+        cmd.unlink()
+        self.assertEqual(self.smoke.trim_waiting(a), 1)
+        self.assertTrue((self.tmp / "t/debug").exists())
+        (self.tmp / "q/out-w2.cmd.held").write_text(good)   # set aside while it is trimmed
+        self.assertEqual(self.smoke.trim_waiting(a), 0)
+
+    def test_what_a_stopped_run_left_of_a_build_is_no_failure(self):
+        a, _ = self.waiting_check()
+        (self.tmp / "t.gone").mkdir()
+        (self.tmp / "t.gone/x").write_text("")
+        self.assertEqual(self.smoke.trim_waiting(a), 0)
+        self.assertFalse((self.tmp / "t").exists() or (self.tmp / "t.gone").exists())
+        with unittest.mock.patch.object(Path, "rename", side_effect=OSError("busy")):
+            (self.tmp / "t").mkdir()
+            self.smoke.drop_build(self.tmp / "t")   # said, not raised: the lane part is green
 
     def test_a_check_with_no_window_tests_needs_only_the_app(self):
         a, out = self.waiting_check(tests=())
