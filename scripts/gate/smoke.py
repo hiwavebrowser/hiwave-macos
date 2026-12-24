@@ -380,6 +380,8 @@ def lane(a) -> int:
     st["target"] = env["CARGO_TARGET_DIR"]
     st["lane_s"], st["lane_tests"] = round(time.time() - t0), total
     save(out, st)
+    if not getattr(a, "lane_only", False):
+        trim(a, out, st, env)
     post(sha, "pending", "%d tests green in %s%s; real window queued" % (total, mins(st["lane_s"]), settled_note(repaired.settled)), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
 
@@ -426,6 +428,88 @@ def cargo_env(wt: Path) -> str:
     return "".join("export %s=%s\n" % (k, shlex.quote(str(v))) for k, v in vals.items() if v is not None)
 
 
+def built_tests(stdout: str) -> list[tuple[str, str, str, Path]]:
+    """[(name, kind, binary, package folder)] of the test binaries in a `cargo test --no-run --message-format=json` output."""
+    out = []
+    for line in stdout.splitlines():
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("reason") == "compiler-artifact" and m.get("executable") and (m.get("profile") or {}).get("test"):
+            out.append((m["target"]["name"], "lib" if "lib" in m["target"]["kind"] else "test", m["executable"], Path(m["manifest_path"]).parent))
+    return out
+
+
+def keep_window_tests(suites: list[str], wt: Path, out: Path, env: dict) -> list[str]:
+    """What the window phase needs of a build for its window tests: the binaries, put into <out>/bins, and one script per
+    suite that runs them by path and writes cargo's own lines (the readers of the log know those). -> the scripts.
+    RuntimeError when one of the tests has no binary: the build stays then, and the window phase uses cargo."""
+    scripts, bins = [], out / "bins"
+    bins.mkdir(exist_ok=True)
+    for i, args in enumerate(suites):
+        r = subprocess.run(["cargo", *shlex.split(args), "--no-run", "--message-format=json-render-diagnostics"], cwd=str(wt), env=env,
+                           capture_output=True, text=True, timeout=900)
+        want, crate = re.findall(r"--test (\S+)", args), re.search(r"-p (\S+)", args).group(1)
+        got = {n: (exe, pkg) for n, kind, exe, pkg in built_tests(r.stdout) if kind == "test"}
+        if r.returncode or not want or sorted(got) != sorted(want):
+            raise RuntimeError("%s: rc %d, binaries of %s, asked for %s" % (crate, r.returncode, sorted(got), sorted(want)))
+        q, body = shlex.quote, "#!/bin/bash\n# %s\nrc=0\n%s" % (args, cargo_env(wt))
+        for n in want:
+            exe, pkg = got[n]
+            to = bins / Path(exe).name
+            to.unlink(missing_ok=True)
+            try:
+                os.link(exe, to)
+            except OSError:
+                shutil.copy2(exe, to)
+            body += ("export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s; cd %s || exit 4\n"
+                     "if [ -x %s ]; then echo %s; %s || { rc=101; echo %s; }; else rc=4; echo %s; fi\n") % (
+                q(str(pkg)), q(crate), q(str(pkg)), q(str(to)), q("     Running tests/%s.rs (%s)" % (n, to)), q(str(to)),
+                q("error: test failed, to rerun pass `-p %s --test %s`" % (crate, n)), q("error: %s is gone, not run: %s" % (n, to)))
+        f = bins / ("window-tests-%d.sh" % i)
+        f.write_text(body + "exit $rc\n")
+        scripts.append(str(f))
+    return scripts
+
+
+def drop_build(target: Path) -> None:
+    """The lane part's build, 3 to 12 GB: with a system dialog open a dozen of them waited for their window phase at once."""
+    free, t0 = shutil.disk_usage(target.parent).free, time.time()
+    gone = target.with_name(target.name + ".gone")
+    target.rename(gone)
+    shutil.rmtree(gone, ignore_errors=True)
+    say("the build is gone, the window phase has what it needs: %.1f GB freed in %.0f s" % (
+        (shutil.disk_usage(target.parent).free - free) / 2**30, time.time() - t0))
+
+
+def trim(a, out: Path, st: dict, env: dict) -> None:
+    """Keep the window phase's binaries and let the build go; only a build this job owns (--remove-after)."""
+    target = Path(st["target"])
+    if str(target) not in (getattr(a, "remove_after", None) or []) or not target.is_dir():
+        return
+    try:
+        st["window_bins"] = keep_window_tests(st["window_tests"], Path(a.wt), out, env)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        say("the build stays for the window phase: %s: %s" % (type(e).__name__, str(e)[:300]))
+        return
+    save(out, st)
+    drop_build(target)
+
+
+def trim_waiting(a) -> int:
+    out = Path(a.out)
+    st = json.loads((out / "smoke.json").read_text())
+    if "lane_s" not in st or st.get("failed") or "window_bins" in st:
+        say("nothing to trim: %s" % ("trimmed before" if "window_bins" in st else "its lane part is not done and green"))
+        return 1
+    if st["window"] and not os.access(out / "bins/hiwave-th", os.X_OK):
+        say("not trimmed: bins/hiwave-th is not there")
+        return 1
+    trim(a, out, st, build_env(a, Path(a.wt), st["target"]))
+    return 0 if "window_bins" in st else 1
+
+
 SHARDS: dict[str, str] = {}   # lane shard job name -> its test binary, for stop_shards
 
 
@@ -440,18 +524,11 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: st
     if r.returncode:
         return {"crate": crate, "bad": ["build-%s rc %d" % (crate, r.returncode)]}
     lib_bin, others, pkg_dir = None, [], None
-    for line in r.stdout.splitlines():
-        try:
-            m = json.loads(line)
-        except ValueError:
-            continue
-        # `cargo test -p <crate>` builds test executables for that crate only
-        if m.get("reason") == "compiler-artifact" and m.get("executable") and (m.get("profile") or {}).get("test"):
-            pkg_dir = Path(m["manifest_path"]).parent
-            if "lib" in m["target"]["kind"]:
-                lib_bin = m["executable"]
-            else:
-                others.append(m["executable"])
+    for _, kind, exe, pkg_dir in built_tests(r.stdout):   # `cargo test -p <crate>` builds test executables for that crate only
+        if kind == "lib":
+            lib_bin = exe
+        else:
+            others.append(exe)
     if not lib_bin:
         return {"crate": crate, "bad": ["build-%s: no lib test binary" % crate]}
     names = [l[:-len(": test")] for l in subprocess.run([lib_bin, "--list", "--format", "terse"], cwd=str(pkg_dir),
@@ -855,7 +932,11 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
     sha, failed, timing = st["sha"], [], []
     env = {**os.environ, "CARGO_TARGET_DIR": st["target"], "CARGO_INCREMENTAL": "0"}
     for i, args in enumerate(st.get("window_tests", [])):   # integration tests that open a window, built in the lane
-        rc, secs = run(["cargo", *shlex.split(args)], out / "logs" / ("window-test-%d.log" % i), Path(a.wt), env, DRIVER_S)
+        if not st.get("window_bins") and not Path(st["target"]).is_dir():   # cargo would build it all again, with the window held
+            failed.append("window tests not run, their build is gone: %s" % args.split(" --test ", 1)[-1])
+            continue
+        cmd = ["bash", st["window_bins"][i]] if st.get("window_bins") else ["cargo", *shlex.split(args)]
+        rc, secs = run(cmd, out / "logs" / ("window-test-%d.log" % i), Path(a.wt), env, DRIVER_S)
         n = tests_run(out / "logs" / ("window-test-%d.log" % i))
         say("window tests `%s` rc %d, %d tests in %s" % (args, rc, n, mins(secs)))
         if rc or n == 0:
@@ -989,6 +1070,10 @@ def main(argv=None) -> int:
     w.add_argument("--wt", required=True)
     w.add_argument("--post", action="store_true")
     w.add_argument("--remove-after", action="append", help="a path of this run's own to delete when it ends")
+    tr = sub.add_parser("trim", help="a check whose window phase waits: keep what that needs, let its build go")
+    tr.add_argument("--out", required=True)
+    tr.add_argument("--wt", required=True)
+    tr.add_argument("--remove-after", action="append", required=True, help="the build; nothing else is touched")
     pl = sub.add_parser("plan", help="print the plan for a PR's checkout without running anything")
     pl.add_argument("--wt", required=True)
     pl.add_argument("--base", required=True)
@@ -999,6 +1084,8 @@ def main(argv=None) -> int:
         md = json.loads(Path(a.metadata).read_text()) if a.metadata else None
         print(json.dumps(paths.plan(paths.changed(Path(a.wt), a.base, a.head), Path(a.wt), metadata=md), indent=1))
         return 0
+    if a.cmd == "trim":   # never through guarded(): that removes every --remove-after path at the end
+        return trim_waiting(a)
     stop_on_sigterm()
     return guarded(lane if a.cmd == "lane" else window, a)
 
