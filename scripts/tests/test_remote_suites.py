@@ -410,6 +410,18 @@ class RemoteSuites(unittest.TestCase):
                 self.assertIn("process didn't exit successfully", text)
         self.assertEqual(self.run_main(["--attach", RUN], {engine + ".1of2": part(1)}, jobs=("linux-1", "linux-2"))[0], 2)
 
+    def test_the_workflow_gives_each_listed_name_to_one_part(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8")
+        (names,) = [l for l in workflow.splitlines() if l.strip().startswith("read -ra filter <<<") and "/list" in l]
+        (count,) = [l.partition(" | tee")[0] for l in workflow.splitlines() if 'echo "##RS lists' in l]
+        with tempfile.TemporaryDirectory() as d:
+            # web_storage.rs has a test with two #[test] lines: the program lists it twice, and runs it twice when asked once.
+            (Path(d) / "list").write_text("a: test\nb::c: test\nb::c: test\nd: test\ne: test\n\n5 tests, 0 benchmarks\n")
+            for part, want in (("1/2", "a d"), ("2/2", "b::c e"), ("2/3", "b::c")):
+                got = subprocess.run(["bash", "-c", '%s\n%s\necho "${filter[*]}"' % (count, names)], capture_output=True, text=True,
+                                     env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": d, "PART": part})
+                self.assertEqual(got.stdout, "##RS lists 5\n%s\n" % want, got.stderr)
+
     def test_the_last_job_knows_the_list_the_filters_and_the_red_proof(self):
         crate = "rustkit-layout"
         listed = sorted(rs.not_judged()[crate])[:2]

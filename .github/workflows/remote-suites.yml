@@ -96,10 +96,10 @@ jobs:
             t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-run 2>&1 | tee -a "$log"; rc=$?
             echo "##RS build rc=$rc s=$((SECONDS-t0))" | tee -a "$log"
             [ $rc = 0 ] || continue
-            if [ -n "$PART" ]; then  # "1/2": every second test of the program's own list, from the first
+            if [ -n "$PART" ]; then  # "1/2": every second name of the program's own list, from the first (a name can be there twice)
               cargo test -p "$CRATE" ${args[@]+"${args[@]}"} -- --list > "$RUNNER_TEMP/list" 2>/dev/null
               echo "##RS lists $(awk '/^[0-9]+ tests?, /{n+=$1} END{print n+0}' "$RUNNER_TEMP/list")" | tee -a "$log"
-              read -ra filter <<< "$(sed -n 's/: test$//p' "$RUNNER_TEMP/list" | awk -v k="${PART%/*}" -v n="${PART#*/}" 'NR % n == k % n' | tr '\n' ' ')"
+              read -ra filter <<< "$(sed -n 's/: test$//p' "$RUNNER_TEMP/list" | awk -v k="${PART%/*}" -v n="${PART#*/}" '!seen[$0]++ && ++i % n == k % n' | tr '\n' ' ')"
               filter=(--exact "${filter[@]}")
             fi
             t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-fail-fast -- ${filter[@]+"${filter[@]}"} 2>&1 | tee -a "$log"; rc=$?
