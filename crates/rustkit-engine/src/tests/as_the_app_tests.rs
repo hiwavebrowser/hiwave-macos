@@ -31,15 +31,20 @@ pub(crate) fn load(engine: &mut Engine, view: EngineViewId, url: Url) {
 }
 
 /// Live turns, one each 16 ms, until ten in a row had nothing to do and no timer is due within half a second. A page that
-/// never rests gets 3 s.
+/// never rests gets 3 s in which no request is on its way. Panics when one still is after 30 s: the test would else fail on
+/// what the page has not got yet.
 async fn live_until_quiet(engine: &mut Engine, view: EngineViewId) {
-    let end = Instant::now() + Duration::from_secs(3);
-    let (mut last, mut quiet) = (Instant::now(), 0);
-    while quiet < 10 && Instant::now() < end {
+    let start = Instant::now();
+    let (mut last, mut idle_since, mut quiet) = (start, start, 0);
+    while quiet < 10 && idle_since.elapsed() < Duration::from_secs(3) {
         tokio::time::sleep(Duration::from_millis(16)).await;
         let elapsed = last.elapsed().as_millis() as u64;
         last += Duration::from_millis(elapsed);
         let turn = engine.pump_live_real(view, elapsed).await;
+        if turn.in_flight > 0 {
+            assert!(start.elapsed() < Duration::from_secs(30), "{} requests of the page are still unanswered", turn.in_flight);
+            idle_since = Instant::now();
+        }
         let rests = turn.timers_ran == 0
             && turn.requests == 0
             && turn.in_flight == 0
