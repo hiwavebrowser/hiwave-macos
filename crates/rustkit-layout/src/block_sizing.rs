@@ -401,7 +401,7 @@ impl LayoutBox {
             && match &self.style.height {
                 Length::Percent(_) => true,
                 Length::Calc(sum) => sum.percent != 0.0,
-                l @ (Length::Min(_) | Length::Max(_) | Length::Clamp(_)) => {
+                l @ (Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)) => {
                     crate::flex::has_percentage(l)
                 }
                 _ => false,
@@ -445,7 +445,7 @@ impl LayoutBox {
             Length::Rem(rem) => rem * rustkit_css::root_font_px(),
             // `min()`, `max()` and `clamp()` are definite on the same terms
             // as `calc()`: a base is needed only for a percentage inside.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)
                 if !crate::flex::has_percentage(&self.style.height)
                     || base_is_definite
                     || containing_block_height > 0.0 =>
@@ -514,7 +514,7 @@ impl LayoutBox {
             | Length::Calc(_)
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_)
+            | Length::Clamp(_) | Length::Round(_)
                 if percent_is_auto =>
             {
                 let padding_border_width = self.dimensions.padding.left
@@ -594,7 +594,7 @@ impl LayoutBox {
             // `clamp(10rem, calc(60vh - 10rem), 40vh)` stayed 0 tall). A
             // percentage against a content-sized parent took the
             // `percent_is_auto` arm above already.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_) => {
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => {
                 let reference_height = match percent_base {
                     Some(h) => Some(h),
                     None if !crate::flex::has_percentage(&self.style.height) => Some(0.0),
@@ -769,7 +769,7 @@ impl LayoutBox {
             | Length::Vmax(_)
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_) => self.length_to_px(length, self.viewport.1),
+            | Length::Clamp(_) | Length::Round(_) => self.length_to_px(length, self.viewport.1),
             _ => fallback,
         }
     }

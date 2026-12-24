@@ -12,6 +12,7 @@ import argparse
 import ast
 import fnmatch
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -99,6 +100,25 @@ def crate_of(path: str, repo: Path) -> str | None:
     return None
 
 
+A_TEST = r"#\[([A-Za-z0-9_]+::)*[A-Za-z0-9_]*test[A-Za-z0-9_]*[](]|proptest!|harness *= *false"   # git grep -E; not #[cfg(test)]
+
+
+def testless(repo: Path, commit: str, files: list[str]) -> list[str]:
+    """The crates that own these files and hold no test at all in `commit`. A check of a change to one is red whatever it
+    does (smoke.ran_nothing), and a group with it too: said before it runs. Only a warning, so a git that fails says nothing."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    m, manifest, bare = load(), {}, {}
+    for f in files:
+        d = Path(f).parent
+        while d != Path(".") and "[package]" not in manifest.setdefault(d, git("show", "%s:%s/Cargo.toml" % (commit, d.as_posix())).stdout):
+            d = d.parent
+        if d != Path(".") and d not in bare and "suites" in stages_of(f, m)[0]:
+            bare[d] = git("grep", "-qE", A_TEST, commit, "--", d.as_posix()).returncode == 1
+    names = {d: re.search(r'^name\s*=\s*"([^"]+)"', manifest[d], re.M) for d, none in bare.items() if none}
+    return sorted(n[1] if n else d.name for d, n in names.items())
+
+
 def reverse_deps(crates: set, metadata: dict | None) -> set:
     """crates plus every workspace member that depends on one of them, transitively (path dependencies)."""
     if not metadata:
@@ -142,6 +162,17 @@ def suite_cmds(crates: set, m: dict, metadata: dict | None) -> list[dict]:
         out.append({"crate": crate, "args": base + " " + " ".join(lane) if lane else None, "shards": conf.get("shards", 1),
                     "window_args": base + " " + " ".join("--test %s" % t for t in win_t) if win_t else None})
     return [s for s in out if s["args"] or s["window_args"]]
+
+
+def window_tests(wt: Path, m: dict | None = None) -> list[tuple[str, str, list[str]]]:
+    """[(crate, cargo args, test names)]: every test that opens a real window (`window_tests` in paths.toml), by its file."""
+    out = []
+    for crate, conf in ((m or load()).get("crate") or {}).items():
+        if conf.get("window_tests"):
+            names = sorted(p.stem for p in (wt / "crates" / crate / "tests").glob(conf["window_tests"] + ".rs"))
+            feats = " --features " + ",".join(conf["features"]) if conf.get("features") else ""
+            out.append((crate, "test -p %s%s %s" % (crate, feats, " ".join("--test %s" % t for t in names)), names))
+    return out
 
 
 def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | None = None) -> dict:

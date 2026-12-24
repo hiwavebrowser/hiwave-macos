@@ -3646,7 +3646,7 @@ impl TextShaper {
             return Ok(font);
         }
         let font = Self::resolve_platform_font(family, size, request.weight, request.italic)?;
-        Ok(rustkit_text::macos::with_font_options(font, request))
+        Ok(rustkit_text::macos_axes::with_font_options(font, request))
     }
 
     #[cfg(target_os = "macos")]

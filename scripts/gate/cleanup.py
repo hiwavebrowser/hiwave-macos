@@ -46,6 +46,10 @@ KEEP_MAX_H = 12
 STAMP = ".last-job"    # touched when a job that names the target ends: running a built test leaves no other trace
 KEEP = {"tipgate-wt", "periodic-wt"}   # standing checkouts with their own schedule (tip.py)
 BIN = re.compile(r"^(\w+)-[0-9a-f]{16}$")
+FULL_CHECK = re.compile(r"^smk-(?:pr(\d+)-([0-9a-f]{8})|g\w+-[0-9a-f]{8})-target$")   # what the full check names its build folder
+OLD_HEAD = ".old-head"   # the poller saw that the PR has a newer head, or is closed: nobody will build here again
+SWEEP_JOB = "com.hiwave.disk-sweep"
+EARLY_GAP_MIN = 15
 
 
 def state_dir() -> Path:
@@ -69,12 +73,29 @@ def log(msg: str) -> None:
 
 # ---------------------------------------------------------------- which job names which target
 
-ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|[^\s;&|()]*)""")
+ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_]\w*\+?)=("[^"\n]*"|'[^'\n]*'|[^\s;&|()]*)""")
+
+
+LOOP = re.compile(r"(?:^|[\s;&|(])for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)")
+MOST_VALUES = 12
+LOADS = re.compile(r"""(?:^|[\s;&|(])(?:\.|source|bash|sh)\s+["']?(/[^\s"';&|]+\.sh)(?![\w.])""")
+MOST_FILES, MOST_BYTES = 20, 200_000
+UNREAD: set[str] = set()   # scripts a job loads that were not read: too many, too big, or a name only the shell knows
+
+
+def loop_words(words: str) -> list[str]:
+    """What a `for` gives its variable; \\0 stands for what only the shell knows (a command's output, the * of a pattern)."""
+    if re.search(r"[`\\{]|\$\(|\$@|\$\*", words):
+        return ["\0"]
+    return [re.sub(r"[*?\[].*?(?=[-./]|$)", "\0", w) for w in words.split()]
 
 
 def expand(text: str, name: str = "") -> str:
-    """The script with its variables filled in from its own assignments and the runner's. Every value a name is given
-    counts (a script may assign it twice): a line is repeated for each, so a path is found whichever one held."""
+    """The script with its variables filled in from its own assignments, its `for` loops and the runner's. Every value a
+    name is given counts (a script may assign it twice): a line is repeated for each, so a path is found whichever one
+    held. A name with more than MOST_VALUES counts as not known, which holds more folders, never fewer. A script it loads
+    or runs as `. /x.sh`, `source`, `bash` or `sh` is read at that place, with the names given so far; one that cannot be
+    read is noted in UNREAD."""
     env = {"HOME": [str(Path.home())], "GATE_STATE_DIR": [str(state_dir())], "GATE_ARTIFACT_DIR": [str(artifacts())],
            "GATE_QUEUE_DIR": [str(queue())], "LANE_SLOT": [str(i) for i in range(1, 11)]}
 
@@ -84,36 +105,62 @@ def expand(text: str, name: str = "") -> str:
             return [s]
         vals = env.get(m.group(1) or m.group(3)) or ([m.group(2)] if m.group(2) else ["\0"])   # \0: not known
         out = []
-        for v in vals[:12]:
+        for v in vals if len(vals) <= MOST_VALUES else ["\0"]:
             out += fill(s[:m.start()] + v + s[m.end():], depth + 1)
         return out[:200]
-    lines = []
-    for line in text.splitlines():
-        for k, v in ASSIGN.findall(line):
-            got = [re.sub(r"^~(?=/|$)", str(Path.home()), x.strip("\"'")) for x in fill(v)]
+    lines, todo, seen = [], text.splitlines()[::-1], set()
+    while todo:
+        line = todo.pop()
+        for m in sorted([*ASSIGN.finditer(line), *LOOP.finditer(line)], key=lambda m: m.start()):   # in the order they stand
+            k, v = m.groups()
+            got = fill(v)
+            if m.re is ASSIGN and (k.endswith("+") or v.startswith(('"', "'")) and (len(v) < 2 or v[-1] != v[0])
+                                       or v.endswith("$") and line[m.end():m.end() + 1] == "("):   # L+=..., a value that goes on in the next line, L=$(...
+                k, got = k.rstrip("+"), ["\0"]
+            if m.re is LOOP:
+                got = [w for x in got for w in loop_words(re.sub("[\"']", " ", x))]
+            got = [re.sub(r"^~(?=/|$)", str(Path.home()), x.strip("\"'")) for x in got]
             env.setdefault(k, [])
-            env[k] = (env[k] + [g for g in got if g not in env[k]])[-12:]
-        lines += fill(line)
-    return "\n".join(lines).replace("~/", str(Path.home()) + "/")
+            env[k] = env[k] + [g for g in got if g not in env[k]]
+        filled = fill(line)
+        lines += filled
+        for f in [Path(f) for x in filled if not x.lstrip().startswith("#") for f in LOADS.findall(re.sub(r"(?<=[\s\"'])~/", str(Path.home()) + "/", x))]:
+            try:
+                if f in seen:
+                    continue
+                if "\0" in str(f) or len(seen) >= MOST_FILES or f.stat().st_size > MOST_BYTES:
+                    UNREAD.add(str(f).replace("\0", "?"))
+                    continue
+                seen.add(f)
+                todo += f.read_text(errors="replace").splitlines()[::-1]
+            except (OSError, ValueError):
+                continue   # not there: the job will fail on it, or makes it first
+    out, was = re.sub(r"/+", "/", "\n".join(lines).replace("~/", str(Path.home()) + "/")), None
+    while "/../" in out and out != was:   # /a/b/../c is /a/c
+        out, was = re.sub(r"/(?!\.\./)[^/\s\0\"']+/\.\.(?=/)", "", out), out
+    return out
 
 
-def names(script: str, target: Path, sure: bool = False) -> bool:
-    """Whether an expanded script names this target: its path or its checkout's as a whole word. Unless `sure`, also its
-    folder's name alone, or a target path that starts with a variable nobody could fill in and ends as this one does."""
+def names(script: str, target: Path, sure: bool = False) -> str:
+    """How an expanded script names this target, "" when it does not. "path": its path or its checkout's as a whole word.
+    Unless `sure`, also "name": its folder's name alone, or "guess": a target path with a variable nobody could fill in
+    that begins and ends as this one does."""
     low = re.sub(r"/+", "/", script).lower()   # the disk ignores case: ~/Repos is ~/repos
     owner = target.parent if target.name == "target" else target
     for p in {target, owner}:
         if re.search(re.escape(str(p).lower()) + r"(?![\w.-])", low):
-            return True
+            return "path"
     if sure:
-        return False
+        return ""
+    word = owner.name if owner != artifacts() else target.name
+    if re.search(r"(?<![\w.-])" + re.escape(word.lower()) + r"(?![\w.-])", low):
+        return "name"
     path = str(target).lower()
     for m in re.finditer(r"(cargo_target_dir=|--target(?:-dir)?[ =])?[\"']?([^\s\"';]*\0[^\s\"';]*)", low):
-        tail = m.group(2).rsplit("\0", 1)[1].rstrip("/")
-        if (m.group(1) or "target" in tail) and path.endswith(tail):
-            return True
-    word = owner.name if owner != artifacts() else target.name
-    return bool(re.search(r"(?<![\w.-])" + re.escape(word.lower()) + r"(?![\w.-])", low))
+        head, tail = m.group(2).split("\0", 1)[0], m.group(2).rsplit("\0", 1)[1].rstrip("/")
+        if (m.group(1) or "target" in tail) and path.endswith(tail) and (not head.startswith("/") or path.startswith(head)):
+            return "guess"
+    return ""
 
 
 def scripts(but: str = "") -> dict[str, str]:
@@ -133,8 +180,9 @@ def scripts(but: str = "") -> dict[str, str]:
 # ---------------------------------------------------------------- targets and what protects them
 
 def is_target(p: Path) -> bool:
-    """A folder cargo built in, and nothing else: a checkout someone built into its own root is source, never a target."""
-    return (p.is_dir() and not p.is_symlink() and ((p / "CACHEDIR.TAG").exists() or (p / ".rustc_info.json").exists())
+    """A folder cargo built in, and nothing else: a checkout someone built into its own root is source, never a target.
+    A full check's own folder counts by its name: one ended early has neither of cargo's files yet."""
+    return (p.is_dir() and not p.is_symlink() and ((p / "CACHEDIR.TAG").exists() or (p / ".rustc_info.json").exists() or bool(FULL_CHECK.match(p.name)))
             and not (p / ".git").exists() and not (p / "Cargo.toml").exists() and not LEFT.search(p.name))
 
 
@@ -340,6 +388,7 @@ class SweepTooLong(BaseException):
     """The sweep's own time limit. Not an Exception: the code it interrupts ignores OSError in places, and must not ignore this."""
 
 
+GUESSED: dict[str, list[str]] = {}   # job: the idle folders this sweep kept only because a path in it cannot be resolved
 FAILED: list[str] = []   # what went wrong in this sweep; each is logged where it happens
 
 
@@ -360,7 +409,14 @@ def held(t: Path, idle_min: float, keep: set[str]) -> str | None:
         return "on the keep list"
     if age < idle_min:
         return "used %d min ago" % age
-    return next((j + " names it" for j, s in scripts().items() if names(s, t)), None) or keep_reason(t) or in_use(t)
+    named = {j: how for j, s in scripts().items() if (how := names(s, t))}
+    sure = next((j + " names it" for j, how in named.items() if how != "guess"), None)
+    other = sure or keep_reason(t) or in_use(t)
+    if other or not named:
+        return other
+    for j in named:
+        GUESSED.setdefault(j, []).append(str(t.relative_to(artifacts()) if artifacts() in t.parents else t))
+    return "%s may mean it: a path there cannot be resolved" % ", ".join(named)
 
 
 def take(t: Path, idle_min: float, keep: set[str], dry: bool, why: str = "") -> int:
@@ -383,12 +439,13 @@ def take(t: Path, idle_min: float, keep: set[str], dry: bool, why: str = "") -> 
 
 
 def sweep_targets(most_gb: int, want_free_gb: int, dry: bool) -> int:
-    """Idle targets under artifacts/ go after DISK_TARGET_IDLE_MIN, always. In the other checkouts, where people build by
+    """Idle targets under artifacts/ go after DISK_TARGET_IDLE_MIN, always; an old head's at once. In the other checkouts, where people build by
     hand, idle ones go after OUTSIDE_IDLE_H, least recently used first, and only while build folders hold more than
     `most_gb` together or less than `want_free_gb` is free. Returns the MB freed."""
     keep, freed = KEEP | NEVER | kept_names(), 0
     for t in targets():
-        freed += guarded("target %s" % t, take, t, limits.get("DISK_TARGET_IDLE_MIN"), keep, dry)
+        old = (t / OLD_HEAD).exists()
+        freed += guarded("target %s" % t, take, t, 0 if old else limits.get("DISK_TARGET_IDLE_MIN"), keep, dry, "; its head was replaced" if old else "")
     sizes = {t: size_mb(t) for r in build_roots() for t in targets(r)}   # du counts blocks shared by APFS clones each time
     total = sum(sizes.values()) - (freed if dry else 0)
     over = lambda: total > most_gb * 1024 or free_gb() + (freed // 1024 if dry else 0) < want_free_gb  # noqa: E731
@@ -402,6 +459,29 @@ def sweep_targets(most_gb: int, want_free_gb: int, dry: bool) -> int:
         (print if dry else log)("OVER BUDGET: build folders hold up to %d of %d GB, %d GB free of the %d wanted; what is left is in use" % (
             total // 1024, most_gb, free_gb(), want_free_gb))
     return freed
+
+
+def mark_old_heads(heads: dict[int, str]) -> None:
+    """`heads`: {PR: head sha} of every open PR. A full check's build folder for any other head goes in the next sweep,
+    unless a job still names it or a process uses it."""
+    for t in sorted(artifacts().glob("smk-pr*-target")):
+        m = FULL_CHECK.match(t.name)
+        if m and is_target(t) and heads.get(int(m.group(1)), "")[:8] != m.group(2) and not (t / OLD_HEAD).exists():
+            (t / OLD_HEAD).write_text("")
+
+
+def sweep_early(now: float | None = None) -> bool:
+    """Start the hourly sweep now when less than DISK_SWEEP_EARLY_GB is free (the poller asks every five minutes): 50 GB can
+    go in an hour. Not within EARLY_GAP_MIN of the last sweep's end; launchd ignores it while one runs."""
+    if free_gb() >= limits.get("DISK_SWEEP_EARLY_GB"):
+        return False
+    try:
+        ends = re.findall(r"^\[(\S+ \S+)\] SWEEP ", (state_dir() / "cleanup.log").read_text(errors="replace"), re.M)
+    except OSError:
+        ends = []
+    if ends and (now or time.time()) - time.mktime(time.strptime(ends[-1], "%Y-%m-%d %H:%M:%S")) < EARLY_GAP_MIN * 60:
+        return False
+    return subprocess.run(["launchctl", "kickstart", "gui/%d/%s" % (os.getuid(), SWEEP_JOB)], capture_output=True).returncode == 0
 
 
 def sweep_leftovers(dry: bool) -> int:
@@ -491,6 +571,8 @@ def daily_line(now: float | None = None) -> str:
         at, msg = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")), m.group(2)
         if msg.startswith("SWEEP OK"):
             ok, bad, over, seen = at, "", seen, ""
+        elif msg.startswith("SWEEP WARNING"):   # it ran, and the reader must see what it could not do
+            ok, bad, over, seen = at, msg, seen, ""
         elif msg.startswith("SWEEP FAILED"):
             bad, over, seen = msg, seen, ""
         elif msg.startswith("OVER BUDGET"):
@@ -506,10 +588,14 @@ def daily_line(now: float | None = None) -> str:
 
 
 def sweep(dry: bool = False) -> int:
-    """Every step, each on its own: one that fails is logged and the rest still run. Exit code 1 when anything failed."""
+    """Every step, each on its own: one that fails is logged and the rest still run. Exit code 1 when anything failed.
+    It ends as a WARNING, not OK, when it kept folders only for a path it cannot resolve, or freed nothing with little
+    space left: from 2026-12-21 to 24 it said OK every hour while two such jobs held every folder."""
     def too_long(*_):
         raise SweepTooLong("the sweep took over %d min" % (SWEEP_LIMIT_S // 60))
     FAILED.clear()
+    GUESSED.clear()
+    UNREAD.clear()
     signal.signal(signal.SIGALRM, too_long)
     signal.alarm(SWEEP_LIMIT_S)
     freed = 0
@@ -525,6 +611,13 @@ def sweep(dry: bool = False) -> int:
     finally:
         signal.alarm(0)
     end = "SWEEP FAILED in %d places (%s)" % (len(FAILED), ", ".join(FAILED)[:200]) if FAILED else "SWEEP OK"
+    doubts = ["%s holds %d folders by a path that cannot be resolved: %s" % (j, len(ts), ", ".join(ts[:3]) + (", .." if len(ts) > 3 else "")) for j, ts in GUESSED.items()]
+    if UNREAD:
+        doubts.append("scripts that jobs load were not read: %s" % ", ".join(sorted(UNREAD)[:3]))
+    if not freed and free_gb() < limits.get("DISK_SWEEP_EARLY_GB"):
+        doubts.append("under %d GB free and nothing to delete" % limits.get("DISK_SWEEP_EARLY_GB"))
+    if doubts and not FAILED:
+        end = "SWEEP WARNING (%s)" % "; ".join(doubts)[:600]
     (print if dry else log)("%s%s: %d MB, %d GB free now" % (end, " (dry run)" if dry else "", freed, free_gb()))
     return 1 if FAILED else 0
 

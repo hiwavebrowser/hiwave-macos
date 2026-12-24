@@ -122,6 +122,9 @@ pub use text_input::{TextInputCaret, TextInputState};
 #[path = "tests/selection_tests.rs"]
 mod selection_tests;
 #[cfg(test)]
+#[path = "tests/avif_image_tests.rs"]
+mod avif_image_tests;
+#[cfg(test)]
 #[path = "tests/background_longhand_order_tests.rs"]
 mod background_longhand_order_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -397,6 +400,9 @@ mod frame_stage_timer_tests;
 #[cfg(test)]
 #[path = "tests/frame_sandbox_tests.rs"]
 mod frame_sandbox_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/integrity_tests.rs"]
+mod integrity_tests;
 #[cfg(test)]
 #[path = "tests/inspector_tests.rs"]
 mod inspector_tests;
@@ -1273,6 +1279,8 @@ use selector_index::*;
 mod rule_index;
 mod style_cascade;
 mod style_apply;
+mod style_font;
+mod css_wide;
 mod style_share;
 use style_share::*;
 mod restyle_plan;
@@ -1391,6 +1399,9 @@ mod clock_chain_live_tests;
 #[path = "tests/inserted_script_live_tests.rs"]
 mod inserted_script_live_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_filter_tests.rs"]
+mod script_filter_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/vm_interrupt_tests.rs"]
 mod vm_interrupt_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1438,6 +1449,9 @@ mod post_form_referrer_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/post_navigation_tests.rs"]
 mod post_navigation_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/as_the_app_tests.rs"]
+mod as_the_app_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/post_onload_requests_tests.rs"]
 mod post_onload_requests_tests;
@@ -1511,6 +1525,9 @@ mod form_setter_calls_tests;
 #[path = "tests/document_title_tests.rs"]
 mod document_title_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/intl_default_locale_tests.rs"]
+mod intl_default_locale_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/template_in_head_tests.rs"]
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1566,6 +1583,9 @@ mod mouse_surface_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_flexible_row_tests.rs"]
 mod grid_flexible_row_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_order_tests.rs"]
+mod grid_order_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;
@@ -1713,6 +1733,9 @@ mod zero_size_overflow_clip_tests;
 #[cfg(test)]
 #[path = "tests/table_engine_tests.rs"]
 mod table_engine_tests;
+#[cfg(test)]
+#[path = "tests/anonymous_table_tests.rs"]
+mod anonymous_table_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/ws_beside_block_replaced_tests.rs"]
 mod ws_beside_block_replaced_tests;
@@ -1938,13 +1961,13 @@ pub enum EngineEvent {
     FrameCommitted(FrameCommit),
 }
 
-/// The `Accept` of an image request: Chrome's image header without
-/// `image/avif`, which rustkit-codecs cannot decode. Without a header of
-/// its own an image request carried the transport's navigation default,
-/// which lists AVIF, and the image CDNs answered with it (44 `<img>`s on
-/// microsoft, shopify and walmart failed as "Unknown image format").
-/// Add `image/avif` back when a decoder lands.
-const IMAGE_ACCEPT: &str = rustkit_net::fetch_metadata::IMAGE_ACCEPT;
+// The `Accept` of an image request: Chrome's image header, with
+// `image/avif` only where rustkit-codecs decodes it (macOS 13 on). Without a
+// header of its own an image request carried the transport's navigation
+// default, which lists AVIF, and before the decoder the image CDNs'
+// answers failed (44 `<img>`s on microsoft, shopify and walmart failed as
+// "Unknown image format").
+use rustkit_net::fetch_metadata::image_accept;
 
 /// Frame spares built in this process and the time spent building them
 /// (`Engine::refill_spare`), logged at INFO on each build for the stress
@@ -1978,7 +2001,7 @@ impl SubresourceReferrer {
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,
-                http::HeaderValue::from_static(IMAGE_ACCEPT),
+                http::HeaderValue::from_static(image_accept()),
             );
         }
         match &self.url {
@@ -2246,7 +2269,7 @@ struct DocState {
     /// Stylesheet fetches still out: the load's past its subresource
     /// budget (Z row S6) and those for links scripts inserted (CH2.E20).
     /// Each lands in `fetched_sheets` under its URL on a live turn.
-    live_sheets: Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>>,
+    live_sheets: Vec<script_net::LiveFuture<(SheetRequest, Option<Stylesheet>)>>,
     /// The document's `<link rel=stylesheet>` elements in document order,
     /// each with its resolved URL: the load's, then as the live loop
     /// finds them. `external_stylesheets` is the sheet of each link whose
@@ -2260,17 +2283,17 @@ struct DocState {
     /// (`sheet_document_order`; #984 second HOLD: every external sheet
     /// used to come after every `<style>` sheet).
     external_sheet_owners: Rc<Vec<NodeId>>,
-    /// Every sheet this document has fetched, by URL; `None` when the
-    /// fetch failed or the body was not a sheet. A URL is fetched once per
+    /// Every sheet this document has fetched, by request (URL, `crossorigin`, `integrity`); `None` when the
+    /// fetch failed or the body was not a sheet. A request is made once per
     /// document (`sheet_urls_seen`) however many links name it.
-    fetched_sheets: std::collections::HashMap<Url, Option<Stylesheet>>,
+    fetched_sheets: std::collections::HashMap<SheetRequest, Option<Stylesheet>>,
     /// Every stylesheet link URL this document has requested, the load's
     /// and those its scripts inserted since (CH2.E20), so a link is
     /// fetched once.
-    sheet_urls_seen: std::collections::HashSet<Url>,
+    sheet_urls_seen: std::collections::HashSet<SheetRequest>,
     /// YAHOO-Y1: the stylesheet links that have fired `load` or `error`, by
     /// owner, with the URL they fired for (an `href` change fires again).
-    sheet_link_events: std::collections::HashMap<NodeId, Url>,
+    sheet_link_events: std::collections::HashMap<NodeId, SheetRequest>,
     /// YAHOO-Y1: the document's `<link rel=preload as=style>` elements: each
     /// URL is fetched once into `fetched_sheets` (a stylesheet link naming
     /// it later takes that sheet) and the link fires `load` or `error`.
@@ -2577,7 +2600,7 @@ impl ViewState {
             .sheet_links
             .iter()
             .filter_map(|link| {
-                let sheet = self.fetched_sheets.get(&link.url)?.as_ref()?;
+                let sheet = self.fetched_sheets.get(&link.request)?.as_ref()?;
                 Some((link.owner, sheet.cssom_text.clone()))
             })
             .collect();
@@ -2676,6 +2699,17 @@ impl ViewState {
             let field = reasons.iter().map(|(why, n)| format!("{why:?}:{n}")).collect::<Vec<_>>().join(",");
             // No URL: the relayout summary just above names the document.
             info!("forced read builds reasons={{{}}}", field);
+        }
+    }
+
+    /// Before navigation `nav_id` commits `next`: whether the window may keep the page's picture
+    /// until `next` draws. As Chrome 148 (`Navigator::DidNavigate`): for a page of the same origin,
+    /// and for any page once the person has pressed or typed in this one.
+    fn clear_picture_for(&self, next: &Url, nav_id: u64) {
+        let same_origin = self.url.as_ref().is_some_and(|url| url.origin() == next.origin());
+        let used = self.bindings.as_ref().is_some_and(|b| b.media_activated());
+        if !same_origin && !used {
+            self.control.clear_picture(nav_id);
         }
     }
 
@@ -2789,6 +2823,10 @@ impl ViewState {
         self.lay.sheet_cache.borrow_mut().clear();
         self.lay.prepared_sheets.borrow_mut().take();
         self.initial_layout_deferred = false;
+        // Its boxes and picture too: until the new document is laid out
+        // there is nothing of it to draw or to hit.
+        self.layout = None;
+        self.display_list = None;
         self.images_attempted.clear();
         self.stopped_images.clear();
     }
@@ -3199,6 +3237,7 @@ struct ScriptFeed {
     slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>>,
     driver: Option<futures::future::LocalBoxFuture<'static, ()>>,
     prefetch: module_prefetch::ModulePrefetch,
+    rules: Rc<module_prefetch::ModuleRules>,
 }
 
 impl ScriptFeed {
@@ -3229,7 +3268,7 @@ impl ScriptFeed {
             0,
             Err(ScriptOutcome::Skipped("script fetch lost")),
             false,
-            ScriptFetched { kind, fetch: None, arrived: None, without_detail: false },
+            ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: false },
         ))
     }
 
@@ -3268,10 +3307,12 @@ impl ScriptFeed {
 
 /// What the Inspector's `script` record says about how a page script was
 /// loaded (`inspector::ScriptEnd`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ScriptFetched {
     /// `parser`, `defer`, `async` or `module`.
     kind: &'static str,
+    /// The URL it was asked for as; `None` for an inline script.
+    requested: Option<Url>,
     /// How long its fetch took; `None` for an inline script.
     fetch: Option<std::time::Duration>,
     /// When its body or failure arrived; `None` for an inline script.
@@ -3370,6 +3411,8 @@ pub enum FetchFailure {
     /// A `crossorigin` script whose response the CORS check refused (the reason). Chrome 148 does not run
     /// it either, and its element hears `error` (SCRIPT-CROSSORIGIN-MODE).
     Cors(String),
+    /// A script whose response its `integrity` does not allow. It does not run and its element hears `error`.
+    Integrity(rustkit_net::integrity::IntegrityError),
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -3384,6 +3427,7 @@ impl std::fmt::Display for FetchFailure {
             },
             FetchFailure::Transport(message) => f.write_str(message),
             FetchFailure::Cors(why) => write!(f, "CORS: {why}"),
+            FetchFailure::Integrity(why) => write!(f, "integrity: {why}"),
         }
     }
 }
@@ -3417,7 +3461,7 @@ fn load_lost_a_script(log: &[ScriptRecord]) -> bool {
         let lost_in_chromium_too = matches!(
             record.outcome,
             ScriptOutcome::Nomodule
-                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_))
+                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_) | FetchFailure::Integrity(_))
         );
         !callback && !lost_in_chromium_too && record.outcome != ScriptOutcome::Ran
     })
@@ -3758,6 +3802,8 @@ pub struct Engine {
     /// (`docs/design/MEDIA_AVF.md` §3.2). `None` (the default until step 6): media
     /// elements load their metadata and nothing more.
     media_backend: Option<Arc<dyn rustkit_media::host::MediaBackend>>,
+    /// The shield's script filters for a document's URL ([`ScriptFilter`]); `None`: none.
+    script_filter: Option<ScriptFilter>,
     /// DIALOGS: what shows the pages' alerts, confirms and prompts
     /// ([`Engine::set_dialog_handler`]); every page's bindings ask it.
     dialogs: Rc<std::cell::RefCell<Option<EngineDialogHandler>>>,
@@ -4231,6 +4277,8 @@ impl Engine {
         nav_seq: Arc<AtomicU64>,
     ) -> Result<Self, EngineError> {
         info!("Initializing RustKit Engine");
+        // Before the first page or worker realm: the engine's Intl answers with the host's locale, as the shim and navigator do.
+        rustkit_bindings::set_host_intl_default_locale();
 
         // Initialize ResourceLoader
         let loader_config = LoaderConfig {
@@ -4257,6 +4305,7 @@ impl Engine {
             presenter,
             page_commits: HashMap::new(),
             media_backend: None,
+            script_filter: None,
             dialogs: Rc::default(),
             nav_seq,
             host_reentry_override: None,
@@ -5032,10 +5081,22 @@ impl Engine {
 }
 
 
+/// For a document's URL, the texts that keep its page scripts from running: the shield's
+/// curated script filters for that site (see `rustkit_js::JsRuntime::set_script_filter`).
+pub type ScriptFilter = Arc<dyn Fn(&Url) -> Vec<String> + Send + Sync>;
+
+impl Engine {
+    /// Filter the page scripts of each document loaded from now on (see [`ScriptFilter`]).
+    pub fn set_script_filter(&mut self, filter: Option<ScriptFilter>) {
+        self.script_filter = filter;
+    }
+}
+
 /// Builder for Engine.
 pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,
+    script_filter: Option<ScriptFilter>,
     /// MEDIA-AVF step 3 (`avfoundation_media`).
     #[cfg(target_os = "macos")]
     avf_media: bool,
@@ -5047,6 +5108,7 @@ impl EngineBuilder {
         Self {
             config: EngineConfig::default(),
             interceptor: None,
+            script_filter: None,
             #[cfg(target_os = "macos")]
             avf_media: false,
         }
@@ -5055,6 +5117,12 @@ impl EngineBuilder {
     /// Set a request interceptor for filtering network requests.
     pub fn request_interceptor(mut self, interceptor: rustkit_net::RequestInterceptor) -> Self {
         self.interceptor = Some(interceptor);
+        self
+    }
+
+    /// Filter page scripts by the shield's curated script filters (see [`ScriptFilter`]).
+    pub fn script_filter(mut self, filter: ScriptFilter) -> Self {
+        self.script_filter = Some(filter);
         self
     }
 
@@ -5194,6 +5262,7 @@ impl EngineBuilder {
         let media = self.media_backend();
         let mut engine = Engine::with_interceptor(self.config, self.interceptor)?;
         engine.media_backend = media;
+        engine.script_filter = self.script_filter;
         Ok(engine)
     }
 
@@ -5203,6 +5272,7 @@ impl EngineBuilder {
         let media = self.media_backend();
         let mut engine = Engine::new_page(self.config, self.interceptor, nav_seq)?;
         engine.media_backend = media;
+        engine.script_filter = self.script_filter;
         Ok(engine)
     }
 
@@ -5375,12 +5445,21 @@ mod page_script_tests;
 
 
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/canvas_background_tests.rs"]
+mod canvas_background_tests;
+
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/hit_rounded_corner_tests.rs"]
 mod hit_rounded_corner_tests;
 
 #[cfg(test)]
 #[path = "tests/clip_text_tests.rs"]
 mod clip_text_tests;
+
+// Needs Engine::create_headless_view.
+#[cfg(test)]
+#[path = "tests/css_wide_tests.rs"]
+mod css_wide_tests;
 
 // Needs Engine::create_headless_view.
 #[cfg(all(test, feature = "headless"))]
@@ -5520,6 +5599,9 @@ mod script_selector_tests;
 #[cfg(test)]
 #[path = "tests/light_dark_tests.rs"]
 mod light_dark_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/css_round_tests.rs"]
+mod css_round_tests;
 
 #[cfg(test)]
 #[path = "tests/pseudo_inheritance_tests.rs"]

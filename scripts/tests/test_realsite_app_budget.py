@@ -3,7 +3,7 @@
 
 The board's primary bar is measured at the engine's 5 s script budget, on purpose (a page that needs more
 script than that is a slow page; Atlas 2026-12-06). The app gives content views more
-(`LIVE_SCRIPT_BUDGET_MS` in crates/hiwave-app/src/webview_rustkit.rs): microsoft.com was blank at 5 s and
+(`LIVE_SCRIPT_BUDGET_MS` in crates/rustkit-engine/src/script_budget.rs): microsoft.com was blank at 5 s and
 whole at the app's budget. With `--app-budget-arm`, a site whose 5 s capture ran a script over budget is
 captured again at the app's budget and scored against the same Chrome reference, under `app_budget`.
 The primary score is unchanged.
@@ -29,7 +29,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import realsite_board  # noqa: E402
 
-APP_SOURCE = REPO / "crates" / "hiwave-app" / "src" / "webview_rustkit.rs"
+APP_SOURCE = REPO / "crates" / "rustkit-engine" / "src" / "script_budget.rs"
 
 
 def write_ppm(path, w=4, h=4):
@@ -143,7 +143,7 @@ class Arm(unittest.TestCase):
     def test_the_app_stops_a_running_script_at_its_budget(self):
         # Why the arm passes --interrupt-scripts: the app's content engine is built with it. If the app
         # stops doing so, the arm must follow.
-        self.assertIn(".interrupt_scripts_at_budget(true)", APP_SOURCE.read_text())
+        self.assertIn("interrupt_scripts_at_budget: true", APP_SOURCE.read_text())
 
 
 

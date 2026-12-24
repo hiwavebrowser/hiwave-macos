@@ -162,6 +162,8 @@ pub fn is_default_ignorable(c: char) -> bool {
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "macos")]
+pub mod macos_axes;
 
 #[cfg(target_os = "macos")]
 pub use macos::{TextShaper, ShapedText, FontMetrics as MacOSFontMetrics};

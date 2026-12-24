@@ -26,14 +26,17 @@ impl Engine {
         // Collect in document order.
         enum Body {
             Inline(String),
-            /// The `src`, and a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE).
-            External(Url, Option<rustkit_net::CredentialsMode>),
+            /// The `src`, a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE), and the
+            /// `integrity` attribute.
+            External(Url, Option<rustkit_net::CredentialsMode>, Option<String>),
         }
         let mut entries: Vec<(String, usize, Result<(ScriptTiming, Body), ScriptOutcome>, bool, &'static str)> =
             Vec::new();
         let mut index = 0usize;
         // Inline import maps, for resolving the module graph prefetch.
         let mut import_maps: Vec<String> = Vec::new();
+        // The module URLs elements name, in document order.
+        let mut named_modules: Vec<(String, Option<String>)> = Vec::new();
         // The base URL in force where the parser meets each script: the first `<base
         // href>` before it in tree order, else the document's address (Chrome 148: a
         // `<script src>` before the `<base>` is fetched from the address, one after it
@@ -47,10 +50,11 @@ impl Engine {
                     frozen_base = Some(base.join(href.trim()).unwrap_or_else(|_| base.clone()));
                 }
             }
+            let script_base = frozen_base.as_ref().unwrap_or(base);
+            named_modules.extend(module_prefetch::named_module(node, script_base));
             if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) != Some(true) {
                 return;
             }
-            let script_base = frozen_base.as_ref().unwrap_or(base);
             if node.get_attribute("src").is_none()
                 && node
                     .get_attribute("type")
@@ -66,7 +70,7 @@ impl Engine {
                 Ok(ScriptTiming::Async) => "async",
                 _ => "parser",
             };
-            let src = node.get_attribute("src").map(str::trim);
+            let src = node.get_attribute("src").map(module_prefetch::without_spaces);
             let label = match src {
                 // Not the text itself: what does not parse cannot be reduced
                 // to origin and path, and its query may carry a session.
@@ -78,7 +82,10 @@ impl Engine {
                 Some("") => Err(ScriptOutcome::Skipped(EMPTY_SRC)),
                 Some(s) => script_base
                     .join(s)
-                    .map(|u| (timing, Body::External(u, script_cors::credentials(node.get_attribute("crossorigin")))))
+                    .map(|u| {
+                        let cors = script_cors::credentials(node.get_attribute("crossorigin"));
+                        (timing, Body::External(u, cors, node.get_attribute("integrity").map(str::to_string)))
+                    })
                     .map_err(|_| ScriptOutcome::Skipped(UNPARSEABLE_SRC)),
                 None => Ok((timing, Body::Inline(node.text_content()))),
             });
@@ -114,6 +121,10 @@ impl Engine {
         // the scripts are all in; it never holds them. Boa takes the
         // answers (or awaits the one still out) when it asks for those
         // imports at run time.
+        let rules = Rc::new(module_prefetch::ModuleRules::new(
+            module_prefetch::merged_import_map(&import_maps, &base),
+            named_modules,
+        ));
         let prefetch = module_prefetch::ModulePrefetch::default();
         let (discovered, discoveries) = futures::channel::mpsc::unbounded::<module_prefetch::DiscoveredModule>();
         let walker = match &policy {
@@ -124,7 +135,7 @@ impl Engine {
                     policy.clone(),
                     loader.clone(),
                     base.clone(),
-                    import_maps,
+                    rules.clone(),
                     tokio::time::Instant::now() + SCRIPT_NETWORK_CAP,
                     inspector.clone(),
                 ))
@@ -151,6 +162,7 @@ impl Engine {
             .collect();
         let slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>> =
             Rc::new(std::cell::RefCell::new((0..meta.len()).map(|_| None).collect()));
+        let feed_rules = rules.clone();
         let scripts = futures::stream::iter(entries.into_iter().enumerate().map(move |(position, (label, node_id, entry, is_module, kind))| {
                 let loader = loader.clone();
                 let referrer = referrer.clone();
@@ -159,8 +171,9 @@ impl Engine {
                 let inspector = inspector.clone();
                 let discovered = discovered.clone();
                 let shared_module = match &entry {
-                    Ok((_, Body::External(url, _))) if is_module => {
+                    Ok((_, Body::External(url, ..))) if is_module => {
                         let shared = module_fetches.entry(url.clone()).or_insert_with(|| {
+                            let integrity = rules.integrity(url.as_str());
                             let (policy, loader, base, inspector, url) =
                                 (policy.clone(), loader.clone(), base.clone(), inspector.clone(), url.clone());
                             async move {
@@ -173,7 +186,7 @@ impl Engine {
                                     .begin_request(&url, "GET", ResourceType::Module, Some("parser"))
                                     .map(|g| g.waits_on(&rustkit_net::policy::SlotWait::new()));
                                 let wait = guard.as_ref().and_then(|g| g.slot()).cloned();
-                                let fetch = policy.fetch_module_waited(&loader, &url, &base, wait.as_ref());
+                                let fetch = policy.fetch_module_waited(&loader, &url, &base, wait.as_ref(), integrity.as_deref());
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = guard.map(|g| g.deadline(deadline));
                                 let fetched = tokio::time::timeout_at(deadline, fetch).await;
@@ -182,6 +195,7 @@ impl Engine {
                                     Ok(Ok(module)) => Ok((module.final_url.to_string(), module.source)),
                                     Ok(Err(denial)) => Err(ScriptOutcome::FetchFailed(match denial {
                                         rustkit_net::policy::Denial::BadStatus(status) => FetchFailure::Status(status),
+                                        rustkit_net::policy::Denial::Integrity(why) => FetchFailure::Integrity(why),
                                         denial => FetchFailure::Transport(format!("{denial}")),
                                     })),
                                     Err(_) => Err(ScriptOutcome::FetchFailed(FetchFailure::Transport(
@@ -201,7 +215,7 @@ impl Engine {
                     let mut label = label;
                     let external = matches!(entry, Ok((_, Body::External(..))));
                     let requested = match &entry {
-                        Ok((_, Body::External(url, _))) => Some(url.clone()),
+                        Ok((_, Body::External(url, ..))) => Some(url.clone()),
                         _ => None,
                     };
                     let fetch_started = std::time::Instant::now();
@@ -214,8 +228,8 @@ impl Engine {
                         Ok((timing, Body::Inline(text))) => Ok((timing, text)),
                         // A module is fetched through the policy's one
                         // module entry point (script destination, CORS,
-                        // JavaScript MIME, 2xx, shield, budgets); its
-                        // identity is the URL it ends up at.
+                        // JavaScript MIME, 2xx, shield, budgets); it runs
+                        // as the URL it ends up at.
                         // One fetch per module URL (see `module_fetches`).
                         Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
@@ -228,7 +242,7 @@ impl Engine {
                             }),
                             None => Err(ScriptOutcome::Skipped("module fetch not started")),
                         },
-                        Ok((timing, Body::External(url, cors))) => {
+                        Ok((timing, Body::External(url, cors, integrity))) => {
                             let fetch = async {
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = inspector
@@ -259,13 +273,21 @@ impl Engine {
                                         // A crossorigin script the CORS check allowed is reported in full.
                                         without_detail = cors.is_none()
                                             && script_error_detail::of_response(page_url.as_ref(), &response);
+                                        let eligible =
+                                            script_cors::integrity_eligible(page_url.as_ref(), &response, cors.is_some());
                                         let received = guard.map(|g| g.received(&response));
-                                        match response.text().await {
+                                        match response.text_with_integrity(integrity.as_deref(), eligible).await {
                                             Ok(text) => {
                                                 if let Some(received) = received {
                                                     received.read(text.len());
                                                 }
                                                 Ok((timing, text))
+                                            }
+                                            Err(rustkit_net::NetError::Integrity(why)) => {
+                                                if let Some(received) = received {
+                                                    received.fail(FailureStage::Policy, inspector::INTEGRITY_REFUSED);
+                                                }
+                                                Err(ScriptOutcome::FetchFailed(FetchFailure::Integrity(why)))
                                             }
                                             Err(e) => {
                                                 if let Some(received) = received {
@@ -303,6 +325,7 @@ impl Engine {
                     };
                     let fetched = ScriptFetched {
                         kind,
+                        requested: requested.clone(),
                         fetch: external.then(|| fetch_started.elapsed()),
                         arrived: external.then(std::time::Instant::now),
                         without_detail,
@@ -349,7 +372,7 @@ impl Engine {
             futures::join!(fill, walk);
         }
         .boxed_local();
-        Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch })
+        Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch, rules: feed_rules })
     }
 
     /// Fetch and run external scripts the page inserted.
@@ -816,6 +839,9 @@ impl Engine {
                 }
             }
         }
+        for (url, integrity) in feed.rules.elements() {
+            bindings.name_module(url, integrity.as_deref());
+        }
         let _ = bindings.set_ready_state("loading");
         let scripts_started = std::time::Instant::now();
         let mut frame_at = std::time::Instant::now();
@@ -833,7 +859,7 @@ impl Engine {
                     Some((label, _, _, _, facts)) => facts.cancelled(&inspector, &label),
                     None => {
                         let (label, kind, _) = &feed.entries[position];
-                        ScriptFetched { kind, fetch: None, arrived: None, without_detail: true }.cancelled(&inspector, label);
+                        ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: true }.cancelled(&inspector, label);
                     }
                 }
             }
@@ -1012,8 +1038,9 @@ impl Engine {
                 continue;
             }
             if is_module {
-                // The identity of a module is the URL it was served from; an
-                // inline module is the document plus its position.
+                // A module runs as the URL it was served from, and is the
+                // module of the URL it was asked for as; an inline module is
+                // the document plus its position.
                 let module_url = match (label.strip_prefix("inline#"), &document_url) {
                     (Some(position), Some(document)) => format!("{document}#inline-module-{position}"),
                     _ => label.clone(),
@@ -1033,7 +1060,8 @@ impl Engine {
                 let module_started = std::time::Instant::now();
                 let (begun, begin_stopped) = with_script_js(bindings, || {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        bindings.begin_module(&module_url, &text)
+                        let asked = facts.requested.as_ref().map_or(module_url.as_str(), Url::as_str);
+                        bindings.begin_module_served(asked, &module_url, &text)
                     }))
                 });
                 let (outcome, event) = if begin_stopped {

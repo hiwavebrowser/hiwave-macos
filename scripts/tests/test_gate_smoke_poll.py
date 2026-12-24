@@ -90,13 +90,13 @@ class Plan(unittest.TestCase):
         (self.tmp / "lanes" / "running" / "smk-pr2113.cmd").write_text("")
         self.assertEqual(sp.ours(self.tmp), ({}, set()))
 
-    def test_a_stale_jobs_slot_counts_only_when_it_is_dropped(self):
+    def test_over_the_cap_a_new_head_still_takes_its_old_ones_place_and_nothing_else_is_added(self):
+        """12 checks waited, put there by hand, with a cap of 10: two of them kept their old heads (#2263, #2123, 2026-12-24)."""
         (self.tmp / "lanes" / "running" / (sp.job_name(9, C) + ".cmd")).write_text("")
-        self.waiting(7, A)
-        self.waiting(8, A)
+        old = [self.waiting(7, A), self.waiting(8, A)]
         waiting, running = sp.ours(self.tmp)   # cap 2, three jobs hold slots: one over
-        queue, drop = sp.plan([pr(7, B), pr(8, B)], lambda sha: False, waiting, running, cap=2)
-        self.assertEqual((queue, drop), ([], []))   # each drop frees one slot, which the over-count already took
+        queue, drop = sp.plan([pr(6, B), pr(7, B), pr(8, B)], lambda sha: False, waiting, running, cap=2)
+        self.assertEqual(([(p["number"], p["sha"]) for p in queue], drop), ([(7, B), (8, B)], old))
 
     def test_a_smoke_waiting_for_its_window_phase_holds_a_slot(self):
         q = self.tmp
@@ -221,6 +221,25 @@ class Poll(unittest.TestCase):
         self.assertEqual(sorted(f.name for f in (self.tmp / "q" / "lanes").iterdir() if f.is_file()),
                          [sp.job_name(11, A) + ".cmd"])
 
+    def test_only_a_poll_that_acts_marks_old_heads_and_a_failure_there_stops_no_check(self):
+        sp.limits.get = lambda key: 0
+        seen = []
+        self.posted()
+        real = sp.cleanup.mark_old_heads, sp.cleanup.sweep_early
+        self.addCleanup(lambda: (setattr(sp.cleanup, "mark_old_heads", real[0]), setattr(sp.cleanup, "sweep_early", real[1])))
+        sp.cleanup.mark_old_heads = seen.append
+
+        def broken():
+            raise OSError("no disk")
+        sp.cleanup.sweep_early = broken
+        sp.poll(post=False, dry=False, gh=self.gh, develop=C)
+        sp.poll(post=True, dry=True, gh=self.gh, develop=C)
+        self.assertEqual(seen, [])
+        (self.tmp / "q" / "lanes" / (sp.job_name(11, A) + ".cmd")).unlink()
+        sp.poll(post=True, dry=False, gh=self.gh, develop=C)
+        self.assertEqual(seen, [{11: A, 12: B}])   # a fork's PR too: its number is open
+        self.assertTrue((self.tmp / "q" / "lanes" / (sp.job_name(11, A) + ".cmd")).exists())
+
     def test_a_head_with_a_status_is_left_alone(self):
         sp.limits.get = lambda key: 0
         self.statuses[A] = [{"context": sp.CONTEXT, "state": "success"}]
@@ -329,6 +348,27 @@ class Poll(unittest.TestCase):
                 self.assertEqual(poll(desc, 6.1), [("error", lost)])
                 self.assertIn("held by hand for 6.1 h (limit 6)", " ".join(said))
                 held.unlink()
+
+    def test_a_held_job_let_go_during_the_poll_is_not_lost(self):
+        sp.limits.get = lambda key: 10 ** 9
+        got, q = self.posted(), self.tmp / "q"
+        (q / "done").mkdir()
+        job = sp.job_name(11, A)
+        (q / "done" / (job + ".log")).write_text("x\n")
+        self.statuses[A] = [{"context": sp.CONTEXT, "state": "pending", "description": "queued on aftermath", "updated_at": "2026-12-21T08:00:00Z"}]
+        now = sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0))
+        prs = [{"number": 11, "sha": A}]
+        look = lambda: sp.sweep(prs, {A: self.statuses[A][0]}, q, set(), {}, False, False, now, self.gh)   # the snapshot saw no job
+        for place, pid, lost in (("lanes", None, False), ("lanes/running", os.getpid(), False), ("lanes/running", 2 ** 22 + 1, True)):
+            with self.subTest(place=place, pid=pid):
+                got.clear()
+                f = q / place / (job + ".cmd")
+                f.write_text("")
+                if pid:
+                    f.with_suffix(".pid").write_text("1 %d" % pid)
+                look()
+                self.assertEqual([s for _, s, _ in got], ["error"] if lost else [])
+                f.unlink()
 
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
         sp.limits.get = lambda key: 10 ** 9

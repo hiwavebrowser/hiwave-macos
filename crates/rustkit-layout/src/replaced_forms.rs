@@ -974,7 +974,7 @@ impl LayoutBox {
             | Length::Vmax(_) => Some(self.length_to_px(length, 0.0)),
             // These may hold a percentage. Against an indefinite base it
             // counts as zero, and a result that is not positive is `auto`.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Calc(_) => {
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) | Length::Calc(_) => {
                 let px = self.length_to_px(length, percent_base.unwrap_or(0.0));
                 (percent_base.is_some() || px > 0.0).then_some(px)
             }
