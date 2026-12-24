@@ -1,57 +1,124 @@
 {
  "chrome": "148.0.7778.216",
  "css": "body{margin:0;font:10px/20px Ahem;width:200px}p{margin:0}",
- "ask": "(function () {\n  var p = document.getElementById('p').getBoundingClientRect(), lines = [];\n  for (var y = 10; y < p.height; y += 20) {\n    var line = '';\n    for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }\n    lines.push(line);\n  }\n  return lines.join('|');\n})()",
- "cases": [
-  {
-   "name": "a link over three lines",
-   "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
-   "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
-  },
-  {
-   "name": "two links",
-   "body": "<p id=p>xxxx <a id=b>xxx xxx</a> <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
-   "chrome": "pppppbbbbbbbpaaaaapp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
-  },
-  {
-   "name": "a link in a span",
-   "body": "<p id=p>xxxx <span id=s>xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</span> xxx</p>",
-   "chrome": "pppppssssaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaassspppppppppppp"
-  },
-  {
-   "name": "a link that holds a bold run",
-   "body": "<p id=p>xxxx xxx <a id=a>xxxxx <b>xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
-   "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
-  },
-  {
-   "name": "a link that starts the next line",
-   "body": "<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
-   "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp"
-  },
-  {
-   "name": "centred",
-   "body": "<p id=p style=\"text-align:center\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
-   "chrome": "ppppppppppppaaaaappp|ppaaaaaaaaaaaaaaappp|ppppaaaaappppppppppp"
-  },
-  {
-   "name": "to the right",
-   "body": "<p id=p style=\"text-align:right\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
-   "chrome": "pppppppppppppppaaaaa|pppppaaaaaaaaaaaaaaa|ppppppppaaaaappppppp"
-  },
-  {
-   "name": "a paragraph that is all link",
-   "body": "<p id=p><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
-   "chrome": "aaaaaaaaaaaaaaaapppp|aaaaaaaaaapppppppppp"
-  },
-  {
-   "name": "a link that keeps its line breaks",
-   "body": "<p id=p>xxxx <a id=a style=\"white-space:pre-wrap\">xxx xx\nxxxx\nxx</a> xxx</p>",
-   "chrome": "pppppaaaaaappppppppp|aaaapppppppppppppppp|aapppppppppppppppppp"
-  },
-  {
-   "name": "after a float, a link that starts the next line",
-   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
-   "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp"
-  }
- ]
+ "lines": {
+  "ask": "(function () {\n  var p = document.getElementById('p').getBoundingClientRect(), lines = [];\n  for (var y = 10; y < p.height; y += 20) {\n    var line = '';\n    for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }\n    lines.push(line);\n  }\n  return lines.join('|');\n})()",
+  "cases": [
+   {
+    "name": "a link over three lines",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+   },
+   {
+    "name": "two links",
+    "body": "<p id=p>xxxx <a id=b>xxx xxx</a> <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppbbbbbbbpaaaaapp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+   },
+   {
+    "name": "a link in a span",
+    "body": "<p id=p>xxxx <span id=s>xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</span> xxx</p>",
+    "chrome": "pppppssssaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaassspppppppppppp"
+   },
+   {
+    "name": "a link that holds a bold run",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx <b>xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+   },
+   {
+    "name": "a link that starts the next line",
+    "body": "<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp"
+   },
+   {
+    "name": "centred",
+    "body": "<p id=p style=\"text-align:center\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "ppppppppppppaaaaappp|ppaaaaaaaaaaaaaaappp|ppppaaaaappppppppppp"
+   },
+   {
+    "name": "to the right",
+    "body": "<p id=p style=\"text-align:right\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppaaaaa|pppppaaaaaaaaaaaaaaa|ppppppppaaaaappppppp"
+   },
+   {
+    "name": "a paragraph that is all link",
+    "body": "<p id=p><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+    "chrome": "aaaaaaaaaaaaaaaapppp|aaaaaaaaaapppppppppp"
+   },
+   {
+    "name": "a link that keeps its line breaks",
+    "body": "<p id=p>xxxx <a id=a style=\"white-space:pre-wrap\">xxx xx\nxxxx\nxx</a> xxx</p>",
+    "chrome": "pppppaaaaaappppppppp|aaaapppppppppppppppp|aapppppppppppppppppp"
+   },
+   {
+    "name": "a link, then text that wraps",
+    "body": "<p id=p>xxxx <a id=a>xxx</a> xxxxx xxxxxx xxx xxxx xxxxx</p>",
+    "chrome": "pppppaaapppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp"
+   },
+   {
+    "name": "a wrapped link, then text that wraps",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxxxxx xxxxxxx xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp|pppppppppppppppppppp"
+   },
+   {
+    "name": "a link whose bold run starts the next line",
+    "body": "<p id=p>xxxx xxxx xxx <a id=a>xx <b>xxxx xx</b></a> xxx</p>",
+    "chrome": "ppppppppppppppaapppp|aaaaaaappppppppppppp"
+   },
+   {
+    "name": "right to left",
+    "body": "<p id=p dir=rtl>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppaaaaa|pppppaaaaaaaaaaaaaaa|ppppppppaaaaappppppp"
+   },
+   {
+    "name": "an inline-block link",
+    "body": "<p id=p>xxxx <a id=a style=\"display:inline-block;width:100px;padding:0 10px\">xxxxx xxx xxxx</a> xx</p>",
+    "chrome": "pppppaaaaaaaaaaaappp|pppppaaaaaaaaaaaappp"
+   },
+   {
+    "name": "a wrapped link with padding",
+    "body": "<p id=p>xxxx xx <a id=a style=\"padding:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "ppppppppaaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaaapppppppppppppp"
+   },
+   {
+    "name": "a wrapped link with a picture in it",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b style=\"display:inline-block;width:40px;height:10px\"></b> xxxxx</a> xx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+   },
+   {
+    "name": "after a float, a link that starts the next line",
+    "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp"
+   }
+  ]
+ },
+ "between": {
+  "ask": "(function () {\n  var p = document.getElementById('p').getBoundingClientRect(), lines = [];\n  for (var y = 1.25; y < p.height; y += 2.5) {\n    var line = '';\n    for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }\n    lines.push(line);\n  }\n  return lines.join('|');\n})()",
+  "cases": [
+   {
+    "name": "lines twice as high as the text",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp"
+   },
+   {
+    "name": "lines four times as high",
+    "body": "<p id=p style=\"line-height:40px\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp"
+   },
+   {
+    "name": "lines as high as the text",
+    "body": "<p id=p style=\"line-height:10px\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp"
+   },
+   {
+    "name": "padding on all sides",
+    "body": "<p id=p style=\"line-height:40px\">xxxx xx <a id=a style=\"padding:5px 10px\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp"
+   },
+   {
+    "name": "padding and a border",
+    "body": "<p id=p style=\"line-height:40px\">xxxx xx <a id=a style=\"padding:5px;border:5px solid\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp"
+   }
+  ]
+ }
 }
