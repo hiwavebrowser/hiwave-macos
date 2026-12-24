@@ -878,9 +878,10 @@ pub(crate) fn flow_side(property: &'static str, flow: rustkit_css::LogicalFlow) 
     std::borrow::Cow::Owned(parts.join("-"))
 }
 
-/// `direction`, `writing-mode` or `-webkit-writing-mode`: the properties `logical_flow` follows.
+/// `direction`, `writing-mode` or `-webkit-writing-mode`: the properties `logical_flow`
+/// follows. `all` sets `writing-mode` too, but not `direction`.
 pub(crate) fn is_flow_property(property: &str) -> bool {
-    matches!(property, "direction" | "writing-mode" | "-webkit-writing-mode")
+    matches!(property, "all" | "direction" | "writing-mode" | "-webkit-writing-mode")
 }
 
 /// One cascaded `direction` / `writing-mode` declaration's part in `style.logical_flow`.
@@ -893,6 +894,9 @@ pub(crate) fn seed_logical_flow(
     property: &str,
     value: Option<&str>,
 ) {
+    if property == "all" && value.is_some_and(|v| crate::css_wide::CssWide::parse(v).is_none()) {
+        return;
+    }
     let from_parent = value.map_or(true, |v| {
         matches!(v.trim().to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert")
     });
@@ -939,19 +943,30 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "font-family"
             | "font-size"
             | "font-style"
+            | "font-stretch"
             | "font-weight"
+            | "font-smooth"
+            | "-webkit-font-smoothing"
             | "line-height"
             | "text-align"
-            | "text-decoration"
+            | "text-rendering"
             | "text-transform"
             | "letter-spacing"
             | "word-spacing"
             | "white-space"
+            | "word-break"
+            | "word-wrap"
+            | "overflow-wrap"
+            | "line-break"
             | "visibility"
             | "pointer-events"
             | "cursor"
+            | "scrollbar-color"
+            | "border-spacing"
+            | "border-collapse"
             | "direction"
             | "writing-mode"
+            | "-webkit-writing-mode"
     )
 }
 

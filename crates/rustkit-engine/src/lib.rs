@@ -1276,6 +1276,7 @@ use selector_index::*;
 mod rule_index;
 mod style_cascade;
 mod style_apply;
+mod css_wide;
 mod style_share;
 use style_share::*;
 mod restyle_plan;
@@ -5397,6 +5398,11 @@ mod hit_rounded_corner_tests;
 #[cfg(test)]
 #[path = "tests/clip_text_tests.rs"]
 mod clip_text_tests;
+
+// Needs Engine::create_headless_view.
+#[cfg(test)]
+#[path = "tests/css_wide_tests.rs"]
+mod css_wide_tests;
 
 // Needs Engine::create_headless_view.
 #[cfg(all(test, feature = "headless"))]
