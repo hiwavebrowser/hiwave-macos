@@ -75,6 +75,10 @@ fn what_never_reaches_the_network() {
     let check = |page: &str, socket: &str| FetchPolicy::for_page(u(page), None).check_web_socket(&u(socket)).map(|u| u.to_string());
     assert_eq!(check("https://a.test/", "ws://b.test/"), Err(Denial::MixedContent));
     assert_eq!(check("https://a.test/", "ws://10.0.0.1/"), Err(Denial::MixedContent));
+    assert_eq!(check("https://a.test/", "ws://printer.local/"), Err(Denial::MixedContent));
+    // A frame with an http URL is held to the https page around it.
+    let framed = FetchPolicy::for_page(u("http://b.test/"), None).held_to(Some(u("https://a.test/")));
+    assert_eq!(framed.check_web_socket(&u("ws://b.test/")), Err(Denial::MixedContent));
     assert_eq!(check("https://a.test/", "wss://b.test/x"), Ok("https://b.test/x".into()));
     assert_eq!(check("https://a.test/", "ws://127.0.0.1:81/"), Ok("http://127.0.0.1:81/".into()));
     assert_eq!(check("https://a.test/", "ws://localhost:81/"), Ok("http://localhost:81/".into()));

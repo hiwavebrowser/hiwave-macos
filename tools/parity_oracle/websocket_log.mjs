@@ -137,7 +137,10 @@ for (const s of [a, b]) { s.on('upgrade', upgrade); await new Promise((r) => s.l
 const port = a.address().port, far = b.address().port;
 const origin = `http://127.0.0.1:${port}`;
 
-const browser = await chromium.launch({ executablePath: process.env.PARITY_CHROME_PATH });
+// Nothing but this file's own servers is reached: every other name and address is "not found".
+const browser = await chromium.launch({ executablePath: process.env.PARITY_CHROME_PATH, timeout: 60000,
+  args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'] });
+setTimeout(async () => { console.error('took more than 6 minutes'); await browser.close(); process.exit(1); }, 360000).unref();
 const page = await browser.newPage();
 await page.goto(origin + '/');
 
@@ -276,7 +279,7 @@ const secureRun = async (p, u) => {
     await new Promise((r) => setTimeout(r, 400)); return [...log, ...v];
   }, u);
 };
-for (const u of ['ws://a.test/', 'http://a.test/', `ws://127.0.0.1:${port}/ws?n=mixed-loopback`, `ws://localhost:${port}/ws?n=mixed-localhost`, 'ws://10.0.0.1/']) out.secure[u.replace(String(port), 'PORT')] = await secureRun('', u);
+for (const u of ['ws://a.test/', 'http://a.test/', `ws://127.0.0.1:${port}/ws?n=mixed-loopback`, `ws://localhost:${port}/ws?n=mixed-localhost`, 'ws://10.0.0.1/', 'ws://192.168.1.1/', 'ws://172.16.0.1/', 'ws://172.32.0.1/', 'ws://169.254.1.1/', 'ws://[fd00::1]/', 'ws://[fe80::1]/', 'ws://printer.local/']) out.secure[u.replace(String(port), 'PORT')] = await secureRun('', u);
 for (const p of ["'self'", '*', 'https:', 'wss:', 'ws:', 'http:', 'page.test', 'https://page.test', 'http://page.test', 'wss://page.test', '*.test', 'other.test']) out.secure[`csp ${p}`] = await secureRun(p, 'wss://page.test/');
 
 out.wire = wire; out.heads = heads;

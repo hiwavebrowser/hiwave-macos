@@ -25,6 +25,10 @@
     var CONNECTING = 0, OPEN = 1, CLOSING = 2, CLOSED = 3;
     var TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/, LOOPBACK = /^(127(\.\d+){3}|\[::1\]|(.*\.)?localhost\.?)$/i;
 
+    // Hosts on the user's own network, by their name alone: Chrome 148 makes the socket and then fails it (here
+    // the network side refuses it), where for any other host the constructor throws.
+    var PRIVATE = /^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)[\d.]+$|^\[(f[cd]..|fe[89ab].):|\.local\.?$/i;
+
     // The sockets that are not over, by the host's id: an open one is heard whether the page still holds it or not.
     var live = create(null);
     var STATES = new WeakMap(), getState = uncurry(WeakMap.prototype.get), setState = uncurry(WeakMap.prototype.set);
@@ -76,7 +80,7 @@
         for (var h = 0; h < href.length; h++) {
             if (href[h] === '#') fail("The URL contains a fragment identifier ('" + slice(href, h + 1) + "'). Fragment identifiers are not allowed in WebSocket URLs.");
         }
-        if (scheme === 'ws:' && g.location.protocol === 'https:' && !test(LOOPBACK, hostnameOf(parsed))) {
+        if (scheme === 'ws:' && g.location.protocol === 'https:' && !test(LOOPBACK, hostnameOf(parsed)) && !test(PRIVATE, hostnameOf(parsed))) {
             fail('An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.', 'SecurityError');
         }
         var seen = create(null), joined = '';

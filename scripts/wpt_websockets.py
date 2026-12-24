@@ -5,7 +5,7 @@
   PARITY_CHROME_PATH=... wpt_websockets.py --root <WPT checkout> --chrome --output chrome.jsonl
   wpt_websockets.py --summary chrome.jsonl rk.jsonl
 
-The checkout needs websockets/, resources/, common/ and tools/third_party/pywebsocket3/ at the pin in
+The checkout needs websockets/, resources/, common/, tools/third_party/pywebsocket3/ and tools/third_party/six/ at the pin in
 trench/wpt/MANIFEST.json. Not run: wss: and h2 variants (they need a certificate), https and worker pages,
 WebSocketStream, and what wptserve's Python handlers answer (those pages fail in both browsers).
 """
@@ -97,20 +97,21 @@ def free_port():
 
 def run(args):
     root = args.root.resolve(strict=True)
-    third_party = root / "tools" / "third_party" / "pywebsocket3"
+    third_party = root / "tools" / "third_party"
     port = free_port()
-    env = {**os.environ, "PYTHONPATH": str(third_party)}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(str(third_party / name) for name in ("pywebsocket3", "six"))}
+    said = args.output.with_suffix(".server.log")
     # Its directory is not on sys.path first: it has modules named like the standard library's.
     sockets = subprocess.Popen([sys.executable, "-m", "pywebsocket3.standalone", "-p", str(port), "-H", "127.0.0.1", "-d", str(root / "websockets" / "handlers"),
                                 "-w", str(root / "websockets" / "handlers"), "--log-level", "error"], env=env, cwd=str(root),
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               stdout=subprocess.DEVNULL, stderr=said.open("wb"))
     try:
         for _ in range(100):
             with socket.socket() as s:
                 if s.connect_ex(("127.0.0.1", port)) == 0:
                     break
             if sockets.poll() is not None:
-                raise SystemExit(f"the socket server ended with {sockets.returncode}")
+                raise SystemExit(f"the socket server ended with {sockets.returncode}:\n{said.read_text(errors='replace')[-800:]}")
             time.sleep(0.1)
         Server.ports = {"ws": port}
         with ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Server, directory=str(root))) as server:
@@ -120,12 +121,14 @@ def run(args):
             with args.output.open("w", encoding="utf-8") as output:
                 for page in wanted:
                     url = f"http://127.0.0.1:{server.server_port}/{quote(page)}?default"
+                    limit = args.timeout + 5
                     if args.chrome:
+                        limit = args.timeout * 2 + 30  # it ends by itself and closes Chrome; it is not killed over it
                         from wpt_chrome import page_command
                         command = page_command(url, args.timeout)
                     else:
                         command = [args.host.resolve(strict=True), "--wpt", "--url", url, "--timeout-ms", str(args.timeout * 1000)]
-                    print(json.dumps(run_page(command, page, args.timeout + 5), ensure_ascii=False), file=output, flush=True)
+                    print(json.dumps(run_page(command, page, limit), ensure_ascii=False), file=output, flush=True)
             server.shutdown()
     finally:
         sockets.terminate()

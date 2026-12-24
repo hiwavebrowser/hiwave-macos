@@ -101,10 +101,12 @@ fn the_constructor() {
 fn a_secure_page_opens_no_plain_socket_but_to_its_own_computer() {
     let b = page_at("https://a.example/");
     let refused = "SecurityError: Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.";
-    for url in ["ws://b.test/", "http://b.test/", "ws://10.0.0.1/", "ws://localhost.b.test/", "ws://127.0.0.1.b.test/"] {
+    for url in ["ws://b.test/", "http://b.test/", "ws://localhost.b.test/", "ws://127.0.0.1.b.test/", "ws://172.32.0.1/", "ws://10.b.test/", "ws://local.b.test/", "ws://[fc::1]/"] {
         assert_eq!(attempt(&b, &format!("new WebSocket('{url}')")), refused, "{url}");
     }
-    for url in ["wss://b.test/", "ws://127.0.0.1:81/", "ws://localhost:81/", "ws://[::1]:81/"] {
+    for url in ["wss://b.test/", "ws://127.0.0.1:81/", "ws://localhost:81/", "ws://[::1]:81/",
+        // These the network side refuses (`what_never_reaches_the_network` in rustkit-net): `error`, then `close`.
+        "ws://10.0.0.1/", "ws://192.168.1.1/", "ws://172.16.0.1/", "ws://169.254.1.1/", "ws://printer.local/", "ws://[fd00::1]/"] {
         assert_eq!(attempt(&b, &format!("new WebSocket('{url}').url")), url);
     }
 }
