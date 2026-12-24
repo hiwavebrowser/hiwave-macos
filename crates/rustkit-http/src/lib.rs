@@ -644,7 +644,9 @@ impl Client {
         stream: tokio::net::TcpStream,
     ) -> Result<(tokio_rustls::client::TlsStream<tokio::net::TcpStream>, NegotiatedProtocol), HttpError>
     {
-        let server_name = ServerName::try_from(host.to_string())
+        // A URL writes an IPv6 address in brackets; the certificate check takes the address alone.
+        let name = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+        let server_name = ServerName::try_from(name.to_string())
             .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
 
         let tls_stream = self
