@@ -1110,6 +1110,9 @@ mod svg_custom_props_memo_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_gradient_fill_tests.rs"]
 mod svg_gradient_fill_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_edges_tests.rs"]
+mod svg_edges_tests;
 #[cfg(test)]
 #[path = "tests/block_in_inline_tests.rs"]
 mod block_in_inline_tests;
