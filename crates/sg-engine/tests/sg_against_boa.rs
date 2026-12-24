@@ -1,4 +1,6 @@
-//! The in-tree engine against the Boa fork: written programs, then generated ones. Every program must run on both.
+//! The in-tree engine against what Chrome for Testing 148.0.7778.216 printed for the same programs, recorded in
+//! `tests/chrome148/` by `tools/sg/oracle/record.py`: written programs, then generated ones. The Boa fork is still
+//! the measure of what must stop, and of generated programs nobody recorded.
 //! Run by `cargo test -p sg-engine --test sg_against_boa`.
 use sg_engine::{BoaEngine, Engine, SgEngine};
 
@@ -516,7 +518,7 @@ const BUILTINS: &[&str] = &[
     "var words = ['pear', 'fig', 'apple', 'kiwi', 'fig']; var counts = {}; words.forEach(function(w) { counts[w] = (counts[w] || 0) + 1; }); var keys = Object.keys(counts).sort(); \
      print(keys.join(), keys.map(function(k) { return k + '=' + counts[k]; }).join('&'), Object.entries(counts).filter(function(e) { return e[1] > 1; })[0][0], Object.values(counts).reduce(function(a, b) { return a + b; }), \
      words.indexOf('fig'), words.lastIndexOf('fig'), words.slice().sort(function(a, b) { return a.length - b.length; }).join());",
-    // The names every built object owns are the fork's, whether built or only marked.
+    // The names every built object owns, whether built or only marked.
     "function names(label, o) { print(label + ': ' + Object.getOwnPropertyNames(o).sort().join()); } names('Object', Object); names('Object.prototype', Object.prototype); \
      names('Function.prototype', Function.prototype); names('Error.prototype', Error.prototype); names('TypeError', TypeError); names('TypeError.prototype', TypeError.prototype); \
      names('RangeError', RangeError); names('EvalError.prototype', EvalError.prototype); names('Array', Array); names('Array.prototype', Array.prototype); names('fn', function f(a, b) {}); \
@@ -631,7 +633,7 @@ fn a_var_named_arguments_beside_a_default_answers_as_v8_does() {
 }
 
 /// `for (key in object)`: the keys and their order, what a change during the loop does, what the key is given to,
-/// and leaving early. The loop follows the language's own iterator, as the fork does.
+/// and leaving early. Where the language leaves the loop open, it goes as V8's does.
 const FOR_IN: &[&str] = &[
     // The keys, in order: indices, then names as added; then each prototype's that nothing nearer has.
     "var o = {b: 1, a: 2, 1: 'x', 0: 'y'}; var s = []; for (var k in o) s.push(k + ':' + typeof k); print(s);",
@@ -1213,9 +1215,9 @@ macro_rules! listing {
 }
 
 /// The order an object's properties come in: every built-in object's own names, the global object's (the built-in
-/// globals, then `print`, then the program's functions and its `var`s as written), and what `for-in` and
-/// `Object.keys` make of a built-in property turned enumerable. The order is the fork's; Chrome keeps a function's
-/// `length` and `name` first where the fork has them last.
+/// globals, then `print`, then the program's functions and `var`s as written), and what `for-in` and `Object.keys`
+/// make of a built-in property turned enumerable. The order is V8's: a function's `length` and `name` come first,
+/// and a prototype's `constructor` before its methods.
 const NAMES: &[&str] = &[
     "print(Object.getOwnPropertyNames(Object).join(' '));",
     "print(Object.getOwnPropertyNames(Object.prototype).join(' '));",
@@ -1261,9 +1263,7 @@ fn names_come_in_the_order_chrome_gives_them() {
     as_chrome("NAMES", NAMES.iter().map(|p| (*p).to_owned()).collect());
 }
 
-/// `Math` and `Boolean`. The numbers are the fork's: where a function is approximated (`sin`, `pow`, `atan2`, ...)
-/// Chrome for Testing 148.0.7778.216 gives a different last digit for 32 of the values here, and it lists the names
-/// of `Math` and of `Boolean.prototype` in another order.
+/// `Math` and `Boolean`: what they are, how arguments are taken, and the functions whose answers are exact.
 const MATH_AND_BOOLEAN: &[&str] = &[
     // Math: no argument, one, and more than two. (The tables of every function are in `MATH_DIGITS`.)
     "print(Math.max(), Math.min(), Math.hypot(), Math.hypot(3), Math.hypot(-3), Math.hypot(3, 4, 12), Math.hypot(NaN, Infinity), Math.hypot(Infinity, NaN), Math.hypot(1e200, 1e200), Math.hypot(1, 1, 1, 1), Math.max(1, 3, 2), Math.min(1, -3, 2), Math.max(1, NaN, 3), Math.min(NaN), 1 / Math.max(-0, 0), 1 / Math.max(0, -0), 1 / Math.min(0, -0), 1 / Math.min(-0, -0), Math.pow(2, 0.5), Math.pow(-8, 1 / 3), Math.pow(2, -1074), Math.pow(10, 308), Math.pow(10, 309), Math.pow(-2, 3), Math.pow(NaN, 0), Math.pow(1, NaN), Math.pow(-1, Infinity), Math.pow(0, -1), 1 / Math.pow(-0, 3), Math.pow(-0, -3), Math.imul(0xffffffff, 5), Math.imul(2, 2147483648.5), Math.clz32(-1), Math.clz32(0.9), Math.clz32(4294967297));",

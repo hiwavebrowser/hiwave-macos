@@ -86,29 +86,38 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
             }
             f.lexical_decls(script.statements(), s);
         })?;
-        // The global object gets the functions first and then the `var`s, each in the order written: a program can
-        // list them.
-        let functions = last_functions(var_scoped_declarations(&script))?;
-        for d in &functions {
-            let r = f.temp()?;
-            f.closure_of(d, r)?;
-            if strict {
+        if strict {
+            for d in &last_functions(var_scoped_declarations(&script))? {
+                let r = f.temp()?;
+                f.closure_of(d, r)?;
                 f.initialise(d.name().sym(), r)?;
-            } else {
-                let name = f.name(d.name().sym())?;
-                f.asm.emit(Op::DeclareFunction { name, a: r });
+                f.free(r);
             }
-            f.free(r);
-        }
-        if !strict {
-            let mut seen: HashSet<Sym> = functions.iter().map(|d| d.name().sym()).collect();
+        } else {
+            // The global object gets each declaration as it is written, a `var` or a function, one at a time: a
+            // program can list the names, and one that cannot be declared leaves the earlier ones declared. A name
+            // keeps the place of its first declaration and ends as its last function.
+            let mut declared = HashSet::new();
             for d in var_scoped_declarations(&script) {
-                let VarScopedDeclaration::VariableDeclaration(d) = d else { continue };
-                for name in bound_names(&d) {
-                    if seen.insert(name) {
-                        let name = f.name(name)?;
-                        f.asm.emit(Op::DeclareVar { name });
+                match d {
+                    VarScopedDeclaration::VariableDeclaration(d) => {
+                        for name in bound_names(&d) {
+                            if declared.insert(name) {
+                                let name = f.name(name)?;
+                                f.asm.emit(Op::DeclareVar { name });
+                            }
+                        }
                     }
+                    VarScopedDeclaration::FunctionDeclaration(d) => {
+                        declared.insert(d.name().sym());
+                        let r = f.temp()?;
+                        f.closure_of(&d, r)?;
+                        let name = f.name(d.name().sym())?;
+                        f.asm.emit(Op::DeclareFunction { name, a: r });
+                        f.free(r);
+                    }
+                    VarScopedDeclaration::GeneratorDeclaration(_) => return unsupported("generator"),
+                    _ => return unsupported("async function"),
                 }
             }
         }

@@ -1,5 +1,5 @@
 //! `Error`, the other error constructors, and `Error.prototype`.
-use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
+use crate::{built, constructor, kept, lacking, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, NativeFn, Scope, Store};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -16,18 +16,20 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     for (i, kind) in ErrorKind::ALL.into_iter().enumerate() {
         let each = cx.child();
         let proto = each.at(intrinsic::ERROR_PROTO + i);
-        // V8's own two, which go with the `stack` it gives every error.
-        let statics = if i == 0 { vec![built("isError", 1, is_error::<S>), lacking("captureStackTrace"), lacking("stackTraceLimit")] } else { Vec::new() };
+        // `captureStackTrace` and `stackTraceLimit` are V8's own, and go with the `stack` it gives every error.
+        let statics = if i == 0 { vec![lacking("captureStackTrace"), built("isError", 1, is_error::<S>), lacking("stackTraceLimit")] } else { Vec::new() };
         let f = constructor(&each, kind.name(), 1, constructors[i], proto, &statics)?;
         each.keep(kept::ERROR + i, f);
+        // The realm gave the prototype its `name` and `message` before there was a constructor to come first.
+        link(&each, proto, f)?;
+        each.move_last(proto, names::NAME)?;
+        each.move_last(proto, names::MESSAGE)?;
         if i == 0 {
-            // The fork's errors have a `stack`; nothing here records one.
-            members(&each, proto, &[built("toString", 0, to_string::<S>), lacking("stack")])?;
+            members(&each, proto, &[built("toString", 0, to_string::<S>)])?;
         } else {
             // The other constructors inherit from `Error` itself.
             each.set_proto(f, each.at(kept::ERROR));
         }
-        link(&each, proto, f)?;
     }
     Ok(())
 }
@@ -40,7 +42,16 @@ fn is_error<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// The constructor of kind `KIND` in `ErrorKind::ALL`, called with or without `new`.
 fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let error = create_from(cx, &args, intrinsic::ERROR_PROTO + KIND, Class::Error, 0)?;
+    // The prototype is the `prototype` of what `new` was applied to when that is an object, and this kind's own
+    // otherwise (`OrdinaryCreateFromConstructor`).
+    let mut proto = cx.at(intrinsic::ERROR_PROTO + KIND);
+    if let Some(target) = args.new_target() {
+        let own = cx.get(target, names::PROTOTYPE)?;
+        if cx.is_object(own) {
+            proto = own;
+        }
+    }
+    let error = cx.error_object(proto)?;
     let message = args.get(0);
     if !cx.is_undefined(message) {
         let message = cx.to_string(message)?;
