@@ -411,7 +411,13 @@ mod imp {
 
     extern "C" {
         static kCGFontVariationAxisName: CFStringRef;
+        static kCGFontVariationAxisMinValue: CFStringRef;
+        static kCGFontVariationAxisDefaultValue: CFStringRef;
+        static kCGFontVariationAxisMaxValue: CFStringRef;
     }
+
+    /// The instances a face keeps; a page animating `font-weight` asks for hundreds.
+    const MAX_INSTANCES: usize = 32;
 
     /// A variable font's weight axis. Core Graphics sets an axis by its name, which is the font's
     /// own choice of word; the font's `fvar` table says which of the axes has the tag `wght`.
@@ -435,14 +441,29 @@ mod imp {
             let fixed = |at: usize| super::be32(fvar, at).map(|v| v as i32 as f32 / 65536.0);
             let at = first + index * size;
             let (low, default, high) = (fixed(at + 4)?, fixed(at + 8)?, fixed(at + 12)?);
-            // Core Graphics lists the axes in the table's order.
+            // Core Graphics lists the axes in the table's order; the limits say it is the same axis.
             let axes = font.copy_variation_axes()?;
             if axes.len() as usize != count || !(low <= default && default <= high) {
                 return None;
             }
-            // SAFETY: a constant string Core Graphics exports.
-            let key = unsafe { CFString::wrap_under_get_rule(kCGFontVariationAxisName) };
-            let name = axes.get(index as isize)?.find(&key)?.downcast::<CFString>()?;
+            let axis = axes.get(index as isize)?;
+            // SAFETY: constant strings Core Graphics exports.
+            let [name, min, mid, max] = unsafe {
+                [
+                    kCGFontVariationAxisName,
+                    kCGFontVariationAxisMinValue,
+                    kCGFontVariationAxisDefaultValue,
+                    kCGFontVariationAxisMaxValue,
+                ]
+                .map(|key| CFString::wrap_under_get_rule(key))
+            };
+            for (key, value) in [(min, low), (mid, default), (max, high)] {
+                let listed = axis.find(&key)?.downcast::<CFNumber>()?.to_f32()?;
+                if (listed - value).abs() > 0.01 {
+                    return None;
+                }
+            }
+            let name = axis.find(&name)?.downcast::<CFString>()?;
             Some(WeightAxis { name, low, default, high, instances: RefCell::default() })
         }
     }
@@ -474,6 +495,9 @@ mod imp {
         fn font(&self, weight: u16) -> CGFont {
             let Some((axis, value)) = self.axis_value(weight) else { return self.cgfont.clone() };
             let mut instances = axis.instances.borrow_mut();
+            if instances.len() >= MAX_INSTANCES && !instances.contains_key(&value.to_bits()) {
+                instances.clear();
+            }
             let instance = instances.entry(value.to_bits()).or_insert_with(|| {
                 let set = CFDictionary::from_CFType_pairs(&[(axis.name.clone(), CFNumber::from(value))]);
                 self.cgfont.create_copy_from_variations(&set).unwrap_or_else(|()| self.cgfont.clone())
