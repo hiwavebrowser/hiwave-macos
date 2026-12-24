@@ -120,7 +120,7 @@ fn font_axes_stand_where_chrome_puts_them() {
     let rules: Vec<rustkit_css::FontFaceRule> =
         engine.extract_stylesheets(&document).iter().flat_map(|s| s.font_face_rules()).collect();
     assert_eq!(rules.len(), 9);
-    engine.load_local_web_fonts_from(None, &rules);
+    engine.load_local_web_fonts_from(&rustkit_layout::TopLevelSite::opaque(), None, &rules);
     engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
     let mut layout = engine.build_layout_from_document(&document, &[]);
     layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 600.0), ..Default::default() });
