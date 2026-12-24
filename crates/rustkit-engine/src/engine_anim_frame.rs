@@ -786,8 +786,10 @@ impl Engine {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
 
-        // Render
-        if self.views.get(&id).is_some_and(|view| !view.paint_held) {
+        // Render, unless the load holds the first paint for fonts this text wants.
+        let held = self.views.get(&id).is_some_and(|view| view.paint_held);
+        if !(held && self.wants_web_fonts(id)) {
+            self.release_paint(id);
             self.render(id)?;
         }
 

@@ -3740,6 +3740,14 @@ impl TextShaper {
         stretch: FontStretch,
         size: f32,
     ) -> Result<ShapedRun, TextError> {
+        // No face is drawn from here, but the text asks for the web fonts it would use.
+        if !Self::system_faces_only(font_chain) {
+            for c in text.chars() {
+                let _probe = rustkit_text::webfonts::ProbeScope::for_text(c.encode_utf8(&mut [0; 4]));
+                let italic = style == FontStyle::Italic;
+                font_chain.all_families().find(|f| rustkit_text::webfonts::face_id(f, weight.0, italic) != 0);
+            }
+        }
         // Simplified shaping for other platforms
         let avg_char_width = size * 0.5;
         let mut glyphs = Vec::with_capacity(text.len());

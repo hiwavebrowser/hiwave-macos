@@ -87,7 +87,7 @@ fn sorted(mut lines: Vec<String>) -> Vec<String> {
 
 #[test]
 fn every_kind_of_resource_is_a_request_with_one_outcome() {
-    let page = r#"<html><head><link rel="stylesheet" href="/a.css"></head><body>
+    let page = r#"<html><head><link rel="stylesheet" href="/a.css"></head><body>text
 <img src="/pic.png">
 <script src="/app.js"></script>
 <script type="module" src="/m.js"></script>

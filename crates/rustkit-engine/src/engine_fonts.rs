@@ -370,6 +370,13 @@ impl Engine {
         }
     }
 
+    /// Whether the view's text asked for a file that this document has not asked for yet.
+    pub(crate) fn wants_web_fonts(&self, id: EngineViewId) -> bool {
+        self.views.get(&id).is_some_and(|view| {
+            view.lay.font_faces.borrow().wanted(&self.lctx.font_loader).any(|key| !view.fonts_asked.contains(key))
+        })
+    }
+
     /// The files the view's text asked for that this document has not asked for yet, and their URLs.
     /// Each is handed out once: a file that is out, or that failed, is not fetched again.
     fn take_wanted_web_fonts(&mut self, id: EngineViewId) -> Vec<(rustkit_layout::FontCacheKey, Url)> {
