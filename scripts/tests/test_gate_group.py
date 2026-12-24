@@ -625,7 +625,18 @@ class Red(Bed):
             self.assertEqual(posts, [])
             with mock.patch.object(smoke, "cover_reason", lambda: ""):
                 self.assertEqual(smoke.run_window(*args), 1)
-            self.assertEqual(posts[-1][0], "failure")
+                self.assertEqual(posts[-1][0], "failure")
+                # nothing in the way, but somebody at the machine: the failure is said, not waited away
+                with mock.patch("runner.hid_idle_s", lambda: 5), mock.patch.object(smoke, "wait_for", lambda *a: self.fail("it waited")), \
+                        mock.patch.object(smoke.subprocess, "Popen", lambda *a, **k: self.fail("the driver started")), \
+                        mock.patch.object(smoke, "known_checks", lambda wt, c: (c, [])):
+                    self.assertEqual(smoke.run_window(*args[:4], ["a1"], *args[5:]), 1)
+                self.assertEqual(posts[-1], ("failure", "window tests macos_a; then stopped: the machine is in use"))
+            # they passed, and somebody is at the machine for the whole wait: the phase goes back to the queue
+            with mock.patch.object(smoke, "run", lambda *a: (0, 1)), mock.patch.object(smoke.parse, "window_test_faults", lambda *a: []), \
+                    mock.patch("runner.hid_idle_s", lambda: 5), mock.patch.object(smoke, "wait_for", mock.Mock(side_effect=smoke.Deadline("in use"))):
+                (self.out / "logs/window-test-0.log").write_text("")
+                self.assertRaisesRegex(smoke.Covered, "in use", smoke.run_window, *args[:4], ["a1"], *args[5:])
 
     def test_nobody_is_judged_when_no_single_member_explains_it(self):
         for broken, then, why in (({"m::b": {"1.rs", "3.rs"}}, None, "no single member fails it"), ({"m::b": set()}, None, "fails on develop too"),

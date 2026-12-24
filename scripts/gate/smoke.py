@@ -832,10 +832,10 @@ def window(a) -> int:
             locked = False
             store.lock.rmdir()
     except Covered as e:
-        st["covered"] = st.get("covered", 0) + 1
+        st["covered"], st["seen"] = st.get("covered", 0) + 1, st.get("seen") or "seen before that" in str(e)
         save(out, st)
         if st["covered"] > COVER_TRIES:
-            post(sha, "failure", "held, no check failed: %s (%d times)" % (e, COVER_TRIES), a.post)
+            post(sha, "failure", "held%s: %s (%d times)" % ("" if st["seen"] else ", no check failed", e, COVER_TRIES), a.post)
             return 3
         post(sha, "pending", "waiting: %s" % e, a.post)
         a.pr = st["pr"]
@@ -876,6 +876,9 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
     if failed and (why := cover_reason()):   # one came up while they ran: that is not the PR's failure
         raise Covered("%s; seen before that: %s" % (why, "; ".join(failed)))
     if checks and st.get("window_tests") and hid_idle_s() < HID_IDLE_S:   # the driver's own guard asks for 30 s only
+        if failed:   # a result, whoever is at the machine now: said at once, the driver's checks not run
+            post(sha, "failure", "%s; then stopped: the machine is in use" % "; ".join(failed), a.post)
+            return 1
         try:
             wait_for(lambda: "HID idle < %d s" % HID_IDLE_S if hid_idle_s() < HID_IDLE_S else "", "machine in use", time.time() + 600)
         except Deadline as e:

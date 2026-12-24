@@ -276,7 +276,9 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
         lines.append("")
     judge = judge_lines(times)
     if judge:
-        lines += ["## To judge by hand", "", "Then `tip.py accept %d --by <the comment's URL>` makes this run the next base." % info["number"], ""]
+        lines += ["## To judge by hand", ""]
+        if done:   # accept refuses any other run
+            lines += ["Then `tip.py accept %d --by <the comment's URL>` makes this run the next base." % info["number"], ""]
         lines += ["- " + l for l in judge] + [""]
     lines += ["## Landings", ""] + ["- " + l for l in info["landings"]] + ["", "Run dir: %s" % run.name, ""]
     return "\n".join(lines)

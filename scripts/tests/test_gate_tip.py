@@ -302,6 +302,11 @@ class Verdict(unittest.TestCase):
         self.assertIn("Of the other stages, none is red.", fine)
         self.assertNotIn("stopped before its stages ran", fine)
         self.assertIn("## RED test262", bad)
+        with tempfile.TemporaryDirectory() as d:   # a finding to judge is shown, but such a run cannot be accepted
+            (Path(d) / "times.txt").write_text(self.HELD + "\nNOTE-JUDGE A/B google: MOVER\n")
+            text = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+        self.assertIn("NOTE-JUDGE A/B google", text)
+        self.assertNotIn("tip.py accept", text)
 
     def test_a_failed_check_in_a_tip_runs_real_window_is_red(self):
         body = Path(stages.__file__).read_text()
