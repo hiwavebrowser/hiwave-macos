@@ -229,6 +229,38 @@ fn a_late_restore_protects_http_only_and_secure_cookies() {
     assert_eq!(changes, [], "the file already matches");
 }
 
+/// COOKIE-LOCK: a late restore ends as if the saved cookie had been there from the start, whatever a server and a
+/// script set or deleted over http and https meanwhile.
+#[test]
+fn a_late_restore_ends_as_an_early_one() {
+    let writes: Vec<_> = ["http", "https"]
+        .iter()
+        .flat_map(|scheme| [CookieSource::Http, CookieSource::Script].map(|source| (*scheme, source)))
+        .flat_map(|(scheme, source)| [false, true].map(|delete| (scheme, source, delete)))
+        .collect();
+    let mut different = Vec::new();
+    for case in 0..4 * 8usize.pow(3) {
+        let (secure, http_only) = (case & 1 != 0, case & 2 != 0);
+        let steps = [case / 4 % 8, case / 32 % 8, case / 256].map(|i| writes[i]);
+        let saved = PersistentCookie { secure, http_only, ..kept("a", "saved", hour(), 1) };
+        let (early, late) = (CookieJar::new(), CookieJar::new());
+        early.restore(vec![saved.clone()]);
+        late.await_saved();
+        for (i, (scheme, source, delete)) in steps.iter().enumerate() {
+            let set = if *delete { "a=; Max-Age=0".to_string() } else { format!("a={i}; Max-Age=3600") };
+            for jar in [&early, &late] {
+                jar.set(&url(&format!("{scheme}://example.com/")), &set, *source, SiteAccess::SameSite);
+            }
+        }
+        restored_late(&late, vec![saved]);
+        let [early, late] = [early, late].map(|jar| jar.header_for(&url("https://example.com/"), false, SiteAccess::SameSite));
+        if early != late {
+            different.push(format!("secure {secure}, http_only {http_only}, {steps:?}: early {early:?}, late {late:?}"));
+        }
+    }
+    assert!(different.is_empty(), "{} differ, the first: {:#?}", different.len(), &different[..different.len().min(5)]);
+}
+
 /// COOKIE-LOCK: clearing cookies before the saved ones could be read clears those too.
 #[test]
 fn a_clear_before_a_late_restore_leaves_no_saved_cookie() {
