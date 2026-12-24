@@ -179,6 +179,12 @@ fn step(n: usize) {
     let _ = n;
 }
 
+fn sorted(attrs: &[(String, String)]) -> Vec<&(String, String)> {
+    let mut sorted: Vec<_> = attrs.iter().collect();
+    sorted.sort_unstable();
+    sorted
+}
+
 fn is_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{c}' | '\r' | ' ')
 }
@@ -768,10 +774,9 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     fn push_formatting(&mut self, tag: Tag) {
         let name = tag.name.clone();
-        let mut attrs = tag.attrs.clone().into_vec();
+        let attrs = tag.attrs.clone().into_vec();
         let element = self.insert_html(tag);
-        attrs.sort_unstable();
-        let hash = self.hasher.hash_one((&name, &attrs));
+        let hash = self.hasher.hash_one((&name, sorted(&attrs)));
         let bytes: usize = attrs.iter().map(|(n, v)| n.len() + v.len()).sum();
         let weight = 1 + attrs.len() + bytes / 64;
         // The Noah's Ark clause: at most three alike after the last marker.
@@ -782,7 +787,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             let Formatting::Element(entry) = entry else { break };
             listed += 1;
             first = Some(i);
-            if entry.hash == hash && entry.name == name && entry.attrs == attrs {
+            if entry.hash == hash && entry.name == name && sorted(&entry.attrs) == sorted(&attrs) {
                 alike += 1;
                 third = Some(i);
             }
@@ -926,7 +931,7 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     /// One pass of the agency's outer loop, for the formatting element at
     /// `element_at` with a special element above it.
-    fn adopt(&mut self, formatting: usize, element_at: usize) -> bool {
+    fn adopt(&mut self, mut formatting: usize, element_at: usize) -> bool {
         let mut above = self.open.above(element_at);
         while let Some(at) = above.filter(|at| self.open.get(*at).is_some_and(|e| !e.has(class::SPECIAL))) {
             step(1);
@@ -958,9 +963,8 @@ impl<S: TreeSink> TreeBuilder<S> {
             let (Some(i), Some((name, attrs))) = (listed, copy) else {
                 if let Some(i) = listed {
                     self.unlist(i);
-                    if i < bookmark {
-                        bookmark -= 1;
-                    }
+                    bookmark -= usize::from(i < bookmark);
+                    formatting -= usize::from(i < formatting);
                 }
                 self.close(at);
                 continue;
@@ -1004,9 +1008,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             entry.node = clone;
         }
         let entry = self.active.remove(formatting);
-        if formatting < bookmark {
-            bookmark -= 1;
-        }
+        bookmark -= usize::from(formatting < bookmark);
         self.active.insert(bookmark.min(self.active.len()), entry);
         true
     }

@@ -344,3 +344,18 @@ fn cdata_and_search_as_chrome_148() {
     assert_eq!(body_of("<a><search>x</a>y"), "a(search(\"x\")),\"y\"");
     assert_eq!(support::fragment("<input><option>", "select").brief(), "input,option");
 }
+
+/// The copy of a formatting element has its attributes in the source's order.
+#[test]
+fn a_copied_formatting_element_keeps_the_order_of_its_attributes() {
+    let tree = support::document("<p><b z=1 a=2 m=3>x</p>y");
+    let orders: Vec<Vec<&str>> = tree
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.kind {
+            support::Kind::Element(name, _, attrs) if name == "b" => Some(attrs.iter().map(|a| a.0.as_str()).collect()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(orders, [["z", "a", "m"], ["z", "a", "m"]]);
+}
