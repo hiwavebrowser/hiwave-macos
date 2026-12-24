@@ -2564,11 +2564,13 @@ impl JsRuntime {
             // frame tree keeps its own entry points.
             let host = self.entered_host();
             let host = boa_engine::JsValue::from(host);
-            let strings = boa_engine::object::builtins::JsArray::from_iter(
-                args.iter().map(|a| boa_engine::JsValue::from(boa_engine::JsString::from(*a))),
-                &mut self.context,
-            );
-            let result = function.call(&boa_engine::JsValue::undefined(), &[host, strings.into()], &mut self.context);
+            // No array for a body without values: an idle page makes several of these calls a turn.
+            let mut call_args = vec![host];
+            if !args.is_empty() {
+                let strings = args.iter().map(|a| boa_engine::JsValue::from(boa_engine::JsString::from(*a)));
+                call_args.push(boa_engine::object::builtins::JsArray::from_iter(strings, &mut self.context).into());
+            }
+            let result = function.call(&boa_engine::JsValue::undefined(), &call_args, &mut self.context);
             self.arm(armed);
             match result {
                 Ok(value) => Ok(self.convert_boa_value(&value)),
