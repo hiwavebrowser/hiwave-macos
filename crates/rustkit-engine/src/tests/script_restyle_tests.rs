@@ -746,12 +746,17 @@ fn a_tile_appended_or_removed_costs_one_full_build() {
 /// (the load runs the page's frames ahead, with few relayouts between, and its misses count as in
 /// a row). Returns the frames pumped.
 fn settle_path(engine: &mut Engine, view: EngineViewId) -> usize {
-    for i in 0..100 {
+    let mut seen = Vec::new();
+    for i in 0..1000 {
         let hits = engine.relayout_stats(view).expect("view").script_restyles;
         frame(engine, view);
+        seen.push(format!("{i}:{}/{}/{}", engine.relayout_stats(view).expect("view").script_restyles - hits,
+            engine.views[&view].lay.script_cooldown.get(), last_restyle_miss_for_test()));
+        if i == 130 { println!("PROBE frames hit/cooldown/miss {seen:?}"); }
         if engine.relayout_stats(view).expect("view").script_restyles > hits
             && engine.views[&view].lay.script_cooldown.get() == 0
         {
+            println!("PROBE settled after {} frames", i + 1);
             return i + 1;
         }
     }

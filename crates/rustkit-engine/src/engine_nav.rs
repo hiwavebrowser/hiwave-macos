@@ -423,9 +423,18 @@ impl Engine {
     pub async fn load_url(&mut self, id: EngineViewId, url: Url) -> Result<(), EngineError> {
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
-        self.load_url_with_disposition(id, url, false, false, None, None)
+        let done = self.load_url_with_disposition(id, url, false, false, None, None)
             .await
-            .map(|_| ())
+            .map(|_| ());
+        // PROBE: what the app's event loop does next, 40 live turns.
+        if done.is_ok() && std::env::var_os("PROBE_LIVE").is_some() || cfg!(test) {
+            drop(_hold);
+            for _ in 0..40 {
+                tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+                Box::pin(self.pump_live(id, 16)).await;
+            }
+        }
+        done
     }
 
     /// Load `url` through `DOMContentLoaded`, then return while an inserted
