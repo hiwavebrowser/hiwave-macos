@@ -492,7 +492,8 @@
     }
     function isDisabled(el) { return el.hasAttribute('disabled'); }
     function isValid(r) {
-        for (var i = 0; i < FLAGS.length; i++) if (r.flags[FLAGS[i]]) return false;
+        var flags = r.flags;
+        for (var i = 0; i < FLAGS.length; i++) if (flags[FLAGS[i]]) return false;
         return true;
     }
 
@@ -505,6 +506,13 @@
         Object.defineProperty(ValidityProto, Symbol.toStringTag, { value: 'ValidityState', configurable: true });
         Object.defineProperty(g, 'ValidityState', { value: ValidityStateCtor, writable: true, configurable: true, enumerable: false });
     }
+
+    // For web_validity.js: a ValidityState over a record's `flags`.
+    __rk.makeValidity = function (record) {
+        var v = Object.create(ValidityProto);
+        validityRecords.set(v, record);
+        return v;
+    };
 
     var proto = ElementInternals.prototype;
     define(proto, 'form', function () {
@@ -527,8 +535,9 @@
     });
     define(proto, 'validationMessage', function () {
         var r = recordOf(this); needAssociated(r, true, 'validationMessage');
-        return !isDisabled(r.el) && !isValid(r) ? r.message : '';
+        return messageNow(r);
     });
+    function messageNow(r) { return !isDisabled(r.el) && !isValid(r) ? r.message : ''; }
     define(proto, 'shadowRoot', function () {
         var r = recordOf(this);
         return shadowHost ? shadowHost.node('root', r.el) || null : null;
@@ -564,8 +573,8 @@
     });
     function invalidEvent(r) {
         var ev;
-        try { ev = __rk.make('Event', 'invalid', { cancelable: true }); __rk.trust(ev); } catch (_) { return; }
-        r.el.dispatchEvent(ev);
+        try { ev = __rk.make('Event', 'invalid', { cancelable: true }); __rk.trust(ev); } catch (_) { return true; }
+        return r.el.dispatchEvent(ev);
     }
     // The body of checkValidity, called by the prototype method and by a form's own check (`customForm`): a
     // form never calls a method a page can replace with an element's internals as `this`.
@@ -581,7 +590,7 @@
     method(proto, 'reportValidity', function reportValidity() {
         var r = recordOf(this); needAssociated(r, false, 'reportValidity');
         if (isDisabled(r.el) || isValid(r)) return true;
-        invalidEvent(r);
+        if (invalidEvent(r)) __rk.validity.show(r.el, function () { return messageNow(r); });
         return false;
     });
     // ARIA defaults: nullable strings, never reflected to the element's own attributes.
@@ -668,10 +677,19 @@
     }
     var customForm = __rk.customForm = {
         checkValidity: function (form) {
+            return customForm.report(form, false);
+        },
+        // With `report`, the first one whose `invalid` event no listener cancelled shows its message.
+        report: function (form, report) {
             var ok = true;
             associatedWith(form).forEach(function (el) {
                 var i = internalsOf.get(el), r = i && records.get(i);
-                if (r && !checkRecord(r)) ok = false;
+                if (!r || isDisabled(el) || isValid(r)) return;
+                ok = false;
+                if (invalidEvent(r) && report) {
+                    report = false;
+                    __rk.validity.show(el, function () { return messageNow(r); });
+                }
             });
             return ok;
         },

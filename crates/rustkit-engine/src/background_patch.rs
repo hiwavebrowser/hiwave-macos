@@ -60,6 +60,7 @@ pub(crate) fn eligible(view: &ViewState) -> bool {
     !view.animation_list_behind
         && view.doc_selection.is_none()
         && view.lay.select_popup.borrow().is_none()
+        && view.lay.validity_bubble.borrow().is_none()
         && !view.lay.container_rules.get()
         && !view.lay.cq_units_seen.get()
         && forced_reuse::animations_refuse(&view.lay).is_none()
