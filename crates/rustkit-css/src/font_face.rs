@@ -40,6 +40,8 @@ pub struct FontFaceRule {
     /// The weight range as declared (`700` is 700 to 700), low end first; `None` when the rule
     /// declares no weight. It bounds a variable font's weight axis.
     pub weights: Option<(u16, u16)>,
+    /// The `font-stretch` range the rule declares, in hundredths of a percent, low end first.
+    pub stretches: Option<(u32, u32)>,
     pub style: FontStyle,
     pub stretch: FontStretch,
     pub unicode_range: Option<String>,
@@ -203,6 +205,37 @@ fn parse_font_face_weights(value: &str) -> Option<(u16, u16)> {
     words.next().is_none().then_some((first.min(second), first.max(second)))
 }
 
+/// `font-stretch`'s keywords and the percentages they stand for.
+const STRETCH_KEYWORDS: [(&str, FontStretch, f32); 9] = [
+    ("ultra-condensed", FontStretch::UltraCondensed, 50.0),
+    ("extra-condensed", FontStretch::ExtraCondensed, 62.5),
+    ("condensed", FontStretch::Condensed, 75.0),
+    ("semi-condensed", FontStretch::SemiCondensed, 87.5),
+    ("normal", FontStretch::Normal, 100.0),
+    ("semi-expanded", FontStretch::SemiExpanded, 112.5),
+    ("expanded", FontStretch::Expanded, 125.0),
+    ("extra-expanded", FontStretch::ExtraExpanded, 150.0),
+    ("ultra-expanded", FontStretch::UltraExpanded, 200.0),
+];
+
+/// A `font-stretch` value (a keyword or a percentage) in percent.
+pub fn font_stretch_percent(value: &str) -> Option<f32> {
+    let value = value.trim().to_ascii_lowercase();
+    match STRETCH_KEYWORDS.iter().find(|(name, ..)| *name == value) {
+        Some((_, _, percent)) => Some(*percent),
+        None => value.strip_suffix('%')?.parse().ok().filter(|p: &f32| p.is_finite() && *p >= 0.0),
+    }
+}
+
+/// The `font-stretch` descriptor, one value or a range, low end first, in hundredths of a percent.
+fn parse_font_face_stretches(value: &str) -> Option<(u32, u32)> {
+    let one = |word: &str| font_stretch_percent(word).map(|p| (p * 100.0).round() as u32);
+    let mut words = value.split_whitespace();
+    let first = one(words.next()?)?;
+    let second = words.next().map_or(Some(first), one)?;
+    words.next().is_none().then_some((first.min(second), first.max(second)))
+}
+
 fn specified(decl: &Declaration) -> Option<&str> {
     match &decl.value {
         PropertyValue::Specified(v) => Some(v.trim()),
@@ -227,6 +260,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
     let mut family: Option<String> = None;
     let mut src: Option<String> = None;
     let mut weights: Option<(u16, u16)> = None;
+    let mut stretches: Option<(u32, u32)> = None;
     let mut style = FontStyle::Normal;
     let mut stretch = FontStretch::Normal;
     let mut unicode_range: Option<String> = None;
@@ -253,18 +287,10 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
                     _ => FontStyle::Normal,
                 }
             }
-            "font-stretch" => {
-                stretch = match value.to_ascii_lowercase().as_str() {
-                    "ultra-condensed" => FontStretch::UltraCondensed,
-                    "extra-condensed" => FontStretch::ExtraCondensed,
-                    "condensed" => FontStretch::Condensed,
-                    "semi-condensed" => FontStretch::SemiCondensed,
-                    "semi-expanded" => FontStretch::SemiExpanded,
-                    "expanded" => FontStretch::Expanded,
-                    "extra-expanded" => FontStretch::ExtraExpanded,
-                    "ultra-expanded" => FontStretch::UltraExpanded,
-                    _ => FontStretch::Normal,
-                }
+            "font-stretch" | "font-width" => {
+                stretches = parse_font_face_stretches(value).or(stretches);
+                let keyword = STRETCH_KEYWORDS.iter().find(|(name, ..)| value.eq_ignore_ascii_case(name));
+                stretch = keyword.map_or(FontStretch::Normal, |(_, keyword, _)| *keyword);
             }
             "unicode-range" => {
                 if !value.is_empty() {
@@ -289,6 +315,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
         src: src?,
         weight: weights.map_or(FontWeight::NORMAL, |(low, _)| FontWeight(low)),
         weights,
+        stretches,
         style,
         stretch,
         unicode_range,

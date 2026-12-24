@@ -397,7 +397,7 @@ impl layout_ctx::LayoutCtx {
             // Code and preformatted
             "pre" => {
                 style.display = rustkit_css::Display::Block;
-                style.font_family = "monospace".to_string();
+                style.set_font_families("monospace");
                 style.margin_top = rustkit_css::Length::Em(1.0); // 1em
                 style.margin_bottom = rustkit_css::Length::Em(1.0);
                 // HTML §15.3.9 UA sheet: `pre { white-space: pre }`. This
@@ -409,14 +409,14 @@ impl layout_ctx::LayoutCtx {
             }
             "listing" | "xmp" | "plaintext" => {
                 style.display = rustkit_css::Display::Block;
-                style.font_family = "monospace".to_string();
+                style.set_font_families("monospace");
                 style.margin_top = rustkit_css::Length::Em(1.0);
                 style.margin_bottom = rustkit_css::Length::Em(1.0);
                 style.white_space = rustkit_css::WhiteSpace::Pre;
             }
             "code" | "kbd" | "samp" | "tt" => {
                 style.display = rustkit_css::Display::Inline;
-                style.font_family = "monospace".to_string();
+                style.set_font_families("monospace");
             }
             // Lists
             "ul" | "ol" | "menu" | "dir" => {
@@ -1471,7 +1471,8 @@ impl layout_ctx::LayoutCtx {
             font.font_style = style.font_style;
             font.font_weight = style.font_weight;
             let mut apply = |property: &str, value: &str| {
-                if !matches!(property, "font" | "font-size" | "font-family" | "font-style" | "font-weight") {
+                if !matches!(property, "font" | "font-size" | "font-family" | "font-style" | "font-weight" | "font-stretch" | "font-width"
+                    | "font-variation-settings" | "font-optical-sizing") {
                     return;
                 }
                 let Some(mut resolved) = self.resolve_css_variables_or_invalid(value, css_vars) else {

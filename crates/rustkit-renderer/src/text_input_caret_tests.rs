@@ -115,6 +115,7 @@ fn install_subset_family() -> bool {
         family: "SubsetSans".to_string(),
         weight: 400,
         weights: None,
+        stretches: None,
         italic: false,
         data,
         unicode_range: Vec::new(),

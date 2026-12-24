@@ -1952,6 +1952,7 @@ mod tests {
             family: "GlyphKeyLateFont".to_string(),
             weight: 400,
             weights: None,
+            stretches: None,
             italic: false,
             data: Arc::new(bytes.to_vec()),
             unicode_range: Vec::new(),
