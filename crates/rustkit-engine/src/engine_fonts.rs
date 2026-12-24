@@ -24,7 +24,15 @@ pub(crate) fn split_font_shorthand(value: &str) -> Option<FontShorthand> {
     ) {
         return None;
     }
-    let tokens: Vec<&str> = value.split_whitespace().collect();
+    // Outside parentheses: `clamp(1rem, 2vw, 2rem)/calc(1.25 / .875)` is one.
+    let tokens = split_top_level_whitespace(value);
+    let split_slash = |t: &str| -> Option<usize> {
+        let mut depth = 0i32;
+        t.bytes().position(|b| {
+            depth += i32::from(b == b'(') - i32::from(b == b')');
+            b == b'/' && depth == 0
+        })
+    };
     // The size is the first token that is a length, a size keyword, or a
     // `size/line-height` pair. Everything before is prefix, after is family.
     let size_keyword = |t: &str| -> Option<&'static str> {
@@ -43,17 +51,17 @@ pub(crate) fn split_font_shorthand(value: &str) -> Option<FontShorthand> {
     // A bare number is a weight (`font: 300 30px serif`), never a size:
     // font-size takes no unitless value but `0`.
     let is_length = |t: &str| {
-        t.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        (t.starts_with(|c: char| c.is_ascii_digit() || c == '.') || t.ends_with(')'))
             && (t == "0" || t.parse::<f32>().is_err())
             && parse_length(t).is_some()
     };
     let idx = tokens.iter().position(|t| {
-        let (size, _) = t.split_once('/').unwrap_or((t, ""));
+        let size = &t[..split_slash(t).unwrap_or(t.len())];
         let lower = size.to_ascii_lowercase();
         size_keyword(&lower).is_some() || is_length(size)
     })?;
-    let (size_part, lh_part) = match tokens[idx].split_once('/') {
-        Some((s, lh)) => (s, Some(lh)),
+    let (size_part, lh_part) = match split_slash(tokens[idx]) {
+        Some(at) => (&tokens[idx][..at], Some(&tokens[idx][at + 1..])),
         None => (tokens[idx], None),
     };
     let lower = size_part.to_ascii_lowercase();

@@ -498,13 +498,9 @@ impl Engine {
             .url
             .clone()
             .unwrap_or_else(|| Url::parse("about:blank").expect("about:blank parses"));
-        let title = view.title.clone();
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
         view.inspector
             .emit_with(|inspector| InspectorEvent::LoadFinished {
                 url: Some(inspector.url(&url)),
@@ -1140,7 +1136,8 @@ impl Engine {
     /// tree's turn is on one clock, so its frames' turns take the same.
     pub(crate) async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         self.spread_retirement(id);
-        let out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        let mut out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        self.validity_bubble_turn(id, &mut out);
         // A panic in this view's turn retires the views that share its runtime now, not at the next
         // pump: an input event into a frame in between must not run script in the panicked runtime.
         self.spread_retirement(id);

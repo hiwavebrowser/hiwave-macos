@@ -46,15 +46,21 @@
     // ---- Lexing: comments out; split at a top-level character, skipping
     // strings and anything nested in (), [] or {}.
     function stripComments(s) {
-        var out = '', q = null;
+        if (s.indexOf('/*') < 0) return s;
+        var out = [], from = 0, q = null;   // whole pieces: `out += c` copies all of `out` each time
         for (var i = 0; i < s.length; i++) {
             var c = s[i];
-            if (q) { out += c; if (c === '\\') out += s[++i] || ''; else if (c === q) q = null; continue; }
-            if (c === '"' || c === "'") { q = c; out += c; continue; }
-            if (c === '/' && s[i + 1] === '*') { var e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 1; continue; }
-            out += c;
+            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '"' || c === "'") { q = c; continue; }
+            if (c === '/' && s[i + 1] === '*') {
+                out.push(s.slice(from, i));
+                var e = s.indexOf('*/', i + 2);
+                from = e < 0 ? s.length : e + 2;
+                i = from - 1;
+            }
         }
-        return out;
+        out.push(s.slice(from));
+        return out.join('');
     }
     function splitTop(s, sep) {
         var parts = [], depth = 0, q = null, start = 0;
@@ -150,18 +156,19 @@
         var target = Object.create(RuleStyle.prototype), st;
         Object.defineProperty(target, DECLS, { value: decls });
         Object.defineProperty(target, RULE, { value: rule });
-        st = new Proxy(target, {
+        var h = __rk.styleTraps({
             get: function (t, p) {
-                if (typeof p !== 'string' || p in t) return Reflect.get(t, p, st);
+                if (typeof p !== 'string' || (p in t && !h.named(t, p))) return Reflect.get(t, p, st);
                 if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
                 return t.getPropertyValue(cssName(p));
             },
             set: function (t, p, v) {
-                if (typeof p !== 'string' || p in t) return Reflect.set(t, p, v, st);
+                if (typeof p !== 'string' || (p in t && !h.named(t, p))) return Reflect.set(t, p, v, st);
                 t.setProperty(cssName(p), v);
                 return true;
             }
-        });
+        }, function (t) { return t[DECLS].length; }, function (t, i) { return t[DECLS][i].name; });
+        st = new Proxy(target, h);
         return st;
     }
 
@@ -591,43 +598,9 @@
     if (g.ShadowRoot) getter(g.ShadowRoot.prototype, 'adoptedStyleSheets', adoptedGetter, function (v) { setAdopted(this, v); });
 
     // ---- CSS namespace: supports() and escape()
-    // The properties rustkit-engine's apply_style_property has an arm for,
-    // plus the logical properties logical_to_physical maps onto them.
-    // No prototype on either table: a property name is page text (`constructor`, `__proto__`).
-    var PROPS = Object.create(null);
-    ('-webkit-background-clip -webkit-text-fill-color align-content align-items align-self animation animation-delay ' +
-     'animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name ' +
-     'animation-play-state animation-timing-function aspect-ratio background background-clip background-color ' +
-     'background-image background-origin background-position background-repeat background-size border border-bottom ' +
-     'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width ' +
-     'border-color border-end-end-radius border-end-start-radius border-left border-left-color border-left-style ' +
-     'border-left-width border-radius border-right border-right-color border-right-style border-right-width ' +
-     'border-start-end-radius border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
-     'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing clear color ' +
-     'column-count column-gap content display flex flex-basis flex-direction flex-grow flex-shrink flex-wrap float font ' +
-     'font-family font-optical-sizing font-size font-stretch font-style font-variation-settings font-weight gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows ' +
-     'grid-column grid-column-end grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template ' +
-     'grid-template-areas grid-template-columns grid-template-rows height inset justify-content justify-items ' +
-     'justify-self left letter-spacing line-break line-height margin margin-bottom margin-left margin-right margin-top ' +
-     'max-height max-width min-height min-width object-fit opacity order overflow overflow-wrap overflow-x overflow-y ' +
-     'padding padding-bottom padding-left padding-right padding-top position right rotate row-gap scale text-align ' +
-     'text-decoration text-decoration-color text-decoration-line text-decoration-style text-overflow text-transform top ' +
-     'transform transform-origin transition transition-delay transition-duration transition-property ' +
-     'transition-timing-function translate vertical-align visibility white-space width word-break word-spacing ' +
-     'word-wrap z-index').split(' ').forEach(function (p) { PROPS[p] = true; });
-    ['border-inline', 'border-block'].forEach(function (b) {
-        ['', '-start', '-end'].forEach(function (side) {
-            ['', '-width', '-style', '-color'].forEach(function (part) { PROPS[b + side + part] = true; });
-        });
-    });
-    ['margin', 'padding', 'inset'].forEach(function (b) {
-        ['-inline', '-block'].forEach(function (axis) {
-            ['', '-start', '-end'].forEach(function (side) { PROPS[b + axis + side] = true; });
-        });
-    });
-    // The flow-relative sizes (LOGICAL-SIZE): inline-size is width, and so on.
-    ['inline-size', 'block-size', 'min-inline-size', 'min-block-size', 'max-inline-size', 'max-block-size']
-        .forEach(function (p) { PROPS[p] = true; });
+    // The properties the engine parses: the one list `in` on a style declaration answers from
+    // (STYLE-IN, PARSED_CSS in dom/js/06_inline_style.js).
+    var parsedCssProperty = __rk.parsedCssProperty;
     // Mirrors rustkit-css parse_display.
     function displayOk(v) {
         if (/^(block|inline|inline-block|flex|inline-flex|grid|inline-grid|none)$/.test(v)) return true;
@@ -681,9 +654,13 @@
         value = String(value).trim();
         if (prop.slice(0, 2) === '--') return prop.length > 2 && balanced(value);
         prop = prop.toLowerCase();
-        if (!PROPS[prop] || !value || !balanced(value)) return false;
+        if (!parsedCssProperty(prop) || !value || !balanced(value)) return false;
         value = value.toLowerCase();
         if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value)) return true;
+        // Known only at computed-value time, so any property takes them; iOS 11's `constant()` Chrome
+        // never took (Chrome 148, as @supports in rustkit-cssparser: tools/parity_oracle/css_env_cases.json).
+        if (value.indexOf('var(') >= 0 || value.indexOf('env(') >= 0) return true;
+        if (value.indexOf('constant(') >= 0) return false;
         return VALUES[prop] ? VALUES[prop](value) : true;
     }
     // <supports-condition>: not X | X (and X)* | X (or X)*, X in parentheses
