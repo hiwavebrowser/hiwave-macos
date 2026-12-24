@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 
 const PAGE: &str = r#"<!doctype html><style>body{margin:0}img,div{display:block;width:40px;height:20px}</style><body><script>
 function make(kind) {
-  if (kind === 'svg') return URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"><rect width="7" height="5" fill="#008000"/></svg>'], { type: 'image/svg+xml' }));
+  if (kind === 'svg') return URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"><rect width="7" height="5" fill="green"/></svg>'], { type: 'image/svg+xml' }));
   var c = document.createElement('canvas'); c.width = 7; c.height = 5;
   var g = c.getContext('2d'); g.fillStyle = '#008000'; g.fillRect(0, 0, 7, 5);
   var bytes = Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), function (x) { return x.charCodeAt(0); });
