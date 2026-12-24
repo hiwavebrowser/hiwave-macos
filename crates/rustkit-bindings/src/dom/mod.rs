@@ -25,6 +25,7 @@
 mod controls;
 mod dirty_reach;
 pub(crate) mod editing;
+mod history;
 mod host;
 mod host_fns;
 mod layout_sync;
