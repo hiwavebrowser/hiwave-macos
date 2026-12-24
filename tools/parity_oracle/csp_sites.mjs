@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-
+import { replayLaunch } from './stay_offline.mjs';
 
 const [root, capture, out, ...only] = process.argv.slice(2);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -24,7 +24,8 @@ function mainDocument(har) {
 async function chrome(har, url) {
   const byUrl = new Map();
   for (const e of har.log.entries) if (!byUrl.has(e.request.url)) byUrl.set(e.request.url, e.response);
-  const browser = await chromium.launch({ executablePath: process.env.PARITY_CHROME_PATH, headless: true });
+  const offline = replayLaunch({ executablePath: process.env.PARITY_CHROME_PATH, headless: true });
+  const browser = await chromium.launch(offline.launch);
   if (browser.version() !== '148.0.7778.216') throw new Error('not the pinned Chrome: ' + browser.version());
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -46,6 +47,7 @@ async function chrome(har, url) {
   await page.goto(url, { waitUntil: 'load', timeout: 45000 }).catch((e) => console.log('  Chrome:', String(e).split('\n')[0]));
   await page.waitForTimeout(4000);
   await browser.close();
+  offline.finish();
   return refused;
 }
 
