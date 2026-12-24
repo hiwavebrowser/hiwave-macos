@@ -2296,7 +2296,10 @@ fn layout_grid_container_in(
     // its rows were sized from. Size the rows again with those heights as
     // floors and lay out again (once).
     if let Some(floors) = pass.rerun_floors.take() {
-        SUBGRID_RERUNS.with(|n| n.set(n.get() + 1));
+        if !pass.percent {
+            SUBGRID_RERUNS.with(|n| n.set(n.get() + 1));
+        }
+        let _depth = pass.percent.then(PercentPassDepth::enter);
         pass = layout_grid_pass(
             container,
             container_width,
@@ -2340,6 +2343,8 @@ struct GridPassReport {
     /// For a grid with row subgrids among its items: per row, the size the
     /// subgrids' items need, when one is larger than its row.
     rerun_floors: Option<Vec<f32>>,
+    /// The second pass is for a cyclic percentage (not only for subgrids).
+    percent: bool,
 }
 
 /// One grid layout of `container` on `lent_*` tracks (SUBGRID), with
@@ -4523,7 +4528,7 @@ fn layout_grid_pass(
                     .max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))
             })
             .collect();
-        return GridPassReport { row_needs, rerun_floors: None };
+        return GridPassReport { row_needs, rerun_floors: None, percent: false };
     }
     // Another pass changes something only where a row is short of what
     // the subgrids' items need, or where their estimate was over and set
@@ -4554,13 +4559,21 @@ fn layout_grid_pass(
         needed = false;
         DEFERRED.with(|d| d.set(true));
     }
+    // Each level of such grids nested in one another measures what is inside
+    // it once more, so the work grows with the square of the depth. Below
+    // `PERCENT_PASS_DEPTH_CAP` of them the percentages keep their measured
+    // (`auto`) heights instead.
+    if needed && PERCENT_PASS_DEPTH.with(|d| d.get()) >= PERCENT_PASS_DEPTH_CAP {
+        needed = false;
+        PERCENT_CAPPED.with(|n| n.set(n.get() + 1));
+    }
     let rerun_floors = if needed {
         PERCENT_RERUNS.with(|n| n.set(n.get() + 1));
         Some((0..grid.rows.len()).map(|i| grid.rows[i].size.max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))).collect())
     } else {
         (off && row_floors.is_empty()).then_some(subgrid_row_needs)
     };
-    GridPassReport { row_needs: Vec::new(), rerun_floors }
+    GridPassReport { row_needs: Vec::new(), rerun_floors, percent: needed }
 }
 
 thread_local! {
@@ -4568,6 +4581,38 @@ thread_local! {
     static MEASURING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// A grid inside a measurement left its second pass to the final layout.
     static DEFERRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// See `PERCENT_PASS_DEPTH`: the second passes nested in one another that still run.
+const PERCENT_PASS_DEPTH_CAP: u32 = 4;
+
+thread_local! {
+    /// Second passes for a cyclic percentage that this layout is inside.
+    static PERCENT_PASS_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Second passes left out under `PERCENT_PASS_DEPTH_CAP` (tests).
+    static PERCENT_CAPPED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The second passes left out under the nesting cap on this thread, for tests.
+#[doc(hidden)]
+pub fn percent_passes_capped_for_test() -> u64 {
+    PERCENT_CAPPED.with(|n| n.get())
+}
+
+/// While alive, a grid's second pass for a cyclic percentage is running.
+struct PercentPassDepth;
+
+impl PercentPassDepth {
+    fn enter() -> Self {
+        PERCENT_PASS_DEPTH.with(|d| d.set(d.get() + 1));
+        PercentPassDepth
+    }
+}
+
+impl Drop for PercentPassDepth {
+    fn drop(&mut self) {
+        PERCENT_PASS_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
 }
 
 /// Whether a grid item's children are being measured on this thread: a grid
@@ -4613,13 +4658,18 @@ impl Drop for Measuring {
 /// Whether a child of `item` with a percentage height, laid out at `auto`,
 /// would get another height at the item's final content height. Only a plain
 /// percentage `height` on a child with no vertical margin, padding or border
-/// is compared; anything else is taken to move.
+/// is compared; anything else is taken to move. A child that has percentage
+/// children of its own moves them when it becomes definite, so it counts as
+/// moving too (a `height: 50%` grandchild was its content, 200, not 100).
 fn percent_children_would_move(item: &LayoutBox) -> bool {
     let base = item.dimensions.content.height;
     item.children.iter().filter(|c| c.is_in_flow_child()).any(|c| {
         let s = &c.style;
         if !([&s.height, &s.min_height, &s.max_height].into_iter().any(crate::flex::has_percentage)) {
             return false;
+        }
+        if has_percent_height_child(c) {
+            return true;
         }
         let d = &c.dimensions;
         let edges = d.margin.top + d.margin.bottom + d.padding.top + d.padding.bottom + d.border.top + d.border.bottom;

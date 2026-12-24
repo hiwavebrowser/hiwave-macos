@@ -69,43 +69,46 @@ fn nested_percent_grids(levels: usize, nest: Nest) -> String {
     format!("<html><body>{inner}</body></html>")
 }
 
-/// The second layout a cyclic percentage takes must not double per level of
-/// nesting: twice the depth (up to 12) costs no more than about twice the boxes
-/// laid out, whether the percentage children already have their height (the
-/// pass is skipped), must grow at every level, or take the pass with the rest
-/// of the chain beside them.
+/// The second layout a cyclic percentage takes must not make the work grow
+/// faster than the depth: from `n` to `2n` levels (up to 20) the boxes laid out
+/// grow by no more than 2.5 times what they grew from `n / 2` to `n` (twice for
+/// linear work, four times for work that grows with the square), whether the
+/// percentage children already have their height (the pass is skipped), must
+/// grow at every level (nested passes, capped at `PERCENT_PASS_DEPTH_CAP`), or
+/// take the pass with the rest of the chain beside them; with the layout memo
+/// on and off (a page whose inputs change between passes gets no restores).
 #[test]
-fn nested_percent_grids_cost_no_more_than_twice_as_much_at_twice_the_depth() {
+fn nested_percent_grids_cost_grows_linearly_with_the_depth() {
+    use rustkit_layout::layout_memo::{set_memo_mode, take_memo_counters, MemoMode};
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
     let mut visits = |levels: usize, nest: Nest| {
         engine.load_html(id, &nested_percent_grids(1, nest)).expect("load_html");
         rustkit_layout::take_layout_visits();
-        rustkit_layout::layout_memo::take_memo_counters();
-        let reruns = rustkit_layout::grid::percent_reruns_for_test();
+        take_memo_counters();
+        let (reruns, capped) = (rustkit_layout::grid::percent_reruns_for_test(), rustkit_layout::grid::percent_passes_capped_for_test());
         engine.load_html(id, &nested_percent_grids(levels, nest)).expect("load_html");
-        let hits = rustkit_layout::layout_memo::take_memo_counters().hits;
-        (rustkit_layout::take_layout_visits(), rustkit_layout::grid::percent_reruns_for_test() - reruns, hits)
+        let hits = take_memo_counters().hits;
+        let boxes = rustkit_layout::take_layout_visits();
+        let (reruns, capped) =
+            (rustkit_layout::grid::percent_reruns_for_test() - reruns, rustkit_layout::grid::percent_passes_capped_for_test() - capped);
+        println!("COUNTED {nest:?} {levels} levels: {boxes} boxes, {reruns} second passes, {capped} capped, {hits} memo hits");
+        boxes
     };
     let mut over = Vec::new();
-    // With the memo off too: a page whose inputs change between the passes
-    // gets no restores, and must not double per level either.
-    for memo in [rustkit_layout::layout_memo::MemoMode::On, rustkit_layout::layout_memo::MemoMode::Off] {
-        rustkit_layout::layout_memo::set_memo_mode(Some(memo));
+    for memo in [MemoMode::On, MemoMode::Off] {
+        set_memo_mode(Some(memo));
+        println!("COUNTED memo {memo:?}");
         for nest in [Nest::Fits, Nest::Grows, Nest::Beside] {
-            for half in [3, 4, 5, 6] {
-                let ((a, ra, ha), (b, rb, hb)) = (visits(half, nest), visits(half * 2, nest));
-                println!(
-                    "COUNTED memo {memo:?} {nest:?} {half} levels: {a} boxes, {ra} second passes, {ha} memo hits; {} levels: {b} boxes, {rb} second passes, {hb} memo hits",
-                    half * 2
-                );
-                if b > a * 5 / 2 {
-                    over.push(format!("memo {memo:?} {nest:?} {half} levels: {a} boxes laid out, {} levels: {b}", half * 2));
+            for quarter in [3, 5] {
+                let [a, b, c] = [quarter, quarter * 2, quarter * 4].map(|levels| visits(levels, nest) as i64);
+                if (c - b) * 2 > (b - a) * 5 {
+                    over.push(format!("memo {memo:?} {nest:?}: {a} boxes at {quarter} levels, {b} at {}, {c} at {}", quarter * 2, quarter * 4));
                 }
             }
         }
     }
-    rustkit_layout::layout_memo::set_memo_mode(None);
+    set_memo_mode(None);
     assert!(over.is_empty(), "\n{}", over.join("\n"));
 }
 
