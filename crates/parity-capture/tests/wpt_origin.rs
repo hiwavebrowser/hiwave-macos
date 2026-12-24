@@ -34,3 +34,38 @@ fn wpt_refuses_foreign_origin_before_replay() {
     assert!(paths.iter().any(|p| p == "/local.js"));
     assert!(!paths.iter().any(|p| p == "/foreign.js"));
 }
+
+/// With a replay proxy the page may be on any host: all of it is asked of the proxy, by its own URL.
+#[test]
+fn wpt_asks_the_proxy_for_every_host() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (sent, requests) = mpsc::channel();
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut original = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() { break; }
+                if let Some(url) = line.to_ascii_lowercase().strip_prefix("x-original-url: ") { original = url.trim().to_owned(); }
+            }
+            let body = if original.ends_with("/page") {
+                "<script src='http://www1.wpt.invalid/other.js'></script><script>function add_completion_callback(){};globalThis.__hiwaveWptResult='ok'</script>"
+            } else { "" };
+            sent.send(original).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        }
+    });
+    let run = |proxy: &str| {
+        Command::new(env!("CARGO_BIN_EXE_parity-capture"))
+            .args(["--wpt", "--url", "https://wpt.invalid:8443/page", "--replay-proxy", proxy]).output().unwrap()
+    };
+    let result = run(&proxy);
+    assert!(result.status.success(), "{:?}", result);
+    let asked: Vec<_> = requests.try_iter().collect();
+    assert!(asked.iter().any(|url| url == "https://wpt.invalid:8443/page"), "{asked:?}");
+    assert!(asked.iter().any(|url| url == "http://www1.wpt.invalid/other.js"), "{asked:?}");
+    assert!(!run("http://proxy.invalid:1").status.success(), "a proxy off this machine");
+}

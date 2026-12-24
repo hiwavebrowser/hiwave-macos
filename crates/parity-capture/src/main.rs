@@ -36,8 +36,9 @@ struct Args {
     #[arg(long)]
     url: Option<String>,
 
-    /// Collect a WPT completion record from the loopback test server.
-    #[arg(long, requires = "url", conflicts_with_all = ["shield", "replay_proxy", "prelude_url"])]
+    /// Collect a WPT completion record from the loopback test server. With --replay-proxy the page may be on
+    /// any host, and all of it is asked of that loopback proxy, which stands for WPT's servers.
+    #[arg(long, requires = "url", conflicts_with_all = ["shield", "prelude_url"])]
     wpt: bool,
 
     /// Hard wall-clock limit for the whole capture, in milliseconds. On
@@ -1435,13 +1436,18 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         None => None,
     };
 
+    let replay_proxy_is_loopback = replay_proxy.as_ref().is_some_and(|u| u.scheme() == "http" && u.host_str() == Some("127.0.0.1"));
     let mut builder = EngineBuilder::new()
         .with_config(capture_config(args, replay_proxy))
         .user_agent(user_agent)
         .javascript_enabled(
             url.is_some() || args.actions.is_some() || args.run_inline_scripts || args.live_ms.is_some(),
         );
-    if args.wpt {
+    if args.wpt && args.replay_proxy.is_some() {
+        if !replay_proxy_is_loopback {
+            return result.failed("error", "WPT requires a loopback replay proxy".into());
+        }
+    } else if args.wpt {
         let origin = match &url {
             Some(u) if u.scheme() == "http" && u.host_str() == Some("127.0.0.1") => u.origin(),
             _ => return result.failed("error", "WPT requires a loopback HTTP URL".into()),
@@ -3051,7 +3057,7 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     config.virtual_load_frames = args.live_ms.is_none();
     // The replay transport restricts sockets (including redirects) to this
     // loopback endpoint. The WPT interceptor also checks the requested origin.
-    config.replay_proxy = if args.wpt {
+    config.replay_proxy = if args.wpt && replay_proxy.is_none() {
         args.url.as_ref().and_then(|raw| Url::parse(raw).ok())
     } else {
         replay_proxy
