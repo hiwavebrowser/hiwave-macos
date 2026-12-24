@@ -229,6 +229,211 @@
    "name": "auto-rows-calc",
    "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:1fr 1fr;height:200px;grid-auto-rows:calc(25% - 5px)}</style></head><body><div id=c><div id=k0></div><div id=k1></div><div id=k2></div></div></body></html>",
    "chrome_boxes": "c:10:10:300:200 k0:10:10:150:45 k1:160:10:150:45 k2:10:55:150:45"
+  },
+  {
+   "name": "shrink-calc-percent-float",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;float:left;grid-template-columns:calc(50% - 5px) calc(50% - 5px);gap:10px}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:90:20 k0:10:10:40:20 k1:60:10:40:20"
+  },
+  {
+   "name": "shrink-calc-percent-flex-item",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;grid-template-columns:calc(50% - 5px) calc(50% - 5px);gap:10px}</style></head><body><div style=\"display:flex\"><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></div></body></html>",
+   "chrome_boxes": "g:10:10:90:20 k0:10:10:40:20 k1:60:10:40:20"
+  },
+  {
+   "name": "shrink-min-percent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;display:inline-grid;grid-template-columns:min(100%,120px)}</style></head><body><div id=g><div id=k0 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:40:20 k0:10:10:40:20"
+  },
+  {
+   "name": "shrink-calc-percent-px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;display:inline-grid;grid-template-columns:calc(100% - 20px) 20px}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k style=\"height:20px\"></div></div></body></html>",
+   "chrome_boxes": "g:10:10:60:20 k0:10:10:40:20 k1:50:10:20:20"
+  },
+  {
+   "name": "shrink-minmax-min-percent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;display:inline-grid;grid-template-columns:repeat(2,minmax(min(100%,30px),1fr))}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:80:20 k0:10:10:40:20 k1:50:10:40:20"
+  },
+  {
+   "name": "shrink-minmax-calc-max",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;display:inline-grid;grid-template-columns:minmax(10px,calc(50% + 5px)) 20px}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s></div><div id=k1 class=k style=\"height:20px\"></div></div></body></html>",
+   "chrome_boxes": "g:10:10:100:40 k0:10:10:55:40 k1:65:10:20:20"
+  },
+  {
+   "name": "auto-1fr-max-width",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:60px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:160 k0:10:10:60:160 k1:70:10:240:160"
+  },
+  {
+   "name": "auto-1fr-max-width-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0><div id=k2 style=\"max-width:60px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:160 k0:10:10:60:160 k2:10:10:60:160 k1:70:10:240:160"
+  },
+  {
+   "name": "auto-1fr-max-width-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:100px;padding:0 10px;box-sizing:border-box\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:80 k0:10:10:100:80 k1:110:10:200:80"
+  },
+  {
+   "name": "auto-1fr-max-width-padding",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:80px;padding:0 10px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:80 k0:10:10:100:80 k1:110:10:200:80"
+  },
+  {
+   "name": "auto-1fr-max-width-percent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:50%\"><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:60 k0:10:10:60:60 k1:130:10:180:60"
+  },
+  {
+   "name": "auto-1fr-min-over-max-width",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:60px;min-width:90px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:80 k0:10:10:90:80 k1:100:10:210:80"
+  },
+  {
+   "name": "auto-1fr-max-width-flex-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 style=\"display:flex\"><div id=k2 style=\"max-width:60px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:160 k0:10:10:60:160 k2:10:10:60:160 k1:70:10:240:160"
+  },
+  {
+   "name": "auto-1fr-max-width-with-width",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:60px;width:200px\"><s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:40 k0:10:10:60:40 k1:70:10:240:40"
+  },
+  {
+   "name": "shrink-float-max-width-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;display:block;float:left}</style></head><body><div id=g><div id=k0 style=\"max-width:60px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:60:160 k0:10:10:60:160"
+  },
+  {
+   "name": "minmax-px-auto-1fr",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:minmax(50px,auto) 1fr}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:120:20 k1:130:10:180:20"
+  },
+  {
+   "name": "minmax-px-auto-twice",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:repeat(2,minmax(50px,auto))}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 style=\"height:20px\"></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:185:20 k1:195:10:115:20"
+  },
+  {
+   "name": "minmax-percent-auto-1fr",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:minmax(10%,auto) 1fr}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:120:20 k1:130:10:180:20"
+  },
+  {
+   "name": "minmax-px-max-content-1fr",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:minmax(50px,max-content) 1fr}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:120:20 k1:130:10:180:20"
+  },
+  {
+   "name": "minmax-px-auto-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;justify-content:center;grid-template-columns:repeat(2,minmax(50px,auto))}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:75:10:120:20 k1:195:10:50:20"
+  },
+  {
+   "name": "auto-fit-collapsed-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:repeat(auto-fit,minmax(50px,auto))}</style></head><body><div id=g><div id=k0 style=\"height:20px\"></div><div id=k1 style=\"height:20px\"></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:150:20 k1:160:10:150:20"
+  },
+  {
+   "name": "max-content-empty",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:max-content max-content}</style></head><body><div id=g><div id=k0 style=\"height:20px\"></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:0:20 k1:10:10:40:20"
+  },
+  {
+   "name": "max-content-empty-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:max-content auto}</style></head><body><div id=g><div id=k0 style=\"height:20px\"></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:0:20 k1:10:10:300:20"
+  },
+  {
+   "name": "one-auto-column",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:40 k0:10:10:300:20 k1:10:30:300:20"
+  },
+  {
+   "name": "one-auto-column-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;justify-content:start}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:40 k0:10:10:120:20 k1:10:30:120:20"
+  },
+  {
+   "name": "negative-em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;font-size:20px;grid-template-columns:-2em 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"font-size:0\"><s></s></div><div id=k1 class=k style=\"font-size:0\"><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:40 k0:10:10:300:20 k1:10:30:300:20"
+  },
+  {
+   "name": "negative-px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:-5px 1fr}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:40 k0:10:10:300:20 k1:10:30:300:20"
+  },
+  {
+   "name": "rows-max-content-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;height:200px;grid-template-rows:max-content auto}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:200 k0:10:10:300:20 k1:10:30:300:180"
+  },
+  {
+   "name": "rows-max-content",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;height:200px;grid-template-rows:max-content max-content}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:200 k0:10:10:300:20 k1:10:30:300:20"
+  },
+  {
+   "name": "rows-minmax-px-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;height:200px;grid-template-rows:minmax(30px,auto) minmax(10px,auto)}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:200 k0:10:10:300:105 k1:10:115:300:95"
+  },
+  {
+   "name": "rows-minmax-percent-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;height:200px;align-content:start;grid-template-rows:minmax(5%,auto) minmax(50%,auto)}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:200 k0:10:10:300:20 k1:10:30:300:100"
+  },
+  {
+   "name": "rows-min-height-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;min-height:200px;grid-template-rows:minmax(30px,auto) max-content}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:200 k0:10:10:300:180 k1:10:190:300:20"
+  },
+  {
+   "name": "minmax-min-max-content",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:minmax(min-content,max-content) auto}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:120:20 k1:130:10:180:20"
+  },
+  {
+   "name": "max-content-alone",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:max-content}</style></head><body><div id=g><div id=k0 class=k><s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:40 k0:10:10:40:20 k1:10:30:40:20"
+  },
+  {
+   "name": "auto-beside-px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 50px}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:40 k0:10:10:250:40 k1:260:10:50:40"
+  },
+  {
+   "name": "auto-beside-minmax-px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto minmax(0,200px)}</style></head><body><div id=g><div id=k0 class=k><s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:120:20 k1:130:10:180:20"
+  },
+  {
+   "name": "auto-1fr-inline-max-width",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto 1fr}</style></head><body><div id=g><div id=k0><span style=\"max-width:20px\"><s></s><s></s><s></s></span></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:120:20 k1:130:10:180:20"
+  },
+  {
+   "name": "fit-content-max-width",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:fit-content(200px) 1fr}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:60px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:160 k0:10:10:60:160 k1:70:10:240:160"
+  },
+  {
+   "name": "max-width-flex-base-shrinks",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;display:block;width:200px}</style></head><body><div id=g><div id=f style=\"display:flex\"><div id=k0 style=\"max-width:100px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div><div id=k1 style=\"width:180px;height:20px\"></div></div></div></body></html>",
+   "chrome_boxes": "g:10:10:200:80 f:10:10:200:80 k0:10:10:100:80 k1:110:10:100:20"
+  },
+  {
+   "name": "shrink-grid-max-width",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;display:inline-grid;grid-template-columns:auto auto}</style></head><body><div id=g><div id=k0 class=k style=\"max-width:60px\"><s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s> <s></s></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:100:160 k0:10:10:60:160 k1:70:10:40:160"
+  },
+  {
+   "name": "max-width-item-fixed-width",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}s{display:inline-block;width:40px;height:20px}#g{display:grid;margin:10px;width:300px;grid-template-columns:auto auto}</style></head><body><div id=g><div id=k0 style=\"width:200px;max-width:100px;height:20px\"></div><div id=k1 class=k><s></s></div></div></body></html>",
+   "chrome_boxes": "g:10:10:300:20 k0:10:10:100:20 k1:190:10:120:20"
   }
  ],
  "chrome": "148.0.7778.216"
