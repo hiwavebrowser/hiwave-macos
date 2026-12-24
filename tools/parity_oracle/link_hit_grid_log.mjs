@@ -54,7 +54,7 @@ const MODES = [
   ['wrapped, right to left', ' dir=rtl', 'xxxxx', 'xxxxxx xxx xxxx xxxxx'],
 ];
 // Known gaps: pages where our hits are not Chrome's, each with its reason. All but the first are lines or boxes
-// that the layout puts elsewhere; there a click must still land on what is drawn, but for `off` points.
+// that the layout puts elsewhere. A click must land on what is drawn at all but exactly `off` points.
 const ONE_LINE = 'a link on one line is also hit above and below its letters';
 const BASELINE = 'in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline';
 const TALL = 'in a link that starts mid-line, something tall does not make its line higher';
@@ -73,12 +73,23 @@ const AS_CHROME = {
 };
 const WRAPPED = { 'a wide icon last': WIDE, 'padding, a span with margins last': WIDE, 'a floated icon': FLOAT, 'an empty span with padding': EMPTY,
   'a high icon first': TALL, 'a high icon last': TALL, 'an icon at the top of its line': TALL, 'an inline-block with text': TALL };
+// ONE_LINE's points on each page. In LATELY the link did not react at all before
+// text was hit on its lines: text that wraps after it covered it.
+const ABOVE_AND_BELOW = Object.fromEntries([
+  [36, ['a high icon first', 'a high icon last']],
+  [40, ['a low icon in the middle', 'an icon at the top of its line', 'a positioned icon', 'an empty span with padding', 'padding']],
+  [48, ['text only', 'a low icon first', 'a low icon last', 'an icon in the middle of its line', 'a moved icon', 'a picture', 'a long span with margins', 'padding, a low icon first', 'padding, a low icon last']],
+  [56, ['a floated icon', 'a span with padding', 'a span with a border', 'an inline-block with text']],
+  [71, ['a small word']],
+  [80, ['a bold word', 'a span with margins', 'a span with margins first', 'a span with margins last']],
+].flatMap(([points, shapes]) => shapes.map((shape) => [shape, points])));
+const LATELY = { 'a big word': 80, 'padding, a span with margins last': 80, 'a wide icon last': 56 };
 // The next word starts too far left, on the link's last letter; a high icon last is on the wrong line.
 const OFF = { 'a low icon first': 4, 'a low icon last': 4, 'a high icon first': 4, 'a high icon last': 46, 'an icon in the middle of its line': 4,
   'a moved icon': 4, 'a picture': 4, 'padding, a low icon first': 8, 'padding and a border': 12 };
 const gap = (mode, shape) => {
   if (AS_CHROME[mode].includes(shape)) return {};
-  if (mode === 'one line') return { gap: ONE_LINE };
+  if (mode === 'one line') return { gap: shape === 'a wide icon last' ? `${ONE_LINE}; ${WIDE}` : ONE_LINE, off: LATELY[shape] || ABOVE_AND_BELOW[shape] };
   if (shape.startsWith('an inline-block link')) return { gap: BLOCK_LINK, off: 16 };
   if (mode === 'wrapped') return { gap: WRAPPED[shape] || BASELINE, off: 0 };
   return mode === 'wrapped, centred' ? { gap: CENTRED, off: OFF[shape] || 0 } : { gap: RTL, off: 0 };

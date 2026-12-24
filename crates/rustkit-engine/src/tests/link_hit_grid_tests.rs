@@ -1,7 +1,7 @@
 //! Which element a click hits, every 5 px across and 2.5 px down, on and around a link of 32 shapes
 //! (text, icons, pictures, spans with margins, padding and borders), on one line and wrapped, against
 //! Chrome 148 (`tools/parity_oracle/link_hit_grid_log.mjs`). A page with a `gap` is not as in Chrome yet, for
-//! that reason; where the layout draws something elsewhere, a click must still land on what is drawn.
+//! that reason; a click there must still land on what is drawn, at all but exactly `off` points.
 
 #[test]
 #[cfg_attr(not(target_os = "macos"), ignore = "the test font's height is known on macOS only")]
@@ -19,11 +19,11 @@ fn a_click_on_and_around_a_link_lands_as_in_chrome() {
         };
         let got = say("ask");
         let (right, drawn) = (page["chrome"] == got.as_str(), say("rule"));
-        // Points of a gap page that may miss what is drawn there; none given: a gap of the hit test itself.
-        let off = page["off"].as_u64().map(|off| format!("{off} "));
+        // How many points of a gap page miss what is drawn there: not one more, and not one less unnoticed.
+        let off = format!("{} ", page["off"]);
         match page["gap"].as_str() {
             Some(why) if right => right_now.push(format!("{} ({why})", page["name"])),
-            Some(_) if off.as_deref().is_none_or(|off| drawn.starts_with(off)) => {}
+            Some(_) if drawn.starts_with(&off) => {}
             None if right => {}
             _ => wrong.push(format!("{}\n  chrome {}\n  here   {got}\n  {drawn}", page["name"], page["chrome"].as_str().unwrap())),
         }
