@@ -20,11 +20,26 @@ const PAGES = [
   ['to the right', `<p id=p style="text-align:right">xxxx xxx ${LINK} xx xxx</p>`],
   ['a paragraph that is all link', `<p id=p>${LINK}</p>`],
   ['a link that keeps its line breaks', '<p id=p>xxxx <a id=a style="white-space:pre-wrap">xxx xx\nxxxx\nxx</a> xxx</p>'],
+  ['a link, then text that wraps', '<p id=p>xxxx <a id=a>xxx</a> xxxxx xxxxxx xxx xxxx xxxxx</p>'],
+  ['a wrapped link, then text that wraps', `<p id=p>xxxx xxx ${LINK} xx xxxxxx xxxxxxx xx xxx</p>`],
+  ['a link whose bold run starts the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx <b>xxxx xx</b></a> xxx</p>'],
+  ['right to left', `<p id=p dir=rtl>xxxx xxx ${LINK} xx xxx</p>`],
+  ['an inline-block link', '<p id=p>xxxx <a id=a style="display:inline-block;width:100px;padding:0 10px">xxxxx xxx xxxx</a> xx</p>'],
+  ['a wrapped link with padding', `<p id=p>xxxx xx <a id=a style="padding:0 10px">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>`],
+  ['a wrapped link with a picture in it', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b style="display:inline-block;width:40px;height:10px"></b> xxxxx</a> xx</p>'],
   ['after a float, a link that starts the next line', `${ENDED}<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>`],
 ];
-const ASK = `(function () {
+// Also between the lines: a point every 2.5px down. Only where Ahem's real height is known (macOS).
+const FINE = [
+  ['lines twice as high as the text', `<p id=p>xxxx xxx ${LINK} xx xxx</p>`],
+  ['lines four times as high', `<p id=p style="line-height:40px">xxxx xxx ${LINK} xx xxx</p>`],
+  ['lines as high as the text', `<p id=p style="line-height:10px">xxxx xxx ${LINK} xx xxx</p>`],
+  ['padding on all sides', `<p id=p style="line-height:40px">xxxx xx <a id=a style="padding:5px 10px">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>`],
+  ['padding and a border', `<p id=p style="line-height:40px">xxxx xx <a id=a style="padding:5px;border:5px solid">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>`],
+];
+const ask = (down) => `(function () {
   var p = document.getElementById('p').getBoundingClientRect(), lines = [];
-  for (var y = 10; y < p.height; y += 20) {
+  for (var y = ${down / 2}; y < p.height; y += ${down}) {
     var line = '';
     for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }
     lines.push(line);
@@ -34,12 +49,16 @@ const ASK = `(function () {
 
 const browser = await chromium.launch({ ...getDeterministicLaunchOptions(), executablePath: getPinnedExecutablePath() });
 const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-const cases = [];
-for (const [name, body] of PAGES) {
-  await page.setContent(`<!doctype html><style>@font-face{font-family:Ahem;src:url(data:font/ttf;base64,${AHEM})}${CSS}</style><body>${body}`);
-  await page.evaluate(() => document.fonts.ready);
-  cases.push({ name, body, chrome: await page.evaluate(ASK) });
-  console.log(cases.at(-1).chrome, name);
-}
-writeFileSync(new URL('./wrapped_link_click_cases.json', import.meta.url), JSON.stringify({ chrome: browser.version(), css: CSS, ask: ASK, cases }, null, 1) + '\n');
+const measure = async (pages, down) => {
+  const cases = [];
+  for (const [name, body] of pages) {
+    await page.setContent(`<!doctype html><style>@font-face{font-family:Ahem;src:url(data:font/ttf;base64,${AHEM})}${CSS}</style><body>${body}`);
+    await page.evaluate(() => document.fonts.ready);
+    cases.push({ name, body, chrome: await page.evaluate(ask(down)) });
+    console.log(cases.at(-1).chrome, name);
+  }
+  return { ask: ask(down), cases };
+};
+const result = { chrome: browser.version(), css: CSS, lines: await measure(PAGES, 20), between: await measure(FINE, 2.5) };
+writeFileSync(new URL('./wrapped_link_click_cases.json', import.meta.url), JSON.stringify(result, null, 1) + '\n');
 await browser.close();
