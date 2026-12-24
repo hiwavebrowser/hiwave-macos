@@ -44,13 +44,57 @@ fn text(engine: &mut Engine, view: EngineViewId, script: &str) -> String {
     got.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
 }
 
-fn each_case(gaps: &[&str], mut check: impl FnMut(&str, &str, &str, &str, (u32, u32)) -> Vec<String>) {
-    let data: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../tools/parity_oracle/absolute_last_pass_cases.json")).expect("case file");
+/// The cases in parts, by the start of their names. A test holds the GPU from its first engine to its
+/// end: all 137 pages in one test held it 104 s alone on a hosted runner and 181 s on a loaded machine,
+/// while every GPU test queued behind it waited.
+const PARTS: &[(&str, &[&str])] = &[
+    ("overflow", &["overflow-"]),
+    ("static_flex_row", &["static-flex-row-"]),
+    ("static_flex_column", &["static-flex-column-"]),
+    ("static_flex_other", &["static-flex-", "static-in-a-flex-"]),
+    ("static_grid", &["static-grid-", "static-in-", "insets-"]),
+    ("nested_and_percent", &["nested-", "percent-"]),
+    ("fixed_and_sticky", &["fixed-", "sticky-"]),
+    ("order", &["order-"]),
+    ("page", &["page-"]),
+];
+
+/// The part a case is in: the first part with a prefix of its name.
+fn part_of(name: &str) -> Option<&'static str> {
+    PARTS.iter().find(|(_, starts)| starts.iter().any(|s| name.starts_with(s))).map(|(part, _)| *part)
+}
+
+fn cases() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../../tools/parity_oracle/absolute_last_pass_cases.json")).expect("case file")
+}
+
+/// Every case is in a part, every part has a case, and every name on GAPS is a case: splitting the test
+/// drops nothing. No engine.
+#[test]
+fn every_case_is_in_a_part() {
+    let data = cases();
+    let names: Vec<&str> = data["cases"].as_array().expect("cases").iter().map(|c| c["name"].as_str().unwrap()).collect();
+    let lost: Vec<&&str> = names.iter().filter(|n| part_of(n).is_none()).collect();
+    assert!(lost.is_empty(), "cases in no part: {lost:?}");
+    let empty: Vec<&str> = PARTS.iter().map(|(p, _)| *p).filter(|p| !names.iter().any(|n| part_of(n) == Some(p))).collect();
+    assert!(empty.is_empty(), "parts with no case: {empty:?}");
+    let unknown: Vec<&&str> = GAPS.iter().filter(|g| !names.contains(g)).collect();
+    assert!(unknown.is_empty(), "GAPS that are no case: {unknown:?}");
+}
+
+/// Runs `check` on the cases of one part (`None`: all of them).
+fn each_case(part: Option<&str>, gaps: &[&str], mut check: impl FnMut(&str, &str, &str, &str, (u32, u32)) -> Vec<String>) {
+    let data = cases();
     let size = (data["viewport"][0].as_u64().unwrap() as u32, data["viewport"][1].as_u64().unwrap() as u32);
-    let (cases, expr) = (data["cases"].as_array().expect("cases"), data["expr"].as_str().unwrap());
+    let expr = data["expr"].as_str().unwrap();
+    let cases: Vec<&serde_json::Value> = data["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .filter(|c| part.is_none() || part_of(c["name"].as_str().unwrap()) == part)
+        .collect();
     let mut wrong = Vec::new();
-    for case in cases {
+    for case in &cases {
         let of = |key: &str| case[key].as_str().unwrap();
         let lines = check(of("name"), of("html"), expr, of("chrome_boxes"), size);
         match (lines.is_empty(), gaps.contains(&of("name"))) {
@@ -62,9 +106,32 @@ fn each_case(gaps: &[&str], mut check: impl FnMut(&str, &str, &str, &str, (u32, 
     assert!(wrong.is_empty(), "{} of {} wrong\n{}", wrong.len(), cases.len(), wrong.join("\n"));
 }
 
-#[test]
-fn absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome() {
-    each_case(GAPS, |name, html, expr, chrome, (w, h)| {
+/// Each part of `absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome` is a test of its own.
+macro_rules! part_tests {
+    ($($test:ident: $part:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $test() {
+                absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome($part);
+            }
+        )*
+    };
+}
+
+part_tests! {
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_overflow: "overflow",
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_static_flex_row: "static_flex_row",
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_static_flex_column: "static_flex_column",
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_static_flex_other: "static_flex_other",
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_static_grid: "static_grid",
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_nested_and_percent: "nested_and_percent",
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_fixed_and_sticky: "fixed_and_sticky",
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_order: "order",
+    absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome_page: "page",
+}
+
+fn absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome(part: &str) {
+    each_case(Some(part), GAPS, |name, html, expr, chrome, (w, h)| {
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds::new(0, 0, w, h)).expect("view");
         let got = [MemoMode::On, MemoMode::Verify].map(|mode| {
@@ -92,7 +159,7 @@ fn absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome() {
 /// Each box has its own colour: a point shows the colour of the box Chrome hits there.
 #[test]
 fn the_box_chrome_hits_is_the_one_painted() {
-    each_case(&[], |_, html, _, chrome, (w, h)| {
+    each_case(None, &[], |_, html, _, chrome, (w, h)| {
         let points: Vec<&str> = chrome.split(" | ").filter_map(|part| part.strip_prefix("at ")).collect();
         if points.is_empty() {
             return Vec::new();

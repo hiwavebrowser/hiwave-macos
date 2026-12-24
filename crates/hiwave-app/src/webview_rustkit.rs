@@ -2533,16 +2533,10 @@ impl RustKitView {
         let Some(commit) = self.latest_commit.borrow().clone() else {
             return;
         };
-        let Some(thread) = &self.content else {
-            return;
-        };
-        let Some(images) = thread.images() else {
-            return;
-        };
         let Some(surface) = &self.surface else {
             return;
         };
-        let presented = surface.borrow_mut().present_commit(&commit, &images);
+        let presented = surface.borrow_mut().present_commit(&commit);
         // Measured (or counted `no_frame`) by that call: a redraw of this
         // commit (a resize) must not measure its inputs again (LAT1c).
         if let Some(latest) = self.latest_commit.borrow_mut().as_mut() {
