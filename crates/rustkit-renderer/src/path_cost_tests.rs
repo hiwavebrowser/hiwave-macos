@@ -52,6 +52,6 @@ fn a_piece_looks_at_the_gradient_bands_it_touches() {
         let list = vec![list[0].clone(); 400];
         draw(&gpu, &mut r, &list, (0.0, 0.0));
         let tests = r.last_frame_stats().path_band_tests;
-        assert!(tests <= 2_200_000, "{name}: {tests} for 400 outlines");
+        assert!(tests <= 290_000, "{name}: {tests} for 400 outlines");
     }
 }

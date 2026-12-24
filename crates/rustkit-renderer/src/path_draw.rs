@@ -8,8 +8,9 @@ use rustkit_layout::{PathPaint, PathShape, Rect};
 const WHITE_TEXEL: [f32; 2] =
     [path_mask::WHITE.0 / path_mask::ATLAS as f32, path_mask::WHITE.1 / path_mask::ATLAS as f32];
 
-/// Gradient bands a frame's outlines may go through. After that a gradient is drawn as its mean colour.
-const BANDS_PER_FRAME: u64 = 2_000_000;
+/// Gradient bands a frame's outlines may go through. After that a gradient is drawn as its mean colour. An outline is
+/// let in whole, so the last one can go past this by what it looks at itself: at most its bands times its tiles.
+const BANDS_PER_FRAME: u64 = 250_000;
 
 enum Fill {
     Flat([f32; 4]),
