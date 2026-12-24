@@ -5,9 +5,11 @@ counts that add the rerun's passes.
 
 Pure Python standard library only (script-guards CI lane). Run: python3 scripts/tests/test_gate_flaky.py
 """
+import json
 import sys
 import tempfile
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -15,6 +17,7 @@ sys.path.insert(0, str(GATE))
 import flaky  # noqa: E402
 import linux  # noqa: E402
 import stages  # noqa: E402
+import tip  # noqa: E402
 
 FST = "frame_stage_timer_tests::a_frame_documents_relayout_books_each_stage_on_the_page_thread"
 KNOWN = {FST: "FLK-FST"}
@@ -91,6 +94,99 @@ class Reruns(unittest.TestCase):
         self.assertTrue(run(ctx))
         self.assertEqual(ctx.calls[-1][1], "test -p rustkit-engine --features headless --lib -- --exact " + FST)
         self.assertEqual(flaky.count_passed(ctx, "headless"), 3013)
+
+
+def cargo_log(ok, red=(), more=""):
+    """A whole `cargo test --no-fail-fast` log: one test program, its failures' own words, cargo's last word."""
+    out = ["     Running unittests src/lib.rs (target/debug/deps/x-1)", "", "running %d tests" % (len(ok) + len(red))]
+    out += ["test %s ... ok" % t for t in ok] + ["test %s ... FAILED" % t for t in red]
+    if red:
+        out += ["", "failures:", ""]
+        for t in red:
+            out += ["---- %s stdout ----" % t, "", "thread '%s' (77) panicked at crates/x/src/a.rs:7:5:" % t, "waited 60s for `%s`" % t,
+                    "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace", ""]
+        out += ["", "failures:"] + ["    " + t for t in red] + [""]
+    out += ["test result: %s. %d passed; %d failed; 0 ignored; 0 measured; 9 filtered out" % ("FAILED" if red else "ok", len(ok), len(red)), ""]
+    return "\n".join(out) + (more or ("error: 1 target failed:\n    `-p x --lib`\n" if red else ""))
+
+
+class OnTheTip(unittest.TestCase):
+    """Develop's tip: any failed test runs AGAIN_RUNS times more by itself, and only passing every time makes the suite green (owner 2026-12-24)."""
+    ARGS = "test -p x --lib -- --skip slow"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        (Path(self.tmp.name) / "store").mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def go(self, first, again, number=26122417):
+        """Run the suite stage; `again`: the (rc, log) of each further run."""
+        ctx = Ctx(self.tmp.name, {"s": first, **{"s-again%d" % (i + 1): a for i, a in enumerate(again)}}, number)
+        ctx.batch.members = [type("M", (), {"tip": True, "head": "c" * 40})()]
+        flaky.note_run(ctx.store.root, number)
+        with mock.patch.object(stages, "load1", lambda: 48.2):
+            return stages.suite("s", self.ARGS, 60)(ctx), ctx
+
+    def lines(self):
+        return [d for d in map(json.loads, (Path(self.tmp.name) / "store/repair-list.jsonl").read_text().splitlines()) if "test" in d]
+
+    def test_all_pass_every_time_the_suite_is_green_and_each_is_on_the_repair_list(self):
+        ok, ctx = self.go((101, cargo_log(["m::a"], ["m::b", "m::c"])), [(0, cargo_log(["m::b", "m::c"]))] * 5)
+        self.assertTrue(ok)
+        self.assertEqual(ctx.calls[0][1], "test -p x --lib --no-fail-fast -- --skip slow")
+        self.assertEqual(ctx.calls[1:], [("s-again%d" % i, "test -p x --lib --no-fail-fast -- --exact m::b m::c") for i in range(1, 6)])
+        self.assertEqual(flaky.count_passed(ctx, "s"), 3)
+        self.assertFalse(flaky.suite_failed(ctx, "s"))
+        self.assertEqual(self.lines()[1] | {"ts": ""}, {"run": 26122417, "ts": "", "suite": "s", "test": "m::c", "panic": "crates/x/src/a.rs:7:5: waited 60s for `m::c`",
+                                                        "load": "48 at the start, 48 at the end", "commit": "c" * 40, "again": "5 of 5 passed"})
+        said = [n for n in ctx.notes if n.startswith("RERUN")]
+        self.assertEqual(tip.reruns(said[0]), [("s", ["m::b", "m::c"], "5", "48 at the start, 48 at the end")])
+
+    def test_one_failure_in_the_five_runs_is_red_and_says_how_often_it_passed(self):
+        good, bad = (0, cargo_log(["m::b", "m::c"])), (101, cargo_log(["m::b"], ["m::c"]))
+        ok, ctx = self.go((101, cargo_log(["m::a"], ["m::b", "m::c"])), [good, good, bad, good, good])
+        self.assertFalse(ok)
+        self.assertEqual(self.lines(), [])
+        self.assertTrue(flaky.suite_failed(ctx, "s"))
+        self.assertTrue(any("still failing: m::c (passed 4 of 5)" in n for n in ctx.notes), ctx.notes)
+        self.assertEqual(tip.again(ctx.dir, "s"), {"m::b": "5 of 5", "m::c": "4 of 5"})
+
+    def test_what_the_failed_tests_do_not_explain_is_never_run_again(self):
+        whole = cargo_log(["m::a"], ["m::b"])
+        crash = whole.replace("error: 1 target failed:", "error: 2 targets failed:") + "    `-p x --test y`\n"
+        cut = cargo_log(["m::a"], ["m::b"]).split("test result:")[0] + "error: 1 target failed:\n    `-p x --lib`\n"
+        for name, text in (("does not build", "error: could not compile `x` (lib) due to 1 previous error\n"), ("no test ran", cargo_log([], more="error: 1 target failed:\n")),
+                           ("another program crashed", crash), ("ended without its result", cut), ("output cut at the time limit", whole.split("error: 1")[0])):
+            with self.subTest(name):
+                ok, ctx = self.go((101, text), [(0, cargo_log(["m::b"]))] * 5)
+                self.assertFalse(ok)
+                self.assertEqual(len(ctx.calls), 1)
+        ok, ctx = self.go((101, cargo_log([], ["m::t%d" % i for i in range(flaky.AGAIN_MAX + 1)])), [])
+        self.assertFalse(ok)
+        self.assertEqual(len(ctx.calls), 1)
+
+    def test_a_further_run_that_crashes_or_runs_no_test_is_no_pass(self):
+        good = (0, cargo_log(["m::b"]))
+        for bad in ((101, cargo_log(["m::b"]) + "error: 1 target failed:\n"), (101, "error: could not compile `x`\n"), (0, cargo_log([]))):
+            ok, ctx = self.go((101, cargo_log(["m::a"], ["m::b"])), [good, good, good, good, bad])
+            self.assertFalse(ok)
+            self.assertEqual(tip.again(ctx.dir, "s"), {"m::b": "4 of 5"})
+
+    def test_needed_in_three_runs_in_a_row_a_person_has_to_look(self):
+        red, good = (101, cargo_log(["m::a"], ["m::b"])), [(0, cargo_log(["m::b"]))] * 5
+        judged = []
+        for run, first in ((1, red), (2, red), (3, (0, cargo_log(["m::a", "m::b"]))), (4, red), (5, red), (6, red)):
+            ok, ctx = self.go(first, good, run)
+            self.assertTrue(ok)
+            judged.append(any(n.startswith("NOTE-JUDGE s: m::b") for n in ctx.notes))
+        self.assertEqual(judged, [False] * 5 + [True])
+
+    def test_a_batch_keeps_its_own_rule(self):
+        ctx = Ctx(self.tmp.name, {"s": (101, cargo_log(["m::a"], ["m::b"]))})
+        self.assertFalse(stages.suite("s", self.ARGS, 60)(ctx))
+        self.assertEqual(ctx.calls, [("s", self.ARGS)])
 
 
 class TalosHold(unittest.TestCase):
