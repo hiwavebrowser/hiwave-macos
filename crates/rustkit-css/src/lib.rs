@@ -1591,6 +1591,11 @@ impl TrackDefinition {
     }
 }
 
+/// The most tracks a grid's style can ask for in one axis, by a track list, a line number or a
+/// span; what is past it is taken at the limit (css-grid-1 §7.2.3 allows one). Chrome 148 has a
+/// limit of its own, a higher one: it does not store a track for each.
+pub const GRID_MAX_TRACKS: usize = 10_000;
+
 /// Repeat function for grid tracks.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrackRepeat {
@@ -1650,9 +1655,10 @@ impl GridTemplate {
     /// - has_auto_repeat: Whether an auto-fill/auto-fit needs layout-time expansion
     pub fn expand_tracks(&self) -> (Vec<TrackDefinition>, Option<&TrackRepeat>) {
         if self.repeats.is_empty() {
-            return (self.tracks.clone(), None);
+            return (self.tracks[..self.tracks.len().min(GRID_MAX_TRACKS)].to_vec(), None);
         }
 
+        let limit = |tracks: &mut Vec<TrackDefinition>| tracks.truncate(GRID_MAX_TRACKS);
         let mut result = Vec::new();
         let mut auto_repeat = None;
         let mut track_idx = 0;
@@ -1671,11 +1677,9 @@ impl GridTemplate {
             match repeat {
                 TrackRepeat::Count(count, tracks) => {
                     // Expand: repeat(N, track1 track2...) → N copies of the track list
-                    for _ in 0..*count {
-                        for track in tracks {
-                            result.push(track.clone());
-                        }
-                    }
+                    let room = GRID_MAX_TRACKS.saturating_sub(result.len());
+                    let wanted = (*count as usize).saturating_mul(tracks.len());
+                    result.extend(tracks.iter().cycle().take(wanted.min(room)).cloned());
                 }
                 TrackRepeat::AutoFill(_) | TrackRepeat::AutoFit(_) => {
                     // Auto-fill/auto-fit need container size to expand
@@ -1690,8 +1694,28 @@ impl GridTemplate {
             result.push(self.tracks[track_idx].clone());
             track_idx += 1;
         }
+        limit(&mut result);
 
         (result, auto_repeat)
+    }
+
+    /// Where among the expanded tracks (`expand_tracks`) an auto-repeat goes: past the tracks
+    /// written before it and those the counted repeats before it make.
+    pub fn auto_repeat_position(&self) -> usize {
+        let mut sorted: Vec<_> = self.repeats.iter().collect();
+        sorted.sort_by_key(|(pos, _)| *pos);
+        let mut made = 0usize;
+        for (pos, repeat) in sorted {
+            match repeat {
+                TrackRepeat::Count(count, tracks) => {
+                    made = made.saturating_add((*count as usize).saturating_mul(tracks.len()));
+                }
+                TrackRepeat::AutoFill(_) | TrackRepeat::AutoFit(_) => {
+                    return pos.saturating_add(made).min(GRID_MAX_TRACKS);
+                }
+            }
+        }
+        0
     }
 
     /// Get the number of tracks after repeat expansion.

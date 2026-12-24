@@ -547,9 +547,9 @@ def rw_smoke_checks() -> list[str]:
     return [l.split()[0] for l in (HERE / "rw_smoke.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
 
 
-def queue_window(a, out: Path, again: int = 0) -> int:
+def queue_window(a, out: Path, again: int = 0, at: float | None = None) -> int:
     """The window phase as a serial-queue job: the real window never runs in a lane. Each further try has a name of its own
-    (`-w2`, ...): the serial runner moves a job's file to done/ by name when the job ends, a new one under that name included."""
+    (`-w2`, ...): the serial runner moves a job's file to done/ by name when the job ends, a new one under that name included. at: its place (mtime)."""
     q = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
     name = "%s-w%s" % (out.name, again + 1 if again else "")
     body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for %s (scripts/gate/smoke.py)\n" % (name, a.pr if GROUP else "#%d" % a.pr)
@@ -560,6 +560,8 @@ def queue_window(a, out: Path, again: int = 0) -> int:
         "".join(" --remove-after %s" % shlex.quote(r) for r in (getattr(a, "remove_after", None) or [])))
     tmp = q / (name + ".cmd.tmp")
     tmp.write_text(body)
+    if at:
+        os.utime(tmp, (at, at))
     tmp.rename(q / (name + ".cmd"))
     a.window_queued = True   # the window job removes the --remove-after paths, not this phase
     say("queued the window phase as serial job %s" % name)
@@ -630,6 +632,7 @@ def wait_for(cond, what: str, until: float, every: int = 30) -> None:
 TEST_AREA = (600, 100, 1360, 940)   # x, y, w, h: where the driver's app window opens and is resized (points)
 COVER_TRIES = 12   # about four hours of a window nobody closes
 COVER_WAIT_S = int(os.environ.get("SMOKE_COVER_WAIT_S", "1200"))   # then the job goes to the back of the queue, build kept
+BANNER_COLUMN = 400   # points at the right of a display, where Notification Center shows its banners and its panel
 NOT_IN_THE_WAY = {"Window Server", "Dock", "WindowManager", "Control Center", "SystemUIServer", "Spotlight", "TextInputMenuAgent"}
 LIST_WINDOWS = """ObjC.import("CoreGraphics"); ObjC.import("Foundation");
 var a = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)), o = [];
@@ -649,9 +652,14 @@ def screen_windows() -> list:
 
 def covered(windows: list) -> str:
     """Who covers the test area with a window an ordinary one cannot go in front of (a system dialog, a crash report), or "".
-    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those."""
+    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those.
+    For one banner Notification Center puts up a transparent window as large as the display (the Dock and the desktop have
+    windows of that size too): only its right-hand column counts. hwdrive's own check leaves out layers from 20 up, so this one too."""
     x, y, w, h = TEST_AREA
+    displays = [b for owner, _, _, *b in windows if owner in NOT_IN_THE_WAY]
     for owner, layer, alpha, bx, by, bw, bh in windows:
+        if owner == "Notification Center" and [bx, by, bw, bh] in displays and bw > BANNER_COLUMN:
+            bx, bw = bx + bw - BANNER_COLUMN, BANNER_COLUMN
         over = bx < x + w and bx + bw > x and by < y + h and by + bh > y
         if over and alpha > 0 and owner not in NOT_IN_THE_WAY and (layer > 0 or owner == "UserNotificationCenter"):
             return owner
@@ -701,6 +709,7 @@ def window(a) -> int:
     me, what = os.getpid(), "smoke-rw #%s" % st["pr"]
     t_wait = time.time()
     until = t_wait + WINDOW_WAIT_S
+    started = locked = False
     try:
         # Shared by default: the checks run beside lane and CI jobs. Emptying the machine first left 18 cores idle for
         # 19 minutes at a time with jobs queued (2026-12-21), and timing rows are report-only here anyway.
@@ -740,13 +749,16 @@ def window(a) -> int:
                 store.lock.mkdir()
             except FileExistsError:   # another window took it first: wait again, it is not the PR's failure
                 continue
+            locked = True
             if not timed_holds(share, me):
                 break
+            locked = False
             store.lock.rmdir()   # a timed run started in between: it goes first
-        t0 = time.time()
+        t0, started = time.time(), True
         try:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
         finally:
+            locked = False
             store.lock.rmdir()
     except Covered as e:
         st["covered"] = st.get("covered", 0) + 1
@@ -756,8 +768,24 @@ def window(a) -> int:
             return 3
         post(sha, "pending", "waiting: %s" % e, a.post)
         a.pr = st["pr"]
-        return queue_window(a, out, st["covered"])   # at the back, with its build: the jobs that need no window go on meanwhile
+        return queue_window(a, out, st["covered"] + st.get("stopped", 0))   # at the back, with its build: the jobs that need no window go on meanwhile
+    except (SystemExit, KeyboardInterrupt):
+        if started:
+            raise
+        old = signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second one must not cut this short
+        try:   # it only waited: nothing is known about the PR, and a group that is green so far stays together (g3, 2026-12-23)
+            tries = st.get("covered", 0) + st.get("stopped", 0)
+            now = qdir / ("%s-w%s.cmd" % (out.name, tries + 1 if tries else ""))
+            st["stopped"], a.pr = st.get("stopped", 0) + 1, st["pr"]
+            save(out, st)
+            queue_window(a, out, tries + 1, now.stat().st_mtime if now.exists() else None)   # in its old place
+            post(sha, "pending", "real window stopped while it waited, nothing had run; queued again", a.post)
+        finally:
+            signal.signal(signal.SIGTERM, old)
+        return 0
     finally:
+        if locked:   # taken, and stopped before the checks began
+            store.lock.rmdir()
         unmark(share, "smoke")
 
 

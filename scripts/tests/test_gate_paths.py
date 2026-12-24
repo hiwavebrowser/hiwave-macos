@@ -104,6 +104,31 @@ class PathMap(unittest.TestCase):
         self.assertTrue({"rustkit-engine", "rustkit-layout"} <= set(fx["edited"]))
         self.assertTrue(smoke.ran_nothing("rustkit-engine", 0, fx))
 
+    def test_a_file_moved_between_crates_runs_both_crates_suites(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d).resolve()
+            g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+            g("init", "-q", "-b", "develop")
+            for c in ("rustkit-dom", "rustkit-text"):
+                (repo / "crates" / c / "src").mkdir(parents=True)
+                (repo / "crates" / c / "Cargo.toml").write_text('[package]\nname = "%s"\n' % c)
+                (repo / "crates" / c / "src/lib.rs").write_text("// %s\n" % c)
+            (repo / "crates/rustkit-dom/src/moved.rs").write_text("".join("line %d\n" % i for i in range(30)))
+            g("add", "crates")
+            g("commit", "-q", "-m", "base")
+            base = g("rev-parse", "HEAD")
+            g("mv", "crates/rustkit-dom/src/moved.rs", "crates/rustkit-text/src/moved.rs")
+            g("commit", "-q", "-m", "move")
+            self.assertTrue(g("diff", "--name-status", "-M", base, "HEAD").startswith("R100"))
+            files = paths.changed(repo, base, "HEAD")
+            self.assertEqual(files, ["crates/rustkit-dom/src/moved.rs", "crates/rustkit-text/src/moved.rs"])
+            names = ("rustkit-dom", "rustkit-text", "rustkit-other")
+            meta = {"workspace_members": [n + " 0.1" for n in names],
+                    "packages": [{"name": n, "id": n + " 0.1", "dependencies": [], "targets": [{"name": n, "kind": ["lib"]}]} for n in names]}
+            self.assertEqual([s["crate"] for s in paths.plan(files, repo, metadata=meta)["suites"]], ["rustkit-dom", "rustkit-text"])
+
     def test_suites_run_the_touched_crate_and_its_workspace_reverse_dependencies(self):
         p = plan("crates/rustkit-layout/src/flex.rs", metadata=META)
         self.assertEqual([s["crate"] for s in p["suites"]], ["hiwave-app", "parity-capture", "rustkit-engine", "rustkit-layout"])
@@ -194,6 +219,29 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(c([["Terminal", 0, 1, 488, 46, 860, 1150], self.DIALOG]), "UserNotificationCenter")
         self.assertEqual(c([["UserNotificationCenter", 0, 1, 1070, 260, 420, 430]]), "UserNotificationCenter")
 
+    def banner(self, w, h):
+        """The window list of 2026-12-23 22:40, front to back: one banner at the top right of a display of w x h points."""
+        return [["Window Server", 2147483630, 1, w - 24, 1, 28, 28], ["Window Server", 24, 1, 0, 0, w, 30], ["Notification Center", 23, 1, 0, 0, w, h],
+                ["Dock", 20, 1, 0, 0, w, h], ["Google Chrome for Testing", 0, 1, 200, 80, 1280, 832], ["Terminal", 0, 1, 488, 46, 860, 1150],
+                ["Notification Center", -2147483601, 1, 8, 218, 360, 180], ["Finder", -2147483603, 1, 0, 0, w, h],
+                ["WindowManager", -2147483624, 1, 0, 0, w, h], ["Window Server", -2147483626, 1, 0, 0, w, h]]
+
+    def test_a_banner_beside_the_test_area_does_not_cover_it(self):
+        c, wide = self.smoke.covered, self.banner(2560, 1440)
+        self.assertEqual(c(wide), "")
+        self.assertEqual(c(self.banner(1512, 982)), "Notification Center")   # the column reaches the test area
+        self.assertEqual(c([self.DIALOG] + wide), "UserNotificationCenter")
+        self.assertEqual(c(wide[:3] + [self.DIALOG] + wide[3:]), "UserNotificationCenter")
+        for owner in ("Problem Reporter", "UserNotificationCenter", "Some App"):   # as large as the display, but not a banner's window
+            self.assertEqual(c([[owner, 23, 1, 0, 0, 2560, 1440]] + wide), owner)
+        self.assertEqual(c([["Notification Center", 23, 1, 700, 200, 900, 600]] + wide), "Notification Center")   # not the display's size
+        self.assertEqual(c([w for w in wide if w[0] not in self.smoke.NOT_IN_THE_WAY and w[0] != "Finder"]), "Notification Center")   # display unknown
+
+    def test_hwdrive_does_not_stop_on_the_banners_window_either(self):
+        swift = (REPO / "tools/real_window/hwdrive.swift").read_text()
+        check = swift[swift.index("func ownerProblem("):]
+        self.assertIn("guard layer < 20, alpha > 0,", check[:check.index("\n}\n")])   # the banner's window is on layer 23
+
     def requeued(self):
         q = self.tmp / "q"
         return [p.name for p in q.glob("*.cmd")] if q.exists() else []
@@ -221,6 +269,66 @@ class SmokeHelpers(unittest.TestCase):
         stop = '{"error": "another process\'s window is over the point", "owner_name": "UserNotificationCenter"}'
         self.assertEqual(self.run_window_with([ok], stop=stop), 0)
         self.assertEqual((self.posts[-1][0], self.requeued()), ("pending", ["out-w2.cmd"]))
+
+    def stopped(self, wait_for):
+        """The window phase, stopped by SIGTERM's SystemExit at a moment `wait_for` or the run picks"""
+        import os
+        a, out = self.window_args()
+        q = self.tmp / "q"
+        q.mkdir(exist_ok=True)
+        (self.tmp / "share").mkdir(exist_ok=True)
+        self.fake_machine(self.tmp / "share", q)
+        real, self.smoke.wait_for = self.smoke.wait_for, wait_for
+        self.addCleanup(setattr, self.smoke, "wait_for", real)
+        (q / "out-w.cmd").write_text("this job")
+        os.utime(q / "out-w.cmd", (1000, 1000))
+        build = self.tmp / "build"
+        build.mkdir(exist_ok=True)
+        a.remove_after, self.last_args = [str(build)], a
+        return self.smoke.guarded(self.smoke.window, a), out, build
+
+    def test_a_stop_while_the_window_phase_only_waits_queues_it_again_in_its_place(self):
+        import json
+        def wait_for(cond, what, until, every=30):
+            raise SystemExit("SIGTERM")
+        rc, out, build = self.stopped(wait_for)
+        self.assertEqual((rc, sorted(self.requeued())), (0, ["out-w.cmd", "out-w2.cmd"]))
+        self.assertEqual((self.tmp / "q/out-w2.cmd").stat().st_mtime, 1000)
+        self.assertEqual([s for s, _ in self.posts], ["pending"])
+        self.assertIn("stopped while it waited", self.posts[0][1])
+        self.assertTrue(build.exists())
+        self.assertFalse((self.tmp / "rw.lock").exists())
+        self.assertEqual(json.loads((out / "smoke.json").read_text())["stopped"], 1)
+        (out / "smoke.json").write_text(json.dumps({**json.loads((out / "smoke.json").read_text()), "covered": 1}))   # a dialog after it, then a second stop
+        (self.tmp / "q/out-w2.cmd").rename(self.tmp / "q/out-w3.cmd")
+        self.assertEqual(self.smoke.guarded(self.smoke.window, self.last_args), 0)
+        self.assertEqual(sorted(self.requeued()), ["out-w.cmd", "out-w3.cmd", "out-w4.cmd"])
+        self.assertEqual((self.tmp / "q/out-w4.cmd").stat().st_mtime, 1000)
+
+    def test_a_stop_right_after_the_lock_is_taken_leaves_no_lock(self):
+        lock, real = self.tmp / "rw.lock", self.smoke.timed_holds
+        for error, rc in ((SystemExit("SIGTERM"), 0), (OSError("a bad marker"), 2)):
+            def timed_holds(*a, **k):
+                if lock.exists():
+                    self.seen = True
+                    raise error
+                return False
+            self.seen, self.smoke.timed_holds = False, timed_holds
+            self.addCleanup(setattr, self.smoke, "timed_holds", real)
+            __import__("shutil").rmtree(self.tmp / "out", ignore_errors=True)
+            __import__("shutil").rmtree(self.tmp / "wt", ignore_errors=True)
+            got, _, build = self.stopped(lambda *a, **k: None)
+            self.assertEqual((self.seen, got, lock.exists()), (True, rc, False))
+            self.assertEqual((self.posts[-1][0], build.exists()), ("failure", False) if rc else ("pending", True))
+        self.assertEqual(sorted(self.requeued()), ["out-w.cmd", "out-w2.cmd"])
+
+    def test_a_stop_after_the_checks_began_is_a_failure_as_before(self):
+        real, self.smoke.run_window = self.smoke.run_window, lambda *a: (_ for _ in ()).throw(SystemExit("SIGTERM"))
+        self.addCleanup(setattr, self.smoke, "run_window", real)
+        rc, out, build = self.stopped(lambda *a, **k: None)
+        self.assertEqual((rc, self.posts[-1][0], self.requeued()), (2, "failure", ["out-w.cmd"]))
+        self.assertFalse(build.exists())
+        self.assertFalse((self.tmp / "rw.lock").exists())
 
     def test_a_panic_before_that_dialog_is_a_failure_not_a_wait(self):
         ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
