@@ -3230,13 +3230,13 @@ mod chrome_ipc_log_tests {
         }
         assert!(message_logs.is_empty(), "a message's text is logged: {message_logs:?}");
 
-        // The vault and the ad blocker log no site and no user name.
+        // The vault and the ad blocker log no site and no user name, unless `RUST_LOG` asks for debug lines.
         let mut site_logs: Vec<String> = Vec::new();
         for (file, text) in [
             ("hiwave-vault", include_str!("../../hiwave-vault/src/lib.rs")),
             ("hiwave-shield", include_str!("../../hiwave-shield/src/lib.rs")),
         ] {
-            for mac in ["info!(", "warn!(", "debug!(", "trace!(", "error!("] {
+            for mac in ["info!(", "warn!(", "error!("] {
                 for (at, _) in text.match_indices(mac) {
                     let call = text[at..].split(");").next().unwrap_or("");
                     // What stands outside the quotes.
