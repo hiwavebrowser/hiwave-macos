@@ -10,9 +10,9 @@ import agree, driver  # noqa: E402
 
 PAGE = """<!doctype html><title>-</title><style>html,body{margin:0;background:rgb(%d,%d,%d);font:30px Arial}</style><p>word</p>
 <div style='height:3000px'></div><textarea id=f %s></textarea><div style='height:5000px'></div><script>
-var say=function(w,x){var a=document.activeElement;fetch('/saw?p=%s&w='+w+'&on='+(a?a.tagName:'none')+'&y='+Math.round(scrollY)+'&v='+encodeURIComponent(f.value)+'&x='+encodeURIComponent(x||''))};
+var me='%s',say=function(w,x){var a=document.activeElement;fetch('/saw?p='+me+'&w='+w+'&on='+(a?a.tagName:'none')+'&y='+Math.round(scrollY)+'&v='+encodeURIComponent(f.value)+'&x='+encodeURIComponent(x||''))};
 addEventListener('keydown',function(e){say('key',(e.metaKey?'cmd+':'')+e.key)});f.addEventListener('focus',function(){say('focus')});
-addEventListener('click',function(){f.focus({preventScroll:true});scrollTo(0,2800);setTimeout(function(){say('ready')},200)});
+addEventListener('click',function(){if(me=='link'){location='/new';return}f.focus({preventScroll:true});scrollTo(0,2800);setTimeout(function(){say('ready')},200)});
 addEventListener('pageshow',function(e){setTimeout(function(){say('show',e.persisted?'kept':'new')},200)})</script>"""
 
 
@@ -26,9 +26,9 @@ class Cases(agree.Agree):
             def do_GET(self):
                 u = urllib.parse.urlparse(self.path); q = dict(urllib.parse.parse_qsl(u.query, keep_blank_values=True)); n = u.path.strip('/'); body, code = b'', 200
                 if n == 'saw': me.saw.append(q)
-                elif n in ('old', 'new', 'store', 'auto', 'proof'):
+                elif n in ('old', 'new', 'store', 'auto', 'link', 'proof'):
                     me.saw.append({'p': n, 'w': 'asked'}); time.sleep(int(q.get('wait', 0)) / 1000)
-                    body = (PAGE % (*agree.PAGES['alpha' if n == 'old' else 'bravo'], 'autofocus' if n == 'auto' else '', n)).encode()
+                    body = (PAGE % (*agree.PAGES['alpha' if n in ('old', 'link') else 'bravo'], 'autofocus' if n == 'auto' else '', n)).encode()
                 else: code = 204
                 try:
                     self.send_response(code); self.send_header('Content-Type', 'text/html'); self.send_header('Content-Length', str(len(body)))
@@ -99,12 +99,30 @@ class Cases(agree.Agree):
     def new_tab_back(self): self.key(17, 'cmd'); time.sleep(1); self.go('new'); self.key(33, 'cmd'); time.sleep(1.5); self.halves(lambda: None)
     def new_tab_reload(self): self.key(17, 'cmd'); time.sleep(1); self.key(15, 'cmd'); time.sleep(1.5); self.halves(lambda: None)
 
+    # the address bar had the keyboard, then something else than a step took it (#2334 R1)
+    def link_back(self): self.go('link'); self.bar(); self.click_page(); time.sleep(1.5); self.button('Back'); self.probe()
+    def link_back_key(self): self.go('link'); self.bar(); self.click_page(); time.sleep(1.5); self.key(33, 'cmd'); time.sleep(1); self.probe()
+    def typed_click(self): self.go('new'); self.bar(); self.type('zz'); self.field(); self.capture(self.name, 'clicked')
+    def typed_click_back(self): self.typed_click(); self.button('Back'); self.probe()
+    def typed_click_back_key(self): self.typed_click(); self.key(33, 'cmd'); time.sleep(1); self.probe()
+    def typed_click_reload(self): self.typed_click(); self.button('Reload'); self.probe()
+    def new_tab_click_reload(self): self.key(17, 'cmd'); time.sleep(1); self.blank(); self.button('Reload'); self.capture(self.name, 'reloaded'); self.halves(lambda: None)
+    def blank(self):
+        """A click on the start page beside everything on it."""
+        w = self.window; self.hw('click', self.app.proc.pid, int(w['w'] * .3), int(w['h'] * .93)); time.sleep(.8); self.capture(self.name, 'clicked')
+    def inspector(self, close):
+        self.go('new'); self.bar(); self.type('zz'); self.key(34, 'cmd', 'alt'); time.sleep(1.5); self.capture(self.name, 'open')
+        close(); time.sleep(1); self.capture(self.name, 'closed'); self.button('Back'); self.probe()
+    def inspector_key(self): self.inspector(lambda: self.key(34, 'cmd', 'alt'))
+    def inspector_escape(self): self.inspector(lambda: self.key(53))
+    def inspector_mouse(self): w = self.window; self.inspector(lambda: self.hw('click', self.app.proc.pid, w['w'] - 22, w['h'] - 282))
+
     def restart_next_tab(self): self.restart(); self.next_tab(); time.sleep(3); self.shows('Ctrl+Tab')
     def restart_key(self): self.restart(); self.probe()
     def restart_bar(self): self.restart(); self.bar(); self.halves(lambda: None)
 
 
-NAMES = list(vars(Cases)); NAMES = [n for n in NAMES[NAMES.index('bar_while_loading'):] if not n.startswith('_')]
+NAMES = list(vars(Cases)); NAMES = [n for n in NAMES[NAMES.index('bar_while_loading'):] if not n.startswith('_') and n not in ('typed_click', 'blank', 'inspector')]
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True)

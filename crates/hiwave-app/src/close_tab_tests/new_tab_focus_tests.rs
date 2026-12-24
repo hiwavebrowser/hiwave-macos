@@ -13,7 +13,7 @@
 //! chrome posted.
 
 use super::App;
-use crate::address_bar::{keyboard_after_step, on_focus_page, HistoryStep};
+use crate::address_bar::{click_takes_keyboard, keyboard_after_step, on_focus_page, HistoryStep};
 use crate::internal_nav_tests::RecordingContent;
 use crate::ipc::{self, IpcMessage};
 use crate::tab_shortcuts::{select_tab, TabShortcut};
@@ -349,18 +349,68 @@ fn reloading_the_start_page_leaves_the_keyboard_with_the_bar() {
     assert!(bar_focused(&app));
 }
 
+fn press_button(app: &App, button: &str) {
+    let at = |side: &str, size: &str| -> f32 {
+        let js = format!("(function (r) {{ return r.{side} + r.{size} / 2; }})(document.getElementById('{button}').getBoundingClientRect())");
+        app.chrome.read(&js).parse().expect("a number")
+    };
+    let (x, y) = (at("left", "width"), at("top", "height"));
+    assert!(!app.chrome.engine.borrow_mut().mouse_down_at_point(app.chrome.view, x, y), "{button}: the press is taken");
+}
+
+/// A click on the page as the event loop ends it (`dispatch_view_input`).
+fn click_page(app: &App) {
+    let content = RecordingContent::default();
+    click_takes_keyboard(&content, false, &app.chrome);
+    app.end_turn();
+    assert_eq!(content.keyboard_taken.get(), 1);
+}
+
+/// The address bar has the keyboard, by Cmd+L or in a new tab, then the person clicks the page and presses the button:
+/// the page hears the next key (#2334 R1).
+#[test]
+fn a_click_on_the_page_ends_the_address_bars_turn() {
+    for (step, button) in [(HistoryStep::Back, "backBtn"), (HistoryStep::Forward, "forwardBtn")] {
+        for by_new_tab in [false, true] {
+            let app = app_with_the_page_focused();
+            if by_new_tab {
+                new_tab(&app);
+            } else {
+                focus_bar_and_type(&app, "zz");
+            }
+            click_page(&app);
+            assert!(!bar_focused(&app), "{step:?}, new tab: {by_new_tab}");
+            press_button(&app, button);
+            assert_eq!(after_step(&app, step), 1, "{step:?}, new tab: {by_new_tab}");
+        }
+    }
+}
+
+/// A click on the chrome leaves the focus to the chrome's own page.
+#[test]
+fn a_click_on_the_chrome_leaves_the_address_bar_its_focus() {
+    let app = app_with_the_page_focused();
+    focus_bar_and_type(&app, "zz");
+    click_takes_keyboard(&RecordingContent::default(), true, &app.chrome);
+    assert!(bar_focused(&app));
+}
+
+#[test]
+fn reloading_the_start_page_after_a_click_on_it_gives_it_the_keyboard() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    click_page(&app);
+    press_button(&app, "refreshBtn");
+    assert_eq!(after_step(&app, HistoryStep::Reload), 1);
+}
+
 /// A press on Back, Forward or Reload takes the focus from nothing: the address bar still has it when the step asks.
 #[test]
 fn a_press_on_the_step_buttons_moves_no_focus() {
     for button in ["backBtn", "forwardBtn", "refreshBtn"] {
         let app = app_with_the_page_focused();
         focus_bar_and_type(&app, "zz");
-        let at = |side: &str, size: &str| -> f32 {
-            let js = format!("(function (r) {{ return r.{side} + r.{size} / 2; }})(document.getElementById('{button}').getBoundingClientRect())");
-            app.chrome.read(&js).parse().expect("a number")
-        };
-        let (x, y) = (at("left", "width"), at("top", "height"));
-        assert!(!app.chrome.engine.borrow_mut().mouse_down_at_point(app.chrome.view, x, y), "{button}: the press is taken");
+        press_button(&app, button);
         assert!(bar_focused(&app), "{button}");
         assert_eq!(bar_text(&app), "zz", "{button}");
     }

@@ -1150,6 +1150,7 @@ fn pump_rustkit_panel(
     handle: &mut dyn FnMut(&str),
     devtools: &mut devtools_panel::Devtools,
     inspector: &dyn ChromeUi,
+    chrome: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
     dialog_wake: &Arc<dyn Fn() + Send + Sync>,
 ) -> Option<rustkit_viewhost::ViewId> {
@@ -1161,7 +1162,7 @@ fn pump_rustkit_panel(
     if let Some(id) = view.input_view() {
         for event in rustkit_viewhost::drain_input_view(id) {
             view.note_input(&event);
-            dispatch_view_input(view, InputTarget::Panel, event.kind, devtools, inspector, click_proxy);
+            dispatch_view_input(view, InputTarget::Panel, event.kind, devtools, inspector, chrome, click_proxy);
         }
     }
     for body in view.take_ipc_messages() {
@@ -1190,9 +1191,10 @@ fn pump_rustkit_panel(
 /// A RustKit panel that closed gives the keyboard back to the page (CH3.A4).
 /// A WebKit panel: nothing, as before.
 #[cfg(target_os = "macos")]
-fn panel_closed(panel: &LazyPanel, content: &UnifiedContentWebView) {
+fn panel_closed(panel: &LazyPanel, content: &UnifiedContentWebView, chrome: &impl ChromeUi) {
     if let (Some(PanelView::RustKit(_)), UnifiedContentWebView::RustKit(page)) = (panel.get(), content) {
         page.grab_keyboard();
+        address_bar::bar_lets_go(chrome);
     }
 }
 
@@ -2507,6 +2509,7 @@ fn dispatch_view_input(
     kind: rustkit_viewhost::InputKind,
     devtools: &mut devtools_panel::Devtools,
     inspector_for_events: &dyn ChromeUi,
+    chrome: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
     // Any input to any view counts as activity for focus mode's idle clock.
@@ -2577,7 +2580,7 @@ fn dispatch_view_input(
             // the URL bar". Any click on the page takes the
             // keyboard, focused element or not: the page's own
             // shortcuts are keys with nothing focused.
-            view.grab_keyboard();
+            address_bar::click_takes_keyboard(view, target == InputTarget::Chrome, chrome);
             if let Some(tag) = outcome.focused {
                 info!(%tag, "Focused content element");
                 view.relayout();
@@ -4439,6 +4442,7 @@ fn main() {
                                 event.kind,
                                 &mut devtools,
                                 &inspector_for_events,
+                                &chrome_for_events,
                                 &click_proxy,
                             );
                         }
@@ -4488,6 +4492,7 @@ fn main() {
                         },
                         &mut devtools,
                         &*inspector_for_events,
+                        &chrome_for_events,
                         &click_proxy,
                         &dialog_wake,
                     )),
@@ -4497,6 +4502,7 @@ fn main() {
                         &mut |body| handle_inspector_ipc(body, &chrome_ipc_proxy),
                         &mut devtools,
                         &*inspector_for_events,
+                        &chrome_for_events,
                         &click_proxy,
                         &dialog_wake,
                     )),
@@ -4507,6 +4513,7 @@ fn main() {
                             &mut |body| handle_settings_ipc(body, &chrome_ipc_proxy),
                             &mut devtools,
                             &*inspector_for_events,
+                            &chrome_for_events,
                             &click_proxy,
                             &dialog_wake,
                         ),
@@ -4562,6 +4569,7 @@ fn main() {
                                         event.kind,
                                         &mut devtools,
                                         &*inspector_for_events,
+                                        &chrome_for_events,
                                         &click_proxy,
                                     );
                                 }
@@ -4576,6 +4584,7 @@ fn main() {
                                     event.kind,
                                     &mut devtools,
                                     &inspector_for_events,
+                                    &chrome_for_events,
                                     &click_proxy,
                                 );
                                 continue;
@@ -4603,7 +4612,7 @@ fn main() {
                             if uses_page(&event.kind) {
                                 show_document_url(&state_for_events, &*chrome_for_events, view.page_tab());
                             }
-                            dispatch_view_input(view, InputTarget::Page, event.kind, &mut devtools, &inspector_for_events, &click_proxy);
+                            dispatch_view_input(view, InputTarget::Page, event.kind, &mut devtools, &inspector_for_events, &chrome_for_events, &click_proxy);
                         }
                         // Timers that came due, late fetches, and what the
                         // input above started; then sleep until the next timer.
@@ -5094,6 +5103,7 @@ fn main() {
                         "#);
                         // The RustKit shelf takes the keyboard (CH3.A4).
                         shelf_for_events.take_keyboard();
+                        address_bar::bar_lets_go(&chrome_for_events);
                     }
                     UserEvent::CollapseShelf => {
                         let ch = *chrome_height_for_events.lock().unwrap();
@@ -5118,7 +5128,7 @@ fn main() {
                         );
                         // The RustKit shelf gives the keyboard back to the page (CH3.A4).
                         #[cfg(target_os = "macos")]
-                        panel_closed(&shelf_for_events, &content_for_events);
+                        panel_closed(&shelf_for_events, &content_for_events, &chrome_for_events);
                     }
                     UserEvent::SetSidebarOpen(open) => {
                         // Get current width or use default when opening
@@ -6591,6 +6601,7 @@ fn main() {
                         // shelf does: its console without a click first
                         // (#910 R1 nit 6).
                         inspector_for_events.take_keyboard();
+                        address_bar::bar_lets_go(&chrome_for_events);
                         if with_rustkit_content!(content_for_events, view => devtools.open(view, &inspector_for_events)) {
                             return;
                         }
@@ -6635,7 +6646,7 @@ fn main() {
                         );
                         // The RustKit Inspector gives the keyboard back to the page (CH3.A4).
                         #[cfg(target_os = "macos")]
-                        panel_closed(&inspector_for_events, &content_for_events);
+                        panel_closed(&inspector_for_events, &content_for_events, &chrome_for_events);
                         if with_rustkit_content!(content_for_events, view => devtools.close(view, &inspector_for_events)) {
                             return;
                         }

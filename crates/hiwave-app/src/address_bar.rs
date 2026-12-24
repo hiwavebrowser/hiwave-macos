@@ -104,9 +104,25 @@ pub(crate) fn page_takes_keyboard(content: &impl ContentWebViewOps, chrome: &imp
     content.take_keyboard();
 }
 
+/// Another view than the chrome has the keyboard now: the address bar lets go of the focus. The chrome's page does not
+/// notice by itself, and Back or Forward would find the focus still in the bar ([`keyboard_after_step`]). What was typed
+/// stays there.
+pub(crate) fn bar_lets_go(chrome: &(impl ChromeUi + ?Sized)) {
+    let _ = chrome.eval("document.getElementById('urlInput').blur();");
+}
+
+/// A click on `view`, a page, a panel or the chrome itself, gives it the keyboard.
+#[cfg(target_os = "macos")]
+pub(crate) fn click_takes_keyboard(view: &impl ContentWebViewOps, on_chrome: bool, chrome: &(impl ChromeUi + ?Sized)) {
+    view.take_keyboard();
+    if !on_chrome {
+        bar_lets_go(chrome);
+    }
+}
+
 /// The keyboard after the person's own `step`, as in Chrome 148: an open find bar closes, and the page has it. The
-/// address bar loses it to a Reload, but keeps it for Back and Forward; only the chrome's page knows whether it has
-/// it, and answers `focus_page` when not ([`on_focus_page`]). The start page's address bar keeps it.
+/// address bar loses it to a Reload, but keeps it for Back and Forward, and for a Reload of the start page; only the
+/// chrome's page knows whether it has it, and answers `focus_page` when not ([`on_focus_page`]).
 #[cfg(target_os = "macos")]
 pub(crate) fn keyboard_after_step(
     state: &Arc<Mutex<AppState>>,
@@ -117,9 +133,8 @@ pub(crate) fn keyboard_after_step(
     let _ = chrome.eval("endFind();");
     let on_start_page = || state.lock().is_ok_and(|s| s.shell.get_active_tab().is_some_and(|t| crate::is_new_tab_url(t.url.as_str())));
     match step {
-        HistoryStep::Reload if on_start_page() => {}
-        HistoryStep::Reload => page_takes_keyboard(content, chrome),
-        HistoryStep::Back | HistoryStep::Forward => {
+        HistoryStep::Reload if !on_start_page() => page_takes_keyboard(content, chrome),
+        _ => {
             let _ = chrome.eval(&format!("keepAddressBarOrFocusPage({});", webview_rustkit::keyboard_moves()));
         }
     }

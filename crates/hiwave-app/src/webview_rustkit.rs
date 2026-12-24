@@ -1282,7 +1282,8 @@ impl RustKitView {
         self.page_tab.get()
     }
 
-    /// Route OS keyboard delivery to the content view (first responder).
+    /// Route OS keyboard delivery to the content view (first responder). Away from the chrome, the address bar must let
+    /// go of the focus too (`address_bar::bar_lets_go`).
     pub fn grab_keyboard(&self) {
         KEYBOARD_MOVES.with(|n| n.set(n.get() + 1));
         if let Some(surface) = &self.surface {
