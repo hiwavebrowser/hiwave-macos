@@ -45,6 +45,8 @@ pub(crate) struct DomHost {
     pub(crate) layout_epoch: u64,
     /// Lays out the document the engine last published a layout of.
     pub(crate) forced_layout: Option<ForcedLayout>,
+    /// Answers for `document.fonts` and `FontFace` (`DomBindings::set_font_host`).
+    pub(crate) font_host: Option<crate::FontHost>,
     /// LAT22 probe: the element of the geometry read in progress.
     pub(crate) forced_read_node: Option<usize>,
     /// FORCED-SUBTREE-BUILD: the page's `MutationLog` (shared with `DomBindings`). A forced build

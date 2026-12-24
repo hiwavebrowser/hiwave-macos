@@ -1311,6 +1311,7 @@ mod engine_resources;
 use engine_resources::*;
 mod engine_fonts;
 use engine_fonts::*;
+mod font_loading;
 mod engine_render;
 use engine_render::*;
 use rule_index::*;
@@ -2808,6 +2809,9 @@ impl ViewState {
         self.live_sheets.clear();
         self.live_fonts.clear();
         self.fonts_asked.clear();
+        self.lay.font_faces.borrow_mut().drop_script();
+        self.lay.fonts_watched.set(false);
+        self.lay.fonts_told.borrow_mut().clear();
         self.paint_held = false;
         self.sheet_links.clear();
         self.external_sheet_owners = Rc::default();
@@ -5450,6 +5454,10 @@ mod stop_navigation_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
 #[path = "tests/remote_font_tests.rs"]
 mod remote_font_tests;
+
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/font_loading_tests.rs"]
+mod font_loading_tests;
 
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/web_font_use_tests.rs"]

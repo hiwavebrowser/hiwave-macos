@@ -649,6 +649,9 @@ pub(crate) struct ViewLayout {
     pub(crate) prepared_sheets: RefCell<Option<crate::PreparedSheets>>,
     /// The `@font-face` rules of those sheets: what the view's text is matched against.
     pub(crate) font_faces: RefCell<rustkit_layout::DeclaredFaces>,
+    /// The page's script uses `document.fonts` or `FontFace`, and what it was last told of them.
+    pub(crate) fonts_watched: Cell<bool>,
+    pub(crate) fonts_told: RefCell<Vec<(u64, rustkit_layout::FaceState)>>,
     /// The rule index this view was last built with: its `reads` say
     /// which elements a `:hover` or `:active` rule can match, so which
     /// changes of the two chains are a restyle.

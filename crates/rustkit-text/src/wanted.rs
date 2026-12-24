@@ -21,6 +21,11 @@ impl Wanted {
         }
     }
 
+    /// Script asks for the file.
+    pub fn ask(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
     pub fn is_set(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
@@ -54,4 +59,23 @@ pub fn ask_first_available(family: &str, style: (u16, bool, f32)) -> bool {
         wanted.set();
     }
     found.is_some()
+}
+
+/// The places in `faces` of those of `family` that `text` would be drawn from at this style, their
+/// files here or not.
+pub fn faces_for(faces: &[WebFontFace], family: &str, style: (u16, bool, f32), text: &str) -> Vec<usize> {
+    let family = family.trim();
+    let named: Vec<usize> =
+        (0..faces.len()).filter(|&at| faces[at].family.trim().eq_ignore_ascii_case(family)).collect();
+    let mut left: Vec<char> = text.chars().collect();
+    let mut found = Vec::new();
+    for &at in matched_by(&named, style, |&at| Matched::of(&faces[at])) {
+        let before = left.len();
+        left.retain(|&c| !covers(&faces[at].unicode_range, c));
+        if left.len() < before {
+            found.push(at);
+        }
+    }
+    found.sort_unstable();
+    found
 }

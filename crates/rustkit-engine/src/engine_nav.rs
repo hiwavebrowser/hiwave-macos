@@ -1001,6 +1001,9 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
+            if let Some(view) = self.views.get(&id) {
+                bindings.set_font_host(Some(font_loading::font_host(self.lctx.clone(), view.lay.clone())));
+            }
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
@@ -1551,6 +1554,9 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
+            if let Some(view) = self.views.get(&id) {
+                bindings.set_font_host(Some(font_loading::font_host(self.lctx.clone(), view.lay.clone())));
+            }
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {

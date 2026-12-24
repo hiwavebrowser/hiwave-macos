@@ -783,6 +783,9 @@ impl Engine {
                     .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
                 SelectorMatcher.node_matches(node, selector, checked)
             }));
+            if let Some(frame) = self.views.get(&fid) {
+                child.set_font_host(Some(font_loading::font_host(self.lctx.clone(), frame.lay.clone())));
+            }
             if let Some(control) = self.views.get(&id).map(|view| view.control.clone()) {
                 child.set_view_control(Some(control));
             }
@@ -1945,6 +1948,7 @@ impl Engine {
         }
         // Web font files that came since the last turn.
         out.relaid_out |= self.settle_web_fonts(id, LIVE_NETWORK_SLICE).await;
+        out.relaid_out |= self.tell_font_states(id);
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as
         // HTML's link fetch does. webpack settles a route's CSS chunk only

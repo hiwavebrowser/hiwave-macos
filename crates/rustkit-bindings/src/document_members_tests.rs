@@ -94,19 +94,17 @@ fn adoptnode_detaches_and_validates() {
     assert_eq!(thrown(&b, "document.adoptNode({});"), "TypeError");
 }
 
+/// Without an engine to ask, the set is empty and no face loads; the rest is in the engine's
+/// `font_loading_tests`.
 #[test]
-fn document_fonts_exists_resolves_and_holds_what_is_added() {
+fn document_fonts_without_an_engine_loads_nothing() {
     let b = bound();
-    assert_eq!(
-        ev(&b, "[typeof document.fonts, document.fonts.status, document.fonts.size, document.fonts.check('12px Foo'), document.fonts instanceof FontFaceSet].join()"),
-        "object,loaded,0,true,true"
-    );
+    assert_eq!(ev(&b, "[typeof document.fonts, document.fonts.status, document.fonts.size, typeof FontFaceSet].join()"), "object,loaded,0,undefined");
     b.evaluate("var log = []; document.fonts.ready.then(function (s) { log.push('ready:' + (s === document.fonts)); });").unwrap();
-    b.evaluate("var f = new FontFace('Foo', 'url(foo.woff2)', { weight: '700' }); document.fonts.add(f); f.load().then(function (x) { log.push('loaded:' + (x === f) + ':' + f.status); });").unwrap();
+    b.evaluate("var f = new FontFace('Foo', 'url(foo.woff2)'); document.fonts.add(f); f.load().catch(function (e) { log.push(e.name + ':' + f.status); });").unwrap();
     b.run_timers(100, 10).unwrap();
-    assert_eq!(ev(&b, "log.join()"), "ready:true,loaded:true:loaded");
-    assert_eq!(ev(&b, "[document.fonts.size, document.fonts.has(f), f.family, f.weight, f.style, document.fonts.delete(f), document.fonts.size].join()"), "1,true,Foo,700,normal,true,0");
-    assert_eq!(ev(&b, "var seen = []; document.fonts.add(f); document.fonts.forEach(function (x) { seen.push(x.family); }); seen.join() + ':' + Array.from(document.fonts).length"), "Foo:1");
+    assert_eq!(ev(&b, "log.join()"), "ready:true,NetworkError:error");
+    assert_eq!(ev(&b, "[document.fonts.has(f), document.fonts.delete(f), document.fonts.has(f)].join()"), "true,true,false");
     assert_eq!(thrown(&b, "new FontFace('x');"), "TypeError");
 }
 

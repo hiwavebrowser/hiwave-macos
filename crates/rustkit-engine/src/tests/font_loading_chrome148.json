@@ -1,0 +1,507 @@
+{
+ "_page": "<!doctype html><meta charset=utf-8><style>@font-face{font-family:Css;src:url(/la.ttf)}@font-face{font-family:Css;src:url(/lb.ttf);font-weight:700}@font-face{font-family:Lazy;src:url(/dg.ttf);unicode-range:U+30-39}@font-face{font-family:Broken;src:url(/missing.ttf)}@font-face{font-family:'Two Words';src:url(/tw.ttf);font-weight:200 900;font-style:italic;font-stretch:75%;font-display:swap;unicode-range:U+0041-005A,U+20B4}</style><body><span id=s style='font:20px Late,serif'>aaaa</span>",
+ "cases": {
+  "addCss": {
+   "chrome": true,
+   "files": [],
+   "js": "let f=[...document.fonts][0];try{return document.fonts.add(f)===document.fonts}catch(e){return e.name+': '+e.message}"
+  },
+  "addLoading": {
+   "chrome": [
+    "loaded",
+    "loading",
+    "loaded",
+    [
+     [
+      "loading",
+      0
+     ],
+     [
+      "loadingdone",
+      1
+     ]
+    ],
+    80
+   ],
+   "files": [
+    "/slow/la.ttf"
+   ],
+   "js": "let ev=[];for(const t of['loading','loadingdone'])document.fonts.addEventListener(t,e=>ev.push([t,e.fontfaces.length]));let f=new FontFace('Late','url(/slow/la.ttf)');f.load();let a=[document.fonts.status];document.fonts.add(f);a.push(document.fonts.status);await document.fonts.ready;await new Promise(r=>setTimeout(r,50));a.push(f.status,ev,s.getBoundingClientRect().width);return a"
+  },
+  "addTwice": {
+   "chrome": [
+    true,
+    6,
+    true,
+    true,
+    false
+   ],
+   "files": [],
+   "js": "let f=new FontFace('Late','url(/la.ttf)');let r=document.fonts.add(f)===document.fonts;document.fonts.add(f);return [r,document.fonts.size,document.fonts.has(f),document.fonts.delete(f),document.fonts.delete(f)]"
+  },
+  "addUnloaded": {
+   "chrome": [
+    "unloaded",
+    "loading",
+    "loading",
+    "loaded",
+    80
+   ],
+   "files": [
+    "/slow/la.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(/slow/la.ttf)');document.fonts.add(f);let a=[f.status];s.getBoundingClientRect().width;a.push(f.status,document.fonts.status);await document.fonts.ready;a.push(f.status,s.getBoundingClientRect().width);return a"
+  },
+  "addUnused": {
+   "chrome": [
+    "unloaded",
+    false
+   ],
+   "files": [],
+   "js": "let f=new FontFace('Nobody','url(/la.ttf)');document.fonts.add(f);s.getBoundingClientRect().width;await document.fonts.ready;return [f.status,document.fonts.check('20px Nobody')]"
+  },
+  "check": {
+   "chrome": [
+    false,
+    true,
+    true,
+    true,
+    false,
+    true,
+    false,
+    true
+   ],
+   "files": [],
+   "js": "return ['20px Css','20px NotAFont','20px serif','20px Arial','20px NotAFont, Css'].map(f=>document.fonts.check(f)).concat([document.fonts.check('20px Lazy','abc'),document.fonts.check('20px Lazy','123'),document.fonts.check('20px Css','')])"
+  },
+  "checkBad": {
+   "chrome": "THROWS SyntaxError: Failed to execute 'check' on 'FontFaceSet': Could not resolve 'nonsense' as a font.",
+   "files": [],
+   "js": "return document.fonts.check('nonsense')"
+  },
+  "clear": {
+   "chrome": [
+    6,
+    5
+   ],
+   "files": [],
+   "js": "document.fonts.add(new FontFace('Late','url(/la.ttf)'));let n=document.fonts.size;document.fonts.clear();return [n,document.fonts.size]"
+  },
+  "corsNo": {
+   "chrome": [
+    "NetworkError: A network error occurred.",
+    "error"
+   ],
+   "files": [
+    "OTHER/la.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(OTHER/la.ttf)');try{await f.load();return 'loaded'}catch(e){return [e.name+': '+e.message,f.status]}"
+  },
+  "corsYes": {
+   "chrome": "loaded",
+   "files": [
+    "OTHER/cors/la.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(OTHER/cors/la.ttf)');await f.load();return f.status"
+  },
+  "ctor404": {
+   "chrome": [
+    "NetworkError: A network error occurred.",
+    true,
+    "error"
+   ],
+   "files": [
+    "/missing.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(/missing.ttf)');try{await f.load()}catch(e){return [e.name+': '+e.message,e instanceof DOMException,f.status]}"
+  },
+  "ctorBadBytes": {
+   "chrome": [
+    "NetworkError: A network error occurred.",
+    "error"
+   ],
+   "files": [
+    "/bad.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(/bad.ttf)');try{await f.load()}catch(e){return [e.name+': '+e.message,f.status]}"
+  },
+  "ctorBadSrc": {
+   "chrome": [
+    "error",
+    "SyntaxError: The source provided ('nonsense') could not be parsed as a value list."
+   ],
+   "files": [],
+   "js": "let f=new FontFace('Late','nonsense');let a=[f.status];try{await f.loaded}catch(e){a.push(e.name+': '+e.message)}return a"
+  },
+  "ctorBadWeight": {
+   "chrome": [
+    "error",
+    "normal",
+    "SyntaxError: Failed to set 'heavy' as a property value."
+   ],
+   "files": [],
+   "js": "let f=new FontFace('Late','url(/la.ttf)',{weight:'heavy'});let a=[f.status,f.weight];try{await f.loaded}catch(e){a.push(e.name+': '+e.message)}return a"
+  },
+  "ctorBuffer": {
+   "chrome": [
+    "loaded",
+    "loaded",
+    80,
+    "loaded",
+    "loaded"
+   ],
+   "files": [
+    "/la.ttf"
+   ],
+   "js": "let d=await(await fetch('/la.ttf')).arrayBuffer();let f=new FontFace('Late',d);let a=[f.status];await f.loaded;a.push(f.status);document.fonts.add(f);a.push(s.getBoundingClientRect().width);let g=new FontFace('X',new Uint8Array(d));a.push(g.status);await g.loaded;a.push(g.status);return a"
+  },
+  "ctorBufferBad": {
+   "chrome": [
+    "error",
+    "SyntaxError: Invalid font data in ArrayBuffer.",
+    "error"
+   ],
+   "files": [],
+   "js": "let f=new FontFace('Late',new ArrayBuffer(8));let a=[f.status];try{await f.loaded}catch(e){a.push(e.name+': '+e.message)}a.push(f.status);return a"
+  },
+  "ctorDesc": {
+   "chrome": [
+    "\"A B\"",
+    "200 800",
+    "italic",
+    "75%",
+    "U+30-39",
+    "swap",
+    "\"tnum\"",
+    "normal",
+    "Plain",
+    "bold",
+    "normal",
+    "normal",
+    "U+30-39, U+400-4FF",
+    "auto"
+   ],
+   "files": [],
+   "js": "let f=new FontFace('A B','url(/la.ttf)',{weight:'200 800',style:'italic',stretch:'75%',unicodeRange:'U+30-39',display:'swap',featureSettings:'\"tnum\"'});let g=new FontFace('Plain','url(/la.ttf)',{weight:'bold',unicodeRange:'u+30-39, U+4??'});return [f.family,f.weight,f.style,f.stretch,f.unicodeRange,f.display,f.featureSettings,f.variant,g.family,g.weight,g.style,g.stretch,g.unicodeRange,g.display]"
+  },
+  "ctorErrors": {
+   "chrome": [
+    "TypeError: Failed to construct 'FontFace': 2 arguments required, but only 1 present.",
+    "TypeError: Failed to construct 'FontFace': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
+    "error",
+    "TypeError: Failed to execute 'add' on 'FontFaceSet': parameter 1 is not of type 'FontFace'.",
+    "TypeError: Failed to execute 'check' on 'FontFaceSet': 1 argument required, but only 0 present.",
+    "TypeError: Failed to construct 'FontFaceSetLoadEvent': 1 argument required, but only 0 present."
+   ],
+   "files": [],
+   "js": "let o=[];for(const c of[()=>new FontFace('x'),()=>FontFace('x','y'),()=>new FontFace('x',{}),()=>document.fonts.add({}),()=>document.fonts.check(),()=>new FontFaceSetLoadEvent()])try{let v=c();o.push(String(v&&v.status))}catch(e){o.push(e.name+': '+e.message)}return o"
+  },
+  "ctorUrl": {
+   "chrome": [
+    "unloaded",
+    5,
+    "loading",
+    true,
+    "loaded",
+    "loaded",
+    true,
+    false,
+    true,
+    true,
+    80,
+    6,
+    "Css,Css,Lazy,Broken,Two Words,Late",
+    true,
+    true,
+    "loaded"
+   ],
+   "files": [
+    "/slow/la.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(/slow/la.ttf)');let a=[f.status,document.fonts.size];let w0=s.getBoundingClientRect().width;let p=f.load();a.push(f.status,p===f.loaded,document.fonts.status);await p;a.push(f.status,document.fonts.check('20px Late'),document.fonts.has(f),s.getBoundingClientRect().width==w0);document.fonts.add(f);a.push(document.fonts.check('20px Late'),s.getBoundingClientRect().width,document.fonts.size,[...document.fonts].map(x=>x.family).join());a.push(document.fonts.delete(f),s.getBoundingClientRect().width==w0,f.status);return a"
+  },
+  "dataUrl": {
+   "chrome": [
+    "unloaded",
+    "loading",
+    "loaded",
+    80
+   ],
+   "files": [
+    "/la.ttf"
+   ],
+   "js": "let b=new Uint8Array(await(await fetch('/la.ttf')).arrayBuffer());let t='';for(const x of b)t+=String.fromCharCode(x);let f=new FontFace('Late','url(data:font/ttf;base64,'+btoa(t)+')');let a=[f.status];let p=f.load();a.push(f.status);await p;a.push(f.status);document.fonts.add(f);a.push(s.getBoundingClientRect().width);return a"
+  },
+  "deleteCss": {
+   "chrome": [
+    false,
+    5,
+    true
+   ],
+   "files": [],
+   "js": "let f=[...document.fonts][0];return [document.fonts.delete(f),document.fonts.size,document.fonts.has(f)]"
+  },
+  "fallbackSrc": {
+   "chrome": "loaded",
+   "files": [
+    "/la.ttf",
+    "/missing.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(/missing.ttf), url(/la.ttf)');await f.load();return f.status"
+  },
+  "initial": {
+   "chrome": [
+    5,
+    "loaded",
+    [
+     "Css/normal/unloaded/U+0-10FFFF/auto/normal/normal/normal/normal",
+     "Css/700/unloaded/U+0-10FFFF/auto/normal/normal/normal/normal",
+     "Lazy/normal/unloaded/U+30-39/auto/normal/normal/normal/normal",
+     "Broken/normal/unloaded/U+0-10FFFF/auto/normal/normal/normal/normal",
+     "Two Words/200 900/unloaded/U+41-5A, U+20B4/swap/75%/italic/normal/normal"
+    ]
+   ],
+   "files": [],
+   "js": "return [document.fonts.size,document.fonts.status,[...document.fonts].map(x=>[x.family,x.weight,x.status,x.unicodeRange,x.display,x.stretch,x.style,x.variant,x.featureSettings].join('/'))]"
+  },
+  "iterate": {
+   "chrome": [
+    [
+     "Late",
+     true,
+     true
+    ],
+    6,
+    [
+     "Late",
+     "Late"
+    ],
+    true
+   ],
+   "files": [
+    "/la.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(/la.ttf)');document.fonts.add(f);let a=[];document.fonts.forEach((v,k,s)=>a.push(v.family,v===k,s===document.fonts));return [a.slice(-3),[...document.fonts.keys()].length,[...document.fonts.entries()].pop().map(x=>x.family),[...document.fonts.values()].pop()===f]"
+  },
+  "kinds": {
+   "chrome": [
+    "[object FontFaceSet]",
+    true,
+    "function",
+    "undefined",
+    "function",
+    true,
+    "[object FontFace]",
+    true,
+    0,
+    "object"
+   ],
+   "files": [],
+   "js": "return [Object.prototype.toString.call(document.fonts),document.fonts instanceof EventTarget,typeof FontFace,typeof FontFaceSet,typeof FontFaceSetLoadEvent,document.fonts===document.fonts,Object.prototype.toString.call([...document.fonts][0]),[...document.fonts][0]===[...document.fonts][0],new FontFaceSetLoadEvent('x').fontfaces.length,typeof document.fonts.onloading]"
+  },
+  "loadBad": {
+   "chrome": "THROWS SyntaxError: Could not resolve 'nonsense' as a font.",
+   "files": [],
+   "js": "return document.fonts.load('nonsense')"
+  },
+  "loadBroken": {
+   "chrome": [
+    "NetworkError: A network error occurred.",
+    [
+     [
+      "loadingdone",
+      []
+     ],
+     [
+      "loadingerror",
+      [
+       "Brokenerror"
+      ]
+     ]
+    ],
+    "error",
+    false
+   ],
+   "files": [
+    "/missing.ttf"
+   ],
+   "js": "let ev=[];for(const t of['loadingdone','loadingerror'])document.fonts.addEventListener(t,e=>ev.push([t,e.fontfaces.map(f=>f.family+f.status)]));let r;try{r=await document.fonts.load('20px Broken')}catch(e){r=e.name+': '+e.message}await new Promise(r=>setTimeout(r,100));return [r,ev,[...document.fonts].find(f=>f.family=='Broken').status,document.fonts.check('20px Broken')]"
+  },
+  "loadCss": {
+   "chrome": [
+    [
+     "loading",
+     "loading"
+    ],
+    [
+     "Cssnormalloaded"
+    ],
+    "loaded",
+    [
+     [
+      "loading",
+      "FontFaceSetLoadEvent",
+      []
+     ],
+     [
+      "loadingdone",
+      "FontFaceSetLoadEvent",
+      [
+       "Cssnormalloaded"
+      ]
+     ],
+     "on"
+    ],
+    true,
+    false,
+    true
+   ],
+   "files": [
+    "/la.ttf"
+   ],
+   "js": "let ev=[];for(const t of['loading','loadingdone','loadingerror'])document.fonts.addEventListener(t,e=>ev.push([t,e.constructor.name,e.fontfaces.map(f=>f.family+f.weight+f.status)]));document.fonts.onloadingdone=e=>ev.push('on');let p=document.fonts.load('20px Css');let st=[document.fonts.status,[...document.fonts][0].status];let r0=document.fonts.ready;let r=await p;await r0;await new Promise(r=>setTimeout(r,100));return [st,r.map(f=>f.family+f.weight+f.status),document.fonts.status,ev,document.fonts.check('20px Css'),document.fonts.check('bold 20px Css'),document.fonts.ready===r0]"
+  },
+  "loadCssBold": {
+   "chrome": [
+    "700"
+   ],
+   "files": [
+    "/lb.ttf"
+   ],
+   "js": "return (await document.fonts.load('bold 20px Css')).map(f=>f.weight)"
+  },
+  "loadList": {
+   "chrome": [
+    "Two Words200 900",
+    "Cssnormal"
+   ],
+   "files": [
+    "/la.ttf",
+    "/tw.ttf"
+   ],
+   "js": "return (await document.fonts.load('italic 300 20px/1 NotAFont, \"Two Words\", Css','A')).map(f=>f.family+f.weight)"
+  },
+  "loadRange": {
+   "chrome": [
+    0,
+    1
+   ],
+   "files": [
+    "/dg.ttf"
+   ],
+   "js": "return [(await document.fonts.load('20px Lazy','abc')).length,(await document.fonts.load('20px Lazy','1')).length]"
+  },
+  "loadUnknown": {
+   "chrome": 0,
+   "files": [],
+   "js": "return (await document.fonts.load('20px NotAFont')).length"
+  },
+  "local": {
+   "chrome": [
+    "loaded",
+    "NetworkError",
+    "error"
+   ],
+   "files": [],
+   "js": "let f=new FontFace('Late','local(\"Arial\")');await f.load();let g=new FontFace('Late','local(\"Nope Nope\")');try{await g.load()}catch(e){return [f.status,e.name,g.status]}"
+  },
+  "members": {
+   "chrome": [
+    "ascentOverride,constructor,descentOverride,display,family,featureSettings,lineGapOverride,load,loaded,sizeAdjust,status,stretch,style,unicodeRange,variant,variationSettings,weight",
+    "add,check,clear,delete,entries,forEach,has,keys,load,onloading,onloadingdone,onloadingerror,ready,size,status,values"
+   ],
+   "files": [],
+   "js": "let d=o=>Object.getOwnPropertyNames(o).sort().join();return [d(FontFace.prototype),d(Object.getPrototypeOf(document.fonts))]"
+  },
+  "newSheet": {
+   "chrome": [
+    6,
+    "New",
+    "loading",
+    "loading",
+    "loaded",
+    80,
+    5,
+    false
+   ],
+   "files": [
+    "/new.ttf"
+   ],
+   "js": "let e=document.createElement('style');e.textContent='@font-face{font-family:New;src:url(/new.ttf)}';document.head.append(e);let a=[document.fonts.size,[...document.fonts].pop().family];s.style.fontFamily='New';s.getBoundingClientRect().width;a.push([...document.fonts].pop().status,document.fonts.status);await document.fonts.ready;a.push([...document.fonts].pop().status,s.getBoundingClientRect().width);let f=[...document.fonts].pop();e.remove();a.push(document.fonts.size,document.fonts.has(f));return a"
+  },
+  "order": {
+   "chrome": [
+    false,
+    [
+     "loading",
+     "face",
+     "load",
+     "done",
+     "error",
+     "ready"
+    ]
+   ],
+   "files": [
+    "/la.ttf",
+    "/missing.ttf"
+   ],
+   "js": "let o=[];document.fonts.addEventListener('loading',()=>o.push('loading'));document.fonts.addEventListener('loadingdone',()=>o.push('done'));document.fonts.addEventListener('loadingerror',()=>o.push('error'));let r1=document.fonts.ready;let p=document.fonts.load('20px Css');let r2=document.fonts.ready;let q=document.fonts.load('20px Broken').catch(()=>o.push('broken'));p.then(()=>o.push('load'));r2.then(()=>o.push('ready'));[...document.fonts][0].loaded.then(()=>o.push('face'));await r2;await new Promise(r=>setTimeout(r,100));return [r1===r2,o.filter(x=>x!='broken')]"
+  },
+  "readySame": {
+   "chrome": [
+    true,
+    true
+   ],
+   "files": [],
+   "js": "let a=document.fonts.ready;return [a===document.fonts.ready,(await a)===document.fonts]"
+  },
+  "reload": {
+   "chrome": [
+    true,
+    true,
+    true
+   ],
+   "files": [
+    "/la.ttf"
+   ],
+   "js": "let f=new FontFace('Late','url(/la.ttf)');let p=f.load(),q=f.load();await p;let r=f.load();return [p===q,p===r,await r===f]"
+  },
+  "setterMoves": {
+   "chrome": [
+    80,
+    false,
+    80,
+    false
+   ],
+   "files": [
+    "/la.ttf"
+   ],
+   "js": "let d=await(await fetch('/la.ttf')).arrayBuffer();let f=new FontFace('Late',d);document.fonts.add(f);let a=[s.getBoundingClientRect().width];f.family='Else';a.push(s.getBoundingClientRect().width==80);f.family='Late';a.push(s.getBoundingClientRect().width);f.unicodeRange='U+30-39';a.push(s.getBoundingClientRect().width==80);return a"
+  },
+  "setters": {
+   "chrome": [
+    "bold",
+    "Other Name",
+    "U+62",
+    "SyntaxError: Failed to set the 'weight' property on 'FontFace': Failed to set 'heavy' as a property value.",
+    "SyntaxError: Failed to set the 'style' property on 'FontFace': Failed to set 'bent' as a property value.",
+    "SyntaxError: Failed to set the 'stretch' property on 'FontFace': Failed to set 'wide' as a property value.",
+    "SyntaxError: Failed to set the 'unicodeRange' property on 'FontFace': Failed to set 'x' as a property value.",
+    "SyntaxError: Failed to set the 'display' property on 'FontFace': Failed to set 'maybe' as a property value.",
+    "bold"
+   ],
+   "files": [],
+   "js": "let f=new FontFace('Late','url(/la.ttf)');f.weight='bold';f.family='Other Name';f.unicodeRange='U+62';let a=[f.weight,f.family,f.unicodeRange];for(const [k,v] of [['weight','heavy'],['style','bent'],['stretch','wide'],['unicodeRange','x'],['display','maybe']])try{f[k]=v;a.push('took '+f[k])}catch(e){a.push(e.name+': '+e.message)}a.push(f.weight);return a"
+  },
+  "unhandled": {
+   "chrome": [
+    1,
+    2
+   ],
+   "files": [
+    "/missing.ttf"
+   ],
+   "js": "let n=0;addEventListener('unhandledrejection',e=>{n++;e.preventDefault()});new FontFace('Late','nonsense');let f=new FontFace('Late','nonsense');f.loaded;await new Promise(r=>setTimeout(r,50));let a=[n];new FontFace('Late','url(/missing.ttf)').load();await new Promise(r=>setTimeout(r,150));a.push(n);return a"
+  }
+ }
+}

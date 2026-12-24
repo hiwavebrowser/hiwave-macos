@@ -260,6 +260,27 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
         return None;
     }
 
+    let descriptors = rule.declarations.iter().filter_map(|decl| Some((decl.property.as_str(), specified(decl)?)));
+    Some(font_face_of(descriptors)).filter(|face| !face.family.is_empty() && !face.src.is_empty())
+}
+
+/// Whether the descriptor `name` takes `value`.
+pub fn font_face_takes(name: &str, value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    let one_of = |words: &[&str]| words.contains(&value.as_str());
+    match name {
+        "src" => split_top_level_commas(&value).iter().any(|e| e.trim().starts_with("url(") || e.trim().starts_with("local(")),
+        "font-weight" => value == "auto" || parse_font_face_weights(&value).is_some(),
+        "font-style" => one_of(&["auto", "normal", "italic", "oblique"]) || value.starts_with("oblique ") && value.contains("deg"),
+        "font-stretch" => value == "auto" || parse_font_face_stretches(&value).is_some(),
+        "font-variation-settings" => parse_font_variation_settings(&value).is_some(),
+        "font-display" => one_of(&["auto", "block", "swap", "fallback", "optional"]),
+        _ => true,
+    }
+}
+
+/// The face these descriptors (name, value) declare. Its `src` is empty when no source is usable.
+pub fn font_face_of<'a>(descriptors: impl Iterator<Item = (&'a str, &'a str)>) -> FontFaceRule {
     let mut family: Option<String> = None;
     let mut src: Option<String> = None;
     let mut weights: Option<(u16, u16)> = None;
@@ -270,11 +291,8 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
     let mut unicode_range: Option<String> = None;
     let mut display = FontDisplayValue::Auto;
 
-    for decl in &rule.declarations {
-        let Some(value) = specified(decl) else {
-            continue;
-        };
-        match decl.property.trim().to_ascii_lowercase().as_str() {
+    for (name, value) in descriptors {
+        match name.trim().to_ascii_lowercase().as_str() {
             "font-family" => {
                 let name = value.trim_matches(|c| c == '"' || c == '\'').trim();
                 if !name.is_empty() {
@@ -317,9 +335,9 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
         }
     }
 
-    Some(FontFaceRule {
-        family: family?,
-        src: src?,
+    FontFaceRule {
+        family: family.unwrap_or_default(),
+        src: src.unwrap_or_default(),
         weight: weights.map_or(FontWeight::NORMAL, |(low, _)| FontWeight(low)),
         weights,
         stretches,
@@ -328,7 +346,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
         stretch,
         unicode_range,
         display,
-    })
+    }
 }
 
 impl Stylesheet {

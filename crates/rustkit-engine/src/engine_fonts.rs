@@ -379,22 +379,28 @@ impl Engine {
 
     /// The files the view's text asked for that this document has not asked for yet, and their URLs.
     /// Each is handed out once: a file that is out, or that failed, is not fetched again.
-    fn take_wanted_web_fonts(&mut self, id: EngineViewId) -> Vec<(rustkit_layout::FontCacheKey, Url)> {
+    fn take_wanted_web_fonts(&mut self, id: EngineViewId) -> Vec<(AskedFace, FontSource)> {
         let Some(view) = self.views.get_mut(&id) else { return Vec::new() };
         let lay = view.lay.clone();
-        let faces = lay.font_faces.borrow();
-        let wanted: Vec<_> =
-            faces.wanted(&self.lctx.font_loader).filter(|key| !view.fonts_asked.contains(key)).cloned().collect();
-        wanted
-            .into_iter()
-            .filter_map(|key| {
-                view.fonts_asked.insert(key.clone());
-                match resolve_font_source(view.doc.url.as_ref(), &key.src) {
-                    FontSource::Remote(url) => Some((key, url)),
-                    _ => None,
-                }
-            })
-            .collect()
+        let wanted: Vec<_> = {
+            let faces = lay.font_faces.borrow();
+            faces.wanted(&self.lctx.font_loader).filter(|key| !view.fonts_asked.contains(key)).cloned().collect()
+        };
+        let rules = wanted.into_iter().filter_map(|key| {
+            view.fonts_asked.insert(key.clone());
+            let source = resolve_font_source(view.doc.url.as_ref(), &key.src);
+            matches!(source, FontSource::Remote(_)).then_some((AskedFace::Rule(key), source))
+        });
+        let mut asked: Vec<_> = rules.collect();
+        // A face script made: its source is relative to the document's base URL.
+        let made = lay.font_faces.borrow_mut().take_script_wanted();
+        if !made.is_empty() {
+            let base = view.base_url();
+            asked.extend(made.into_iter().map(|(face, key)| {
+                (AskedFace::Script(face, key.family), resolve_font_source(base.as_ref(), &key.src))
+            }));
+        }
+        asked
     }
 
     /// Start fetching the files the view's text asked for.
@@ -408,11 +414,20 @@ impl Engine {
         let inspector = self.views.get(&id).map(|v| v.inspector.clone());
         wanted
             .into_iter()
-            .map(|(key, url)| {
-                info!(family = %key.family, url = %url_for_log(&url), "Loading web font");
+            .map(|(face, source)| {
+                let url = match source {
+                    FontSource::Remote(url) => url,
+                    FontSource::Data(bytes) => return Box::pin(async move { (face, None, Ok(bytes)) }) as WebFontFetch,
+                    FontSource::File(path) => {
+                        let read = std::fs::read(&path).map_err(|e| format!("{path:?}: {e}"));
+                        return Box::pin(async move { (face, None, read) });
+                    }
+                    FontSource::Blocked(why) => return Box::pin(async move { (face, None, Err(why.to_string())) }),
+                };
+                info!(family = %face.family(), url = %url_for_log(&url), "Loading web font");
                 let request = referrer.get_for(url.clone(), RequestDestination::Font);
                 let fetch = fetch_web_font(self.loader.clone(), inspector.clone(), request, url.clone(), deadline);
-                Box::pin(async move { (key, url, fetch.await) }) as WebFontFetch
+                Box::pin(async move { (face, Some(url), fetch.await) })
             })
             .collect()
     }
@@ -438,19 +453,32 @@ impl Engine {
         !families.is_empty() && layout.is_some_and(|root| names(root, &mut HashSet::new(), &families))
     }
 
-    /// Keep what a font's fetch brought. True when the file is here.
-    fn keep_web_font(&self, (key, url, outcome): FetchedWebFont) -> bool {
-        match outcome {
-            Ok(bytes) => {
-                self.lctx.font_loader.insert_loaded(key, bytes);
+    /// Keep what a font's fetch brought.
+    fn keep_web_font(&self, id: EngineViewId, (face, url, outcome): FetchedWebFont) -> KeptFont {
+        // A file that is no font is as good as none.
+        let outcome = outcome.and_then(|bytes| match rustkit_text::webfonts::inspect(&bytes) {
+            Ok(_) => Ok(bytes),
+            Err(why) => Err(format!("not a usable font: {why:?}")),
+        });
+        if let Err(reason) = &outcome {
+            let url = url.as_ref().map(url_for_log).unwrap_or_default();
+            warn!(family = %face.family(), %url, %reason, "Web font not loaded");
+        }
+        let here = outcome.is_ok();
+        let in_use = match face {
+            AskedFace::Rule(key) => {
+                match outcome {
+                    Ok(bytes) => self.lctx.font_loader.insert_loaded(key, bytes),
+                    Err(_) => self.lctx.font_loader.mark_failed(key),
+                }
                 true
             }
-            Err(reason) => {
-                warn!(family = %key.family, url = %url_for_log(&url), %reason, "Web font not loaded");
-                self.lctx.font_loader.mark_failed(key);
-                false
-            }
-        }
+            AskedFace::Script(face, _) => self
+                .views
+                .get(&id)
+                .is_some_and(|view| view.lay.font_faces.borrow_mut().script_file(face, outcome.ok())),
+        };
+        KeptFont { here, in_use }
     }
 
     /// Fetch the files the view's text asked for and wait for them. Returns how many were asked for
@@ -462,7 +490,7 @@ impl Engine {
         let fetches = self.start_wanted_web_fonts(id);
         let asked = fetches.len();
         let fetched: Vec<_> = stream::iter(fetches).buffer_unordered(MAX_IN_FLIGHT).collect().await;
-        (asked, fetched.into_iter().map(|font| self.keep_web_font(font)).filter(|here| *here).count())
+        (asked, fetched.into_iter().map(|font| self.keep_web_font(id, font)).filter(|kept| kept.here).count())
     }
 
     /// Lay the page out with the files that came since the last live turn. Returns whether any did.
@@ -475,8 +503,11 @@ impl Engine {
         if fetched.is_empty() {
             return false;
         }
-        let here = fetched.into_iter().map(|font| self.keep_web_font(font)).filter(|here| *here).count();
-        info!(count = here, "Loaded web fonts after the load");
+        let kept: Vec<_> = fetched.into_iter().map(|font| self.keep_web_font(id, font)).collect();
+        info!(count = kept.iter().filter(|kept| kept.here).count(), "Loaded web fonts after the load");
+        if !kept.iter().any(|kept| kept.in_use) {
+            return false;
+        }
         match self.relayout_for(id, RelayoutCause::FontLoaded) {
             Ok(()) => true,
             Err(e) => {
@@ -487,8 +518,29 @@ impl Engine {
     }
 }
 
-/// A font's fetch: the face, its URL, and the file or why there is none.
-pub(crate) type FetchedWebFont = (rustkit_layout::FontCacheKey, Url, Result<Vec<u8>, String>);
+/// The face a file was asked for: one of the document's rules, or one script made (its number, its family).
+pub(crate) enum AskedFace {
+    Rule(rustkit_layout::FontCacheKey),
+    Script(u64, String),
+}
+
+impl AskedFace {
+    fn family(&self) -> &str {
+        match self {
+            AskedFace::Rule(key) => &key.family,
+            AskedFace::Script(_, family) => family,
+        }
+    }
+}
+
+/// What came of a fetch: whether the file is here, and whether text can be drawn from the face.
+struct KeptFont {
+    here: bool,
+    in_use: bool,
+}
+
+/// A font's fetch: the face, its URL when it has one to fetch, and the file or why there is none.
+pub(crate) type FetchedWebFont = (AskedFace, Option<Url>, Result<Vec<u8>, String>);
 pub(crate) type WebFontFetch = script_net::LiveFuture<FetchedWebFont>;
 
 async fn fetch_web_font(
@@ -498,6 +550,10 @@ async fn fetch_web_font(
     url: Url,
     deadline: tokio::time::Instant,
 ) -> Result<Vec<u8>, String> {
+    // A font is a CORS request (CSS Fonts 4 §11.2), its cookies sent to the document's origin only.
+    let credentials = rustkit_net::CredentialsMode::SameOrigin;
+    let document = request.referrer.clone();
+    let request = script_cors::cors_request(request, credentials);
     let load = async {
         let guard = inspector
             .as_ref()
@@ -506,6 +562,7 @@ async fn fetch_web_font(
         match loader.fetch(request).await {
             Ok(response) if response.ok() => {
                 let received = guard.map(|g| g.received(&response));
+                script_cors::check(document.as_ref(), &response, credentials)?;
                 match response.bytes().await {
                     Ok(bytes) => {
                         if let Some(received) = received {
@@ -560,8 +617,9 @@ impl layout_ctx::LayoutCtx {
         let partition = Engine::font_partition(base);
         let mut keys = Vec::with_capacity(rules.len());
         for rule in rules {
-            let key = rustkit_layout::FontCacheKey::new(partition.clone(), &Engine::layout_font_face(rule));
-            keys.push(key.clone());
+            let face = Engine::layout_font_face(rule);
+            let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+            keys.push((key.clone(), face.display));
             if self.font_loader.is_loaded_key(&key) || self.font_loader.is_failed(&key) {
                 continue;
             }

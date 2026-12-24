@@ -33,7 +33,7 @@
 
 use crate::be::{base128, be16, be32};
 pub use crate::unicode_range::{covers, parse_unicode_range};
-pub use crate::wanted::{ask_first_available, awaits_any, Wanted};
+pub use crate::wanted::{ask_first_available, awaits_any, faces_for, Wanted};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

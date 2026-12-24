@@ -5523,7 +5523,7 @@ mod tests {
         assert!(!loader.is_loaded(&b, "Inter"));
         let has = |site: &TopLevelSite| {
             let mut faces = crate::DeclaredFaces::default();
-            faces.declare(vec![FontCacheKey::new(site.clone(), &face("Inter", "/i.woff2"))]);
+            faces.declare(vec![(FontCacheKey::new(site.clone(), &face("Inter", "/i.woff2")), FontDisplay::Swap)]);
             faces.loaded(&loader)
         };
         assert_eq!((has(&a), has(&b)), (1, 0), "b declares the same rule and has no file");

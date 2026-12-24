@@ -47,7 +47,7 @@ pub(crate) use paint::{parse_length, ShapeClip};
 #[cfg(test)]
 pub(crate) use paint::border_dash_pattern;
 mod baseline;
-pub use declared_faces::DeclaredFaces;
+pub use declared_faces::{DeclaredFaces, FaceState, RuleFaceView};
 pub use baseline::{half_leading, normal_line_height, resolve_line_height, run_line_height};
 #[allow(unused_imports)]
 pub(crate) use baseline::{

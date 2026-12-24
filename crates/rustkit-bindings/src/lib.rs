@@ -251,6 +251,7 @@ mod web_canvas_raster_tests;
 mod web_validity_tests;
 mod web_crypto;
 mod web_dialogs;
+mod web_font_loading;
 mod web_match_media;
 mod web_scroll;
 mod svg_geometry;
@@ -265,6 +266,7 @@ pub use dom::{
 pub mod events;
 pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
+pub use web_font_loading::FontHost;
 pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_open::OpenRequest;
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
@@ -2902,7 +2904,9 @@ impl DomBindings {
         runtime.install_with_host(include_str!("web_reflect.js"))?;
         // NodeFilter, TreeWalker, NodeIterator, createTreeWalker/createNodeIterator (web_traversal.js).
         runtime.install_script(include_str!("web_traversal.js"))?;
-        // document.location/fonts/forms/visibilityState/..., FontFace (web_document.js) and
+        // document.fonts, FontFace and FontFaceSetLoadEvent, over the engine's faces.
+        web_font_loading::install(runtime, &dom_host, &dirty)?;
+        // document.location/forms/visibilityState/... (web_document.js) and
         // DOMMatrix (web_dommatrix.js): members pages read without feature-testing.
         // `document.write` in a frame runs its scripts through this, in this
         // realm (JETSTREAM-IFRAME-SYNC); web_document.js takes it off the

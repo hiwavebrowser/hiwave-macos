@@ -4387,7 +4387,7 @@ pub use registered_property::{PropertyRegistry, Registration, TypedValue};
 
 pub mod font_face;
 pub mod font_options;
-pub use font_face::{font_stretch_percent, parse_font_face, FontDisplayValue, FontFaceRule};
+pub use font_face::{font_face_of, font_face_takes, font_stretch_percent, parse_font_face, FontDisplayValue, FontFaceRule};
 
 pub mod media;
 pub use media::{media_query_list_matches, media_query_list_serialize};

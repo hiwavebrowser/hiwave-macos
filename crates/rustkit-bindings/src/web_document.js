@@ -1,17 +1,14 @@
 // Document members pages read without feature-testing (HTML §3.1, CSSOM View,
-// CSS Font Loading, DOM §4.5): document.location, document.fonts and FontFace,
-// the document's collections (forms, images, links, scripts, anchors, embeds,
+// DOM §4.5): document.location, the document's collections (forms, images, links, scripts, anchors, embeds,
 // getElementsByName), visibilityState/hidden, characterSet, compatMode,
 // contentType, doctype, hasFocus, fullscreen*, adoptNode, document.implementation.
 //
 // Why: the Windows interactive board's script logs showed pages dying in
-// bootstrap on `const { pathname } = document.location` and
-// `document.fonts.ready.then(...)`: the member was undefined, destructuring or
+// bootstrap on `const { pathname } = document.location`: the member was undefined, destructuring or
 // calling through it threw, and the rest of the page's script went with it.
 // Each name is only defined when nothing has defined it.
 //
-// Honest limits: document.fonts never loads a font (FontFace.load() resolves,
-// the face is not installed in the engine), the collections are snapshots
+// Honest limits: the collections are snapshots
 // taken when read (not live; their named properties are of that snapshot),
 // and the document is always visible and focused.
 (function (g) {
@@ -201,77 +198,6 @@
         for (var i = 0; i < n; i++) if (getAttr(all[i], 'name') === name) out[out.n++] = all[i];
         return collection(out, NL ? NL.prototype : (HC ? HC.prototype : null), false);
     });
-
-    // ---- document.fonts (CSS Font Loading §4): the set exists, resolves, and
-    // holds what a page adds; no font is loaded or installed.
-    function EventTargetLike() {
-        var listeners = Object.create(null);
-        return {
-            add: function (type, cb) { (listeners[type] || (listeners[type] = [])).push(cb); },
-            remove: function (type, cb) {
-                var l = listeners[type]; if (!l) return;
-                var i = l.indexOf(cb); if (i >= 0) l.splice(i, 1);
-            },
-            fire: function (self, type) {
-                (listeners[type] || []).slice().forEach(function (cb) { try { cb.call(self, { type: type, target: self }); } catch (_) {} });
-            }
-        };
-    }
-    if (typeof g.FontFace !== 'function') {
-        var FontFace = function FontFace(family, source, descriptors) {
-            if (!(this instanceof FontFace)) throw new TypeError("Failed to construct 'FontFace': Please use the 'new' operator.");
-            if (arguments.length < 2) throw new TypeError("Failed to construct 'FontFace': 2 arguments required, but only " + arguments.length + " present.");
-            var d = descriptors || {};
-            this.family = String(family);
-            this.style = d.style === undefined ? 'normal' : String(d.style);
-            this.weight = d.weight === undefined ? 'normal' : String(d.weight);
-            this.stretch = d.stretch === undefined ? 'normal' : String(d.stretch);
-            this.unicodeRange = d.unicodeRange === undefined ? 'U+0-10FFFF' : String(d.unicodeRange);
-            this.variant = d.variant === undefined ? 'normal' : String(d.variant);
-            this.featureSettings = d.featureSettings === undefined ? 'normal' : String(d.featureSettings);
-            this.display = d.display === undefined ? 'auto' : String(d.display);
-            this.status = 'unloaded';
-            var self = this;
-            this.loaded = new Promise(function (resolve) { self._resolve = resolve; });
-        };
-        FontFace.prototype.load = function load() {
-            if (this.status !== 'loaded') { this.status = 'loaded'; this._resolve(this); }
-            return this.loaded;
-        };
-        Object.defineProperty(FontFace.prototype, Symbol.toStringTag, { value: 'FontFace', configurable: true });
-        Object.defineProperty(g, 'FontFace', { value: FontFace, writable: true, configurable: true, enumerable: false });
-    }
-    if (typeof g.FontFaceSet !== 'function') {
-        var FontFaceSet = function FontFaceSet() { throw new TypeError('Illegal constructor'); };
-        Object.defineProperty(g, 'FontFaceSet', { value: FontFaceSet, writable: true, configurable: true, enumerable: false });
-        Object.defineProperty(FontFaceSet.prototype, Symbol.toStringTag, { value: 'FontFaceSet', configurable: true });
-        var faces = [], ev = EventTargetLike();
-        var set = Object.create(FontFaceSet.prototype);
-        var P = FontFaceSet.prototype;
-        function m(name, fn) { Object.defineProperty(P, name, { value: fn, writable: true, configurable: true, enumerable: true }); }
-        Object.defineProperty(P, 'size', { get: function () { return faces.length; }, configurable: true, enumerable: true });
-        Object.defineProperty(P, 'status', { get: function () { return 'loaded'; }, configurable: true, enumerable: true });
-        Object.defineProperty(P, 'ready', { get: function () { return Promise.resolve(set); }, configurable: true, enumerable: true });
-        m('add', function add(face) { if (faces.indexOf(face) < 0) faces.push(face); return this; });
-        m('delete', function (face) { var i = faces.indexOf(face); if (i < 0) return false; faces.splice(i, 1); return true; });
-        m('clear', function clear() { faces.length = 0; });
-        m('has', function has(face) { return faces.indexOf(face) >= 0; });
-        m('forEach', function forEach(cb, thisArg) { faces.slice().forEach(function (f) { cb.call(thisArg, f, f, set); }); });
-        m('values', function values() { return faces.slice()[Symbol.iterator](); });
-        m('keys', function keys() { return faces.slice()[Symbol.iterator](); });
-        m('entries', function entries() { return faces.map(function (f) { return [f, f]; })[Symbol.iterator](); });
-        P[Symbol.iterator] = P.values;
-        // check(): everything is "available" (nothing is being loaded).
-        m('check', function check() { return true; });
-        m('load', function load(font) {
-            return Promise.resolve(faces.filter(function (f) {
-                return String(font).indexOf(f.family) >= 0;
-            }));
-        });
-        m('addEventListener', function (type, cb) { ev.add(String(type), cb); });
-        m('removeEventListener', function (type, cb) { ev.remove(String(type), cb); });
-        getter('fonts', function () { return set; });
-    }
 
     // ---- document.implementation (DOM §4.5)
     var DI = g.DOMImplementation;

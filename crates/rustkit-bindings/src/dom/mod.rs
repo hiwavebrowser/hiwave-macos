@@ -48,7 +48,7 @@ pub use types::{
 
 pub(crate) use host::{DomHost, SharedDomHost};
 pub(crate) use host_fns::install;
-pub(crate) use types::PendingGeometry;
+pub(crate) use types::{PendingGeometry, StyleScope};
 #[cfg(test)]
 pub(crate) use query::named_walks;
 #[cfg(test)]
