@@ -259,6 +259,197 @@ class Start(Bed):
         self.all_back([1, 2, 3], "said again")
 
 
+class OnTop(Bed):
+    """g8 (PRs 4 and 5) stands on g7 (PRs 1 and 2)."""
+    def check(self, name, members, on=None, job=True):
+        """The lane phase of a group; `job`: its job is in running/ from then on."""
+        f = self.spec(members, name)
+        group.write(f, {**json.loads(f.read_text()), **({"on": on} if on else {})})
+        if job:
+            (self.lanes / "running" / ("smk-%s-0123abcd.cmd" % name)).write_text("")
+        rc = smoke.guarded(smoke.lane, self.args(group=str(f), out=str(self.tmp / ("smoke%s-0123abcd" % name))))
+        return rc, dict(smoke.GROUP)
+
+    def ends(self, spec, state="success"):
+        smoke.GROUP.clear()
+        smoke.GROUP.update(spec)
+        smoke.post(spec["commit"], state, "9 tests" if state == "success" else "real window FAIL x", True)
+        (self.lanes / "running" / ("smk-%s-0123abcd.cmd" % spec["name"])).unlink()
+
+    def green(self, name):
+        f = self.tmp / "state/groups/green" / (name + ".json")
+        return json.loads(f.read_text()) if f.exists() else None
+
+    def merge(self, *prs):
+        for n in prs:
+            self.g(self.src, "merge", "-q", "--no-ff", "-m", "m", self.heads[n])
+            self.github[n] = on_github(self.heads[n], state="MERGED")
+
+    def test_it_is_tested_on_develop_plus_the_earlier_group_and_its_file_says_so(self):
+        for first in ("running", "green"):
+            with self.subTest(first):
+                self.setUp()
+                _, seven = self.check("g7", [1, 2])
+                if first == "green":
+                    self.ends(seven)
+                rc, eight = self.check("g8", [4, 5], on="g7")
+                self.assertEqual((rc, eight["name"]), (0, "g8"))
+                self.assertEqual({p.name for p in self.wt.glob("*.rs")}, {"lib.rs", "1.rs", "2.rs", "4.rs", "5.rs"})
+                self.assertEqual(json.loads((self.tmp / "smokeg8-0123abcd/smoke.json").read_text())["base"], eight["under"])   # the plan is for its own changes
+                self.ends(eight)
+                d = self.green("g8")
+                self.assertEqual(d["base"], self.g(self.src, "rev-parse", "develop"))
+                self.assertEqual(d["on"], {"name": "g7", "tree": seven["tree"], "members": [{"pr": n, "head": self.heads[n]} for n in (1, 2)]})
+                self.assertEqual((d["files"], [m["pr"] for m in d["members"]]), (["4.rs", "5.rs"], [4, 5]))
+                self.assertRegex(self.last()[4][1], r"^g8 tree %s 4@\w+ 5@\w+; on g7; 9 tests" % d["tree"][:8])
+                self.merge(1, 2)
+                self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), d["on"]["tree"])
+                self.merge(4, 5)
+                self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), d["tree"])
+
+    def test_once_the_earlier_group_is_merged_it_is_an_ordinary_group(self):
+        self.ends(self.check("g7", [1, 2])[1])
+        self.merge(1, 2)
+        self.ends(self.check("g8", [4, 5], on="g7")[1])
+        self.assertNotIn("on", self.green("g8"))
+        self.assertEqual(self.green("g8")["base"], self.g(self.src, "rev-parse", "develop"))
+        self.assertNotIn("on g7", self.last()[4][1])
+
+    def test_half_merged_only_the_rest_goes_on_top_and_all_are_named(self):
+        self.ends(self.check("g7", [1, 2])[1])
+        self.merge(1)
+        self.ends(self.check("g8", [4, 5], on="g7")[1])
+        self.assertEqual([m["pr"] for m in self.green("g8")["on"]["members"]], [1, 2])
+        self.merge(2, 4, 5)
+        self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), self.green("g8")["tree"])
+
+    def test_it_does_not_start_on_a_group_that_is_red_gone_moved_or_not_started(self):
+        for what, why in (("red", "is not green"), ("gone", "has no job any more"), ("moved", "#2 of g7, which it stands on, moved"), ("closed", "#2 of g7, which it stands on, moved or was closed"), ("waiting", "has not started")):
+            with self.subTest(what):
+                self.setUp()
+                if what == "waiting":
+                    self.spec([1, 2])
+                    (self.lanes / "smk-g7-0123abcd.cmd").write_text("")
+                else:
+                    seven = self.check("g7", [1, 2])[1]
+                    if what == "red":
+                        self.ends(seven, "failure")
+                    elif what == "gone":
+                        (self.lanes / "running/smk-g7-0123abcd.cmd").unlink()
+                    else:
+                        self.github[2] = on_github("f" * 40) if what == "moved" else on_github(self.heads[2], state="CLOSED")
+                self.ran.clear()
+                self.assertEqual(self.check("g8", [4, 5], on="g7")[0], 2)
+                self.assertEqual(self.ran, [])
+                for n in (4, 5):
+                    self.assertTrue(self.own(n).exists())
+                    self.assertIn("own check queued again", self.last()[n][1])
+                self.assertIn(why, " ".join(t for _, _, t in self.posts) + self.said())
+
+    def own(self, n):
+        return self.lanes / ("smk-pr%d-%s.cmd" % (n, self.heads[n][:8]))
+
+    def said(self):
+        return json.dumps([json.loads(f.read_text()) for f in (self.tmp / "state/groups").glob("*.json")])
+
+    def test_when_the_earlier_group_ends_red_it_is_void_green_or_not(self):
+        for first in ("the later one is green", "the later one still runs"):
+            with self.subTest(first):
+                self.setUp()
+                seven, eight = self.check("g7", [1, 2])[1], self.check("g8", [4, 5], on="g7")[1]
+                nine = self.check("g9", [6], on="g8")[1]
+                self.assertEqual([m["pr"] for m in nine["on"]["members"]], [1, 2, 4, 5])
+                if "green" in first:
+                    self.ends(eight)
+                    self.ends(nine)
+                    self.assertTrue(self.green("g8") and self.green("g9"))
+                self.ends(seven, "failure")
+                if "runs" in first:
+                    self.ends(eight)
+                    self.ends(nine)
+                self.assertEqual((self.green("g8"), self.green("g9")), (None, None))
+                for n in (1, 2, 4, 5, 6):   # nobody is left green, and everybody's own check is back
+                    self.assertEqual(self.last()[n][0], "pending", n)
+                    self.assertTrue(self.own(n).exists(), n)
+                self.assertIn("g7", self.last()[4][1])
+
+    def test_the_earlier_group_may_turn_red_at_any_moment_while_the_later_one_says_green(self):
+        """Two processes: g7 goes red just before the n-th thing g8's end does. No order leaves g8 green."""
+        real_tell, real_write, real_drop = group.tell, group.write, group.drop_parked
+        for when in ("before the file", "after the file", "first status", "last status", "after the parked checks"):
+            with self.subTest(when):
+                self.setUp()
+                seven, eight = self.check("g7", [1, 2])[1], self.check("g8", [4, 5], on="g7")[1]
+                left = [when]
+
+                def now(at):
+                    if left == [at]:
+                        left.clear()
+                        group.ended("g7", "is not green", True)
+
+                def write(path, d):
+                    if path.parent.name == "green":
+                        now("before the file")
+                    real_write(path, d)
+                    if path.parent.name == "green":
+                        now("after the file")
+
+                def tell(m, state, desc, on):
+                    if state == "success":
+                        now("first status" if m["pr"] == 4 else "last status")
+                    return real_tell(m, state, desc, on)
+
+                def drop(m):
+                    real_drop(m)
+                    if m["pr"] == 5:
+                        now("after the parked checks")
+                with mock.patch.object(group, "write", write), mock.patch.object(group, "tell", tell), mock.patch.object(group, "drop_parked", drop):
+                    self.ends(eight)
+                self.assertEqual(left, [])
+                self.assertIsNone(self.green("g8"))
+                for n in (4, 5):
+                    self.assertEqual(self.last()[n][0], "pending")
+                    self.assertTrue(self.own(n).exists())
+
+    def test_giving_a_group_back_makes_the_one_on_top_void(self):
+        self.check("g7", [1, 2])
+        eight = self.check("g8", [4, 5], on="g7")[1]
+        (self.lanes / "running/smk-g7-0123abcd.cmd").unlink()
+        with mock.patch.object(group.smoke_poll, "status_of", lambda sha: None):
+            self.assertEqual(group.give_back(types.SimpleNamespace(name="g7", post=True)), 0)
+        self.ends(eight)
+        self.assertIsNone(self.green("g8"))
+        self.assertIn("void: g7, which it stands on, is gone", self.last()[4][1])
+
+    def test_a_red_one_looks_for_its_member_on_top_of_the_earlier_group(self):
+        self.ends(self.check("g7", [1, 2])[1])
+        self.broken = {"m::b": {"1.rs", "4.rs"}}   # PR 4 fails only together with g7's PR 1
+        self.assertEqual(self.check("g8", [3, 4, 5], on="g7")[0], 1)
+        smoke.GROUP.clear()
+        self.assertEqual(smoke.guarded(group.find, self.args("find", out=str(self.tmp / "smokeg8-0123abcd"))), 1)
+        self.assertEqual(self.last()[4][0], "failure")
+        self.assertIn("fails on develop + g7 with this PR alone", self.last()[4][1])
+        rest = json.loads((self.tmp / "state/groups/g8b.json").read_text())
+        self.assertEqual(([m["pr"] for m in rest["members"]], rest["on"]), ([3, 5], "g7"))
+        self.assertIn("ended", json.loads((self.tmp / "state/groups/g8.json").read_text()))
+        self.assertTrue(self.green("g7"))
+
+    def test_cut_on_a_group_lets_in_what_shares_a_file_with_it(self):
+        self.heads[8] = self.pr(8, "lib.rs", "eight")   # no conflict with PR 1 or 2
+        self.github[8] = on_github(self.heads[8])
+        with mock.patch.object(group, "HERE", self.wt / "a/b"):
+            cut = lambda **kv: group.cut(types.SimpleNamespace(**{**dict(name="g8", members=["4", "8"], window=True, on="g7", queue=True, post=True), **kv}))
+            self.assertEqual(cut(), 2)   # there is no g7
+            self.ends(self.check("g7", [1, 2])[1])
+            self.assertEqual(cut(), 0)
+            d = json.loads((self.tmp / "state/groups/g8.json").read_text())
+            self.assertEqual((d["on"], d["window"], [m["pr"] for m in d["members"]]), ("g7", True, [4, 8]))
+            job, = self.lanes.glob("smk-g8-*.cmd")
+            self.assertIn("checkout -q --detach %s" % self.g(self.src, "rev-parse", "develop"), job.read_text())   # the tools are develop's
+            group.ended("g7", "is not green", True)
+            self.assertEqual(cut(name="g9", members=["5", "6"]), 2)
+
+
 class Red(Bed):
     def find(self):
         smoke.GROUP.clear()
@@ -434,7 +625,7 @@ class Cut(Bed):
     def cut(self, *members, **kv):
         self.said = []
         with mock.patch.object(group, "HERE", self.wt / "a/b"), mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
-            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, queue=True, post=True), **kv}))
+            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, on=None, queue=True, post=True), **kv}))
 
     def test_it_queues_one_job_in_the_first_ones_place_and_parks_their_own(self):
         for n in (1, 2, 3):
