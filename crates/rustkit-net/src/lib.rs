@@ -2473,7 +2473,8 @@ mod cache_control_later_line_tests {
         Mock::given(method("GET")).and(path("/account")).respond_with(response).mount(&server).await;
         let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
         let url = Url::parse(&format!("{}/account", server.uri())).unwrap();
-        let first = loader.fetch(Request::get(url.clone())).await.unwrap();
+        let get = || Request::unprompted(url.clone()).cached_for("https://site.test");
+        let first = loader.fetch(get()).await.unwrap();
         let seen: Vec<&str> = first
             .headers
             .get_all("cache-control")
@@ -2481,12 +2482,19 @@ mod cache_control_later_line_tests {
             .filter_map(|v| v.to_str().ok())
             .collect();
         assert_eq!(seen, cache_control, "the response must keep every Cache-Control line");
-        let second = loader.fetch(Request::get(url)).await.unwrap();
+        let second = loader.fetch(get()).await.unwrap();
         (
             second.from_cache,
             first.text().await.unwrap(),
             second.text().await.unwrap(),
         )
+    }
+
+    #[test]
+    fn an_age_alone_is_kept() {
+        run(async {
+            assert!(fetch_twice(&["max-age=600"]).await.0, "the premise of the tests below");
+        });
     }
 
     #[test]
