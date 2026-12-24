@@ -12,6 +12,7 @@ mod function;
 mod iterator;
 mod math;
 mod object;
+mod string;
 mod symbol;
 
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
@@ -57,14 +58,6 @@ const GLOBALS: &[&str] = &[
 /// What the prototypes of the primitives have in the language and not here yet, in the fork's order. Without these a
 /// program that calls `(5).toFixed(2)` would be told there is no such function, or be handed `Object.prototype`'s
 /// `toString`.
-const ABSENT_ON_STRINGS: &[&str] = &[
-    "trimStart", "trimEnd", "charAt", "charCodeAt", "codePointAt", "toString", "concat", "repeat", "slice", "startsWith",
-    "endsWith", "includes", "indexOf", "isWellFormed", "lastIndexOf", "localeCompare", "match", "normalize", "padEnd",
-    "padStart", "trim", "toLowerCase", "toUpperCase", "toWellFormed", "toLocaleLowerCase", "toLocaleUpperCase", "substring",
-    "split", "valueOf", "matchAll", "replace", "replaceAll", "search", "at", "trimLeft", "trimRight", "substr", "anchor",
-    "big", "blink", "bold", "fixed", "fontcolor", "fontsize", "italics", "link", "small", "strike", "sub", "sup",
-    "constructor",
-];
 const ABSENT_ON_NUMBERS: &[&str] = &["toExponential", "toFixed", "toLocaleString", "toPrecision", "toString", "valueOf", "constructor"];
 const ABSENT_ON_BIGINTS: &[&str] = &["toString", "toLocaleString", "valueOf", "constructor"];
 
@@ -82,7 +75,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     boolean::install(&cx)?;
     math::install(&cx)?;
     symbol::install(&cx)?;
-    absent(&cx, cx.at(intrinsic::STRING_PROTO), ABSENT_ON_STRINGS)?;
+    string::install(&cx)?;
     iterator::install(&cx)?;
     absent(&cx, cx.at(intrinsic::NUMBER_PROTO), ABSENT_ON_NUMBERS)?;
     absent(&cx, cx.at(intrinsic::BIGINT_PROTO), ABSENT_ON_BIGINTS)?;
