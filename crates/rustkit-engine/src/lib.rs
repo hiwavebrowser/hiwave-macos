@@ -3566,7 +3566,7 @@ fn log_script_stopped(source: &str, elapsed_ms: u64, late: Option<std::time::Dur
     // 50 ms grace (a load that already paid its stop, or a spent budget with
     // no stop), or the script budget (no live stop configured).
     let kind = SCRIPT_JS.with(|js| js.stop_kind.get());
-    warn!(
+    tracing::debug!(
         %source,
         elapsed_ms,
         late_ms = late.map(|late| late.as_millis() as u64).unwrap_or(0),

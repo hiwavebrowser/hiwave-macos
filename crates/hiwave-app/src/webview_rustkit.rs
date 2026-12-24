@@ -3097,7 +3097,7 @@ mod tests {
 
     /// How long a server stays silent that a test must not wait for. Under the network's 30 s (`NET_LIMIT`),
     /// whatever the tests' own limits are.
-    const SILENT_FOR: Duration = Duration::from_secs(20);
+    const SILENT_FOR: Duration = Duration::from_secs(30);
     /// `rustkit_net`'s time limit for a request: one that runs into it ends with no answer too.
     const NET_LIMIT: Duration = Duration::from_secs(30);
 
