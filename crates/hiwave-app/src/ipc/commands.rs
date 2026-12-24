@@ -2254,3 +2254,51 @@ mod shield_site_exception_tests {
         assert!(state.lock().unwrap().user_settings.shield_site_exceptions.is_empty());
     }
 }
+
+/// What a person typed stays out of the log lines of the commands that carry it.
+#[cfg(test)]
+mod typed_text_is_not_logged_tests {
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_workspace_name_and_a_blocked_host_are_not_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        let state = Arc::new(Mutex::new(AppState::new(config).unwrap()));
+        let id = state.lock().unwrap().shell.create_workspace("Quokka".to_string()).0;
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
+        tracing::subscriber::with_default(subscriber, || {
+            state.lock().unwrap().block_domain("numbat".to_string()).unwrap();
+            for body in [
+                serde_json::json!({ "cmd": "rename_workspace", "id": id.to_string(), "name": "Wombat plan" }),
+                serde_json::json!({ "cmd": "unblock_domain", "domain": "numbat" }),
+            ] {
+                let response = handle_message(&state, serde_json::from_value(body).unwrap());
+                assert!(matches!(response, IpcResponse::Success { .. }), "{response:?}");
+            }
+        });
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("Renamed workspace") && log.contains("Unblocked"), "{log}");
+        let named: Vec<&str> = log.lines().filter(|l| ["Quokka", "Wombat", "numbat"].iter().any(|w| l.contains(w))).collect();
+        assert!(named.is_empty(), "{named:#?}");
+    }
+}

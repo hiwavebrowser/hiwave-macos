@@ -3217,6 +3217,19 @@ mod chrome_ipc_log_tests {
         }
         assert!(whole_response_logs.is_empty(), "a command's response is logged whole: {whole_response_logs:?}");
 
+        // A message is not logged whole either, nor serde's own words about one it cannot read:
+        // they quote the value.
+        let mut message_logs: Vec<&str> = Vec::new();
+        for mac in ["info!(", "warn!(", "debug!(", "trace!(", "error!("] {
+            for (at, _) in production.match_indices(mac) {
+                let call = production[at..].split(");").next().unwrap_or("");
+                if call.contains("ipc_msg") || (call.contains("Failed to parse") && !call.contains("json_fault(")) {
+                    message_logs.push(call.lines().next().unwrap_or("").trim());
+                }
+            }
+        }
+        assert!(message_logs.is_empty(), "a message's text is logged: {message_logs:?}");
+
         // No statement in the app's own code posts credentials into a page: not in main.rs and not
         // in ipc/autofill.rs (where the delivery now lives), and across wrapped lines. The chrome's
         // own `window.ipc.postMessage(..)` to the app is the other direction and is fine.
