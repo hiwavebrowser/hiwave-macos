@@ -957,13 +957,7 @@ impl Engine {
                         // resolves to inside an inline <svg>; an <img>'s
                         // color is the initial black either way, so the
                         // raster lane is unaffected by passing it through.
-                        expanded.extend(svg.render_with_color(
-                            rect.x,
-                            rect.y,
-                            rect.width,
-                            rect.height,
-                            *current_color,
-                        ));
+                        expanded.extend(svg.render_onto((dest_rect.width, dest_rect.height), rect, *current_color));
                         continue;
                     }
                 }

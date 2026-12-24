@@ -279,17 +279,25 @@ impl SvgDocument {
         height: f32,
         current_color: Color,
     ) -> Vec<DisplayCommand> {
+        self.render_onto((width, height), Rect { x, y, width, height }, current_color)
+    }
+
+    /// The document at `size`, its picture then stretched onto `to`: an image's rectangle is moved to whole
+    /// pixels, which can change its width and height by different shares.
+    pub fn render_onto(&self, size: (f32, f32), to: Rect, current_color: Color) -> Vec<DisplayCommand> {
+        let (width, height) = size;
         // SVG 2 §8.2: a zero width or height disables rendering. A 0-wide
         // viewport also has no user units for a root without a viewBox, and
         // `for_viewport` fell back to the 300x150 default: eBay's header
         // chevron (`<svg><use href="#icon"/></svg>` flexed to 0 wide) drew
         // its 12-unit symbol at x12.5 across the header.
-        if !(width > 0.0 && height > 0.0) {
+        if !(width > 0.0 && height > 0.0 && to.width > 0.0 && to.height > 0.0) {
             return Vec::new();
         }
         if let Some(sized) = self.for_viewport(width, height) {
-            return sized.render_with_color(x, y, width, height, current_color);
+            return sized.render_onto(size, to, current_color);
         }
+        let placed = Transform2D::identity().translate(to.x, to.y).scale(to.width / width, to.height / height);
         let mut commands = Vec::new();
         // Apply viewBox transform if present
         let transform = if let Some(vb) = &self.view_box {
@@ -302,11 +310,9 @@ impl SvgDocument {
                 (scale, scale)
             };
 
-            Transform2D::identity()
-                .translate(x - vb.min_x * scale_x, y - vb.min_y * scale_y)
-                .scale(scale_x, scale_y)
+            placed.translate(-vb.min_x * scale_x, -vb.min_y * scale_y).scale(scale_x, scale_y)
         } else {
-            Transform2D::identity().translate(x, y)
+            placed
         };
 
         let base = SvgStyle {

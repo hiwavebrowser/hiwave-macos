@@ -2023,9 +2023,9 @@ fn svg_background_commands(
     let mut commands = vec![rustkit_layout::DisplayCommand::PushClip(rect)];
     for tile in tiles {
         // A tile under a pixel would round away.
-        let tile = if tile.width < 1.0 || tile.height < 1.0 { tile } else { whole_px_rect(tile) };
+        let to = if tile.width < 1.0 || tile.height < 1.0 { tile } else { whole_px_rect(tile) };
         // A standalone SVG document: `currentColor` is the initial black.
-        for command in svg.render(tile.x, tile.y, tile.width, tile.height) {
+        for command in svg.render_onto((tile.width, tile.height), to, rustkit_css::Color::BLACK) {
             rustkit_layout::clip_vector_command(command, rect, &mut commands);
         }
     }

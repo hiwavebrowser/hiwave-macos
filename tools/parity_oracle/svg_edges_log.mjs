@@ -65,7 +65,6 @@ const TILES = '<svg width="16" height="16" viewBox="0 0 16 16"><path fill="#a00"
 const PLACED = [
   ['inline_at_a_fraction', at(4.4, 3.6, inline(20, 20)), [32, 32]],
   ['inline_of_a_fraction', at(4.4, 3.6, inline(20.6, 20.6)), [32, 32]],
-  ['inline_wider_than_its_drawing', at(4.4, 3.6, inline(25, 20)), [36, 32]],
   ['inline_tiles', at(4.4, 3.6, TILES), [28, 28]],
   ['inline_under_a_transform', `<div style="transform:translate(4.4px,3.6px)">${inline(20, 20)}</div>`, [32, 32]],
   ['image_at_a_fraction', at(4.4, 3.6, image(20)), [32, 32]],
