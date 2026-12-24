@@ -285,6 +285,56 @@ fn a_late_restore_leaves_no_http_cookie_beside_a_secure_one() {
     assert_eq!(jar.header_for(&https, false).as_deref(), Some("tok=mine"));
 }
 
+/// As an early restore does (Chrome 148: "secure; https on a deeper path; http there"): beside a saved `Secure` cookie,
+/// what https set on another path or domain stays, and what plain http set or deleted there does not count. The file
+/// ends as the jar does.
+#[test]
+fn a_late_restore_ends_as_an_early_one_beside_a_secure_cookie() {
+    let writes = [("http", false), ("http", true), ("https", false), ("https", true)];
+    let secure = PersistentCookie { secure: true, domain: "www.example.com".into(), ..kept("a", "secure", hour(), 1) };
+    let places = [
+        ("www.example.com", true, "/shop", "; Path=/shop"),
+        ("example.com", false, "/", "; Path=/; Domain=example.com"),
+    ];
+    let mut different = Vec::new();
+    for case in 0..4 * 4usize.pow(3) {
+        let (domain, host_only, path, attributes) = places[case & 1];
+        let mut saved = vec![secure.clone()];
+        if case & 2 != 0 {
+            saved.push(PersistentCookie { domain: domain.into(), host_only, path: path.into(), ..kept("a", "beside", hour(), 2) });
+        }
+        let steps = [case / 4 % 4, case / 16 % 4, case / 64].map(|i| writes[i]);
+        let (early, late) = (CookieJar::new(), CookieJar::new());
+        early.restore(saved.clone());
+        late.await_saved();
+        for (i, (scheme, delete)) in steps.iter().enumerate() {
+            let set = if *delete { format!("a=; Max-Age=0{attributes}") } else { format!("a={i}; Max-Age=3600{attributes}") };
+            for jar in [&early, &late] {
+                jar.set(&url(&format!("{scheme}://www.example.com/shop/")), &set, CookieSource::Http);
+            }
+        }
+        let mut file: std::collections::HashMap<_, _> = saved.iter().map(|c| (key(&c.name, &c.domain, &c.path), c.clone())).collect();
+        for change in restored_late(&late, saved) {
+            match change {
+                CookieChange::Upsert(c) => file.insert(key(&c.name, &c.domain, &c.path), c),
+                CookieChange::Remove(key) => file.remove(&key),
+            };
+        }
+        let next = CookieJar::new();
+        next.restore(file.into_values().collect());
+        let [early, late, next] = [early, late, next].map(|jar| {
+            let sent = jar.header_for(&url("https://www.example.com/shop/"), false).unwrap_or_default();
+            let mut sent: Vec<String> = sent.split("; ").map(String::from).collect();
+            sent.sort();
+            sent
+        });
+        if early != late || late != next {
+            different.push(format!("{path} {domain}, saved there {}, {steps:?}: early {early:?}, late {late:?}, file {next:?}", case & 2 != 0));
+        }
+    }
+    assert!(different.is_empty(), "{} differ, the first: {:#?}", different.len(), &different[..different.len().min(6)]);
+}
+
 /// A saved cookie whose name promises what it does not keep is left out of a late restore too.
 #[test]
 fn a_late_restore_leaves_out_a_name_whose_promise_is_not_kept() {
