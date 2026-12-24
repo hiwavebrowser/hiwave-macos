@@ -218,12 +218,10 @@ impl Shape {
     #[inline]
     #[must_use]
     pub fn keys(&self) -> Vec<PropertyKey> {
-        let mut keys = match &self.inner {
+        match &self.inner {
             Inner::Shared(shape) => shape.keys(),
             Inner::Unique(shape) => shape.keys(),
-        };
-        keys.retain(|key| !key.is_private());
-        keys
+        }
     }
 
     /// Return location in memory of the [`Shape`].

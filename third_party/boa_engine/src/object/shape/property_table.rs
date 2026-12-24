@@ -26,7 +26,7 @@ impl PropertyTableInner {
         self.keys_cloned_n(self.keys.len() as u32)
     }
 
-    /// Returns `n` cloned keys, in insertion order.
+    /// Returns `n` cloned keys, in insertion order, without the private symbols (HIWAVE PATCH private-symbols).
     pub(crate) fn keys_cloned_n(&self, n: u32) -> Vec<PropertyKey> {
         let n = n as usize;
 
@@ -40,7 +40,7 @@ impl PropertyTableInner {
                     .iter()
                     .take(n)
                     .map(|(key, _)| key)
-                    .filter(|key| matches!(key, PropertyKey::Symbol(_))),
+                    .filter(|key| matches!(key, PropertyKey::Symbol(symbol) if !symbol.is_private())),
             )
             .cloned()
             .collect()
