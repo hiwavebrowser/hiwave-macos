@@ -191,15 +191,10 @@ fn background_clip_text_propagates_to_the_text_run() {
     let html = "<html><head><style>.logo{background:linear-gradient(90deg,#ff0000,#0000ff);\
                 -webkit-background-clip:text;background-clip:text;color:transparent}</style></head>\
                 <body><h1 class=\"logo\">HIWAVE</h1></body></html>";
-    fn find_gradient_text(b: &LayoutBox) -> bool {
-        let is_grad_text = matches!(b.box_type, BoxType::Text(_))
-            && b.style.background_clip == rustkit_css::BackgroundClip::Text
-            && b.style.background_gradient.is_some();
-        is_grad_text || b.children.iter().any(find_gradient_text)
-    }
+    let list = rustkit_layout::DisplayList::build(&layout_of(&e, html));
     assert!(
-        find_gradient_text(&layout_of(&e, html)),
-        "the HIWAVE text run should carry background-clip:text and the gradient"
+        list.commands.iter().any(|c| matches!(c, rustkit_layout::DisplayCommand::GradientText { .. })),
+        "the HIWAVE text run should be painted with the gradient"
     );
 }
 

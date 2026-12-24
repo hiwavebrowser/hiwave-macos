@@ -376,6 +376,9 @@ fn classify_every_field(b: &LayoutBox) {
         // The paint order the hit test keeps, emptied by that same walk.
         stack_order: _,
         stack_gen: _,
+        // A note width measuring keeps on a table: its measured widths, used only within the
+        // measuring pass that wrote them (`table::MeasuredWidths`), never by a later layout.
+        table_widths: _,
     } = b;
 }
 

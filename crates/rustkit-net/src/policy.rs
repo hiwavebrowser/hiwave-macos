@@ -27,11 +27,11 @@ use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::security::{
-    check_mixed_content, ContentSecurityPolicy, CorsChecker, CorsResult, CspDirective, CspSource,
-    MixedContentResult, MixedContentType, Origin, ReferrerPolicy,
+    ContentSecurityPolicy, CorsChecker, CorsResult, CspDirective, CspSource,
+    Origin, ReferrerPolicy,
 };
 use crate::{
-    CredentialsMode, NetError, RedirectMode, Request, RequestDestination, RequestId,
+    CredentialsMode, Container, NetError, RedirectMode, Request, RequestDestination, RequestId,
     ResourceLoader,
 };
 
@@ -318,6 +318,8 @@ impl SlotWait {
 /// request counters and preflight cache.
 pub struct FetchPolicy {
     page_url: Url,
+    /// The document whose security its requests are held to ([`FetchPolicy::held_to`]).
+    container: Url,
     page_origin: Origin,
     csp: Option<ContentSecurityPolicy>,
     limits: FetchLimits,
@@ -457,6 +459,7 @@ fn split_list(v: Option<&str>) -> Vec<String> {
 fn map_net_error(e: NetError) -> Denial {
     match e {
         NetError::Blocked(reason) => Denial::Shield(reason),
+        NetError::MixedContent => Denial::MixedContent,
         NetError::Timeout(_) | NetError::HttpError(rustkit_http::HttpError::Timeout) => Denial::Timeout,
         NetError::HttpError(rustkit_http::HttpError::AddressDenied(a)) => Denial::PrivateNetwork(a),
         NetError::HttpError(rustkit_http::HttpError::BodyTooLarge(_)) => Denial::ResponseTooLarge,
@@ -543,12 +546,22 @@ impl FetchPolicy {
             preflight: Mutex::new(HashMap::new()),
             referrer_policy: Mutex::new(ReferrerPolicy::default()),
             limits,
+            container: page_url.clone(),
             page_url,
             #[cfg(test)]
             address_override: None,
             #[cfg(test)]
             skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// Hold the page's requests to the mixed content rules of `document`: for a frame inside an https page, that
+    /// page, whatever the frame's own URL is. Without this, the page's own.
+    pub fn held_to(mut self, document: Option<Url>) -> Self {
+        if let Some(document) = document {
+            self.container = document;
+        }
+        self
     }
 
     /// FETCH-REFERRER-POLICY: the page's referrer policy (its `Referrer-Policy` header, then its
@@ -874,10 +887,6 @@ impl FetchPolicy {
             s => return Err(Denial::Scheme(s.to_string())),
         }
         let is_script = dest == RequestDestination::Script;
-        let mixed = if is_script { MixedContentType::Script } else { MixedContentType::Fetch };
-        if check_mixed_content(&self.page_url, url, mixed) != MixedContentResult::Allowed {
-            return Err(Denial::MixedContent);
-        }
         if let Some(csp) = &self.csp {
             let directive = if is_script { CspDirective::ScriptSrc } else { CspDirective::ConnectSrc };
             if !self.csp_allows(csp, directive, url) {
@@ -948,9 +957,6 @@ impl FetchPolicy {
             let is_data = hop.url.scheme() == "data";
             let cross = !is_data && self.is_cross_origin(&hop.url);
             if cross && req.mode == RequestMode::SameOrigin {
-                return Err(Denial::SameOriginOnly);
-            }
-            if is_data && req.mode == RequestMode::SameOrigin {
                 return Err(Denial::SameOriginOnly);
             }
 
@@ -1094,6 +1100,7 @@ impl FetchPolicy {
         };
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
+        request.container = Container::Document(Some(self.container.clone()));
         request.referrer_policy = hop.referrer_policy;
         // The shared cache is keyed by URL alone, so only a same-origin GET
         // may be served from it: a CORS response varies by `Origin`, and a
@@ -1159,6 +1166,7 @@ impl FetchPolicy {
         request.credentials = CredentialsMode::Omit;
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
+        request.container = Container::Document(Some(self.container.clone()));
         request.referrer_policy = hop.referrer_policy;
         let resp = loader
             .fetch_governed_hop(
@@ -1169,7 +1177,7 @@ impl FetchPolicy {
             )
             .await
             .map_err(|e| match map_net_error(e) {
-                d @ (Denial::PrivateNetwork(_) | Denial::Shield(_) | Denial::Timeout) => d,
+                d @ (Denial::PrivateNetwork(_) | Denial::Shield(_) | Denial::Timeout | Denial::MixedContent) => d,
                 other => Denial::Preflight(other.to_string()),
             })?;
         if !resp.status.is_success() {
@@ -1681,11 +1689,22 @@ mod tests {
 
     #[tokio::test]
     async fn an_https_page_cannot_fetch_http() {
-        let s = serve(|_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"x")).await;
+        let s = serve(|r| match r.path.as_str() {
+            "/away" => resp(302, &[("Location", "http://a.test/"), ("Access-Control-Allow-Origin", "*")], b""),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "*")], b"x"),
+        })
+        .await;
         let p = allow_ports(page("https://example.com/"), &[s.port]);
-        let r = p.execute(&loader(), ScriptRequest::get(s.url("/"))).await;
-        assert_eq!(r.unwrap_err(), Denial::MixedContent);
-        assert_eq!(s.hits(), 0);
+        let mut put = ScriptRequest::get(Url::parse("http://a.test/").unwrap());
+        put.method = Method::PUT;
+        assert_eq!(p.execute(&loader(), get("http://a.test/")).await.unwrap_err(), Denial::MixedContent);
+        assert_eq!(p.execute(&loader(), put).await.unwrap_err(), Denial::MixedContent, "its preflight");
+        // Loopback is not mixed content (Chrome 148); where it leads is.
+        assert!(p.execute(&loader(), ScriptRequest::get(s.url("/"))).await.is_ok());
+        // A frame of its own address is held to the https page it is in.
+        let frame = page("http://frame.test/").held_to(Some(Url::parse("https://example.com/").unwrap()));
+        assert_eq!(frame.execute(&loader(), get("http://a.test/")).await.unwrap_err(), Denial::MixedContent);
+        assert_eq!(p.execute(&loader(), ScriptRequest::get(s.url("/away"))).await.unwrap_err(), Denial::MixedContent);
     }
 
     #[tokio::test]
@@ -2527,7 +2546,7 @@ mod tests {
         let mut ic = RequestInterceptor::new();
         ic.add_handler(Arc::new(BlockAds));
         let l = ResourceLoader::with_interceptor(LoaderConfig::default(), Some(ic)).unwrap();
-        let sub = l.fetch(Request::get(s.url("/ads/x.js"))).await;
+        let sub = l.fetch(Request::unprompted(s.url("/ads/x.js"))).await;
         assert!(matches!(sub, Err(NetError::Blocked(None))));
         let p = allow_ports(page("http://page.test/"), &[s.port]);
         let r = p.execute(&l, ScriptRequest::get(s.url("/ads/x.js"))).await;
@@ -2564,7 +2583,7 @@ mod tests {
         let mut ic = RequestInterceptor::new();
         ic.add_handler(Arc::new(BlockAdsBy));
         let l = ResourceLoader::with_interceptor(LoaderConfig::default(), Some(ic)).unwrap();
-        match l.fetch(Request::get(s.url("/ads/x.js"))).await {
+        match l.fetch(Request::unprompted(s.url("/ads/x.js"))).await {
             Err(NetError::Blocked(Some(reason))) => assert_eq!(reason, want),
             other => panic!("not blocked with a reason: {other:?}"),
         }
@@ -2581,9 +2600,8 @@ mod tests {
     // ---- subresources: the same rule, driven by the document referrer --------
 
     fn sub(url: &Url, page: &str, dest: RequestDestination) -> Request {
-        Request::get(url.clone())
-            .destination(dest)
-            .referrer(Url::parse(page).unwrap())
+        let page = Url::parse(page).unwrap();
+        Request::get(url.clone()).destination(dest).container(Container::Document(Some(page.clone()))).referrer(page)
     }
 
     fn denied(r: Result<crate::Response, NetError>) -> bool {
@@ -2630,9 +2648,9 @@ mod tests {
     async fn navigations_and_referrerless_loads_are_unchanged() {
         let s = serve(|_| resp(200, &[], b"page")).await;
         let l = loader();
-        let nav = Request::get(s.url("/")).destination(RequestDestination::Document);
+        let nav = Request::unprompted(s.url("/")).destination(RequestDestination::Document);
         assert_eq!(l.fetch(nav).await.expect("navigation to loopback").bytes().await.unwrap(), "page");
-        l.fetch(Request::get(s.url("/b"))).await.expect("referrer-less load");
+        l.fetch(Request::unprompted(s.url("/b"))).await.expect("referrer-less load");
     }
 
     #[tokio::test]
@@ -2676,7 +2694,7 @@ mod tests {
         let s = serve(|_| resp(200, &[("Cache-Control", "max-age=600")], b"private body")).await;
         let l = loader();
         let url = s.url("/cached.css");
-        let nav = Request::get(url.clone()).destination(RequestDestination::Document);
+        let nav = Request::unprompted(url.clone()).destination(RequestDestination::Document);
         l.fetch(nav).await.expect("navigation caches it");
         assert!(denied(l.fetch(sub(&url, "http://example.com/", RequestDestination::Style)).await));
         assert_eq!(s.hits(), 1, "second request must not connect, and must not be served from cache");
@@ -2866,7 +2884,8 @@ mod tests {
         // https page -> http module: blocked as mixed content.
         let s = serve(|_| resp(200, &[("Content-Type", JS), ("Access-Control-Allow-Origin", "*")], b"export {}")).await;
         let p = allow_ports(page("https://page.test/"), &[s.port]);
-        assert_eq!(module(&p, &loader(), &s.url("/m.js")).await.unwrap_err(), Denial::MixedContent);
+        let http = Url::parse("http://a.test/m.js").unwrap();
+        assert_eq!(module(&p, &loader(), &http).await.unwrap_err(), Denial::MixedContent);
 
         // The shield sees a module exactly as it sees a script.
         let mut ic = RequestInterceptor::new();

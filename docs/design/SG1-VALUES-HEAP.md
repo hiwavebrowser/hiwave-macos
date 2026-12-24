@@ -37,8 +37,9 @@ without running anything.
 
 64-bit NaN-boxed. A double is stored as itself; every NaN is canonicalized to one quiet NaN before any double
 becomes a Value (arithmetic results, `Float64Array` and `DataView` reads, `Math` builtins, host and bindings
-values), so no double collides with a tagged pattern. The tagged space is the negative quiet-NaN
-range; a tag in the high bits and a 48-bit payload below.
+values), so no double collides with a tagged pattern. The tagged space is the negative NaN
+range (high 16 bits 0xFFF1 to 0xFFFD, skipping 0xFFF8, the default NaN some hardware makes); the tag sits in the
+high 16 bits and a 48-bit payload below. The canonical NaN is the positive quiet NaN 0x7FF8000000000000.
 
 Tags: `int32` (own tag: integer fast paths and, in SG2, elements kinds depend on it), `undefined`, `null`, `bool`,
 `hole`, and heap pointers `string`, `symbol`, `bigint`, `object`. `hole` is internal and never a user value: it marks
@@ -55,6 +56,9 @@ in the type system. Immediates (undefined, null, bool, int32, double) need no ro
 Pointers: macOS arm64 user addresses fit in 48 bits; pointer authentication does not sign data pointers in our
 allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
 
+In the heap: `sg-heap` holds the `Word` impl for `Value`, because `sg-value` forbids unsafe code. The top two bits of
+an object header's kind give the pointer tag (object, string, symbol, bigint); the other 14 are the layout id.
+
 ## 4. Heap
 
 - Object header: one word. Holds the object's kind/layout id, GC mark bit, forwarding bit, and age. SG2 adds its
@@ -65,9 +69,13 @@ allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
   (section 6), copy live objects to the other semispace; an object that survives two scavenges is promoted. During the copy the
   old object's header word is overwritten with the new address (aligned, so the low bits are free) and the forwarding
   bit is set in it; the original header is copied to the new object first, so nothing is lost.
-- Old space: page-based (256 KB pages), allocated by promotion and by direct pretenuring of large or known
-  long-lived allocations. Stop-the-world mark-sweep first; compaction evacuates the most fragmented pages
-  (forwarding words in the old copy). Incremental or concurrent marking is NOT in SG1 (OPEN: decide after counters
+- Old space: page-based (256 KB pages), filled by promotion and by objects a full nursery has no room for. Collected by
+  a stop-the-world mark-sweep that runs right after a scavenge: mark from the roots through every space, drop dead
+  holders from the remembered set, then sweep. A page is a row of objects and free chunks without gaps; a sweep joins
+  neighbouring chunks and returns empty pages. Free chunks are kept by power-of-two size class, and a request looks
+  in its own class first, because equal objects leave equal holes. The first collection comes at 16 MB of old objects,
+  the next ones at twice what the last one kept. Compaction (evacuating the most fragmented pages, forwarding words
+  in the old copy) is not built yet. Incremental or concurrent marking is NOT in SG1 (OPEN: decide after counters
   show pause shape).
 - Large object space: objects over a threshold (OPEN: start at 64 KB) get their own mapping and never move.
 - Weak things: weak references, ephemerons (WeakMap), finalization callbacks get a weak-slot kind and a post-mark
@@ -75,15 +83,21 @@ allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
 - Strings: a heap kind with flat storage in SG1; ropes/cons strings are an SG4 decision (OPEN, they change the
   literal and concat counters).
 
+- Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, when a full collection leaves the old space
+  holding more than `max_old_bytes` (4 GiB by default; holes in its pages count, since nothing compacts yet), or when
+  the system refuses a mapping.
+  The heap stays usable, and SG3 turns the error into a RangeError. A collection cannot stop halfway, so no memory to
+  promote into, or any other panic in it, aborts.
+
 ## 5. Roots and handles (the part SG3, SG4 and bindings all touch)
 
 Moving GC means a Rust reference or raw Value held across an allocation dangles. The model:
 
 - `Heap` owns a handle stack: an arena of root slots the collector scans and updates.
 - `Scope<'s>` is a guard that marks a position on the handle stack and pops to it on drop. `Local<'s>` is a Copy
-  handle borrowed from a scope: an index to a slot, not the Value. Reading goes through `local.get(&scope) -> Value`
-  (a copy). No API hands out `&` or `&mut` into heap memory across a call that can allocate; object access is by
-  closures or copied fields (`with_object(local, |o| ..)`) in which allocation is impossible by construction.
+  handle borrowed from a scope: an index to a slot, not the Value. Reading goes through `scope.get(local) -> Value`
+  (a copy). No API hands out `&` or `&mut` into heap memory; object access copies one slot at a time (`scope.peek`,
+  `scope.load`, `scope.store`). A raw pointer read this way cannot be rooted or stored again.
 - `EscapableScope`: before opening a child scope the parent reserves one slot; `escape(local)` writes the child's
   result into that slot and returns a `Local<'parent>`. This is how a value returned from a call survives the child
   frame popping. A call API therefore has the shape
@@ -107,8 +121,9 @@ through `callee`).
 ## 6. Write barriers and the remembered set
 
 Generational: an old-to-young pointer store must be recorded. Barrier = after storing a heap pointer into an object
-field, if the holder is in old space and the stored object is in the nursery, push the slot address into the
-remembered set (deduplicated by a per-page card byte; OPEN: card table vs. slot buffer, measure with the counters).
+field, if the holder is in old space and the stored object is in the nursery, push the holder into the remembered set
+(deduplicated by a header bit; a scavenge scans the whole holder). OPEN: a store into a large old array rescans all of
+it, so compare with a card table or slot buffer once the counters show that cost.
 Rules: every store of a Value into a heap object goes through one `Heap::store` entry (so there is one place to
 audit); the interpreter and later tiers call it, never write fields raw. Stores of immediates skip the barrier.
 Compaction updates remembered slots.
@@ -126,7 +141,8 @@ Today `JsValue::Object` has no identity and DOM data rides `Box<dyn Any>`. SG ne
 
 ## 8. GC-stress, Miri, ASan
 
-`GC_STRESS=N` collects every Nth allocation (N=1 at every allocation). It runs in the sg-heap test suite and the
+`Config.stress = N` collects every space before every Nth allocation (N=1 at every allocation); the shell will set it from a
+`GC_STRESS` variable when it runs on this heap. It runs in the sg-heap test suite and the
 sg-diff fast corpus. A handle-model bug (an unrooted Value across an allocation) shows up as a wrong result or a
 poisoned from-space read; from-space is filled with a poison pattern after each scavenge in stress builds so a stale
 read fails loudly. Miri runs the sg-heap unit tests (no JIT, no mmap tricks in the test configuration; pages come

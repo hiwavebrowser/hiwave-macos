@@ -74,3 +74,24 @@ fn startup_with_a_restored_tab_gets_through_its_first_navigation() {
         assert!(views.try_borrow_mut().is_ok(), "per_tab={per_tab}: no borrow outlives the events");
     }
 }
+
+/// #2116 smoke: every launch hung before the content view was made. Startup built the shared
+/// shield with `state.lock()` twice in one expression; the first guard lives to the end of the
+/// statement, so the second lock waited on it for ever (no window, no restored page).
+#[test]
+fn the_content_shield_is_read_from_the_state_without_deadlock() {
+    let (state, _dir) = restored_state();
+    // AppState is not Send, so the call stays here and a watchdog ends a hung run.
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = Arc::clone(&done);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        if !seen.load(std::sync::atomic::Ordering::SeqCst) {
+            eprintln!("reading the content shield from the app state did not return (deadlock)");
+            std::process::abort();
+        }
+    });
+    let _shield = crate::content_shield_of(&state);
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(state.try_lock().is_ok(), "the app state is left locked");
+}

@@ -31,6 +31,7 @@ on a stale index or a `## Patch` section here.
 - [class-element-eval](patches/class-element-eval.md): a direct eval in a class element keeps the bindings around the class (`class-element-eval`)
 - [class-source-text](patches/class-source-text.md): a class constructor's `toString()` is the class's source text (`class-source-text`)
 - [computed-data](patches/computed-data.md): computed writes and reads in JavaScript loops
+- [computed-key-patterns](patches/computed-key-patterns.md): a computed key in a pattern that was read as an object literal (`computed-key-patterns`)
 - [cyclic-to-primitive](patches/cyclic-to-primitive.md): cyclic ToPrimitive and Array join (cyclic to-primitive)
 - [disposable-stack](patches/disposable-stack.md): `DisposableStack`, `AsyncDisposableStack` and `SuppressedError` (`disposable-stack`)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
@@ -40,6 +41,7 @@ on a stale index or a `## Patch` section here.
 - [eval-function-locals](patches/eval-function-locals.md): a function in eval code keeps its own locals in registers (`eval-function-locals`)
 - [eval-order](patches/eval-order.md): a left operand is read before the right one can assign (`eval-order`)
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
+- [expression-depth](patches/expression-depth.md): one bound for total expression depth (`expression-depth`)
 - [func-env-alloc](patches/func-env-alloc.md): a function environment holds its eval-added lists only when a direct eval added a slot (`func-env-alloc`)
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
 - [ic-add-transition](patches/ic-add-transition.md): a property add is cached behind a prototype-chain guard (`chain-guard`, `ic-add-transition`)
@@ -62,6 +64,7 @@ on a stale index or a `## Patch` section here.
 - [native-recursion](patches/native-recursion.md): a native-stack budget for built-ins that recurse in Rust (native recursion)
 - [obj-literal](patches/obj-literal.md): an object literal is made from a template of its shape (`obj-literal`)
 - [object-rest-comma](patches/object-rest-comma.md): object rest before a trailing comma is a syntax error (`object-rest-comma`)
+- [param-default-var](patches/param-default-var.md): a `var` named as a parameter starts with the parameter's value (`param-default-var`)
 - [paren-no-clone](patches/paren-no-clone.md): a parenthesized expression is moved, not copied (`paren-no-clone`)
 - [parse-count](patches/parse-count.md): a read of how many parses a context has begun (`parse-count`)
 - [parseint-precision](patches/parseint-precision.md): `parseInt` of a long digit string is rounded once (`parseint-precision`)
@@ -72,6 +75,7 @@ on a stale index or a `## Patch` section here.
 - [regex-input-copy](patches/regex-input-copy.md): native string loops cost what the string is long, and the turn budget stops them (`regex-input-copy`, `string-search`, `native-loop-interrupt`)
 - [regex-literal-cache](patches/regex-literal-cache.md): a regex literal compiles once per code block (`regex-literal-cache`)
 - [regex-match-fast](patches/regex-match-fast.md): a global match runs the matcher in one loop; a substring reuses the kept input copy (`regex-match-fast`, `regex-input-slice`)
+- [regex-steps](patches/regex-steps.md): a regular expression reads the interrupt word as it matches (`regex-steps`)
 - [regex-sticky](patches/regex-sticky.md): a sticky regex tries one position (`regex-sticky`)
 - [regexp-legacy-statics](patches/regexp-legacy-statics.md): the legacy RegExp statics (`regexp-legacy-statics`)
 - [regexp-slash-escape](patches/regexp-slash-escape.md): regexp source keeps an identity-escaped slash (`regexp-slash-escape`)

@@ -37,6 +37,7 @@ base = "%s"
 base_tree = "%s"
 worktree = "/nonexistent/wt"
 disk_floor_gb = 0
+nightly_checks = true
 %s
 [[member]]
 pr = 1
@@ -106,7 +107,7 @@ class Split(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 gate.main(["--store", d, "stages", str(GATE / "example-batch144.toml"), "--lanes"])
-            self.assertRegex(out.getvalue(), r"campaign\s+light\s+captures")
+            self.assertRegex(out.getvalue(), r"ab\s+full\s+captures")
             self.assertRegex(out.getvalue(), r"test262\s+full\s+test262")
             plain = io.StringIO()
             with contextlib.redirect_stdout(plain):

@@ -7,12 +7,20 @@ name: Baseline Audit
 
 on:
   pull_request:
+    # DRAFT-CI: skipped on drafts, so marking a PR ready must start it. The other three are the defaults.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [master]
   workflow_dispatch:
 
+# A new push to a PR cancels its older run, as in parity.yml.
+concurrency:
+  group: baseline-audit-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   audit:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
