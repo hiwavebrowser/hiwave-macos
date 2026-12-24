@@ -109,6 +109,8 @@ def mins(s: float) -> str:
 
 
 def save(out: Path, st: dict) -> None:
+    if GROUP and "group" in st:   # for the green file: which crates' suites ran here
+        st["group"]["ran"] = GROUP["ran"] = {r["step"][len("test-"):]: r["tests"] for r in st["results"] if r["step"].startswith("test-") and r["tests"]}
     (out / "smoke.json").write_text(json.dumps(st, indent=1))
 
 

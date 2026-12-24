@@ -368,6 +368,8 @@ class OnTop(Bed):
                 self.assertEqual(d["base"], self.g(self.src, "rev-parse", "develop"))
                 self.assertEqual(d["on"], {"name": "g7", "tree": seven["tree"], "members": [{"pr": n, "head": self.heads[n]} for n in (1, 2)]})
                 self.assertEqual((d["files"], [m["pr"] for m in d["members"]]), (["4.rs", "5.rs"], [4, 5]))
+                ran = {r["step"][5:]: r["tests"] for r in json.loads((self.tmp / "smokeg8-0123abcd/smoke.json").read_text())["results"] if r["step"].startswith("test-") and r["tests"]}
+                self.assertEqual((d["suites"], "suites_from" in d), (ran, False))   # what ran here, nothing of g7's
                 self.assertRegex(self.last()[4][1], r"^g8 tree %s 4@\w+ 5@\w+; on g7; 9 tests" % d["tree"][:8])
                 self.merge(1, 2)
                 self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), d["on"]["tree"])
@@ -791,6 +793,7 @@ class After(Bed):
         self.assertEqual({k: d["after"][k] for k in ("name", "tree", "log", "red", "delta", "tests_only", "again", "suites")}, {
             "name": "g7", "tree": old["tree"], "log": str(self.tmp / "smokeg7-0123abcd/logs"), "red": ["one"], "delta": ["crates/one/tests/pixels.rs"],
             "tests_only": True, "again": ["one"], "suites": {"two": 2, "three": 2}})
+        self.assertEqual((d["suites"], d["suites_from"]), ({"one": 2, "two": 2, "three": 2}, {"two": "g7", "three": "g7"}))
         self.assertEqual((d["base"], [m["head"] for m in d["members"]]), (old["base"], [self.heads[n] for n in (1, 2, 3)]))
         self.assertNotEqual(d["tree"], old["tree"])
         for n in (1, 2, 3):

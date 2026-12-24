@@ -681,6 +681,10 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
     if state == "success":
         green = {"group": spec["name"], **{k: spec[k] for k in ("base", "tree", "commit", "members", "files", "dropped", "on", "after", "shared", "subject") if k not in ("on", "after", "shared", "subject") or spec.get(k)},
                  "said": desc, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        over = {c: n for c, n in ((spec.get("after") or {}).get("suites") or {}).items() if n and c not in spec.get("ran", {})}
+        green["suites"] = {**over, **spec.get("ran", {})}   # crate: tests, all green; a crate not here did not run
+        if over:
+            green["suites_from"] = {c: spec["after"]["name"] for c in over}
         f = folder() / ("green" if enabled else "trial") / (spec["name"] + ".json")
         write(f, green)
         if not enabled:   # a trial decides nothing
