@@ -45,6 +45,9 @@ pub struct FrameStats {
     /// Outline clip masks (`PushClipPath`) rasterised on the CPU and
     /// uploaded this frame, i.e. not found in the mask cache.
     pub clip_masks_rasterized: u64,
+    /// Filled outlines (`FillPath`) rasterised this frame, not found in the mask cache, and their pixels.
+    pub path_masks_rasterized: u64,
+    pub path_mask_texels: u64,
     /// Of those, quads with no pixel inside the viewport (measure mode only).
     pub quads_offscreen: u64,
     /// Vertex and index bytes the frame's batched draws uploaded (the draw

@@ -955,7 +955,7 @@ impl Engine {
                         // resolves to inside an inline <svg>; an <img>'s
                         // color is the initial black either way, so the
                         // raster lane is unaffected by passing it through.
-                        append_svg_paint(&mut expanded, svg.render_with_color(
+                        expanded.extend(svg.render_with_color(
                             dest_rect.x,
                             dest_rect.y,
                             dest_rect.width,

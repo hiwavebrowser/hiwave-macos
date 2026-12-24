@@ -1957,36 +1957,6 @@ impl SubresourceReferrer {
     }
 }
 
-/// The SVG sweep breaks a non-convex fill into consecutive trapezoids.
-/// Pack them once, so moving this list into a containing frame shares the
-/// points and the renderer can process a run with one transform and clip.
-/// Limit each run to keep batch growth and clipping at the edges bounded.
-fn append_svg_paint(out: &mut Vec<rustkit_layout::DisplayCommand>, paint: Vec<rustkit_layout::DisplayCommand>) {
-    use rustkit_layout::DisplayCommand as Cmd;
-    let mut iter = paint.into_iter();
-    while let Some(cmd) = iter.next() {
-        if let Cmd::FillPolygon { points, color } = &cmd {
-            if let Ok(first) = <[(f32, f32); 4]>::try_from(points.as_slice()) {
-                let rest = iter.as_slice().iter().take(127).take_while(|c| {
-                    matches!(c, Cmd::FillPolygon { points, color: next } if points.len() == 4 && color == next)
-                }).count();
-                if rest >= 7 {
-                    let mut quads = Vec::with_capacity(rest + 1);
-                    quads.push(first);
-                    for piece in iter.by_ref().take(rest) {
-                        if let Cmd::FillPolygon { points, .. } = piece {
-                            quads.push(points.as_slice().try_into().expect("four points"));
-                        }
-                    }
-                    out.push(Cmd::FillQuads { quads: quads.into(), color: *color });
-                    continue;
-                }
-            }
-        }
-        out.push(cmd);
-    }
-}
-
 /// Tiles one SVG background may paint before the rest are dropped: each
 /// tile is the document's whole command list again, so a 1px pattern
 /// repeated across a page would otherwise multiply into millions. The

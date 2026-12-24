@@ -436,8 +436,7 @@ fn inline_svg_use_resolves_a_target_in_another_svg() {
         svg.render(0.0, 0.0, 50.0, 50.0)
             .iter()
             .filter(|c| match c {
-                rustkit_layout::DisplayCommand::FillPolygon { color, .. }
-                | rustkit_layout::DisplayCommand::FillCircle { color, .. } => {
+                rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => {
                     (color.r, color.g, color.b) == (0, 128, 0)
                 }
                 _ => false,

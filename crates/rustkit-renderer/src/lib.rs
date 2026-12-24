@@ -64,6 +64,7 @@ mod frame_stats;
 mod glyph_grid;
 mod gradient_bake;
 mod image_repeat;
+mod path_mask;
 use image_repeat::Sampling;
 #[cfg(test)]
 use gradient_bake::{GRADIENT_BAKE_BUDGET_TEXELS, GRADIENT_COARSE_TEXELS};
@@ -620,6 +621,13 @@ pub struct Renderer {
     image_vertices: Vec<TextureVertex>,
     image_indices: Vec<u32>,
     image_runs: Vec<(String, Sampling, u32)>,
+    /// Quads of filled outlines (`FillPath`), drawn between colors and images through the mask atlas, and the
+    /// vector shapes that come after one, which would otherwise be drawn under it.
+    path_vertices: Vec<TextureVertex>,
+    path_indices: Vec<u32>,
+    path_masks: path_mask::PathMasks,
+    /// The mask atlas, made for the first outline.
+    path_atlas: Option<(wgpu::Texture, wgpu::BindGroup)>,
     /// Blurred box shadow meshes by shape (`shadow_mesh`).
     shadow_meshes: shadow_blur::MeshCache,
     /// The glyph-key size each text draw takes (`glyph::SizeHistory`).
@@ -949,6 +957,10 @@ impl Renderer {
             color_glyph_indices: Vec::new(),
             image_vertices: Vec::with_capacity(256),
             image_indices: Vec::with_capacity(512),
+            path_vertices: Vec::new(),
+            path_indices: Vec::new(),
+            path_masks: Default::default(),
+            path_atlas: None,
             image_runs: Vec::with_capacity(64),
             shadow_meshes: shadow_blur::MeshCache::default(),
             size_history: crate::glyph::SizeHistory::default(),
@@ -1221,6 +1233,8 @@ impl Renderer {
         self.color_glyph_vertices.clear();
         self.color_glyph_indices.clear();
         self.glyph_grid.clear();
+        self.path_vertices.clear();
+        self.path_indices.clear();
         self.image_vertices.clear();
         self.image_indices.clear();
         self.image_runs.clear();
@@ -1228,7 +1242,7 @@ impl Renderer {
     }
 
     /// The draws a flush of the batches issues, in paint order: solid
-    /// colours, images (each run its own texture), glyphs, colour glyphs.
+    /// colours, outlines, images (each run its own texture), glyphs, colour glyphs.
     fn batch_draws(&self) -> Vec<Draw> {
         let mut draws = Vec::new();
         if !self.color_vertices.is_empty() {
@@ -1240,6 +1254,10 @@ impl Renderer {
                 &self.color_indices,
                 0..self.color_indices.len(),
             );
+        }
+        if let (false, Some((_, atlas))) = (self.path_vertices.is_empty(), &self.path_atlas) {
+            let range = 0..self.path_indices.len();
+            self.split_draws(&mut draws, DrawKind::Glyph, Some(atlas), &self.path_vertices, &self.path_indices, range);
         }
         self.image_draws(&mut draws);
         if !self.texture_vertices.is_empty() {
@@ -1338,8 +1356,11 @@ impl Renderer {
     /// Before this, the engine built that list itself (`scrolled_commands`):
     /// a copy of every command on every scrolled frame, 2.2M of them on
     /// the Wikipedia portal.
+    ///
+    /// Drawn at the nearest whole pixel, as Chrome draws a scrolled page: every edge then looks the same at
+    /// every offset, and the outlines' masks are found again.
     pub fn set_scroll_offset(&mut self, offset: (f32, f32)) {
-        self.scroll_offset = offset;
+        self.scroll_offset = (offset.0.round(), offset.1.round());
     }
 
     /// Address and length of the last list `execute` drew.
@@ -1400,6 +1421,7 @@ impl Renderer {
         ((self.color_vertices.len()
             + self.texture_vertices.len()
             + self.color_glyph_vertices.len()
+            + self.path_vertices.len()
             + self.image_vertices.len())
             / 4) as u64
     }
@@ -1508,6 +1530,7 @@ impl Renderer {
         self.stats.quads += quads(self.color_vertices.len())
             + quads(self.texture_vertices.len())
             + quads(self.color_glyph_vertices.len())
+            + quads(self.path_vertices.len())
             + quads(self.image_vertices.len());
         if self.measure {
             let (w, h) = (self.viewport_size.0 as f32, self.viewport_size.1 as f32);
@@ -1516,6 +1539,7 @@ impl Renderer {
             self.stats.quads_offscreen += off(&self.color_vertices, |v| v.position, w, h)
                 + off(&self.texture_vertices, tex, w, h)
                 + off(&self.color_glyph_vertices, tex, w, h)
+                + off(&self.path_vertices, tex, w, h)
                 + off(&self.image_vertices, tex, w, h);
         }
     }
@@ -1606,6 +1630,7 @@ impl Renderer {
         let count = skipped + parts.iter().map(|p| p.len()).sum::<usize>();
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
+        self.path_masks.begin_frame();
         // And the sizes text was drawn at move back a frame.
         self.size_history.begin_frame();
         // Baked gradients: the bake budget starts over; bakes past the cache's bytes go, before
@@ -1709,6 +1734,8 @@ impl Renderer {
         self.color_glyph_vertices.clear();
         self.color_glyph_indices.clear();
         self.glyph_grid.clear();
+        self.path_vertices.clear();
+        self.path_indices.clear();
         self.image_vertices.clear();
         self.image_indices.clear();
         self.image_runs.clear();
@@ -1932,12 +1959,14 @@ impl Renderer {
     fn probe_occludes_batched(&mut self, from: glyph_grid::Batch, rect: Option<Rect>) -> bool {
         if self.texture_vertices.is_empty()
             && self.color_glyph_vertices.is_empty()
+            && self.path_vertices.is_empty()
             && self.image_vertices.is_empty()
         {
             return false;
         }
         let started = self.measure.then(std::time::Instant::now);
         use glyph_grid::Batch;
+        self.glyph_grid.extend(Batch::Path, &self.path_vertices, |v| v.position);
         self.glyph_grid.extend(Batch::Image, &self.image_vertices, |v| v.position);
         self.glyph_grid.extend(Batch::Glyph, &self.texture_vertices, |v| v.position);
         self.glyph_grid.extend(Batch::ColorGlyph, &self.color_glyph_vertices, |v| v.position);
@@ -1976,6 +2005,8 @@ impl Renderer {
             self.texture_vertices.len() * size_of::<TextureVertex>(),
             self.color_glyph_vertices.len() * size_of::<TextureVertex>(),
             self.image_vertices.len() * size_of::<TextureVertex>(),
+            self.path_vertices.len() * size_of::<TextureVertex>(),
+            self.path_indices.len() * size_of::<u32>(),
             self.color_indices.len() * size_of::<u32>(),
             self.texture_indices.len() * size_of::<u32>(),
             self.color_glyph_indices.len() * size_of::<u32>(),
@@ -1987,6 +2018,7 @@ impl Renderer {
     fn has_batched(&self) -> bool {
         !(self.color_vertices.is_empty()
             && self.texture_vertices.is_empty()
+            && self.path_vertices.is_empty()
             && self.image_vertices.is_empty()
             && self.color_glyph_vertices.is_empty())
     }
@@ -2401,6 +2433,7 @@ impl Renderer {
         self.color_vertices.iter().for_each(|v| add(v.position));
         self.texture_vertices.iter().for_each(|v| add(v.position));
         self.color_glyph_vertices.iter().for_each(|v| add(v.position));
+        self.path_vertices.iter().for_each(|v| add(v.position));
         self.image_vertices.iter().for_each(|v| add(v.position));
         bounds
     }
@@ -3086,9 +3119,180 @@ impl Renderer {
             let (v0, i0) = (self.color_vertices.len(), self.color_indices.len());
             self.process_command_unclipped(cmd);
             self.clip_pushed_triangles(v0, i0);
+            self.join_paths(v0, i0);
+            return;
+        }
+        if matches!(cmd, DisplayCommand::FillRect { .. } | DisplayCommand::StrokeRect { .. }) {
+            let (v0, i0) = (self.color_vertices.len(), self.color_indices.len());
+            self.process_command_unclipped(cmd);
+            self.join_paths(v0, i0);
             return;
         }
         self.process_command_unclipped(cmd);
+    }
+
+    /// With outlines batched, move the color triangles pushed since `(v0, i0)` to their batch: a flush draws
+    /// the colors first, and a shape's stroke goes over its fill.
+    fn join_paths(&mut self, v0: usize, i0: usize) {
+        if self.path_vertices.is_empty() || self.color_indices.len() == i0 {
+            return;
+        }
+        let vertices: Vec<ColorVertex> = self.color_vertices.drain(v0..).collect();
+        let indices: Vec<u32> = self.color_indices.drain(i0..).collect();
+        let at = |i: u32| {
+            let v = vertices[i as usize - v0];
+            TextureVertex { position: v.position, tex_coords: WHITE_TEXEL, color: v.color }
+        };
+        let mut i = 0;
+        while i + 3 <= indices.len() {
+            let t = &indices[i..];
+            // Two triangles of a fan are one quad.
+            if t.len() >= 6 && t[3] == t[0] && t[4] == t[2] {
+                self.push_path_quad([at(t[0]), at(t[1]), at(t[2]), at(t[5])]);
+                i += 6;
+            } else {
+                self.push_path_quad([at(t[0]), at(t[1]), at(t[2]), at(t[2])]);
+                i += 3;
+            }
+        }
+    }
+
+    fn push_path_quad(&mut self, corners: [TextureVertex; 4]) {
+        let base = self.path_vertices.len() as u32;
+        self.path_vertices.extend_from_slice(&corners);
+        self.path_indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    /// `FillPath`: the shape's mask (`path_mask`), its pieces drawn in the paint's colours.
+    fn draw_path(&mut self, shape: &rustkit_layout::PathShape, paint: &rustkit_layout::PathPaint) {
+        use rustkit_layout::PathPaint;
+        let m = self.current_transform();
+        let Some(((left, top), pieces)) = self.path_masks.mask(shape, m, self.viewport_size) else {
+            return;
+        };
+        self.upload_path_masks();
+        let (vw, vh) = (self.viewport_size.0 as f32, self.viewport_size.1 as f32);
+        let mut seen = [0.0, 0.0, vw, vh];
+        if let Some(clip) = self.clip_stack.last().map(|e| e.rect) {
+            seen = [
+                clip.x.max(0.0),
+                clip.y.max(0.0),
+                (clip.x + clip.width).min(vw),
+                (clip.y + clip.height).min(vh),
+            ];
+        }
+        let channels = |c: &Color| [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0, c.a];
+        // The bands where they land, each with its box.
+        type Band = (Vec<ColorVertex>, [f32; 4]);
+        let bands: Vec<Band> = match paint {
+            PathPaint::Color(_) => Vec::new(),
+            PathPaint::Bands(bands) => bands
+                .iter()
+                .map(|(points, colors)| {
+                    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                    let polygon = points.iter().zip(colors).map(|(&(x, y), color)| {
+                        let position = [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+                        b = [b[0].min(position[0]), b[1].min(position[1]), b[2].max(position[0]), b[3].max(position[1])];
+                        ColorVertex { position, color: channels(color) }
+                    });
+                    (polygon.collect(), b)
+                })
+                .collect(),
+        };
+        for piece in pieces.iter() {
+            let (px, py) = ((left + piece.x) as f32, (top + piece.y) as f32);
+            let (x0, y0) = (px.max(seen[0]), py.max(seen[1]));
+            let (x1, y1) = ((px + piece.w as f32).min(seen[2]), (py + piece.h as f32).min(seen[3]));
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            let texel = |x: f32, y: f32| match piece.texel {
+                Some((u, v)) => {
+                    [(u as f32 + x - px) / path_mask::ATLAS as f32, (v as f32 + y - py) / path_mask::ATLAS as f32]
+                }
+                None => WHITE_TEXEL,
+            };
+            let level = piece.level as f32 / 255.0;
+            match paint {
+                PathPaint::Color(color) => {
+                    let mut color = channels(color);
+                    color[3] *= level;
+                    let at = |x, y| TextureVertex { position: [x, y], tex_coords: texel(x, y), color };
+                    self.push_path_quad([at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)]);
+                }
+                PathPaint::Bands(_) => {
+                    for (polygon, b) in &bands {
+                        if b[0] >= x1 || b[2] <= x0 || b[1] >= y1 || b[3] <= y0 {
+                            continue;
+                        }
+                        let kept = clip_polygon_to_rect(polygon, Rect::new(x0, y0, x1 - x0, y1 - y0));
+                        let at = |v: &ColorVertex| {
+                            let [r, g, b, a] = v.color;
+                            TextureVertex {
+                                position: v.position,
+                                tex_coords: texel(v.position[0], v.position[1]),
+                                color: [r, g, b, a * level],
+                            }
+                        };
+                        let mut i = 1;
+                        while i + 1 < kept.len() {
+                            let last = (i + 2).min(kept.len() - 1);
+                            self.push_path_quad([at(&kept[0]), at(&kept[i]), at(&kept[i + 1]), at(&kept[last])]);
+                            i += 2;
+                        }
+                    }
+                }
+            }
+        }
+        let work = self.path_masks.work;
+        (self.stats.path_masks_rasterized, self.stats.path_mask_texels) = (work.rasterized, work.texels);
+    }
+
+    /// Write the masks made since the last call to the atlas. A slot drawn from in this frame is never written
+    /// again in it, so the order of these and the frame's passes does not matter.
+    fn upload_path_masks(&mut self) {
+        if self.path_masks.uploads.is_empty() {
+            return;
+        }
+        if self.path_atlas.is_none() {
+            let side = path_mask::ATLAS;
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Path Mask Atlas"),
+                size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            // Nearest: a texel is a pixel.
+            let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor::default());
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Path Mask Bind Group"),
+                layout: &self.texture_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                ],
+            });
+            self.path_atlas = Some((texture, group));
+        }
+        let Some((texture, _)) = &self.path_atlas else { return };
+        for up in self.path_masks.uploads.drain(..) {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: up.x, y: up.y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &up.bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(up.w), rows_per_image: Some(up.h) },
+                wgpu::Extent3d { width: up.w, height: up.h, depth_or_array_layers: 1 },
+            );
+        }
     }
 
     /// Clip the color triangles pushed since `(v0, i0)` (vertices, indices)
@@ -3586,6 +3790,8 @@ impl Renderer {
                     }
                 }
             }
+
+            DisplayCommand::FillPath { shape, paint } => self.draw_path(shape, paint),
 
             DisplayCommand::StrokePolygon { points, color, width } => {
                 // Draw as closed polyline
@@ -6954,6 +7160,7 @@ impl Renderer {
             self.texture_vertices.len(),
             self.color_glyph_vertices.len(),
             self.image_vertices.len(),
+            self.path_vertices.len(),
         ]
     }
 
@@ -6971,10 +7178,12 @@ impl Renderer {
                 fade_straight(self.texture_vertices.iter_mut().map(|v| &mut v.color), starts[1], alpha);
                 fade_premultiplied(self.color_glyph_vertices.iter_mut().map(|v| &mut v.color), starts[2], alpha);
                 fade_straight(self.image_vertices.iter_mut().map(|v| &mut v.color), starts[3], alpha);
+                fade_straight(self.path_vertices.iter_mut().map(|v| &mut v.color), starts[4], alpha);
             }
             LayerEffect::ColorMatrix(m) => {
                 filter_straight(self.color_vertices.iter_mut().map(|v| &mut v.color), starts[0], &m);
                 filter_straight(self.texture_vertices.iter_mut().map(|v| &mut v.color), starts[1], &m);
+                filter_straight(self.path_vertices.iter_mut().map(|v| &mut v.color), starts[4], &m);
                 let gain = m[18].clamp(0.0, 1.0);
                 fade_premultiplied(self.color_glyph_vertices.iter_mut().map(|v| &mut v.color), starts[2], gain);
                 fade_straight(self.image_vertices.iter_mut().map(|v| &mut v.color), starts[3], gain);
@@ -7369,9 +7578,13 @@ fn frame_slot<'a>(
     slot
 }
 
-/// How many vertices each of the four batches holds, in the order colour,
-/// glyph, colour glyph, image.
-type BatchLens = [usize; 4];
+/// Texture coordinates of a full texel of the path mask atlas.
+const WHITE_TEXEL: [f32; 2] =
+    [path_mask::WHITE.0 / path_mask::ATLAS as f32, path_mask::WHITE.1 / path_mask::ATLAS as f32];
+
+/// How many vertices each of the five batches holds, in the order colour,
+/// glyph, colour glyph, image, outline.
+type BatchLens = [usize; 5];
 
 /// One draw of a render pass, kept as data (LAT13): its buffers are made
 /// when the batches are flushed, so a pass can be recorded after the list
@@ -7733,7 +7946,7 @@ impl OpacityScopes {
     /// After the batches are emptied: every open scope starts at zero.
     fn rebase(&mut self) {
         for scope in &mut self.scopes {
-            scope.1 = [0; 4];
+            scope.1 = [0; 5];
         }
     }
 }
@@ -11407,7 +11620,7 @@ mod opacity_scope_tests {
     fn a_scope_fades_what_was_batched_inside_it_only() {
         let mut scopes = OpacityScopes::default();
         let mut batch = vec![OPAQUE];
-        scopes.push(fade(0.5), [batch.len(); 4]);
+        scopes.push(fade(0.5), [batch.len(); 5]);
         batch.push(OPAQUE);
         close(&mut scopes, &mut batch);
         batch.push(OPAQUE);
@@ -11418,9 +11631,9 @@ mod opacity_scope_tests {
     fn nested_scopes_multiply() {
         let mut scopes = OpacityScopes::default();
         let mut batch = Vec::new();
-        scopes.push(fade(0.5), [0; 4]);
+        scopes.push(fade(0.5), [0; 5]);
         batch.push(OPAQUE);
-        scopes.push(fade(0.5), [batch.len(); 4]);
+        scopes.push(fade(0.5), [batch.len(); 5]);
         batch.push(OPAQUE);
         close(&mut scopes, &mut batch);
         close(&mut scopes, &mut batch);
@@ -11431,15 +11644,15 @@ mod opacity_scope_tests {
     fn a_flush_inside_a_scope_fades_both_halves_once() {
         let mut scopes = OpacityScopes::default();
         let mut batch = vec![OPAQUE];
-        scopes.push(fade(0.5), [batch.len(); 4]);
+        scopes.push(fade(0.5), [batch.len(); 5]);
         batch.push(OPAQUE);
-        scopes.push(fade(0.5), [batch.len(); 4]);
+        scopes.push(fade(0.5), [batch.len(); 5]);
         batch.push(OPAQUE);
 
         // The flush: settle, a second settle before the draw (a flush that
         // calls another), then the batches are emptied.
         for _ in 0..2 {
-            let lens = [batch.len(); 4];
+            let lens = [batch.len(); 5];
             for (effect, starts) in scopes.settle(lens).into_iter().rev() {
                 apply(&mut batch, effect, starts[0]);
             }
@@ -11469,7 +11682,7 @@ mod opacity_scope_tests {
     fn a_filter_scope_runs_its_matrix_on_what_was_batched_inside_it_only() {
         let mut scopes = OpacityScopes::default();
         let mut batch = vec![RED];
-        scopes.push(LayerEffect::ColorMatrix(INVERT), [batch.len(); 4]);
+        scopes.push(LayerEffect::ColorMatrix(INVERT), [batch.len(); 5]);
         batch.push(RED);
         close(&mut scopes, &mut batch);
         batch.push(RED);
@@ -11485,13 +11698,13 @@ mod opacity_scope_tests {
         ];
         let mut scopes = OpacityScopes::default();
         let mut batch = Vec::new();
-        scopes.push(LayerEffect::ColorMatrix(INVERT), [0; 4]);
-        scopes.push(LayerEffect::ColorMatrix(red_everywhere), [0; 4]);
-        scopes.push(fade(0.5), [0; 4]);
+        scopes.push(LayerEffect::ColorMatrix(INVERT), [0; 5]);
+        scopes.push(LayerEffect::ColorMatrix(red_everywhere), [0; 5]);
+        scopes.push(fade(0.5), [0; 5]);
         batch.push(RED);
         // A flush in the middle: what was drawn is inner first.
         for _ in 0..2 {
-            let lens = [batch.len(); 4];
+            let lens = [batch.len(); 5];
             for (effect, starts) in scopes.settle(lens).into_iter().rev() {
                 apply(&mut batch, effect, starts[0]);
             }

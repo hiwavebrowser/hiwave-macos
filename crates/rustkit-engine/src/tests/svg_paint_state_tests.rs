@@ -59,7 +59,7 @@ fn path_fills(engine: &Engine, view: EngineViewId) -> Vec<(u8, u8, u8)> {
     let mut out = Vec::new();
     for c in &list.commands {
         let color = match c {
-            DisplayCommand::FillPolygon { color, .. } => color,
+            DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => color,
             DisplayCommand::FillRect { color, rect } if rect.width == 20.0 && rect.height == 20.0 => color,
             DisplayCommand::SolidColor(color, rect) if rect.width == 20.0 && rect.height == 20.0 => color,
             _ => continue,

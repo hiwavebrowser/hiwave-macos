@@ -111,7 +111,7 @@ fn fills(engine: &Engine, view: EngineViewId) -> Vec<(u8, u8, u8)> {
     let mut out = Vec::new();
     for c in &list.commands {
         if let rustkit_layout::DisplayCommand::FillRect { color, .. }
-        | rustkit_layout::DisplayCommand::FillPolygon { color, .. } = c
+        | rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } = c
         {
             out.push((color.r, color.g, color.b));
         }
