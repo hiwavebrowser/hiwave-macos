@@ -1070,16 +1070,8 @@ impl Engine {
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
             let csp = self.views.get(&id).and_then(|view| view.csp.policies().cloned());
-            if let Some(csp) = csp.clone() {
-                let modules = csp.clone();
-                bindings
-                    .set_csp_hooks(
-                        Rc::new(move |directive, url| page_csp::allows(&csp, directive, url)),
-                        Rc::new(move |url, nonce| {
-                            modules.note_script(url, &rustkit_net::csp::ElementFetch { nonce: nonce.into(), ..Default::default() })
-                        }),
-                    )
-                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            if let Some(csp) = &csp {
+                page_csp::install(csp, &bindings).map_err(|e| EngineError::JsError(e.to_string()))?;
             }
             let page_policy = FetchPolicy::for_page(url.clone(), csp).held_to(self.subresource_referrer(id).document);
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,

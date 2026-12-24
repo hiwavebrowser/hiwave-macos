@@ -180,7 +180,7 @@ impl DomBindings {
     }
 
     /// SYNC-XHR: answer synchronous requests (`__rk.net.requestSync`) with `handler`, in this
-    /// page and every frame sharing its runtime. The handler runs while page script is running
+    /// page or frame (a frame that is given none asks the top page's). The handler runs while page script is running
     /// and blocks it until it returns: it gets the request (its `id` is 0) and returns the
     /// outcome; it must not use these bindings. The body travels inline as base64 (the byte
     /// stash would need the runtime script is using). `None` removes it; a sync request then

@@ -792,12 +792,25 @@ impl Engine {
                 child.set_view_control(Some(control));
             }
             self.attach_editing(fid, &child);
+            // What its scripts ask for goes by its own policy, on the page's budget.
+            let policy = policy.as_ref().map(|page| Arc::new(page.for_frame(csp.policies().cloned())));
+            if let Some(csp) = csp.policies() {
+                if let Err(e) = page_csp::install(csp, &child) {
+                    debug!(error = %e, "frames: the policy's hooks did not install");
+                }
+            }
+            if let (Some(policy), Some(view)) = (policy.clone().filter(|_| self.config.script_network_enabled), self.views.get(&id)) {
+                let (loader, inspector) = (loader.clone(), view.inspector.clone());
+                child.set_sync_net_handler(Some(Rc::new(move |request| {
+                    script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                })));
+            }
             if let Some(frame) = self.views.get_mut(&fid) {
                 frame.canvases = Some(child.canvas_source());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());
                 frame.set_csp(csp.clone());
-                frame.doc.script_policy = policy.clone();
+                frame.doc.script_policy = policy;
                 frame.announced_viewport = Some((bounds.width, bounds.height));
                 // Not yet scanned for its markup frames: the first turn of
                 // this view scans (`drive_frames` scans when the two differ),

@@ -329,7 +329,8 @@ impl SlotWait {
 }
 
 /// The policy for one page. Share it behind an `Arc`; it holds the page's
-/// request counters and preflight cache.
+/// request counters and preflight cache. A clone is the same page's.
+#[derive(Clone)]
 pub struct FetchPolicy {
     page_url: Url,
     /// The document whose security its requests are held to ([`FetchPolicy::held_to`]).
@@ -339,18 +340,18 @@ pub struct FetchPolicy {
     limits: FetchLimits,
     /// REQUEST-CAP: the request budget, a token bucket (`max_request_burst`,
     /// `request_refill_per_sec`): the tokens left, as of when.
-    budget: Mutex<(f64, Instant)>,
-    cancel: tokio::sync::watch::Sender<bool>,
+    budget: Arc<Mutex<(f64, Instant)>>,
+    cancel: Arc<tokio::sync::watch::Sender<bool>>,
     page_slots: Arc<Semaphore>,
-    origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
-    preflight: Mutex<HashMap<String, PreflightEntry>>,
+    origin_slots: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    preflight: Arc<Mutex<HashMap<String, PreflightEntry>>>,
     /// The page's referrer policy, for the requests that set none of their own.
-    referrer_policy: Mutex<ReferrerPolicy>,
+    referrer_policy: Arc<Mutex<ReferrerPolicy>>,
     #[cfg(test)]
     address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
     #[cfg(test)]
-    skew: Mutex<Duration>,
+    skew: Arc<Mutex<Duration>>,
 }
 
 struct PreflightEntry {
@@ -569,20 +570,26 @@ impl FetchPolicy {
         Self {
             page_origin: Origin::from_url(&page_url),
             csp,
-            budget: Mutex::new((limits.max_request_burst as f64, Instant::now())),
-            cancel: tokio::sync::watch::channel(false).0,
+            budget: Arc::new(Mutex::new((limits.max_request_burst as f64, Instant::now()))),
+            cancel: Arc::new(tokio::sync::watch::channel(false).0),
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
-            origin_slots: Mutex::new(HashMap::new()),
-            preflight: Mutex::new(HashMap::new()),
-            referrer_policy: Mutex::new(ReferrerPolicy::default()),
+            origin_slots: Arc::default(),
+            preflight: Arc::default(),
+            referrer_policy: Arc::new(Mutex::new(ReferrerPolicy::default())),
             limits,
             container: page_url.clone(),
             page_url,
             #[cfg(test)]
             address_override: None,
             #[cfg(test)]
-            skew: Mutex::new(Duration::ZERO),
+            skew: Arc::default(),
         }
+    }
+
+    /// The policy of a frame in this page: the frame document's own Content Security Policy, and the page's
+    /// budget, slots, preflight cache and cancel.
+    pub fn for_frame(&self, csp: Option<Arc<Csp>>) -> Self {
+        Self { csp, ..self.clone() }
     }
 
     /// Hold the page's requests to the mixed content rules of `document`: for a frame inside an https page, that

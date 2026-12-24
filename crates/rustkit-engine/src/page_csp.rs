@@ -71,8 +71,17 @@ impl PageCsp {
     }
 }
 
+/// Have `bindings` ask `csp` about what they load without a request, and tell it of their module scripts.
+pub(crate) fn install(csp: &Arc<Csp>, bindings: &rustkit_bindings::DomBindings) -> Result<(), rustkit_bindings::BindingError> {
+    let (csp, modules) = (csp.clone(), csp.clone());
+    bindings.set_csp_hooks(
+        std::rc::Rc::new(move |directive, url| allows(&csp, directive, url)),
+        std::rc::Rc::new(move |url, nonce| modules.note_script(url, &ElementFetch { nonce: nonce.into(), ..Default::default() })),
+    )
+}
+
 /// The bindings' question: may the page load `url` (a `blob:` or `data:` one no request is made for)?
-pub(crate) fn allows(csp: &Csp, directive: &str, url: &str) -> bool {
+fn allows(csp: &Csp, directive: &str, url: &str) -> bool {
     use rustkit_net::csp::FetchDirective;
     let directive = match directive {
         "connect-src" => FetchDirective::Connect,

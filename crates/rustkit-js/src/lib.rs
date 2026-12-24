@@ -900,8 +900,8 @@ pub struct JsRuntime {
     /// Canvas pixels on their way to or from script (see `bytes::PixelSlot`).
     #[cfg(feature = "boa")]
     pixel_slot: bytes::PixelSlot,
-    /// SYNC-XHR: the embedder's handler for a synchronous network request
-    /// (`__rk.netSync`), shared by every realm of this runtime.
+    /// SYNC-XHR: the embedder's handlers for a synchronous network request
+    /// (`__rk.netSync`), by realm; a realm without its own uses the main one's.
     #[cfg(feature = "boa")]
     sync_net: SyncNet,
     /// DIALOGS: the embedder's handler for an alert, confirm or prompt
@@ -1015,7 +1015,7 @@ impl JsRuntime {
         let modal = Modal::default();
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         #[cfg(feature = "boa")]
-        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &deadline, &mut context);
+        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, (&sync_net, RealmId::MAIN), &modal, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
         // what the documents of a frame tree must agree on (which events
         // are the engine's) is kept there, not once per realm. Like the
@@ -1103,7 +1103,7 @@ impl JsRuntime {
             let outer = self.enter_realm(id);
             let console = self.setup_console();
             // The new realm's own host object, made in it.
-            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.modal, &self.deadline, &mut self.context);
+            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, (&self.sync_net, id), &self.modal, &self.deadline, &mut self.context);
             if let Ok(shared) = self.host.get(boa_engine::js_string!("shared"), &mut self.context) {
                 let _ = host.set(boa_engine::js_string!("shared"), shared, false, &mut self.context);
             }
@@ -1198,6 +1198,7 @@ impl JsRuntime {
             }
             // Its compiled host scripts, which hold it.
             self.host_fns.remove(&realm.0);
+            self.sync_net.borrow_mut().remove(&realm.0);
             let dropped = slot.take();
             self.diag.drop_realm(realm.0);
             if let Some(gone) = &dropped {
@@ -2545,13 +2546,18 @@ impl JsRuntime {
         let _ = handler;
     }
 
-    /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request, in every
-    /// realm of this runtime: it takes the bridge's request JSON and returns the answer's JSON,
-    /// blocking. `None` removes it (`netSync` then returns `null`).
+    /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request in the realm
+    /// entered (the main realm's also answers each realm that has none): it takes the bridge's
+    /// request JSON and returns the answer's JSON, blocking. `None` removes it (`netSync` then
+    /// returns `null`).
     pub fn set_sync_net_handler(&mut self, handler: Option<std::rc::Rc<dyn Fn(&str) -> String>>) {
         #[cfg(feature = "boa")]
         {
-            *self.sync_net.borrow_mut() = handler;
+            let mut handlers = self.sync_net.borrow_mut();
+            match handler {
+                Some(handler) => handlers.insert(self.current_realm.0, handler),
+                None => handlers.remove(&self.current_realm.0),
+            };
         }
         #[cfg(not(feature = "boa"))]
         let _ = handler;
@@ -3156,9 +3162,9 @@ fn to_boa_value(value: JsValue) -> boa_engine::JsValue {
     }
 }
 
-/// SYNC-XHR: the slot behind `__rk.netSync` (see [`JsRuntime::set_sync_net_handler`]).
+/// SYNC-XHR: the slots behind `__rk.netSync`, by realm (see [`JsRuntime::set_sync_net_handler`]).
 #[cfg(feature = "boa")]
-type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> String>>>>;
+type SyncNet = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<usize, std::rc::Rc<dyn Fn(&str) -> String>>>>;
 
 /// Run `wait` (a wait for the embedder, not script): the open turn's watchdog stamp is paused
 /// through it, and the execution's deadline and the engine's charge (`outside_script_us`) are
@@ -3192,7 +3198,7 @@ fn host_object(
     byte_stash: &bytes::Stash,
     blobs: &bytes::Blobs,
     pixels: &bytes::PixelSlot,
-    sync_net: &SyncNet,
+    (sync_net, realm): (&SyncNet, RealmId),
     modal: &Modal,
     deadline: &std::rc::Rc<ExecutionDeadline>,
     context: &mut boa_engine::Context,
@@ -3291,7 +3297,11 @@ fn host_object(
     // SAFETY: the closure holds `Rc`s to plain Rust state (no GC handles).
     let net_sync = unsafe {
         NativeFunction::from_closure(move |_this, args, _context| {
-            let Some(handler) = slot.borrow().clone() else {
+            let handler = {
+                let handlers = slot.borrow();
+                handlers.get(&realm.0).or_else(|| handlers.get(&RealmId::MAIN.0)).cloned()
+            };
+            let Some(handler) = handler else {
                 return Ok(boa_engine::JsValue::null());
             };
             let request = args.first().and_then(boa_engine::JsValue::as_string).map(|s| s.to_std_string_escaped()).unwrap_or_default();
