@@ -186,7 +186,7 @@ fn steps_a_tag(shape: &str) -> u64 {
     if shape.starts_with("distinct b") {
         2 * 512
     } else {
-        100
+        40
     }
 }
 

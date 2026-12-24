@@ -20,3 +20,10 @@ tokenizer/test3.jsonl:1186  Chrome 148 drops a processing instruction the file e
 tokenizer/test3.jsonl:1187  Chrome 148 drops a processing instruction the file ends in
 tokenizer/test3.jsonl:1188  Chrome 148 drops a processing instruction the file ends in
 tokenizer/test3.jsonl:1189  Chrome 148 drops a processing instruction the file ends in
+# Bounds here that Chrome 148 does not have. No test in this folder reaches them:
+# - the formatting list keeps the last 512 elements after a marker: of 600 different <b>s left open in a block,
+#   Chrome copies 600 into the next one, this copies 512
+# - copies of formatting elements in one parse: 65,536, and 16 more for each token. Chrome makes 4,004,001 elements
+#   from 47 KB (2,000 different <b>s left open, then 2,000 blocks of text)
+# - depth: an element goes at most where the 513th open one would, also when end tags out of order leave content
+#   deeper than the stack. Chrome is 1,021 deep on 2,000 times <form><div></form>, and 2,001 on <b><div></b>
