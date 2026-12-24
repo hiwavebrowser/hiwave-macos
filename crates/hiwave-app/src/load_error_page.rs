@@ -1,9 +1,9 @@
-//! The page shown when a load fails: what could not be opened, why, and a link that tries again.
+//! The pages shown when a load fails or a page stops: what happened, why, and a link that tries again.
 //!
-//! It is one of the app's own documents (`load_html`), so it has no origin of the site that failed,
-//! and it holds no script. Everything in it that comes from the address is escaped.
+//! They are the app's own documents (`load_html`), so they have no origin of the site that failed,
+//! and they hold no script. Everything in them that comes from the address is escaped.
 
-use rustkit_engine::{FailureReason, LoadFailure};
+use rustkit_engine::{FailureReason, LoadFailure, PageFailure};
 
 /// `text` as HTML text or a quoted attribute value.
 fn escape(text: &str) -> String {
@@ -42,21 +42,45 @@ fn words(reason: FailureReason, host: &str) -> (&'static str, String) {
     }
 }
 
-/// The page for `failure`.
-pub(crate) fn html(failure: &LoadFailure) -> String {
+/// The page for a load that failed.
+pub(crate) fn not_loaded(failure: &LoadFailure) -> String {
     // The host and its port, never a user name or password in the address.
     let host = failure.url.host_str().unwrap_or("this address");
     let host = failure.url.port().map_or(host.to_string(), |port| format!("{host}:{port}"));
     let host = escape(&host);
     let (heading, why) = words(failure.reason, &host);
-    let again = escape(failure.url.as_str());
+    page(&host, heading, &why, Some(failure.url.as_str()))
+}
+
+/// PAGE-RECOVERY: the page shown in place of one whose thread is gone. `url` is that page's.
+pub(crate) fn stopped(failure: PageFailure, url: Option<&str>) -> String {
+    let (title, text) = match failure {
+        PageFailure::Crashed => (
+            "This page stopped working",
+            "Something went wrong in HiWave while it was showing this page. Your other tabs are not affected.",
+        ),
+        PageFailure::Hung => (
+            "This page stopped responding",
+            "HiWave closed it so that you can go on. Your other tabs are not affected.",
+        ),
+    };
+    page(title, title, text, url)
+}
+
+/// `title`, `heading` and `text` are HTML; `url` is not. The link to `url` is the app's Reload
+/// (`RustKitView::asks_failed_page_again`). Only a web address gets one: a page may not open the
+/// others, and the toolbar's Reload does.
+fn page(title: &str, heading: &str, text: &str, url: Option<&str>) -> String {
+    let reload = url
+        .filter(|u| url::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https")))
+        .map(|u| format!("<a id=\"reload\" href=\"{}\">Reload</a>", escape(u)))
+        .unwrap_or_default();
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{host}</title><style>\
-         body{{margin:0;background:#fff;color:#202124;font:16px/1.5 -apple-system,sans-serif}}\
-         main{{max-width:600px;margin:0 auto;padding:100px 24px}}h1{{font-size:24px;font-weight:500;margin:0 0 12px}}\
-         p{{margin:0 0 24px;overflow-wrap:anywhere}}\
-         a{{display:inline-block;padding:8px 20px;border-radius:6px;background:#0b57d0;color:#fff;text-decoration:none}}\
-         </style></head><body><main><h1>{heading}</h1><p>{why}</p><a href=\"{again}\">Reload</a></main></body></html>"
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{title}</title><style>\
+         body{{margin:0;padding:96px 24px;background:#fff;color:#1f2937;font:16px/1.5 -apple-system,sans-serif;text-align:center}}\
+         h1{{font-size:24px;font-weight:600}}p{{max-width:480px;margin:16px auto 24px;color:#4b5563;overflow-wrap:anywhere}}\
+         a{{display:inline-block;padding:8px 20px;border-radius:6px;background:#0e7490;color:#fff;font-size:14px;text-decoration:none}}\
+         </style></head><body><h1>{heading}</h1><p>{text}</p>{reload}</body></html>"
     )
 }
 
@@ -65,7 +89,7 @@ mod tests {
     use super::*;
 
     fn page(url: &str, reason: FailureReason) -> String {
-        html(&LoadFailure { url: url::Url::parse(url).unwrap(), reason })
+        not_loaded(&LoadFailure { url: url::Url::parse(url).unwrap(), reason })
     }
 
     const REASONS: [FailureReason; 9] = [
@@ -117,7 +141,7 @@ mod tests {
     #[test]
     fn a_name_or_password_in_the_address_is_not_shown() {
         let page = page("http://bank.example:secret@evil.example/", FailureReason::TimedOut);
-        let shown = page.split("<main>").nth(1).unwrap().split("<a ").next().unwrap();
+        let shown = page.split("<body>").nth(1).unwrap().split("<a ").next().unwrap();
         assert!(shown.contains("evil.example") && !shown.contains("bank") && !shown.contains("secret"), "{shown}");
     }
 
@@ -133,5 +157,13 @@ mod tests {
             assert_eq!(page.matches("href=").count(), 1, "{reason:?}");
             assert!(page.contains("href=\"http://example.com/a\""), "{reason:?}");
         }
+    }
+
+    #[test]
+    fn a_page_that_stopped_offers_reload_for_web_addresses_only() {
+        let page = stopped(PageFailure::Crashed, Some("https://a.example/?q=</script><script>alert(1)</script>'\"\\"));
+        assert!(!page.contains("<script") && page.matches("href=").count() == 1, "{page}");
+        assert!(!stopped(PageFailure::Crashed, Some("hiwave://report")).contains("href="));
+        assert!(!stopped(PageFailure::Hung, None).contains("href="));
     }
 }

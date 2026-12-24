@@ -79,7 +79,7 @@ mod tab_views;
 mod address_bar;
 use address_bar::claim_view;
 #[cfg(target_os = "macos")]
-use address_bar::{on_history_step, on_tab_page_update, page_update_events, show_document_url, uses_page};
+use address_bar::{on_history_step, on_tab_page_update, page_update_events, script_navigation_event, show_document_url, uses_page};
 mod external_urls;
 mod load_error_page;
 
@@ -4614,7 +4614,7 @@ fn main() {
                                     "Script navigation"
                                 );
                             }
-                            let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                            let _ = click_proxy.send_event(script_navigation_event(view, url));
                         }
                         // The report page's reads.
                         serve_internal_page_reads(view, &state_for_events);

@@ -51,6 +51,9 @@ fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool)
         "/partial" => ("200 OK", page("P", "<p>some"), true),
         "/once" if !once.swap(true, std::sync::atomic::Ordering::SeqCst) => ("200 OK", page("O", BLUE), false),
         "/no-content" => ("204 No Content", String::new(), false),
+        "/broken" => ("500 Internal Server Error", String::new(), false),
+        "/repaired" if once.swap(true, std::sync::atomic::Ordering::SeqCst) => ("200 OK", page("R", BLUE), false),
+        "/repaired" => ("503 Service Unavailable", String::new(), false),
         "/redirect" => {
             let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             return;
@@ -214,11 +217,91 @@ fn an_address_whose_page_never_comes_gives_way_to_the_page_on_screen() {
     w.view.stop_load();
     assert!(w.until(|w| w.bar.ends_with("/a")), "stopped: {}", w.bar);
     w.shows("/a", "stopped");
-    for path in ["/no-content", "http://127.0.0.1:9/refused"] {
-        w.go(path, NavInitiator::Browser);
-        assert!(w.until(|w| !w.loading), "{path} never ended");
-        w.shows("/a", path);
+    w.go("/no-content", NavInitiator::Browser);
+    assert!(w.until(|w| !w.loading), "/no-content never ended");
+    w.shows("/a", "/no-content");
+}
+
+impl Window {
+    /// What the page's text says, once it says `want`.
+    fn says(&mut self, want: &str) -> bool {
+        let mut asked = self.view.eval_answer("document.body.textContent");
+        self.until(|w| match asked.try_recv() {
+            Ok(Ok(text)) if text.contains(want) => true,
+            Ok(_) | Err(oneshot::error::TryRecvError::Closed) => {
+                asked = w.view.eval_answer("document.body.textContent");
+                false
+            }
+            Err(oneshot::error::TryRecvError::Empty) => false,
+        })
     }
+
+    /// Press the page's Reload and do what the app does with it.
+    fn press_reload(&mut self) {
+        let _ = self.view.eval_answer("document.getElementById('reload').click()");
+        let mut asked = None;
+        assert!(self.until(|w| { asked = w.view.take_script_navigation(); asked.is_some() }), "Reload asked for nothing");
+        let event = crate::script_navigation_event(&self.view, asked.unwrap().0);
+        assert!(matches!(event, UserEvent::Reload), "{event:?}");
+        assert!(crate::on_history_step(&self.state, &self.chrome, &self.view, |v| v.nav_reload()));
+        self.read_chrome();
+    }
+}
+
+/// A load that fails shows our page about it, at the address that failed,
+/// whoever started it; Back returns to the page before.
+#[test]
+fn a_failed_load_shows_its_address_and_why() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    for by in [NavInitiator::Page, NavInitiator::Browser] {
+        for (path, why) in [("/broken".to_string(), "HTTP 500"), (format!("http://{closed}/closed"), "could not connect")] {
+            let mut w = Window::on_a();
+            w.go(&path, by);
+            assert!(w.says(why), "{path} {by:?}: no reason on the page");
+            assert!(w.until(|w| w.picture() != "green"), "{path} {by:?}: the page before is still drawn");
+            let url = if path.starts_with('/') { format!("{}{path}", w.base) } else { path.clone() };
+            assert_eq!(active_tab_url(&w.state), url, "{by:?}: the tab");
+            assert!(crate::on_history_step(&w.state, &w.chrome, &w.view, |v| v.nav_back()));
+            assert!(w.until(|w| w.picture() == "green" && !w.loading), "{path} {by:?}: Back");
+            w.shows("/a", "Back");
+        }
+    }
+}
+
+/// Reload on that page loads the address again, in the same history entry,
+/// also when it fails once more.
+#[test]
+fn reload_on_the_page_about_a_failed_load_tries_again() {
+    let mut w = Window::on_a();
+    w.go("/broken", NavInitiator::Page);
+    assert!(w.says("HTTP 500"));
+    w.press_reload();
+    assert!(w.until(|w| w.view.asks_failed_page_again(&format!("{}/broken", w.base))), "it did not fail again");
+    assert!(w.says("HTTP 500"));
+    w.shows("/broken", "the second failure");
+    assert!(crate::on_history_step(&w.state, &w.chrome, &w.view, |v| v.nav_back()));
+    assert!(w.until(|w| w.picture() == "green" && !w.loading), "one Back returns to page A");
+
+    let mut w = Window::on_a();
+    w.go("/repaired", NavInitiator::Page);
+    assert!(w.says("HTTP 503"));
+    w.press_reload();
+    assert!(w.until(|w| w.picture() == "blue" && !w.loading), "the page that works again");
+    w.shows("/repaired", "it works again");
+}
+
+/// The page about a failed load is ours: nothing of the site's, no way to
+/// act as it.
+#[test]
+fn the_page_about_a_failed_load_is_not_the_sites() {
+    let mut w = Window::on_a();
+    w.go("/broken", NavInitiator::Page);
+    assert!(w.says("HTTP 500"));
+    let mut asked = w.view.eval_answer("location.href + ' ' + document.cookie + ' ' + typeof window.ipc + ' ' + document.scripts.length");
+    let mut said = None;
+    assert!(w.until(|_| { said = asked.try_recv().ok(); said.is_some() }));
+    let said = said.unwrap().expect("an answer");
+    assert!(said.contains("about:blank  undefined 0"), "{said}");
 }
 
 #[test]

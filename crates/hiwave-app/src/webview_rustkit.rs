@@ -85,39 +85,6 @@ struct Recovery {
 const RESTARTS_MAX: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 
-/// The page shown in place of one that failed. `url` is the failed page's.
-fn failed_page_html(failure: PageFailure, url: Option<&str>) -> String {
-    let (title, text) = match failure {
-        PageFailure::Crashed => (
-            "This page stopped working",
-            "Something went wrong in HiWave while it was showing this page. Your other tabs are not affected.",
-        ),
-        PageFailure::Hung => (
-            "This page stopped responding",
-            "HiWave closed it so that you can go on. Your other tabs are not affected.",
-        ),
-    };
-    // Only what a page may open itself; anything else is reloaded from the toolbar.
-    let reload = url
-        .filter(|u| Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https")))
-        .map(|u| {
-            // A JSON string, with nothing in it that could end the script element.
-            let target = serde_json::Value::from(u).to_string().replace('<', "\\u003c");
-            format!(
-                "<button id=\"reload\" autofocus>Reload</button><script>document.getElementById('reload')\
-                 .addEventListener('click', function () {{ location.replace({target}); }});</script>"
-            )
-        })
-        .unwrap_or_default();
-    format!(
-        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>{title}</title><style>\
-         body{{margin:0;padding:96px 24px;background:#fff;color:#1f2937;font:16px -apple-system,sans-serif;text-align:center}}\
-         h1{{font-size:24px;font-weight:600}}p{{max-width:480px;margin:16px auto 24px;line-height:1.5;color:#4b5563}}\
-         button{{padding:8px 20px;border:1px solid #0891b2;border-radius:6px;background:#0891b2;color:#fff;font-size:14px}}\
-         </style></head><body><h1>{title}</h1><p>{text}</p>{reload}</body></html>"
-    )
-}
-
 pub struct RustKitView {
     /// Commands in, events out. Applied by [`Self::submit`] on this thread.
     /// `None` when the page runs on the content thread.
@@ -2358,8 +2325,13 @@ impl RustKitView {
             return;
         }
         let url = self.recovery.failed_url.borrow().clone().or_else(|| self.current_url.borrow().clone());
-        let _ = self.load_html_doc(&failed_page_html(failure, url.as_deref()), false);
-        // The address bar shows the page that failed; an address still pending is over.
+        self.show_failed_page(&crate::load_error_page::stopped(failure, url.as_deref()), url);
+    }
+
+    /// Show `html`, the app's own page about `url`, in place of the page there.
+    /// The address bar shows `url`; an address still pending is over.
+    fn show_failed_page(&self, html: &str, url: Option<String>) {
+        let _ = self.load_html_doc(html, false);
         {
             let mut updates = self.chrome_updates.borrow_mut();
             updates.settled = true;
@@ -2368,6 +2340,13 @@ impl RustKitView {
             }
         }
         *self.recovery.failed_url.borrow_mut() = url;
+    }
+
+    /// Whether `url`, asked for by the page on screen, is Reload on a page
+    /// [`Self::show_failed_page`] shows: the person's own load, in the same
+    /// history entry.
+    pub fn asks_failed_page_again(&self, url: &str) -> bool {
+        self.recovery.failed_url.borrow().as_deref() == Some(url)
     }
 
     /// A new page thread in place of the failed one, told what the old one
@@ -2425,6 +2404,7 @@ impl RustKitView {
         };
         self.recover();
         let accepted = self.accepted_nav.get();
+        let mut not_loaded = None;
         for event in thread.poll() {
             if stale(accepted, &event) {
                 continue;
@@ -2470,9 +2450,10 @@ impl RustKitView {
                                 updates.finished = Some(url);
                             }
                         }
-                        LoadState::Failed { .. } => {
+                        LoadState::Failed { failure, .. } => {
                             updates.loading = Some(false);
                             updates.settled = true;
+                            not_loaded = failure.clone();
                         }
                     }
                     *self.loading.borrow_mut() = matches!(state, LoadState::Started | LoadState::Committed);
@@ -2509,6 +2490,9 @@ impl RustKitView {
                 PageEvent::Dialog { request, reply } => self.page_dialog(request, reply),
                 PageEvent::Unresponsive | PageEvent::Closed => {}
             }
+        }
+        if let Some(failure) = not_loaded.filter(|_| !self.app_owned.get()) {
+            self.show_failed_page(&crate::load_error_page::not_loaded(&failure), Some(failure.url.to_string()));
         }
     }
 
@@ -4799,15 +4783,15 @@ window.go = function () {\
         // The old error page has the same text: the new one is there when the view has failed again.
         assert!(wake_while(&broken, Duration::from_secs(15), |v| v.recovery.failed_url.borrow().is_some()).is_some());
         wait_for_text(&broken, "This page stopped working");
-        // The button on the page asks for the same page, in the same history entry.
+        // Reload on the page asks for the same page, as the toolbar's does.
         let _ = read(&broken, "document.getElementById('reload').click()");
         let asked = (0..400).find_map(|_| {
             wake(&broken);
             std::thread::sleep(Duration::from_millis(5));
             broken.take_script_navigation()
         });
-        assert_eq!(asked.map(|(url, _)| url), Some(url));
-        assert!(broken.replace_next.get());
+        assert_eq!(asked.map(|(url, _)| url).as_deref(), Some(url.as_str()));
+        assert!(broken.asks_failed_page_again(&url));
     }
 
     #[test]
@@ -4832,14 +4816,6 @@ window.go = function () {\
             view.replace_failed(PageFailure::Crashed);
         }
         assert_eq!(view.recovery.restarts.borrow().len(), RESTARTS_MAX);
-    }
-
-    #[test]
-    fn the_failed_pages_address_cannot_leave_its_script() {
-        let html = failed_page_html(PageFailure::Crashed, Some("https://a.example/?q=</script><script>alert(1)</script>'\"\\"));
-        assert_eq!(html.matches("</script>").count(), 1, "{html}");
-        assert!(!failed_page_html(PageFailure::Crashed, Some("hiwave://report")).contains("<script"));
-        assert!(!failed_page_html(PageFailure::Hung, None).contains("<button"));
     }
 
     #[test]

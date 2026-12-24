@@ -9,7 +9,7 @@ use crate::AppState;
 #[cfg(target_os = "macos")]
 use crate::{
     chrome_title, chrome_url, sync_shield_to_chrome, sync_tabs_to_chrome, sync_workspaces_to_chrome, tab_views, webview_rustkit,
-    ChromeUi, UserEvent,
+    ChromeUi, NavInitiator, UserEvent,
 };
 #[cfg(target_os = "macos")]
 use tracing::error;
@@ -132,4 +132,14 @@ pub(crate) fn page_update_events(view: &webview_rustkit::RustKitView, own_tab: O
         out.push(UserEvent::RecordVisit { url });
     }
     out
+}
+
+/// What the shown page's own navigation to `url` is to the app: the page's, except Reload on a page
+/// about a failed load, which is the person's.
+#[cfg(target_os = "macos")]
+pub(crate) fn script_navigation_event(view: &webview_rustkit::RustKitView, url: String) -> UserEvent {
+    if view.asks_failed_page_again(&url) {
+        return UserEvent::Reload;
+    }
+    UserEvent::Navigate(url, NavInitiator::Page)
 }
