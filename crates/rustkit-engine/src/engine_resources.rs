@@ -118,6 +118,8 @@ pub(crate) struct ImagePlan {
     /// one pass ([`IMAGE_PASS_START_BUDGETS`] budgets from planning).
     pub(crate) start_by: tokio::time::Instant,
     pub(crate) referrer: SubresourceReferrer,
+    /// What is behind each `blob:` URL of the pass; each goes with its image's own job.
+    pub(crate) blobs: std::collections::HashMap<Url, (bytes::Bytes, String)>,
     pub(crate) loader: Arc<ResourceLoader>,
     pub(crate) image_manager: Arc<ImageManager>,
     /// The navigation the decodes belong to.
@@ -132,9 +134,9 @@ pub(crate) struct ImagePlan {
 }
 
 impl ImagePlan {
-    /// Nothing to fetch.
+    /// Nothing to fetch and nothing to lay out for.
     pub(crate) fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.svg_urls.is_empty()
+        self.pending.is_empty() && self.svg_urls.is_empty() && self.already_loaded == 0
     }
 }
 
@@ -652,11 +654,11 @@ impl Engine {
     }
 
     /// The `poster` of every `<video>` that names one: a video with no media is sized by it.
-    pub(crate) fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(String, Url)> {
+    pub(crate) fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(usize, String, Url)> {
         let mut posters = Vec::new();
         for video in document.get_elements_by_tag_name_shadow_including("video") {
             let NodeType::Element { attributes, .. } = &video.node_type else { continue };
-            posters.extend(Self::video_poster_target(attributes, base_url));
+            posters.extend(Self::video_poster_target(attributes, base_url).map(|(src, url)| (video.id.raw(), src, url)));
         }
         posters
     }
@@ -748,10 +750,12 @@ impl Engine {
         let fetches = requests
             .into_iter()
             .map(|request| {
+                let mut get = referrer.get_for(request.url.clone(), RequestDestination::Style);
+                get.blob = self.blob_of(id, &request.url);
                 let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = Box::pin(Self::fetch_stylesheet(
                     self.loader.clone(),
                     view.inspector.clone(),
-                    referrer.get_for(request.url.clone(), RequestDestination::Style),
+                    get,
                     request.clone(),
                     deadline,
                     view.url.clone(),
@@ -891,6 +895,8 @@ impl Engine {
         };
         let inspector = view.inspector.clone();
         let page = view.url.clone();
+        let unseen = links.iter().chain(preloads.iter()).map(|link| &link.request).filter(|request| !view.sheet_urls_seen.contains(request));
+        let blobs = self.blobs_of(id, unseen.map(|request| &request.url));
         let Some(view) = self.views.get_mut(&id) else {
             return false;
         };
@@ -901,10 +907,12 @@ impl Engine {
                 continue;
             }
             info!(url = %url_for_log(&request.url), "Fetching a stylesheet a script inserted");
+            let mut get = referrer.get_for(request.url.clone(), RequestDestination::Style);
+            get.blob = blobs.get(&request.url).cloned();
             let fetch = Self::fetch_stylesheet(
                 loader.clone(),
                 inspector.clone(),
-                referrer.get_for(request.url.clone(), RequestDestination::Style),
+                get,
                 request.clone(),
                 deadline,
                 page.clone(),
@@ -1140,7 +1148,12 @@ impl Engine {
         // The URLs the document itself shows, when an `<img>` outside it
         // asks for one too (E54): what only such an element asks for is
         // fetched, and no layout follows its arrival.
-        let detached = Self::detached_img_elements(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &elements, &env);
+        let mut detached =
+            Self::detached_img_elements(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &elements, &env);
+        let (mut no_blob, mut answered) = self.ask_for_blobs(id, &mut elements);
+        let (more, of_detached) = self.ask_for_blobs(id, &mut detached);
+        no_blob.extend(more);
+        answered += of_detached;
         let shown: std::collections::HashSet<Url> = match detached.is_empty() {
             true => Default::default(),
             false => elements.iter().map(|(_, _, url)| url.clone()).collect(),
@@ -1169,7 +1182,7 @@ impl Engine {
         {
             let nothing = Self::img_naming_nothing(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &env);
             let mut failed = view.lay.failed_images.borrow_mut();
-            if nothing.iter().any(|node| !failed.nothing_heard.contains(node)) {
+            if nothing.iter().chain(&no_blob).any(|node| !failed.nothing_heard.contains(node)) {
                 failed.due = true;
             }
         }
@@ -1217,7 +1230,9 @@ impl Engine {
         for (_, url) in &backgrounds {
             offscreen.remove(url);
         }
-        let posters = Self::video_posters(document.as_ref(), base_url);
+        let mut posters = Self::video_posters(document.as_ref(), base_url);
+        answered += self.ask_for_blobs(id, &mut posters).1;
+        let posters: Vec<(String, Url)> = posters.into_iter().map(|(_, src, url)| (src, url)).collect();
         for (_, url) in backgrounds.iter().chain(&posters) {
             image_sets.remove(url);
         }
@@ -1240,7 +1255,8 @@ impl Engine {
 
         let mut pending = Vec::new();
         let mut svg_urls = Vec::new();
-        let mut loaded = 0;
+        // An image whose picture was there before the store's answer paints it (or stops to) with a layout.
+        let mut loaded = answered;
         let mut requested = std::collections::HashSet::new();
         for (_src, url) in images {
             if image_manager.is_cached(&url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()) {
@@ -1301,6 +1317,7 @@ impl Engine {
             }
         }
 
+        let blobs = self.blobs_of(id, pending.iter().chain(&svg_urls));
         let budget = std::time::Duration::from_millis(self.config.subresource_budget_ms);
         let now = tokio::time::Instant::now();
         Ok(Some(ImagePlan {
@@ -1312,6 +1329,7 @@ impl Engine {
             wait_until: now + budget,
             start_by: now + budget * IMAGE_PASS_START_BUDGETS,
             referrer: self.subresource_referrer(id),
+            blobs,
             loader: self.loader.clone(),
             image_manager,
             nav: self.decode_nav(id),
@@ -1578,6 +1596,7 @@ impl Engine {
             wait_until: _,
             start_by,
             referrer,
+            mut blobs,
             loader,
             image_manager,
             nav,
@@ -1596,6 +1615,7 @@ impl Engine {
         let svgs = svg_urls.into_iter().map(|url| (url, true));
         let rasters = pending.into_iter().map(|url| (url, false));
         for (url, svg) in svgs.chain(rasters) {
+            let blob = blobs.remove(&url);
             let from_set = image_sets.contains(&url);
             let job = ImageJob {
                 initiator: if css_urls.contains(&url) { "css" } else { initiator },
@@ -1604,7 +1624,10 @@ impl Engine {
                 slots: slots.clone(),
                 start_by,
                 budget,
-                referrer: if from_set { of_sets.clone() } else { referrer.clone() },
+                referrer: match (if from_set { &of_sets } else { &referrer }, blob) {
+                    (referrer, None) => referrer.clone(),
+                    (referrer, blob) => Arc::new(SubresourceReferrer { blob, ..(**referrer).clone() }),
+                },
                 loader: loader.clone(),
                 image_manager: image_manager.clone(),
                 nav,
@@ -1994,7 +2017,9 @@ impl Engine {
         };
         let mut loaded = view.lay.loaded_images.borrow_mut();
         let mut failed = view.lay.failed_images.borrow_mut();
+        let mut blobs = view.lay.blob_images.borrow_mut();
         for raw in writes {
+            blobs.asked.remove(&raw);
             loaded.heard.remove(&raw);
             loaded.gave_up_heard.remove(&raw);
             failed.heard.remove(&raw);
@@ -2088,6 +2113,8 @@ impl Engine {
         // The images with something to load now; a detached one not among them (its `src`
         // cleared, empty or no URL) has no load out.
         let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();
+        // One whose store had nothing hears `error`, below; one that has not been asked for hears later.
+        let no_blob = view.lay.blob_images.borrow().keep_answered(&mut elements);
         let mut still_failed = std::collections::HashSet::new();
         let mut still_loaded = std::collections::HashSet::new();
         let mut still_gave_up = std::collections::HashSet::new();
@@ -2136,8 +2163,10 @@ impl Engine {
         }
         // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing hears `error`
         // once for it; it has no load out, so it leaves the detached list.
-        let nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
-        failed.nothing_heard.retain(|node| nothing.contains(node));
+        let mut nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
+        nothing.extend(no_blob);
+        let named: HashSet<usize> = nothing.iter().copied().collect();
+        failed.nothing_heard.retain(|node| named.contains(node));
         for node in nothing {
             still_failed.insert(node);
             if failed.nothing_heard.insert(node) {
@@ -2290,6 +2319,7 @@ impl Engine {
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            blob: None,
             // A frame inside an https page is held to it, whatever its own URL (`about:blank`, `data:`).
             document: self.frame_ancestry_urls(id).into_iter().flatten().find(|url| url.scheme() == "https").or_else(|| view.url.clone()),
             image_set: false,

@@ -2187,6 +2187,21 @@ impl layout_ctx::LayoutCtx {
             entry.wanted = src.to_string();
         }
         entry.wanted_density = density;
+        match lay.blob_images.borrow().answer(node, src) {
+            Some(true) => {}
+            // Asked again for what it shows: that stays up until the store has answered.
+            None if entry.shown.as_deref() == Some(src) => return (src.to_string(), density),
+            None => {
+                return match &entry.shown {
+                    Some(shown) if ready(shown) => (shown.clone(), entry.shown_density),
+                    _ => (blob_images::NO_PICTURE.to_string(), density),
+                }
+            }
+            Some(false) => {
+                entry.shown = None;
+                return (blob_images::NO_PICTURE.to_string(), density);
+            }
+        }
         if ready(src) {
             if entry.shown.as_deref() != Some(src) {
                 entry.shown = Some(src.to_string());

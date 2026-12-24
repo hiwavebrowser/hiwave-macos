@@ -112,6 +112,7 @@ mod inspector_glue;
 mod svg_computed;
 mod media;
 mod console_log;
+mod blob_images;
 pub mod console_file;
 mod relayout_cause;
 mod selection;
@@ -418,6 +419,12 @@ mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/inspector_network_tests.rs"]
 mod inspector_network_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_loader_tests.rs"]
+mod blob_loader_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_image_tests.rs"]
+mod blob_image_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
@@ -1997,6 +2004,8 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// What is behind the `blob:` URL this load is of ([`Engine::blob_of`]).
+    blob: Option<(bytes::Bytes, String)>,
     /// The document whose security the requests are held to: this one, or the https one above it.
     document: Option<Url>,
     /// The images asked for were picked from a `srcset` or a `<picture>`.
@@ -2011,6 +2020,7 @@ impl SubresourceReferrer {
             .referrer_policy(self.policy)
             .container(rustkit_net::Container::Document(self.document.clone()))
             .destination(destination);
+        request.blob = self.blob.clone();
         request.image_set = self.image_set;
         if destination == RequestDestination::Image {
             request = request.header(
@@ -2188,6 +2198,8 @@ struct DocState {
     /// display list reads what they drew while the page's own scripts have
     /// the bindings out of the view (`run_page_scripts`).
     canvases: Option<rustkit_bindings::CanvasSource>,
+    /// The `blob:` URLs the document may read, held apart from the bindings for the same reason.
+    blob_urls: Option<rustkit_js::BlobUrls>,
     /// Each canvas's paint from the last display list, by node
     /// (`canvas_paint::CanvasPaint`): a canvas whose recording and box did
     /// not change is not painted again.
@@ -2746,6 +2758,7 @@ impl ViewState {
         self.lay.shown_images.borrow_mut().clear();
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
+        *self.lay.blob_images.borrow_mut() = blob_images::BlobImages::default();
         self.lay.select_popup.borrow_mut().take();
         self.lay.validity_bubble.take();
         self.lay.select_popup_release.set(false);
@@ -2803,6 +2816,7 @@ impl ViewState {
         // (Prometheus, #905 R1: a failed bindings creation must not leave
         // the old page's canvases painting into same-id nodes).
         self.canvases = None;
+        self.blob_urls = None;
         self.canvas_paints.clear();
         // The last document's requests are nobody's now.
         self.live_requests.clear();
@@ -4390,6 +4404,7 @@ impl Engine {
                 display_list: None,
                 bindings: None,
                 canvases: None,
+                blob_urls: None,
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,

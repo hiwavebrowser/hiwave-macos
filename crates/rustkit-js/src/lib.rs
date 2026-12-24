@@ -992,6 +992,46 @@ fn script_phase<T>(phase: &'static str, bytes: usize, run: impl FnOnce() -> T) -
     result
 }
 
+/// What is behind the blob URLs one document may read ([`JsRuntime::blob_urls`]). It answers without the runtime, so also
+/// while that runs script.
+#[derive(Clone)]
+pub struct BlobUrls {
+    #[cfg(feature = "boa")]
+    blobs: bytes::Blobs,
+    #[cfg(feature = "boa")]
+    realm: RealmId,
+}
+
+impl BlobUrls {
+    /// Whether something is behind `url` (its fragment is not part of the name).
+    pub fn has(&self, url: &str) -> bool {
+        #[cfg(feature = "boa")]
+        {
+            self.blobs.borrow().get(self.realm.0, url.split('#').next().unwrap_or(url)).is_some()
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = url;
+            false
+        }
+    }
+
+    /// The bytes behind `url` and the Blob's type.
+    pub fn record(&self, url: &str) -> Option<(Vec<u8>, String)> {
+        #[cfg(feature = "boa")]
+        {
+            let store = self.blobs.borrow();
+            let record = store.get(self.realm.0, url.split('#').next().unwrap_or(url))?;
+            Some((record.bytes.clone(), record.kind.clone()))
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = url;
+            None
+        }
+    }
+}
+
 impl JsRuntime {
     /// Create a new JavaScript runtime.
     pub fn new() -> Result<Self, JsError> {
@@ -2671,6 +2711,18 @@ impl JsRuntime {
         {
             let _ = (realm, url);
             None
+        }
+    }
+
+    /// The blob URLs the document in `realm` may read, as a handle of their own.
+    pub fn blob_urls(&self, realm: RealmId) -> BlobUrls {
+        #[cfg(not(feature = "boa"))]
+        let _ = realm;
+        BlobUrls {
+            #[cfg(feature = "boa")]
+            blobs: self.blobs.clone(),
+            #[cfg(feature = "boa")]
+            realm,
         }
     }
 
