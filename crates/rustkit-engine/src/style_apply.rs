@@ -363,7 +363,9 @@ impl layout_ctx::LayoutCtx {
                     // The options start over (the shorthand resets them); only the stretch can be
                     // given in it.
                     style.font_family = parse_font_family_list(&parts.family);
-                    if let Some(stretch) = parts.prefix.iter().find_map(|t| rustkit_css::font_stretch_percent(t)) {
+                    // `normal` may stand for any of the four values before the size.
+                    let mut words = parts.prefix.iter().filter(|word| !word.eq_ignore_ascii_case("normal"));
+                    if let Some(stretch) = words.find_map(|word| rustkit_css::font_stretch_percent(word)) {
                         style.update_font_options(|o| o.stretch = stretch);
                     }
                 }

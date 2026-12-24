@@ -9,7 +9,7 @@
 //! cost estimate for this quarter was built on "no parse exists at all", and
 //! the truth is smaller in a specific way.
 
-use crate::font_options::parse_font_variation_settings;
+use crate::font_options::{family_text, parse_font_variation_settings};
 use crate::{Declaration, FontStretch, FontStyle, FontWeight, PropertyValue, Rule, Stylesheet};
 
 /// `font-display` — how a face behaves while its file is still loading.
@@ -278,7 +278,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
             "font-family" => {
                 let name = value.trim_matches(|c| c == '"' || c == '\'').trim();
                 if !name.is_empty() {
-                    family = Some(name.to_string());
+                    family = Some(family_text(name).into_owned());
                 }
             }
             "src" => src = first_fetchable_src(value),

@@ -291,7 +291,7 @@ pub struct WebFontFace {
     pub weights: Option<(u16, u16)>,
     /// The `font-stretch` range the rule declares, in hundredths of a percent, as `weights`.
     pub stretches: Option<(u32, u32)>,
-    /// The rule's own `font-variation-settings`.
+    /// The rule's own `font-variation-settings`, in tag order.
     pub variations: Vec<([u8; 4], f32)>,
     pub italic: bool,
     pub data: Arc<Vec<u8>>,
@@ -416,9 +416,66 @@ fn select_by<F>(faces: &[F], asked: (u16, bool, f32), ch: char, desc: impl Fn(&F
     matched_by(faces, asked, |f| desc(f).0).find(|f| covers(desc(f).1, ch))
 }
 
+/// A variation axis, from a font's `fvar` table.
+#[derive(Debug, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct Axis {
+    tag: u32,
+    low: f32,
+    default: f32,
+    high: f32,
+}
+
+/// The axes an `fvar` table lists: at most `MAX_FONT_AXES`, and none when its records are shorter
+/// than the format's 20 bytes.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn axes_in(fvar: &[u8]) -> Vec<Axis> {
+    let field = |at: usize| be16(fvar, at).map(usize::from);
+    let fixed = |at: usize| be32(fvar, at).map(|v| v as i32 as f32 / 65536.0);
+    let (Some(first), Some(count), Some(size)) = (field(4), field(8), field(10)) else { return Vec::new() };
+    if size < 20 {
+        return Vec::new();
+    }
+    (0..count.min(rustkit_css::font_options::MAX_FONT_AXES))
+        .map_while(|i| {
+            let at = first + i * size;
+            Some(Axis { tag: be32(fvar, at)?, low: fixed(at + 4)?, default: fixed(at + 8)?, high: fixed(at + 12)? })
+        })
+        .filter(|axis| axis.low <= axis.default && axis.default <= axis.high)
+        .collect()
+}
+
+#[cfg(test)]
+mod fvar_tests {
+    use super::*;
+
+    /// An `fvar` table that says it has `count` records of `size` bytes and holds `held` of 20.
+    fn fvar(count: u16, size: u16, held: usize) -> Vec<u8> {
+        let mut table = [1u16, 0, 16, 2, count, size, 0, 0].map(u16::to_be_bytes).concat();
+        for i in 0..held {
+            let fixed = |v: i32| (v << 16).to_be_bytes();
+            table.extend([(i as u32).to_be_bytes(), fixed(1), fixed(4), fixed(9), [0; 4]].concat());
+        }
+        table
+    }
+
+    #[test]
+    fn a_fonts_axes_are_read_and_bounded() {
+        let axes = axes_in(&fvar(2, 20, 2));
+        assert_eq!(axes[1], Axis { tag: 1, low: 1.0, default: 4.0, high: 9.0 });
+        assert_eq!(axes.len(), 2);
+        assert_eq!(axes_in(&fvar(60_000, 20, 60_000)).len(), rustkit_css::font_options::MAX_FONT_AXES);
+        assert_eq!(axes_in(&fvar(9, 20, 3)).len(), 3, "the table ends early");
+        for size in [0, 1, 19] {
+            assert!(axes_in(&fvar(u16::MAX, size, 3)).is_empty(), "records of {size} bytes");
+        }
+        assert!(axes_in(&[]).is_empty());
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::WebFontFace;
+    use super::{Axis, WebFontFace};
     use crate::FaceRequest;
     use core_graphics::data_provider::CGDataProvider;
     use core_graphics::font::CGFont;
@@ -427,28 +484,10 @@ mod imp {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    /// A variation axis, from the font's `fvar` table.
-    struct Axis {
-        tag: u32,
-        low: f32,
-        default: f32,
-        high: f32,
-    }
-
     /// The font's axes; none for a file that is not a variable font.
     fn axes_of(font: &CGFont) -> Vec<Axis> {
-        let Some(fvar) = font.copy_table_for_tag(u32::from_be_bytes(*b"fvar")) else { return Vec::new() };
-        let fvar = fvar.bytes();
-        let field = |at: usize| super::be16(fvar, at).map(usize::from);
-        let fixed = |at: usize| super::be32(fvar, at).map(|v| v as i32 as f32 / 65536.0);
-        let (Some(first), Some(count), Some(size)) = (field(4), field(8), field(10)) else { return Vec::new() };
-        (0..count)
-            .map_while(|i| {
-                let at = first + i * size;
-                Some(Axis { tag: super::be32(fvar, at)?, low: fixed(at + 4)?, default: fixed(at + 8)?, high: fixed(at + 12)? })
-            })
-            .filter(|axis| axis.low <= axis.default && axis.default <= axis.high)
-            .collect()
+        let fvar = font.copy_table_for_tag(u32::from_be_bytes(*b"fvar"));
+        fvar.map_or_else(Vec::new, |table| super::axes_in(table.bytes()))
     }
 
     const WGHT: u32 = u32::from_be_bytes(*b"wght");
@@ -494,12 +533,11 @@ mod imp {
     impl Face {
         /// What `font-variation-settings` puts the axis at: the element's, else the rule's.
         fn setting(&self, request: &FaceRequest, tag: u32) -> Option<f32> {
-            let element = request.options.as_ref().map_or(&[][..], |o| o.variations.as_slice());
-            element
-                .iter()
-                .chain(&self.variations)
-                .find(|(t, _)| u32::from_be_bytes(*t) == tag)
-                .map(|(_, value)| *value)
+            let of = |settings: &[([u8; 4], f32)]| {
+                let at = settings.binary_search_by_key(&tag, |(t, _)| u32::from_be_bytes(*t)).ok()?;
+                Some(settings[at].1)
+            };
+            request.options.as_ref().and_then(|o| of(&o.variations)).or_else(|| of(&self.variations))
         }
 
         /// Where the axes stand for text of `request`, but for the automatic optical size:
@@ -1935,6 +1973,21 @@ mod tests {
         };
         let (narrow, plain, wide) = (width("'wdth' 50"), width("normal"), width("'wdth' 200"));
         assert!((plain - narrow - 50).abs() <= 1 && (wide - plain - 100).abs() <= 1, "{narrow}, {plain}, {wide}");
+        clear();
+    }
+
+    /// The optical size is the size text was shaped at, also when paint draws that font at another.
+    #[test]
+    fn a_face_drawn_at_another_size_keeps_its_optical_size() {
+        let _slot = slot_guard();
+        let var = include_bytes!("../tests/fixtures/VarProbe.ttf");
+        assert_eq!(install("var-opsz", &[face_from("WebfontsTestVarOpsz", 400, false, var)]), 1);
+        let shaped = lookup("WebfontsTestVarOpsz", &FaceRequest::new(400, false), 20.0).expect("installed");
+        let width = |raster: crate::macos::GlyphRasterizer| raster.rasterize_char('o', 0.0).expect("draws").1 as i64;
+        let kept = width(crate::macos::GlyphRasterizer::for_face(shaped, 100.0));
+        let own = width(crate::macos::GlyphRasterizer::with_style("WebfontsTestVarOpsz", 100.0, 400, false));
+        // The glyph is 1/100em wider for each unit of optical size: 20 and 100 are 80px apart.
+        assert!((own - kept - 80).abs() <= 1, "shaped at 20px {kept}, at 100px {own}");
         clear();
     }
 

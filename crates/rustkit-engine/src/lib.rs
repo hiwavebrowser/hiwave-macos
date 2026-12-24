@@ -829,7 +829,7 @@ fn font_family_items(list: &str) -> Vec<String> {
 /// A quoted name loses its quotes unless it is a generic keyword (then it is a family name, and
 /// the quotes say so); an unquoted run of identifiers is one name, its whitespace collapsed.
 fn parse_font_family_list(value: &str) -> String {
-    font_family_items(value)
+    font_family_items(&rustkit_css::font_options::family_text(value))
         .into_iter()
         .map(|item| {
             let quoted = item.len() >= 2
