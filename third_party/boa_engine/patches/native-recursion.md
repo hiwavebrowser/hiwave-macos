@@ -33,3 +33,12 @@ and was installed by the first entry and never cleared; it answered "not over" w
 outside one (a module parse) was never measured and a deeply nested module source overflowed the thread.
 Pin: `crates/rustkit-js/tests/module_parse_depth.rs` (5 nestings at 200 000 levels and a shallow control,
 Chrome for Testing 148.0.7778.216: `RangeError`, and the page runs on).
+
+Follow-up (2026-12-21): four more places recurse without passing one of the checked productions, so
+`Cursor::check_depth` is also at `MemberExpression` (`new new ...`, and `class extends class extends ...`
+through it), `ExponentiationExpression` (`a ** a ** ...`, right-nested, so `MAX_CHAIN` does not see it),
+`ObjectBindingPattern` and `ArrayBindingPattern` (a pattern in a declaration, a parameter list, a `catch`
+clause or a `for` head; a pattern in an assignment is parsed as an expression and was covered). Pin:
+`crates/rustkit-js/tests/parse_depth_shapes.rs` (29 shapes, 200 000 levels, on the script thread, Chrome
+for Testing 148.0.7778.216: `RangeError`). An optional chain is a flat list here and answers where Chrome
+throws; the test names it.
