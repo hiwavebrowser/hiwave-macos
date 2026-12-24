@@ -94,8 +94,7 @@ fn the_cursor_and_the_link_to_follow_go_by_the_lines_of_a_wrapped_link() {
     }
 }
 
-/// We paint this picture at the top of its line, Chrome on the baseline (`ELSEWHERE`); either way
-/// it is hit where it is painted.
+/// Its place against Chrome's is in the `between` pages.
 #[test]
 fn a_low_picture_in_a_wrapped_link_is_hit_where_it_is_painted() {
     let css = "body{margin:0;font:10px/20px Ahem;width:200px}p{margin:0}b{display:inline-block;width:40px;height:10px;background:rgb(1,2,3)}";
@@ -107,8 +106,8 @@ fn a_low_picture_in_a_wrapped_link_is_hit_where_it_is_painted() {
             _ => None,
         })
         .collect();
-    assert_eq!(painted, [(110.0, 20.0, 40.0, 10.0)]);
-    let (x, y, w, h) = painted[0];
+    let [(x, y, w, h)] = painted[..] else { panic!("painted {painted:?}") };
+    assert_eq!((w, h), (40.0, 10.0));
     for (at_x, at_y, on) in [
         (x + 1.0, y + 1.0, true), (x + w - 1.0, y + h - 1.0, true), (x + w / 2.0, y + h / 2.0, true),
         (x - 1.0, y + 1.0, false), (x + w + 1.0, y + 1.0, false), (x + w / 2.0, y - 1.0, false), (x + w / 2.0, y + h + 1.0, false),

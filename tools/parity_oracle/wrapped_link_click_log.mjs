@@ -28,7 +28,7 @@ const PAGES = [
   ['a wrapped link with a picture in it', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b style="display:inline-block;vertical-align:top;width:40px;height:20px"></b> xxxxx</a> xx</p>'],
   ['after a float, a link that starts the next line', `${ENDED}<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>`],
 ];
-// Our lines (or the picture) are elsewhere than Chrome's here, so the hits are too; the last word says why.
+// Our lines are elsewhere than Chrome's here, so the hits are too; the last word says why.
 // What holds in both is MATCH.
 const MOVES = 'only a left-aligned, left-to-right line splits an inline that starts mid-line';
 const SPACE = 'a space at the end of a line keeps its width when an inline ends after it';
@@ -42,10 +42,10 @@ const ELSEWHERE = [
   ['a link with a space before a bold run on the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx <b>xxxx xx</b></a> xxx</p>', SPACE],
   ['a link whose bold run begins with a space', `<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>`, LEAD],
   ['a link whose bold run begins with a space and starts the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>', LEAD],
-  ['a low picture in a wrapped link', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style="display:inline-block;width:40px;height:10px"></b> xxxxx</a> xx</p>', 'a picture in a wrapped inline is not on the baseline'],
 ];
 // Also between the lines: a point every 2.5px down. Only where Ahem's real height is known (macOS).
 const FINE = [
+  ['a low picture in a wrapped link', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style="display:inline-block;width:40px;height:10px"></b> xxxxx</a> xx</p>'],
   ['lines twice as high as the text', `<p id=p>xxxx xxx ${LINK} xx xxx</p>`],
   ['lines four times as high', `<p id=p style="line-height:40px">xxxx xxx ${LINK} xx xxx</p>`],
   ['lines as high as the text', `<p id=p style="line-height:10px">xxxx xxx ${LINK} xx xxx</p>`],

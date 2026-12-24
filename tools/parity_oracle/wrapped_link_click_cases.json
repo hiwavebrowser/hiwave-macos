@@ -161,19 +161,18 @@
     "why": "a word after the space an inline begins with stays on a line too short for it",
     "chrome": "ppppppppppppppaapppp|aaaaaaappppppppppppp",
     "match": "22 letters"
-   },
-   {
-    "name": "a low picture in a wrapped link",
-    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style=\"display:inline-block;width:40px;height:10px\"></b> xxxxx</a> xx</p>",
-    "why": "a picture in a wrapped inline is not on the baseline",
-    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaabbbbppppp|aaaaappppppppppppppp",
-    "match": "28 letters"
    }
   ]
  },
  "between": {
   "ask": "(function () {\n  var p = document.getElementById('p').getBoundingClientRect(), lines = [];\n  for (var y = 1.25; y < p.height; y += 2.5) {\n    var line = '';\n    for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }\n    lines.push(line);\n  }\n  return lines.join('|');\n})()",
   "cases": [
+   {
+    "name": "a low picture in a wrapped link",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style=\"display:inline-block;width:40px;height:10px\"></b> xxxxx</a> xx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppbbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp",
+    "match": "28 letters"
+   },
    {
     "name": "lines twice as high as the text",
     "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
