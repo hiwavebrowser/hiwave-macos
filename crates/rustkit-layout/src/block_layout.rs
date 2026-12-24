@@ -1467,12 +1467,8 @@ impl LayoutBox {
                     && matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
                 {
-                    child.inline_flow = Some(InlineFlow {
-                        left: self.dimensions.content.x + line_left,
-                        width: line_avail,
-                        line_top: self.dimensions.content.y + cursor_y,
-                        pen: cursor_x,
-                    });
+                    let (left, top) = (self.dimensions.content.x + line_left, self.dimensions.content.y + cursor_y);
+                    child.inline_flow = Some(InlineFlow { left, width: line_avail, line_top: top, pen: cursor_x });
                 }
                 if let Some((_, float_context, _)) = collapse.as_mut() {
                     child.layout_with_collapse_in(
@@ -1547,12 +1543,8 @@ impl LayoutBox {
                         && child.style.display == rustkit_css::Display::Inline
                         && child_width > line_avail
                     {
-                        child.inline_flow = Some(InlineFlow {
-                            left: self.dimensions.content.x + line_left,
-                            width: line_avail,
-                            line_top: self.dimensions.content.y + cursor_y,
-                            pen: 0.0,
-                        });
+                        let (left, top) = (cb.content.x, cb.content.y);
+                        child.inline_flow = Some(InlineFlow { left, width: line_avail, line_top: top, pen: 0.0 });
                     }
                     if let Some((_, float_context, _)) = collapse.as_mut() {
                         child.layout_with_collapse_in(
