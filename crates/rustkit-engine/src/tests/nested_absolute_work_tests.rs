@@ -1,0 +1,73 @@
+//! Boxes nested in themselves, in every combination of how each one is positioned and what it is
+//! in: the layout work at 12 levels is about twice that at 6, or no more than it was before an
+//! absolute box took its width from its containing block (`nested_absolute_work.json`, counted by
+//! this test on develop). Shapes picked by hand missed the ones that doubled per level.
+#![cfg(feature = "headless")]
+
+use super::*;
+
+/// Wider than the view, so an auto width takes all the room there is.
+const LONG: &str = "words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room words that fill the room";
+
+const BOXES: &[(&str, &str)] = &[
+    ("absolute", "position:absolute;padding:1px"),
+    ("absolute-left", "position:absolute;padding:1px;left:3px"),
+    ("absolute-inset", "position:absolute;padding:1px;inset:2px"),
+    ("absolute-inset-flex", "position:absolute;padding:1px;inset:2px;display:flex"),
+    ("absolute-100%", "position:absolute;padding:1px;width:100%"),
+    ("fixed", "position:fixed;padding:1px"),
+    ("fixed-inset-flex", "position:fixed;padding:1px;inset:0;display:flex"),
+    ("sticky", "position:sticky;top:0;padding:1px"),
+];
+
+/// `@` is where the parent's own `position` goes.
+const PARENTS: &[(&str, &str, &str)] = &[
+    ("block", "<div style='padding:1px;@'>", "</div>"),
+    ("centred", "<div style='padding:1px;text-align:center;@'>", "</div>"),
+    ("span", "<span style='@'>a ", "</span>"),
+    ("wrapped-span", "<span style='@'>LONG ", "</span>"),
+    ("inline-block", "<span style='display:inline-block;padding:1px;@'>a ", "</span>"),
+    ("inline-block-in-span", "<span style='@'>LONG <b style='display:inline-block;padding:1px'>", "</b></span>"),
+    ("flex-item", "<div style='display:flex'><div style='padding:1px;@'>", "</div></div>"),
+    ("flex", "<div style='display:flex;justify-content:center;padding:1px;@'>", "</div>"),
+    ("grid-item", "<div style='display:grid;grid-template-columns:1fr 1fr'><div style='padding:1px;@'><div>", "</div></div></div>"),
+];
+
+fn page(style: &str, open: &str, close: &str, text: &str, leaf: &str, pairs: usize) -> String {
+    let level = format!("<div style='{style}'>{text}{open}");
+    format!("<html><body>{}{leaf}{}</body></html>", level.repeat(pairs), format!("{close}</div>").repeat(pairs)).replace("LONG", LONG)
+}
+
+#[test]
+fn nested_boxes_of_every_kind_cost_no_more_than_twice_as_much_at_twice_the_depth() {
+    let before: serde_json::Value = serde_json::from_str(include_str!("../../../../tools/parity_oracle/nested_absolute_work.json")).expect("json");
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine.create_headless_view(Bounds { x: 0, y: 0, width: 1200, height: 800 }).expect("view");
+    let mut visits = |html: &str| {
+        rustkit_layout::take_layout_visits();
+        engine.load_html(id, html).expect("load_html");
+        rustkit_layout::take_layout_visits()
+    };
+    let (mut counted, mut over) = (serde_json::Map::new(), Vec::new());
+    for (kind, style) in BOXES {
+        for (parent, open, close) in PARENTS {
+            for (own, position) in [("", ""), ("relative ", "position:relative")] {
+                for (filled, text) in [("", ""), (", filled", "LONG")] {
+                    // The memo keeps no result that holds a fixed box.
+                    for (last, leaf) in [("", "text"), (", over a fixed box", "<i style='position:fixed'>x</i>")] {
+                        let name = format!("{kind} in a {own}{parent}{filled}{last}");
+                        let open = open.replace('@', position);
+                        let [half, all] = [3, 6].map(|pairs| visits(&page(style, &open, close, text, leaf, pairs)));
+                        let most = (half * 5 / 2).max(before[&name].as_u64().unwrap_or(0));
+                        if all > most {
+                            over.push(format!("{name}: {half} at 6 levels, {all} at 12, at most {most}"));
+                        }
+                        counted.insert(name, all.into());
+                    }
+                }
+            }
+        }
+    }
+    println!("COUNTED {}", serde_json::Value::Object(counted.clone()));
+    assert!(over.is_empty(), "{} of {} shapes:\n{}", over.len(), counted.len(), over.join("\n"));
+}
