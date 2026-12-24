@@ -32,7 +32,7 @@ def on_github(head, labels=("r1-clear",), checks=None, r2=(True, "R2 PASS @ %s")
 
 class Finished(unittest.TestCase):
     def test_only_a_pr_with_its_reviews_and_ci_done_may_be_in(self):
-        ok = lambda kind="full", word="", **kv: group.unfinished(on_github("a", **kv), kind, word)
+        ok = lambda kind="full", taken=(), **kv: group.unfinished(on_github("a", **kv), kind, taken)
         self.assertEqual(ok(), "")
         self.assertEqual(ok(checks={"draft: checks not run": "FAILURE", "extra": "SKIPPED", "aftermath-smoke": "PENDING"}), "")
         self.assertEqual(ok("test", labels=()), "")
@@ -43,8 +43,9 @@ class Finished(unittest.TestCase):
         self.assertIn("CI not green: other", ok(checks={"other": "FAILURE"}))
         red = {"hosted rustkit-engine": "FAILURE", "hosted rustkit-css": "SUCCESS"}
         self.assertIn("red on a hosted machine: rustkit-engine (--hosted-red-ok", ok(checks=red))
-        self.assertEqual(ok(checks=red, word="its fonts"), "")
-        self.assertIn("CI not green: other", ok(checks={**red, "other": "FAILURE"}, word="its fonts"))
+        self.assertEqual(ok(checks=red, taken=["rustkit-engine"]), "")
+        self.assertIn("red on a hosted machine: rustkit-js (", ok(checks={**red, "hosted rustkit-js": "FAILURE"}, taken=["rustkit-engine"]))
+        self.assertIn("CI not green: other", ok(checks={**red, "other": "FAILURE"}, taken=["rustkit-engine"]))
         self.assertIn("no-check", ok(labels=("r1-clear", "no-check")))
         self.assertIn("green check already", ok(checks={"aftermath-smoke": "SUCCESS"}))
         for kv in ({"isDraft": True}, {"state": "MERGED"}, {"baseRefName": "master"}, {"isCrossRepository": True}):
@@ -717,11 +718,12 @@ class Cut(Bed):
         self.assertEqual(self.cut(3, 2, hosted_red_ok=["2=Linux's fonts, a=b", "3=nothing is red"]), 0)
         self.assertIn("#3 has no red hosted suite: its reason is not kept", self.said)
         f = self.tmp / "state/groups/g7.json"
-        self.assertEqual([m.get("hosted_red_ok") for m in json.loads(f.read_text())["members"]], [None, "Linux's fonts, a=b"])
+        said = lambda file: [(m.get("hosted_red_ok"), m.get("hosted_red")) for m in json.loads(file.read_text())["members"]]
+        self.assertEqual(said(f), [(None, None), ("Linux's fonts, a=b", ["rustkit-engine"])])
         (self.lanes / "running/smk-g7-0123abcd.cmd").write_text("")
         self.assertEqual(smoke.guarded(smoke.lane, self.args("lane", group=str(f))), 0)   # its check reads GitHub again
         smoke.post(smoke.GROUP["commit"], "success", "9 tests", True)
-        self.assertEqual([m.get("hosted_red_ok") for m in json.loads((f.parent / "green/g7.json").read_text())["members"]], [None, "Linux's fonts, a=b"])
+        self.assertEqual(said(f.parent / "green/g7.json"), said(f))
 
     def test_it_queues_one_job_in_the_first_ones_place_and_parks_their_own(self):
         for n in (1, 2, 3):

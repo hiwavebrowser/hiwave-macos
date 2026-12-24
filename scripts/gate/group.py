@@ -77,9 +77,9 @@ def hosted_red(p: dict) -> list[str]:
                   if (c.get("context") or "").startswith(HOSTED) and c.get("state") in ("FAILURE", "ERROR"))
 
 
-def unfinished(p: dict, kind: str, word: str = "") -> str:
-    """Why this PR may not be in a group ("" when it may): the merge tool's own conditions, less the check itself. word: why
-    a red hosted suite does not matter (--hosted-red-ok); the group's own run judges the same suites."""
+def unfinished(p: dict, kind: str, taken: list = ()) -> str:
+    """Why this PR may not be in a group ("" when it may): the merge tool's own conditions, less the check itself. taken: the
+    red hosted suites that somebody gave a reason for (--hosted-red-ok); the group's own run judges the same suites."""
     labels = {l["name"] for l in p["labels"]["nodes"]}
     roll = (p["commits"]["nodes"][0]["commit"] or {}).get("statusCheckRollup") or {"contexts": {"nodes": [], "pageInfo": {}}}
     if p["state"] != "OPEN" or p["isDraft"] or p["baseRefName"] != "develop" or p["isCrossRepository"]:
@@ -103,7 +103,8 @@ def unfinished(p: dict, kind: str, word: str = "") -> str:
     open_ = sorted(n for n, v in by.items() if v - {"SUCCESS", "NEUTRAL", "SKIPPED"}) + [n for n in NEED if "SUCCESS" not in by.get(n, set())]
     if open_:
         return "CI not green: %s" % ", ".join(dict.fromkeys(open_))
-    return "red on a hosted machine: %s (--hosted-red-ok PR=REASON takes it)" % ", ".join(hosted_red(p)) if hosted_red(p) and not word else ""
+    red_ = [s for s in hosted_red(p) if s not in taken]
+    return "red on a hosted machine: %s (--hosted-red-ok PR=REASON takes it)" % ", ".join(red_) if red_ else ""
 
 
 def ask(prs: list[int]) -> dict:
@@ -182,7 +183,7 @@ def choose(wt: Path, base: str, members: list[dict], state: dict, share: list = 
     for m in members:
         p = state[m["pr"]]
         head = p["headRefOid"]
-        why = "its head moved to %s" % head[:8] if m.get("head") not in (None, head) else unfinished(p, m["kind"], m.get("hosted_red_ok", ""))
+        why = "its head moved to %s" % head[:8] if m.get("head") not in (None, head) else unfinished(p, m["kind"], m.get("hosted_red", ()))
         if not why:
             smoke.git(wt, "fetch", "-q", "origin", "pull/%d/head" % m["pr"])
             if smoke.git(wt, "rev-parse", "FETCH_HEAD") != head:
@@ -399,9 +400,11 @@ def cut(a) -> int:
         develop = base = smoke.git(wt, "rev-parse", "origin/develop")
     state = ask([m["pr"] for m in members])
     for m in members:
-        if m.get("hosted_red_ok") and not hosted_red(state[m["pr"]]):
-            print("#%d has no red hosted suite: its reason is not kept" % m["pr"])
-            m.pop("hosted_red_ok")
+        if m.get("hosted_red_ok"):
+            m["hosted_red"] = hosted_red(state[m["pr"]])   # the reason is for these: one that turns red later needs its own
+            if not m["hosted_red"]:
+                print("#%d has no red hosted suite: its reason is not kept" % m["pr"])
+                del m["hosted_red_ok"], m["hosted_red"]
     ins, outs, _ = choose(wt, base, members, state, a.share)
     has = grouped()
     for m in list(ins):
@@ -414,7 +417,7 @@ def cut(a) -> int:
     ins = ins[:MOST]
     for m in ins:
         print("IN   #%d %s%s" % (m["pr"], m["head"], " (%s; taken: %s)" % (
-            "red on a hosted machine: " + ", ".join(hosted_red(state[m["pr"]])), m["hosted_red_ok"]) if m.get("hosted_red_ok") else ""))
+            "red on a hosted machine: " + ", ".join(m["hosted_red"]), m["hosted_red_ok"]) if m.get("hosted_red_ok") else ""))
     for m, why in outs:
         print("OUT  #%d %s" % (m["pr"], why))
     shared = meet(wt, base, ins, a.share)
