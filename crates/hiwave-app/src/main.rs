@@ -714,6 +714,7 @@ fn show_live_tab(url: &str, state: &Arc<Mutex<AppState>>, content: &UnifiedConte
     let UnifiedContentWebView::RustKit(ref view) = *content;
     chrome_nav_state(chrome, view.can_go_back(), view.can_go_forward());
     chrome_loading(chrome, view.page_loading());
+    note_page_blocks(view, state, chrome);
     sync_shield_to_chrome(state, chrome);
 }
 
@@ -2084,6 +2085,15 @@ fn sync_workspaces_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeU
     }
 }
 
+/// The shown view's blocked-request count, to the shield badge when it changed.
+#[cfg(target_os = "macos")]
+fn note_page_blocks(view: &webview_rustkit::RustKitView, state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
+    let changed = state.lock().is_ok_and(|mut s| s.set_page_blocked(view.blocked_on_page()));
+    if changed {
+        sync_shield_to_chrome(state, chrome);
+    }
+}
+
 /// What follows a per-site exception change: the shield button's new state, and a reload of the
 /// shown tab when the change is for its site (a page loaded under the old rule keeps what it got).
 fn shield_exception_events(state: &Arc<Mutex<AppState>>, response: &ipc::IpcResponse) -> Vec<UserEvent> {
@@ -2103,14 +2113,12 @@ fn shield_exception_events(state: &Arc<Mutex<AppState>>, response: &ipc::IpcResp
 
 fn sync_shield_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
     if let Ok(s) = state.lock() {
-        let stats = s.shield.get_stats();
         // The shown page's site, for the shield panel's per-site choice (none on the app's pages).
         let site = s.shell.get_active_tab().and_then(|tab| hiwave_shield::site_of_url(&tab.url));
         let site_allowed = site.as_deref().is_some_and(|site| s.shield_exceptions().contains_site(site));
         let payload = serde_json::json!({
             "enabled": s.shield.is_enabled(),
-            "requests_blocked": stats.requests_blocked,
-            "trackers_blocked": stats.trackers_blocked,
+            "requests_blocked": s.page_blocked(),
             "site": site,
             "site_allowed": site_allowed
         });
@@ -2326,7 +2334,6 @@ pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::Con
     // of the statement).
     let s = state.lock().unwrap();
     webview_rustkit::ContentShield {
-        counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         switch: s.shield_switch(),
         exceptions: s.shield_exceptions(),
     }
@@ -2744,6 +2751,16 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
     }
 }
 
+/// How long a test waits for something that must happen, before it says that it never did. Generous: it
+/// ends a test that would hang, and a loaded machine must not. Not for a test whose claim is the time.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const EVENT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`EVENT_LIMIT`] where the test holds something that lets go by itself (a server's 25 s silence, the 30 s
+/// live stop, the network's 30 s): shorter than that, or the wait would end in what it is there to rule out.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const HELD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 #[cfg(all(test, target_os = "macos"))]
 mod accessibility_journey_tests;
 
@@ -2825,7 +2842,7 @@ mod panel_tests {
         let chrome = webview_rustkit::RustKitView::headless_content(rustkit_viewhost::Bounds::new(0, 0, 1200, 120));
         load_app_document(&chrome, &chrome_html_with_bridge()).unwrap();
         assert!(chrome.is_app_owned());
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + EVENT_LIMIT;
         let mut got = Vec::new();
         while !got.iter().any(|m: &String| m.contains(r#""cmd":"get_sidebar_width""#)) {
             assert!(Instant::now() < deadline, "the chrome posted {got:?}");
@@ -3711,9 +3728,8 @@ fn main() {
             .map(|tab| tab.url.to_string())
             .unwrap_or_else(|| NEW_TAB_URL.to_string())
     };
-    // The shield's blocked-request counter and the Settings "shield" switch
-    // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
-    // with MULTI-VIEW-TABS).
+    // The Settings "shield" switch (SHIELD-SETTING-UNWIRED), shared by every
+    // content view (one per tab with MULTI-VIEW-TABS).
     #[cfg(target_os = "macos")]
     let content_shield = content_shield_of(&state);
     // RustKit content webview (macOS with rustkit feature, default)
@@ -4648,6 +4664,7 @@ fn main() {
                         for event in page_update_events(view, own_tab) {
                             let _ = click_proxy.send_event(event);
                         }
+                        note_page_blocks(view, &state_for_events, &chrome_for_events);
                         // The page's console lines, and a new tree after it
                         // changed. No clock: the devtools thread wakes the
                         // window when the open panel's view records (T6b).
@@ -4831,26 +4848,21 @@ fn main() {
                         open_new_tab_page(&state_for_events, &*content_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateTitle(title) => {
-                        let trimmed = title.trim();
-                        // Only update title if non-empty to prevent reverting to "New Tab"
-                        // during navigation when the document title temporarily becomes empty
-                        if !trimmed.is_empty() {
-                            if let Ok(mut s) = state_for_events.lock() {
-                                let active_tab_id = s.shell.get_active_tab().map(|tab| tab.id);
-                                if let Some(tab) = active_tab_id.and_then(|id| s.shell.get_tab_mut(id)) {
-                                    if tab.title.as_deref() != Some(trimmed) {
-                                        tab.title = Some(trimmed.to_string());
-                                        if let Err(e) = s.save_workspace_state() {
-                                            error!("Failed to persist workspace state: {}", e);
-                                        }
-                                    }
+                        if let Ok(mut s) = state_for_events.lock() {
+                            let active = s.shell.get_active_tab().map(|tab| tab.id);
+                            if active.is_some_and(|id| s.set_tab_title(id, &title)) {
+                                if let Err(e) = s.save_workspace_state() {
+                                    error!("Failed to persist workspace state: {}", e);
                                 }
                             }
-                            chrome_title(&*chrome_for_events, &title);
-                            sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
-                            // Also sync workspaces so sidebar tab info updates
-                            sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                         }
+                        // With no title the strip names the host itself (`getDisplayName`).
+                        if !title.trim().is_empty() {
+                            chrome_title(&*chrome_for_events, &title);
+                        }
+                        sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
+                        // Also sync workspaces so sidebar tab info updates
+                        sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateUrl(url) => {
                         chrome_url(&*chrome_for_events, &url);

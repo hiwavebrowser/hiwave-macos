@@ -1695,8 +1695,7 @@
    {
     "prop": "flex-flow",
     "value": "column wrap",
-    "chrome": "column wrap",
-    "gap": "no parser arm"
+    "chrome": "column wrap"
    },
    {
     "prop": "flex-flow",

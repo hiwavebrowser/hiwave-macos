@@ -701,6 +701,19 @@ pub(crate) fn parse_track_list(value: &str) -> (Vec<rustkit_css::TrackDefinition
     (tracks, pending_names)
 }
 
+/// A `repeat()` that makes more tracks than this stays a repeat in the style, which every
+/// element the rule matches holds; layout expands it.
+const WRITTEN_OUT_TRACKS: usize = 256;
+
+/// A count written as digits; one too large for the type is the largest (css-values-4 §5.1).
+fn grid_count(value: &str) -> Option<u32> {
+    let digits = value.strip_prefix('+').unwrap_or(value);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(digits.parse::<u32>().unwrap_or(u32::MAX).min(i32::MAX as u32))
+}
+
 /// Parse a grid-template-columns or grid-template-rows value.
 ///
 /// Supports explicit track sizes, `[line names]`, `repeat(N, <tracks>)`
@@ -783,9 +796,14 @@ pub(crate) fn parse_grid_template(value: &str) -> Option<rustkit_css::GridTempla
                     ));
                 }
                 _ => {
-                    if let Ok(count) = count_str.parse::<u32>() {
-                        for _ in 0..count {
-                            tracks.extend(repeat_tracks.iter().cloned());
+                    if let Some(count) = grid_count(count_str) {
+                        let count = count.min(rustkit_css::GRID_MAX_TRACKS as u32);
+                        if (count as usize).saturating_mul(repeat_tracks.len()) <= WRITTEN_OUT_TRACKS {
+                            for _ in 0..count {
+                                tracks.extend(repeat_tracks.iter().cloned());
+                            }
+                        } else {
+                            repeats.push((tracks.len(), rustkit_css::TrackRepeat::Count(count, repeat_tracks)));
                         }
                     }
                 }
@@ -965,7 +983,7 @@ pub(crate) fn parse_grid_line(value: &str) -> Option<rustkit_css::GridLine> {
     // Check for "span N" / "span <name>"
     if let Some(span_str) = value.strip_prefix("span ") {
         let span_str = span_str.trim();
-        if let Ok(span) = span_str.parse::<u32>() {
+        if let Some(span) = grid_count(span_str) {
             return Some(rustkit_css::GridLine::Span(span));
         }
         // `span calc(...)`: a calc() integer is clamped to the span's range.
@@ -978,8 +996,9 @@ pub(crate) fn parse_grid_line(value: &str) -> Option<rustkit_css::GridLine> {
     }
 
     // Try as a number
-    if let Ok(num) = value.parse::<i32>() {
-        return Some(rustkit_css::GridLine::Number(num));
+    let (sign, digits) = value.strip_prefix('-').map_or((1, value), |v| (-1, v));
+    if let Some(num) = grid_count(digits).filter(|_| sign > 0 || !digits.starts_with('+')) {
+        return Some(rustkit_css::GridLine::Number(sign * num as i32));
     }
     if let Some(num) = grid_calc_integer(value) {
         return Some(rustkit_css::GridLine::Number(num));
