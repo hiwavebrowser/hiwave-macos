@@ -79,7 +79,10 @@ fn errors_say_which_kind_they_are() {
     assert!(matches!(error("let a; let a;"), CompileError::Syntax(_)));
     assert_eq!(error("var o = { m() { return super.x; } };"), CompileError::Unsupported("super"));
     assert_eq!(error("class A { m() { super.x += 1; } }"), CompileError::Unsupported("super"));
-    assert_eq!(error("class A { #a = 1; }"), CompileError::Unsupported("private name"));
+    assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));
+    // A private name is made once for each time the class is.
+    let private = compile("class A { #a = 1; #b() {} }", 1 << 20).expect("compiles").to_string();
+    assert_eq!(private.matches("NewPrivate").count(), 2, "{private}");
     // A class is strict code, and the key is run by a function that is not.
     assert_eq!(error("class A { [o.k = 1]() {} }"), CompileError::Unsupported("a class's computed key in sloppy code"));
     assert!(compile("'use strict'; class A { [o.k = 1]() {} }", 1 << 20).is_ok());

@@ -174,6 +174,8 @@ pub struct Vm<S: Store> {
     pub(crate) fuel: Cell<u32>,
     /// Open scopes; only the innermost may root.
     pub(crate) scopes: Cell<u32>,
+    /// How many private names classes have been given.
+    pub(crate) private_names: Cell<u32>,
     /// The native stack's address where the outermost run began.
     stack: Cell<usize>,
     /// How far below it native code may still call back in.
@@ -195,6 +197,7 @@ impl<S: Store> Vm<S> {
             interrupt: None,
             fuel: Cell::new(FUEL),
             scopes: Cell::new(0),
+            private_names: Cell::new(0),
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
         };
@@ -672,6 +675,21 @@ impl<S: Store> Vm<S> {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 ok!(self.define_member(&r[usize::from(o)], key, &r[usize::from(a)], kind));
             }
+            Op::NewPrivate { d } => {
+                let n = self.private_names.get();
+                let Some(next) = n.checked_add(1).filter(|next| i32::try_from(*next).is_ok()) else {
+                    return Err(Halt::Unsupported("too many private names"));
+                };
+                self.private_names.set(next);
+                set!(d, S::V::int32(n as i32));
+            }
+            Op::GetPrivate { d, o, k } => set!(d, ok!(self.private_get(&r[usize::from(o)], get!(k)))),
+            Op::SetPrivate { o, k, a } => ok!(self.private_set(&r[usize::from(o)], get!(k), &r[usize::from(a)])),
+            Op::DefinePrivate { o, k, a, kind } => ok!(self.private_define(&r[usize::from(o)], get!(k), &r[usize::from(a)], kind == 0)),
+            Op::DefinePrivateAccessor { o, k, g, s } => {
+                ok!(self.private_define_accessor(&r[usize::from(o)], get!(k), &r[usize::from(g)], &r[usize::from(s)]));
+            }
+            Op::HasPrivate { d, o, k } => set!(d, S::V::bool(ok!(self.private_has(get!(o), get!(k))))),
             Op::SetProto { o, a } => {
                 let proto = get!(a);
                 if proto.is_object() || proto.kind() == Kind::Null {
@@ -1155,7 +1173,8 @@ impl<S: Store> Vm<S> {
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
-                    | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::SetProto { .. } | Op::Push { .. }
+                    | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
+                    | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}

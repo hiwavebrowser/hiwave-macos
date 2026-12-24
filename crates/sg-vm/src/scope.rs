@@ -288,6 +288,8 @@ impl<'v, S: Store> Scope<'v, S> {
             Key::Name(atom) => self.root(self.store().atom(atom)),
             Key::Index(i) => self.string(&i.to_string()),
             Key::Symbol(_) => Err(Halt::Unsupported("symbol")),
+            // No list of keys has one.
+            Key::Private(_) => Err(Halt::Unsupported("private name")),
         }
     }
 

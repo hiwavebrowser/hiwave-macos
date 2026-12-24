@@ -7,7 +7,7 @@ use crate::func::{Flags, Function};
 use crate::op::{Imm, Op};
 use crate::NEAR;
 use boa_ast::declaration::{Binding, LexicalDeclaration, Variable};
-use boa_ast::expression::access::{PropertyAccess, PropertyAccessField, SimplePropertyAccess};
+use boa_ast::expression::access::{PrivatePropertyAccess, PropertyAccess, PropertyAccessField, SimplePropertyAccess};
 use boa_ast::expression::literal::{ArrayLiteral, LiteralKind, ObjectLiteral, PropertyDefinition, TemplateElement};
 use boa_ast::expression::operator::assign::{AssignOp, AssignTarget};
 use boa_ast::expression::operator::binary::{ArithmeticOp, BinaryOp, BitwiseOp, LogicalOp, RelationalOp};
@@ -69,6 +69,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
         this: interner.get_or_intern("%this"),
         class: interner.get_or_intern("%class"),
         home: interner.get_or_intern("%home"),
+        methods: interner.get_or_intern("%methods"),
     };
     let global = Scope::new_global();
     let lexical = Scope::new(global.clone(), script.strict());
@@ -142,6 +143,8 @@ enum Kind {
     Const,
     /// A function expression's own name: writing to it does nothing, or throws in strict code.
     SelfName,
+    /// A class's private name (`#x`), by its description: kept apart from the variables, which it cannot clash with.
+    Private,
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +175,8 @@ struct ScopeRec {
     /// The register with this scope's environment, if any binding is captured.
     env: Option<u8>,
     names: HashMap<Sym, Bound>,
+    /// The slots in this scope's environment of the private names a class declares here.
+    private: HashMap<Sym, u16>,
     id: usize,
 }
 
@@ -219,11 +224,13 @@ struct Own {
     class: Sym,
     /// In a class: its prototype object, where `super` in the other members starts.
     home: Sym,
+    /// In a class: an array of its private methods and accessors, made once, which each new object is given.
+    methods: Sym,
 }
 
 impl Own {
     fn has(&self, name: Sym) -> bool {
-        [self.new_target, self.fields, self.keys, self.this, self.class, self.home].contains(&name)
+        [self.new_target, self.fields, self.keys, self.this, self.class, self.home, self.methods].contains(&name)
     }
 }
 
@@ -320,6 +327,8 @@ struct Body<'a, 'b> {
 enum Ref {
     Named(u8, u16),
     Keyed(u8, u8),
+    /// An object and a private name.
+    Private(u8, u8),
 }
 
 /// Locals past this many registers go to far registers, so expressions keep room.
@@ -495,7 +504,15 @@ impl<'a> Body<'a, '_> {
         let mut names: HashMap<Sym, Bound> = HashMap::new();
         let mut slots = 0u16;
         let mut start: Vec<(&Decl, bool)> = Vec::new();
+        let mut private: HashMap<Sym, u16> = HashMap::new();
         for d in &decls {
+            if d.kind == Kind::Private {
+                if let std::collections::hash_map::Entry::Vacant(e) = private.entry(d.name) {
+                    slots = slots.checked_add(1).ok_or(CompileError::TooLarge)?;
+                    e.insert(slots - 1);
+                }
+                continue;
+            }
             // A later declaration of a name wins (`function (a, a)`), but `var a` for a parameter is the parameter.
             if d.value.is_none() && names.contains_key(&d.name) {
                 continue;
@@ -553,7 +570,7 @@ impl<'a> Body<'a, '_> {
                 self.free(r);
             }
         }
-        self.chain.push(ScopeRec { function: self.depth, env, names, id });
+        self.chain.push(ScopeRec { function: self.depth, env, names, private, id });
         Ok(())
     }
 
@@ -573,6 +590,22 @@ impl<'a> Body<'a, '_> {
     /// The scope index and binding of `name`; `None` for a global.
     fn find(&self, name: Sym) -> Option<(usize, Bound)> {
         self.chain.iter().enumerate().rev().find_map(|(i, s)| s.names.get(&name).map(|b| (i, *b)))
+    }
+
+    /// The private name `#name` of the nearest class that declares it, into `d`.
+    fn private_name(&mut self, name: Sym, d: u8) -> R {
+        let found = self.chain.iter().enumerate().rev().find_map(|(i, s)| s.private.get(&name).map(|slot| (i, *slot)));
+        let Some((i, slot)) = found else { return unsupported("private name") };
+        self.get(i, Place::Slot(slot), d)
+    }
+
+    /// `#name` as a string in `d`: what a function or class with no name of its own is named after.
+    fn private_text(&mut self, name: Sym, d: u8) -> R {
+        let text = self.unit.text(name);
+        let text = if text.starts_with('#') { text } else { format!("#{text}") };
+        let k = self.asm.string(&text.encode_utf16().collect::<Vec<u16>>())?;
+        self.asm.emit(Op::LoadConst { d, k });
+        Ok(())
     }
 
     /// The register and depth that reach scope `i`'s environment from here.
@@ -676,7 +709,7 @@ impl<'a> Body<'a, '_> {
                 self.asm.emit(Op::ThrowConst { name });
                 return Ok(());
             }
-            Kind::Var | Kind::Let => {}
+            Kind::Var | Kind::Let | Kind::Private => {}
         }
         match b.place {
             Place::Slot(slot) => {
@@ -775,11 +808,17 @@ impl<'a> Body<'a, '_> {
     /// Evaluates a class into `d`. `given` is a register with the key that a class with no name is named after.
     fn class(&mut self, c: &ClassParts, given: Option<u8>, d: u8) -> R {
         let (mut has_fields, mut keyed) = (false, false);
+        // The private names the class declares, and whether an object it makes is given private methods.
+        let (mut private, mut private_methods): (Vec<Sym>, bool) = (Vec::new(), false);
         for e in c.elements {
             match e {
                 ClassElement::MethodDefinition(m) => {
                     if m.contains_direct_eval() {
                         return unsupported("direct eval");
+                    }
+                    if let ClassElementName::PrivateName(name) = m.name() {
+                        private.push(name.description());
+                        private_methods |= !m.is_static();
                     }
                     match m.kind() {
                         MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set => {}
@@ -791,10 +830,16 @@ impl<'a> Body<'a, '_> {
                     has_fields |= matches!(e, ClassElement::FieldDefinition(_));
                     keyed |= matches!(f.name(), PropertyName::Computed(_));
                 }
-                ClassElement::PrivateFieldDefinition(_) | ClassElement::PrivateStaticFieldDefinition(_) => return unsupported("private name"),
+                ClassElement::PrivateFieldDefinition(f) => {
+                    private.push(f.name().description());
+                    has_fields = true;
+                }
+                ClassElement::PrivateStaticFieldDefinition(f) => private.push(f.name().description()),
                 ClassElement::StaticBlock(_) => {}
             }
         }
+        // Private methods are given to a new object where its fields are, before them.
+        has_fields |= private_methods;
         // All of a class is strict code. What this function runs of it (the keys) is compiled so, but an assignment
         // or a `delete` that fails goes by the function's own mode when it runs.
         let outer_strict = self.flags.strict;
@@ -818,7 +863,20 @@ impl<'a> Body<'a, '_> {
             s.extend(keyed.then_some(Decl { name: own.keys, kind: Kind::Var, value: None }));
             s.push(Decl { name: own.class, kind: Kind::Var, value: None });
             s.push(Decl { name: own.home, kind: Kind::Var, value: None });
+            s.extend(private_methods.then_some(Decl { name: own.methods, kind: Kind::Var, value: None }));
+            s.extend(private.iter().map(|name| Decl { name: *name, kind: Kind::Private, value: None }));
         })?;
+        // Each private name is new every time the class is made.
+        if let Some(scope) = self.chain.last() {
+            let (env, mut slots): (Option<u8>, Vec<u16>) = (scope.env, scope.private.values().copied().collect());
+            slots.sort_unstable();
+            let t = self.temp()?;
+            for slot in slots {
+                self.asm.emit(Op::NewPrivate { d: t });
+                self.put(env, Place::Slot(slot), t);
+            }
+            self.free(t);
+        }
         // The parent is worked out first, where the class's own name is not ready yet.
         let derived = c.heritage.is_some();
         let parent = match c.heritage {
@@ -891,10 +949,69 @@ impl<'a> Body<'a, '_> {
         } else {
             None
         };
+        let methods = if private_methods {
+            let r = self.temp()?;
+            self.asm.emit(Op::NewArray { d: r });
+            self.initialise(own.methods, r)?;
+            Some(r)
+        } else {
+            None
+        };
+        // What each new object is given from that array, in its order: a name, and whether it is an accessor (two
+        // functions) or a method (one).
+        let mut given: Vec<(Sym, bool)> = Vec::new();
+        let mut paired: HashSet<Sym> = HashSet::new();
         // Methods and accessors are defined, and every computed key is worked out, in the order written.
         for e in c.elements {
             let top = self.top;
             match e {
+                ClassElement::MethodDefinition(m) if matches!(m.name(), ClassElementName::PrivateName(_)) => {
+                    let ClassElementName::PrivateName(name) = m.name() else { continue };
+                    let name = name.description();
+                    let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
+                    let method = Flags { strict: true, method: true, ..Flags::default() };
+                    let hash = if self.unit.text(name).starts_with('#') { "" } else { "#" };
+                    let (k, g, s) = (self.temp()?, self.temp()?, self.temp()?);
+                    let accessor = !matches!(m.kind(), MethodDefinitionKind::Ordinary);
+                    if !accessor {
+                        self.function_in(ctx, Some(name), hash, false, method, m.parameters(), m.body(), m.scopes(), None, g)?;
+                    } else if paired.insert(name) {
+                        // The getter and the setter of one name make one accessor, wherever each is written.
+                        for (kind, prefix, d) in [(MethodDefinitionKind::Get, "get ", g), (MethodDefinitionKind::Set, "set ", s)] {
+                            let half = c.elements.iter().find_map(|e| match e {
+                                ClassElement::MethodDefinition(m) if m.kind() == kind => match m.name() {
+                                    ClassElementName::PrivateName(n) if n.description() == name => Some(m),
+                                    _ => None,
+                                },
+                                _ => None,
+                            });
+                            match half {
+                                Some(m) => {
+                                    let prefix = format!("{prefix}{hash}");
+                                    self.function_in(ctx, Some(name), &prefix, false, method, m.parameters(), m.body(), m.scopes(), None, d)?;
+                                }
+                                None => self.undefined(d),
+                            }
+                        }
+                    } else {
+                        self.top = top;
+                        continue;
+                    }
+                    match (m.is_static(), methods) {
+                        (true, _) => {
+                            self.private_name(name, k)?;
+                            self.asm.emit(if accessor { Op::DefinePrivateAccessor { o: f, k, g, s } } else { Op::DefinePrivate { o: f, k, a: g, kind: 1 } });
+                        }
+                        (false, Some(methods)) => {
+                            self.asm.emit(Op::Push { o: methods, a: g });
+                            if accessor {
+                                self.asm.emit(Op::Push { o: methods, a: s });
+                            }
+                            given.push((name, accessor));
+                        }
+                        (false, None) => return unsupported("class"),
+                    }
+                }
                 ClassElement::MethodDefinition(m) => {
                     let ClassElementName::PropertyName(key) = m.name() else { return unsupported("private name") };
                     let (k, a) = (self.temp()?, self.temp()?);
@@ -942,7 +1059,7 @@ impl<'a> Body<'a, '_> {
             let fields = self.nest(|unit, chain| {
                 unit.function(chain, String::new(), method, 0, 0, |b| {
                     b.ctx = Context { home: Home::Prototype, ..Context::default() };
-                    b.fields(elements)
+                    b.fields(elements, &given)
                 })
             })?;
             let env = self.env();
@@ -999,6 +1116,33 @@ impl<'a> Body<'a, '_> {
                     }
                     self.asm.emit(Op::DefineMember { o: f, k, a: w, kind: 3 });
                 }
+                ClassElement::PrivateStaticFieldDefinition(field) => {
+                    let name = field.name().description();
+                    let (k, w, this, key) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
+                    match field.initializer() {
+                        None => self.undefined(w),
+                        Some(init) => {
+                            let value = self.nest(|unit, chain| {
+                                unit.function(chain, String::new(), method, 1, 0, |b| {
+                                    b.ctx = Context { home: Home::Class, ..Context::default() };
+                                    let t = b.temp()?;
+                                    b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
+                                    b.named_value(init, 2, t)?;
+                                    b.asm.emit(Op::Return { a: t });
+                                    Ok(())
+                                })
+                            })?;
+                            let env = self.env();
+                            self.asm.emit(Op::Closure { d: w, f: value, env });
+                            self.asm.emit(Op::Move { d: this, a: f });
+                            self.private_text(name, key)?;
+                            let fb = self.asm.feedback()?;
+                            self.asm.emit(Op::Call { d: w, w, argc: 1, fb });
+                        }
+                    }
+                    self.private_name(name, k)?;
+                    self.asm.emit(Op::DefinePrivate { o: f, k, a: w, kind: 0 });
+                }
                 ClassElement::StaticBlock(block) => {
                     let (w, this) = (self.temp()?, self.temp()?);
                     let none = FormalParameterList::default();
@@ -1022,12 +1166,51 @@ impl<'a> Body<'a, '_> {
     }
 
     /// The body of the function that gives a new object, its `this`, a class's fields.
-    fn fields(&mut self, elements: &[ClassElement]) -> R {
-        let reads_target = |e: &ClassElement| matches!(e, ClassElement::FieldDefinition(f) if f.initializer().is_some_and(|i| contains(i, ContainsSymbol::NewTarget)));
+    /// `given` are the class's private methods and accessors, as its `%methods` array holds them.
+    fn fields(&mut self, elements: &[ClassElement], given: &[(Sym, bool)]) -> R {
+        let reads_target = |e: &ClassElement| match e {
+            ClassElement::FieldDefinition(f) => f.initializer().is_some_and(|i| contains(i, ContainsSymbol::NewTarget)),
+            ClassElement::PrivateFieldDefinition(f) => f.initializer().is_some_and(|i| contains(i, ContainsSymbol::NewTarget)),
+            _ => false,
+        };
         self.no_new_target(elements.iter().any(reads_target))?;
         self.uses_this = true;
+        if !given.is_empty() {
+            let top = self.top;
+            let Some((i, b)) = self.find(self.unit.own.methods) else { return unsupported("class") };
+            let (list, at, k, g, s) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?, self.temp()?);
+            self.get(i, b.place, list)?;
+            let mut n = 0;
+            for (name, accessor) in given {
+                self.private_name(*name, k)?;
+                for d in if *accessor { vec![g, s] } else { vec![g] } {
+                    self.asm.emit(Op::LoadInt { d: at, i: n });
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::GetElem { d, o: list, k: at, fb });
+                    n += 1;
+                }
+                self.asm.emit(if *accessor { Op::DefinePrivateAccessor { o: 1, k, g, s } } else { Op::DefinePrivate { o: 1, k, a: g, kind: 1 } });
+            }
+            self.top = top;
+        }
         let mut computed = 0;
         for e in elements {
+            if let ClassElement::PrivateFieldDefinition(field) = e {
+                let top = self.top;
+                let (k, v) = (self.temp()?, self.temp()?);
+                let name = field.name().description();
+                match field.initializer() {
+                    None => self.undefined(v),
+                    Some(init) => {
+                        self.private_text(name, k)?;
+                        self.named_value(init, k, v)?;
+                    }
+                }
+                self.private_name(name, k)?;
+                self.asm.emit(Op::DefinePrivate { o: 1, k, a: v, kind: 0 });
+                self.top = top;
+                continue;
+            }
             let (field, is_static): (&ClassFieldDefinition, bool) = match e {
                 ClassElement::FieldDefinition(f) => (f, false),
                 ClassElement::StaticFieldDefinition(f) => (f, true),
@@ -1858,7 +2041,16 @@ impl<'a> Body<'a, '_> {
                 self.top = top;
             }
             Expression::SuperCall(s) => self.super_call(s.arguments(), d)?,
-            Expression::PropertyAccess(_) => return unsupported("private name"),
+            Expression::PropertyAccess(PropertyAccess::Private(p)) => {
+                let r = self.private_reference(p, false)?;
+                self.load(r, d)?;
+            }
+            Expression::BinaryInPrivate(b) => {
+                let o = self.expr(b.rhs())?;
+                let k = self.temp()?;
+                self.private_name(b.lhs().description(), k)?;
+                self.asm.emit(Op::HasPrivate { d, o, k });
+            }
             Expression::Optional(o) => self.optional(o, d)?,
             Expression::ArrayLiteral(a) => self.array_literal(a, d)?,
             Expression::ObjectLiteral(o) => self.object_literal(o, d)?,
@@ -1951,6 +2143,7 @@ impl<'a> Body<'a, '_> {
                     Expression::PropertyAccess(PropertyAccess::Simple(p)) => match self.reference(p, false, false)? {
                         Ref::Named(o, name) => self.asm.emit(Op::DeleteProp { d, o, name }),
                         Ref::Keyed(o, k) => self.asm.emit(Op::DeleteElem { d, o, k }),
+                        Ref::Private(..) => return unsupported("private name"),
                     },
                     Expression::PropertyAccess(_) => return unsupported("class"),
                     Expression::Identifier(_) => return unsupported("delete of a name"),
@@ -2005,8 +2198,8 @@ impl<'a> Body<'a, '_> {
         let step = |d, a, fb| if up { Op::Inc { d, a, fb } } else { Op::Dec { d, a, fb } };
         let id = match u.target() {
             UpdateTarget::Identifier(id) => id,
-            UpdateTarget::PropertyAccess(PropertyAccess::Simple(p)) => {
-                let r = self.reference(p, false, true)?;
+            UpdateTarget::PropertyAccess(p @ (PropertyAccess::Simple(_) | PropertyAccess::Private(_))) => {
+                let r = self.reference_of(p, false, true)?;
                 let mut a = self.temp()?;
                 self.load(r, a)?;
                 let fb = self.asm.feedback()?;
@@ -2018,8 +2211,7 @@ impl<'a> Body<'a, '_> {
                 self.asm.emit(step(t, a, fb));
                 return self.store(r, t);
             }
-            UpdateTarget::PropertyAccess(PropertyAccess::Super(_)) => return unsupported("super"),
-            UpdateTarget::PropertyAccess(_) => return unsupported("private name"),
+            UpdateTarget::PropertyAccess(_) => return unsupported("super"),
         };
         let name = id.sym();
         let mut a = self.read(name, None)?;
@@ -2125,7 +2317,7 @@ impl<'a> Body<'a, '_> {
     fn assign(&mut self, a: &Assign, d: Option<u8>) -> R {
         let name = match a.lhs() {
             AssignTarget::Identifier(id) => id.sym(),
-            AssignTarget::Access(PropertyAccess::Simple(p)) => return self.assign_property(p, a, d),
+            AssignTarget::Access(p @ (PropertyAccess::Simple(_) | PropertyAccess::Private(_))) => return self.assign_property(p, a, d),
             AssignTarget::Access(PropertyAccess::Super(s)) if a.op() == AssignOp::Assign => {
                 let top = self.top;
                 let (o, k, this) = self.super_reference(s.field())?;
@@ -2138,8 +2330,7 @@ impl<'a> Body<'a, '_> {
                 self.top = top;
                 return Ok(());
             }
-            AssignTarget::Access(PropertyAccess::Super(_)) => return unsupported("super"),
-            AssignTarget::Access(_) => return unsupported("private name"),
+            AssignTarget::Access(_) => return unsupported("super"),
             AssignTarget::Pattern(_) => return unsupported("destructuring"),
         };
         let op = match a.op() {
@@ -2206,7 +2397,14 @@ impl<'a> Body<'a, '_> {
                 self.asm.emit(Op::Move { d: this, a: receiver });
                 self.free(o);
             }
-            Expression::PropertyAccess(_) => return unsupported("private name"),
+            // `o.#m()`: the method is read before the arguments are worked out.
+            Expression::PropertyAccess(PropertyAccess::Private(p)) => {
+                self.expr_to(p.target(), this)?;
+                let k = self.temp()?;
+                self.private_name(p.field().description(), k)?;
+                self.asm.emit(Op::GetPrivate { d: w, o: this, k });
+                self.free(k);
+            }
             Expression::Optional(o) => self.optional_into(o, w, this)?,
             f => {
                 self.expr_to(f, w)?;
@@ -2284,11 +2482,29 @@ impl<'a> Body<'a, '_> {
         }
     }
 
+    /// The object and name of `o.#x`.
+    fn private_reference(&mut self, p: &PrivatePropertyAccess, risky: bool) -> R<Ref> {
+        let o = self.held(p.target(), risky)?;
+        let k = self.temp()?;
+        self.private_name(p.field().description(), k)?;
+        Ok(Ref::Private(o, k))
+    }
+
+    /// As [`Body::reference`], for any property but one of `super`.
+    fn reference_of(&mut self, p: &PropertyAccess, risky: bool, twice: bool) -> R<Ref> {
+        match p {
+            PropertyAccess::Simple(p) => self.reference(p, risky, twice),
+            PropertyAccess::Private(p) => self.private_reference(p, risky),
+            PropertyAccess::Super(_) => unsupported("super"),
+        }
+    }
+
     fn load(&mut self, r: Ref, d: u8) -> R {
         let fb = self.asm.feedback()?;
         self.asm.emit(match r {
             Ref::Named(o, name) => Op::GetProp { d, o, name, fb },
             Ref::Keyed(o, k) => Op::GetElem { d, o, k, fb },
+            Ref::Private(o, k) => Op::GetPrivate { d, o, k },
         });
         Ok(())
     }
@@ -2298,21 +2514,22 @@ impl<'a> Body<'a, '_> {
         self.asm.emit(match r {
             Ref::Named(o, name) => Op::SetProp { o, name, a, fb },
             Ref::Keyed(o, k) => Op::SetElem { o, k, a, fb },
+            Ref::Private(o, k) => Op::SetPrivate { o, k, a },
         });
         Ok(())
     }
 
-    fn assign_property(&mut self, p: &SimplePropertyAccess, a: &Assign, d: Option<u8>) -> R {
+    fn assign_property(&mut self, p: &PropertyAccess, a: &Assign, d: Option<u8>) -> R {
         let risky = may_assign(a.rhs());
         match a.op() {
             AssignOp::Assign => {
-                let r = self.reference(p, risky, false)?;
+                let r = self.reference_of(p, risky, false)?;
                 let t = self.or_temp(d)?;
                 self.expr_to(a.rhs(), t)?;
                 self.store(r, t)
             }
             AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => {
-                let r = self.reference(p, risky, true)?;
+                let r = self.reference_of(p, risky, true)?;
                 let t = self.or_temp(d)?;
                 let end = self.asm.label();
                 self.load(r, t)?;
@@ -2328,7 +2545,7 @@ impl<'a> Body<'a, '_> {
                 Ok(())
             }
             op => {
-                let r = self.reference(p, risky, true)?;
+                let r = self.reference_of(p, risky, true)?;
                 let old = self.temp()?;
                 self.load(r, old)?;
                 let t = self.or_temp(d)?;
@@ -2361,7 +2578,14 @@ impl<'a> Body<'a, '_> {
                 self.expr_to(p.target(), this)?;
                 self.member(p.field(), this, v)?;
             }
-            Expression::PropertyAccess(_) => return unsupported("class"),
+            Expression::PropertyAccess(PropertyAccess::Private(p)) => {
+                self.expr_to(p.target(), this)?;
+                let k = self.temp()?;
+                self.private_name(p.field().description(), k)?;
+                self.asm.emit(Op::GetPrivate { d: v, o: this, k });
+                self.free(k);
+            }
+            Expression::PropertyAccess(_) => return unsupported("super"),
             Expression::Optional(inner) => self.optional_into(inner, v, this)?,
             e => {
                 self.expr_to(e, v)?;
@@ -2377,7 +2601,13 @@ impl<'a> Body<'a, '_> {
                     self.asm.emit(Op::Move { d: this, a: v });
                     self.member(field, this, v)?;
                 }
-                OptionalOperationKind::PrivatePropertyAccess { .. } => return unsupported("class"),
+                OptionalOperationKind::PrivatePropertyAccess { field } => {
+                    self.asm.emit(Op::Move { d: this, a: v });
+                    let k = self.temp()?;
+                    self.private_name(field.description(), k)?;
+                    self.asm.emit(Op::GetPrivate { d: v, o: this, k });
+                    self.free(k);
+                }
                 OptionalOperationKind::Call { args } => {
                     let top = self.top;
                     let argc = self.arguments(args)?;

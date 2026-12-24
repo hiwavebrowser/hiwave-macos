@@ -965,6 +965,30 @@ const PRIVATE_NAMES: &[&str] = &[
     "class A { static #x = 1; static m() { return class B { static read() { return A.#x; } static #x = 2; static own() { return B.#x; } }; } } var B = A.m(); print(B.own()); try { print(B.read()); } catch (e) { print(e.name); }",
     "class A { #a = 1; #b = 2; sum() { var t = 0; for (var i = 0; i < 100; i++) t += this.#a + this.#b; return t; } } print(new A().sum());",
     "class A { #v = 1; get value() { return this.#v; } set value(n) { this.#v = n; } } var a = new A(); a.value = 3; var o = Object.create(a); try { o.value; } catch (e) { print(e.name); } print(a.value, Object.getOwnPropertyNames(A.prototype).join());",
+    // Written after the code, to break it.
+    "class A { set #a(v) { this.kept = v; } get #a() { return 'got ' + this.kept; } static get #only() { return 'only'; } static bump() { try { A.#only += 1; } catch (e) { return e.name + ' ' + A.#only; } } run() { this.#a = 1; this.#a += '!'; return this.#a; } } print(new A().run(), A.bump());",
+    "var x = 'variable'; class A { #x = 'private'; read() { var y = x; return [x, this.#x, y].join(); } static x() { return x; } } print(new A().read(), A.x());",
+    "class A { static #secret() { return 'only static'; } static open() { return A.#secret(); } } print(A.open(), Object.getOwnPropertyNames(A).join(), new A() instanceof A);",
+    "class P { constructor() { this.order = ['parent']; } } class C extends P { #m() { return 'method'; } #f = this.#m() + ' ready'; constructor() { super(); this.order.push(this.#f); } } class D extends P { #g = 'default'; #h() { return this.#g; } show() { return this.#h(); } } print(new C().order.join(), new D().show());",
+    "class Node { #next = null; #value; constructor(v, next) { this.#value = v; this.#next = next || null; } static sum(n) { var t = 0; while (n) { t += n.#value; n = n.#next; } return t; } second() { return this.#next.#value; } deep() { return this.#next?.#next?.#value; } } var list = new Node(1, new Node(2, new Node(3))); print(Node.sum(list), list.second(), list.deep(), new Node(9).deep());",
+    "class A { #f = function () { return this; }; #g = () => this; #o = { inner: 1 }; run() { return [this.#f() === this, this.#g() === this, this.#o?.inner, this.#o?.missing?.deep, (this.#f)() === this].join(); } } print(new A().run());",
+    "class A { #x = 1; static test(o) { return [#x in o && o.#x, !(#x in o), #x in o ? 'yes' : 'no'].join(); } } print(A.test(new A()), A.test({}));",
+    "class A { #count = 0; #m() {} get #g() { return 1; } run() { var out = []; this.#count++; this.#count--; out.push(this.#count); try { this.#m &&= 1; } catch (e) { out.push(e.name); } try { this.#g++; } catch (e) { out.push(e.name); } try { this.#m ||= 1; out.push('kept'); } catch (e) { out.push(e.name); } try { this.#g &&= 2; } catch (e) { out.push(e.name); } return out.join(); } } print(new A().run());",
+    "class A { #x = 1; #y = 2; static copy(o) { return Object.assign({}, o); } static names(o) { var seen = []; for (var k in o) seen.push(k); return seen.join(); } visible = true; } var a = new A(); print(Object.keys(A.copy(a)).join(), A.names(a), Object.entries ? 'entries' : 'none');",
+    "var classes = []; for (var i = 0; i < 3; i++) { classes.push(class { #id = i; static #made = 0; static make() { this.#made++; return new this(); } static made() { return this.#made; } id() { return this.#id; } static same(o) { return #id in o; } }); } var a = classes[0].make(), b = classes[2].make(); classes[2].make(); print(a.id(), b.id(), classes[0].made(), classes[2].made(), classes[1].made(), classes[0].same(b), classes[2].same(b));",
+    "class A { #a = 1; #b = 2; #c = 3; #d = 4; #e = 5; #f = 6; #g = 7; #h = 8; sum() { return this.#a + this.#b * 10 + this.#c * 100 + this.#d * 1000 + this.#e * 10000 + this.#f * 100000 + this.#g * 1000000 + this.#h * 10000000; } swap() { var t = this.#a; this.#a = this.#h; this.#h = t; return this; } } print(new A().sum(), new A().swap().sum());",
+    "class A { #v = 1; make() { return class B { #v = 2; outer(o) { try { return o.#v; } catch (e) { return e.name; } } }; } } var a = new A(); var B = a.make(); print(new B().outer(a), new B().outer(new B()));",
+    "class A { #v = 1; make() { var self = this; return class B { #w = 2; both() { return self.#v + this.#w; } static has(o) { return [#v in o, #w in o].join(); } }; } } var a = new A(); var B = a.make(); print(new B().both(), B.has(a), B.has(new B()));",
+    "class A { #x = 1; constructor(f = () => this.#x) { this.f = f; } method(g = (o) => #x in o) { return g(this); } } var a = new A(); print(a.f(), a.method());",
+    "class A { static #a = 1; static #b = A.#a + 1; static #c = (() => A.#b + 1)(); static all() { return [A.#a, A.#b, A.#c].join(); } static { A.#a = 10; } } print(A.all());",
+    "class A { static #early = A.probe(); static probe() { try { return A.#late; } catch (e) { return e.name; } } static #late = 'late'; static both() { return [A.#early, A.#late].join(); } } print(A.both());",
+    "class A { #x = 1; static typ(o) { try { return typeof o.#x; } catch (e) { return e.name; } } static neg(o) { try { return -o.#x; } catch (e) { return e.name; } } static spreadless(o) { return [o.#x, o.#x + 1].length; } } print(A.typ(new A()), A.typ({}), A.neg(new A()), A.neg(undefined), A.spreadless(new A()));",
+    "class A { #list = [1, 2, 3]; #obj = { a: { b: 2 } }; run() { this.#list[0] = 10; this.#list.push(4); this.#obj.a.b++; delete this.#obj.a; return [this.#list.join(), this.#list.length, 'a' in this.#obj, this.#list[1]++, this.#list[1]].join(' '); } } print(new A().run());",
+    "class Counter { static #count = 0; static #names = []; #id; constructor(name) { this.#id = Counter.#count++; Counter.#names.push(name); } get id() { return this.#id; } static get names() { return Counter.#names.join(); } } var c1 = new Counter('a'), c2 = new Counter('b'); print(c1.id, c2.id, Counter.names);",
+    "var made = 0; class A { #x = ++made; static f(o) { return o.#x; } } function Wrap() { return new A(); } var w = new Wrap(), v = new A(); print(A.f(w), A.f(v), w instanceof A, made);",
+    "class A { #m() { return 1; } static check(o) { return #m in o; } } class B extends A { #m() { return 2; } static check(o) { return #m in o; } static call(o) { return o.#m(); } } var b = new B(), a = new A(); print(A.check(b), B.check(b), B.check(a), B.call(b)); try { B.call(a); } catch (e) { print(e.name); }",
+    "var o = { toString() { return 'obj'; } }; class A { static #k = 'static'; #k2 = 'x'; static m() { return `${A.#k} ${o}`; } n() { return this.#k2 + this.#k2.length + this.#k2[0]; } } print(A.m(), new A().n());",
+    "class A { #x = 1; get [('comp' + 'uted')]() { return this.#x; } static ['s' + 1]() { return new A().#x; } ['m' + 2]() { return (() => this.#x * 2)(); } } var a = new A(); print(a.computed, A.s1(), a.m2());",
 ];
 
 #[test]
@@ -983,6 +1007,11 @@ const PRIVATE_NAMES_AS_CHROME: &[(&str, &str)] = &[
     (
         "var A = class { static #made = 0; #id = ++A.#made; static count() { return A.#made; } id() { return this.#id; } }; var a = new A(), b = new A(); print(a.id(), b.id(), A.count());",
         "1 2 2\n# ok\n",
+    ),
+    // A frozen object takes private methods, fields and accessors too.
+    (
+        "function Base(o) { return o; } class A extends Base { #m() { return 'm'; } #f = 'f'; get #g() { return 'g'; } static read(o) { return o.#m() + o.#f + o.#g; } } var sealed = Object.freeze({ own: 1 }); new A(sealed); print(A.read(sealed), Object.isFrozen(sealed), Object.keys(sealed).join()); var s = function () {}; new A(s); print(A.read(s), s.length);",
+        "mfg true own\nmfg 0\n# ok\n",
     ),
 ];
 

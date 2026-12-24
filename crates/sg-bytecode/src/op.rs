@@ -284,6 +284,20 @@ ops! {
     /// Defines a member of a class on `o`, or throws a `TypeError` if the object refuses: `kind` 0 a method, 1 a
     /// getter, 2 a setter (none of which are enumerable), 3 a field.
     DefineMember { o: R, k: R, a: R, kind: Int8 }
+    /// A new private name, different from every other: what a class binds each `#name` it declares to when the
+    /// class is made. Only the instructions below take one.
+    NewPrivate { d: W }
+    /// `o.#k`. A `TypeError` if `o` does not have the name, or has it as an accessor with no getter.
+    GetPrivate { d: W, o: R, k: R }
+    /// `o.#k = a`. A `TypeError` if `o` does not have the name, or has it as a method or with no setter.
+    SetPrivate { o: R, k: R, a: R }
+    /// Gives object `o` the private name `k` with value `a`: `kind` 0 a field, 1 a method, which cannot be
+    /// written. A `TypeError` if the object already has the name.
+    DefinePrivate { o: R, k: R, a: R, kind: Int8 }
+    /// Likewise a private accessor: `g` and `s` are its functions, or `undefined`.
+    DefinePrivateAccessor { o: R, k: R, g: R, s: R }
+    /// `#k in o`. A `TypeError` if `o` is not an object.
+    HasPrivate { d: W, o: R, k: R }
     /// A literal's `__proto__: a`: sets the prototype if `a` is an object or `null`.
     SetProto { o: R, a: R }
     /// Appends to an array literal.

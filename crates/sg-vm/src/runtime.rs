@@ -568,6 +568,70 @@ impl<S: Store> Vm<S> {
         }
     }
 
+    /// The key that a private name's value, as a class's code holds it, stands for.
+    fn private_key(name: S::V) -> Key {
+        Key::Private(name.as_int32().unwrap_or(0) as u32)
+    }
+
+    /// `object.#name`. Only the object itself is asked, and anything that is not an object has none.
+    #[inline(never)]
+    pub(crate) fn private_get(&self, object: &Cell<S::V>, name: S::V) -> R<S::V> {
+        let found = if object.get().is_object() { self.store.own(object.get(), Self::private_key(name)) } else { None };
+        match found {
+            None => Err(self.error(ErrorKind::Type, "Cannot read private member from an object whose class did not declare it")),
+            Some(p) if !p.attrs.accessor() => Ok(p.value),
+            Some(p) if p.value.is_undefined() => Err(self.error(ErrorKind::Type, "Private member was defined without a getter")),
+            Some(p) => self.call(p.value, object, &[]),
+        }
+    }
+
+    /// `object.#name = value`. A method cannot be written, nor an accessor with no setter.
+    #[inline(never)]
+    pub(crate) fn private_set(&self, object: &Cell<S::V>, name: S::V, value: &Cell<S::V>) -> R<()> {
+        let key = Self::private_key(name);
+        let found = if object.get().is_object() { self.store.own(object.get(), key) } else { None };
+        match found {
+            None => Err(self.error(ErrorKind::Type, "Cannot write private member to an object whose class did not declare it")),
+            Some(p) if !p.attrs.accessor() && p.attrs.writable() => {
+                self.store.put(object.get(), key, value.get());
+                Ok(())
+            }
+            Some(p) if !p.attrs.accessor() => Err(self.error(ErrorKind::Type, "Private method is not writable")),
+            Some(p) if p.setter.is_undefined() => Err(self.error(ErrorKind::Type, "Private member was defined without a setter")),
+            Some(p) => self.call(p.setter, object, &[value]).map(|_| ()),
+        }
+    }
+
+    /// Gives `object` a private field, or a private method (which cannot be written). An object has each name at
+    /// most once. Whether the object can be extended is not asked: Chrome does not ask either.
+    #[inline(never)]
+    pub(crate) fn private_define(&self, object: &Cell<S::V>, name: S::V, value: &Cell<S::V>, field: bool) -> R<()> {
+        let key = Self::private_key(name);
+        if self.store.own(object.get(), key).is_some() {
+            return Err(self.error(ErrorKind::Type, "Cannot initialize a private member twice on the same object"));
+        }
+        let attrs = if field { Attrs::WRITABLE } else { Attrs::NONE };
+        self.store.define_data(object, key, attrs, value).map_err(OutOfMemory::halt)
+    }
+
+    /// Gives `object` a private accessor; either function may be `undefined`.
+    #[inline(never)]
+    pub(crate) fn private_define_accessor(&self, object: &Cell<S::V>, name: S::V, getter: &Cell<S::V>, setter: &Cell<S::V>) -> R<()> {
+        let key = Self::private_key(name);
+        if self.store.own(object.get(), key).is_some() {
+            return Err(self.error(ErrorKind::Type, "Cannot initialize a private member twice on the same object"));
+        }
+        self.store.define_accessor(object, key, Attrs::ACCESSOR, getter, setter).map_err(OutOfMemory::halt)
+    }
+
+    /// `#name in object`.
+    pub(crate) fn private_has(&self, object: S::V, name: S::V) -> R<bool> {
+        if !object.is_object() {
+            return Err(self.error(ErrorKind::Type, "Cannot use 'in' operator to search for a private member in a value that is not an object"));
+        }
+        Ok(self.store.own(object, Self::private_key(name)).is_some())
+    }
+
     /// A literal's getter or setter: the other half of an accessor already there is kept.
     #[inline(never)]
     pub(crate) fn define_half(&self, object: &Cell<S::V>, key: Key, function: &Cell<S::V>, getter: bool) -> R<()> {

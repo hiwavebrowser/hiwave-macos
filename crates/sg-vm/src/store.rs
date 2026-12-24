@@ -92,6 +92,10 @@ pub enum Key {
     Name(u32),
     /// The symbol's number from [`Store::symbol_key`].
     Symbol(u32),
+    /// A private name (`#x`), by the number its class was given for it when the class was made. A property by such
+    /// a key is found only on the object itself and only by code that holds the number: [`Store::own_keys`] never
+    /// lists it, so nothing that goes by an object's keys sees it, freezes it or copies it.
+    Private(u32),
 }
 
 impl Key {
