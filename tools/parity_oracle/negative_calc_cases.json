@@ -1,0 +1,24 @@
+{
+ "oracle": "148.0.7778.216",
+ "about": "Negative calc() with a variable in margin, inset, letter-spacing, text-indent and translate, and padding refusing negative values. `decl` is the case element's rule; each `read` is a getComputedStyle property or `rect` (its border box, rounded: x,y,w,h). The page is built by negative_calc_log.mjs and negative_calc_tests.rs alike.",
+ "cases": [
+  {"id": "m_var", "decl": "margin: calc(-1 * var(--s))", "read": ["margin-top", "margin-left", "rect"]},
+  {"id": "m_rem", "decl": "margin: calc(-1 * var(--r))", "read": ["margin-top", "margin-left"]},
+  {"id": "m_tight", "decl": "margin: calc(-1*var(--s))", "read": ["margin-top"]},
+  {"id": "m_plain", "decl": "margin: calc(-12px)", "read": ["margin-top"]},
+  {"id": "m_two", "decl": "margin: calc(-1 * var(--s)) 3px", "read": ["margin-top", "margin-left"]},
+  {"id": "m_four", "decl": "margin: 1px calc(-1 * var(--s)) 2px calc(0px - var(--s))", "read": ["margin-top", "margin-right", "margin-bottom", "margin-left"]},
+  {"id": "m_lit", "decl": "margin: -12px", "read": ["margin-top"]},
+  {"id": "m_pos", "decl": "margin: calc(2 * var(--s))", "read": ["margin-top", "rect"]},
+  {"id": "mt_var", "decl": "margin-top: calc(-1 * var(--s))", "read": ["margin-top", "rect"]},
+  {"id": "p_var", "decl": "padding: 5px; padding: calc(-1 * var(--s))", "read": ["padding-top"]},
+  {"id": "p_lit", "decl": "padding: 5px; padding: -12px", "read": ["padding-top"]},
+  {"id": "pt_var", "decl": "padding-top: 5px; padding-top: calc(-1 * var(--s))", "read": ["padding-top"]},
+  {"id": "p_pos", "decl": "padding: calc(2 * var(--s))", "read": ["padding-top", "padding-left", "rect"]},
+  {"id": "i_short", "decl": "position: relative; inset: calc(-1 * var(--s))", "read": ["top", "left", "rect"]},
+  {"id": "i_long", "decl": "position: relative; top: calc(-1 * var(--s)); left: calc(-1 * var(--s))", "read": ["top", "left", "rect"]},
+  {"id": "ls", "decl": "letter-spacing: calc(-1 * var(--s) / 12)", "read": ["letter-spacing"]},
+  {"id": "ti", "decl": "text-indent: calc(-1 * var(--s))", "read": ["text-indent"]},
+  {"id": "tr", "decl": "translate: calc(-1 * var(--s)) calc(-1 * var(--s))", "read": ["translate", "rect"]}
+ ]
+}
