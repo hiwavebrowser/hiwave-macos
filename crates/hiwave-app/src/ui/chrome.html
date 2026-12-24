@@ -3098,6 +3098,68 @@
             font-weight: 600;
         }
 
+        /* The shown site is excepted: the shield lets everything through here. */
+        .shield-btn.site-allowed {
+            background: rgba(245, 158, 11, 0.12);
+            border: 1px dashed #f59e0b;
+            color: #f59e0b;
+        }
+
+        .shield-panel {
+            width: 260px;
+        }
+
+        .shield-panel-site {
+            font-size: 13px;
+            color: var(--text-primary);
+            word-break: break-all;
+        }
+
+        .shield-panel-btn {
+            padding: 8px 10px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--bg-tertiary, rgba(255, 255, 255, 0.06));
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 13px;
+            text-align: left;
+        }
+
+        .shield-panel-btn:hover {
+            border-color: var(--accent);
+        }
+
+        /* The saved cookies are in use elsewhere: a bar under the toolbar, never modal. */
+        .cookie-notice {
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            max-width: 640px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+            color: var(--text-primary);
+            font-size: 13px;
+            z-index: 228;
+        }
+
+        .cookie-notice button {
+            padding: 5px 10px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 12px;
+        }
+
         /* Address Bar */
         .address-bar {
             flex: 1;
@@ -3784,6 +3846,10 @@
             </div>
 
             <div class="loading-indicator" id="loadingIndicator"></div>
+            <div class="cookie-notice hidden" id="cookieNotice" role="status">
+                <span id="cookieNoticeText"></span>
+                <button type="button" id="cookieNoticeClose" aria-label="Close">&times;</button>
+            </div>
         </div>
 
         <!-- Tab Actions Panel - horizontal bar for tab context actions -->
@@ -3823,6 +3889,15 @@
                 </button>
             </div>
             <button type="button" class="tab-actions-close" id="tabActionsPanelClose" title="Close panel">&times;</button>
+        </div>
+
+        <div class="downloads-panel shield-panel hidden" id="shieldPanel">
+            <div class="downloads-panel-header">
+                <span>Shield</span>
+            </div>
+            <div class="shield-panel-site" id="shieldPanelSite"></div>
+            <button type="button" class="shield-panel-btn" id="shieldSiteBtn"></button>
+            <button type="button" class="shield-panel-btn" id="shieldGlobalBtn"></button>
         </div>
 
         <div class="downloads-panel hidden" id="downloadsPanel">
@@ -4071,6 +4146,10 @@
         const helpPanel = document.getElementById('helpPanel');
         let activeDownloadCount = 0;
         let shieldStats = { requests_blocked: 0, trackers_blocked: 0 };
+        // The shown page's site (from the app) and whether the user allowed everything on it.
+        let shieldSite = null;
+        let shieldSiteAllowed = false;
+        let shieldPanelOpen = false;
         let draggingTabId = null;
         let draggingShelfId = null;
 
@@ -4495,7 +4574,7 @@
                 case 'duplicate': {
                     const tab = currentTabs.find((t) => String(t.id) === String(normalizedTabId));
                     if (tab && tab.url) {
-                        sendIpc('create_tab', { url: tab.url });
+                        sendIpc('duplicate_tab', { id: String(tab.id) });
                     }
                     break;
                 }
@@ -5382,13 +5461,78 @@
             setText(sidebarBadge, count);
 
             if (shieldBtn) {
+                const siteAllowed = shieldEnabled && shieldSiteAllowed;
                 setClass(shieldBtn, 'disabled', !shieldEnabled);
-                setTitleAttr(shieldBtn, shieldEnabled
-                    ? `Shield Active\n${shieldStats.requests_blocked} requests blocked\n${shieldStats.trackers_blocked} trackers blocked`
-                    : 'Shield Disabled - Click to enable');
+                setClass(shieldBtn, 'site-allowed', siteAllowed);
+                setTitleAttr(shieldBtn, !shieldEnabled
+                    ? 'Shield Disabled'
+                    : siteAllowed
+                        ? `Shield off on ${shieldSite}\nAds and trackers allowed on this site`
+                        : `Shield Active\n${shieldStats.requests_blocked} requests blocked\n${shieldStats.trackers_blocked} trackers blocked`);
             }
 
             setClass(sidebarStatus, 'shield-status', shieldEnabled);
+            if (shieldPanelOpen) {
+                renderShieldPanel();
+            }
+        }
+
+        // The shield panel: the per-site choice for the shown page, and the global switch.
+        // Text only (textContent): the site comes from a page's URL.
+        function renderShieldPanel() {
+            const siteLine = document.getElementById('shieldPanelSite');
+            const siteBtn = document.getElementById('shieldSiteBtn');
+            const globalBtn = document.getElementById('shieldGlobalBtn');
+            if (siteLine) {
+                siteLine.textContent = shieldSite
+                    ? (shieldSiteAllowed ? `Ads allowed on ${shieldSite}` : `Blocking on ${shieldSite}`)
+                    : 'No site on this page';
+            }
+            if (siteBtn) {
+                siteBtn.textContent = shieldSite
+                    ? (shieldSiteAllowed ? `Block on ${shieldSite}` : `Allow ads on ${shieldSite}`)
+                    : '';
+                siteBtn.style.display = shieldSite && shieldEnabled ? '' : 'none';
+            }
+            if (globalBtn) {
+                globalBtn.textContent = shieldEnabled ? 'Turn Shield off everywhere' : 'Turn Shield on everywhere';
+            }
+        }
+
+        function showShieldPanel() {
+            const panel = document.getElementById('shieldPanel');
+            if (!panel || shieldPanelOpen) return;
+            hideDownloadsPanel();
+            hideHistoryPanel();
+            renderShieldPanel();
+            expandChromePanel();
+            panel.classList.remove('hidden');
+            shieldPanelOpen = true;
+        }
+
+        function hideShieldPanel() {
+            const panel = document.getElementById('shieldPanel');
+            if (!panel || !shieldPanelOpen) return;
+            panel.classList.add('hidden');
+            shieldPanelOpen = false;
+            collapseChromePanel();
+        }
+
+        function toggleShieldPanel() {
+            if (shieldPanelOpen) {
+                hideShieldPanel();
+            } else {
+                showShieldPanel();
+            }
+        }
+
+        // The app saves the change and reloads the tab when it is the shown site's.
+        function setShieldSiteAllowed(allowed) {
+            if (!shieldSite) return;
+            sendIpc('set_shield_site_exception', { site: shieldSite, allowed });
+            shieldSiteAllowed = allowed;
+            hideShieldPanel();
+            updateShieldDisplay();
         }
 
         function toggleShield() {
@@ -6146,9 +6290,32 @@
                 }
             },
 
+            // Another HiWave has the saved cookies ('held'), or let go of them after that was shown
+            // ('free').
+            showCookieNotice: function(what) {
+                const bar = document.getElementById('cookieNotice');
+                if (!bar || (what !== 'held' && what !== 'free')) return;
+                document.getElementById('cookieNoticeText').textContent = what === 'held'
+                    ? 'Another HiWave window has your saved cookies. You may look signed out here, and new sign-ins are not saved until it closes.'
+                    : 'Your saved cookies are back. Reload a page to be signed in there.';
+                if (bar.classList.contains('hidden')) {
+                    bar.classList.remove('hidden');
+                    expandChromePanel();
+                }
+            },
+
+            hideCookieNotice: function() {
+                const bar = document.getElementById('cookieNotice');
+                if (!bar || bar.classList.contains('hidden')) return;
+                bar.classList.add('hidden');
+                collapseChromePanel();
+            },
+
             updateShieldStats: function(stats) {
                 if (!stats) return;
                 shieldEnabled = stats.enabled !== false;
+                shieldSite = typeof stats.site === 'string' && stats.site ? stats.site : null;
+                shieldSiteAllowed = !!(shieldSite && stats.site_allowed);
                 shieldStats = {
                     requests_blocked: Number(stats.requests_blocked || 0),
                     trackers_blocked: Number(stats.trackers_blocked || 0)
@@ -6441,6 +6608,7 @@
                 history: v => hiwaveChrome.updateHistory(v),
                 downloads: v => hiwaveChrome.updateDownloads(v),
                 blocklist: v => hiwaveChrome.updateBlocklist(v),
+                cookies: v => hiwaveChrome.showCookieNotice(v),
             };
             const STATE_MIN_INTERVAL_MS = 200;
             // The clock the spacing is measured on: the wall clock, or a
@@ -6607,9 +6775,24 @@
             sendIpc('reload');
         });
 
-        // Shield button
-        document.getElementById('shieldBtn').addEventListener('click', () => {
+        // Shield button: the per-site panel (the global switch is in it, and in the sidebar).
+        document.getElementById('shieldBtn').addEventListener('click', (event) => {
+            event.stopPropagation();
+            toggleShieldPanel();
+        });
+        document.getElementById('shieldSiteBtn').addEventListener('click', (event) => {
+            event.stopPropagation();
+            setShieldSiteAllowed(!shieldSiteAllowed);
+        });
+        document.getElementById('shieldGlobalBtn').addEventListener('click', (event) => {
+            event.stopPropagation();
+            hideShieldPanel();
             toggleShield();
+        });
+
+        document.getElementById('cookieNoticeClose').addEventListener('click', (event) => {
+            event.stopPropagation();
+            hiwaveChrome.hideCookieNotice();
         });
 
         // Zoom indicator - click to reset zoom
@@ -7150,7 +7333,7 @@
                 if (tabActionsPanelTabId) {
                     const tab = currentTabs.find(t => String(t.id) === String(tabActionsPanelTabId));
                     if (tab && tab.url) {
-                        sendIpc('create_tab', { url: tab.url });
+                        sendIpc('duplicate_tab', { id: String(tab.id) });
                     }
                     hideTabActionsPanel();
                 }
@@ -7202,6 +7385,12 @@
 
         document.addEventListener('click', (event) => {
             if (
+                shieldPanelOpen &&
+                !event.target.closest('#shieldPanel')
+            ) {
+                hideShieldPanel();
+            }
+            if (
                 downloadsPanelOpen &&
                 !event.target.closest('#downloadsPanel')
             ) {
@@ -7231,6 +7420,10 @@
             if (event.key === 'Escape') {
                 if (tabActionsPanelOpen) {
                     hideTabActionsPanel();
+                    return;
+                }
+                if (shieldPanelOpen) {
+                    hideShieldPanel();
                     return;
                 }
                 if (downloadsPanelOpen) {

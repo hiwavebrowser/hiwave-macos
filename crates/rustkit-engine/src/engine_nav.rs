@@ -214,6 +214,9 @@ impl Engine {
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
         });
+        if let Some(i) = view.nav_initiator.borrow().as_ref() {
+            load_source::note(view.app_storage_tab, &i.url, &CookieSite::Navigation { from: Some(i.from.clone()) });
+        }
     }
 
     /// [`Self::hold_nav_initiator`] for a submission or an activation that held none itself.
@@ -239,6 +242,11 @@ impl Engine {
         let (requests, blocked) = bindings.take_open_requests();
         let from = self.views.get(&id).and_then(|v| v.url.clone());
         // Armed here for an embedder that loads the tab in this view (its one content view).
+        // And noted for each: a tab may load much later, or in another view.
+        for url in requests.iter().filter_map(|r| Url::parse(&r.url).ok()) {
+            let tab = self.views.get(&id).and_then(|v| v.app_storage_tab);
+            load_source::note(tab, &url, &CookieSite::Navigation { from: from.clone() });
+        }
         if let Some(last) = requests.last() {
             self.arm_opener(id, &last.url, from.clone());
         }
@@ -354,10 +362,17 @@ impl Engine {
         });
     }
 
-    /// Who asks for view `id`'s next load. One that is not told is the armed page's, else the user's.
+    /// Who asks for view `id`'s next load. One that is not told is a page's.
     pub fn next_load_by(&self, id: EngineViewId, by: LoadBy) {
         if let Some(view) = self.views.get(&id) {
             view.load_by.set(Some(by));
+        }
+    }
+
+    /// The next load is this call's own, unless [`Self::next_load_by`] said more.
+    fn direct_load(&self, id: EngineViewId) {
+        if let Some(view) = self.views.get(&id) {
+            view.load_by.set(view.load_by.get().or(Some(LoadBy::Direct)));
         }
     }
 
@@ -369,8 +384,13 @@ impl Engine {
             (Some(from), _) => page(Some(from)),
             (None, Some(LoadBy::Page)) => page(opener.map(|i| &i.from)),
             (None, Some(LoadBy::User)) => CookieSite::User,
-            (None, Some(LoadBy::Again)) => self.views.get(&id).map(|v| v.load_sources.of(url)).unwrap_or_default(),
-            (None, None) => opener.map_or(CookieSite::User, |i| page(Some(&i.from))),
+            (None, Some(LoadBy::Again)) => match opener {
+                Some(i) => page(Some(&i.from)),
+                None => load_source::of(self.views.get(&id).and_then(|v| v.app_storage_tab), url),
+            },
+            (None, Some(LoadBy::Direct)) => opener.map_or(CookieSite::User, |i| page(Some(&i.from))),
+            // Not said: a page's, whichever it is.
+            (None, None) => page(opener.map(|i| &i.from)),
         }
     }
 
@@ -475,7 +495,9 @@ impl Engine {
         tokio::task::yield_now().await;
     }
 
+    /// Load `url`: the page's that armed it, else the user's ([`LoadBy::Direct`]).
     pub async fn load_url(&mut self, id: EngineViewId, url: Url) -> Result<(), EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, false, None, None)
@@ -501,6 +523,7 @@ impl Engine {
         id: EngineViewId,
         url: Url,
     ) -> Result<LoadYield, EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, true, None, None)
@@ -516,6 +539,7 @@ impl Engine {
         url: Url,
         nav_id: u64,
     ) -> Result<LoadYield, EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, true, Some(nav_id), None)
@@ -591,6 +615,13 @@ impl Engine {
                 .is_some_and(|view| view.control.nav_cancelled(nav_id));
             if nav_id == 0 || newest > nav_id || nav_id < current || cancelled {
                 debug!(?id, nav_id, "Navigation rejected before it started");
+                // It is in the embedder's history all the same: a page's stays a page's when it is loaded again.
+                if let Some(view) = self.views.get(&id) {
+                    if view.load_by.take() == Some(LoadBy::Page) {
+                        let from = view.nav_initiator.borrow().as_ref().filter(|i| i.url == url).map(|i| i.from.clone());
+                        load_source::note(view.app_storage_tab, &url, &CookieSite::Navigation { from });
+                    }
+                }
                 return Ok(LoadYield::Complete);
             }
         }
@@ -713,9 +744,7 @@ impl Engine {
                 })
             });
         let cookie_site = self.load_site(id, &url, armed.as_ref().map(|a| &a.from), initiator.as_ref());
-        if let Some(view) = self.views.get_mut(&id) {
-            view.load_sources.note(&url, &cookie_site);
-        }
+        load_source::note(self.views.get(&id).and_then(|v| v.app_storage_tab), &url, &cookie_site);
         let initiator = initiator.filter(|i| i.refers);
         let mut request = match armed {
             Some(armed) => {
@@ -798,7 +827,7 @@ impl Engine {
                 debug!(?id, from = %url, to = %last, "Navigation redirected");
                 if let Some(view) = self.views.get_mut(&id) {
                     view.navigation.redirected_to(last.clone());
-                    view.load_sources.note(&last, &cookie_site);
+                    load_source::note(view.app_storage_tab, &last, &cookie_site);
                 }
             }
             last
@@ -825,30 +854,58 @@ impl Engine {
             return Ok(());
         }
 
-        // A server's error page is a page: the body of a 403 or a 404 is
-        // shown like any other document. Only an error response with
-        // nothing in it fails the navigation.
-        let mut response = Some(response);
+        // What the response is shown as. Its type mostly says; a body without one is read first.
+        let headers = response.headers.clone();
         let mut received = received;
-        let mut error_page = None;
+        let mut shown = DocumentType::from_headers(&headers, |t| self.plays(t));
+        let mut response = Some(response);
+        let mut body = None;
+        if shown.is_none() || !status.is_success() {
+            let read = response.take().map(|response| response.bytes());
+            if let Some(read) = read {
+                let Some(bytes) = watch.unless_cancelled(read).await else {
+                    debug!(?id, %url, "Navigation cancelled while its body was read");
+                    return Ok(());
+                };
+                let bytes = match bytes {
+                    Ok(bytes) => bytes,
+                    Err(_) if !status.is_success() => Default::default(),
+                    Err(e) => {
+                        if let Some(received) = received.take() {
+                            received.fail(FailureStage::Decode, "body could not be read");
+                        }
+                        return Err(e.into());
+                    }
+                };
+                if let Some(received) = received.take() {
+                    received.read(bytes.len());
+                }
+                if self.nav_superseded(id, generation) {
+                    debug!(?id, %url, "Navigation abandoned after the body was read");
+                    return Ok(());
+                }
+                shown = Some(DocumentType::of(&headers, &bytes, |t| self.plays(t)));
+                body = Some(bytes);
+            }
+        }
+        let shown = shown.unwrap_or(DocumentType::File);
+        // A file is no document: the page on screen stays, as for a 204.
+        if shown == DocumentType::File && status.is_success() {
+            info!(?id, url = %url_for_log(&url), "Navigation answered with a file; the page stays");
+            if let Some(received) = received {
+                received.read(0);
+            }
+            if let Some(view) = self.views.get_mut(&id) {
+                let _ = view.navigation.fail_navigation("a file, not a page".into());
+            }
+            return Ok(());
+        }
+
+        // A server's error page is a page: the body of a 403 or a 404 is shown by its type like any other
+        // document. Only an error response with nothing to show fails the navigation.
         if !status.is_success() {
-            let body = match response.take() {
-                // Decoded like any document (NAV-UTF8-REFUSED): a strict UTF-8 read
-                // turned a windows-1252 403 page into '' and failed the load.
-                Some(response) => match watch.unless_cancelled(response.html_text()).await {
-                    Some(text) => text.map(|(text, _)| text).unwrap_or_default(),
-                    None => return Ok(()),
-                },
-                None => String::new(),
-            };
-            if let Some(received) = received.take() {
-                received.read(body.len());
-            }
-            if self.nav_superseded(id, generation) {
-                debug!(?id, %url, "Navigation abandoned after the body of an error response");
-                return Ok(());
-            }
-            if body.trim().is_empty() {
+            let body = if shown == DocumentType::File { &[][..] } else { body.as_deref().unwrap_or_default() };
+            if body.trim_ascii().is_empty() {
                 let error = format!("HTTP {status}");
                 let view = self
                     .views
@@ -872,7 +929,6 @@ impl Engine {
                 return Err(EngineError::NavigationError("HTTP error".into()));
             }
             warn!(?id, url = %url_for_log(&url), %status, bytes = body.len(), "Showing the body of an error response as the page");
-            error_page = Some(body);
         }
 
         // Commit navigation
@@ -892,24 +948,18 @@ impl Engine {
             url: url.clone(),
         });
 
-        // Parse HTML
-        let html = match (error_page, response) {
+        let body = match (body, response) {
             (Some(body), _) => body,
-            // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
-            // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
-            (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
+            (None, Some(response)) => match watch.unless_cancelled(response.bytes()).await {
                 None => {
                     debug!(?id, %url, "Navigation cancelled while its body was read");
                     return Ok(());
                 }
-                Some(Ok((text, encoding))) => {
-                    if encoding != "UTF-8" {
-                        debug!(?id, encoding, "Document decoded from a legacy encoding");
-                    }
+                Some(Ok(body)) => {
                     if let Some(received) = received.take() {
-                        received.read(text.len());
+                        received.read(body.len());
                     }
-                    text
+                    body
                 }
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
@@ -918,8 +968,12 @@ impl Engine {
                     return Err(e.into());
                 }
             },
-            (None, None) => String::new(),
+            (None, None) => Default::default(),
         };
+        // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8: a windows-1251 or GBK
+        // page failed the load (NAV-UTF8-REFUSED).
+        let text = if shown.needs_text() { shown.text(&headers, &body) } else { String::new() };
+        let html = shown.markup(text, &url);
 
         drop(doc_fetch);
         // Body fully read — still current?
@@ -952,6 +1006,9 @@ impl Engine {
         view.summarize_relayouts_for_navigation();
         view.url = Some(url.clone());
         view.document = Some(document.clone());
+        // The page is this URL's from here on (after redirects): the shield's per-site exceptions
+        // key on it. Not earlier: a load that fails or is superseded leaves the old page shown.
+        self.loader.top_level_committed(&url);
         console_log::doc(
             "document-replace",
             &format!("url={}", console_log::brief_url(url.as_str())),
@@ -1104,6 +1161,7 @@ impl Engine {
             // (load_html) has none.
             let page_policy = FetchPolicy::for_page(url.clone(), None)
                 .with_cache_site(self.cache_site(id))
+                .held_to(self.subresource_referrer(id).document)
                 .with_cookie_site(CookieSite::of_documents([Some(&url)]));
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
@@ -1504,6 +1562,9 @@ impl Engine {
         view.navigation
             .commit_navigation()
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
+        // An internal page (new tab, error page) is no web site: the previous page's shield
+        // exception must not carry over to it.
+        self.loader.top_level_committed(&url);
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();
