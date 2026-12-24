@@ -188,6 +188,11 @@ def gz(src: Path, dst: Path) -> bool:
 
 
 def record(args) -> int:
+    """Performs each task's steps on the LIVE site (it clicks and types, login fields included), so it needs the owner's
+    word: page loads are all that is approved (2026-12-21)."""
+    if not args.owner_approved_live_steps:
+        print("record clicks and types on live sites; the owner has approved page loads only. Use replay.", file=sys.stderr)
+        return 2
     urls = board_urls()
     pacer = Pacer(args.gap_s)
     root = Path(args.har_root)
@@ -275,7 +280,8 @@ def replay(args) -> int:
                 rep = Replay(rk_har, work)
                 try:
                     wait_for_load(args.max_load)
-                    h = run_hiwave(args.bin, task, url, work, ["--replay-proxy", rep.proxy] if rep.proxy else [])
+                    # No proxy, no run: without it the steps would go to the live site.
+                    h = run_hiwave(args.bin, task, url, work, ["--replay-proxy", rep.proxy]) if rep.proxy else {"status": "no replay server"}
                     misses = rep.miss_count()
                 finally:
                     rep.close()
@@ -341,6 +347,7 @@ def main(argv=None) -> int:
         p.add_argument("--in-site", action="store_true", help="also the tasks that open in-site pages (D1)")
         p.add_argument("--max-load", type=float, default=14.0)
         if name == "record":
+            p.add_argument("--owner-approved-live-steps", action="store_true", help="only with the owner's approval")
             p.add_argument("--gap-s", type=float, default=2.0, help="seconds between live loads of one host")
         else:
             p.add_argument("--out", required=True)
