@@ -968,7 +968,7 @@ def t262_reason(text) -> str:
     said = [s for k, s in (
         (n(r"new failures standing (\d+)"), "a new failure stands after reruns"),
         (n(r"not passing and not listed (\d+)"), "a failing run is not in expectations.txt"),
-        (n(r"listed but passing (\d+)"), "a run listed as failing passes now: take its line out of expectations.txt"),
+        (n(r"listed but passing (\d+)"), "a run listed as failing passes now, or was not run: see STALE LISTING; if it passes, take its line out of expectations.txt"),
     ) if k]
     return "; ".join(said) or "the comparison did not finish (see t262-cmp)"
 
