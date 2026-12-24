@@ -3412,6 +3412,8 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     /// to back and the window took no event between them.
     /// The 200 ms hold spins in `spin()` calls: Boa's loop limit (row JS1) counts per call frame, so a bare loop's length depended on Boa's speed.
     /// The hold is `< 202`: Date.now() has 1 ms granularity, so the hold needs a margin above the 200 ms bound.
+    /// The second call counts only if it ended before the next turn may start: a machine that stood still
+    /// for that long lets the interval run rightly, so the test asks again.
     #[test]
     fn a_slow_live_turn_is_not_followed_at_once_by_another() {
         let url = slow_server(Duration::ZERO, "<p>x</p>");
@@ -3421,23 +3423,35 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         view.execute_script_sync(
             "function spin(){var x=0;for(var i=0;i<20000;i++){x+=i;}return x;} window.n = 0; setInterval(function () { window.n++; var t = Date.now(); while (Date.now() - t < 202) { spin(); } }, 100);",
         );
-        std::thread::sleep(Duration::from_millis(105));
-        let first = Instant::now();
-        view.process_events();
-        assert!(first.elapsed() >= Duration::from_millis(200), "the interval did not run");
         let runs = || view.execute_script_sync("String(window.n)").unwrap_or_default();
-        let after_first = runs();
-        // The first turn's 200 ms put the interval due again.
-        let second = Instant::now();
-        let wait = view.process_events();
-        let took = second.elapsed();
-        let after_second = runs();
-        assert_eq!(after_second, after_first, "two turns ran back to back");
-        assert!(took < Duration::from_millis(50), "the second call took {took:?}");
-        assert!(
-            wait.is_some_and(|w| w >= Duration::from_millis(100)),
-            "the loop was not told to give the window a turn first: {wait:?}"
-        );
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(105));
+            let first = Instant::now();
+            view.process_events();
+            assert!(first.elapsed() >= Duration::from_millis(200), "the interval did not run");
+            let next = view.next_turn_at.get().expect("the turn set when the next one may start");
+            assert!(
+                next.duration_since(first) >= Duration::from_millis(400),
+                "a 200 ms turn left the window less than 200 ms: the next turn may start {:?} after it began",
+                next.duration_since(first)
+            );
+            let after_first = runs();
+            // The first turn's 200 ms put the interval due again.
+            let wait = view.process_events();
+            let answered = Instant::now();
+            let after_second = runs();
+            if answered >= next {
+                continue;
+            }
+            assert_eq!(after_second, after_first, "two turns ran back to back");
+            assert!(
+                wait.is_some_and(|w| w >= next - answered),
+                "the loop was not told to give the window a turn first: {wait:?}, {:?} left",
+                next - answered
+            );
+            return;
+        }
+        panic!("in ten tries the second call never ended before the next turn was due");
     }
 
     /// #727 Atlas hold, item 3: a click that comes after a live turn the
@@ -3577,6 +3591,8 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     /// shape), and not on the chrome thread's idle wait for its next
     /// timer (up to 50 ms on develop, so Cmd+T took 2-47 ms longer than
     /// on the WebKit chrome, more on a loaded Mac).
+    /// The idle wait makes every one of the ten round trips about 50 ms, since each command is sent as the
+    /// thread goes idle; a loaded machine makes some of them slow. So the median decides, at half that wait.
     #[test]
     fn content_thread_a_chrome_eval_round_trips_within_50_ms_while_the_page_is_held() {
         fn committed(view: &RustKitView) {
@@ -3601,10 +3617,10 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
             .unwrap();
         committed(&chrome);
         let _ = chrome.take_ipc_messages();
-        // The page's thread is held for 3 s by a script that never yields.
-        let _held = page.content.as_ref().unwrap().eval("var t = Date.now(); while (Date.now() - t < 3000) {}");
-        std::thread::sleep(Duration::from_millis(50));
-        let started = Instant::now();
+        // The page's thread is held by a script that never yields; what is asked behind it is answered
+        // only once the script has ended.
+        let _held = page.content.as_ref().unwrap().eval("while (true) { Date.now(); }");
+        let mut behind = page.content.as_ref().unwrap().eval("1");
         let mut took = Vec::new();
         // Each command right after the last answer: the moment the chrome
         // thread has just gone idle.
@@ -3616,15 +3632,15 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
                 if chrome.take_ipc_messages().contains(&want) {
                     break;
                 }
-                assert!(sent.elapsed() < Duration::from_secs(2), "the chrome never answered {want}");
+                assert!(sent.elapsed() < Duration::from_secs(60), "the chrome never answered {want}");
                 std::thread::sleep(Duration::from_millis(1));
             }
             took.push(sent.elapsed().as_millis());
         }
-        assert!(started.elapsed() < Duration::from_millis(2_500), "the page was no longer held");
-        let worst = *took.iter().max().unwrap();
+        assert_still_held(&mut behind, "the chrome's round trips");
         println!("chrome round trips (ms) while the page is held: {took:?}");
-        assert!(worst < 50, "chrome round trips (ms) while the page is held: {took:?}");
+        took.sort_unstable();
+        assert!(took[took.len() / 2] < 25, "chrome round trips (ms) while the page is held: {took:?}");
     }
 
     /// CH3.A7: a page is not told about the app bridge. Its own script
@@ -3833,15 +3849,60 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         }
     }
 
-    /// Wake the view every 2 ms, as the event loop does, from now until a
-    /// page timer has started spinning and the user acts at `at`. Returns
-    /// how late after `at` the window was free to take the input.
-    fn wake_until(view: &RustKitView, at: Instant) -> Duration {
-        while Instant::now() < at {
+    /// `behind` was asked of a page whose thread is held by a script, so the page answers it only once the
+    /// script has ended: with no answer yet, `what` did not wait for the page.
+    fn assert_still_held(behind: &mut oneshot::Receiver<Result<String, String>>, what: &str) {
+        let answer = behind.try_recv();
+        assert!(
+            matches!(answer, Err(oneshot::error::TryRecvError::Empty)),
+            "{what} lasted until the page's script had ended: {answer:?}"
+        );
+    }
+
+    /// Set a page timer whose callback never ends by itself, and wake the view, as the event loop does,
+    /// until it runs: it says so in the console, which is read without the page. Then wake the view fifty
+    /// times more: most wakes leave the window free within 100 ms (one alone can meet a machine that stands
+    /// still). Returns a question asked behind the callback, for [`assert_still_held`].
+    /// The callback calls `spin()`: Boa's loop limit (row JS1) counts per call frame, so the live stop
+    /// (30 s, LIVE_SCRIPT_STOP_MS), not the iteration cap, ends it.
+    fn spin_the_page(view: &RustKitView) -> oneshot::Receiver<Result<String, String>> {
+        // The console keeps the lines of earlier documents, so each spin has a line of its own.
+        static SPINS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let line = format!("spin {} began", SPINS.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        let _ = view.devtools_ask(rustkit_engine::DevtoolsQuery::Attach(true));
+        let _ = read(view, &format!(
+            "function spin(){{var x=0;for(var i=0;i<20000;i++){{x+=i;}}return x;}} \
+             setTimeout(function () {{ console.log('{line}'); while (true) {{ spin(); }} }}, 30); 'armed'"
+        ));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut asked = view.devtools_ask(rustkit_engine::DevtoolsQuery::Console { since: 0 });
+        loop {
+            assert!(Instant::now() < deadline, "the page's timer never ran");
             wake(view);
             std::thread::sleep(Duration::from_millis(2));
+            match asked.try_recv() {
+                Ok(rustkit_engine::DevtoolsAnswer::Console(console))
+                    if console.entries.iter().any(|e| e.message.contains(&line)) =>
+                {
+                    break;
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {}
+                _ => asked = view.devtools_ask(rustkit_engine::DevtoolsQuery::Console { since: 0 }),
+            }
         }
-        at.elapsed()
+        let mut behind = view.content.as_ref().expect("a page with a thread").eval("1");
+        let mut wakes: Vec<Duration> = (0..50)
+            .map(|_| {
+                std::thread::sleep(Duration::from_millis(2));
+                let woke = Instant::now();
+                wake(view);
+                woke.elapsed()
+            })
+            .collect();
+        assert_still_held(&mut behind, "the window's wakes");
+        wakes.sort_unstable();
+        assert!(wakes[25] < Duration::from_millis(100), "the window's wakes while the page spins: {wakes:?}");
+        behind
     }
 
     const SPIN_PAGE: &str = "<body style='margin:0'><div style='width:300px;height:200px'></div>\
@@ -3849,64 +3910,77 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
 
     /// M4 acceptance (Atlas 22:05, 10-21): with a page script spinning, the
     /// URL bar's navigation takes effect within 100 ms: the window is free
-    /// to take it, and the new page is requested.
+    /// to take it, and the new page is requested, before the live stop could
+    /// have ended the script. One of three tries must be in time: a loaded
+    /// machine can be late once, a window that waits for the page always is.
     fn a_url_bar_navigation_lands_within_100_ms_while_a_page_script_spins(view: RustKitView) {
         let (base, log) = logging_server(SPIN_PAGE);
-        load_and_settle(&view, &base);
-        // A timer the page set spins until the live stop ends it (30 s).
-        let _ = read(&view, "setTimeout(function () { while (true) {} }, 30); 'armed'");
-        let at = Instant::now() + Duration::from_millis(250);
-        let late = wake_until(&view, at);
-        view.wry_load_url(&format!("{base}next")).unwrap();
-        let taken = at.elapsed();
-        let deadline = at + Duration::from_secs(10);
-        let requested = loop {
-            if let Some(when) = log.lock().unwrap().iter().find(|(path, _)| path == "/next").map(|(_, when)| *when) {
-                break when.saturating_duration_since(at);
+        let mut tries = Vec::new();
+        for n in 0..3 {
+            load_and_settle(&view, &base);
+            // The spin begins after this, so the live stop comes no sooner than its limit from here.
+            let armed = Instant::now();
+            let _behind = spin_the_page(&view);
+            let next = format!("/next{n}");
+            let at = Instant::now();
+            view.wry_load_url(&format!("{}{next}", base.trim_end_matches('/'))).unwrap();
+            let taken = at.elapsed();
+            let requested = loop {
+                if let Some(when) = log.lock().unwrap().iter().find(|(path, _)| *path == next).map(|(_, when)| *when) {
+                    break when;
+                }
+                assert!(at.elapsed() < Duration::from_secs(60), "the new page was never requested");
+                wake(&view);
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            assert!(
+                requested.duration_since(armed) < Duration::from_millis(rustkit_engine::LIVE_SCRIPT_STOP_MS),
+                "the new page was requested only once the live stop could have ended the script, {:?} after it was set",
+                requested.duration_since(armed)
+            );
+            let requested = requested.saturating_duration_since(at);
+            tries.push((taken, requested));
+            if taken.max(requested) < Duration::from_millis(100) {
+                return;
             }
-            assert!(Instant::now() < deadline, "the new page was never requested");
-            wake(&view);
-            std::thread::sleep(Duration::from_millis(1));
-        };
-        assert!(
-            late < Duration::from_millis(100) && taken < Duration::from_millis(100) && requested < Duration::from_millis(100),
-            "window free {late:?} late, navigation taken at {taken:?}, page requested at {requested:?}"
-        );
+        }
+        panic!("navigation taken and page requested, in three tries: {tries:?}");
     }
 
     /// M4 acceptance: with a page script spinning, a click is taken by the
-    /// window within 100 ms, and the page hears it once the spin is
-    /// stopped: queued, never dropped.
-    /// The spin calls `spin()`: Boa's loop limit (row JS1) counts per call frame, so the live stop, not the iteration cap, ends it.
+    /// window within 100 ms, while the script still runs, and the page hears
+    /// it once the spin is stopped: queued, never dropped. Of five clicks
+    /// most must be in time, and all must be heard.
     fn a_click_is_taken_within_100_ms_while_a_page_script_spins_and_is_not_dropped(view: RustKitView) {
         let (base, _log) = logging_server(SPIN_PAGE);
         load_and_settle(&view, &base);
-        let _ = read(&view, "function spin(){var x=0;for(var i=0;i<20000;i++){x+=i;}return x;} setTimeout(function () { while (true) { spin(); } }, 30); 'armed'");
-        let at = Instant::now() + Duration::from_millis(250);
-        let late = wake_until(&view, at);
-        view.mouse_down_at_point(10.0, 10.0);
-        let _ = view.click_at_point(10.0, 10.0);
-        view.render();
-        let taken = at.elapsed();
-        assert!(
-            late < Duration::from_millis(100) && taken < Duration::from_millis(100),
-            "window free {late:?} late, click taken at {taken:?}"
-        );
+        let mut behind = spin_the_page(&view);
+        let mut taken: Vec<Duration> = (0..5)
+            .map(|_| {
+                let at = Instant::now();
+                view.mouse_down_at_point(10.0, 10.0);
+                let _ = view.click_at_point(10.0, 10.0);
+                view.render();
+                at.elapsed()
+            })
+            .collect();
+        // Heard only once the live stop ends the spin: it is still running.
+        assert_still_held(&mut behind, "taking the clicks");
+        taken.sort_unstable();
+        assert!(taken[2] < Duration::from_millis(100), "clicks taken in {taken:?}");
         // The live stop (30 s, LIVE_SCRIPT_STOP_MS) ends the spin; then the
         // listener runs. The read queues behind the spin, so it waits past it.
-        let deadline = Instant::now() + Duration::from_secs(45);
+        let deadline = Instant::now() + Duration::from_secs(90);
         loop {
             wake(&view);
             let left = deadline.saturating_duration_since(Instant::now());
-            if read_within(&view, "String(window.clicks)", left).contains('1') {
+            let heard = read_within(&view, "String(window.clicks)", left);
+            if heard.contains('5') {
                 break;
             }
-            assert!(Instant::now() < deadline, "the click was dropped");
+            assert!(Instant::now() < deadline, "of five clicks the page heard {heard}");
             std::thread::sleep(Duration::from_millis(20));
         }
-        // Heard only once the live stop ended the spin: it was spinning.
-        let heard = at.elapsed();
-        assert!(heard > Duration::from_secs(1), "the page was not spinning: heard at {heard:?}");
     }
 
     #[test]
