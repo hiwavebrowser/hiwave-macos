@@ -1,18 +1,51 @@
 use super::*;
 use std::io::{Read, Write};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
-/// Serve every request after `delay`, one thread per connection.
-fn slow_font_server(delay: Duration) -> u16 {
+/// The requests the font server holds, and the most it held at once.
+#[derive(Default)]
+struct Held {
+    open: usize,
+    most: usize,
+    /// A request waited [`GIVES_UP`] for others: from then on none waits.
+    gave_up: bool,
+}
+
+/// How long the server holds a request for others to join it. Only a loader that never
+/// has [`TOGETHER`] requests out waits this long.
+const GIVES_UP: Duration = Duration::from_secs(10);
+
+/// The requests that must be out at once. Eight faces of one delay each had to be in
+/// within four delays, which takes more than two at a time.
+const TOGETHER: usize = 3;
+
+/// Hold every request until [`TOGETHER`] were open at once, one thread per connection.
+fn holding_font_server() -> (u16, Arc<(Mutex<Held>, Condvar)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let held = Arc::new((Mutex::new(Held::default()), Condvar::new()));
+    let shared = held.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            let held = shared.clone();
             std::thread::spawn(move || {
                 let mut stream = stream;
                 let mut buf = [0u8; 4096];
                 let _ = stream.read(&mut buf);
-                std::thread::sleep(delay);
+                {
+                    let (state, joined) = &*held;
+                    let mut now = state.lock().unwrap();
+                    now.open += 1;
+                    now.most = now.most.max(now.open);
+                    joined.notify_all();
+                    let (mut now, wait) = joined
+                        .wait_timeout_while(now, GIVES_UP, |s| s.most < TOGETHER && !s.gave_up)
+                        .unwrap();
+                    now.gave_up |= wait.timed_out();
+                    now.open -= 1;
+                    joined.notify_all();
+                }
                 let body = b"not-a-real-font";
                 let _ = write!(
                     stream,
@@ -23,16 +56,16 @@ fn slow_font_server(delay: Duration) -> u16 {
             });
         }
     });
-    port
+    (port, held)
 }
 
 #[test]
 fn remote_web_fonts_are_fetched_concurrently() {
     // YouTube declares 135 faces; fetched one at a time they took 23s of
-    // a 31s load (real-site board LOADS budget: 30s).
+    // a 31s load (real-site board LOADS budget: 30s). Counted at the server,
+    // not timed: a loaded machine is slow with the fetches side by side too.
     const FACES: usize = 8;
-    let delay = Duration::from_millis(300);
-    let port = slow_font_server(delay);
+    let (port, held) = holding_font_server();
 
     let mut css = String::new();
     for i in 0..FACES {
@@ -42,7 +75,9 @@ fn remote_web_fonts_are_fetched_concurrently() {
     }
     let html = format!("<html><head><style>{css}</style></head><body>x</body></html>");
 
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    // The server's hold ends first, so a loader that asks for one at a time is told by the count.
+    let config = EngineConfig { subresource_budget_ms: 60_000, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
         .expect("view");
@@ -58,14 +93,13 @@ fn remote_web_fonts_are_fetched_concurrently() {
         .enable_all()
         .build()
         .unwrap();
-    let started = Instant::now();
     let rules = engine.view_font_face_rules(view);
     let loaded = rt.block_on(engine.load_remote_web_fonts(view, rules));
-    let elapsed = started.elapsed();
 
-    assert_eq!(loaded, FACES, "every face should be fetched");
+    let most = held.0.lock().unwrap().most;
     assert!(
-        elapsed < delay * (FACES as u32) / 2,
-        "{FACES} faces at {delay:?} each took {elapsed:?}: fetched sequentially"
+        most >= TOGETHER,
+        "at most {most} of {FACES} faces were asked for at once: fetched sequentially"
     );
+    assert_eq!(loaded, FACES, "every face should be fetched");
 }

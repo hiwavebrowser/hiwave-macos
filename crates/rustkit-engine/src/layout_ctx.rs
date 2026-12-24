@@ -619,6 +619,8 @@ pub(crate) struct ViewLayout {
     /// The `<select>` drop-down open in this view, if one is
     /// (`select_popup`). Its commands follow the page's in the display list.
     pub(crate) select_popup: RefCell<Option<crate::select_popup::SelectPopup>>,
+    /// The message at an invalid form control, while it shows (`validity_bubble`).
+    pub(crate) validity_bubble: RefCell<Option<crate::validity_bubble::ValidityBubble>>,
     /// The press that closed a drop-down: its release is the popup's too,
     /// and goes nowhere on the page.
     pub(crate) select_popup_release: Cell<bool>,
@@ -627,7 +629,7 @@ pub(crate) struct ViewLayout {
     /// page's and the popup stays open.
     pub(crate) select_popup_opening_press: Cell<bool>,
     /// How many commands at the end of the view's display list are the
-    /// popup's (0 when none).
+    /// popup's and the validation message's (0 when none).
     pub(crate) select_popup_painted: Cell<usize>,
     /// Type-to-select on a focused, closed drop-down: the select (raw
     /// NodeId) and what has been typed at it.

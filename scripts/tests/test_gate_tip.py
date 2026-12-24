@@ -3,9 +3,11 @@
 No cargo, no browser. Run: python3 scripts/tests/test_gate_tip.py"""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import unittest.mock as mock
@@ -43,6 +45,17 @@ class Config(unittest.TestCase):
     def test_the_day_run_leaves_out_the_campaign_and_the_board(self):
         night, day = ([n for n, _, _ in stages.stages(batch(d))] for d in (False, True))
         self.assertEqual([n for n in night if n not in day], ["campaign", "board"])
+
+
+def setUpModule():
+    """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
+    global quiet
+    quiet = mock.patch.object(runner, "load1", lambda: 0.0)
+    quiet.start()
+
+
+def tearDownModule():
+    quiet.stop()
 
 
 class KeepGoing(unittest.TestCase):
@@ -233,6 +246,23 @@ class Queue(unittest.TestCase):
             self.assertRegex(job.name, r"^periodic-\d{4}-\d\d-\d\d-02\.cmd$")
             self.assertIn("periodic.sh nightly", job.read_text())
             self.assertRegex(job.read_text(), r"tip\.py\" window \d{4}-")
+            # before every waiting job, and with the times after which it no longer measures
+            self.assertEqual(int(job.stat().st_mtime), tip.FRONT)
+            first, last = (int(re.search(k + r"=(\d+)", job.read_text())[1]) for k in ("GATE_TIMED_FIRST_BY", "GATE_TIMED_LAST_BY"))
+            self.assertEqual([time.strftime("%F %H:%M", time.localtime(t)) for t in (first, last)],
+                             [time.strftime("%F ") + h for h in ("03:00", "06:00")])
+
+    def test_the_gate_job_runs_the_waiting_timed_jobs_last_and_keeps_its_own_result(self):
+        with tempfile.TemporaryDirectory() as d, self.env(d):
+            (Path(d) / "done").mkdir()
+            tip.poll("day")
+            job = next(Path(d).glob("*.cmd")).read_text()
+            for rc in (0, 1, 130, 137, 143):   # 128 and up: a signal ended it: someone stopped the gate; nothing more starts then
+                log = Path(d) / "log"
+                log.write_text("")
+                stubs = 'python() { echo gate >> "%s"; return %d; }; bash() { echo "$2" >> "%s"; }\n' % (log, rc, log)
+                p = subprocess.run(["bash", "-c", stubs + job], env={**os.environ, "HOME": d})
+                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"]))
 
 
 class Verdict(unittest.TestCase):
@@ -250,6 +280,33 @@ class Verdict(unittest.TestCase):
 
     def test_a_window_nobody_could_use_did_not_run_and_did_not_fail(self):
         self.assertEqual(tip.verdict(1, "HELD rw1: held: the machine was in use", ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+        # its window tests ran before the driver was stopped: their red stands
+        both = "RED window tests: macos_live_click did not run\nHELD rw1: held: HID"
+        self.assertEqual(tip.verdict(1, both, ["realwindow"], [])[0], "RED")
+
+    HELD = "[1] HELD rw1: held: window part not judged: a system window covers the test area (X); not touched"
+
+    def test_a_system_window_in_the_way_leaves_the_rest_its_verdict_and_is_never_green(self):
+        self.assertEqual(tip.verdict(1, self.HELD, ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+        self.assertEqual(tip.verdict(1, self.HELD, ["js", "realwindow"], []), ("RED", ["js"], ["realwindow"]))
+        self.assertEqual(tip.window_note(self.HELD, []), "window part not judged: a system window covers the test area")
+        self.assertEqual(tip.window_note("HELD rw1: held: the machine was in use for 30 min", []), "")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "times.txt").write_text(self.HELD + "\n")
+            info = dict(number=1, head="a" * 40, base="b" * 40, good=0, landings=[], day=True, wall_s=60, not_run=["realwindow"])
+            fine = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+            bad = tip.report(Path(d), None, {**info, "result": "RED", "red": ["test262"]}, {})
+        for text in (fine, bad):
+            self.assertIn("**Window part not judged: a system window covers the test area.**", text)
+            self.assertNotIn("## RED realwindow", text)
+        self.assertIn("Of the other stages, none is red.", fine)
+        self.assertNotIn("stopped before its stages ran", fine)
+        self.assertIn("## RED test262", bad)
+        with tempfile.TemporaryDirectory() as d:   # a finding to judge is shown, but such a run cannot be accepted
+            (Path(d) / "times.txt").write_text(self.HELD + "\nNOTE-JUDGE A/B google: MOVER\n")
+            text = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+        self.assertIn("NOTE-JUDGE A/B google", text)
+        self.assertNotIn("tip.py accept", text)
 
     def test_a_failed_check_in_a_tip_runs_real_window_is_red(self):
         body = Path(stages.__file__).read_text()
@@ -288,7 +345,7 @@ class Run(unittest.TestCase):
             return mock.Mock(returncode=0)
         env = {"GATE_STATE_DIR": d, "GATE_ARTIFACT_DIR": d + "/artifacts", "HIWAVE_GATE_STORE": str(root)}
         with mock.patch.dict(os.environ, env), mock.patch.object(tip, "git", lambda wt, *a: C if a[0] == "rev-parse" else ""), \
-                mock.patch.object(tip.subprocess, "run", fake_run), mock.patch.object(tip, "DISK_FLOOR_GB", 0), \
+                mock.patch.object(tip.subprocess, "run", fake_run), mock.patch.object(tip, "run_gate", lambda cmd: fake_run(cmd).returncode), mock.patch.object(tip.limits, "get", lambda k: 0), \
                 mock.patch.object(tip, "post_status", lambda sha, state, desc, context="tip-gate": posts.append((state, desc))):
             tip.run(False, True)
         return posts, banked, json.loads((root / "tip.json").read_text())
@@ -342,6 +399,93 @@ class Window(unittest.TestCase):
             self.assertIn("1 checks gone: b: x", desc)
             self.assertEqual(w(["a"], seat=(True, False))[0], "error")
             self.assertEqual(w(["a"], not_run=3)[0], "error")
+
+
+    def test_a_night_with_no_summary_leaves_the_older_nights_status_alone(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PER_HOME": d, "HIWAVE_GATE_STORE": d, "GATE_STATE_DIR": d}), \
+                mock.patch.object(tip, "Store", return_value=types.SimpleNamespace(root=Path(d))), \
+                mock.patch.object(tip, "post_status") as post:
+            slot = Path(d) / "periodic" / "2026-12-24-02"
+            slot.mkdir(parents=True)
+            (slot.parent / "last.json").write_text(json.dumps({"sha": A, "slot": "2026-12-23-02"}))
+            self.assertEqual(tip.window("2026-12-24-02"), 1)
+            post.assert_not_called()
+            (slot / "summary.json").write_text(json.dumps({"develop": B, "not_measured": "too late"}))   # its passes still count
+            tip.window("2026-12-24-02")
+            self.assertEqual(post.call_args[0][0], B)
+
+
+class NewWarnings(unittest.TestCase):
+    def gate0(self, tip_member, rc=0):
+        logs = []
+        ctx = types.SimpleNamespace(cargo=lambda *a: rc, log=logs.append, note=logs.append,
+                                    batch=types.SimpleNamespace(gate0_warnings=36, members=[types.SimpleNamespace(tip=tip_member)]))
+        with mock.patch.object(stages, "warn_check", lambda *a: False):
+            return stages.gate0(ctx, "0"), logs
+
+    def test_on_the_tip_they_are_a_finding_and_the_tests_still_run(self):
+        ok, logs = self.gate0(True)
+        self.assertTrue(ok)
+        self.assertEqual(tip.verdict(0, "\n".join(logs), [], [])[0], "NEEDS JUDGING")
+
+    def test_in_a_batch_they_stop_the_merge_as_before_and_a_tip_that_does_not_compile_stops_too(self):
+        self.assertFalse(self.gate0(False)[0])
+        self.assertFalse(self.gate0(True, rc=101)[0])
+
+
+class Stopped(unittest.TestCase):
+    def test_a_stopped_job_takes_its_gate_and_the_gates_commands_with_it(self):
+        import signal
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            pids = Path(d) / "pids"
+            child = "import os,subprocess,time;p=subprocess.Popen(['sleep','300']);open(%r,'w').write('%%d %%d'%%(os.getpid(),p.pid));time.sleep(300)" % str(pids)
+            job = subprocess.Popen([sys.executable, "-c", "import sys;sys.path.insert(0,%r);import tip;tip.run_gate([sys.executable,'-c',%r])" % (str(GATE), child)])
+            end = time.time() + 60
+            while not (pids.exists() and pids.read_text()) and time.time() < end:
+                time.sleep(0.1)
+            job.send_signal(signal.SIGTERM)
+            self.assertEqual(job.wait(60), 143)
+            for pid in map(int, pids.read_text().split()):
+                for _ in range(600):
+                    try:
+                        os.kill(pid, 0)
+                        time.sleep(0.1)
+                    except ProcessLookupError:
+                        break
+                else:
+                    os.kill(pid, signal.SIGKILL)
+                    self.fail("process %d outlived its job" % pid)
+
+    def test_a_signal_to_the_jobs_shell_stops_the_step_it_is_in_and_starts_no_other(self):
+        """The runner knows the job by its shell's pid. The shell waits for what it stopped: until then the lanes stay closed."""
+        import signal
+        by = (1, 2)
+        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE"), "gate"), (tip.JOB % ("TIP", "", "QUEUE"), "after"),
+                          (tip.PERIODIC % (*by, "n", "TIP", "n"), "gate")):
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                with tempfile.TemporaryDirectory() as d, self.subTest(slow=slow, sig=sig, job=job[12:60]):
+                    log, pid = Path(d) / "log", Path(d) / "pid"
+                    work = ('#!/bin/bash\necho %s >> "' + str(log) + '"\n[ %s = ' + slow + ' ] || exit 0\n'
+                            'trap \'kill $C; sleep 0.5; echo stopped >> "' + str(log) + '"; exit 143\' TERM\n'
+                            'sleep 300 & C=$!; echo $C > "' + str(pid) + '.new"; mv "' + str(pid) + '.new" "' + str(pid) + '"; wait\n')
+                    bins = Path(d) / ".venvs/gate/bin"
+                    bins.mkdir(parents=True)
+                    for f, n in ((bins / "python", "gate"), (Path(d) / "periodic.sh", "gate"), (Path(d) / "QUEUE", "after")):
+                        f.write_text(work % (n, n))
+                        f.chmod(0o755)
+                    # a lane job is started in the background, so SIGINT is ignored there, and a shell cannot trap what it inherits ignored
+                    p = subprocess.Popen(["bash", "-c", job], env={**os.environ, "HOME": d}, cwd=d, start_new_session=True,
+                                         preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)])
+                    end = time.time() + 60
+                    while not pid.exists() and time.time() < end:
+                        time.sleep(0.05)
+                    child = int(pid.read_text())
+                    p.send_signal(sig)   # to the shell alone
+                    self.assertEqual(p.wait(50), 143)   # its step would go on for 300 s
+                    self.assertEqual(log.read_text().split(), (["gate"] if slow == "gate" else ["gate", "after"]) + ["stopped"])
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child, 0)
 
 
 if __name__ == "__main__":

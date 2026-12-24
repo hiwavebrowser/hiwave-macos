@@ -1,0 +1,372 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "cases": [
+  {
+   "name": "inset",
+   "css": "#t{padding-top:env(safe-area-inset-top)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "inset-fallback-unused",
+   "css": "#t{padding-top:env(safe-area-inset-top, 20px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "unknown-fallback",
+   "css": "#t{padding-top:env(no-such-name, 20px)}",
+   "read": "padding-top",
+   "expect": "20px"
+  },
+  {
+   "name": "unknown-no-fallback",
+   "css": "#t{padding-top:env(no-such-name)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "in-calc",
+   "css": "#t{padding-top:calc(10px + env(safe-area-inset-bottom))}",
+   "read": "padding-top",
+   "expect": "10px"
+  },
+  {
+   "name": "in-calc-product",
+   "css": "#t{padding-top:calc(10px + 2 * env(safe-area-inset-bottom, 3px))}",
+   "read": "padding-top",
+   "expect": "10px"
+  },
+  {
+   "name": "in-max",
+   "css": "#t{padding-top:max(16px, env(safe-area-inset-left))}",
+   "read": "padding-top",
+   "expect": "16px"
+  },
+  {
+   "name": "in-clamp",
+   "css": "#t{padding-top:clamp(4px, env(safe-area-inset-left), 8px)}",
+   "read": "padding-top",
+   "expect": "4px"
+  },
+  {
+   "name": "shorthand-padding-top",
+   "css": "#t{padding:1px env(safe-area-inset-right) 3px env(nope, 4px)}",
+   "read": "padding-top",
+   "expect": "1px"
+  },
+  {
+   "name": "shorthand-padding-right",
+   "css": "#t{padding:1px env(safe-area-inset-right) 3px env(nope, 4px)}",
+   "read": "padding-right",
+   "expect": "0px"
+  },
+  {
+   "name": "shorthand-padding-left",
+   "css": "#t{padding:1px env(safe-area-inset-right) 3px env(nope, 4px)}",
+   "read": "padding-left",
+   "expect": "4px"
+  },
+  {
+   "name": "shorthand-invalid",
+   "css": "#t{padding:1px env(nope) 3px 4px}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "inset-shorthand",
+   "css": "#t{position:fixed;inset:auto env(safe-area-inset-right) env(safe-area-inset-bottom) auto;width:50px;height:40px}",
+   "read": "rect",
+   "expect": "750,551,50,49"
+  },
+  {
+   "name": "border-shorthand",
+   "css": "#t{border:env(nope, 2px) solid rgb(1, 2, 3)}",
+   "read": "border-top-width",
+   "expect": "2px"
+  },
+  {
+   "name": "function-case",
+   "css": "#t{padding-top:ENV(safe-area-inset-top, 5px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-case",
+   "css": "#t{padding-top:env(SAFE-AREA-INSET-TOP, 5px)}",
+   "read": "padding-top",
+   "expect": "5px"
+  },
+  {
+   "name": "custom-property",
+   "css": "html{--x:env(safe-area-inset-right, 80px)}#t{padding-top:calc(var(--x) + 7px)}",
+   "read": "padding-top",
+   "expect": "7px"
+  },
+  {
+   "name": "custom-property-invalid",
+   "css": "html{--x:env(nope)}#t{padding-top:var(--x, 6px)}",
+   "read": "padding-top",
+   "expect": "6px"
+  },
+  {
+   "name": "local-custom-property",
+   "css": "#t{--x:env(nope, 6px);padding-top:var(--x)}",
+   "read": "padding-top",
+   "expect": "6px"
+  },
+  {
+   "name": "fallback-env",
+   "css": "#t{padding-top:env(nope, env(safe-area-inset-top, 3px))}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "fallback-var",
+   "css": "html{--m:6px}#t{padding-top:env(nope, var(--m))}",
+   "read": "padding-top",
+   "expect": "6px"
+  },
+  {
+   "name": "fallback-of-var",
+   "css": "#t{padding-top:var(--missing, env(nope, 8px))}",
+   "read": "padding-top",
+   "expect": "8px"
+  },
+  {
+   "name": "fallback-commas",
+   "css": "#t{font-family:env(nope, Arial, serif)}",
+   "read": "font-family",
+   "expect": "Arial, serif"
+  },
+  {
+   "name": "empty-fallback",
+   "css": "#t{padding:env(nope,) 5px}",
+   "read": "padding-top",
+   "expect": "5px"
+  },
+  {
+   "name": "index",
+   "css": "#t{padding-top:env(no-such-name 0 1, 12px)}",
+   "read": "padding-top",
+   "expect": "12px"
+  },
+  {
+   "name": "no-name",
+   "css": "#t{padding-top:env()}",
+   "read": "padding-top",
+   "expect": "9px"
+  },
+  {
+   "name": "constant",
+   "css": "#t{padding-top:constant(safe-area-inset-top)}",
+   "read": "padding-top",
+   "expect": "9px"
+  },
+  {
+   "name": "after-constant",
+   "css": "#t{padding-top:constant(safe-area-inset-top);padding-top:env(safe-area-inset-top)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "in-string",
+   "css": "#t{content:'env(nope)'}",
+   "read": "content",
+   "expect": "\"env(nope)\""
+  },
+  {
+   "name": "ident-suffix",
+   "css": "#t{padding-top:my-env(safe-area-inset-top)}",
+   "read": "padding-top",
+   "expect": "9px"
+  },
+  {
+   "name": "important",
+   "css": "#t{padding-top:env(nope, 13px) !important;padding-top:1px}",
+   "read": "padding-top",
+   "expect": "13px"
+  },
+  {
+   "name": "height",
+   "css": "#t{height:calc(100vh - env(safe-area-inset-bottom))}",
+   "read": "height",
+   "expect": "600px"
+  },
+  {
+   "name": "fixed-card",
+   "css": "#t{position:fixed;width:100px;height:50px;inset-inline-end:max(3vw, var(--e));bottom:max(3vw, env(safe-area-inset-bottom))}html{--e:env(safe-area-inset-right, 80px)}",
+   "read": "rect",
+   "expect": "676,517,100,59"
+  },
+  {
+   "name": "inline",
+   "css": "",
+   "read": "padding-top",
+   "inline": "padding-top:env(nope, 14px)",
+   "expect": "14px"
+  },
+  {
+   "name": "name-safe-area-inset-top",
+   "css": "#t{padding-top:env(safe-area-inset-top, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-safe-area-inset-right",
+   "css": "#t{padding-top:env(safe-area-inset-right, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-safe-area-inset-bottom",
+   "css": "#t{padding-top:env(safe-area-inset-bottom, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-safe-area-inset-left",
+   "css": "#t{padding-top:env(safe-area-inset-left, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-safe-area-max-inset-top",
+   "css": "#t{padding-top:env(safe-area-max-inset-top, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-safe-area-max-inset-right",
+   "css": "#t{padding-top:env(safe-area-max-inset-right, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-safe-area-max-inset-bottom",
+   "css": "#t{padding-top:env(safe-area-max-inset-bottom, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-safe-area-max-inset-left",
+   "css": "#t{padding-top:env(safe-area-max-inset-left, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-titlebar-area-x",
+   "css": "#t{padding-top:env(titlebar-area-x, 77px)}",
+   "read": "padding-top",
+   "expect": "77px"
+  },
+  {
+   "name": "name-titlebar-area-y",
+   "css": "#t{padding-top:env(titlebar-area-y, 77px)}",
+   "read": "padding-top",
+   "expect": "77px"
+  },
+  {
+   "name": "name-titlebar-area-width",
+   "css": "#t{padding-top:env(titlebar-area-width, 77px)}",
+   "read": "padding-top",
+   "expect": "77px"
+  },
+  {
+   "name": "name-titlebar-area-height",
+   "css": "#t{padding-top:env(titlebar-area-height, 77px)}",
+   "read": "padding-top",
+   "expect": "77px"
+  },
+  {
+   "name": "name-keyboard-inset-top",
+   "css": "#t{padding-top:env(keyboard-inset-top, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-keyboard-inset-right",
+   "css": "#t{padding-top:env(keyboard-inset-right, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-keyboard-inset-bottom",
+   "css": "#t{padding-top:env(keyboard-inset-bottom, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-keyboard-inset-left",
+   "css": "#t{padding-top:env(keyboard-inset-left, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-keyboard-inset-width",
+   "css": "#t{padding-top:env(keyboard-inset-width, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-keyboard-inset-height",
+   "css": "#t{padding-top:env(keyboard-inset-height, 77px)}",
+   "read": "padding-top",
+   "expect": "0px"
+  },
+  {
+   "name": "name-preferred-text-scale",
+   "css": "#t{padding-top:calc(10px * env(preferred-text-scale, 7))}",
+   "read": "padding-top",
+   "expect": "10px"
+  },
+  {
+   "name": "supports",
+   "css": "@supports (padding: env(safe-area-inset-top)){#t{padding-top:11px}}",
+   "read": "padding-top",
+   "expect": "11px"
+  },
+  {
+   "name": "supports-max",
+   "css": "@supports (padding: max(0px, env(safe-area-inset-top))){#t{padding-top:11px}}",
+   "read": "padding-top",
+   "expect": "11px"
+  },
+  {
+   "name": "supports-unknown",
+   "css": "@supports (padding: env(nope)){#t{padding-top:11px}}",
+   "read": "padding-top",
+   "expect": "11px"
+  },
+  {
+   "name": "supports-display",
+   "css": "@supports (display: env(nope)){#t{padding-top:11px}}",
+   "read": "padding-top",
+   "expect": "11px"
+  },
+  {
+   "name": "supports-constant",
+   "css": "@supports (padding: constant(safe-area-inset-top)){#t{padding-top:11px}}",
+   "read": "padding-top",
+   "expect": "9px"
+  },
+  {
+   "name": "viewport-fit-cover",
+   "css": "#t{padding-top:env(safe-area-inset-top, 20px)}",
+   "read": "padding-top",
+   "head": "<meta name=\"viewport\" content=\"width=device-width, viewport-fit=cover\">",
+   "expect": "0px"
+  },
+  {
+   "name": "viewport-fit-cover-body",
+   "css": "body{padding-top:env(safe-area-inset-top)}",
+   "read": "rect",
+   "head": "<meta name=\"viewport\" content=\"width=device-width, viewport-fit=cover\">",
+   "expect": "0,0,800,9"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

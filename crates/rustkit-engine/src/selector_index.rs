@@ -857,11 +857,29 @@ impl Drop for WalkFocusScope {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SIBLING_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Earlier siblings this thread's selector matching has walked to or read so far (tests).
+#[cfg(test)]
+pub(crate) fn sibling_steps_for_test() -> usize {
+    SIBLING_STEPS.with(std::cell::Cell::get)
+}
+
+#[inline]
+fn count_sibling_steps(_n: usize) {
+    #[cfg(test)]
+    SIBLING_STEPS.with(|s| s.set(s.get() + _n));
+}
+
 /// The element sibling right before `node` in the DOM tree. Selectors read
 /// the DOM tree, so a host's light children are siblings as they stand in it.
 pub(crate) fn previous_element_sibling(node: &Rc<Node>) -> Option<Rc<Node>> {
     let mut at = node.previous_sibling();
     while let Some(n) = at {
+        count_sibling_steps(1);
         if n.is_element() {
             return Some(n);
         }
@@ -874,6 +892,7 @@ pub(crate) fn previous_element_sibling(node: &Rc<Node>) -> Option<Rc<Node>> {
 /// tests once a descendant or child step has moved it up to an ancestor
 /// (`.ctrl:checked + .icon .off`), with the live checkedness of the scope.
 pub(crate) fn dom_sibling_key(node: &Rc<Node>) -> Option<SiblingKey> {
+    count_sibling_steps(1);
     let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
         return None;
     };
@@ -1252,6 +1271,7 @@ pub(crate) fn chain_ancestor_node(node: &Rc<Node>, idx: usize, key: &AncestorKey
 /// takes some of them), so their positions need not be the DOM's: none.
 pub(crate) fn chain_sibling_node(node: &Rc<Node>, idx: usize, key: &SiblingKey) -> Option<Rc<Node>> {
     let parent = node.parent().filter(|p| p.shadow_root().is_none())?;
+    count_sibling_steps(idx + 1);
     let sibling = parent.children().into_iter().filter(|c| c.is_element()).nth(idx)?;
     sibling.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(&key.0)).then_some(sibling)
 }

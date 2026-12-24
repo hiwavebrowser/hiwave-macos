@@ -47,6 +47,10 @@ pub(crate) fn cors_request(mut request: Request, credentials: CredentialsMode) -
 /// ([`rustkit_http::origin_after_redirect`]). A response that stayed in the document's origin all the way
 /// needs no check.
 pub(crate) fn check(document: Option<&Url>, response: &Response, credentials: CredentialsMode) -> Result<(), String> {
+    // A `data:` script has no server to allow it (Fetch, scheme fetch). A redirect never leads to one.
+    if response.url.scheme() == "data" && response.redirect_chain.is_empty() {
+        return Ok(());
+    }
     let Some(document) = document else {
         return Err("no document origin".into());
     };
@@ -84,6 +88,13 @@ pub(crate) fn check(document: Option<&Url>, response: &Response, credentials: Cr
         }
     }
     Ok(())
+}
+
+/// Whether `response` may be matched against `integrity` metadata: it is of `document`'s origin all the way, a
+/// `data:` URL, or one the CORS check allowed (`cors`).
+pub(crate) fn integrity_eligible(document: Option<&Url>, response: &Response, cors: bool) -> bool {
+    cors || (response.url.scheme() == "data" && response.redirect_chain.is_empty())
+        || !crate::script_error_detail::of_response(document, response)
 }
 
 #[cfg(test)]

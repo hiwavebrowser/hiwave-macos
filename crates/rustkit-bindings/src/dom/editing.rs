@@ -231,7 +231,7 @@ pub(crate) fn install(
                 // Script reads the new value; the engine paints it from the
                 // (shared) edit state, so no value write is queued: one
                 // would reset the state and drop its undo history.
-                h.borrow_mut().values.insert(raw, value);
+                h.borrow_mut().sync_value(raw, value);
                 l.borrow_mut().push(control_record(raw, None));
                 super::note_mutation(&m, DomDirty::Layout, MutationKind::FormValue, || {
                     format!("{}#edit", node.tag_name().unwrap_or(""))

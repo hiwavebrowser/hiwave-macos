@@ -592,6 +592,16 @@
                     </label>
                 </div>
             </div>
+
+            <div class="setting-row" style="flex-direction: column; align-items: flex-start;">
+                <div class="setting-label" style="margin-bottom: 0.75rem;">
+                    <strong>Sites allowed to show ads</strong>
+                    <span>The shield blocks nothing on these sites. Add one from the shield button.</span>
+                </div>
+                <div id="shieldExceptions" class="blocklist-container">
+                    <!-- Rendered by JS -->
+                </div>
+            </div>
         </div>
 
         <!-- Focus Mode -->
@@ -919,7 +929,7 @@
 
         <!-- Footer -->
         <div class="footer">
-            <span class="version">HiWave v0.1.0</span>
+            <span class="version">HiWave {{HIWAVE_VERSION}}</span>
             <div class="btn-group">
                 <button class="btn btn-secondary" id="saveBtn">Save Settings</button>
                 <button class="btn btn-primary" id="closeBtn">Close</button>
@@ -1050,7 +1060,38 @@
             elements.autoShelfDays.value = settings.auto_shelf_days || 0;
             elements.newTabUrl.value = settings.new_tab_url || '';
             elements.shieldEnabled.checked = settings.shield_enabled !== false;
+            renderShieldExceptions(settings.shield_site_exceptions || []);
             elements.persistCookies.checked = settings.persist_cookies !== false;
+        }
+
+        // Per-site shield exceptions. Built with textContent: a site comes from a page's URL.
+        function renderShieldExceptions(sites) {
+            const list = document.getElementById('shieldExceptions');
+            if (!list) return;
+            list.textContent = '';
+            if (!sites || sites.length === 0) {
+                const empty = document.createElement('span');
+                empty.className = 'blocklist-empty';
+                empty.textContent = 'No sites allowed';
+                list.appendChild(empty);
+                return;
+            }
+            sites.forEach(site => {
+                const item = document.createElement('div');
+                item.className = 'blocklist-item';
+                const name = document.createElement('span');
+                name.textContent = site;
+                const remove = document.createElement('button');
+                remove.className = 'remove-btn';
+                remove.title = 'Block on this site again';
+                remove.textContent = '\u00d7';
+                remove.addEventListener('click', () => {
+                    sendIpc('set_shield_site_exception', { site, allowed: false });
+                });
+                item.appendChild(name);
+                item.appendChild(remove);
+                list.appendChild(item);
+            });
         }
 
         // Focus mode config state
@@ -1190,6 +1231,8 @@
                 auto_shelf_days: parseInt(elements.autoShelfDays.value) || null,
                 new_tab_url: elements.newTabUrl.value,
                 shield_enabled: elements.shieldEnabled.checked,
+                // Edited from the shield button and the list above; the app keeps its own copy.
+                shield_site_exceptions: currentSettings.shield_site_exceptions || [],
                 persist_cookies: elements.persistCookies.checked,
                 focus_duration_minutes: currentSettings.focus_duration_minutes || 25,
                 focus_break_minutes: currentSettings.focus_break_minutes || 5,
@@ -1753,6 +1796,12 @@
                 case 'focus_config_error':
                     showResult(elements.backupStatus, data, '', 'Focus settings not saved');
                     loadFocusConfig();
+                    break;
+
+                case 'shield_exceptions_updated':
+                    if (Array.isArray(data.exceptions)) {
+                        renderShieldExceptions(data.exceptions);
+                    }
                     break;
 
                 case 'focus_blocklist_updated':
