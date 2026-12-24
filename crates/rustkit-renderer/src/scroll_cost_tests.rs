@@ -14,7 +14,7 @@ const VIEW_W: u32 = 1024;
 const VIEW_H: u32 = 768;
 const ROW_H: f32 = 20.0;
 
-struct Gpu {
+pub(super) struct Gpu {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     adapter: String,
@@ -22,7 +22,7 @@ struct Gpu {
 }
 
 /// One device per test (the renderer's tests share no GPU state).
-fn gpu() -> Option<Gpu> {
+pub(super) fn gpu() -> Option<Gpu> {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
         ..Default::default()
@@ -54,7 +54,7 @@ fn gpu() -> Option<Gpu> {
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-fn renderer(gpu: &Gpu) -> Renderer {
+pub(super) fn renderer(gpu: &Gpu) -> Renderer {
     let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
     r.set_viewport_size(VIEW_W, VIEW_H);
     r
@@ -224,7 +224,7 @@ fn upload_images(r: &mut Renderer) {
 }
 
 /// The frame's pixels (BGRA).
-fn draw(gpu: &Gpu, r: &mut Renderer, list: &[DisplayCommand], scroll: (f32, f32)) -> Vec<u8> {
+pub(super) fn draw(gpu: &Gpu, r: &mut Renderer, list: &[DisplayCommand], scroll: (f32, f32)) -> Vec<u8> {
     let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
     r.set_scroll_offset(scroll);
     r.execute(list, &view).expect("execute");

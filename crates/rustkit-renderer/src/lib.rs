@@ -76,6 +76,8 @@ mod rounded_clip_stretch_tests;
 #[cfg(test)]
 mod scroll_cost_tests;
 #[cfg(test)]
+mod path_cost_tests;
+#[cfg(test)]
 mod image_update_tests;
 #[cfg(test)]
 mod image_repeat_frame_tests;

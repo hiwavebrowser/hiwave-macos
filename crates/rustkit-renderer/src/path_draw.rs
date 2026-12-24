@@ -76,6 +76,7 @@ impl Renderer {
                 })
                 .collect(),
         };
+        self.stats.path_band_tests += bands.len() as u64;
         for piece in pieces.iter() {
             let (px, py) = ((left + piece.x) as f32, (top + piece.y) as f32);
             let (x0, y0) = (px.max(seen[0]), py.max(seen[1]));
@@ -100,6 +101,7 @@ impl Renderer {
                 }
                 PathPaint::Bands { .. } => {
                     for (polygon, b) in &bands {
+                        self.stats.path_band_tests += 1;
                         if b[0] >= x1 || b[2] <= x0 || b[1] >= y1 || b[3] <= y0 {
                             continue;
                         }

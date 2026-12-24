@@ -97,6 +97,10 @@ pub(crate) struct Work {
     pub texels: u64,
     /// What it cost, in the units of `WORK_PER_FRAME`.
     pub spent: u64,
+    /// Rows and tiles gone through, of every size tried.
+    pub steps: u64,
+    /// Pieces handed out, for new masks and kept ones.
+    pub pieces: u64,
 }
 
 pub(crate) struct PathMasks {
@@ -190,6 +194,7 @@ impl PathMasks {
         if let Some(mask) = self.masks.get_mut(&key) {
             if !(mask.rough && saved == WORK_SAVED) {
                 mask.used = frame;
+                self.work.pieces += mask.pieces.len() as u64;
                 return Some(((px, py), mask.pieces.clone()));
             }
             self.forget(&key);
@@ -211,7 +216,9 @@ impl PathMasks {
         self.work.spent += raster.work;
         self.work.rasterized += 1;
         self.work.texels += raster.texels;
+        self.work.steps += raster.steps;
         let pieces = self.keep(key, raster);
+        self.work.pieces += pieces.len() as u64;
         Some(((px, py), pieces))
     }
 
@@ -290,6 +297,8 @@ struct Raster {
     /// Texels worked out one by one.
     texels: u64,
     work: u64,
+    /// See [`Work::steps`].
+    steps: u64,
 }
 
 const TEXTURED: Option<(u16, u16)> = Some((0, 0));
@@ -440,6 +449,7 @@ fn rasterize(
     let (mut scale, mut lines_at) = (1, 1);
     // Cutting the curves and sorting.
     let mut spent = 16 * count;
+    let mut steps = 0;
     let (grid, texels) = loop {
         let of_lines = of_row * (rows / u64::from(scale) + 2 * count);
         if spent + of_lines <= allowed || scale == ROUGHEST {
@@ -451,6 +461,7 @@ fn rasterize(
             let side = if small { CELL } else { TILE };
             let grid = Grid::new(w.div_ceil(scale as usize), h.div_ceil(scale as usize), side as usize, &lines, &level);
             let texels = grid.texels();
+            steps += grid.crossed.len() as u64;
             spent += 2 * count + grid.crossed.len() as u64;
             if spent + of_lines + of_texel * texels <= allowed || scale == ROUGHEST {
                 spent += of_lines + of_texel * texels;
@@ -460,8 +471,9 @@ fn rasterize(
         scale *= 2;
     };
     let corner = (i32::try_from(area[0]).ok()?, i32::try_from(area[1]).ok()?);
-    let (pieces, coverage) = fill(&grid, &lines, rule, shape.even_odd(), corner, scale, small);
-    Some(Raster { pieces, coverage, small, rough: scale > 1, texels, work: spent })
+    let (pieces, coverage, rows) = fill(&grid, &lines, rule, shape.even_odd(), corner, scale, small);
+    steps += rows + grid.crossed.len() as u64;
+    Some(Raster { pieces, coverage, small, rough: scale > 1, texels, work: spent, steps })
 }
 
 /// The mask's tiles, and which of them a line crosses. The outline is closed, so all of any other tile has the
@@ -514,7 +526,7 @@ impl Grid {
     }
 }
 
-/// The pieces of the mask and their coverage. `corner` is the pixel the grid starts at.
+/// The pieces of the mask, their coverage and the rows gone through. `corner` is the pixel the grid starts at.
 fn fill(
     grid: &Grid,
     lines: &[Line],
@@ -523,10 +535,11 @@ fn fill(
     corner: (i32, i32),
     scale: u32,
     small: bool,
-) -> (Vec<Piece>, Vec<u8>) {
+) -> (Vec<Piece>, Vec<u8>, u64) {
     let (w, side) = (grid.w, grid.side);
     let mut pieces: Vec<Piece> = Vec::new();
     let mut coverage = Vec::new();
+    let mut rows = 0;
     // A row of tiles; only the crossed ones are written.
     let mut strip = vec![0u8; w * side];
     let mut whole = vec![false; grid.across];
@@ -544,6 +557,7 @@ fn fill(
             }
         }
         for y in 0..high {
+            rows += 1;
             let at = (top + y) as f64;
             live.retain(|l| l.y1 > at);
             while next < lines.len() && lines[next].y0 < at + 1.0 {
@@ -601,7 +615,7 @@ fn fill(
             }
         }
     }
-    (pieces, coverage)
+    (pieces, coverage, rows)
 }
 
 /// A curve (3 or 4 points) as lines. The steps are Chrome's for the rule, so a flat stretch lands on the same
@@ -1032,7 +1046,7 @@ mod tests {
             for (rule, even_odd) in [(Rule::Samples, false), (Rule::Samples, true), (Rule::Exact, false), (Rule::Exact, true)] {
                 let some = fill(&grid, &lines, rule, even_odd, (0, 0), 1, false);
                 let all = fill(&every, &lines, rule, even_odd, (0, 0), 1, false);
-                assert!(some == all, "round {round}, {w}x{h}, even-odd {even_odd}, samples {}", rule == Rule::Samples);
+                assert!((&some.0, &some.1) == (&all.0, &all.1), "round {round}, {w}x{h}, even-odd {even_odd}, samples {}", rule == Rule::Samples);
             }
         }
     }
@@ -1071,6 +1085,63 @@ mod tests {
             assert!(masks.mask(&icon(3), [1.0, 0.0, 0.0, 1.0, bad, 0.0], VIEW).is_none());
             masks.mask(&icon(3), [bad, 0.0, 0.0, 1.0, 0.0, 0.0], VIEW);
         }
+    }
+
+    /// Two specks `long` px apart, in one outline a hundredth of a pixel thick.
+    fn specks(long: f32, across: bool, i: usize) -> PathShape {
+        let speck = |at: f32| {
+            let turn = |(x, y): (f32, f32)| if across { (y, x) } else { (x, y) };
+            [(0.0, at), (0.01, at), (0.01, at + 1.0 + i as f32), (0.0, at + 1.0)].map(|p| Segment::Line(turn(p))).to_vec()
+        };
+        PathShape::new(vec![speck(0.0), speck(long)], false, false).expect("a shape")
+    }
+
+    #[test]
+    fn a_long_thin_outline_costs_what_is_near_the_viewport() {
+        // The rows and tiles of the window, and those of its smaller sizes.
+        let most = 5_000;
+        for long in [2e6, 2.6e8] {
+            for across in [false, true] {
+                let mut masks = PathMasks::default();
+                masks.mask(&specks(long, across, 0), PLAIN, VIEW);
+                let steps = masks.work.steps;
+                assert!(steps <= most, "{long} px, across {across}: {steps} rows and tiles");
+                // Many of them, with nothing left to spend.
+                masks.begin_frame();
+                masks.saved = 0;
+                (0..200).for_each(|i| drop(masks.mask(&specks(long, across, i), PLAIN, VIEW)));
+                assert_eq!(masks.work.rasterized, 200);
+                let Work { steps, spent, .. } = masks.work;
+                assert!(steps <= 200 * most && steps <= spent, "{long} px, across {across}: {steps} for {spent} units");
+            }
+        }
+    }
+
+    /// Bars with slanted sides over all of a `w` x `h` box, one every 12 px: every tile has an edge.
+    fn bars(w: f32, h: f32) -> PathShape {
+        let n = (w / 12.0) as usize;
+        polygon(&(0..n).flat_map(|i| [(i as f32 * 12.0, 0.0), (i as f32 * 12.0 + 6.5, h)]).chain([(w, 0.0)]).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_pieces_of_a_frame_are_bounded_however_often_an_outline_is_drawn() {
+        let mut masks = PathMasks::default();
+        let shape = bars(800.0, 600.0);
+        let copy = |i: usize| [1.0, 0.0, 0.0, 1.0, (i % 7) as f32, (i % 5) as f32];
+        for frame in 0..3 {
+            masks.begin_frame();
+            masks.uploads.clear();
+            (0..2_000).for_each(|i| assert!(masks.mask(&shape, copy(i), VIEW).is_some()));
+            let pieces = masks.work.pieces;
+            assert!(pieces <= 1_500_000, "frame {frame}: {pieces} pieces");
+        }
+    }
+
+    #[test]
+    fn an_outline_the_atlas_has_no_room_for_is_not_a_piece_a_pixel() {
+        let mut masks = PathMasks::default();
+        let (_, pieces) = masks.mask(&bars(3000.0, 1400.0), PLAIN, (3000, 1400)).expect("drawn");
+        assert!(pieces.len() <= 1 << 16, "{} pieces", pieces.len());
     }
 
     #[test]
