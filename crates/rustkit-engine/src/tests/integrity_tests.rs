@@ -174,7 +174,7 @@ fn module_page(html: &str) -> String {
     read(
         &mut engine,
         view,
-        "[self].concat(frames.length ? [frames[0]] : []).map(function (w) { return w.ran.join() + ' ' + w.log.sort().join(); }).join(' | ')",
+        "[self].concat(Array.from(document.querySelectorAll('iframe'), function (f) { return f.contentWindow; })).map(function (w) { return w.ran.join() + ' ' + w.log.sort().join(); }).join(' | ')",
     )
 }
 
