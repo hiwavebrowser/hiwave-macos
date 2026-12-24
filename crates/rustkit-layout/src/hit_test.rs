@@ -347,10 +347,9 @@ impl LayoutBox {
         0
     }
 
-    /// Whether this box clips what it holds for stacking purposes: an overflow clip (not on `body` or
-    /// `html`, whose overflow goes to the viewport while the root's is visible), a `clip` rectangle or a
-    /// `clip-path`. A stacking context does not take positioned boxes out from under such a box: they
-    /// keep its clip.
+    /// Whether this box clips what it holds: an overflow clip (not on `body` or `html`, whose overflow goes
+    /// to the viewport while the root's is visible), a `clip` rectangle or a `clip-path`. A stacking context
+    /// orders the positioned boxes under an overflow clip too, with that clip (`held_clips`).
     pub(crate) fn clips_for_stacking(&self) -> bool {
         use rustkit_css::Overflow;
         let overflow = (self.style.overflow_x != Overflow::Visible || self.style.overflow_y != Overflow::Visible)
@@ -910,9 +909,9 @@ impl LayoutBox {
         } else {
             (escaped.0 + scroll.0, escaped.1 + scroll.1)
         };
-        // The boxes between a lifted box and this one neither move nor clip what they hold (the walk
-        // stops at those), so the point is theirs as it is here; with no scroll escaped, a box among them
-        // that holds nothing outside itself and misses the point rules out every box under it.
+        // The boxes between a lifted box and this one do not move what they hold, a scrolled clipping box
+        // apart (`StackOrder::scan`), so the point is theirs as it is here; with no scroll escaped, a box
+        // among them that holds nothing outside itself and misses the point rules out every box under it.
         // Each entry's own bounds rule it out too, before its box is read: the point is the entry's own
         // here (no scroll escaped), and a box with bounds neither moves nor holds anything outside them.
         let order = self.stack_order_kept(lifts, reached);
