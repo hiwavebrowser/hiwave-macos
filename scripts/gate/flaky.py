@@ -22,6 +22,7 @@ from pathlib import Path
 import parse
 
 LIST = Path(__file__).resolve().parent / "known-flaky.txt"
+SUITE_FAILED = re.compile(r"^(?:test result: FAILED|error: (?:test failed|could not compile))", re.M)
 ANY_RESULT = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed;")
 ROW = re.compile(r"^[A-Z][A-Z0-9.-]+$")
 RECUR_K, RECUR_N = 3, 5
@@ -130,6 +131,12 @@ def rerun(ctx, name: str, args: str, known: dict | None = None, timeout_s: int =
                 % (name, t, known[t], n, RECUR_N))
     _sidecar(ctx, name).write_text(json.dumps({"recovered": failed}) + "\n")
     return True
+
+
+def suite_failed(ctx, name: str) -> bool:
+    """The suite's log ends in a failure its reruns did not clear: its passes are no count to hold to a floor."""
+    side = _sidecar(ctx, name)
+    return not (side is not None and side.exists()) and bool(SUITE_FAILED.search(ctx.logtext(name)))
 
 
 def count_passed(ctx, name: str) -> int:

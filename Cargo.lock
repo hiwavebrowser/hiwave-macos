@@ -2573,6 +2573,7 @@ dependencies = [
  "dirs",
  "hiwave-analytics",
  "hiwave-core",
+ "hiwave-crash",
  "hiwave-profile",
  "hiwave-shell",
  "hiwave-shield",
@@ -2613,6 +2614,18 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "hiwave-crash"
+version = "1.7.0"
+dependencies = [
+ "libc",
+ "log",
+ "tempfile",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -5324,10 +5337,14 @@ dependencies = [
 name = "rustkit-codecs"
 version = "0.1.0"
 dependencies = [
+ "core-foundation 0.9.4",
+ "core-graphics 0.23.2",
+ "foreign-types-shared",
  "gif",
  "image-webp",
  "jpeg-decoder",
  "png",
+ "serde_json",
  "thiserror 1.0.69",
  "tracing-subscriber",
 ]
@@ -5599,6 +5616,7 @@ dependencies = [
  "http",
  "mime",
  "mime_guess",
+ "rustkit-codecs",
  "rustkit-common",
  "rustkit-http",
  "serde",

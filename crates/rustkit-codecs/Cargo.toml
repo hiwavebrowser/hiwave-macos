@@ -15,7 +15,14 @@ jpeg-decoder = "0.3"
 gif = "0.13"
 image-webp = "0.2"
 
+# AVIF through the system's ImageIO (src/avif.rs); the versions rustkit-text already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.9"
+core-graphics = "0.23"
+foreign-types-shared = "0.3"
+
 [dev-dependencies]
+serde_json = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 

@@ -144,6 +144,17 @@ def suite_cmds(crates: set, m: dict, metadata: dict | None) -> list[dict]:
     return [s for s in out if s["args"] or s["window_args"]]
 
 
+def window_tests(wt: Path, m: dict | None = None) -> list[tuple[str, str, list[str]]]:
+    """[(crate, cargo args, test names)]: every test that opens a real window (`window_tests` in paths.toml), by its file."""
+    out = []
+    for crate, conf in ((m or load()).get("crate") or {}).items():
+        if conf.get("window_tests"):
+            names = sorted(p.stem for p in (wt / "crates" / crate / "tests").glob(conf["window_tests"] + ".rs"))
+            feats = " --features " + ",".join(conf["features"]) if conf.get("features") else ""
+            out.append((crate, "test -p %s%s %s" % (crate, feats, " ".join("--test %s" % t for t in names)), names))
+    return out
+
+
 def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | None = None) -> dict:
     m = m or load()
     stages, why, touched, workspace, owned = set(), {}, set(), False, set()
