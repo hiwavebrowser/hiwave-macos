@@ -780,6 +780,43 @@ mod tests {
     }
 
     #[test]
+    fn large_paths_whose_scale_changes_every_frame_are_held_to_the_budget() {
+        let mut masks = PathMasks::default();
+        // 20 stars, each with a box of two viewports.
+        let points = |i: usize| -> Vec<(f32, f32)> {
+            (0..40)
+                .map(|k| {
+                    let (angle, r) = ((k * 9 + i) as f32 * std::f32::consts::PI / 180.0, if k % 2 == 0 { 0.5 } else { 0.35 });
+                    ((0.5 + r * angle.cos()) * 1200.0, (0.5 + r * angle.sin()) * 800.0)
+                })
+                .collect()
+        };
+        let stars: Vec<PathShape> = (0..20).map(|i| polygon(&points(i))).collect();
+        let (mut spent, mut texels) = (Vec::new(), Vec::new());
+        for frame in 0..30 {
+            masks.begin_frame();
+            masks.uploads.clear();
+            for star in &stars {
+                let scale = 1.0 + frame as f32 / 100.0;
+                let (at, pieces) = masks.mask(star, [scale, 0.0, 0.0, scale, 0.0, 0.0], VIEW).expect("drawn");
+                let middle = ((600.0 * scale) as i32 - at.0, (400.0 * scale) as i32 - at.1);
+                assert_eq!(coverage(&masks, &pieces, middle.0, middle.1), 255, "frame {frame}");
+            }
+            assert_eq!(masks.work.rasterized, 20);
+            assert!(5 * masks.work.texels <= masks.work.spent, "every texel is charged");
+            // Far fewer than the pixels of the boxes.
+            assert!(masks.work.texels < 20 * 2 * 800 * 600 / 2, "{} texels", masks.work.texels);
+            spent.push(masks.work.spent);
+            texels.push(masks.work.texels);
+        }
+        let most = WORK_PER_FRAME + 20 * WORK_FLOOR;
+        let total: u64 = spent.iter().sum();
+        assert!(total <= WORK_SAVED + 30 * most, "{spent:?}");
+        assert!(spent[20..].iter().all(|s| *s <= most), "{spent:?}");
+        assert!(texels[20..].iter().all(|t| *t <= most / 5), "{texels:?}");
+    }
+
+    #[test]
     fn huge_coordinates_and_huge_outlines_are_bounded() {
         let mut masks = PathMasks::default();
         // The viewport is well inside this: one colour, whatever its size.
