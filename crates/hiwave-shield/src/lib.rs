@@ -310,9 +310,9 @@ impl AdBlocker {
                 }
             }
             Err(e) => {
-                // Host only, and not the error's text, which may quote the URL.
+                // Not the site, and not the error's text, which may quote the URL.
                 let _ = e;
-                log::warn!("Failed to create request for {}", url.host_str().unwrap_or("-"));
+                log::warn!("Failed to create a request to check against the filter lists");
                 None
             }
         }
