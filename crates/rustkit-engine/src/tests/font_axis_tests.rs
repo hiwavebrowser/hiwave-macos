@@ -1,9 +1,9 @@
 use super::*;
+use crate::web_font_tests::test_engine;
 
 /// `(outer style, inner style, text, width, [variation settings, stretch, optical sizing])`: what
 /// Chrome 148 draws and `getComputedStyle` reads for 20px text in `VarProbe.ttf`, whose glyphs each
 /// follow one axis (`w` wght, `d` wdth, `s` slnt, `i` ital, `o` opsz, `g` GRAD).
-#[cfg(target_os = "macos")]
 #[rustfmt::skip]
 const CHROME: &[(&str, &str, &str, f32, [&str; 3])] = &[
     ("font-family:RS", "", "wdsiogx", 141.20, ["normal", "100%", "auto"]),
@@ -79,7 +79,6 @@ const CHROME: &[(&str, &str, &str, f32, [&str; 3])] = &[
 ];
 
 /// The faces the cases name. `Pair` is a condensed Ahem (every glyph 1em) and a wide VarProbe.
-#[cfg(target_os = "macos")]
 const FACES: &str = r#"
     @font-face { font-family: Ahem; src: url(AHEM) }
     @font-face { font-family: N; src: url(VAR) }
@@ -94,8 +93,11 @@ const FACES: &str = r#"
 /// `font-variation-settings`, `font-stretch` and `font-optical-sizing` move a variable font's axes,
 /// and read back, as in Chrome 148.
 #[test]
-#[cfg(target_os = "macos")]
 fn font_axes_stand_where_chrome_puts_them() {
+    // Compiled everywhere; only the macOS faces have axes to set.
+    if !cfg!(target_os = "macos") {
+        return;
+    }
     use base64::Engine as _;
     let uri = |font: &[u8]| format!("data:font/ttf;base64,{}", base64::engine::general_purpose::STANDARD.encode(font));
     let faces = FACES
@@ -146,34 +148,4 @@ fn font_axes_stand_where_chrome_puts_them() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// Paint draws the axes layout measured: two widths of one file and size are two glyphs.
-#[test]
-#[cfg(target_os = "macos")]
-fn an_axis_setting_reaches_the_drawn_glyph() {
-    use rustkit_text::webfonts::{install, WebFontFace};
-    let face = WebFontFace {
-        family: "AxisDraw".into(),
-        weight: 400,
-        weights: None,
-        stretches: None,
-        variations: Vec::new(),
-        italic: false,
-        data: std::sync::Arc::new(include_bytes!("../../../rustkit-text/tests/fixtures/VarProbe.ttf").to_vec()),
-        unicode_range: Vec::new(),
-    };
-    assert_eq!(install("axis-draw", &[face]), 1);
-    let drawn = |settings: &str| {
-        let mut style = ComputedStyle::new();
-        style.set_font_families("AxisDraw");
-        let variations = rustkit_css::font_options::parse_font_variation_settings(settings).expect("valid");
-        style.update_font_options(|o| o.variations = variations);
-        let glyph = rustkit_text::macos::GlyphRasterizer::with_style(&style.font_family, 100.0, 400, false)
-            .rasterize_char('d', 0.0)
-            .expect("draws");
-        glyph.1 as i64
-    };
-    let (plain, narrow, wide) = (drawn("normal"), drawn("'wdth' 50"), drawn("'wdth' 200"));
-    assert!(((plain - narrow) - 50).abs() <= 1 && ((wide - plain) - 100).abs() <= 1, "{narrow} {plain} {wide}");
 }

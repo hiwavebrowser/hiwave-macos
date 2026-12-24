@@ -111,6 +111,7 @@ fn chain(family: &str) -> crate::text::FontFamilyChain {
     crate::text::FontFamilyChain {
         primary: family.into(),
         fallbacks: vec![],
+        options: None,
     }
 }
 

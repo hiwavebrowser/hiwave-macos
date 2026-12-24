@@ -1583,7 +1583,7 @@ mod tests {
             "icons",
             &[WebFontFace { unicode_range: parse_unicode_range("U+E000-F8FF"), ..ahem_face("WebfontsTestIcons", 400, false) }],
         );
-        assert!(lookup("WebfontsTestIcons", 400, false).is_some());
+        assert!(lookup("WebfontsTestIcons", &FaceRequest::new(400, false), 16.0).is_some());
     }
 
     #[test]
@@ -1598,7 +1598,7 @@ mod tests {
     fn a_family_nobody_declared_does_not_resolve() {
         let _slot = slot_guard();
         install("t2", &[ahem_face("WebfontsTestOther", 400, false)]);
-        assert!(lookup("WebfontsTestNeverDeclared", 400, false).is_none());
+        assert!(lookup("WebfontsTestNeverDeclared", &FaceRequest::new(400, false), 16.0).is_none());
         assert!(!is_installed("Helvetica"), "system fonts are not web fonts");
     }
 
@@ -1805,6 +1805,26 @@ mod tests {
         };
         let (regular, bold) = (width(400), width(700));
         assert!((bold - regular - 30).abs() <= 1, "400 draws {regular}px, 700 draws {bold}px");
+        clear();
+    }
+
+    /// Paint draws the axes layout measured: `d` is 0.5em narrower at wdth 50 and 1em wider at 200.
+    #[test]
+    fn a_variable_face_is_drawn_at_the_settings_asked_for() {
+        use rustkit_css::font_options::{parse_font_variation_settings, FontOptions};
+        let _slot = slot_guard();
+        let var = include_bytes!("../tests/fixtures/VarProbe.ttf");
+        assert_eq!(install("var-settings", &[face_from("WebfontsTestVarSet", 400, false, var)]), 1);
+        let width = |settings: &str| {
+            let variations = parse_font_variation_settings(settings).expect("valid");
+            let list = FontOptions { variations, ..Default::default() }.append_to("WebfontsTestVarSet");
+            let drawn = crate::macos::GlyphRasterizer::with_style(&list, 100.0, 400, false)
+                .rasterize_char('d', 0.0)
+                .expect("draws");
+            drawn.1 as i64
+        };
+        let (narrow, plain, wide) = (width("'wdth' 50"), width("normal"), width("'wdth' 200"));
+        assert!((plain - narrow - 50).abs() <= 1 && (wide - plain - 100).abs() <= 1, "{narrow}, {plain}, {wide}");
         clear();
     }
 

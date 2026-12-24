@@ -94,6 +94,20 @@ pub fn parse_font_variation_settings(value: &str) -> Option<Vec<([u8; 4], f32)>>
     Some(settings)
 }
 
+/// Whether `value` is not one the font axis property `name` takes. False for any other property, and
+/// for what only the cascade can tell (`var()`, the CSS-wide keywords).
+pub fn is_invalid(name: &str, value: &str) -> bool {
+    let valid: fn(&str) -> bool = match name {
+        "font-variation-settings" => |v| parse_font_variation_settings(v).is_some(),
+        "font-stretch" => |v| crate::font_stretch_percent(v).is_some(),
+        "font-optical-sizing" => |v| matches!(v, "auto" | "none"),
+        _ => return false,
+    };
+    let lower = value.trim().to_ascii_lowercase();
+    let cascade = matches!(lower.as_str(), "inherit" | "initial" | "unset" | "revert" | "revert-layer");
+    !cascade && !lower.contains("var(") && !valid(if name == "font-variation-settings" { value } else { &lower })
+}
+
 /// The settings as `getComputedStyle` reads them.
 pub fn font_variation_settings_text(settings: &[([u8; 4], f32)]) -> String {
     if settings.is_empty() {
@@ -187,6 +201,22 @@ mod tests {
         assert_eq!(parse("\"wght\" 1, \"wght\" 2"), Some(vec![(*b"wght", 2.0)]));
         for bad in ["", "wght 650", "\"wgh\" 1", "\"wght\"", "\"wght\" 1,", "\"wght\" on", "\"wght\" 9px", "\"wght\" 9, normal"] {
             assert_eq!(parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_font_axis_value_can_be_invalid() {
+        for (name, value) in [("font-variation-settings", "wght 900"), ("font-stretch", "-1%"), ("font-optical-sizing", "on")] {
+            assert!(is_invalid(name, value), "{name}: {value}");
+        }
+        for (name, value) in [
+            ("font-variation-settings", "'GRAD' 88"),
+            ("font-variation-settings", "var(--axes)"),
+            ("font-stretch", "Semi-Condensed"),
+            ("font-stretch", "INHERIT"),
+            ("font-weight", "rubbish"),
+        ] {
+            assert!(!is_invalid(name, value), "{name}: {value}");
         }
     }
 

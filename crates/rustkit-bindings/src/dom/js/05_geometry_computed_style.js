@@ -371,6 +371,8 @@
                 // animation or transition) reads the engine's row: the
                 // animation is above the inline text in the cascade.
                 if (slot && N.animated(slot.gen, slot.id, name)) continue;
+                // The published rows are the whole answer: the text may be `initial` or in another order.
+                if (raw && !stale && (name === 'font-variation-settings' || name === 'font-stretch' || name === 'font-optical-sizing')) continue;
                 if (name === 'opacity') {
                     // #861: a plain value is seen at once, as a number in 0..1.
                     // What needs the cascade (`calc()`, `var()`, `inherit`) or
