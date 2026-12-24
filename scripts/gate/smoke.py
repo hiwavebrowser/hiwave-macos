@@ -156,6 +156,12 @@ def held_up(text: str) -> dict[str, str]:
     return out
 
 
+def may_be_settled(open_: dict, crate: str, tests: list, held: dict) -> bool:
+    """Whether Repaired.settle may still forgive these: every one is listed, or gave up waiting for a listed one."""
+    waited = [t for t in tests if (crate, t) not in open_ and (crate, held.get(t)) in open_]
+    return bool(tests) and len(waited) <= HELD_UP_MAX and all((crate, t) in open_ or t in waited for t in tests)
+
+
 class Repaired:
     """repaired_tests.txt for one PR head: the tests whose repair is on develop and not yet in this branch. When they alone
     failed in a suite, each runs again by itself, once unless its line allows more; all pass: the suite is green and the status names them. Tests that gave up waiting for a listed one count with it (held_up)."""
@@ -251,11 +257,14 @@ class Reds:
             self.said.append(step)
             what = "%s: %s" % (step, ", ".join(tests[:5]) + (" and %d more" % (len(tests) - 5) if len(tests) > 5 else "") if tests else "see its log")
             say("RED %s" % what)
-            with open(qdir_of().parent / "red.log", "a") as f:   # GATE_STATE_DIR/red.log
-                f.write("%s RED %s %s\n" % (time.strftime("%F %T"), self.out.name, what))
-            if GROUP:
-                import group
-                group.note_red(GROUP["name"], what)
+            try:   # saying it is extra: a file that cannot be written must not end the check, nor this thread
+                with open(qdir_of().parent / "red.log", "a") as f:   # GATE_STATE_DIR/red.log
+                    f.write("%s RED %s %s\n" % (time.strftime("%F %T"), self.out.name, what))
+                if GROUP:
+                    import group
+                    group.note_red(GROUP["name"], what)
+            except (OSError, ValueError) as e:
+                say("this red is not noted everywhere: %s: %s" % (type(e).__name__, e))
             post(self.sha, "pending", "RED so far: %s; the rest still runs" % ", ".join(self.said), self.a.post)
 
     def watch(self, h: dict, open_: dict) -> None:
@@ -270,7 +279,7 @@ class Reds:
                     continue
                 left.remove(n)
                 tests = failed_tests(text, cargo=False)
-                if m[1] != "0" and not (tests and all((h["crate"], t) in open_ for t in tests)):   # a repaired test runs again by itself first
+                if m[1] != "0" and not may_be_settled(open_, h["crate"], tests, held_up(text)):   # a repaired test runs again by itself first
                     self.say(n, tests)
 
     def end(self) -> None:
@@ -729,7 +738,7 @@ def cover_reason() -> str:
 
 
 class Covered(Exception):
-    """Another program's window is in the way: this is not the PR's failure."""
+    """Another program's window, or a person at the machine, is in the way: this is not the PR's failure."""
 
 
 def clear_test_area(until: float) -> None:
@@ -823,10 +832,10 @@ def window(a) -> int:
             locked = False
             store.lock.rmdir()
     except Covered as e:
-        st["covered"] = st.get("covered", 0) + 1
+        st["covered"], st["seen"] = st.get("covered", 0) + 1, st.get("seen") or "seen before that" in str(e)
         save(out, st)
         if st["covered"] > COVER_TRIES:
-            post(sha, "failure", "held, no check failed: %s (%d times)" % (e, COVER_TRIES), a.post)
+            post(sha, "failure", "held%s: %s (%d times)" % ("" if st["seen"] else ", no check failed", e, COVER_TRIES), a.post)
             return 3
         post(sha, "pending", "waiting: %s" % e, a.post)
         a.pr = st["pr"]
@@ -852,6 +861,7 @@ def window(a) -> int:
 
 
 def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait: float, t0: float) -> int:
+    from runner import hid_idle_s
     sha, failed, timing = st["sha"], [], []
     env = {**os.environ, "CARGO_TARGET_DIR": st["target"], "CARGO_INCREMENTAL": "0"}
     for i, args in enumerate(st.get("window_tests", [])):   # integration tests that open a window, built in the lane
@@ -863,6 +873,16 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
         else:   # here is a display: a test that skips itself for want of one is no pass
             failed += parse.window_test_faults((out / "logs" / ("window-test-%d.log" % i)).read_text(errors="replace"),
                                                re.findall(r"--test (\S+)", args))
+    if failed and (why := cover_reason()):   # one came up while they ran: that is not the PR's failure
+        raise Covered("%s; seen before that: %s" % (why, "; ".join(failed)))
+    if checks and st.get("window_tests") and hid_idle_s() < HID_IDLE_S:   # the driver's own guard asks for 30 s only
+        if failed:   # a result, whoever is at the machine now: said at once, the driver's checks not run
+            post(sha, "failure", "%s; then stopped: the machine is in use" % "; ".join(failed), a.post)
+            return 1
+        try:
+            wait_for(lambda: "HID idle < %d s" % HID_IDLE_S if hid_idle_s() < HID_IDLE_S else "", "machine in use", time.time() + 600)
+        except Deadline as e:
+            raise Covered(str(e)) from None
     rw = out / ("rw-%s" % run_id)   # this run's own dir: an older result.json cannot be read as this run's
     checks, unknown = known_checks(Path(a.wt), checks) if checks else ([], [])
     if unknown:

@@ -235,6 +235,13 @@ def verdict(rc: int, times: str, red: list[str], not_run: list[str]) -> tuple[st
     return ("NEEDS JUDGING" if judge_lines(times) else "GREEN"), red, not_run
 
 
+def window_note(times: str, red: list[str]) -> str:
+    """The words for a run whose window part judged nothing because a system window was in the way, or ""."""
+    if not re.search(r"HELD rw\d+: held: window part not judged", times) or "realwindow" in red:
+        return ""
+    return "window part not judged: a system window covers the test area"
+
+
 def report(run: Path, wt, info: dict, solo: dict) -> str:
     times = last_run_text((run / "times.txt").read_text())
     red, not_run, done = info["red"], info["not_run"], info["result"] in ("GREEN", "NEEDS JUDGING")
@@ -242,11 +249,16 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
              "develop %s against %s (bank %d), %d landings, %s set, %d min" % (
                  info["head"][:9], info["base"][:9], info["good"], len(info["landings"]), "day" if info["day"] else "night",
                  info["wall_s"] // 60), ""]
-    if not done and not red:
+    note = window_note(times, red)
+    if not done and not red and not_run != ["realwindow"]:
         lines += ["The gate stopped before its stages ran:", ""] + \
                  ["- " + l.strip()[:300] for l in times.splitlines() if re.search(r"STOP|PREFLIGHT:", l)] + [""]
     if not_run:
         lines += ["**Did not run: %s.**" % ", ".join(not_run), ""]
+        lines += ["- " + l.strip()[:300] for l in times.splitlines() if "realwindow" in not_run and re.search(r"HELD rw\d", l)] + [""]
+    if note:
+        lines += ["**%s.** %s" % (note[0].upper() + note[1:], "The reds below are of the other stages." if red else
+                                  "Of the other stages, none is red." if not_run == ["realwindow"] else ""), ""]
     crates = suite_crates()
     for name in red:
         lines.append("## RED %s" % name)
@@ -264,7 +276,9 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
         lines.append("")
     judge = judge_lines(times)
     if judge:
-        lines += ["## To judge by hand", "", "Then `tip.py accept %d --by <the comment's URL>` makes this run the next base." % info["number"], ""]
+        lines += ["## To judge by hand", ""]
+        if done:   # accept refuses any other run
+            lines += ["Then `tip.py accept %d --by <the comment's URL>` makes this run the next base." % info["number"], ""]
         lines += ["- " + l for l in judge] + [""]
     lines += ["## Landings", ""] + ["- " + l for l in info["landings"]] + ["", "Run dir: %s" % run.name, ""]
     return "\n".join(lines)
@@ -396,6 +410,8 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
         n = len(judge_lines(times))
         desc = {"RED": "RED: " + ", ".join(info["red"]), "GREEN": "GREEN against " + base[:9], "NEEDS JUDGING": "NEEDS JUDGING: %d finding(s) for a person" % n,
                 "NOT FINISHED": "NOT FINISHED: " + ", ".join(info["not_run"] or ["stopped"])}[info["result"]]
+        if note := window_note(times, info["red"]):
+            desc = "%s; %s" % ("RED: " + ", ".join(info["red"]) if info["red"] else "NOT FINISHED, no red", note)
         state_ = STATES[info["result"]] if not (info["report_only"] and info["result"] == "GREEN") else "pending"
         post_status(head, state_, ("report-only, " if info["report_only"] else "") + desc)
     prune_runs(store, keep=(number, st["good"]))
