@@ -1,0 +1,1566 @@
+{
+ "about": "history.back(), forward() and go() across documents; see history_steps_log.mjs",
+ "cases": [
+  {
+   "name": "back after a link click",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "bfcache": true,
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]",
+   "chrome_bfcache": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow(kept) requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "back after a typed address",
+   "steps": [
+    "goto:/a",
+    "goto:/b",
+    "eval:history.back()"
+   ],
+   "bfcache": true,
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[none,user,strict=1; lax=1]",
+   "chrome_bfcache": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow(kept) requests=/a[none,user] /b[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "back then forward",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.back()",
+    "eval:history.forward()"
+   ],
+   "bfcache": true,
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow a:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]",
+   "chrome_bfcache": "at=/b len=3 state=null events=a:pageshow b:pageshow a:pageshow(kept) b:pageshow(kept) requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "go(-2)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-2)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(-2) then go(2)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-2)",
+    "eval:history.go(2)"
+   ],
+   "chrome": "at=/c len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow c:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(0) reloads",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.go(0)"
+   ],
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go() reloads",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.go()"
+   ],
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "location.reload()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:location.reload()"
+   ],
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go('x') from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go('x')"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(NaN) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(NaN)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(0.9) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(0.9)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(1.9) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(1.9)"
+   ],
+   "chrome": "at=/c len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow c:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(-1.9) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(-1.9)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(undefined) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(undefined)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go('-1') from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go('-1')"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(4294967295) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(4294967295)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(-4294967297) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(-4294967297)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(null) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(null)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(Infinity) from the middle of three",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1)",
+    "eval:history.go(Infinity)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "back at the first page",
+   "steps": [
+    "goto:/a",
+    "eval:history.back()"
+   ],
+   "chrome": "at=about:blank len=2 state=null events=a:pageshow requests=/a[none,user]"
+  },
+  {
+   "name": "forward at the last page",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.forward()"
+   ],
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "go(-5) with one before",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.go(-5)"
+   ],
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "go(5) with one after",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.back()",
+    "eval:history.go(5)"
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.back();history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();history.back()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.back();history.forward()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();history.forward()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.go(-1);history.go(-1);history.go(-1)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-1);history.go(-1);history.go(-1)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.back();location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();location.href='/d'"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: location.href='/d';history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:location.href='/d';history.back()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.back();history.go(0)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();history.go(0)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.go(0);history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(0);history.back()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.back();history.pushState(1,'','/p')",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();history.pushState(1,'','/p')"
+   ],
+   "chrome": "at=/b len=5 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.pushState(1,'','/p');history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.pushState(1,'','/p');history.back()"
+   ],
+   "chrome": "at=/c len=5 state=null events=a:pageshow b:pageshow c:pageshow c:popstate=null@c requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.back();history.go(-9)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();history.go(-9)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.go(-9);history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-9);history.back()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: history.back();location.reload()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();location.reload()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "two turns, 1 ms apart: back, back",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();setTimeout(function(){history.back()},1)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "back, then 1 ms later a new address",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back();setTimeout(function(){location.href='/d'},1)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "back() in the new page's inline script",
+   "steps": [
+    "goto:/a",
+    "click:b"
+   ],
+   "pages": {
+    "b": "<script>if(!sessionStorage.n){sessionStorage.n=1;history.back()}</script>"
+   },
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "back() in the new page's DOMContentLoaded",
+   "steps": [
+    "goto:/a",
+    "click:b"
+   ],
+   "pages": {
+    "b": "<script>addEventListener('DOMContentLoaded',function(){if(!sessionStorage.n){sessionStorage.n=1;history.back()}})</script>"
+   },
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "back() in the new page's load",
+   "steps": [
+    "goto:/a",
+    "click:b"
+   ],
+   "pages": {
+    "b": "<script>addEventListener('load',function(){if(!sessionStorage.n){sessionStorage.n=1;history.back()}})</script>"
+   },
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "back() in the new page's pageshow",
+   "steps": [
+    "goto:/a",
+    "click:b"
+   ],
+   "pages": {
+    "b": "<script>addEventListener('pageshow',function(){if(!sessionStorage.n){sessionStorage.n=1;history.back()}})</script>"
+   },
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "forward() in load after Back",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "pages": {
+    "a": "<script>addEventListener('load',function(){if(!sessionStorage.n)sessionStorage.n=1;else history.forward()})</script>"
+   },
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow a:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "back() in beforeunload as a link is followed",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "click:d"
+   ],
+   "pages": {
+    "c": "<script>addEventListener('beforeunload',function(){history.back()})</script>"
+   },
+   "chrome": "at=/d len=5 state=null events=a:pageshow b:pageshow c:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/c,strict=1; lax=1]"
+  },
+  {
+   "name": "go(0) in beforeunload as a link is followed",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "click:d"
+   ],
+   "pages": {
+    "c": "<script>addEventListener('beforeunload',function(){history.go(0)})</script>"
+   },
+   "chrome": "at=/d len=5 state=null events=a:pageshow b:pageshow c:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/c,strict=1; lax=1]"
+  },
+  {
+   "name": "back() in pagehide as a link is followed",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "click:d"
+   ],
+   "pages": {
+    "c": "<script>addEventListener('pagehide',function(){history.back()})</script>"
+   },
+   "chrome": "at=/d len=5 state=null events=a:pageshow b:pageshow c:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/c,strict=1; lax=1]"
+  },
+  {
+   "name": "go(0) in pagehide as a link is followed",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "click:d"
+   ],
+   "pages": {
+    "c": "<script>addEventListener('pagehide',function(){history.go(0)})</script>"
+   },
+   "chrome": "at=/d len=5 state=null events=a:pageshow b:pageshow c:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/c,strict=1; lax=1]"
+  },
+  {
+   "name": "back() in unload as a link is followed",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "click:d"
+   ],
+   "pages": {
+    "c": "<script>addEventListener('unload',function(){history.back()})</script>"
+   },
+   "chrome": "at=/d len=5 state=null events=a:pageshow b:pageshow c:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/c,strict=1; lax=1]"
+  },
+  {
+   "name": "go(0) in unload as a link is followed",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "click:d"
+   ],
+   "pages": {
+    "c": "<script>addEventListener('unload',function(){history.go(0)})</script>"
+   },
+   "chrome": "at=/d len=5 state=null events=a:pageshow b:pageshow c:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/c,strict=1; lax=1]"
+  },
+  {
+   "name": "pushed entries: back stays in the document",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a1 len=5 state={\"n\":1} events=z:pageshow a:pageshow a:popstate={\"n\":1}@a1 requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "pushed entries: go(-2) stays in the document",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "eval:history.go(-2)"
+   ],
+   "chrome": "at=/a len=5 state=null events=z:pageshow a:pageshow a:popstate=null@a requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "pushed entries: go(-3) is the document before",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "eval:history.go(-3)"
+   ],
+   "chrome": "at=/z len=5 state=null events=z:pageshow a:pageshow z:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "back from the next document to a pushed entry",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "bfcache": true,
+   "chrome": "at=/a2 len=6 state={\"n\":2} events=z:pageshow a:pageshow b:pageshow a2:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a2,strict=1; lax=1] /a2[same-origin,ref=/z,strict=1; lax=1]",
+   "chrome_bfcache": "at=/a2 len=6 state={\"n\":2} events=z:pageshow a:pageshow b:pageshow a:pageshow(kept) requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a2,strict=1; lax=1]"
+  },
+  {
+   "name": "back, back: from the next document through pushed entries",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "click:b",
+    "eval:history.back()",
+    "eval:history.back()"
+   ],
+   "bfcache": true,
+   "chrome": "at=/a1 len=6 state={\"n\":1} events=z:pageshow a:pageshow b:pageshow a2:pageshow a2:popstate={\"n\":1}@a1 requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a2,strict=1; lax=1] /a2[same-origin,ref=/z,strict=1; lax=1]",
+   "chrome_bfcache": "at=/a1 len=6 state={\"n\":1} events=z:pageshow a:pageshow b:pageshow a:pageshow(kept) a:popstate={\"n\":1}@a1 requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a2,strict=1; lax=1]"
+  },
+  {
+   "name": "go(-2) from the next document to a pushed entry",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "click:b",
+    "eval:history.go(-2)"
+   ],
+   "chrome": "at=/a1 len=6 state={\"n\":1} events=z:pageshow a:pageshow b:pageshow a1:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a2,strict=1; lax=1] /a1[same-origin,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "go(-4) from the next document past pushed entries",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "click:b",
+    "eval:history.go(-4)"
+   ],
+   "chrome": "at=/z len=6 state=null events=z:pageshow a:pageshow b:pageshow z:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a2,strict=1; lax=1]"
+  },
+  {
+   "name": "go(-4), then go(2): into pushed entries going forward",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "click:b",
+    "eval:history.go(-4)",
+    "eval:history.go(2)"
+   ],
+   "chrome": "at=/a1 len=6 state={\"n\":1} events=z:pageshow a:pageshow b:pageshow z:pageshow a1:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a2,strict=1; lax=1] /a1[same-origin,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "replaceState, then away and back",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.replaceState({r:1},'','/a9')",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a9 len=4 state={\"r\":1} events=z:pageshow a:pageshow b:pageshow a9:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a9,strict=1; lax=1] /a9[same-origin,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: back over a pushed entry, then the document",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.back();history.back()"
+   ],
+   "chrome": "at=/z len=4 state=null events=z:pageshow a:pageshow a:popstate=null@a z:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "fragment entries: back stays, back again leaves",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "click:hash",
+    "eval:history.back()",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/z len=4 state=null events=z:pageshow a:pageshow a:popstate=null@a#h a:hashchange a:popstate=null@a a:hashchange z:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "away from a fragment entry and back",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "click:hash",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a#h len=5 state=null events=z:pageshow a:pageshow a:popstate=null@a#h a:hashchange b:pageshow a:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "a new page after back drops what was ahead",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-2)",
+    "click:d",
+    "eval:history.forward()"
+   ],
+   "chrome": "at=/d len=3 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "a pushed entry after back drops the documents ahead",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.back()",
+    "eval:history.pushState(1,'','/a1')",
+    "eval:history.forward()"
+   ],
+   "chrome": "at=/a1 len=3 state=1 events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "location.replace adds no entry",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:location.replace('/d')",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow d:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "a page that sends on before load adds no entry",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "pages": {
+    "b": "<script>if(!sessionStorage.n){sessionStorage.n=1;location.href='/c'}</script>"
+   },
+   "chrome": "at=/a len=3 state=null events=a:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "a page that sends on in load adds no entry",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "pages": {
+    "b": "<script>addEventListener('load',function(){if(!sessionStorage.n){sessionStorage.n=1;location.href='/c'}})</script>"
+   },
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "scroll and typed text after back",
+   "steps": [
+    "goto:/a",
+    "eval:document.getElementById('t').value='kept';scrollTo(0,700)",
+    "wait:400",
+    "eval:location.href='/b'",
+    "eval:history.back()"
+   ],
+   "bfcache": true,
+   "chrome": "at=/a len=3 state=null y=700 text=kept events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,ref=/a,strict=1; lax=1]",
+   "chrome_bfcache": "at=/a len=3 state=null y=700 text=kept events=a:pageshow b:pageshow a:pageshow(kept) requests=/a[none,user] /b[same-origin,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "scroll and typed text after go(0)",
+   "steps": [
+    "goto:/a",
+    "eval:document.getElementById('t').value='kept';scrollTo(0,700)",
+    "wait:400",
+    "eval:history.go(0)"
+   ],
+   "chrome": "at=/a len=2 state=null y=700 events=a:pageshow a:pageshow requests=/a[none,user] /a[same-origin,max-age=0,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "scroll kept off by scrollRestoration=manual",
+   "steps": [
+    "goto:/a",
+    "eval:history.scrollRestoration='manual';scrollTo(0,700)",
+    "wait:400",
+    "eval:location.href='/b'",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "back while a new address is on its way",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:location.href='/slow'",
+    "eval:history.back()",
+    "wait:1800"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow slow:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /slow[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "a step past the end while a new address is on its way",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:location.href='/slow'",
+    "eval:history.forward()",
+    "wait:1800"
+   ],
+   "chrome": "at=/slow len=4 state=null events=a:pageshow b:pageshow slow:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /slow[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "go(0) while a new address is on its way",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:location.href='/slow'",
+    "eval:history.go(0)",
+    "wait:1800"
+   ],
+   "chrome": "at=/slow len=4 state=null events=a:pageshow b:pageshow slow:pageshow slow:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /slow[same-origin,ref=/b,strict=1; lax=1] /slow[same-origin,max-age=0,ref=/slow,strict=1; lax=1]"
+  },
+  {
+   "name": "another link while back is on its way",
+   "steps": [
+    "goto:/slow",
+    "click:b",
+    "eval:history.back()",
+    "click:d",
+    "wait:1800"
+   ],
+   "chrome": "at=/d len=3 state=null events=slow:pageshow b:pageshow slow:pageshow d:pageshow requests=/slow[none,user] /b[same-origin,user,ref=/slow,strict=1; lax=1] /d[same-origin,user,ref=/slow,strict=1; lax=1]"
+  },
+  {
+   "name": "back across sites",
+   "steps": [
+    "goto://other/a",
+    "eval:location.href='http://127.0.0.1:'+location.port+'/b'",
+    "eval:history.back()"
+   ],
+   "chrome": "at=//other/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[cross-site,ref=//other/]"
+  },
+  {
+   "name": "typed other site, then back",
+   "steps": [
+    "goto:/a",
+    "goto://other/b",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[none,user]"
+  },
+  {
+   "name": "typed other site, back to it",
+   "steps": [
+    "goto://other/a",
+    "goto:/b",
+    "eval:history.back()"
+   ],
+   "chrome": "at=//other/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[none,user]"
+  },
+  {
+   "name": "a frame's back() moves the page",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "frame:history.back()"
+   ],
+   "pages": {
+    "a": "<iframe src=/f1></iframe>"
+   },
+   "chrome": "at=/z len=3 state=null events=z:pageshow f1:pageshow a:pageshow z:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /f1[frame,same-origin,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "a frame's go(0)",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "frame:history.go(0)"
+   ],
+   "pages": {
+    "a": "<iframe src=/f1></iframe>"
+   },
+   "chrome": "at=/a len=3 state=null frame=/f1 events=z:pageshow f1:pageshow a:pageshow f1:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /f1[frame,same-origin,ref=/a,strict=1; lax=1] /f1[frame,same-origin,user,max-age=0,ref=/f1,strict=1; lax=1]"
+  },
+  {
+   "name": "a frame's own entries: back() in the frame",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "frame:location.href='/f2'",
+    "frame:history.back()"
+   ],
+   "pages": {
+    "a": "<iframe src=/f1></iframe>"
+   },
+   "chrome": "at=/a len=4 state=null frame=/f1 events=z:pageshow f1:pageshow a:pageshow f2:pageshow f1:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /f1[frame,same-origin,ref=/a,strict=1; lax=1] /f2[frame,same-origin,user,ref=/f1,strict=1; lax=1]"
+  },
+  {
+   "name": "a frame's own entries: back() in the page",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "frame:location.href='/f2'",
+    "eval:history.back()"
+   ],
+   "pages": {
+    "a": "<iframe src=/f1></iframe>"
+   },
+   "chrome": "at=/a len=4 state=null frame=/f1 events=z:pageshow f1:pageshow a:pageshow f2:pageshow f1:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /f1[frame,same-origin,ref=/a,strict=1; lax=1] /f2[frame,same-origin,user,ref=/f1,strict=1; lax=1]"
+  },
+  {
+   "name": "a frame's own entries: go(-2) in the page",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "frame:location.href='/f2'",
+    "eval:history.go(-2)"
+   ],
+   "pages": {
+    "a": "<iframe src=/f1></iframe>"
+   },
+   "chrome": "at=/z len=4 state=null events=z:pageshow f1:pageshow a:pageshow f2:pageshow z:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /f1[frame,same-origin,ref=/a,strict=1; lax=1] /f2[frame,same-origin,user,ref=/f1,strict=1; lax=1]"
+  },
+  {
+   "name": "a frame's pushed entry: back() in the page",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "frame:history.pushState(1,'','/f9')",
+    "eval:history.back()"
+   ],
+   "pages": {
+    "a": "<iframe src=/f1></iframe>"
+   },
+   "chrome": "at=/a len=4 state=null frame=/f1 events=z:pageshow f1:pageshow a:pageshow f1:popstate=null@f1 requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /f1[frame,same-origin,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "a page's length after documents, pushes and a fragment",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.pushState(1,'','/c1')",
+    "eval:location.hash='q'"
+   ],
+   "chrome": "at=/c1#q len=6 state=null events=a:pageshow b:pageshow c:pageshow c:popstate=null@c1#q c:hashchange requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "length does not change with back",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-2)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "entries added with no user on the page: history.back() stops at each",
+   "steps": [
+    "goto:/a",
+    "eval:location.href='/b'",
+    "eval:location.href='/c'",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,ref=/a,strict=1; lax=1] /c[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "pushed entries with no user on the page: history.back() stops at each",
+   "steps": [
+    "goto:/a",
+    "eval:history.pushState(1,'','/a1');history.pushState(2,'','/a2')",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a1 len=4 state=1 events=a:pageshow a:popstate=1@a1 requests=/a[none,user]"
+  },
+  {
+   "name": "history object after leaving: a call kept in a timer",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "wait:900"
+   ],
+   "pages": {
+    "a": "<script>setTimeout(function(){history.back()},5000)</script>"
+   },
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn, from the middle of three: history.back();history.forward()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back()",
+    "eval:history.back();history.forward()"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn, from the middle of three: history.forward();history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back()",
+    "eval:history.forward();history.back()"
+   ],
+   "chrome": "at=/c len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow c:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn, from the middle of three: history.go(-1);history.go(-1)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back()",
+    "eval:history.go(-1);history.go(-1)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn, from the middle of three: history.back();history.back();history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back()",
+    "eval:history.back();history.back();history.back()"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: go(-2);go(-2) with three before",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-2);history.go(-2)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: go(-2);go(1)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-2);history.go(1)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn, from the middle of three: go(-1);go(1);go(-1)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back()",
+    "eval:history.go(-1);history.go(1);history.go(-1)"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: location.replace('/d');history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:location.replace('/d');history.back()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "location.href='/d', then 1 ms later history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:location.href='/d';setTimeout(function(){history.back()},1)"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,ref=/c,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: location.hash='q';history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:location.hash='q';history.back()"
+   ],
+   "chrome": "at=/c len=5 state=null events=a:pageshow b:pageshow c:pageshow c:popstate=null@c#q c:hashchange c:popstate=null@c c:hashchange requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: link.click();history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('d').click();history.back()"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: two pushed entries, back();back()",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "eval:history.back();history.back()"
+   ],
+   "chrome": "at=/a len=5 state=null events=z:pageshow a:pageshow a:popstate={\"n\":1}@a1 a:popstate=null@a requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: two pushed entries, back();back();back()",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "eval:history.back();history.back();history.back()"
+   ],
+   "chrome": "at=/z len=5 state=null events=z:pageshow a:pageshow a:popstate={\"n\":1}@a1 a:popstate=null@a z:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "one turn: go(-2) out of the document, then back(), with a pushed entry",
+   "steps": [
+    "goto:/y",
+    "click:b",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.go(-2);history.back()"
+   ],
+   "chrome": "at=/b len=5 state=null events=y:pageshow b:pageshow a:pageshow b:pageshow requests=/y[none,user] /b[same-origin,user,ref=/y,strict=1; lax=1] /a[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "location.href='/slow', 300 ms later history.back(), all in the page",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:location.href='/slow';setTimeout(function(){history.back()},300)",
+    "wait:1800"
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /slow[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "a clicked slow link, 300 ms later history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:document.getElementById('slow').onclick=function(){setTimeout(function(){history.back()},300)}",
+    "click:slow",
+    "wait:1800"
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /slow[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "history.back() to a slow page, 300 ms later location.href",
+   "steps": [
+    "goto:/slow",
+    "click:b",
+    "eval:history.back();setTimeout(function(){location.href='/d'},300)",
+    "wait:1800"
+   ],
+   "no_store": true,
+   "chrome": "at=/slow len=3 state=null events=slow:pageshow b:pageshow slow:pageshow requests=/slow[none,user] /b[same-origin,user,ref=/slow,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "history.back() to a slow page, 300 ms later history.forward()",
+   "steps": [
+    "goto:/slow",
+    "click:b",
+    "click:c",
+    "eval:history.go(-2);setTimeout(function(){history.go(-1)},300)",
+    "wait:1800"
+   ],
+   "no_store": true,
+   "chrome": "at=/slow len=4 state=null events=slow:pageshow b:pageshow c:pageshow slow:pageshow requests=/slow[none,user] /b[same-origin,user,ref=/slow,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: back after a link click",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "no_store": true,
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /a[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: go(-2) after links",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.go(-2)"
+   ],
+   "no_store": true,
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /a[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: back after a typed address",
+   "steps": [
+    "goto:/a",
+    "goto:/b",
+    "eval:history.back()"
+   ],
+   "no_store": true,
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[none,user,strict=1; lax=1] /a[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: go(0)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.go(0)"
+   ],
+   "no_store": true,
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /b[same-origin,max-age=0,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: back to a pushed entry",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:history.pushState({n:2},'','/a2')",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "no_store": true,
+   "chrome": "at=/a2 len=6 state={\"n\":2} events=z:pageshow a:pageshow b:pageshow a2:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/a2,strict=1; lax=1] /a2[same-origin,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: back to another site's page, from a link",
+   "steps": [
+    "goto://other/a",
+    "eval:location.href='http://127.0.0.1:'+location.port+'/b'",
+    "eval:history.back()"
+   ],
+   "no_store": true,
+   "chrome": "at=//other/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[cross-site,ref=//other/] /a[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: back to another site's page, typed",
+   "steps": [
+    "goto://other/a",
+    "goto:/b",
+    "eval:history.back()"
+   ],
+   "no_store": true,
+   "chrome": "at=//other/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[none,user] /a[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: back to a page reached from another site",
+   "steps": [
+    "goto://other/a",
+    "eval:location.href='http://127.0.0.1:'+location.port+'/b'",
+    "click:c",
+    "eval:history.back()"
+   ],
+   "no_store": true,
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[cross-site,ref=//other/] /c[same-origin,user,ref=/b,strict=1; lax=1] /b[cross-site,ref=//other/,lax=1]"
+  },
+  {
+   "name": "not kept: scroll and typed text after back",
+   "steps": [
+    "goto:/a",
+    "eval:document.getElementById('t').value='kept';scrollTo(0,700)",
+    "wait:400",
+    "eval:location.href='/b'",
+    "eval:history.back()"
+   ],
+   "no_store": true,
+   "chrome": "at=/a len=3 state=null y=700 text=kept events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,ref=/a,strict=1; lax=1] /a[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "back to a form's answer (POST)",
+   "steps": [
+    "goto:/a",
+    "click:send",
+    "click:c",
+    "eval:history.back()"
+   ],
+   "pages": {
+    "a": "<form id=f method=post action=/r><input name=q value=1><button id=send>send</button></form>"
+   },
+   "chrome": "at=/r len=4 state=null events=a:pageshow r:pageshow c:pageshow r:pageshow requests=/a[none,user] POST /r[same-origin,user,max-age=0,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/r,strict=1; lax=1]"
+  },
+  {
+   "name": "not kept: back to a form's answer (POST)",
+   "steps": [
+    "goto:/a",
+    "click:send",
+    "click:c",
+    "eval:history.back()"
+   ],
+   "pages": {
+    "a": "<form id=f method=post action=/r><input name=q value=1><button id=send>send</button></form>"
+   },
+   "no_store": true,
+   "chrome": "at=chrome-error://chromewebdata/ len=4 state=null events=a:pageshow r:pageshow c:pageshow requests=/a[none,user] POST /r[same-origin,user,max-age=0,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/r,strict=1; lax=1]"
+  },
+  {
+   "name": "go(0) on a form's answer (POST)",
+   "steps": [
+    "goto:/a",
+    "click:send",
+    "eval:history.go(0)"
+   ],
+   "pages": {
+    "a": "<form id=f method=post action=/r><input name=q value=1><button id=send>send</button></form>"
+   },
+   "chrome": "at=/r len=3 state=null events=a:pageshow r:pageshow r:pageshow requests=/a[none,user] POST /r[same-origin,user,max-age=0,ref=/a,strict=1; lax=1] POST /r[same-origin,max-age=0,ref=/r,strict=1; lax=1]"
+  },
+  {
+   "name": "a page's script adds a document after load with no user, then back()",
+   "steps": [
+    "goto:/a",
+    "wait:900",
+    "eval:history.back()"
+   ],
+   "pages": {
+    "a": "<script>addEventListener('load',function(){setTimeout(function(){if(!sessionStorage.n){sessionStorage.n=1;location.href='/b'}},400)})</script>"
+   },
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "typed the address of the page already shown, then back",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "goto:/b",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /b[none,user,strict=1; lax=1]"
+  },
+  {
+   "name": "the page's own link to itself, then back",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:b",
+    "eval:history.back()"
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /b[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "a typed slow address on its way, page untouched: history.back()",
+   "steps": [
+    "goto:/a",
+    "goto:/b",
+    "eval:setTimeout(function(){history.back()},700)",
+    "type:/slow",
+    "wait:2200"
+   ]
+  },
+  {
+   "name": "a typed slow address on its way, page just clicked: history.back()",
+   "steps": [
+    "goto:/a",
+    "goto:/b",
+    "click:use",
+    "eval:setTimeout(function(){history.back()},700)",
+    "type:/slow",
+    "wait:2200"
+   ]
+  },
+  {
+   "name": "the browser's Back on its way to a slow page, page untouched: history.back()",
+   "steps": [
+    "goto:/a",
+    "goto:/slow",
+    "goto:/b",
+    "eval:setTimeout(function(){history.back()},700)",
+    "back:",
+    "wait:2200"
+   ],
+   "no_store": true
+  },
+  {
+   "name": "the browser's Back on its way to a slow page, page just clicked: history.back()",
+   "steps": [
+    "goto:/a",
+    "goto:/slow",
+    "goto:/b",
+    "click:use",
+    "eval:setTimeout(function(){history.back()},700)",
+    "back:",
+    "wait:2200"
+   ],
+   "no_store": true
+  },
+  {
+   "name": "a typed slow address on its way, page untouched: history.go(0)",
+   "steps": [
+    "goto:/a",
+    "goto:/b",
+    "eval:setTimeout(function(){history.go(0)},700)",
+    "type:/slow",
+    "wait:2200"
+   ]
+  },
+  {
+   "name": "a typed slow address on its way, page just clicked: history.go(0)",
+   "steps": [
+    "goto:/a",
+    "goto:/b",
+    "click:use",
+    "eval:setTimeout(function(){history.go(0)},700)",
+    "type:/slow",
+    "wait:2200"
+   ]
+  },
+  {
+   "name": "the browser's Back on its way to a slow page, page untouched: history.go(0)",
+   "steps": [
+    "goto:/a",
+    "goto:/slow",
+    "goto:/b",
+    "eval:setTimeout(function(){history.go(0)},700)",
+    "back:",
+    "wait:2200"
+   ],
+   "no_store": true
+  },
+  {
+   "name": "the browser's Back on its way to a slow page, page just clicked: history.go(0)",
+   "steps": [
+    "goto:/a",
+    "goto:/slow",
+    "goto:/b",
+    "click:use",
+    "eval:setTimeout(function(){history.go(0)},700)",
+    "back:",
+    "wait:2200"
+   ],
+   "no_store": true
+  },
+  {
+   "name": "a typed slow address on its way, page untouched: location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "goto:/b",
+    "eval:setTimeout(function(){location.href='/d'},700)",
+    "type:/slow",
+    "wait:2200"
+   ]
+  },
+  {
+   "name": "a typed slow address on its way, page just clicked: location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "goto:/b",
+    "click:use",
+    "eval:setTimeout(function(){location.href='/d'},700)",
+    "type:/slow",
+    "wait:2200"
+   ]
+  },
+  {
+   "name": "the browser's Back on its way to a slow page, page untouched: location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "goto:/slow",
+    "goto:/b",
+    "eval:setTimeout(function(){location.href='/d'},700)",
+    "back:",
+    "wait:2200"
+   ],
+   "no_store": true
+  },
+  {
+   "name": "the browser's Back on its way to a slow page, page just clicked: location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "goto:/slow",
+    "goto:/b",
+    "click:use",
+    "eval:setTimeout(function(){location.href='/d'},700)",
+    "back:",
+    "wait:2200"
+   ],
+   "no_store": true
+  },
+  {
+   "name": "in a click, one turn: history.back();history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('use').onclick=function(){history.back();history.back()}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "in a click, one turn: history.back();history.forward()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('use').onclick=function(){history.back();history.forward()}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "in a click, one turn: history.go(-2);history.go(1)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('use').onclick=function(){history.go(-2);history.go(1)}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "in a click, one turn: history.go(-2);history.go(-2)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('use').onclick=function(){history.go(-2);history.go(-2)}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "in a click, one turn: history.back();location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('use').onclick=function(){history.back();location.href='/d'}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "in a click, one turn: location.href='/d';history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('use').onclick=function(){location.href='/d';history.back()}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "in a click, one turn: history.back();history.go(0)",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('use').onclick=function(){history.back();history.go(0)}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "in a click, one turn: history.go(0);history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:document.getElementById('use').onclick=function(){history.go(0);history.back()}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "in a click, one turn, from the middle of three: history.back();history.forward()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "click:c",
+    "eval:history.back()",
+    "eval:document.getElementById('use').onclick=function(){history.back();history.forward()}",
+    "click:use"
+   ]
+  },
+  {
+   "name": "60 pushed entries: length",
+   "steps": [
+    "goto:/a",
+    "eval:for(var i=0;i<60;i++)history.pushState(i,'','/a'+i)"
+   ]
+  },
+  {
+   "name": "60 pushed entries, away, then go(-45)",
+   "steps": [
+    "goto:/a",
+    "eval:for(var i=0;i<60;i++)history.pushState(i,'','/a'+i)",
+    "click:b",
+    "eval:history.go(-45)"
+   ]
+  },
+  {
+   "name": "a state with a date, a map and a cycle, away and back",
+   "steps": [
+    "goto:/a",
+    "eval:var o={d:new Date(5),m:new Map([[1,{x:2}]])};o.self=o;history.pushState(o,'','/a1')",
+    "click:b",
+    "eval:history.back()",
+    "eval:history.replaceState([history.state.d.getTime(),history.state.m.get(1).x,history.state.self===history.state],'')"
+   ]
+  }
+ ],
+ "chrome_version": "Chrome for Testing 148.0.7778.216"
+}
