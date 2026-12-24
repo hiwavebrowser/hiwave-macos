@@ -1,0 +1,188 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "kind": "png",
+   "name": "the same document",
+   "first": "load 7",
+   "got": "load 7"
+  },
+  {
+   "kind": "png",
+   "name": "another document of the origin",
+   "first": "load 7",
+   "got": "load 7"
+  },
+  {
+   "kind": "png",
+   "name": "a document of another origin",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "png",
+   "name": "a document with an opaque origin",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "png",
+   "name": "revoked, a new image in the same document",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "png",
+   "name": "revoked, a new image in another document of the origin",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "png",
+   "name": "revoked, the shown image keeps its picture",
+   "first": "load 7",
+   "got": "shown 7 true 0,128,0,255"
+  },
+  {
+   "kind": "png",
+   "name": "revoked, the shown image gets its src again",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "png",
+   "name": "revoked, a clone of the shown image",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "png",
+   "name": "revoked, the shown image is moved",
+   "first": "load 7",
+   "got": "shown 7"
+  },
+  {
+   "kind": "png",
+   "name": "the document of the URL has gone",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "png",
+   "name": "a poster in the same document",
+   "first": "load 7",
+   "got": "7x5"
+  },
+  {
+   "kind": "png",
+   "name": "a poster in a document of another origin",
+   "first": "load 7",
+   "got": "300x150"
+  },
+  {
+   "kind": "png",
+   "name": "revoked, a poster in the same document",
+   "first": "load 7",
+   "got": "300x150"
+  },
+  {
+   "kind": "svg",
+   "name": "the same document",
+   "first": "load 7",
+   "got": "load 7"
+  },
+  {
+   "kind": "svg",
+   "name": "another document of the origin",
+   "first": "load 7",
+   "got": "load 7"
+  },
+  {
+   "kind": "svg",
+   "name": "a document of another origin",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "svg",
+   "name": "a document with an opaque origin",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "svg",
+   "name": "revoked, a new image in the same document",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "svg",
+   "name": "revoked, a new image in another document of the origin",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "svg",
+   "name": "revoked, the shown image keeps its picture",
+   "first": "load 7",
+   "got": "shown 7 true 0,128,0,255"
+  },
+  {
+   "kind": "svg",
+   "name": "revoked, the shown image gets its src again",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "svg",
+   "name": "revoked, a clone of the shown image",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "svg",
+   "name": "revoked, the shown image is moved",
+   "first": "load 7",
+   "got": "shown 7"
+  },
+  {
+   "kind": "svg",
+   "name": "the document of the URL has gone",
+   "first": "load 7",
+   "got": "error 0"
+  },
+  {
+   "kind": "svg",
+   "name": "a poster in the same document",
+   "first": "load 7",
+   "got": "7x5"
+  },
+  {
+   "kind": "svg",
+   "name": "a poster in a document of another origin",
+   "first": "load 7",
+   "got": "300x150"
+  },
+  {
+   "kind": "svg",
+   "name": "revoked, a poster in the same document",
+   "first": "load 7",
+   "got": "300x150"
+  },
+  {
+   "kind": "png",
+   "name": "a background in the same document",
+   "got": "painted"
+  },
+  {
+   "kind": "png",
+   "name": "a background in a document of another origin",
+   "got": "not painted (255,255,255)"
+  },
+  {
+   "kind": "png",
+   "name": "revoked, a background in the same document",
+   "got": "not painted (255,255,255)"
+  }
+ ]
+}
