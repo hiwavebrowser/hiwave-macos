@@ -113,6 +113,36 @@ async fn each_hop_is_heard_once_with_the_requests_type_and_page() {
     }
 }
 
+/// Blocks `/fine` for a request that asks for JSON.
+struct ByAccept;
+
+impl InterceptHandler for ByAccept {
+    fn intercept(&self, request: &Request) -> InterceptAction {
+        let json = request.headers.get("accept").is_some_and(|accept| accept == "application/json");
+        match json && request.url.path() == "/fine" {
+            true => InterceptAction::Block,
+            false => InterceptAction::Allow,
+        }
+    }
+}
+
+/// A handler that goes by the request's headers (the shield, by `Accept`) has them for a hop too.
+#[tokio::test]
+async fn a_hop_is_judged_with_the_requests_headers() {
+    for replayed in [false, true] {
+        for (accept, passes) in [("application/json", false), ("*/*", true)] {
+            let mut site = site(replayed).await;
+            let mut interceptor = RequestInterceptor::new();
+            interceptor.add_handler(Arc::new(ByAccept));
+            site.loader = ResourceLoader::with_interceptor(site.loader.config.clone(), Some(interceptor)).unwrap();
+            let request = Request::get(site.page.join("/c").unwrap()).header(http::header::ACCEPT, http::HeaderValue::from_static(accept));
+            let answer = site.loader.fetch(request.container(Container::Browser)).await;
+            assert_eq!(answer.is_ok(), passes, "{accept}, replayed {replayed}");
+            assert_eq!(site.asked().await.len(), 1 + usize::from(passes), "{accept}, replayed {replayed}");
+        }
+    }
+}
+
 fn cached(chain: &[&Url], end: Url) -> crate::CachedResponse {
     let now = std::time::Instant::now();
     crate::CachedResponse {

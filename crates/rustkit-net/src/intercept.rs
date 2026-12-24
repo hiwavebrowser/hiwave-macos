@@ -320,6 +320,7 @@ mod tests {
             image_set: false,
             is_replay_proxied: false,
             user_activation: false,
+            blob: None,
         }
     }
 

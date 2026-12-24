@@ -6,12 +6,16 @@
 //! - PNG (via `png` crate)
 //! - JPEG (via `jpeg-decoder` crate)
 //! - GIF (static + animated via `gif` crate)
-//!
-//! Planned:
-//! - WebP
-//! - BMP/ICO
+//! - WebP (via `image-webp`)
+//! - AVIF (macOS ImageIO; see [`avif`])
 
 use thiserror::Error;
+
+pub mod avif;
+pub use avif::{avif_decoded, avif_dimensions, decode_avif, is_avif};
+
+/// The most pixels [`decode_any`] decodes for an AVIF, as the engine's image limit.
+pub const AVIF_MAX_PIXELS: u64 = 16_384 * 16_384;
 
 /// Supported image formats (detected by magic bytes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +24,7 @@ pub enum ImageFormat {
     Jpeg,
     Gif,
     WebP,
+    Avif,
     Bmp,
     Ico,
     Unknown,
@@ -121,6 +126,9 @@ pub fn detect_format(bytes: &[u8]) -> Option<ImageFormat> {
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some(ImageFormat::WebP);
     }
+    if is_avif(bytes) {
+        return Some(ImageFormat::Avif);
+    }
     if bytes.len() >= 2 && &bytes[..2] == b"BM" {
         return Some(ImageFormat::Bmp);
     }
@@ -153,6 +161,7 @@ pub fn dimensions(bytes: &[u8]) -> Result<(u32, u32), CodecError> {
             let decoder = gif::DecodeOptions::new().read_info(std::io::Cursor::new(bytes)).map_err(|e| decode(&e))?;
             Ok((u32::from(decoder.width()), u32::from(decoder.height())))
         }
+        ImageFormat::Avif => avif_dimensions(bytes),
         other => Err(CodecError::Unsupported(other)),
     }
 }
@@ -165,6 +174,7 @@ pub fn decode_any(bytes: &[u8]) -> Result<Decoded, CodecError> {
         ImageFormat::Jpeg => Ok(Decoded::Static(decode_jpeg(bytes)?)),
         ImageFormat::Gif => Ok(Decoded::Animated(decode_gif(bytes, u64::MAX)?)),
         ImageFormat::WebP => Ok(Decoded::Static(decode_webp(bytes)?)),
+        ImageFormat::Avif => Ok(Decoded::Static(decode_avif(bytes, AVIF_MAX_PIXELS)?)),
         ImageFormat::Bmp | ImageFormat::Ico | ImageFormat::Unknown => {
             Err(CodecError::Unsupported(fmt))
         }

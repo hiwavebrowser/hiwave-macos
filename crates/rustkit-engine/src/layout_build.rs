@@ -1952,6 +1952,16 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             root_box.children.push(body_box);
+            // A positioned `<html>` is the containing block of the absolute boxes that have no
+            // other (CSS 2.1 §10.1), and its `min-height` counts: a footer at its bottom.
+            if let Some(html) = html_style.as_ref().filter(|s| s.position != rustkit_css::Position::Static) {
+                root_box.style.position = rustkit_css::Position::Relative;
+                // A percentage is of the viewport; as `vh`, incremental layout can read it too.
+                root_box.style.min_height = match html.min_height {
+                    rustkit_css::Length::Percent(p) => rustkit_css::Length::Vh(p),
+                    ref other => other.clone(),
+                };
+            }
             // Percentage heights on body resolve against html's height
             // (CSS 2.1 §10.5), which the anonymous root stands in for.
             root_box.root_element_height = Some(
@@ -2177,6 +2187,21 @@ impl layout_ctx::LayoutCtx {
             entry.wanted = src.to_string();
         }
         entry.wanted_density = density;
+        match lay.blob_images.borrow().answer(node, src) {
+            Some(true) => {}
+            // Asked again for what it shows: that stays up until the store has answered.
+            None if entry.shown.as_deref() == Some(src) => return (src.to_string(), density),
+            None => {
+                return match &entry.shown {
+                    Some(shown) if ready(shown) => (shown.clone(), entry.shown_density),
+                    _ => (blob_images::NO_PICTURE.to_string(), density),
+                }
+            }
+            Some(false) => {
+                entry.shown = None;
+                return (blob_images::NO_PICTURE.to_string(), density);
+            }
+        }
         if ready(src) {
             if entry.shown.as_deref() != Some(src) {
                 entry.shown = Some(src.to_string());
