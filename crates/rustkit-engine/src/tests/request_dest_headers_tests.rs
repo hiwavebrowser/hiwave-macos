@@ -11,7 +11,7 @@
 //! Expected values: Chrome for Testing 148.0.7778.216 against the same kind of
 //! loopback page (docs/diagnostics/2026-12-16/request-dest-headers/
 //! chrome-148.json, probe.py). Two deliberate differences: an image's `Accept`
-//! leaves out `image/avif` (no decoder; `IMAGE_ACCEPT`), and the document's
+//! leaves out `image/avif` where it is not decoded (off macOS; `IMAGE_ACCEPT`), and the document's
 //! `Accept` is unchanged (no `image/apng`, no `application/signed-exchange`).
 //!
 //! A page engine (no presenter, no GPU surface), as the content thread builds it.

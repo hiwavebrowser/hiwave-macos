@@ -39,10 +39,14 @@ use rustkit_http::fetch_site;
 use crate::policy::RequestMode;
 use crate::{Request, RequestDestination};
 
-/// The `Accept` of an image request: Chrome 148's without `image/avif`, which
-/// rustkit-codecs cannot decode (image CDNs answer AVIF to a header that
-/// lists it). Add `image/avif` back when a decoder lands.
-pub const IMAGE_ACCEPT: &str = "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+/// The `Accept` of an image request: Chrome 148's. `image/avif` only where
+/// rustkit-codecs decodes it (macOS, `AVIF_DECODED`): image CDNs answer AVIF
+/// to a header that lists it.
+pub const IMAGE_ACCEPT: &str = if cfg!(target_os = "macos") {
+    "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+} else {
+    "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+};
 /// A stylesheet's `Accept` (Chrome 148).
 pub const STYLE_ACCEPT: &str = "text/css,*/*;q=0.1";
 

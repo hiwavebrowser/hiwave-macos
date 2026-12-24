@@ -5,7 +5,7 @@
 //! (tools/parity_oracle/avif_log.mjs). Video sites serve their preview pictures as AVIF whatever the
 //! request's `Accept` says; without a decoder every one failed as "Unknown image format".
 
-use rustkit_codecs::{decode_any, Decoded};
+use rustkit_codecs::{avif_dimensions, decode_any, decode_avif, detect_format, Decoded, ImageFormat, AVIF_DECODED};
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/avif/{name}.avif", env!("CARGO_MANIFEST_DIR"));
@@ -25,6 +25,13 @@ fn points(name: &str) -> Vec<(usize, usize)> {
         vec![(8, 500), (8, 1500)]
     } else {
         vec![(16, 9), (48, 9), (16, 27), (48, 27)]
+    }
+}
+
+#[test]
+fn every_fixture_is_sniffed_as_avif() {
+    for name in FILES {
+        assert_eq!(detect_format(&fixture(name)), Some(ImageFormat::Avif), "{name}");
     }
 }
 
@@ -54,4 +61,69 @@ fn avif_files_decode_to_chromes_pixels() {
             }
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_size_is_known_before_decoding_and_the_limit_holds() {
+    assert_eq!(avif_dimensions(&fixture("basic")).unwrap(), (64, 36));
+    assert_eq!(avif_dimensions(&fixture("orient6")).unwrap(), (64, 36), "after its rotation");
+    assert_eq!(avif_dimensions(&fixture("tall")).unwrap(), (16, 2000));
+    assert!(decode_avif(&fixture("tall"), 16 * 2000).is_ok());
+    assert!(decode_avif(&fixture("tall"), 16 * 2000 - 1).is_err(), "one pixel over the limit");
+}
+
+/// Broken files give an error, never a panic, and nothing but an AVIF reaches the system decoder.
+#[test]
+fn broken_and_foreign_files_are_refused_cleanly() {
+    let basic = fixture("basic");
+    let mut cases: Vec<(&str, Vec<u8>)> = vec![
+        ("empty", Vec::new()),
+        ("the header only", basic[..32].to_vec()),
+        ("half the file", basic[..basic.len() / 2].to_vec()),
+        ("all but the last byte", basic[..basic.len() - 1].to_vec()),
+    ];
+    // The header, then noise.
+    let mut noise = basic[..32].to_vec();
+    let mut seed = 0x2545_f491_u32;
+    noise.extend((0..4000).map(|_| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as u8
+    }));
+    cases.push(("noise after the header", noise));
+    // `ispe` says 4096x4096; the coded picture is 64x36.
+    let mut wrong = basic.clone();
+    let at = wrong.windows(4).position(|w| w == b"ispe").expect("an ispe box") + 8;
+    wrong[at..at + 8].copy_from_slice(&[0, 0, 0x10, 0, 0, 0, 0x10, 0]);
+    cases.push(("a size that is not the picture's", wrong));
+    for (what, bytes) in &cases {
+        let decoded = decode_avif(bytes, 1 << 28);
+        if *what == "a size that is not the picture's" {
+            // Refused, or decoded at a size within the limit: never a buffer from the false size.
+            if let Ok(img) = decoded {
+                assert!(u64::from(img.width()) * u64::from(img.height()) <= 4096 * 4096, "{what}");
+            }
+        } else {
+            assert!(decoded.is_err(), "{what}");
+        }
+    }
+    // A PNG is never handed to the AVIF path.
+    let png = rustkit_codecs::encode_png(1, 1, &[1, 2, 3, 255]).unwrap();
+    assert!(decode_avif(&png, 1 << 28).is_err());
+    assert!(avif_dimensions(&png).is_err());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn off_macos_avif_is_unsupported_as_before() {
+    assert!(!AVIF_DECODED);
+    assert!(matches!(decode_any(&fixture("basic")), Err(rustkit_codecs::CodecError::Unsupported(ImageFormat::Avif))));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_decodes_avif() {
+    assert!(AVIF_DECODED);
 }

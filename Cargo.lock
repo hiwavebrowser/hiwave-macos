@@ -5326,6 +5326,9 @@ dependencies = [
 name = "rustkit-codecs"
 version = "0.1.0"
 dependencies = [
+ "core-foundation 0.9.4",
+ "core-graphics 0.23.2",
+ "foreign-types-shared",
  "gif",
  "image-webp",
  "jpeg-decoder",

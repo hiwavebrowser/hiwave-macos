@@ -16,6 +16,7 @@ pub fn format_to_mime(format: ImageFormat) -> &'static str {
         ImageFormat::Jpeg => "image/jpeg",
         ImageFormat::Gif => "image/gif",
         ImageFormat::WebP => "image/webp",
+        ImageFormat::Avif => "image/avif",
         ImageFormat::Bmp => "image/bmp",
         ImageFormat::Ico => "image/x-icon",
         _ => "application/octet-stream",
@@ -29,6 +30,7 @@ pub fn format_to_extension(format: ImageFormat) -> &'static str {
         ImageFormat::Jpeg => "jpg",
         ImageFormat::Gif => "gif",
         ImageFormat::WebP => "webp",
+        ImageFormat::Avif => "avif",
         ImageFormat::Bmp => "bmp",
         ImageFormat::Ico => "ico",
         _ => "bin",
@@ -42,9 +44,22 @@ pub fn mime_to_format(mime: &str) -> Option<ImageFormat> {
         "image/jpeg" | "image/jpg" => Some(ImageFormat::Jpeg),
         "image/gif" => Some(ImageFormat::Gif),
         "image/webp" => Some(ImageFormat::WebP),
+        "image/avif" => Some(ImageFormat::Avif),
         "image/bmp" => Some(ImageFormat::Bmp),
         "image/x-icon" | "image/vnd.microsoft.icon" => Some(ImageFormat::Ico),
         _ => None,
+    }
+}
+
+/// Whether an image of this MIME type decodes here: what a `<source type>` and every other type
+/// check answer. AVIF only where [`rustkit_codecs::AVIF_DECODED`]; SVG is not a raster type.
+pub fn decodes_type(mime: &str) -> bool {
+    let mime = mime.trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" | "image/bmp" | "image/x-icon"
+        | "image/vnd.microsoft.icon" => true,
+        "image/avif" => rustkit_codecs::AVIF_DECODED,
+        _ => false,
     }
 }
 
@@ -57,7 +72,7 @@ pub fn supports_animation(format: ImageFormat) -> bool {
 pub fn supports_transparency(format: ImageFormat) -> bool {
     matches!(
         format,
-        ImageFormat::Png | ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Ico
+        ImageFormat::Png | ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Avif | ImageFormat::Ico
     )
 }
 

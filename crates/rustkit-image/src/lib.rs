@@ -27,6 +27,8 @@ pub mod loader;
 
 pub use cache::*;
 pub use decode::*;
+/// Whether this build decodes AVIF (macOS): `Accept`, `<source type>` and the decoder agree.
+pub use rustkit_codecs::AVIF_DECODED;
 pub use decode_pool::{DecodeNav, DecodePool, DecodeStats};
 pub use loader::*;
 
@@ -735,7 +737,7 @@ impl DecodedPixels {
     }
 }
 
-/// Decode `bytes` (PNG, JPEG, GIF, WebP, BMP, ICO), refusing anything over
+/// Decode `bytes` (PNG, JPEG, GIF, WebP, AVIF on macOS, BMP, ICO), refusing anything over
 /// `max_dimensions`. Runs on any thread.
 pub fn decode_pixels(bytes: &[u8], max_dimensions: (u32, u32)) -> ImageResult<DecodedPixels> {
     // Guess format from bytes
@@ -748,6 +750,19 @@ pub fn decode_pixels(bytes: &[u8], max_dimensions: (u32, u32)) -> ImageResult<De
     // Handle animated GIFs specially
     if format == ImageFormat::Gif {
         return decode_gif(bytes, max_dimensions);
+    }
+
+    // AVIF: the size from its properties, checked before any pixel is decoded.
+    if format == ImageFormat::Avif {
+        let (width, height) =
+            rustkit_codecs::avif_dimensions(bytes).map_err(|e| ImageError::DecodeError(e.to_string()))?;
+        if width > max_dimensions.0 || height > max_dimensions.1 {
+            return Err(ImageError::TooLarge { width, height });
+        }
+        let max_pixels = u64::from(max_dimensions.0) * u64::from(max_dimensions.1);
+        let img = rustkit_codecs::decode_avif(bytes, max_pixels).map_err(|e| ImageError::DecodeError(e.to_string()))?;
+        let (width, height) = (img.width(), img.height());
+        return Ok(DecodedPixels { width, height, data: ImageData::Static(img), content_type: None });
     }
 
     // Decode static image

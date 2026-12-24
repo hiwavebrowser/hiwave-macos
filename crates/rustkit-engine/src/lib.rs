@@ -1934,12 +1934,12 @@ pub enum EngineEvent {
     FrameCommitted(FrameCommit),
 }
 
-/// The `Accept` of an image request: Chrome's image header without
-/// `image/avif`, which rustkit-codecs cannot decode. Without a header of
-/// its own an image request carried the transport's navigation default,
-/// which lists AVIF, and the image CDNs answered with it (44 `<img>`s on
-/// microsoft, shopify and walmart failed as "Unknown image format").
-/// Add `image/avif` back when a decoder lands.
+/// The `Accept` of an image request: Chrome's image header, with
+/// `image/avif` only where rustkit-codecs decodes it (macOS). Without a
+/// header of its own an image request carried the transport's navigation
+/// default, which lists AVIF, and before the decoder the image CDNs'
+/// answers failed (44 `<img>`s on microsoft, shopify and walmart failed as
+/// "Unknown image format").
 const IMAGE_ACCEPT: &str = rustkit_net::fetch_metadata::IMAGE_ACCEPT;
 
 /// Frame spares built in this process and the time spent building them
