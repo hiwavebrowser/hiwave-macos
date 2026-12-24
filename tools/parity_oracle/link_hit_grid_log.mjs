@@ -130,13 +130,26 @@ const rule = `(function () {
     var e = document.getElementById(id);
     if (e) (id === 'i' || id === 'p' ? [box(e)] : pieces(e)).forEach(function (r) { r.id = id; rects.push(r); });
   });
+  // Every letter where it is drawn, and whose it is.
+  var letters = [], walk = document.createTreeWalker(p, 4), n;
+  while ((n = walk.nextNode())) for (var k = 0, size = px(css(n.parentNode).fontSize); k < n.data.length; k++) {
+    if (n.data[k] !== 'x') continue;
+    var range = document.createRange(); range.setStart(n, k); range.setEnd(n, k + 1);
+    var g = range.getClientRects()[0], mid = g && (g.top + g.bottom) / 2;
+    if (g) letters.push({ l: g.left, r: g.right, t: mid - size / 2, b: mid + size / 2, id: n.parentNode.closest('[id]').id });
+  }
   var q = box(p), wrong = [], x, y;
   for (y = q.t - 13.75; y < q.b + 15; y += 2.5) for (x = q.l - 7.5; x <= q.l + 210; x += 5) {
     var e = document.elementFromPoint(x, y); e = e && e.closest('[id]'); e = e ? e.id : '.';
-    if (unsure.some(function (u) { return Math.abs(y - u[3]) < 25 && (Math.abs(x - u[0]) < u[2] || Math.abs(x - u[1]) < u[2]); })) continue;
+    var here = rects;
+    if (unsure.some(function (u) { return Math.abs(y - u[3]) < 25 && (Math.abs(x - u[0]) < u[2] || Math.abs(x - u[1]) < u[2]); })) {
+      // Where the edges are is not known here, but the letters and the icon are.
+      here = rects.filter(function (r) { return r.id === 'i'; }).concat(letters);
+      if (!here.some(function (r) { return r.l <= x && x < r.r && r.t <= y && y < r.b; })) continue;
+    }
     // Within a pixel of an edge either side will do: Chrome snaps edges to whole pixels.
     var at = function (dx, dy) {
-      var r = rects.filter(function (r) { return r.l <= x + dx && x + dx < r.r && r.t <= y + dy && y + dy < r.b; })[0];
+      var r = here.filter(function (r) { return r.l <= x + dx && x + dx < r.r && r.t <= y + dy && y + dy < r.b; })[0];
       return r ? r.id : '.';
     };
     var by = at(0, 0);
