@@ -16,6 +16,7 @@ gif = "0.13"
 image-webp = "0.2"
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 

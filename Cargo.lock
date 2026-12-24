@@ -5330,6 +5330,7 @@ dependencies = [
  "image-webp",
  "jpeg-decoder",
  "png",
+ "serde_json",
  "thiserror 1.0.69",
  "tracing-subscriber",
 ]
