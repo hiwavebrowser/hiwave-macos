@@ -502,7 +502,7 @@
         var d = m.duration;
         return JSON.stringify({
             state: m.readyState, duration: d === Infinity ? 'Infinity' : (d === d ? d : null),
-            init: !!m.init, video: m.video || null, buffered: list
+            init: !!m.init, video: m.video || null, buffered: list, near: call(0, 0, 'mseNear', m.id) || 0
         });
     };
 

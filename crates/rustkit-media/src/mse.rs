@@ -95,6 +95,41 @@ struct TrackBuffer {
 /// Ranges this close are one range: rounding of frame times, not a gap.
 const JOIN: f64 = 1e-3;
 
+/// How long before a stream's first data a position may be and still play it (Chrome 148:
+/// data from 0.95 s plays at 0, data from 1 s does not; media_mse_start_gap_cft148).
+const LEAD: f64 = 1.0;
+
+/// The range that plays at `t`: the one holding it, or the next one if it starts less than
+/// `near` ([`near`]) later, the first one less than [`LEAD`] later. None at a range's end:
+/// playback that ran out of data waits there.
+pub fn range_at(ranges: &[Span], t: f64, near: f64) -> Option<Span> {
+    const EPS: f64 = 1e-6;
+    if let Some(r) = ranges.iter().find(|&&(s, e)| s <= t + EPS && t < e) {
+        return Some(*r);
+    }
+    if ranges.iter().any(|r| (t - r.1).abs() < EPS) {
+        return None;
+    }
+    let next = ranges.iter().position(|r| r.0 > t)?;
+    let limit = if next == 0 { near.max(LEAD) } else { near };
+    Some(ranges[next]).filter(|r| r.0 - t < limit)
+}
+
+/// The least `near` of the buffers' tracks: how far a seek may land before their data.
+pub fn near(buffers: &[&SourceBuffer]) -> f64 {
+    let tracks = buffers.iter().flat_map(|b| &b.tracks);
+    let least = tracks.map(TrackBuffer::near).fold(f64::INFINITY, f64::min);
+    if least.is_finite() { least } else { 0.0 }
+}
+
+impl TrackBuffer {
+    /// Twice the longest frame: frames that follow each other within it have no gap
+    /// (Chrome 148, at 10 and 25 frames/s: media_mse_start_gap_cft148).
+    fn near(&self) -> f64 {
+        2.0 * self.frames.iter().map(|f| f.duration).fold(0.0, f64::max)
+    }
+}
+
 impl SourceBuffer {
     pub fn new() -> Self {
         SourceBuffer {
@@ -336,8 +371,10 @@ impl SourceBuffer {
             // New frames replace the ones they overlap, and the old frames that depended
             // on those go up to the next sync frame (MSE §3.5.8 step 14).
             remove_frames(t, from, to);
-            add_span(&mut t.ranges, (group_start.min(from), to));
             t.frames.extend(mine);
+            // Two frame lengths between frame starts: one between a frame's end and the next.
+            let join = (t.near() / 2.0).max(JOIN);
+            add_span(&mut t.ranges, (group_start.min(from), to), join);
             t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
         }
         Ok(count)
@@ -514,13 +551,13 @@ impl SourceBuffer {
     /// The frame shown is the last one starting at or before `t`; before the first frame
     /// of a buffered range (a range starts with its media segment's earliest frame of any
     /// track: the fixture's video starts 48 ms after its audio), the range's first frame,
-    /// as Chrome 148 shows frame 0 at 0 s (media_mse_frame_cft148 seg1). None when no
-    /// buffered range holds `t`.
+    /// as Chrome 148 shows frame 0 at 0 s (media_mse_frame_cft148 seg1); the same in a
+    /// small hole before a range ([`range_at`]). None when no range plays at `t`.
     pub fn video_run(&self, t: f64) -> Option<(&Codec, Vec<&CodedFrame>, f64)> {
         const EPS: f64 = 1e-6;
         let track = self.tracks.iter().find(|t| t.video)?;
         let frames = &track.frames;
-        let range = track.ranges.iter().find(|&&(s, e)| s <= t + EPS && t < e)?;
+        let range = range_at(&track.ranges, t, track.near())?;
         // Sorted by presentation time.
         let shown = frames
             .iter()
@@ -582,11 +619,11 @@ fn intersect_all(mut lists: Vec<Vec<Span>>, extend_to: Option<f64>) -> Vec<Span>
     out
 }
 
-/// Adds a span to sorted, disjoint ranges, joining what touches it.
-fn add_span(ranges: &mut Vec<Span>, (mut s, mut e): Span) {
+/// Adds a span to sorted, disjoint ranges, joining what is within `join` of it.
+fn add_span(ranges: &mut Vec<Span>, (mut s, mut e): Span, join: f64) {
     let mut out = Vec::with_capacity(ranges.len() + 1);
     for &(a, b) in ranges.iter() {
-        if b + JOIN < s || e + JOIN < a {
+        if b + join < s || e + join < a {
             out.push((a, b));
         } else {
             (s, e) = (s.min(a), e.max(b));
@@ -1075,8 +1112,28 @@ mod tests {
         assert_eq!(pts(sb.video_run(1.5)), Some((vec![0.0, 2.0, 1.0], 1.0)));
         assert_eq!(pts(sb.video_run(2.0)), Some((vec![0.0, 2.0], 2.0)));
         assert_eq!(pts(sb.video_run(3.2)), Some((vec![3.0], 3.0)));
-        assert_eq!(pts(sb.video_run(4.5)), None);
+        // 4 to 6 is a gap: nothing plays where the data ends, 6 does within two frames of it.
+        assert_eq!(pts(sb.video_run(4.0)), None);
+        assert_eq!(pts(sb.video_run(4.5)), Some((vec![3.0, 6.0], 6.0)));
         assert_eq!(pts(sb.video_run(6.5)), Some((vec![3.0, 6.0], 6.0)));
+    }
+
+    #[test]
+    fn a_small_hole_before_a_range_plays_and_a_wide_one_does_not() {
+        let ranges = [(0.95, 2.0), (2.5, 3.0)];
+        for (t, near, want) in [
+            (0.0, 0.2, Some(0.95)),
+            (1.0, 0.2, Some(0.95)),
+            (2.0, 0.6, None),
+            (2.25, 0.2, None),
+            (2.31, 0.2, Some(2.5)),
+            (3.0, 0.2, None),
+            (9.0, 0.2, None),
+        ] {
+            assert_eq!(range_at(&ranges, t, near).map(|r| r.0), want, "at {t}, near {near}");
+        }
+        assert_eq!(range_at(&[(1.0, 2.0)], 0.0, 0.2), None, "a second is too long");
+        assert_eq!(range_at(&[], 0.0, 0.2), None);
     }
 
     /// MSE §3.5.8: each coded frame's presentation interval is added to the track's ranges,
