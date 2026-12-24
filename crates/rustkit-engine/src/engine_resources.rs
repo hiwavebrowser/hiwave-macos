@@ -1363,9 +1363,8 @@ impl Engine {
         let clock = self.media_backend.clone();
         let view = self.views.get_mut(&id).expect("checked");
         view.media.set_clock(clock);
-        if !calls.is_empty() {
-            view.media.apply_calls(calls, activated);
-        }
+        // With no calls too: `autoplay` may need to know of a click, and a page need not have script.
+        view.media.apply_calls(calls, activated);
         let Some(view) = self.views.get(&id) else { return none };
         if !reload.is_empty() || view.media.synced_for != Some(generation) {
             // `sync` resolves URLs through the engine: the elements are taken out and put back.

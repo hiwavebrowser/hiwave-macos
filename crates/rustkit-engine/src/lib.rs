@@ -558,6 +558,7 @@ mod window_event_path_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/download_tests.rs"]
 mod download_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/document_type_tests.rs"]
 mod document_type_tests;
 #[cfg(all(test, feature = "headless"))]
