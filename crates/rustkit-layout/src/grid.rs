@@ -6412,8 +6412,8 @@ fn place_replaced_item_in_area(
         AlignSelf::FlexEnd if rect.height > 0.0 => free_y,
         _ => 0.0,
     };
-    child.dimensions.content.x += dx;
-    child.dimensions.content.y += dy;
+    // The whole item: a media element's controls move with it.
+    crate::flex::translate_subtree(child, dx, dy);
 }
 
 /// css-sizing-3 §5.2.2: an `<img>` whose `width` or `max-width` holds a

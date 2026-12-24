@@ -264,6 +264,34 @@ class SmokeHelpers(unittest.TestCase):
         self.assertTrue(build.exists())
         self.assertFalse((self.tmp / "rw.lock").exists())
 
+    def dialog_job(self, looks):
+        """The window phase with a dialog on screen at the looks numbered in `looks`; -> (rc, what it asked, in order)"""
+        import sys
+        self.smoke.COVER_WAIT_S, was = 0, self.smoke.COVER_WAIT_S
+        self.addCleanup(setattr, self.smoke, "COVER_WAIT_S", was)
+        a, _ = self.window_args()
+        (self.tmp / "share").mkdir()
+        self.windows = []
+        self.fake_machine(self.tmp / "share", self.tmp / "q")
+        asked = []
+
+        def screen():
+            asked.append("screen")
+            return [self.DIALOG] if asked.count("screen") in looks else []
+        self.smoke.screen_windows = screen   # fake_machine puts the real one back
+        sys.modules["runner"].hid_idle_s = lambda: asked.append("idle") or 999
+        return self.smoke.guarded(self.smoke.window, a), asked
+
+    def test_the_screen_is_looked_at_before_the_wait_for_an_idle_machine(self):
+        self.assertEqual(self.dialog_job({1, 2}), (0, ["screen"]))
+        self.assertEqual(self.requeued(), ["out-w2.cmd"])
+
+    def test_a_dialog_that_comes_up_during_the_wait_is_seen_too(self):
+        rc, asked = self.dialog_job({2, 3})
+        self.assertEqual((rc, asked[0], asked[-1], asked.count("screen")), (0, "screen", "screen", 2))
+        self.assertIn("idle", asked)
+        self.assertEqual(self.requeued(), ["out-w2.cmd"])
+
     def test_a_dialog_that_comes_up_during_the_run_is_not_the_prs_failure_either(self):
         ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
         stop = '{"error": "another process\'s window is over the point", "owner_name": "UserNotificationCenter"}'
