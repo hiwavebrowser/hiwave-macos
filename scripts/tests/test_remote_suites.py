@@ -475,7 +475,7 @@ class RemoteSuites(unittest.TestCase):
         self.assertEqual(self.judged({crate: log((HEAD, listed), job=crate, crate=crate)}, jobs),
                          "green rustkit-layout (2 known Linux failures not judged, 13 listed tests did not run)")
         self.assertEqual(self.judged({crate: log((HEAD, listed + ["mine"]), job=crate, crate=crate)}, jobs),
-                         "RED rustkit-layout: 1 failed; 2 known Linux failures not judged, 13 listed tests did not run")
+                         "RED rustkit-layout: 1 failed (2 known Linux failures not judged, 13 listed tests did not run)")
         jobs = rs.plan([crate + ":mine"])["linux"]
         job = jobs[0]["suites"][0]["id"]
         one = lambda *c, ran=("mine",): {job: log(*c, job=job, crate=crate, filters="mine", ran=ran)}  # noqa: E731
@@ -487,6 +487,17 @@ class RemoteSuites(unittest.TestCase):
         self.assertEqual(self.judged(one((RED, ["mine"]), (HEAD, [])), jobs, RED), "green " + job)
         self.assertEqual(self.judged(one((RED, []), (HEAD, [])), jobs, RED),
                          "RED %s: red-then-green not proven" % job)
+
+    def test_the_last_jobs_name_has_room_for_every_suite(self):
+        crates = ["rustkit-" + c for c in ("layout", "engine", "renderer", "bindings")]
+        with mock.patch.object(rs, "not_judged", lambda: {c: {"m::a": True, "m::b": True} for c in crates}):
+            for n, bad, want in (
+                    (4, ["mine"], "RED (8 listed tests not judged) " + "; ".join("%s: 1 failed" % c for c in crates)),
+                    (4, [], "green (8 listed tests not judged) " + ", ".join(crates)),
+                    (1, ["mine"], "RED rustkit-layout: 1 failed (1 known Linux failure not judged, 1 listed test did not run)")):
+                logs = {c: log((HEAD, ["m::a"] + bad), job=c, crate=c) for c in crates[:n]}
+                jobs = [{"suites": [{"id": c, "filter": ""} for c in crates[:n]]}]
+                self.assertEqual(self.judged(logs, jobs), want)
 
     def test_the_verdict_jobs_are_no_suites_of_the_run(self):
         jobs = {"linux-0 rustkit-css": "success", "judge": "success", "VERDICT x": "failure"}
