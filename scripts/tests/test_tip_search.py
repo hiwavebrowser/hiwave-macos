@@ -188,12 +188,17 @@ class Search(unittest.TestCase):
         (rd / "times.txt").write_text("[1] GATE START\n")
         posts, ctx = [], types.SimpleNamespace(wt=self.wt, dir=rd, cargo=self.cargo, logtext=lambda n: self.logs.get(n, ""), note=lambda m: None)
         with mock.patch.dict(os.environ, {"GATE_STATE_DIR": str(state), "HIWAVE_GATE_STORE": str(self.root)}), mock.patch.object(ts.config, "load", lambda p: None), \
-                mock.patch.object(ts.runner, "Ctx", lambda *a: ctx), mock.patch.object(tip, "post_status", lambda *a: posts.append(a)):
+                mock.patch.object(ts.runner, "Ctx", lambda *a: ctx), mock.patch.object(tip, "post_status", lambda *a: posts.append(a)), mock.patch.object(tip, "checkout", lambda: self.wt):
             self.assertEqual(ts.main([]), 0)
             self.assertEqual(ts.main([]), 0)   # done already
         self.assertEqual(posts, [(shas[-1], "failure", "RED: net; since #1")])
         self.assertIn("- net m::t: since #1 title 1", (state / "tip-latest.md").read_text())
         self.assertRegex((state / "red.log").read_text(), r"^\S+ \S+ TIP 26122417 net m::t: since #1 title 1\n$")
+
+    def test_the_status_says_probably_only_where_no_test_is_sure(self):
+        found = {"net": {"a": {"found": "#7 x", "sometimes": True}, "b": {"found": "#7 x"}, "c": {"found": "#9 y", "sometimes": True}, "d": {"why": "w", "left": []}}}
+        self.assertEqual(ts.short(found), "since #7, probably #9")
+        self.assertEqual(ts.short({"net": {"d": {"why": "w", "left": []}}}), "no merge named")
 
     def test_a_search_that_breaks_shows(self):
         shas = self.merges({}, {T: 0})
@@ -205,7 +210,7 @@ class Search(unittest.TestCase):
         ctx = types.SimpleNamespace(wt=self.wt, dir=rd)
         with mock.patch.dict(os.environ, {"GATE_STATE_DIR": str(state), "HIWAVE_GATE_STORE": str(self.root)}), mock.patch.object(ts.config, "load", lambda p: None), \
                 mock.patch.object(ts.runner, "Ctx", lambda *a: ctx), mock.patch.object(tip, "post_status", lambda *a: posts.append(a[2])), \
-                mock.patch.object(ts, "search", mock.Mock(side_effect=RuntimeError("git checkout: no"))):
+                mock.patch.object(tip, "checkout", lambda: self.wt), mock.patch.object(ts, "search", mock.Mock(side_effect=RuntimeError("git checkout: no"))):
             self.assertEqual(ts.main([]), 0)
         self.assertEqual(posts, ["RED: net; the search broke"])
         self.assertIn("- the search broke: RuntimeError: git checkout: no", (state / "tip-latest.md").read_text())
