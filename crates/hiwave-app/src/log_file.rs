@@ -166,10 +166,10 @@ pub fn scrub(text: &str) -> String {
         } else if word.len() > 1 && word.starts_with('/') {
             out.push_str("[path]");
             // A quoted path may hold spaces.
-            let quoted = text[..text.len() - rest.len()].ends_with('"');
-            quoted.then(|| rest.find('"')).flatten().unwrap_or(word.len())
+            let quote = text[..text.len() - rest.len()].chars().next_back().filter(|c| "\"'`".contains(*c));
+            quote.and_then(|q| rest.find(q)).unwrap_or(word.len())
         } else {
-            out.push_str(if names_a_host(word) { "[address]" } else { word });
+            out.push_str(if names_a_host(word) || holds_ipv6(word) { "[address]" } else { word });
             word.len()
         };
         rest = &rest[taken..];
@@ -187,6 +187,9 @@ fn url_start(word: &str) -> Option<(&str, bool)> {
     if lower.len() > 5 && (lower.starts_with("data:") || lower.starts_with("javascript:")) {
         return Some((&word[..=word.find(':')?], true));
     }
+    if ["tel:", "sms:", "mailto:"].iter().any(|s| lower.len() > s.len() && lower.starts_with(s)) {
+        return Some((&word[..=word.find(':')?], false));
+    }
     let at = word.find("://")?;
     let known = ["http", "https", "ws", "wss", "file", "blob", "blob:http", "blob:https", "ftp", "about", "hiwave"];
     Some((if known.contains(&&lower[..at]) { &word[..at + 3] } else { "" }, false))
@@ -201,6 +204,17 @@ fn names_a_host(word: &str) -> bool {
         let named = last.starts_with("xn--") || (last.chars().count() > 1 && last.chars().all(char::is_alphabetic));
         let ipv4 = labels.len() == 4 && labels.iter().all(|l| l.parse::<u8>().is_ok());
         plain && (named || ipv4)
+    })
+}
+
+/// Also behind a `name:`, before a last `:`, and with a zone or a prefix length.
+fn holds_ipv6(word: &str) -> bool {
+    word.split(['/', '@', '?', '&', '#', '%']).any(|piece| {
+        let starts = std::iter::once(0).chain(piece.match_indices(':').map(|(at, _)| at + 1));
+        starts.map(|at| &piece[at..]).any(|part| {
+            let is = |p: &str| p != "::" && p.parse::<std::net::Ipv6Addr>().is_ok();
+            is(part) || part.strip_suffix(':').is_some_and(is)
+        })
     })
 }
 
