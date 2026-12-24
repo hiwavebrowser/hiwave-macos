@@ -41,6 +41,7 @@ const URLS = [
   'http://a.test/DIR/f.js', 'http://a.test/dir/f.js?q=1', 'http://a.test/dir%2Ff.js', 'http://a.test/%64ir/f.js', 'http://sub.a.test/', 'https://sub.a.test/dir/f.js', 'http://x.sub.a.test/',
   'http://nota.test/', 'http://page.test/', 'http://page.test:81/', 'https://page.test/', 'https://page.test:444/', 'http://page.test:443/', 'https://page.test:80/',
   'http://127.0.0.1/', 'http://127.0.0.1:81/', 'http://[::1]/', 'http://under_score.test/', 'data:text/plain,x', 'blob:SELF',
+  'http://a.test./', 'http://sub.a.test./', 'http://page.test./',
 ];
 const SOURCES = [
   '', "'none'", "'self'", "'SELF'", '*', 'http:', 'https:', 'HTTPS:', 'data:', 'blob:', 'ws:', 'a.test', 'A.TEST', 'a.test:80', 'a.test:81', 'a.test:443', 'a.test:444', 'a.test:*', '*.a.test', '*.a.test:*',
@@ -48,6 +49,7 @@ const SOURCES = [
   'a.test/', 'a.test/dir', 'a.test/dir/', 'a.test/dir/f.js', 'a.test/DIR/', 'a.test/dir/f.js?q=1', 'a.test/dir/#x', 'a.test/%64ir/', 'a.test/dir%2Ff.js', 'https://a.test/dir/', 'a.test:80/dir/',
   'page.test', 'page.test:80', 'https://page.test', '127.0.0.1', '127.0.0.1:*', '[::1]', 'http://[::1]', 'under_score.test', '*.test', '*a.test', 'a.*', 'a.test:', 'a.test:x', 'http://', '//a.test', '/dir/', 'self', 'none', "'none' a.test", "'self' a.test:81",
   "'unsafe-inline'", "'strict-dynamic' a.test", "'nonce-abc'", 'a.test,', 'about:', 'a.test. ', 'mailto:x', 'http:a.test',
+  '*.a.test.', '*.test.', 'http://a.test./', 'a.test.:81', 'a.test..', '.a.test', 'a..test', '.', '*.',
 ];
 for (const from of ['http://page.test/', 'https://page.test/', 'https://page.test:444/']) {
   for (const source of SOURCES) {
