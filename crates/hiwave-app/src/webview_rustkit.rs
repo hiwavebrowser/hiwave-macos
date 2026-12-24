@@ -74,6 +74,9 @@ struct Recovery {
     app_page: RefCell<Option<String>>,
     /// The page that failed: what Reload loads while its error page shows.
     failed_url: RefCell<Option<String>>,
+    /// The page asked for, until it is on screen or its load has ended. `current_url` cannot say:
+    /// a loading page reports the address of the document it has not replaced yet.
+    asked_url: RefCell<Option<String>>,
     /// The latest restarts. A page that fails again and again is left alone.
     restarts: RefCell<Vec<Instant>>,
     /// An app-owned view was restarted: the app sends its state again.
@@ -1281,7 +1284,7 @@ impl RustKitView {
         let url = failed.or_else(|| self.current_url.borrow().clone());
         match url {
             Some(u) => {
-                // PAGE-RECOVERY: the error page is `about:blank`; if the page fails again, its address is this.
+                // PAGE-RECOVERY: the error page is `about:blank`; this is the address the person sees.
                 *self.current_url.borrow_mut() = Some(u.clone());
                 self.load_url_blocking(&u);
                 true
@@ -1848,6 +1851,7 @@ impl RustKitView {
         self.cancel_load();
         self.revive();
         self.recovery.failed_url.borrow_mut().take();
+        self.recovery.asked_url.borrow_mut().take();
         if self.app_owned.get() {
             *self.recovery.app_page.borrow_mut() = Some(html.to_string());
         }
@@ -2021,6 +2025,7 @@ impl RustKitView {
         self.cancel_load();
         self.revive();
         self.recovery.failed_url.borrow_mut().take();
+        *self.recovery.asked_url.borrow_mut() = Some(url.to_string());
         self.chrome_updates.borrow_mut().settled = false;
 
         if let Some(thread) = &self.content {
@@ -2346,7 +2351,10 @@ impl RustKitView {
             restarts.retain(|at| at.elapsed() < RESTART_WINDOW);
             restarts.len()
         };
+        let url = self.recovery.failed_url.borrow().clone();
+        let url = url.or_else(|| self.recovery.asked_url.borrow().clone()).or_else(|| self.current_url.borrow().clone());
         if recent >= RESTARTS_MAX || !self.restart_page(failure) {
+            *self.recovery.failed_url.borrow_mut() = url;
             return;
         }
         if self.app_owned.get() {
@@ -2357,7 +2365,6 @@ impl RustKitView {
             }
             return;
         }
-        let url = self.recovery.failed_url.borrow().clone().or_else(|| self.current_url.borrow().clone());
         let _ = self.load_html_doc(&failed_page_html(failure, url.as_deref()), false);
         // The address bar shows the page that failed; an address still pending is over.
         {
@@ -2451,6 +2458,9 @@ impl RustKitView {
                     *self.current_url.borrow_mut() = Some(url.to_string());
                 }
                 PageEvent::LoadState { state, .. } => {
+                    if !matches!(state, LoadState::Started) {
+                        self.recovery.asked_url.borrow_mut().take();
+                    }
                     let mut updates = self.chrome_updates.borrow_mut();
                     match &state {
                         LoadState::Started => {
