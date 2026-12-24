@@ -276,6 +276,13 @@ fn a_late_restore_leaves_no_http_cookie_beside_a_secure_one() {
     sent.sort();
     assert_eq!(sent, ["other=1", "sid=new", "sid=saved", "tok=saved"]);
     assert_eq!(changes, [], "none of it reaches the file");
+
+    // One that has expired protects nothing.
+    let jar = CookieJar::new();
+    jar.await_saved();
+    jar.set(&http, "tok=mine; Path=/shop", CookieSource::Http);
+    restored_late(&jar, vec![PersistentCookie { expires: SystemTime::now() - Duration::from_secs(1), ..secure("tok") }]);
+    assert_eq!(jar.header_for(&https, false).as_deref(), Some("tok=mine"));
 }
 
 /// A saved cookie whose name promises what it does not keep is left out of a late restore too.

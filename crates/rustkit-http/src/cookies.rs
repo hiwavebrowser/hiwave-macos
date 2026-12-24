@@ -194,9 +194,10 @@ impl CookieJar {
             jar.retain(|c| c.key() != *key);
         }
         // Nor does one plain http set meanwhile stand in for a saved `Secure` one.
+        let now = SystemTime::now();
         jar.retain(|c| {
             let over_http = meanwhile.touched.get(&c.key()).is_some_and(|(_, secure)| !secure);
-            !(over_http && kept.iter().any(|(key, saved)| saved.secure && stands_in(&c.key(), key)))
+            !(over_http && kept.iter().any(|(key, saved)| saved.secure && saved.expires > now && stands_in(&c.key(), key)))
         });
         changes.extend(jar.iter().filter_map(|c| c.kept()).map(CookieChange::Upsert));
         let evicted = Self::put_back(&mut guard, kept.into_iter().map(|(_, c)| c).collect());
