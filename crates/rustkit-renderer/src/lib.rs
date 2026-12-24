@@ -1590,12 +1590,15 @@ impl Renderer {
             return self.finish_frame(drawn);
         }
         // The glyph atlas filled up and started over while this frame was
-        // recorded. Its passes are not submitted yet, so each would sample
+        // recorded. The passes not submitted yet would each sample
         // the atlas as it stands at the end of the frame: text recorded
         // before the reset drawn from the glyphs written over its own
         // ("static" over a page opened after others; #992 R1: every pass of
         // the frame, where a submit per pass left only the text after the
-        // reset wrong). Drop the recording and record the frame again:
+        // reset wrong). Parts of a long frame may be submitted already: the
+        // first pass of the next walk clears the target, and each layer is
+        // cleared before it is drawn into, so nothing of them is left.
+        // Drop the recording and record the frame again:
         // every glyph it needs is placed after the reset now, as long as
         // one frame's glyphs fit in the atlas. Once at most, and not when
         // the atlas started over twice in one walk: then the frame alone
