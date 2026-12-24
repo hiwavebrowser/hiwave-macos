@@ -349,5 +349,6 @@
    "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async f\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
    "chrome": "SyntaxError"
   }
- ]
+ ],
+ "chrome_version": "148.0.7778.216"
 }
