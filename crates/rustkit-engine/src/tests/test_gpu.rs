@@ -64,8 +64,13 @@ pub(crate) fn hold_for_this_test() {
 /// What a hung holder means. The holder's own thread cannot be made to fail from here, and a test
 /// thread that never returns keeps the test binary from ever printing its result; so the run ends,
 /// red (an exit before the result is red in every judge), with the hung test's name as its last line.
+/// The line goes to the stderr handle itself: `eprintln!` in a test thread lands in libtest's
+/// capture, which nobody prints when the program exits early.
 fn end_the_run(name: &str, held: Duration, limit: Duration) -> ! {
-    eprintln!("{}", hung(name, held, limit));
+    use std::io::Write;
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "{}", hung(name, held, limit));
+    let _ = err.flush();
     std::process::exit(101)
 }
 
