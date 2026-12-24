@@ -753,13 +753,11 @@ impl LayoutBox {
         let line_height = run_line_height(&self.style, font_size, &run_metrics);
 
         // Lines beside floats: re-broken one line at a time, each at its
-        // own band. Only collapsible white space (`normal`) takes this path;
-        // preserved spaces and forced breaks keep the plain wrap.
+        // own band.
         let rel_top = line_top_y - containing_block.content.y;
         let beside_floats = !floats.is_empty()
             && rel_top < floats.clear_all()
-            && self.style.white_space == rustkit_css::WhiteSpace::Normal
-            && !text.contains(['\n', '\r']);
+            && (self.style.white_space != rustkit_css::WhiteSpace::Normal || !text.contains(['\n', '\r']));
         let banded = if beside_floats {
             self.wrap_beside_floats(
                 &text,
@@ -824,11 +822,10 @@ impl LayoutBox {
     }
 
     /// The text of an inline from `pen` along the line `flow` is on: `layout_text_in_flow` with the
-    /// block's floats. Text that keeps its spaces is not broken line by line there: it stays as
-    /// narrow as its first line.
+    /// block's floats.
     fn layout_text_on_flow(&mut self, cb: &Dimensions, flow: &InlineFlow, pen: f32) -> (usize, f32) {
         let mut line_cb = cb.clone();
-        match flow.floats.as_deref().filter(|_| self.style.white_space == rustkit_css::WhiteSpace::Normal) {
+        match flow.floats.as_deref() {
             Some((floats, block)) => {
                 line_cb.content = Rect { height: flow.line_top - block.y, ..*block };
                 self.layout_text_in_flow(&line_cb, flow.line_top, pen, floats, (flow.left - block.x, flow.width))
@@ -896,49 +893,54 @@ impl LayoutBox {
         };
         let clear_y = floats.clear_all();
         let mut out: Vec<(String, f32, f32)> = Vec::new();
-        let mut pos = 0usize;
-        let mut k = 0usize;
-        loop {
-            if k > 0 {
-                // Collapsible spaces at a soft break are consumed by it.
-                let skip = text[pos..].len() - text[pos..].trim_start_matches(' ').len();
-                pos += skip;
-            }
-            if pos >= text.len() || k > 10_000 {
-                break;
-            }
-            let rest = &text[pos..];
-            let y = rel_top + k as f32 * line_height;
-            let first = k == 0;
-            let offset = if first { first_line_offset } else { 0.0 };
-            let mid_line = first && first_line_offset > 0.0;
-            let (left, band_width) = if first {
-                first_band
-            } else {
-                floats.line_band(y, line_height, container_width)
-            };
-            let width = (band_width - offset).max(0.0);
-            if y >= clear_y {
-                // Past every float: the rest wraps at the full width.
-                let lines = wrap(rest, width, container_width, mid_line).ok()?;
-                for (i, l) in lines.iter().enumerate() {
-                    let x = if i == 0 { left + offset } else { 0.0 };
-                    out.push((l.text(), l.width, x));
+        for segment in rustkit_text::line_break::break_into_lines(text) {
+            // The text between two forced breaks starts a line of its own, with its spaces.
+            let (text, start) = (segment.text_without_break(), out.len());
+            let mut pos = 0usize;
+            loop {
+                let k = out.len();
+                if k > start && s.white_space != rustkit_css::WhiteSpace::BreakSpaces {
+                    // Collapsible spaces at a soft break are consumed by it, and preserved ones hang.
+                    pos += text[pos..].len() - text[pos..].trim_start_matches(' ').len();
                 }
-                break;
+                if (k > start && pos >= text.len()) || k > 10_000 {
+                    break;
+                }
+                let rest = &text[pos..];
+                let y = rel_top + k as f32 * line_height;
+                let first = k == 0;
+                let offset = if first { first_line_offset } else { 0.0 };
+                let mid_line = first && first_line_offset > 0.0;
+                let (left, band_width) = if first {
+                    first_band
+                } else {
+                    floats.line_band(y, line_height, container_width)
+                };
+                if rest.is_empty() {
+                    out.push((String::new(), 0.0, left + offset));
+                    break;
+                }
+                let width = (band_width - offset).max(0.0);
+                if y >= clear_y {
+                    // Past every float: the rest wraps at the full width.
+                    let lines = wrap(rest, width, container_width, mid_line).ok()?;
+                    for (i, l) in lines.iter().enumerate() {
+                        let x = if i == 0 { left + offset } else { 0.0 };
+                        out.push((l.text(), l.width, x));
+                    }
+                    break;
+                }
+                let lines = wrap(rest, width, width, mid_line).ok()?;
+                let Some(l0) = lines.first() else { break };
+                let narrowed = band_width < container_width - 0.5;
+                let empty = l0.end_offset <= l0.start_offset;
+                if empty || (narrowed && l0.width > width + 0.5) {
+                    out.push((String::new(), 0.0, left + offset));
+                    continue;
+                }
+                out.push((l0.text(), l0.width, left + offset));
+                pos += l0.end_offset;
             }
-            let lines = wrap(rest, width, width, mid_line).ok()?;
-            let Some(l0) = lines.first() else { break };
-            let narrowed = band_width < container_width - 0.5;
-            let empty = l0.end_offset <= l0.start_offset;
-            if empty || (narrowed && l0.width > width + 0.5) {
-                out.push((String::new(), 0.0, left + offset));
-                k += 1;
-                continue;
-            }
-            out.push((l0.text(), l0.width, left + offset));
-            pos += l0.end_offset;
-            k += 1;
         }
         Some(out)
     }
