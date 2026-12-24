@@ -273,6 +273,7 @@ def parse(text):
     """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
     out = []
     known, linux = listed(text), re.search(r"(?m)^##RS os Linux ", text)
+    filters = " ".join(re.findall(r"(?m)^##RS filter (.*)$", text)[:1]).split()
     for part in re.split(r"(?m)^##RS commit ", text)[1:]:
         head, _, body = part.partition("\n")
         r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
@@ -292,6 +293,8 @@ def parse(text):
         r["unjudged"] = [n for n in r["names"] if n in skip]
         r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if known.get(n) and n not in r["skipped"])
         r["names"] = [n for n in r["names"] if n not in skip]
+        ran = set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. (?:ok|FAILED)", body)) - set(r["skipped"])
+        r["absent"] = sorted(n for n in known if n not in ran and (not filters or any(f in n for f in filters)))
         started = len(re.findall(r"(?m)^ +(?:Running (?:unittests |tests/|benches/|examples/)|Doc-tests )", body))
         complete = (r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
                     and started == len(sums))
@@ -335,6 +338,13 @@ def verdict(r):
     return "green" if r["passed"] else "DID NOT RUN (no test matched)"
 
 
+def aside(r):
+    """What a suite's verdict leaves out, in words: listed tests that failed, or that did not run at all."""
+    failed, absent = len(r["unjudged"]), len(r["absent"])
+    return ", ".join(["%d known Linux failure%s not judged" % (failed, "s" * (failed != 1))] * bool(failed)
+                     + ["%d listed test%s did not run" % (absent, "s" * (absent != 1))] * bool(absent))
+
+
 def unmatched(text, commit):
     """The filters of this log that ran no test at `commit`, or none that ubuntu can judge: one filter's tests must
     not stand in for another's."""
@@ -368,6 +378,9 @@ def report(name, text, run, want, show):
         if r["unjudged"]:
             print("    NOT JUDGED: %d tests ubuntu cannot run (%d for want of a media decoder, %d on the list); use @mac"
                   " for them" % (len(r["unjudged"]), len(r["undecoded"]), len(r["unjudged"]) - len(r["undecoded"])))
+        if r["absent"] and r["test_rc"] is not None:
+            print("    LISTED BUT DID NOT RUN, see scripts/ci/%s: %d tests: %s" % (NOT_JUDGED.name, len(r["absent"]), " ".join(
+                r["absent"][:5]) + (" ..." if len(r["absent"]) > 5 else "")))
         if r["skipped"]:
             print("    SKIPPED THEMSELVES, not counted as passed: %d tests: %s" % (len(r["skipped"]), "; ".join(
                 "%s (%s)" % kv for kv in list(r["skipped"].items())[:5]) + (" ..." if len(r["skipped"]) > 5 else "")))
@@ -403,11 +416,12 @@ def in_words(name, text, run, want):
     if [r["commit"] for r in runs] != want:
         return False, "no result"
     last, what = runs[-1], verdict(runs[-1])
+    also = "; " + aside(last) if aside(last) else ""
     if what == "RED":
-        return False, "%d failed" % len(last["names"]) if last["names"] else last["short"] or "failed"
+        return False, ("%d failed" % len(last["names"]) if last["names"] else last["short"] or "failed") + also
     if what == "green" and unmatched(text, want[-1]):
         return False, "no test judged"
-    return what == "green", what.lower()
+    return what == "green", what.lower() + also * (what == "green")
 
 
 def judge(folder, linux, mac, run, want):
@@ -423,7 +437,8 @@ def judge(folder, linux, mac, run, want):
             red = True
             continue
         if text and not report(name, text, run, want, 0):
-            good.append(name)
+            also = in_words(name, text, run, want)[1].partition("; ")[2]
+            good.append(name + (" (%s)" % also if also else ""))
             continue
         ok, what = in_words(name, text, run, want)
         bad.append("%s: %s" % (name, "red-then-green not proven" if ok else what))
