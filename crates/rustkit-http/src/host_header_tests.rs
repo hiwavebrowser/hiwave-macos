@@ -158,3 +158,17 @@ async fn http2_authority_is_the_host_and_a_port_other_than_443() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// TLS starts for a name and for both kinds of address: the server gets a ClientHello (a handshake record, type 22).
+#[tokio::test]
+async fn tls_starts_for_a_name_and_for_an_address_of_either_kind() {
+    for host in ["plain.test", "127.0.0.1", "[::1]"] {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tcp = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let (mut server, _) = l.accept().await.unwrap();
+        let first = tokio::spawn(async move { server.read_u8().await.ok() });
+        let client = Client::new().unwrap();
+        let error = client.connect_tls(host, "", tcp).await.map(|_| ()).unwrap_err();
+        assert_eq!(first.await.unwrap(), Some(22), "{host}: {error}");
+    }
+}
