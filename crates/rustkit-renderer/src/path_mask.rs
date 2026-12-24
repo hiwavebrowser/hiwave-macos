@@ -21,8 +21,8 @@ const TILE: u32 = 16;
 /// The atlas's rows of small cells; tiles fill the rest.
 const CELL_ROWS: u32 = 30;
 const TILES_TOP: u32 = CELL_ROWS * CELL + 4;
-/// Where in a pixel a shape can start: steps of 1/64.
-const PHASES: f64 = 64.0;
+/// Where in a pixel a shape can start: steps of 1/256, as its points. Coarser ones move an edge past a sample.
+const PHASES: f64 = 256.0;
 /// A box larger than this many viewports is only rasterised around the viewport.
 const WHOLE_VIEWPORTS: f64 = 4.0;
 /// That part's corners are multiples of this, so a scroll finds the same part again.

@@ -63,6 +63,9 @@ fn allowed(name: &str) -> (f32, i32) {
         "small_word" | "small_word_offset" => (12.0, 75),
         "small_ring_evenodd" | "small_ring_nonzero" => (6.0, 24),
         "large_ring" => (18.0, 128),
+        // Two large paths that share an edge: Chrome keeps both paths' samples until the frame is done, so
+        // they add up to a full pixel. Ours are blended one after the other, which leaves up to a quarter.
+        "large_shared_edge" => (64.0, 64),
         "circle" | "small_circle" | "ellipse" => (5.0, 16),
         // Chrome gives a rect's corner pixel the smaller of its two sides' coverage, not the product.
         "rect_fraction" => (2.0, 50),

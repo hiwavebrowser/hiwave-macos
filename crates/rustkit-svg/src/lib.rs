@@ -1303,10 +1303,16 @@ fn fill_outlines(
             })
             .map(|(colors, points)| (points, colors))
             .collect();
-        if bands.is_empty() {
+        let mut colors = bands.iter().flat_map(|(_, colors)| colors);
+        let Some(&first) = colors.next() else {
             return;
+        };
+        // Stops of one colour paint that colour.
+        if colors.all(|c| *c == first) {
+            PathPaint::Color(first)
+        } else {
+            PathPaint::Bands(bands)
         }
-        PathPaint::Bands(bands)
     } else {
         return;
     };
