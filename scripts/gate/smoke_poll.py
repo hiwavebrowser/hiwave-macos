@@ -192,7 +192,7 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
         if status_of(p["sha"]) or p["number"] in busy:
             continue
         stale = [f for f in old if f.name != name + ".cmd"]
-        if room + len(stale) <= 0:   # the slots of its stale jobs count only if they are dropped
+        if room <= 0 and not stale:   # a job for an old head gives its place to the new one's, also when more wait than the cap (put there by hand)
             continue
         drop += stale
         queue.append(p)

@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -27,7 +28,9 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+import paths
 import rulings
+import smoke
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
@@ -1011,9 +1014,55 @@ def rw_driver() -> str:
     return d if d else "tools/real_window/driver.py"
 
 
-def rw_pass(ctx, k: int) -> str:
+def build_window_tests(ctx) -> tuple[list, list[str]]:
+    """The macos_* tests of rustkit-engine and rustkit-viewhost (each opens a window of its own), built before the wait for the
+    real window. ([(log name, cargo args, test names)], what is wrong)."""
+    runs, bad = [], []
+    for crate, args, names in paths.window_tests(ctx.wt):
+        name = "windowtests-" + crate
+        if not names:
+            bad.append("crates/%s has none any more" % crate)
+        elif ctx.cargo("build-" + name, args + " --no-run"):
+            bad.append("%s's do not build" % crate)
+        else:
+            runs.append((name, args, names))
+    return runs, bad
+
+
+def run_window_tests(ctx, runs: list) -> list[str]:
+    """What is wrong with them. The caller holds the real window, so there is a display: a test that skips itself is a red."""
+    bad = []
+    for name, args, names in runs:
+        # not nice'd like the suites: they wait for the window server with time limits of their own
+        rc = ctx.sh(name, [ctx.store.cargo, *shlex.split(args), "--no-fail-fast"], timeout_s=900,
+                    env={"CARGO_TARGET_DIR": str(ctx.target)}, wait=False)   # wait: it would wait for the lock this pass holds
+        text = ctx.logtext(name)
+        faults = parse.window_test_faults(text, names)
+        if rc:
+            faults.append("%s: rc %d, failed: %s" % (name, rc, ", ".join(sorted(set(re.findall(r"`-p \S+ --test (\S+?)`", text)))) or "see its log"))
+        ctx.note("%s: rc %d, %d tests, wrong: %s" % (name, rc, len(names), "; ".join(faults) or "none"))
+        bad += faults
+    return bad
+
+
+COVER_WAIT_S = 120   # short: a tip run keeps every lane closed while it waits
+
+
+def not_judged(wait_s: float = 0) -> str:
+    """Why the real window can judge nothing now, or "": another program's window that nobody here may click away covers the
+    test area. Neither a pass nor a red of ours."""
+    until = time.time() + wait_s
+    while who := smoke.covered(smoke.screen_windows()):
+        if time.time() >= until:
+            return "window part not judged: a system window covers the test area (%s); not touched" % who
+        time.sleep(15)
+    return ""
+
+
+def rw_pass(ctx, k: int, first=None) -> str:
     """One real-window pass. Returns "ok", "red: ..." or "held: ...". Never wakes the display, never
-    clicks, never dismisses a dialog; holds instead."""
+    clicks, never dismisses a dialog; holds instead. first(): what else needs the window, run before the driver; it
+    returns why nothing can be judged, or ""."""
     b, lock = ctx.batch, ctx.store.lock
     while True:
         ctx.wait_lock("rw%d" % k)
@@ -1032,12 +1081,20 @@ def rw_pass(ctx, k: int) -> str:
         return "held: hwdrive-pre preflight gave no JSON"
     if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
         return "held: display asleep or screen locked (%s); not started, not woken" % pf.strip()
+    if why := not_judged(COVER_WAIT_S):
+        return "held: " + why
     try:
         lock.mkdir()
     except FileExistsError:
-        return rw_pass(ctx, k)
+        return rw_pass(ctx, k, first)
     out = ctx.dir / ("rw%d" % k)
     try:
+        if first and (why := first()):
+            return "held: " + why
+        if first and hid_idle_s() < b.hid_idle_s:   # somebody came while they ran; the driver's own guard asks for 30 s only
+            ctx.wait_hid("rw%d, after the window tests" % k, 600)
+            if hid_idle_s() < b.hid_idle_s:
+                return "held: the machine was in use after the window tests"
         driver = rw_driver()
         ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked driver %s" % (k, hid_idle_s(), load1(), driver))
         with open(ctx.dir / "logs" / ("rw%d.log" % k), "w") as f:
@@ -1183,12 +1240,30 @@ def stage_realwindow(ctx) -> bool:
     else:
         os.environ.pop("HIWAVE_RW_CHECKS", None)
         passes = ctx.batch.rw_passes
+    bad, first = [], None
+    if any(getattr(m, "tip", False) for m in ctx.batch.members):   # a PR's check runs them when it touches their crate
+        runs, bad = build_window_tests(ctx)
+
+        def first() -> str:
+            faults = run_window_tests(ctx, runs)
+            why = not_judged() if faults else ""   # one came up while they ran
+            if why:
+                return why + "; seen before that: " + "; ".join(faults)
+            bad.extend(faults)
+            return ""
+    ok = True
     for k in range(1, passes + 1):
-        r = rw_pass(ctx, k)
+        r = rw_pass(ctx, k, first) if first else rw_pass(ctx, k)
+        first = None
+        if r.startswith("red") and (why := not_judged()):   # one came up during the pass: what it saw is said, not judged
+            r = "held: %s; seen before that: %s" % (why, r)
         if r != "ok":
             ctx.log(("HELD rw%d: " if r.startswith("held") else "RED rw%d: ") % k + r)
-            return False
-    return True
+            ok = False
+            break
+    if bad:
+        ctx.log("RED window tests: " + "; ".join(bad))
+    return ok and not bad
 
 
 # ------------------------------------------------------------------ the list

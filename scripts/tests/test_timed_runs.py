@@ -250,12 +250,14 @@ class Queue(unittest.TestCase):
     def test_after_the_tip_gate_the_waiting_timed_jobs_run_and_nothing_else(self):
         log = self.q / "ran"
         self.cmd("c2x-dev-a", 'echo "a $GATE_TIMED_AFTER_TIP" >> %s\n' % log, "after-tip")
-        self.cmd("c2x-ab-7.t1-5", "echo b >> %s; exit 75\n" % log)
+        was = self.cmd("c2x-ab-7.t1-5", "echo b >> %s; exit 75\n" % log).stat().st_mtime
+        self.cmd("c2x-ab-8", "echo c >> %s\n" % log, age=900)
         self.cmd("autofocus-rw", "echo window >> %s\n" % log)
         p = self.run_("after-tip")
-        self.assertRegex(log.read_text(), r"^a \d+\nb\n$", p.stdout)
-        self.assertEqual(self.names(), ["autofocus-rw.cmd"])
-        self.assertEqual(self.names("after-tip"), ["c2x-ab-7.cmd"])   # not run: it waits for the next one
+        self.assertRegex(log.read_text(), r"^a \d+\nb\nc\n$", p.stdout)
+        self.assertEqual(self.names(), ["autofocus-rw.cmd", "c2x-ab-7.t1-5.cmd"])   # not run: back in the serial queue, at its place and with its tries
+        self.assertAlmostEqual((self.q / "c2x-ab-7.t1-5.cmd").stat().st_mtime, was, places=2)
+        self.assertEqual(self.names("after-tip"), [])
 
     def test_a_job_that_asks_again_itself_is_not_queued_twice_after_the_tip_gate(self):
         self.cmd("c2x-dev-a", 'bash "%s" again "$0" 75\n' % (GATE / "timed_queue.sh"), "after-tip")
@@ -279,9 +281,10 @@ class Queue(unittest.TestCase):
 
     def test_no_job_starts_once_the_time_after_the_tip_gate_is_up(self):
         self.cmd("c2x-dev-a", "echo ran\n", "after-tip")
+        self.cmd("c2x-dev-b", "echo ran\n")
         p = self.run_("after-tip", TIMED_AFTER_TIP_S=0)
         self.assertIn("keeps its place", p.stdout)
-        self.assertEqual(self.names("after-tip"), ["c2x-dev-a.cmd"])
+        self.assertEqual((self.names("after-tip"), self.names()), (["c2x-dev-a.cmd"], ["c2x-dev-b.cmd"]))
 
 
 if __name__ == "__main__":
