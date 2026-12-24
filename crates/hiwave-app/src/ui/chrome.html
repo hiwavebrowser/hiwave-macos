@@ -5504,6 +5504,7 @@
             if (!panel || shieldPanelOpen) return;
             renderShieldPanel();
             expandChromePanel();
+            hideChromePanels();
             panel.classList.remove('hidden');
             shieldPanelOpen = true;
         }
@@ -5630,6 +5631,9 @@
 
         let chromePanelOpenCount = 0;
 
+        // A panel calls this when it opens, after expandChromePanel(): it is counted before the
+        // previous one closes, so a switch does not collapse the chrome in between. A notice bar
+        // expands the chrome too, and leaves an open panel alone.
         function hideChromePanels() {
             hideShieldPanel();
             hideDownloadsPanel();
@@ -5640,10 +5644,7 @@
             if (chromePanelOpenCount === 0) {
                 sendIpc('expand_chrome');
             }
-            // Count the new panel before closing the previous one. Switching
-            // panels keeps the chrome expanded without another window resize.
             chromePanelOpenCount += 1;
-            hideChromePanels();
         }
 
         function collapseChromePanel() {
@@ -5659,6 +5660,7 @@
         function showDownloadsPanel() {
             if (!downloadsPanel || downloadsPanelOpen) return;
             expandChromePanel();
+            hideChromePanels();
             downloadsPanel.classList.remove('hidden');
             downloadsPanelOpen = true;
         }
@@ -5682,6 +5684,7 @@
         function showHistoryPanel() {
             if (!historyPanel || historyPanelOpen) return;
             expandChromePanel();
+            hideChromePanels();
             historyPanel.classList.remove('hidden');
             historyPanelOpen = true;
             if (historySearch) {
