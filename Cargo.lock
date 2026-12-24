@@ -2573,6 +2573,7 @@ dependencies = [
  "dirs",
  "hiwave-analytics",
  "hiwave-core",
+ "hiwave-crash",
  "hiwave-profile",
  "hiwave-shell",
  "hiwave-shield",
@@ -2613,6 +2614,18 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "hiwave-crash"
+version = "1.7.0"
+dependencies = [
+ "libc",
+ "log",
+ "tempfile",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
 ]
 
 [[package]]
