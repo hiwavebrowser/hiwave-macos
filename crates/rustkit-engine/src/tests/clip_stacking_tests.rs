@@ -13,9 +13,22 @@ const GAPS: &[(&str, &str)] = &[
     ("negative against the clip box's own background", "a negative z-index stays in the clipping box, over its background"),
 ];
 
+/// A box that a clipping box above it does not contain, against what comes after the clipping box
+/// (`tools/parity_oracle/clip_lift_log.mjs`).
+const LIFT_CASES: &str = include_str!("../../../../tools/parity_oracle/clip_lift_cases.json");
+
 #[test]
 fn a_clipping_box_orders_what_it_holds_as_chrome_does() {
-    let cases: serde_json::Value = serde_json::from_str(CASES).unwrap();
+    same_as_chrome(CASES, GAPS);
+}
+
+#[test]
+fn a_box_past_a_clipping_box_is_ordered_with_what_follows_as_chrome_does() {
+    same_as_chrome(LIFT_CASES, &[]);
+}
+
+fn same_as_chrome(cases: &str, gaps: &[(&str, &str)]) {
+    let cases: serde_json::Value = serde_json::from_str(cases).unwrap();
     let mut wrong = Vec::new();
     for case in cases["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
@@ -26,7 +39,7 @@ fn a_clipping_box_orders_what_it_holds_as_chrome_does() {
             engine.execute_script(view, &format!("document.getElementById('box').scrollTop = {top}; 0")).expect("scroll");
         }
         engine.render_view(view).expect("render");
-        let path = std::env::temp_dir().join(format!("rustkit-clip-stacking-{}.ppm", std::process::id()));
+        let path = std::env::temp_dir().join(format!("rustkit-clip-stacking-{}-{:p}.ppm", std::process::id(), &wrong));
         engine.capture_frame(view, path.to_str().unwrap()).expect("capture");
         let ppm = std::fs::read(&path).expect("frame");
         let _ = std::fs::remove_file(&path);
@@ -37,7 +50,7 @@ fn a_clipping_box_orders_what_it_holds_as_chrome_does() {
             .expect("elementFromPoint");
         let hit = hit.trim_start_matches("String(").trim_end_matches(')').trim_matches('"').to_string();
         let same = (hit.as_str(), red) == (case["hit"].as_str().unwrap(), case["red"].as_bool().unwrap());
-        match (same, GAPS.iter().any(|(gap, _)| *gap == name)) {
+        match (same, gaps.iter().any(|(gap, _)| *gap == name)) {
             (false, false) => wrong.push(format!("{name}: Chrome {} red {}, here {hit} red {red}", case["hit"], case["red"])),
             (true, true) => wrong.push(format!("{name}: matches now, take it out of GAPS")),
             _ => {}

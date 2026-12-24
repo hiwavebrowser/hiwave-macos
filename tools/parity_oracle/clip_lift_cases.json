@@ -1,0 +1,258 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "over a block",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "over a block, overflow:auto",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:auto\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "over a block, overflow:clip",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:clip\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "over a block, overflow-x:hidden",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow-x:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "no clip",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "over a float",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;float:left\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "over an inline-block",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;display:inline-block\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "over a flex item",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div style=\"display:flex\"><div id=n style=\"width:100px;height:100px;\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "under a later relative box",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;position:relative\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "under a later faded box",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;opacity:.99\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "z-index 5 over a later relative box",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;z-index:5\"></div></div><div id=n style=\"width:100px;height:100px;position:relative\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "z-index 1 under a later z-index 2",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;z-index:1\"></div></div><div id=n style=\"width:100px;height:100px;position:relative;z-index:2\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "z-index 2 over a later z-index 1",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;z-index:2\"></div></div><div id=n style=\"width:100px;height:100px;position:relative;z-index:1\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "z-index -1 under a block",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;z-index:-1\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "z-index -1 with nothing over it",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;z-index:-1\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "faded",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;opacity:.99\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "transformed",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;transform:translateX(1px)\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "fixed",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;position:fixed\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "relative row",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=m style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"position:relative;height:70px\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "z-index row",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=m style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"position:relative;z-index:1;height:70px\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "in a clipping menu",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=m style=\"position:absolute;left:0;top:30px;width:100px;height:70px;overflow:hidden\"><div id=t style=\"position:relative;height:70px\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "in two clipping bars",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "in a clipping bar inside boxes",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div><div><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div><div><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div></div></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "bar is a float",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden;float:left\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div style=\"clear:both\"></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "bar is an inline-block",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div style=\"height:30px;line-height:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden;display:inline-block\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "bar is a flex item",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div style=\"display:flex\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "bar in a relative box",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div style=\"position:relative\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "bar in a z-index 0 box, under a later z-index 1",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div style=\"position:relative;z-index:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;z-index:5\"></div></div></div><div id=n style=\"width:100px;height:100px;position:relative;z-index:1\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "bar in a z-index 0 box",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div style=\"position:relative;z-index:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "bar scrolled",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div><div style=\"height:300px\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "scroll": 125,
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "bar faded",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden;opacity:.99\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "bar that contains it",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden;position:relative\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "bar with a clip-path",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;clip-path:inset(0)\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "bar with a clip-path that clips too",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden;clip-path:inset(0)\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "in a clipping box that contains it, shown",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div style=\"position:relative;overflow:hidden;width:100px;height:100px\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "in a clipping box that contains it, cut",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div style=\"position:relative;overflow:hidden;width:100px;height:40px\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div></div><div id=n style=\"width:100px;height:100px;\"></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "a later relative box in the same bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div><div id=n style=\"position:relative;height:100px;\"></div></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "an earlier relative box in the same bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=n style=\"position:relative;height:100px;\"></div><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "z-index 1 with a later relative box in the same bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:1\"></div><div id=n style=\"position:relative;height:100px;\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "a z-index 2 box in the same bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:1\"></div><div id=n style=\"position:relative;height:100px;z-index:2\"></div></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "a later faded box in the same bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div><div id=n style=\"opacity:.99;height:100px\"></div></div>",
+   "hit": "n",
+   "red": false
+  },
+  {
+   "name": "a later relative box in the next bar",
+   "html": "<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div><div style=\"overflow:hidden;height:100px;margin-top:-100px\"><div id=n style=\"position:relative;height:100px;\"></div></div>",
+   "hit": "n",
+   "red": false
+  }
+ ]
+}

@@ -1,0 +1,56 @@
+// Where Chrome paints a box that a clipping box above it does not contain (a drop-down in a bar that clips), against
+// what comes after the bar: for each page the element at (50, 50) and whether the pixel there is red.
+// PARITY_CHROME_PATH=... node clip_lift_log.mjs > clip_lift_cases.json
+import {chromium} from 'playwright';
+const page=(inner)=>`<!doctype html><style>#t{background:#f00}#n,#m{background:#00f}</style><body style="margin:0">${inner}`;
+const menu=(style='',inner='',id='t')=>`<div id=${id} style="position:absolute;left:0;top:30px;width:100px;height:70px;${style}">${inner}</div>`;
+const bar=(inner,clip='overflow:hidden')=>`<div id=box style="width:100px;height:30px;${clip}">${inner}</div>`;
+const after=(style='')=>`<div id=n style="width:100px;height:100px;${style}"></div>`;
+const c=[];const add=(name,html,scroll)=>c.push({name,html:page(html),...(scroll?{scroll}:{})});
+add('over a block',bar(menu())+after());
+for (const k of ['overflow:auto','overflow:clip','overflow-x:hidden']) add('over a block, '+k,bar(menu(),k)+after());
+add('no clip',bar(menu(),'')+after());
+add('over a float',bar(menu())+after('float:left'));
+add('over an inline-block',bar(menu())+after('display:inline-block'));
+add('over a flex item',bar(menu())+`<div style="display:flex">${after()}</div>`);
+add('under a later relative box',bar(menu())+after('position:relative'));
+add('under a later faded box',bar(menu())+after('opacity:.99'));
+add('z-index 5 over a later relative box',bar(menu('z-index:5'))+after('position:relative'));
+add('z-index 1 under a later z-index 2',bar(menu('z-index:1'))+after('position:relative;z-index:2'));
+add('z-index 2 over a later z-index 1',bar(menu('z-index:2'))+after('position:relative;z-index:1'));
+add('z-index -1 under a block',bar(menu('z-index:-1'))+after());
+add('z-index -1 with nothing over it',bar(menu('z-index:-1')));
+add('faded',bar(menu('opacity:.99'))+after());
+add('transformed',bar(menu('transform:translateX(1px)'))+after());
+add('fixed',bar(menu('position:fixed'))+after());
+add('relative row',bar(menu('',`<div id=t style="position:relative;height:70px"></div>`,'m'))+after());
+add('z-index row',bar(menu('',`<div id=t style="position:relative;z-index:1;height:70px"></div>`,'m'))+after());
+add('in a clipping menu',bar(menu('overflow:hidden',`<div id=t style="position:relative;height:70px"></div>`,'m'))+after());
+add('in two clipping bars',bar(bar(menu()))+after());
+add('in a clipping bar inside boxes',`<div><div>${bar(`<div><div>${menu()}</div></div>`)}</div></div>`+after());
+add('bar is a float',bar(menu(),'overflow:hidden;float:left')+`<div style="clear:both"></div>`+after());
+add('bar is an inline-block',`<div style="height:30px;line-height:0">${bar(menu(),'overflow:hidden;display:inline-block')}</div>`+after());
+add('bar is a flex item',`<div style="display:flex">${bar(menu())}</div>`+after());
+add('bar in a relative box',`<div style="position:relative">${bar(menu())}</div>`+after());
+add('bar in a z-index 0 box, under a later z-index 1',`<div style="position:relative;z-index:0">${bar(menu('z-index:5'))}</div>`+after('position:relative;z-index:1'));
+add('bar in a z-index 0 box',`<div style="position:relative;z-index:0">${bar(menu())}</div>`+after());
+add('bar scrolled',bar(menu()+'<div style="height:300px"></div>')+after(),125);
+add('bar faded',bar(menu(),'overflow:hidden;opacity:.99')+after());
+add('bar that contains it',bar(menu(),'overflow:hidden;position:relative')+after());
+add('bar with a clip-path',bar(menu(),'clip-path:inset(0)')+after());
+add('bar with a clip-path that clips too',bar(menu(),'overflow:hidden;clip-path:inset(0)')+after());
+const outer=(h)=>`<div style="position:relative;overflow:hidden;width:100px;height:${h}px">${bar(menu())}${after()}</div>`;
+add('in a clipping box that contains it, shown',outer(100)); add('in a clipping box that contains it, cut',outer(40)+after());
+const tall=(inner)=>`<div id=box style="overflow:hidden;width:100px;height:100px">${inner}</div>`; const over=(s='')=>`<div id=n style="position:relative;height:100px;${s}"></div>`;
+const whole=(s='')=>`<div id=t style="position:absolute;left:0;top:0;width:100px;height:100px;${s}"></div>`;
+add('a later relative box in the same bar',tall(whole()+over()));
+add('an earlier relative box in the same bar',tall(over()+whole()));
+add('z-index 1 with a later relative box in the same bar',tall(whole('z-index:1')+over()));
+add('a z-index 2 box in the same bar',tall(whole('z-index:1')+over('z-index:2')));
+add('a later faded box in the same bar',tall(whole()+`<div id=n style="opacity:.99;height:100px"></div>`));
+add('a later relative box in the next bar',tall(whole())+`<div style="overflow:hidden;height:100px;margin-top:-100px">${over()}</div>`);
+const b=await chromium.launch({executablePath:process.env.PARITY_CHROME_PATH}); const p=await b.newPage({viewport:{width:400,height:300}});
+for(const x of c){await p.setContent(x.html); if(x.scroll) await p.evaluate(y=>{document.getElementById('box').scrollTop=y;},x.scroll); x.hit=await p.evaluate(()=>{const e=document.elementFromPoint(50,50);return e.id||e.localName;});
+  const png='data:image/png;base64,'+(await p.screenshot()).toString('base64');
+  x.red=await p.evaluate(async u=>{const i=new Image();i.src=u;await i.decode();const c=document.createElement('canvas');c.width=400;c.height=300;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(50,50,1,1).data;return d[0]>200&&d[1]<50&&d[2]<50;},png);}
+console.log(JSON.stringify({chrome:b.version(),cases:c},null,1)); await b.close();
