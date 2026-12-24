@@ -70,6 +70,7 @@ fn sample(property: &str) -> &'static str {
         "flex-grow" | "flex-shrink" | "order" | "z-index" | "column-count" => "3",
         "flex-direction" => "column",
         "flex-wrap" => "wrap",
+        "flex-flow" => "column wrap",
         "justify-content" | "align-items" | "align-content" | "align-self" | "justify-items"
         | "justify-self" | "place-items" | "place-self" | "place-content" => "center",
         "gap" | "grid-gap" => "5px 6px",

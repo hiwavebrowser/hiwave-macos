@@ -29,6 +29,9 @@ pub mod document_type;
 pub mod download;
 pub mod encoding;
 pub mod fetch_metadata;
+pub mod frame_policy;
+#[cfg(test)]
+mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
 mod mixed_content;
@@ -1497,6 +1500,10 @@ impl Drop for FetchTrace {
 }
 
 #[cfg(test)]
+#[path = "cookie_rules_tests.rs"]
+mod cookie_rules_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2471,7 +2478,7 @@ mod cache_hit_checks_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let url = Url::parse(&format!("{}/kept.css", server.uri())).unwrap();
             for from_cache in [false, true] {
-                assert_eq!(loader.fetch(Request::get(url.clone())).await.unwrap().from_cache, from_cache);
+                assert_eq!(loader.fetch(Request::unprompted(url.clone())).await.unwrap().from_cache, from_cache);
             }
         });
     }

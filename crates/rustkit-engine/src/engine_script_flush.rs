@@ -197,6 +197,7 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let laid = self.flush_script_dom_writes_and_follow(id, trigger);
         self.drop_forced_tree(id);
+        self.follow_validity_report(id);
         laid
     }
 
@@ -304,6 +305,10 @@ impl Engine {
             return;
         }
         view.title = title.clone();
+        // A frame's document has a view of its own; only the page's names the tab.
+        if self.is_frame_view(id) {
+            return;
+        }
         let _ = self.event_tx.send(EngineEvent::TitleChanged {
             view_id: id,
             title: title.unwrap_or_default(),

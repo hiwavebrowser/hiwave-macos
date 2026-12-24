@@ -1234,6 +1234,41 @@ pub(crate) fn is_flex_basis_value(token: &str) -> bool {
         || parse_length(token).is_some()
 }
 
+pub(crate) fn flex_direction_keyword(value: &str) -> Option<rustkit_css::FlexDirection> {
+    use rustkit_css::FlexDirection;
+    Some(match value {
+        "row" => FlexDirection::Row,
+        "row-reverse" => FlexDirection::RowReverse,
+        "column" => FlexDirection::Column,
+        "column-reverse" => FlexDirection::ColumnReverse,
+        _ => return None,
+    })
+}
+
+pub(crate) fn flex_wrap_keyword(value: &str) -> Option<rustkit_css::FlexWrap> {
+    use rustkit_css::FlexWrap;
+    Some(match value {
+        "nowrap" => FlexWrap::NoWrap,
+        "wrap" => FlexWrap::Wrap,
+        "wrap-reverse" => FlexWrap::WrapReverse,
+        _ => return None,
+    })
+}
+
+/// `flex-flow`: one direction and one wrap at most, in any order; an omitted half is its initial
+/// value. Anything else in it drops the declaration.
+pub(crate) fn parse_flex_flow(value: &str) -> Option<(rustkit_css::FlexDirection, rustkit_css::FlexWrap)> {
+    let (mut direction, mut wrap) = (None, None);
+    for token in value.to_ascii_lowercase().split_whitespace() {
+        match (flex_direction_keyword(token), flex_wrap_keyword(token)) {
+            (Some(d), _) if direction.is_none() => direction = Some(d),
+            (_, Some(w)) if wrap.is_none() => wrap = Some(w),
+            _ => return None,
+        }
+    }
+    (direction.is_some() || wrap.is_some()).then(|| (direction.unwrap_or_default(), wrap.unwrap_or_default()))
+}
+
 /// `flex: none | [ <grow> <shrink>? || <basis> ]` (css-flexbox-1 §7.1.1).
 ///
 /// The two factors sit next to each other and the basis goes either side of

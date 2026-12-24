@@ -492,6 +492,7 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "flex-basis" => take!(flex_basis),
         "flex-direction" => take!(flex_direction),
         "flex-wrap" => take!(flex_wrap),
+        "flex-flow" => take!(flex_direction, flex_wrap),
         "order" => take!(order),
         "justify-content" => take!(justify_content),
         "justify-items" => take!(justify_items),
