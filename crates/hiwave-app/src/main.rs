@@ -4424,6 +4424,14 @@ fn main() {
                 let chrome_input = {
                     let ChromeView::RustKit(ref chrome) = **chrome_for_events;
                     chrome.process_events();
+                    if chrome.take_restarted() {
+                        // PAGE-RECOVERY: its page is new and knows nothing.
+                        chrome_for_events.send_all_again();
+                        let url = state_for_events.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.url.to_string()));
+                        if let Some(url) = url {
+                            chrome_url(&chrome_for_events, if url == NEW_TAB_URL { "" } else { &url });
+                        }
+                    }
                     // Its input (step 3b), through the page's dispatch. Taken
                     // whatever the page is doing: the address bar answers
                     // while a page loads, as the WebKit chrome did. The
