@@ -295,10 +295,11 @@ pub enum Reveal {
 }
 
 /// How far a one-line text field's text, `text` px wide, is scrolled in the
-/// `room` px it has: `x` before, the caret `caret` px into the text. Whole
-/// pixels (Chrome 148).
+/// `room` px it has: `x` before, the caret `caret` px into the text. The
+/// caret and the scroll are whole pixels (Chrome 148).
 pub fn field_scroll(x: f32, reveal: Option<Reveal>, caret: f32, text: f32, room: f32) -> f32 {
     const CARET: f32 = 1.0;
+    let caret = caret.round();
     let (before, after) = (caret < x, caret + CARET > x + room);
     let x = match reveal {
         Some(Reveal::Centre) if before || after => caret + CARET / 2.0 - room / 2.0,
@@ -695,6 +696,8 @@ mod tests {
             ("19 right", 0.0, Some(Centre), 19, 60, 0.0),
             ("20 right, the edge", 0.0, Some(Centre), 20, 60, 121.0),
             ("30 right, in view", 121.0, Some(Centre), 30, 60, 121.0),
+            ("31 right", 121.0, Some(Centre), 31, 60, 253.0),
+            ("back to 21", 253.0, Some(Centre), 21, 60, 133.0),
             ("the end", 0.0, Some(Centre), 60, 60, 480.0),
             ("back to 11, out on the left", 133.0, Some(Centre), 11, 60, 13.0),
             ("typed at 19", 0.0, Some(Nearest), 20, 61, 1.0),

@@ -1497,7 +1497,7 @@ mod polygon_transform_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/fixed_under_scroll_tests.rs"]
 mod fixed_under_scroll_tests;
-#[cfg(all(test, feature = "headless"))]
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/field_scroll_tests.rs"]
 mod field_scroll_tests;
 #[cfg(all(test, feature = "headless"))]

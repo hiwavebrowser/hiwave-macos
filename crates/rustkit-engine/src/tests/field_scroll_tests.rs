@@ -1,7 +1,8 @@
 //! A one-line text field shows its text only inside its padding, and while
 //! it has the focus the text follows the caret. The numbers are Chrome
 //! 148.0.7778.216's `scrollLeft`: a 20px Courier field (12.002 px a letter)
-//! with 240 px of room and 60 letters.
+//! with 240 px of room and 60 letters. macOS only: other systems have
+//! another Courier.
 //!
 //! The scroll is read from outside, as the input method does: how far the
 //! caret's place in the window is from its place in the text.
