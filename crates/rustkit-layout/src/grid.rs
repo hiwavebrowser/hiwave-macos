@@ -2315,6 +2315,14 @@ fn layout_grid_container_in(
 thread_local! {
     /// Grid layouts run a second pass for their row subgrids on this thread (tests).
     static SUBGRID_RERUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Grid layouts run a second pass for a cyclic percentage height on this thread (tests).
+    static PERCENT_RERUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The grid layouts on this thread that ran a second pass for a cyclic percentage height, for tests.
+#[doc(hidden)]
+pub fn percent_reruns_for_test() -> u64 {
+    PERCENT_RERUNS.with(|n| n.get())
 }
 
 /// The grid layouts on this thread that ran a second pass for their row subgrids, for tests.
@@ -2969,6 +2977,14 @@ fn layout_grid_pass(
     // The rows a row subgrid spans.
     let mut subgrid_rows: Vec<bool> = vec![false; grid.rows.len()];
     let container_align_items = container.style.align_items;
+    // An item laid out with a cyclic percentage (below): the grid is laid
+    // out once more with its final rows.
+    let mut percent_rerun = false;
+    let in_fixed_rows_of = |item_idx: usize| {
+        row_spans.get(item_idx).is_some_and(|&(r0, r1)| {
+            r0 < grid.rows.len() && (r0..r1.clamp(r0 + 1, grid.rows.len())).all(|r| track_is_fixed(&grid.rows[r]))
+        })
+    };
     let mut phase9_idx: usize = 0;
     for child in container.children.iter_mut() {
         if !is_grid_item(child) {
@@ -3190,6 +3206,20 @@ fn layout_grid_pass(
                 let percent_base = (!matches!(child.style.height, Length::Auto)
                     || stretches_to_its_row(child, &container_align_items))
                 .then_some(grid_item_height);
+                // While intrinsic rows are sized, a stretched item's area is
+                // only the estimate, and a child's percentage height is
+                // cyclic (css-grid-1 §6.6, css-sizing-3 §5.2.1): the child
+                // counts its content, and the percentage fills the final row
+                // in a second pass (GitHub's header panels: a `height: 100%`
+                // flex column was pinned to the estimate, so the row never
+                // grew; Chrome 148 sizes it from the content).
+                let cyclic = row_floors.is_empty()
+                    && percent_base.is_some()
+                    && matches!(child.style.height, Length::Auto)
+                    && !in_fixed_rows_of(item_idx)
+                    && has_percent_height_child(child);
+                percent_rerun |= cyclic;
+                let percent_base = if cyclic { None } else { percent_base };
                 // The grid item's own ratio inputs, read before the loop
                 // below takes a mutable borrow of its children (see the
                 // out-of-flow arm in Phase 9).
@@ -4498,10 +4528,26 @@ fn layout_grid_pass(
             && !track_is_fixed(track)
             && (need > track.size + 0.5 || (estimate > need + 0.5 && estimate >= track.size - 0.5))
     });
-    GridPassReport {
-        row_needs: Vec::new(),
-        rerun_floors: (off && row_floors.is_empty()).then_some(subgrid_row_needs),
-    }
+    // A cyclic percentage was laid out at `auto`: the rows are final now, and
+    // a second pass at these sizes lets it fill its row.
+    let rerun_floors = if percent_rerun && row_floors.is_empty() {
+        PERCENT_RERUNS.with(|n| n.set(n.get() + 1));
+        Some((0..grid.rows.len()).map(|i| grid.rows[i].size.max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))).collect())
+    } else {
+        (off && row_floors.is_empty()).then_some(subgrid_row_needs)
+    };
+    GridPassReport { row_needs: Vec::new(), rerun_floors }
+}
+
+/// Whether an in-flow child of `item` has a percentage `height`,
+/// `min-height` or `max-height`.
+fn has_percent_height_child(item: &LayoutBox) -> bool {
+    item.children.iter().any(|c| {
+        c.is_in_flow_child()
+            && [&c.style.height, &c.style.min_height, &c.style.max_height]
+                .into_iter()
+                .any(crate::flex::has_percentage)
+    })
 }
 
 /// The min- or max-content width (content box) of a grid container whose
