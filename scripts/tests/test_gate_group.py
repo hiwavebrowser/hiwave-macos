@@ -411,6 +411,41 @@ class OnTop(Bed):
                     self.assertEqual(self.last()[n][0], "pending")
                     self.assertTrue(self.own(n).exists())
 
+    def test_both_ends_may_make_it_void_at_the_same_moment(self):
+        """The other job does the whole clean-up just before this one reads the green file, or moves a parked check back."""
+        read, rename = Path.read_text, Path.rename
+        for spot in ("read", "rename"):
+            with self.subTest(spot):
+                self.setUp()
+                seven, eight = self.check("g7", [1, 2])[1], self.check("g8", [4, 5], on="g7")[1]
+                self.ends(eight)
+                green, other = self.tmp / "state/groups/green/g8.json", []
+
+                def first(at, path):
+                    if at == spot and not other and (path == green if at == "read" else path.suffix == ".superseded"):
+                        other.append(1)
+                        group.void(green, eight, True)
+
+                def read_(path, *a, **k):
+                    first("read", path)
+                    return read(path, *a, **k)
+
+                def rename_(path, to):
+                    first("rename", path)
+                    return rename(path, to)
+                with mock.patch.object(Path, "read_text", read_), mock.patch.object(Path, "rename", rename_):
+                    self.ends(seven, "failure")
+                self.assertEqual(other, [1])
+                self.assertIsNone(self.green("g8"))
+                for n in (1, 2, 4, 5):
+                    self.assertEqual(self.last()[n][0], "pending")
+                    self.assertTrue(self.own(n).exists())
+        with mock.patch.object(Path, "rename", lambda path, to: None):   # two processes, two temporary files
+            for pid in (11, 12):
+                with mock.patch.object(os, "getpid", lambda: pid):
+                    group.write(self.tmp / "state/groups/g7.json", {})
+        self.assertEqual(len(list((self.tmp / "state/groups").glob("g7.json.*.tmp"))), 2)
+
     def test_giving_a_group_back_makes_the_one_on_top_void(self):
         self.check("g7", [1, 2])
         eight = self.check("g8", [4, 5], on="g7")[1]

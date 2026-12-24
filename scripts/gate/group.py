@@ -51,7 +51,7 @@ def folder() -> Path:
 
 def write(path: Path, d: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))   # two groups' jobs may write one file at the same moment
     tmp.write_text(json.dumps(d, indent=1) + "\n")
     tmp.rename(path)
 
@@ -209,7 +209,10 @@ def ended(name: str, why: str, enabled: bool) -> None:
     if f.exists():
         write(f, {**json.loads(f.read_text()), "ended": why})
     for g in sorted((folder() / "green").glob("g*.json")):
-        d = json.loads(g.read_text()) if g.exists() else {}   # gone: it stood on one that was dropped just now
+        try:
+            d = json.loads(g.read_text())
+        except FileNotFoundError:   # void already: it stood on one that was dropped just now, or its own end saw the mark
+            continue
         if (d.get("on") or {}).get("name") == name:
             void(g, d, enabled)
 
@@ -218,8 +221,10 @@ def void(green: Path, d: dict, enabled: bool) -> None:
     """A green group that stands on a red one: no green file, and the members get their own checks back. May run twice."""
     green.unlink(missing_ok=True)
     for m in d["members"]:
-        if single(m).with_suffix(".superseded").exists():
+        try:
             single(m).with_suffix(".superseded").rename(single(m))
+        except FileNotFoundError:   # it had none, or the other end did it
+            pass
     back(d["members"], "%s is %s" % (green.stem, red(d)), enabled)
     ended(green.stem, "is void", enabled)
 
