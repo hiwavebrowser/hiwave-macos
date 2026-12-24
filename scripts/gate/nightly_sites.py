@@ -38,6 +38,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(REPO / "scripts"), str(REPO / "tools/served_diff")]
+import cleanup  # noqa: E402
+import limits  # noqa: E402
 import realsite_board as board  # noqa: E402
 import served_diff  # noqa: E402
 from store import Store  # noqa: E402
@@ -48,7 +50,6 @@ KEEP_FRAMES = False   # a trial (--limit) keeps every frame beside Chrome's, to 
 KEEP_NIGHTS = 14
 SITES_MIN = 60        # no site starts after this; the report says how many were not reached
 TASKS_MIN = 20        # all task runs together
-DISK_FLOOR_GB = 170   # no site starts under this
 STALE_DAYS = 3        # an older binary is named as old in the report
 GATE_WORDS = 60       # a challenge page shows little text; many whole sites carry the same vendors' scripts
 GATE_TEXT = re.compile(r"verify (?:that )?you are (?:a )?human|checking your browser|are you a robot|not a robot|unusual traffic|"
@@ -225,8 +226,9 @@ def measure_safe(rank: int, domain: str, binary: Path, prev: Path | None, out: P
     rec = {"rank": rank, "site": domain}
     if time.time() > deadline:
         return {**rec, "skipped": "time limit"}
-    if shutil.disk_usage(out).free >> 30 < DISK_FLOOR_GB:
-        return {**rec, "skipped": "disk under %d GB" % DISK_FLOOR_GB}
+    floor = limits.get("DISK_NIGHTLY_MIN_GB")
+    if shutil.disk_usage(out).free >> 30 < floor:
+        return {**rec, "skipped": "disk under %d GB" % floor}
     try:
         return measure(rank, domain, binary, prev, out)
     except Exception as e:  # noqa: BLE001  one odd site must not cost the night
@@ -351,8 +353,9 @@ def run(a) -> int:
     home.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(home).free >> 30
     src, what = (Path(a.bin), "given by hand") if a.bin else newest_bin(store)
-    if free < DISK_FLOOR_GB or not src or not src.exists():
-        print("NOT RUN: %s" % ("%d GB free, needs %d" % (free, DISK_FLOOR_GB) if free < DISK_FLOOR_GB else "no capture binary"))
+    floor = limits.get("DISK_NIGHTLY_MIN_GB")
+    if free < floor or not src or not src.exists():
+        print("NOT RUN: %s" % ("%d GB free, needs %d" % (free, floor) if free < floor else "no capture binary"))
         return 1
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
@@ -388,7 +391,7 @@ def run(a) -> int:
 
 def write(out: Path, home: Path, date: str, got: list[dict], tk: list[dict], info: dict, t0: float) -> str:
     info["min"] = int(time.time() - t0) // 60
-    text = report(date, got, tk, info) + "\n" + baseline_line(home) + "\n"
+    text = report(date, got, tk, info) + "\n" + baseline_line(home) + "\n" + cleanup.daily_line() + "\n"
     (out / "results.json").write_text(json.dumps({"info": info, "sites": got, "tasks": tk}, indent=1))
     (out / "report.md").write_text(text)
     (home.parent / "nightly-latest.md").write_text(text)

@@ -899,7 +899,7 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
     for (name, value) in &request.headers {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| "bad header name".to_string())?;
         let value = HeaderValue::from_str(value).map_err(|_| "bad header value".to_string())?;
-        headers.append(name, value);
+        headers.try_append(name, value).map_err(|_| "too many headers".to_string())?;
     }
 
     let body = match &request.body_b64 {
@@ -2159,5 +2159,27 @@ fn finish_inserted_guard(guard: Option<crate::inspector::RequestGuard>, fetched:
         FetchedInserted::Transport { stage, inspector_reason, blocked_by, .. } => {
             guard.blocked_by(blocked_by.as_ref()).fail(*stage, inspector_reason)
         }
+    }
+}
+
+#[cfg(test)]
+mod request_header_tests {
+    use super::*;
+
+    fn with_headers(count: usize) -> Result<ScriptRequest, String> {
+        let request: NetRequest = serde_json::from_value(serde_json::json!({
+            "id": 1, "method": "GET", "url": "https://a.test/", "body_b64": null, "mode": "cors",
+            "credentials": "omit", "redirect": "follow", "destination": "fetch",
+            "headers": (0..count).map(|n| (format!("x-{n}"), "1")).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        script_request(&request)
+    }
+
+    /// The policy has a limit of its own on what a request may carry; this is the one of the map.
+    #[test]
+    fn a_script_request_with_too_many_headers_is_refused() {
+        assert_eq!(with_headers(100).ok().map(|r| r.headers.len()), Some(100));
+        assert_eq!(with_headers(30_000).err().as_deref(), Some("too many headers"));
     }
 }
