@@ -20,7 +20,7 @@
 //! layout.
 
 use super::*;
-use crate::media_fetch_tests::serve_media;
+use crate::media_fetch_tests::{needs_decoder, serve_media};
 use rustkit_media::host::{
     Command, ItemStatus, MediaBackend, PlayerId, RgbaFrame, Snapshot, VideoFrames,
 };
@@ -206,6 +206,7 @@ struct Page {
 impl Page {
     /// `body` on a white page, with the fixture served, and `host` as the engine's.
     fn open(host: Option<Arc<FakeHost>>, body: &str) -> Page {
+        needs_decoder();
         let html = format!(
             "<!doctype html><style>html,body{{margin:0;background:#fff}}video{{display:block}}</style>\
              <script>window.__ev=[];['resize','error','loadedmetadata'].forEach(function(t){{\
