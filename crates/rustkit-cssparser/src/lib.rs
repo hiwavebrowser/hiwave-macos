@@ -458,6 +458,14 @@ fn supports_declaration(prop: &str, value: &str) -> bool {
     ) {
         return true;
     }
+    // Known only at computed-value time, so any property takes them (Chrome 148, css_env_cases.json).
+    if value.contains("var(") || value.contains("env(") {
+        return true;
+    }
+    // iOS 11's name for `env()`, which Chrome never took.
+    if value.contains("constant(") {
+        return false;
+    }
     match prop.as_str() {
         "display" => supports_display(&value),
         "position" => matches!(
