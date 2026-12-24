@@ -77,7 +77,7 @@ pub(crate) fn image_loader(
     lay: Option<std::rc::Rc<crate::layout_ctx::ViewLayout>>,
 ) -> rustkit_bindings::CanvasImageLoader {
     Box::new(move |url: &str, size: (u32, u32)| {
-        if crate::layout_ctx::is_blob_url(url) && !lay.as_ref().is_some_and(|lay| lay.blob_images.borrow().had.contains(url)) {
+        if crate::blob_images::is_blob_url(url) && !lay.as_ref().is_some_and(|lay| lay.blob_images.borrow().had.contains(url)) {
             return None;
         }
         let doc = svgs.lock().ok().and_then(|m| m.get(url).cloned());

@@ -1083,77 +1083,6 @@ impl Engine {
         Ok(self.keep_fetched_images(id, fetched))
     }
 
-    /// What is behind `url` when it is a `blob:` URL this view's document may read: read from the page's blob store now, for
-    /// the one request it goes with.
-    pub(crate) fn blob_of(&self, id: EngineViewId, url: &Url) -> Option<(bytes::Bytes, String)> {
-        if url.scheme() != "blob" {
-            return None;
-        }
-        let (bytes, kind) = self.views.get(&id)?.doc.bindings.as_ref()?.blob_url_record(url.as_str())?;
-        Some((bytes.into(), kind))
-    }
-
-    /// Asks the store of `id`'s document about each `blob:` URL of `elements` (raw NodeId, source, URL) that has no answer
-    /// yet, and leaves out the elements it had nothing for: they name no picture. Returns those, and how many elements the
-    /// answer changes the paint of now.
-    pub(crate) fn ask_for_blobs(&self, id: EngineViewId, elements: &mut Vec<(usize, String, Url)>) -> (Vec<usize>, usize) {
-        let (mut nothing, mut changed) = (Vec::new(), 0);
-        let Some(view) = self.views.get(&id).filter(|_| elements.iter().any(|(_, _, url)| url.scheme() == "blob")) else {
-            return (nothing, changed);
-        };
-        let mut blobs = view.lay.blob_images.borrow_mut();
-        elements.retain(|(node, _, url)| {
-            if let Some(had) = blobs.answer(*node, url.as_str()) {
-                if !had {
-                    nothing.push(*node);
-                }
-                return had;
-            }
-            let had = view.doc.bindings.as_ref().is_some_and(|b| b.has_blob_url(url.as_str()));
-            blobs.asked.insert(*node, (url.to_string(), had));
-            if had {
-                blobs.had.insert(url.to_string());
-                changed += usize::from(self.loaded_image_size(url).is_some());
-            } else {
-                nothing.push(*node);
-                changed += usize::from(view.lay.shown_images.borrow().get(node).is_some_and(|image| image.shown.is_some()));
-            }
-            had
-        });
-        if changed > 0 {
-            // A kept box tree has the sizes from before the answer.
-            self.lctx.svg_images.set(self.lctx.svg_images.get() + 1);
-        }
-        (nothing, changed)
-    }
-
-    /// Whether `view`'s document may paint `url`, absolute: a `blob:` one only if its store had it, for an element or, when a
-    /// background or a mask first names it, now.
-    pub(crate) fn may_paint(&self, id: EngineViewId, url: &str, background: bool) -> bool {
-        if !layout_ctx::is_blob_url(url) {
-            return true;
-        }
-        let Some(view) = self.views.get(&id) else { return false };
-        let mut blobs = view.lay.blob_images.borrow_mut();
-        if !background {
-            return blobs.had.contains(url);
-        }
-        let had = blobs.backgrounds.contains(url) || view.doc.bindings.as_ref().is_some_and(|b| b.has_blob_url(url));
-        if had {
-            blobs.backgrounds.insert(url.to_string());
-        }
-        had
-    }
-
-    /// [`Self::blob_of`] each of `urls` that has one.
-    pub(crate) fn blobs_of<'u>(
-        &self,
-        id: EngineViewId,
-        urls: impl IntoIterator<Item = &'u Url>,
-    ) -> std::collections::HashMap<Url, (bytes::Bytes, String)> {
-        urls.into_iter().filter_map(|url| Some((url.clone(), self.blob_of(id, url)?))).collect()
-    }
-
     /// The first part of an image pass, which waits for nothing: find the
     /// images the document shows, record them as attempted, and sort out
     /// what there is to fetch. `None`: the view has no document.
@@ -2137,17 +2066,7 @@ impl Engine {
         // cleared, empty or no URL) has no load out.
         let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();
         // One whose store had nothing hears `error`, below; one that has not been asked for hears later.
-        let mut no_blob = Vec::new();
-        {
-            let blobs = view.lay.blob_images.borrow();
-            elements.retain(|(node, _, url)| {
-                let answer = blobs.answer(*node, url.as_str());
-                if answer == Some(false) {
-                    no_blob.push(*node);
-                }
-                answer == Some(true)
-            });
-        }
+        let no_blob = view.lay.blob_images.borrow().keep_answered(&mut elements);
         let mut still_failed = std::collections::HashSet::new();
         let mut still_loaded = std::collections::HashSet::new();
         let mut still_gave_up = std::collections::HashSet::new();

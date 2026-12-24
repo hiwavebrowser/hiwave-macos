@@ -900,7 +900,7 @@ pub(crate) struct ViewLayout {
     /// E54: which `<img>` elements have heard `load`, and for which image.
     pub(crate) loaded_images: RefCell<LoadedImages>,
     /// The `blob:` pictures this document's store answered for.
-    pub(crate) blob_images: RefCell<BlobImages>,
+    pub(crate) blob_images: RefCell<crate::blob_images::BlobImages>,
 }
 
 impl ViewLayout {
@@ -1005,37 +1005,6 @@ pub(crate) struct FailedImages {
     /// A `src` or `srcset` write drops one, so it hears the next.
     pub(crate) nothing_heard: std::collections::HashSet<usize>,
 }
-
-/// The `blob:` pictures of a document. The image caches are the engine's and go by URL; what is behind a `blob:` URL is the
-/// document's store's to say, and is asked as each load starts (Chrome 148: `tools/parity_oracle/blob_image_cases.json`).
-#[derive(Default)]
-pub(crate) struct BlobImages {
-    /// What each `<img>` or poster (raw NodeId) asked for and whether the store had it. Script writing a `src` drops the
-    /// element, so it asks again; until then it keeps the answer, also when the URL is revoked.
-    pub(crate) asked: HashMap<usize, (String, bool)>,
-    /// Every URL the store had for one of those.
-    pub(crate) had: std::collections::HashSet<String>,
-    /// Every URL the store had when a background or mask was painted with it.
-    pub(crate) backgrounds: std::collections::HashSet<String>,
-}
-
-impl BlobImages {
-    /// Whether the element `node` may show what the caches have for `url`: `None` when it has not asked yet.
-    pub(crate) fn answer(&self, node: usize, url: &str) -> Option<bool> {
-        if !is_blob_url(url) {
-            return Some(true);
-        }
-        self.asked.get(&node).filter(|(asked, _)| asked == url).map(|(_, had)| *had)
-    }
-}
-
-/// Whether `url`, absolute and as `Url` writes it, is a `blob:` one.
-pub(crate) fn is_blob_url(url: &str) -> bool {
-    url.starts_with("blob:")
-}
-
-/// The URL of an image box that has no picture to show: in no cache, and nothing paints it.
-pub(crate) const NO_PICTURE: &str = "blob:";
 
 /// An `<img>`'s `src` and the image it painted last ([`ViewLayout::shown_images`]).
 pub(crate) struct ImgSource {

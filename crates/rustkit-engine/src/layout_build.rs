@@ -2207,12 +2207,12 @@ impl layout_ctx::LayoutCtx {
             None => {
                 return match &entry.shown {
                     Some(shown) if ready(shown) => (shown.clone(), entry.shown_density),
-                    _ => (layout_ctx::NO_PICTURE.to_string(), density),
+                    _ => (blob_images::NO_PICTURE.to_string(), density),
                 }
             }
             Some(false) => {
                 entry.shown = None;
-                return (layout_ctx::NO_PICTURE.to_string(), density);
+                return (blob_images::NO_PICTURE.to_string(), density);
             }
         }
         if ready(src) {

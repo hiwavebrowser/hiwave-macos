@@ -397,7 +397,7 @@ impl layout_ctx::LayoutCtx {
                         .then(|| Engine::video_poster_target(attributes, self.building_base_url().as_ref()))
                         .flatten()
                         .map(|(_, u)| u);
-                    let answer = target.as_ref().and_then(|u| match layout_ctx::is_blob_url(u.as_str()) {
+                    let answer = target.as_ref().and_then(|u| match blob_images::is_blob_url(u.as_str()) {
                         true => self.with_building_lay(|lay| lay.blob_images.borrow().answer(node.id.raw(), u.as_str())).flatten(),
                         false => Some(true),
                     });
