@@ -115,7 +115,7 @@ pub fn range_at(ranges: &[Span], t: f64, near: f64) -> Option<Span> {
         return None;
     }
     let next = ranges.iter().position(|r| r.0 > t)?;
-    let limit = if next == 0 { near.max(LEAD) } else { near };
+    let limit = if next == 0 && ranges[0].0 < LEAD { near.max(LEAD) } else { near };
     Some(ranges[next]).filter(|r| r.0 - t < limit)
 }
 
