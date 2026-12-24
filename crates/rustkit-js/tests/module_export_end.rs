@@ -18,8 +18,8 @@ fn load(source: &str) -> String {
     let handle = rt.begin_module("https://export-end.test/root.mjs", &root).expect("the root parses");
     for _ in 0..20 {
         for url in rt.take_module_requests() {
-            let source = if url == CASE { source } else { url.strip_prefix("data:text/javascript,").expect("a data: module") };
-            rt.supply_module(&url, Ok(FetchedModule { final_url: url.clone(), source: source.to_owned() }));
+            let source = if url == CASE { source } else { url.url.strip_prefix("data:text/javascript,").expect("a data: module") };
+            rt.supply_module(&url, Ok(FetchedModule { final_url: url.url.clone(), source: source.to_owned() }));
         }
         match rt.poll_module(&handle) {
             ModuleState::Loading | ModuleState::Evaluating => {}

@@ -3985,7 +3985,8 @@ impl ComputedStyle {
             text_decoration_thickness: Length::Auto,
 
             // Non-inherited get defaults
-            ..Default::default()
+            // Initial values, not `Default`'s zeroes: `opacity` is 1 and `width` is `auto`.
+            ..Self::new()
         }
     }
 }
@@ -6391,8 +6392,10 @@ mod tests {
         let child = ComputedStyle::inherit_from(&parent);
         assert_eq!(child.color, parent.color);
         assert_eq!(child.font_size, parent.font_size);
-        // Non-inherited properties should be default
+        // Non-inherited properties have their initial values.
         assert_eq!(child.display, Display::Block);
+        assert_eq!((child.opacity, child.flex_shrink), (1.0, 1.0));
+        assert_eq!((child.width, child.min_width, child.max_width), (Length::Auto, Length::Auto, Length::Auto));
     }
 
     // Grid template expansion tests

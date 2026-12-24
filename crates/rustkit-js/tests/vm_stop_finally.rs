@@ -6,11 +6,11 @@
 //! one, and the page never ran another (2026-10-22).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use boa_engine::error::{EngineError, RuntimeLimitError};
-use boa_engine::{Context, JsError, Source};
+use boa_engine::{Context, JsError, JsString, JsValue, NativeFunction, Source};
 
 const GRACE: Duration = Duration::from_millis(50);
 
@@ -52,6 +52,36 @@ fn run_stopped(context: &mut Context, word: &Arc<AtomicU64>, value: u64, source:
     let err = result.expect_err("the spin is stopped");
     assert!(is_interrupt(&err), "stopped by the interrupt, got {err}");
     ended.saturating_duration_since(set_at)
+}
+
+/// The calls a script made to a function of the host.
+#[derive(Default)]
+struct Calls {
+    count: u64,
+    first: Option<Instant>,
+    /// Those made more than `GRACE` after the first.
+    past_the_grace: u64,
+}
+
+/// Gives the script a function `name` whose calls are counted.
+fn count_calls(context: &mut Context, name: &str) -> &'static Mutex<Calls> {
+    // A `&'static` is `Copy`, which the safe closure constructor asks for.
+    let calls: &'static Mutex<Calls> = Box::leak(Box::new(Mutex::new(Calls::default())));
+    context
+        .register_global_callable(
+            JsString::from(name),
+            0,
+            NativeFunction::from_copy_closure(move |_, _, _| {
+                let now = Instant::now();
+                let mut calls = calls.lock().unwrap();
+                calls.count += 1;
+                let first = *calls.first.get_or_insert(now);
+                calls.past_the_grace += u64::from(now > first + GRACE);
+                Ok(JsValue::undefined())
+            }),
+        )
+        .unwrap();
+    calls
 }
 
 /// `js` read in a new turn, as a string.
@@ -126,17 +156,30 @@ fn without_a_grace_no_finally_runs() {
 fn a_finally_cannot_swallow_the_stop() {
     for (finally, expect) in [
         // `return` in a `finally` would end the throw it was entered with.
-        ("function f() { try { while (true) {} } finally { log.push('f'); return 1; } } f(); log.push('returned');", "f"),
+        ("function f() { try { while (true) { trip(); } } finally { log.push('f'); return 1; } } f(); log.push('returned');", "f"),
         // A throw out of the block, caught around it.
-        ("try { try { while (true) {} } finally { log.push('f'); throw 1; } } catch (e) { log.push('caught'); }", "f"),
+        ("try { try { while (true) { trip(); } } finally { log.push('f'); throw 1; } } catch (e) { log.push('caught'); }", "f"),
         // `break` out of it.
-        ("for (;;) { try { while (true) {} } finally { log.push('f'); break; } } log.push('broke');", "f"),
+        ("for (;;) { try { while (true) { trip(); } } finally { log.push('f'); break; } } log.push('broke');", "f"),
     ] {
         let (mut context, word) = context_with_word(3);
+        let trips = count_calls(&mut context, "trip");
+        // Set the word once the spin runs, and read how far it was when the store was done.
+        let setter = std::thread::spawn(move || {
+            while trips.lock().unwrap().count == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            word.fetch_max(3, Ordering::SeqCst);
+            trips.lock().unwrap().count
+        });
         let source = format!("var log = []; {finally}");
-        let late = run_stopped(&mut context, &word, 3, &source);
+        let err = context.eval(Source::from_bytes(&source)).expect_err("the spin is stopped");
+        assert!(is_interrupt(&err), "stopped by the interrupt, got {err}");
+        let seen_after_store = setter.join().unwrap();
+        let total = trips.lock().unwrap().count;
         assert_eq!(read(&mut context, 4, "log.join()"), expect, "{finally}");
-        assert!(late < GRACE + Duration::from_millis(100), "{finally}: {late:?}");
+        // The spin ended at once and was not entered again.
+        assert!(total <= seen_after_store + 1, "{finally}: {} trips after the word was set", total - seen_after_store);
     }
 }
 
@@ -163,12 +206,16 @@ fn a_finally_that_does_not_end_is_stopped_at_the_grace() {
     let source = r#"
         var log = [];
         try {
-            try { while (true) {} } finally { log.push('spin'); while (true) {} }
+            try { while (true) {} } finally { log.push('spin'); while (true) { tick(); } }
         } finally { log.push('outer'); }
     "#;
+    let ticks = count_calls(&mut context, "tick");
     let late = run_stopped(&mut context, &word, 3, source);
     assert!(late >= GRACE, "the finally had its grace: {late:?}");
-    assert!(late < GRACE + Duration::from_millis(100), "{late:?}");
+    // The grace began before the block's first tick, so it is over `GRACE` after that tick: one more can
+    // follow, whose check came just before the end.
+    let past = ticks.lock().unwrap().past_the_grace;
+    assert!(past <= 1, "the finally made {past} calls after its grace");
     // The grace is over: the outer block does not run.
     assert_eq!(read(&mut context, 4, "log.join()"), "spin");
     // The next turn is not stopped.
