@@ -166,4 +166,6 @@ python3 tools/replay/test_replay.py
 
 A proxy or a HAR route carries HTTP only; a page's WebRTC goes around both. Launch a replay in Chrome with
 `replayLaunch` from `tools/parity_oracle/stay_offline.mjs` and call its `finish()` after `browser.close()`: it
-throws if anything was sent, connected or looked up outside this machine. For live pages use `quietLaunch`.
+throws if Chrome's network log shows anything sent, connected or looked up outside this machine. That log never
+shows WebRTC's mDNS (port 5353), which only a launch setting keeps off: run
+`tools/parity_oracle/stay_offline_check.mjs --browser` after a new Chrome. For live pages use `quietLaunch`.
