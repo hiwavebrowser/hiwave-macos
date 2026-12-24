@@ -1750,8 +1750,12 @@ class Driver:
                 bright = [q for q in column if max(q) - min(q) > 60]
                 seen.append(max(set(bright), key=bright.count) if bright else (0, 0, 0))
             time.sleep(0.1)
-        colours = {tuple(v // 64 for v in p) for p in seen if max(p) > 60}
-        self.expect(c, "the video plays: its picture changes", len(colours) > 1, str(seen))
+        # By which channels are strong, not how bright: controls that fade over a still picture only darken it.
+        colours = {tuple(v > 0.7 * max(p) for v in p) for p in seen if max(p) > 60}
+        if seen:
+            self.expect(c, "the video plays: its picture changes", len(colours) > 1, str(seen))
+        else:
+            self.not_run(c, "the video plays: its picture changes", self.why_not("Screen Recording"))
         time.sleep(2)
         self.expect(c, "nothing was saved", self.names(folder) == [] and self.dl2_items() == [], str(self.names(folder)))
         urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
