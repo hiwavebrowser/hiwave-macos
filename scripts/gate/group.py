@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -253,6 +254,7 @@ def beneath(wt: Path, name: str, started: bool = True) -> tuple[str, str, dict]:
 # ------------------------------------------------------------------ a repair, after a red (--after)
 
 IN_TESTS = re.compile(r"^crates/([\w-]+)/tests/(?!macos_).+\.rs$")   # macos_*: they open a window
+NO_CRATE_READS = re.compile(r"\.md$|^(scripts|\.github|trench)/")   # files that no crate's test reads; the map says of the rest which suites they can change
 
 
 def former(name: str) -> dict:
@@ -271,7 +273,8 @@ def former(name: str) -> dict:
         raise RuntimeError("%s was red for more than its tests: %s" % (name, ", ".join(f for f, c in red_.items() if not c)))
     return {"name": name, "tree": spec["tree"], "base": spec["base"], "under": spec["under"], "log": str(out / "logs"), "red": sorted(set(red_.values())),
             "members": [{"pr": m["pr"], "head": m["head"]} for m in spec["members"]],
-            "suites": {suites[r["step"]]: r["tests"] for r in st["results"] if r["step"] in suites and suites[r["step"]] not in red_.values()}}
+            "suites": {suites[r["step"]]: r["tests"] for r in st["results"] if r["step"] in suites and suites[r["step"]] not in red_.values()},
+            "settled": st.get("settled", []), "args": {s["crate"]: s["args"] for s in st["plan"]["suites"]}}
 
 
 def rebuilt(wt: Path, a: dict) -> None:
@@ -300,9 +303,14 @@ def rest(pl: dict, wt: Path, md: dict) -> dict:
     """The whole plan `pl` less the suites that the former group's check showed green and the difference cannot change. The window phase stays."""
     a = smoke.GROUP["after"]
     delta = smoke.git(wt, "diff", "--name-only", "--no-renames", a["tree"], smoke.GROUP["tree"]).splitlines()
+    if not delta:
+        raise RuntimeError("nothing differs from %s: that would only run its red suite until it passes" % a["name"])
     own = own_tests(wt, delta)
-    crates = (own or {s["crate"] for s in paths.plan(delta, wt, metadata=md)["suites"]}) | set(a["red"])
-    suites = [s if s["crate"] in crates or s["crate"] not in a["suites"] else {**s, "args": None} for s in pl["suites"]]
+    reach = {f: {s["crate"] for s in paths.plan([f], wt, metadata=md)["suites"]} for f in delta}
+    odd = [] if own else [f for f, c in reach.items() if not c and not NO_CRATE_READS.search(f)]   # test data in tools/, docs/, websuite/: many suites read it, the map names none
+    crates = {s["crate"] for s in pl["suites"]} if odd else (own or set().union(*reach.values())) | set(a["red"])
+    was = a.pop("args")
+    suites = [s if s["crate"] in crates or s["crate"] not in a["suites"] or was.get(s["crate"]) != s["args"] else {**s, "args": None} for s in pl["suites"]]   # taken over: the very same command
     ran = [s["crate"] for s in suites if s["args"]]
     smoke.GROUP["after"] = {**a, "delta": delta, "tests_only": bool(own), "again": ran, "suites": {c: n for c, n in a["suites"].items() if c not in ran}}
     smoke.say("after %s, tree %s: %d changed files (%s); again: %s; from %s: %s" % (
@@ -492,6 +500,9 @@ def cut(a) -> int:
     if after and any((lanes() / "running").glob("smk-%s-*" % a.after)):
         print("%s: a job of it still runs" % a.after)
         return 1
+    if after and [m["head"] for m in after["members"]] == [m["head"] for m in ins]:
+        print("nothing differs from %s: that would only run its red suite until it passes" % a.after)
+        return 1
     for m in list(ins):
         why = "" if m["pr"] in mine and has.get(m["pr"], a.after) == a.after and not (lanes() / "running" / single(m).name).exists() else "is in %s" % has[m["pr"]] if m["pr"] in has else "its own check is running" if (lanes() / "running" / single(m).name).exists() else \
             "a group that is gone parked its own check: group.py back" if single(m).with_name(single(m).name + ".grouped").exists() else ""
@@ -516,9 +527,12 @@ def cut(a) -> int:
             places = [t for t in map(park, ins) if t]
             started = [m for m in ins if (lanes() / "running" / single(m).name).exists()]
             if not started:
-                if after:   # its members are in this one now, so its search has nothing left to find
+                if after and a.post:   # its members are in this one now, so its search has nothing left to find, and will not clear up after itself
                     for f in search_job(a.after):
-                        f.rename(smoke.qdir_of() / "done" / (f.name.split(".cmd")[0] + ".superseded"))
+                        job = f.name.split("-find.cmd")[0]
+                        f.rename(smoke.qdir_of() / "done" / (job + "-find.superseded"))
+                        for part in ("-wt", "-target", "-tool"):
+                            shutil.rmtree(Path(after["log"]).parents[1] / (job + part), ignore_errors=True)
                     for m in after["members"]:
                         if m["head"] not in [i["head"] for i in ins]:
                             drop_parked(m)

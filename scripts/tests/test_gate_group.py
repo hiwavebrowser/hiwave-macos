@@ -634,6 +634,7 @@ class After(Bed):
     SUITES = [{"crate": c, "args": "test -p %s" % c, "window_args": "test -p %s --test macos_x" % c if c == "two" else None} for c in ("one", "two", "three")]
 
     def setUp(self):
+        self.real_plan = smoke.paths.plan   # before the bed puts its own there
         super().setUp()
         uses = {"one": {"one", "two"}, "two": {"two"}, "three": {"three"}}   # two uses one
 
@@ -721,6 +722,64 @@ class After(Bed):
         self.red_group()
         self.repair(2, "crates/one/tests/pixels.rs")
         self.assertEqual(self.goes_on()[1], ["test -p one --no-fail-fast", "test -p two --no-fail-fast"])
+
+    def test_the_real_map_and_test_data_outside_the_crates(self):
+        """Crates' tests read data in tools/, docs/ and websuite/, for which the map names no suite: such a change runs them all."""
+        p = mock.patch.object(smoke.paths, "plan", self.real_plan)
+        p.start()
+        self.addCleanup(p.stop)
+
+        def put(name, text):
+            (self.src / name).parent.mkdir(parents=True, exist_ok=True)
+            return self.commit(name, text)
+        md = {"workspace_members": ["one", "two", "three"], "packages": [
+            {"id": c, "name": c, "manifest_path": str(self.src / "crates" / c / "Cargo.toml"), "dependencies": [{"name": "one", "path": "x"}] if c == "two" else [],
+             "targets": [{"name": c, "kind": ["lib"], "test": True}], "features": {}} for c in ("one", "two", "three")]}
+        for c in ("one", "two", "three"):
+            put("crates/%s/Cargo.toml" % c, "[package]\nname = \"%s\"\n" % c)
+        old = self.g(self.src, "rev-parse", "HEAD").strip()
+        every = {"one", "two", "three"}
+        for f, want in (("tools/parity_oracle/flex_float_cases.json", every), ("docs/diagnostics/2026-12-23/gap.json", every), ("websuite/cases/a.html", every), ("baselines/x.json", every),
+                        ("docs/GATES.md", {"three"}), ("scripts/gate/tip.py", {"three"}), ("trench/plan.toml", {"three"}), (".github/workflows/x.yml", {"three"}),
+                        ("crates/one/src/a.rs", every), ("crates/two/src/a.rs", {"two", "three"}), ("crates/two/tests/a.rs", {"two", "three"}), ("nobody/knows.txt", every)):
+            with self.subTest(f):
+                self.g(self.src, "checkout", "-q", "--detach", old)
+                new = put(f, "changed")
+                pl = smoke.paths.plan(["Cargo.toml"], self.src, metadata=md)
+                self.assertEqual({s["crate"] for s in pl["suites"]}, every)
+                args = {s["crate"]: s["args"] for s in pl["suites"]}
+                a = {"name": "g7", "tree": old, "log": "x", "red": ["three"], "suites": {"one": 2, "two": 2}, "args": dict(args), "settled": []}
+                smoke.GROUP.clear()
+                smoke.GROUP.update(tree=new, after=dict(a))
+                self.assertEqual({s["crate"] for s in group.rest(pl, self.src, md)["suites"] if s["args"]}, want)
+                self.assertEqual(set(smoke.GROUP["after"]["suites"]), every - want)
+        smoke.GROUP.update(tree=new, after={**a, "tree": new})
+        with self.assertRaisesRegex(RuntimeError, "nothing differs from g7"):
+            group.rest(pl, self.src, md)
+        self.g(self.src, "checkout", "-q", "--detach", old)
+        new = put("docs/a.md", "changed")   # two's command is another one now: nothing to take over
+        smoke.GROUP.update(tree=new, after={**a, "args": {**args, "two": "test -p two --lib --bins"}})
+        self.assertEqual({s["crate"] for s in group.rest(pl, self.src, md)["suites"] if s["args"]}, {"two", "three"})
+        smoke.GROUP.clear()
+
+    def test_the_same_heads_do_not_run_again_and_a_trial_leaves_the_old_group_alone(self):
+        self.red_group()
+        self.assertEqual(Cut.cut(self, 1, 2, 3, name="g7b", after="g7"), 1)
+        self.assertIn("nothing differs from g7", self.said[-1])
+        self.repair(2, "crates/one/tests/pixels.rs")
+        find, = self.lanes.glob("smk-g7-*-find.cmd")
+        left = [self.tmp / (find.name[:-len("-find.cmd")] + p) for p in ("-wt", "-target", "-tool")]
+        for d in left:
+            d.mkdir()
+        self.assertEqual(Cut.cut(self, 1, 2, 3, name="g7b", after="g7", post=False), 0)
+        self.assertTrue(find.exists() and all(d.exists() for d in left))
+        self.assertNotIn("ended", json.loads((self.tmp / "state/groups/g7.json").read_text()))
+        for q in self.lanes.glob("smk-g7b-*"):
+            q.unlink()
+        (self.tmp / "state/groups/g7b.json").unlink()
+        self.assertEqual(Cut.cut(self, 1, 2, 3, name="g7b", after="g7"), 0)
+        self.assertFalse(find.exists() or any(d.exists() for d in left))   # the search job would have cleared them up
+        self.assertIn("goes on as g7b", json.loads((self.tmp / "state/groups/g7.json").read_text())["ended"])
 
     def test_it_goes_on_only_after_a_check_whose_suites_ran_to_the_end(self):
         self.said = []
