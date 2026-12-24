@@ -201,9 +201,11 @@ def drop_parked(m: dict) -> None:
 
 
 def live(name: str) -> bool:
-    """A job of this group, or of the rest of it (g7b), waits or runs: its check, its search, or its window phase."""
+    """A job of this group, or of the rest of it (g7b), waits or runs: its check, its search, or its window phase. A job
+    whose process a reboot ended is still in running/, but not alive."""
     q, job = smoke.qdir_of(), re.compile(r"^(smk-|smoke)%s[a-z]?-.*\.cmd$" % re.escape(re.match(r"g\d+", name)[0]))
-    return any(job.match(f.name) for d in (q, q / "lanes", q / "lanes/running") if d.is_dir() for f in d.iterdir())
+    return any(job.match(f.name) and (d.name != "running" or smoke_poll.alive(f.with_suffix(".pid")))
+               for d in (q, q / "lanes", q / "lanes/running") if d.is_dir() for f in d.iterdir())
 
 
 def grouped() -> dict:
