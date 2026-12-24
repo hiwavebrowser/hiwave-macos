@@ -114,3 +114,22 @@ fn a_colour_written_to_a_link_with_spaces_at_its_edges_skips_layout() {
         assert_eq!(skipped(&engine, view), before + 1, "{id}: {}", last_miss());
     }
 }
+
+/// An inline that held only a space has no box, but script reads its style: a restyle of what is
+/// around it, by script or by the pointer, does not leave it at the old one.
+#[test]
+fn the_style_of_an_inline_dropped_with_its_space_follows_a_restyle() {
+    let (mut engine, view) = engine_with(
+        "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}a:hover{color:rgb(4, 5, 6)}</style>\
+         <p>x <a id=a href='/x'><i id=z> </i>long link text</a></p><p id=q>next</p>",
+    );
+    let colour = "getComputedStyle(document.getElementById('z')).color";
+    js(&mut engine, view, "document.getElementById('q').style.color='blue';1");
+    for (write, want) in [("rgb(1, 2, 3)", "rgb(1, 2, 3)"), ("rgb(7, 8, 9)", "rgb(7, 8, 9)")] {
+        js(&mut engine, view, &format!("document.getElementById('a').style.color='{write}';1"));
+        assert_eq!(js(&mut engine, view, colour), want, "written by script");
+    }
+    js(&mut engine, view, "document.getElementById('a').style.color='';1");
+    hover(&mut engine, view, (40.0, 10.0));
+    assert_eq!(js(&mut engine, view, colour), "rgb(4, 5, 6)", "hovered");
+}

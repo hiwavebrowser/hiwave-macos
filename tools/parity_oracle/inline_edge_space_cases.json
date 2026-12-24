@@ -499,6 +499,96 @@
    "name": "narrow-parent",
    "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}div{width:1px}#c,#d,#a,#b{width:auto}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
    "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "text-closed-without-its-space-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:left}</style></head><body><div><div id=a>aaaa bbbb <a>cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "link-closed-without-its-space-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:left}</style></head><body><div><div id=a><a>aaaa </a><a>bbbb</a></div></div><div><div id=b>aaaa<br>bbbb</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "text-after-a-link-closed-without-its-space-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:left}</style></head><body><div><div id=a><a>aa</a> bbbb <a>cccc</a></div></div><div><div id=b>aa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-on-a-new-line-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:left}</style></head><body><div><div id=a>aaaaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-nested-link-on-a-new-line-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:left}</style></head><body><div><div id=a>aaaaaa<u><a> bbbb cccc</a></u> dd</div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc dd</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-that-fits-without-its-space-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:left}</style></head><body><div><div id=a>aaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-closed-without-its-space-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:center}</style></head><body><div><div id=a>aaaa bbbb <a>cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "link-closed-without-its-space-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:center}</style></head><body><div><div id=a><a>aaaa </a><a>bbbb</a></div></div><div><div id=b>aaaa<br>bbbb</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "text-after-a-link-closed-without-its-space-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:center}</style></head><body><div><div id=a><a>aa</a> bbbb <a>cccc</a></div></div><div><div id=b>aa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-on-a-new-line-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:center}</style></head><body><div><div id=a>aaaaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-nested-link-on-a-new-line-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:center}</style></head><body><div><div id=a>aaaaaa<u><a> bbbb cccc</a></u> dd</div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc dd</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-that-fits-without-its-space-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:center}</style></head><body><div><div id=a>aaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-closed-without-its-space-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:right}</style></head><body><div><div id=a>aaaa bbbb <a>cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "link-closed-without-its-space-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:right}</style></head><body><div><div id=a><a>aaaa </a><a>bbbb</a></div></div><div><div id=b>aaaa<br>bbbb</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "text-after-a-link-closed-without-its-space-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:right}</style></head><body><div><div id=a><a>aa</a> bbbb <a>cccc</a></div></div><div><div id=b>aa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-on-a-new-line-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:right}</style></head><body><div><div id=a>aaaaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-nested-link-on-a-new-line-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:right}</style></head><body><div><div id=a>aaaaaa<u><a> bbbb cccc</a></u> dd</div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc dd</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-that-fits-without-its-space-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:right}</style></head><body><div><div id=a>aaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
   }
  ],
  "chrome": "148.0.7778.216"
