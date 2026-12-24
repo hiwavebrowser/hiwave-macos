@@ -1,6 +1,7 @@
 # Tests that fail on GitHub's ubuntu runners on a develop that is green on macOS. remote_suites.py reports them as
 # NOT JUDGED instead of failed. One a line: <crate> <test>, and `sometimes` for one that fails only in some runs.
-# Two causes, both missing parts of our own Linux build that no package adds; each test is under its own.
+# Three causes, each with its tests under it: two are missing parts of our own Linux build that no package adds, the
+# third is the software GPU driver.
 # A test here can still break for a second reason unseen: run it with @mac when you change what it covers.
 # When a listed test passes, the script says so: delete its line.
 # Engine tests: these 136 and no others failed on develop 710242cbd (2026-12-24, run 51530979145).
@@ -80,6 +81,17 @@ rustkit-engine unicode_range_web_font_tests::a_weight_with_no_covering_subset_fa
 rustkit-engine unicode_range_web_font_tests::cjk_only_text_stays_in_the_subset_that_covers_it
 rustkit-engine unicode_range_web_font_tests::latin_text_uses_the_subset_whose_unicode_range_covers_it
 rustkit-engine wrapped_span_strut_tests::a_wrapped_smaller_span_with_the_struts_ascent_is_unchanged
+
+# GRADIENTS. ubuntu draws with a software Vulkan driver (mesa's llvmpipe). A gradient baked into a texture there differs
+# by 1 colour level from the same gradient drawn as quads, and these tests ask for equal bytes. On a Mac's GPU they are
+# equal. Develop 7f4c5e975 failed these seven and no others, by at most 1 level, in every run (run 51557725977).
+rustkit-renderer gradient_bake_tests::gradient_bake_a_centred_gradient_resized_over_ten_frames_stays_fine_and_out_of_the_cache
+rustkit-renderer gradient_bake_tests::gradient_bake_a_live_resize_inserts_once_it_holds
+rustkit-renderer gradient_bake_tests::gradient_bake_an_animated_gradient_draws_fine_every_frame_and_never_evicts_a_static_one
+rustkit-renderer gradient_bake_tests::gradient_bake_matches_the_quads_byte_for_byte_at_whole_pixels_and_within_1_lsb_elsewhere
+rustkit-renderer gradient_bake_tests::gradient_bake_once_at_every_scroll_offset
+rustkit-renderer gradient_bake_tests::gradient_bake_paints_in_list_order_under_and_over_its_neighbours
+rustkit-renderer gradient_bake_tests::gradient_bake_tiles_a_long_thin_gradient_past_the_texture_limit
 
 # MEDIA. Playback and decoding are AVFoundation, macOS only (rustkit-media, `avf`), so no video or audio loads.
 # Do not add to these. Since 2026-12-24 a media test asks the engine for a decoder first (`needs_decoder`,

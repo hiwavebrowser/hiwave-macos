@@ -48,7 +48,9 @@ class Bed(unittest.TestCase):
                 p.wait(10)
         for f in self.run_.glob("*.pid"):   # jobs of ours that a killed runner left
             try:
-                os.kill(int(f.read_text().split()[1]), signal.SIGTERM)
+                pid = int(f.read_text().split()[1])
+                if pid != os.getpid():   # two tests write their own as "someone else's", and the runner may be stopped before it removes the file
+                    os.kill(pid, signal.SIGTERM)
             except (OSError, ValueError, IndexError):
                 pass
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -136,7 +138,7 @@ class OneAtATime(Bed):
         self.job(SHARD, self.HOLD)
         self.until(lambda: SHARD in self.running(), 11)
         self.assertEqual(self.running(), sorted(["a", SHARD]))
-        self.until(lambda: len(self.running()) == 4, 60)
+        self.until(lambda: len(self.starts()) == 4, 60)   # from the log: a job's pid file comes a moment before its line
         t = self.starts()
         self.assertLess(t[SHARD] - t["a"], 12)
         self.assertGreaterEqual(t["b"] - t["a"], 12)
@@ -299,7 +301,8 @@ class Survive(Bed):
     def test_of_six_started_at_once_on_a_stale_lock_one_runs(self):
         os.symlink("999999", self.q / "lanes.lock")
         ps = [self.start() for _ in range(6)]
-        self.until(lambda: sum(p.poll() == 75 for p in ps) == 5)
+        # the five may be gone while the one that got the lock still settles (ONE_INSTANCE_SETTLE_S): it logs its start after that
+        self.until(lambda: sum(p.poll() == 75 for p in ps) == 5 and "lanes start pid" in self.log())
         self.assertEqual(self.log().count("lanes start pid"), 1)
 
     def test_a_job_that_outlives_its_runner_keeps_its_exit_code(self):

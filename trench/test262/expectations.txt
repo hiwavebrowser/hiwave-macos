@@ -4692,10 +4692,6 @@ FAIL	test/staging/sm/class/superPropDelete.js	sloppy
 FAIL	test/staging/sm/class/superPropDelete.js	strict
 FAIL	test/staging/sm/class/superPropOrdering.js	sloppy
 FAIL	test/staging/sm/class/superPropOrdering.js	strict
-FAIL	test/staging/sm/destructuring/order-super.js	sloppy
-FAIL	test/staging/sm/destructuring/order-super.js	strict
-FAIL	test/staging/sm/destructuring/order.js	sloppy
-FAIL	test/staging/sm/destructuring/order.js	strict
 FAIL	test/staging/sm/expressions/delete-constant-folded-and-or.js	sloppy
 FAIL	test/staging/sm/expressions/destructuring-array-done.js	sloppy
 FAIL	test/staging/sm/expressions/destructuring-array-done.js	strict
