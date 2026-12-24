@@ -209,7 +209,7 @@ fn a_redirected_subresource_keeps_its_fetch_metadata() {
     }
     let from = Url::parse("https://www.example.com/a.js").unwrap();
     let to = Url::parse("https://cdn.other.test/a.js").unwrap();
-    let (m, next, body) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None, false);
+    let (m, next, body) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None, None);
     assert_eq!((m, body), (Method::GET, None));
     let got: Vec<(String, String)> =
         next.iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string())).collect();
@@ -224,7 +224,7 @@ fn a_redirected_subresource_keeps_its_fetch_metadata() {
     );
     // A navigation the transport defaulted: nothing carried, as before.
     let plain = HeaderMap::new();
-    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &plain, &None, &from, &to, None, false).1.is_empty());
+    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &plain, &None, &from, &to, None, None).1.is_empty());
     // The navigation defaults stay off once the caller owns the metadata.
     assert_eq!(header_default("sec-fetch-user", Some("?1"), &next), None);
     assert_eq!(header_default("upgrade-insecure-requests", Some("1"), &next), None);
@@ -245,9 +245,9 @@ fn a_redirected_post_recomputes_sec_fetch_site() {
     let cross = Url::parse("https://tracker.test/collect").unwrap();
     let sibling = Url::parse("https://api.example.com/collect").unwrap();
     for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::PERMANENT_REDIRECT, StatusCode::SEE_OTHER, StatusCode::FOUND] {
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None, false);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None, None);
         assert_eq!(next.get("sec-fetch-site").unwrap(), "cross-site", "{status}");
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &sibling, None, false);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &sibling, None, None);
         assert_eq!(next.get("sec-fetch-site").unwrap(), "same-site", "{status}");
         // The other metadata rides along unchanged.
         assert_eq!(next.get("sec-fetch-mode").unwrap(), "cors", "{status}");
@@ -268,12 +268,12 @@ fn a_redirect_hop_takes_its_referer_from_the_rule() {
     let same_only: RefererRule = Arc::new(move |to: &Url| (page.origin() == to.origin()).then(|| page.to_string()));
     let keep: RefererRule = Arc::new(|_: &Url| Some("http://a.test/page?x=1".to_string()));
     for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::FOUND] {
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&same_only), false);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&same_only), None);
         assert!(next.get("referer").is_none(), "{status}");
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&keep), false);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&keep), None);
         assert_eq!(next.get("referer").unwrap(), "http://a.test/page?x=1", "{status}");
         // With no rule, the default: the origin alone across origins.
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None, false);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None, None);
         assert_eq!(next.get("referer").unwrap(), "http://a.test/", "{status}");
     }
 }
@@ -293,7 +293,7 @@ fn a_followed_cors_get_keeps_its_origin_until_a_redirect_taints_it() {
         }
         h.insert(http::header::ORIGIN, HeaderValue::from_str(origin).unwrap());
         let (from, to) = (Url::parse(from).unwrap(), Url::parse(to).unwrap());
-        let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None, false);
+        let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None, None);
         next.get("origin").map(|v| v.to_str().unwrap().to_string())
     };
     let some = |v: &str| Some(v.to_string());
@@ -305,7 +305,7 @@ fn a_followed_cors_get_keeps_its_origin_until_a_redirect_taints_it() {
     // A GET without an Origin (a no-cors script, a navigation) gains none.
     let from = Url::parse("http://b.test/s.js").unwrap();
     let to = Url::parse("http://c.test/s.js").unwrap();
-    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, None, false).1.get("origin").is_none());
+    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, None, None).1.get("origin").is_none());
 }
 
 /// #1974 (redirect hop): a followed GET takes each hop's Referer from the rule, the request's policy applied to
@@ -317,9 +317,9 @@ fn a_followed_get_takes_its_referer_from_the_rule() {
     let to = Url::parse("http://c.test/i.png").unwrap();
     let origin_only: RefererRule = Arc::new(|_: &Url| Some("http://a.test/".to_string()));
     let none: RefererRule = Arc::new(|_: &Url| None);
-    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&origin_only), false);
+    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&origin_only), None);
     assert_eq!(next.get("referer").unwrap(), "http://a.test/");
-    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&none), false);
+    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&none), None);
     assert!(next.get("referer").is_none());
 }
 
@@ -337,7 +337,8 @@ fn a_cors_post_redirected_to_a_get_keeps_an_origin_other_than_its_own() {
             let mut h = HeaderMap::new();
             h.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
             h.insert(ORIGIN, HeaderValue::from_static(page));
-            let (m, next, b) = redirect_request(&Method::POST, status, &h, &body, &from, &to, None, true);
+            let mut chain = OriginChain::start(&h, &from);
+            let (m, next, b) = redirect_request(&Method::POST, status, &h, &body, &from, &to, None, chain.as_mut());
             assert_eq!((m, b), (Method::GET, None), "{status}");
             assert_eq!(next.get(ORIGIN).and_then(|v| v.to_str().ok()), want, "{status} from page {page}");
             assert!(next.get(CONTENT_TYPE).is_none(), "{status}");
@@ -345,7 +346,162 @@ fn a_cors_post_redirected_to_a_get_keeps_an_origin_other_than_its_own() {
         // Not a cors request (a form's POST navigation, a no-cors fetch): no Origin on the GET.
         let mut h = HeaderMap::new();
         h.insert(ORIGIN, HeaderValue::from_static("http://a.test"));
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &to, None, false);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &to, None, None);
         assert!(next.get(ORIGIN).is_none(), "{status}, not cors");
     }
+}
+
+/// ORIGIN-REDIRECT-CHAIN (R2 6413898097 on #1998): a script's POST (cors mode) from a page on origin A
+/// through redirect chains across two origins, A and B. The Origin each redirected request carries is
+/// Chrome for Testing 148.0.7778.216's, measured on aftermath (the table in that review). A redirected GET
+/// carries the page's Origin once any URL in the chain has been cross-origin to the page; it is `null`
+/// only under Fetch's tainted-origin rule (a hop from a URL of another origin to a third one), never
+/// for every hop that changes origin.
+///
+/// A server whose `/h/<code>/<host:port>/<rest>` answers `<code>` with `Location: http://<host:port>/<rest>`
+/// and whose other paths answer 200, logging `(port, method, Origin)` into a log shared by every server.
+async fn serve_chain(log: Arc<Mutex<Vec<(u16, String, Option<String>)>>>) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let end = loop {
+                    let n = s.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                let mut lines = head.lines();
+                let line = lines.next().unwrap_or("").to_string();
+                let headers: BTreeMap<String, String> = lines
+                    .filter_map(|l| l.split_once(':'))
+                    .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+                    .collect();
+                let want: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                while buf.len() < end + want {
+                    let n = s.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let mut parts = line.split(' ');
+                let method = parts.next().unwrap_or("").to_string();
+                let target = parts.next().unwrap_or("").to_string();
+                log.lock().unwrap().push((port, method, headers.get("origin").cloned()));
+                let hop = target.strip_prefix("/h/").and_then(|rest| rest.split_once('/'));
+                let reply = match hop.and_then(|(code, next)| code.parse::<u16>().ok().map(|c| (c, next))) {
+                    Some((code, next)) => format!(
+                        "HTTP/1.1 {code} Moved\r\nLocation: http://{next}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    ),
+                    None => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
+                };
+                let _ = s.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// One chain: `start` (`'A'` or `'B'`) then each hop's status and target origin. POSTs from a page on A in
+/// cors mode and returns what each redirected request carried: `(origin letter, method, Origin)`, with the
+/// page's origin written `A`, the other `B`.
+async fn cors_chain(start: char, hops: &[(u16, char)]) -> Vec<(char, String, String)> {
+    cors_chain_with(Method::POST, start, hops).await
+}
+
+/// [`cors_chain`] with the request's method.
+async fn cors_chain_with(method: Method, start: char, hops: &[(u16, char)]) -> Vec<(char, String, String)> {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let a = serve_chain(log.clone()).await;
+    let b = serve_chain(log.clone()).await;
+    let host = |c: char| format!("127.0.0.1:{}", if c == 'A' { a } else { b });
+    let mut path = "end".to_string();
+    for (code, to) in hops.iter().rev() {
+        path = format!("h/{code}/{}/{path}", host(*to));
+    }
+    let page = format!("http://{}", host('A'));
+    let mut headers = HeaderMap::new();
+    headers.insert("content-type", HeaderValue::from_static("text/plain"));
+    headers.insert("origin", HeaderValue::from_str(&page).unwrap());
+    let hooks = RedirectHooks { cors: true, ..RedirectHooks::default() };
+    let url = format!("http://{}/{path}", host(start));
+    let response = timeout(
+        Duration::from_secs(5),
+        Client::new().unwrap().request_with_hooks(method, &url, headers, Some(Bytes::from_static(b"a=1")), hooks),
+    )
+    .await
+    .expect("request hung")
+    .expect("request failed");
+    assert_eq!(response.status.as_u16(), 200, "{url}: the chain did not end on /end");
+    let seen = log.lock().unwrap().clone();
+    let name = |o: &str| {
+        if o == page {
+            "A".to_string()
+        } else if o == format!("http://{}", host('B')) {
+            "B".to_string()
+        } else {
+            o.to_string()
+        }
+    };
+    seen.into_iter()
+        .skip(1)
+        .map(|(port, m, o)| (if port == a { 'A' } else { 'B' }, m, o.as_deref().map_or("-".to_string(), name)))
+        .collect()
+}
+
+fn rows(want: &[(char, &str, &str)]) -> Vec<(char, String, String)> {
+    want.iter().map(|(c, m, o)| (*c, m.to_string(), o.to_string())).collect()
+}
+
+#[tokio::test]
+async fn a_cors_post_to_its_own_origin_redirected_to_another_keeps_the_page_origin() {
+    // Chrome 148: A > 302 B and A > 303 B send GET with Origin A; A > 307 B sends POST with Origin A.
+    assert_eq!(cors_chain('A', &[(302, 'B')]).await, rows(&[('B', "GET", "A")]), "A > 302 B");
+    assert_eq!(cors_chain('A', &[(303, 'B')]).await, rows(&[('B', "GET", "A")]), "A > 303 B");
+    assert_eq!(cors_chain('A', &[(307, 'B')]).await, rows(&[('B', "POST", "A")]), "A > 307 B");
+}
+
+#[tokio::test]
+async fn a_cors_chain_sends_the_page_origin_once_any_hop_has_left_the_page_origin() {
+    // Chrome 148: A > 302 A > 302 B sends none to A, then Origin A to B.
+    assert_eq!(
+        cors_chain('A', &[(302, 'A'), (302, 'B')]).await,
+        rows(&[('A', "GET", "-"), ('B', "GET", "A")]),
+        "A > 302 A > 302 B"
+    );
+}
+
+#[tokio::test]
+async fn the_cors_chains_that_already_match_chrome_still_do() {
+    // Chrome 148, the five rows of R2 6413898097 that #1998 already matched.
+    assert_eq!(cors_chain('B', &[(302, 'A')]).await, rows(&[('A', "GET", "null")]), "B > 302 A");
+    assert_eq!(cors_chain('B', &[(307, 'A')]).await, rows(&[('A', "POST", "null")]), "B > 307 A");
+    assert_eq!(cors_chain('B', &[(302, 'B')]).await, rows(&[('B', "GET", "A")]), "B > 302 B");
+    assert_eq!(cors_chain('A', &[(302, 'A')]).await, rows(&[('A', "GET", "-")]), "A > 302 A");
+    assert_eq!(
+        cors_chain('B', &[(302, 'B'), (302, 'A')]).await,
+        rows(&[('B', "GET", "A"), ('A', "GET", "null")]),
+        "B > 302 B > 302 A"
+    );
+}
+
+#[tokio::test]
+async fn a_cors_put_delete_or_patch_redirected_307_or_308_in_its_own_origin_keeps_its_origin() {
+    // #2068 R1 6423985552: Fetch §4.6 (and `ScriptNetPolicy`, rustkit-net policy.rs) sends Origin on every
+    // request whose method is not GET or HEAD, a same-origin one included: a 307/308 keeps the method, so it
+    // keeps the Origin. Run by `cargo test -p rustkit-http --lib`.
+    assert_eq!(cors_chain_with(Method::PUT, 'A', &[(307, 'A')]).await, rows(&[('A', "PUT", "A")]), "PUT A > 307 A");
+    assert_eq!(cors_chain_with(Method::DELETE, 'A', &[(308, 'A')]).await, rows(&[('A', "DELETE", "A")]), "DELETE A > 308 A");
+    assert_eq!(cors_chain_with(Method::PATCH, 'A', &[(307, 'A')]).await, rows(&[('A', "PATCH", "A")]), "PATCH A > 307 A");
+    assert_eq!(cors_chain_with(Method::POST, 'A', &[(307, 'A')]).await, rows(&[('A', "POST", "A")]), "POST A > 307 A");
 }
