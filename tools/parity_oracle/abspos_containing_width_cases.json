@@ -477,7 +477,7 @@
   },
   {
    "name": "inline-block-in-relative-inline",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}.w{width:80px;margin-left:12px}b,i,u{display:inline-block;font-style:normal;font-weight:400;text-decoration:none;height:10px;width:50px}#c{font-size:0;line-height:0}#a{position:absolute;top:0;left:0;width:100%}</style></head><body><div id=c><span id=s style=\"position:relative\"><i></i><u id=u style=\"width:auto;height:auto;padding:0 1px\"><b></b><div id=a><b></b><b></b><b></b></div></u></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:360px;height:120px;margin:10px;padding:0 20px}.w{width:80px;margin-left:12px}b,i,u{display:inline-block;font-style:normal;font-weight:400;text-decoration:none;height:10px;width:50px}#c{font-size:0;line-height:0}#a{position:absolute;left:0;width:100%}</style></head><body><div id=c><span id=s style=\"position:relative\"><i></i><u id=u style=\"width:auto;height:auto;padding:0 1px\"><b></b><div id=a><b></b><b></b><b></b></div></u></span></div></body></html>",
    "chrome_boxes": "c:10:10:400:120 s:30:20:102:0 u:80:10:52:10 a:30:20:102:20"
   },
   {

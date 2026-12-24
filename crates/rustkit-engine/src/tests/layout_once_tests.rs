@@ -80,15 +80,16 @@ fn an_abspos_box_in_a_narrower_static_box_is_laid_out_once() {
 }
 
 /// Pages of one shape nested in itself: name, parts, depth, and the most layout visits. The most
-/// is what these cost when an absolute box took its parent's width (38, 38, 22, 192, 192, 22, 224
-/// and 67) and a little room; flex and grid items double by themselves (LAT21).
+/// is near what these cost when an absolute box took its parent's width (38, 38, 22 at 12 levels,
+/// 192, 192, 22, 224 and 67); flex and grid items double by themselves (LAT21), and the flex item
+/// that is a flex box costs a sixth more now (223).
 /// `MENU` is padded: its content is then narrower than the width it is the containing block with.
 const MENU: (&str, &str) = ("<div style=\"position:absolute;width:100%;padding:1px\">", "</div>");
 const NESTED_ABSOLUTE: &[(&str, &[(&str, &str)], usize, u64)] = &[
     ("inline", &[MENU, ("<span>a", "</span>")], 24, 48),
     ("relative inline", &[MENU, ("<span style=\"position:relative\">a", "</span>")], 24, 48),
-    ("inline-block in a relative inline", &[MENU, ("<span style=\"position:relative\">a<b style=\"display:inline-block;padding:1px\">", "</b></span>")], 12, 48),
-    ("flex item that is a flex box", &[MENU, ("<div style=\"display:flex\"><div style=\"display:flex;padding:1px\">", "</div></div>")], 12, 240),
+    ("inline-block in a relative inline", &[MENU, ("<span style=\"position:relative\">a<b style=\"display:inline-block;padding:1px\">", "</b></span>")], 24, 96),
+    ("flex item that is a flex box", &[MENU, ("<div style=\"display:flex\"><div style=\"display:flex;padding:1px\">", "</div></div>")], 12, 230),
     ("relative flex item that is a flex box", &[MENU, ("<div style=\"display:flex\"><div style=\"display:flex;position:relative;padding:1px\">", "</div></div>")], 12, 200),
     ("grid item", &[MENU, ("<div style=\"display:grid\"><div style=\"padding:1px\">", "</div></div>")], 12, 28),
     ("relative grid item", &[MENU, ("<div style=\"display:grid\"><div style=\"position:relative;padding:1px\">", "</div></div>")], 12, 232),
