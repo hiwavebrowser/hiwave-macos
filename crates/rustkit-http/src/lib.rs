@@ -28,6 +28,8 @@ pub mod fetch_site;
 #[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
+mod host_header_tests;
+#[cfg(test)]
 mod no_body_tests;
 #[cfg(test)]
 mod redirect_method_tests;
