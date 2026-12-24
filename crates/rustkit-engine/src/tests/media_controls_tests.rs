@@ -855,7 +855,7 @@ fn a_media_file_opened_as_a_page_shows_its_bar() {
     let r = mouse_receipt();
     let want = [0, 1, 2, 3].map(|i| r["cases"]["opened"]["box"][i].as_f64().unwrap());
     let html = rustkit_net::document_type::DocumentType::Media.markup(String::new(), &Url::parse("http://127.0.0.1:1/none.mp4").unwrap());
-    let (mut engine, view) = load(&html.replacen("<video ", "<video id=m ", 1));
+    let (mut engine, view) = load(&html.replacen("<video ", &format!("{STUB}<video id=m "), 1));
     let v = engine.views.get(&view).unwrap();
     let host = v.document.clone().unwrap().get_element_by_id("m").unwrap();
     let b = find_box(v.layout.as_ref().unwrap(), host.id.raw()).unwrap().dimensions.border_box();
