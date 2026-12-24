@@ -56,7 +56,8 @@ fn start_of(name: &str) -> Option<&str> {
     ours.then_some(stem)
 }
 
-/// Deletes the logs of all but the `keep` newest starts.
+/// Deletes the logs of all but the `keep` newest starts. The folder is not ours alone (names ignore
+/// case, so `hiwave` is the same one): only regular files of exactly our name go, no link or folder.
 fn prune(dir: &Path, keep: usize) {
     let names: Vec<String> = fs::read_dir(dir)
         .into_iter()
@@ -252,23 +253,76 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_starts_are_kept_and_other_files_left() {
+    fn the_newest_starts_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        for day in 10..25 {
-            fs::write(dir.path().join(format!("hiwave-2026-11-{day}T08-00-00-77.log")), "x").unwrap();
-        }
         let of = |day: u32, end: &str| dir.path().join(format!("hiwave-2026-11-{day}T08-00-00-77{end}"));
+        for day in 10..25 {
+            fs::write(of(day, ".log"), "x").unwrap();
+        }
         fs::write(of(10, ".older.log"), "x").unwrap();
         fs::write(of(24, ".older.log"), "x").unwrap();
-        for other in ["live-20261209T1309.log", "hiwave-notes.log", "disk-sweep.log"] {
-            fs::write(dir.path().join(other), "x").unwrap();
-        }
         LogFile::create(dir.path(), &start_name(), CAP, true).unwrap();
         assert!(!of(10, ".log").exists() && !of(10, ".older.log").exists() && !of(15, ".log").exists());
         assert!(of(16, ".log").exists() && of(24, ".log").exists() && of(24, ".older.log").exists());
-        for other in ["live-20261209T1309.log", "hiwave-notes.log", "disk-sweep.log"] {
-            assert!(dir.path().join(other).exists(), "{other}");
+    }
+
+    #[test]
+    fn nothing_but_our_own_files_is_ever_deleted() {
+        let (dir, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let at = |name: &str| dir.path().join(name);
+        let foreign = [
+            "live-20261209T1309.log",
+            "live-20261220T1730-ct0.log",
+            "console-20261209T1309.jsonl",
+            "disk-sweep.log",
+            "disk-sweep.launchd.log",
+            // Close to ours, and not ours.
+            "hiwave.log",
+            "hiwave-notes.log",
+            "hiwave-2026-11-01.log",
+            "hiwave-2026-11-01T08-00-00.log",
+            "hiwave-2026-11-01T08-00-00-.log",
+            "hiwave-2026-11-01T08-00-00-77.txt",
+            "hiwave-2026-11-01T08-00-00-77.log.gz",
+            "hiwave-2026-11-01T08-00-00-77 copy.log",
+            "hiwave-2026-11-01T08-00-00-77.older.older.log",
+            "HiWave-2026-11-01T08-00-00-77.log",
+            "x-hiwave-2026-11-01T08-00-00-77.log",
+        ];
+        for name in foreign {
+            fs::write(at(name), "x").unwrap();
         }
+        fs::create_dir(at("disk-sweep-receipts")).unwrap();
+        fs::write(at("disk-sweep-receipts/hiwave-2026-11-01T08-00-00-77.log"), "x").unwrap();
+        // A folder and a link of exactly our name.
+        fs::create_dir(at("hiwave-2026-11-02T08-00-00-77.log")).unwrap();
+        fs::write(at("hiwave-2026-11-02T08-00-00-77.log/kept"), "x").unwrap();
+        let target = elsewhere.path().join("target.log");
+        fs::write(&target, "x").unwrap();
+        std::os::unix::fs::symlink(&target, at("hiwave-2026-11-03T08-00-00-77.log")).unwrap();
+        // One of ours, older than every kept start: the prune does run.
+        fs::write(at("hiwave-2026-11-04T08-00-00-77.log"), "x").unwrap();
+
+        prune(dir.path(), 0);
+
+        assert!(!at("hiwave-2026-11-04T08-00-00-77.log").exists());
+        for name in foreign {
+            assert!(at(name).exists(), "{name}");
+        }
+        assert!(at("disk-sweep-receipts/hiwave-2026-11-01T08-00-00-77.log").exists());
+        assert!(at("hiwave-2026-11-02T08-00-00-77.log/kept").exists());
+        assert!(fs::symlink_metadata(at("hiwave-2026-11-03T08-00-00-77.log")).is_ok() && target.exists());
+    }
+
+    #[test]
+    fn only_the_owner_can_read_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("Library/Logs/HiWave");
+        let mut log = LogFile::create(&logs, "a", 10, true).unwrap();
+        log.write_all(b"first line\n").unwrap();
+        log.write_all(b"second line\n").unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
+        assert_eq!((mode(&logs), mode(&logs.join("a.log")), mode(&logs.join("a.older.log"))), (0o700, 0o600, 0o600));
     }
 
     #[test]
@@ -282,7 +336,6 @@ mod tests {
         assert!(read(&now).ends_with("line number 049\n"));
         assert!(fs::metadata(&now).unwrap().len() <= 100 && fs::metadata(&older).unwrap().len() <= 100);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
-        assert_eq!(fs::metadata(&now).unwrap().mode() & 0o777, 0o600);
     }
 
     #[test]
