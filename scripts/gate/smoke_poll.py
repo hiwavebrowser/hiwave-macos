@@ -152,9 +152,10 @@ def ours(q: Path) -> tuple[dict, set]:
     for f in (q / "lanes" / "running").glob(PREFIX + "*.cmd"):
         if JOB.match(f.name[:-4]) and alive(f.with_suffix(".pid")):
             running.add(f.name[:-4])
-    for f in q.glob("smoke*-w*.cmd"):   # the serial runner runs a job in place and moves it to done/ after EXIT
-        if WINDOW.match(f.name[:-4]):
-            running.add(f.name[:-4])
+    for f in [*q.glob("smoke*-w*.cmd"), *q.glob("smoke*-w*.cmd.held")]:   # the serial runner runs a job in place and moves it to done/ after EXIT;
+        name = f.name.split(".")[0]                                      # one held by hand comes back
+        if WINDOW.match(name):
+            running.add(name)
     return waiting, running
 
 

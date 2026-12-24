@@ -278,7 +278,8 @@ class Poll(unittest.TestCase):
             if ran_before:
                 (q / "done" / (sp.job_name(11, A) + ".log")).write_text("EXIT 1\n")
             for job in ("lanes/smk-g1-aaaaaaaa.cmd", "lanes/running/smk-g1-aaaaaaaa.cmd", "lanes/running/smokeg1-aaaaaaaa-bbbbbbbb-rustkit-engine-s1.cmd",
-                        "lanes/smk-g1-aaaaaaaa-find.cmd", "smokeg1-aaaaaaaa-w.cmd", "lanes/smk-g1b-aaaaaaaa.cmd"):
+                        "lanes/smk-g1-aaaaaaaa-find.cmd", "smokeg1-aaaaaaaa-w.cmd", "lanes/smk-g1b-aaaaaaaa.cmd",
+                        "lanes/smk-g1-aaaaaaaa.cmd.held", "smokeg1-aaaaaaaa-w.cmd.held"):   # held by hand: it comes back
                 (q / job).write_text("")
                 for said in ("queued on aftermath in group g1: #11 #13", "g1, 2 members: running: build and suites", "queued on aftermath"):
                     self.assertEqual(poll(said), [], (job, said, ran_before))
@@ -297,6 +298,8 @@ class Poll(unittest.TestCase):
         own.with_suffix("").unlink()
         self.assertEqual(poll("queued on aftermath in group g1: #11 #13"), [(A, "error", "not checked, queue it by itself: the job of g1 is gone")])
         self.assertEqual([(state, desc[:14]) for _, state, desc in poll("queued on aftermath")], [("error", "smoke job lost")])   # its own check, as before
+        (q / (sp.window_name(11, A) + ".cmd.held")).write_text("")   # its window phase is held by hand
+        self.assertEqual(poll("9 tests green in 1m00s; real window queued"), [])
 
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
         sp.limits.get = lambda key: 10 ** 9
