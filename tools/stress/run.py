@@ -7,8 +7,8 @@
     STRESS_LADYBIRD=<ladybird> python3 tools/stress/run.py --suite motionmark --engine ladybird
 
 Suites: speedometer (3.1), motionmark (1.3.2), jetstream (2.2), pinned in
-pins.json and checked out by fetch.sh under $STRESS_SUITES (default
-~/zg-measure/stress-suites). Nothing is fetched at run time; the checkout
+pins.json and checked out by fetch.sh under $STRESS_SUITES (no
+default: a run without it stops). Nothing is fetched at run time; the checkout
 must be clean and on its pin or the run is refused.
 
 Engines:
@@ -38,7 +38,7 @@ Engines:
 
 The page reports to this server (reporter.js, added to the served runner
 page; the suite on disk is not edited). Output: one JSON file per run in
---out (default ~/zg-measure/stress-runs), read by report.py.
+--out (default $STRESS_SUITES/../stress-runs), read by report.py.
 
 Exit code: 0 a score was read, 1 the suite did not finish (failed, hung,
 crashed, timed out) or the run was not offline (`invalid`: something was
@@ -75,7 +75,15 @@ import ci_windows  # noqa: E402  (beside this file)
 sys.path.insert(0, str(REPO / "tools" / "real_window"))
 
 PINS = json.loads((HERE / "pins.json").read_text())["suites"]
-SUITES_DIR = pathlib.Path(os.environ.get("STRESS_SUITES", pathlib.Path.home() / "zg-measure" / "stress-suites"))
+SUITES_DIR = pathlib.Path(os.environ["STRESS_SUITES"]) if os.environ.get("STRESS_SUITES") else None
+
+
+def suites_dir():
+    """$STRESS_SUITES, or a stop that says so. It once fell back to ~/zg-measure, which is another seat's folder and off
+    limits, reading included (the owner, 2026-12-22)."""
+    if SUITES_DIR is None:
+        sys.exit("STRESS_SUITES is not set: name the folder tools/stress/fetch.sh filled (on aftermath ~/repos/gate-state/stress-suites)")
+    return SUITES_DIR
 LOCK = pathlib.Path.home() / ".claude" / "realwindow.lock"
 # Held for the whole of a timed run, so builds on the same machine can wait for it: "<pid> <run name>".
 # Seats check it before a cargo invocation. Removed at exit, error or signal included (a run killed
@@ -1341,11 +1349,11 @@ def sha1(path):
 
 def check_pin(suite):
     if suite == "census2x":
-        return c2x.pages_root(SUITES_DIR)
+        return c2x.pages_root(suites_dir())
     if suite == "control":
         return HERE / "control", {"version": "offline positive control", "sha": "0" * 40}
     pin = PINS[suite]
-    d = SUITES_DIR / pin["dir"]
+    d = suites_dir() / pin["dir"]
     if not (d / ".git").is_dir():
         sys.exit("no checkout at %s; run tools/stress/fetch.sh" % d)
     rev = subprocess.run(["git", "-C", str(d), "rev-parse", "HEAD"], capture_output=True, text=True)
@@ -1742,7 +1750,7 @@ def census2x_ab(args):
     """--ab BASE HEAD: quick runs of the two binaries, interleaved by round (base first in odd rounds,
     head first in even ones), each a run of this script; then one census2x_ab_<stamp>.json with the
     per-page and per-phase deltas (head - base, ms) and, with --chrome-ref, the score delta."""
-    out = pathlib.Path(args.out)
+    out = pathlib.Path(args.out or suites_dir().parent / "stress-runs")
     out.mkdir(parents=True, exist_ok=True)
     arms = {"base": pathlib.Path(args.ab[0]).resolve(), "head": pathlib.Path(args.ab[1]).resolve()}
     for b in arms.values():
@@ -1802,7 +1810,7 @@ def main():
     ap.add_argument("--binary", help="hiwave, parity-capture, Chrome for Testing or Ladybird executable (required but with --ab; "
                          "ladybird: default $%s)" % LADYBIRD_ENV)
     ap.add_argument("--label", help="name for this binary in reports (default: its sha1's first 8)")
-    ap.add_argument("--out", default=str(pathlib.Path.home() / "zg-measure" / "stress-runs"))
+    ap.add_argument("--out", help="folder for the run records (default: stress-runs beside $STRESS_SUITES)")
     ap.add_argument("--timeout", type=int, help="wall limit for the run, seconds")
     ap.add_argument("--stall", type=int, help="seconds with nothing from the page before the run is called hung")
     ap.add_argument("--only", action="append", help="one workload/subtest (repeatable); a partial run, never a suite score")
@@ -1903,6 +1911,8 @@ def main():
     binary = pathlib.Path(args.binary).resolve()
     if not binary.is_file():
         sys.exit("no binary at %s" % binary)
+    if args.suite != "control" or not args.out:
+        suites_dir()   # stops here without $STRESS_SUITES, not after the wait for a quiet machine
     max_load = min(args.max_load, START_LOAD)
     if not wait_for_load(max_load, args.load_wait):
         now = load_avg()[0]
@@ -1940,7 +1950,7 @@ def main():
     stall = args.stall or SUITE[args.suite]["stall"]
     # Chrome's trace covers the load, the warm-up and the interval with some to spare.
     trace_seconds = (args.test_interval or 30) + 20
-    out = pathlib.Path(args.out)
+    out = pathlib.Path(args.out or suites_dir().parent / "stress-runs")
     out.mkdir(parents=True, exist_ok=True)
     bin_sha = sha1(binary)
     label = args.label or bin_sha[:8]

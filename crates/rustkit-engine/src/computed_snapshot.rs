@@ -37,11 +37,11 @@ pub(crate) fn url_after_redirects(requested: &Url, response_url: &Url, had_redir
 /// sheets, as in Chromium.
 pub(crate) fn sheets_in_link_order<T: Clone>(
     links: &[SheetLink],
-    fetched: &std::collections::HashMap<Url, Option<T>>,
+    fetched: &std::collections::HashMap<SheetRequest, Option<T>>,
 ) -> Vec<(NodeId, T)> {
     links
         .iter()
-        .filter_map(|link| fetched.get(&link.url).and_then(Option::clone).map(|sheet| (link.owner, sheet)))
+        .filter_map(|link| fetched.get(&link.request).and_then(Option::clone).map(|sheet| (link.owner, sheet)))
         .collect()
 }
 
@@ -86,7 +86,7 @@ pub(crate) fn sheet_under_media(sheet: &Stylesheet, media: &str) -> Stylesheet {
 /// link's owner and its sheet, in document order.
 pub(crate) fn link_sheets(
     links: &[SheetLink],
-    fetched: &std::collections::HashMap<Url, Option<Stylesheet>>,
+    fetched: &std::collections::HashMap<SheetRequest, Option<Stylesheet>>,
 ) -> (Vec<NodeId>, Vec<Stylesheet>) {
     sheets_in_link_order(links, fetched).into_iter().unzip()
 }
@@ -1689,6 +1689,7 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         rustkit_css::LineHeight::Normal => "normal".to_string(),
         rustkit_css::LineHeight::Number(n) => css_px(n * font_px),
         rustkit_css::LineHeight::Px(p) => css_px(p),
+        rustkit_css::LineHeight::Relative { em, px } => css_px(em * font_px + px),
     };
     let letter_spacing = match &s.letter_spacing {
         rustkit_css::Length::Zero => "normal".to_string(),
