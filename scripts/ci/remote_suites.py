@@ -433,17 +433,23 @@ def judge(folder, linux, mac, run, want):
     for name, asked in {suite_of(s["id"]): s.get("filter") or "" for j in linux + mac for s in j.get("suites") or [j]}.items():
         text = logs.get(name)
         if text and asked not in re.findall(r"(?m)^##RS filter (.*)$", text)[:1]:
-            bad.append("%s: ran other tests than asked" % name)
+            bad.append(("%s: ran other tests than asked" % name, ""))
             red = True
             continue
         if text and not report(name, text, run, want, 0):
-            also = in_words(name, text, run, want)[1].partition("; ")[2]
-            good.append(name + (" (%s)" % also if also else ""))
+            good.append((name, in_words(name, text, run, want)[1].partition("; ")[2]))
             continue
         ok, what = in_words(name, text, run, want)
-        bad.append("%s: %s" % (name, "red-then-green not proven" if ok else what))
+        what, _, also = what.partition("; ")
+        bad.append(("%s: %s" % (name, "red-then-green not proven" if ok else what), also))
         red = red or ok or not what.startswith(NOT_JUDGED_WORDS)
-    line = ("RED " if red else "NO RESULT ") + "; ".join(bad) if bad else "green " + ", ".join(good) if good else "NO RESULT nothing ran"
+    word, between, said = ("RED" if red else "NO RESULT", "; ", bad) if bad else ("green", ", ", good)
+    if not said:
+        return "NO RESULT nothing ran"
+    line = word + " " + between.join(suite + (" (%s)" % also if also else "") for suite, also in said)
+    if len(line) > 200:  # the suites come first: one number for all of them instead of each one's words
+        left_out = sum(int(n) for _, also in said for n in re.findall(r"\d+", also))
+        line = word + (" (%d listed tests not judged) " % left_out if left_out else " ") + between.join(suite for suite, _ in said)
     return line if len(line) <= 200 else line[:197] + "..."
 
 
