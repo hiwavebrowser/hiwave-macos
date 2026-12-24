@@ -259,12 +259,13 @@ impl TabViews {
     }
 
     /// WINDOW-OPEN: `opener`'s page asked for a tab (`open`), and `tab` is the one the app made
-    /// for it, if any. A form's POST to a new tab is armed on the view that submitted it, which
-    /// loads the tab when there is one view (flag off). With a view per tab the new tab's own
-    /// view loads it: the opener's view forgets the POST, and it waits here for that tab's first
-    /// load ([`Self::arm_open_post_for`]). With no tab made (a `hiwave:` or `file:` action, or
-    /// the tab's creation failed) the POST is dropped in both modes, so no later load of the URL
-    /// resends it (#1850 R2 6293641798).
+    /// for it, if any. A form's POST to a new tab belongs to that tab, in both modes: the opener's
+    /// view forgets it, and it waits here, keyed by the tab id, for that tab's first load
+    /// ([`Self::arm_open_post_for`]), whichever view makes it and however late (a tab switch can
+    /// come first, #2170 R2). It is sent once, by that tab only, and dropped when the tab's first
+    /// load is another URL or the tab closes first ([`Self::retain`]). With no tab made (a
+    /// `hiwave:` or `file:` action, or the tab's creation failed) it is dropped, so no later load
+    /// of the URL resends it (#1850 R2 6293641798).
     pub(crate) fn note_open_request(
         &mut self,
         opener: &crate::webview_rustkit::RustKitView,
@@ -278,16 +279,12 @@ impl TabViews {
             opener.disarm_open_post(&open.url);
             return;
         };
-        if !self.per_tab {
-            return;
-        }
         opener.disarm_open_post(&open.url);
         self.open_posts.retain(|(owner, _, _)| *owner != tab);
         self.open_posts.push((tab, open.url.clone(), post.clone()));
     }
 
-    /// The shown view, `tab`'s, is about to load `url`. A POST waiting for `tab` (flag on) is
-    /// taken: its first load is the one it was made for, which sends it with its body when the
+    /// The shown view, `tab`'s, is about to load `url`. A POST waiting for `tab` is taken: its first load is the one it was made for, which sends it with its body when the
     /// URL is the form's. Another tab loading that URL sends a GET.
     pub(crate) fn arm_open_post_for(&mut self, tab: Option<TabId>, url: &str) {
         let Some(tab) = tab else {
@@ -300,9 +297,8 @@ impl TabViews {
         if waiting != url {
             return;
         }
-        if let UnifiedContentWebView::RustKit(view) = &*self.current {
-            view.arm_open_post(&waiting, post);
-        }
+        let UnifiedContentWebView::RustKit(view) = &*self.current;
+        view.arm_open_post(&waiting, post);
     }
 
     /// POSTs waiting for a tab's view (tests).
@@ -348,6 +344,12 @@ impl TabViews {
         // A POST waiting for a tab closed before it loaded goes with the tab.
         self.open_posts.retain(|(owner, _, _)| Some(*owner) == active || open(*owner));
         gone
+    }
+
+    /// Drop the POSTs of tabs that are gone (`open` says which still are). With one shared view
+    /// this is all `retain` has to do.
+    pub(crate) fn retain_posts(&mut self, open: impl Fn(TabId) -> bool) {
+        self.open_posts.retain(|(owner, _, _)| open(*owner));
     }
 
     /// The live views that are not shown.
@@ -397,9 +399,8 @@ impl TabViews {
 }
 
 fn show(content: &UnifiedContentWebView, shown: bool) {
-    if let UnifiedContentWebView::RustKit(view) = content {
-        view.set_tab_shown(shown);
-    }
+    let UnifiedContentWebView::RustKit(view) = content;
+    view.set_tab_shown(shown);
 }
 
 /// Mute or unmute every media element on the page.
@@ -413,13 +414,8 @@ pub(crate) fn mute_script(muted: bool) -> String {
 /// that.
 pub(crate) fn apply_page_update(state: &mut crate::AppState, tab: TabId, updates: &ChromeUpdates) -> bool {
     let mut changed = false;
-    if let Some(title) = updates.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        if let Some(info) = state.shell.get_tab_mut(tab) {
-            if info.title.as_deref() != Some(title) {
-                info.title = Some(title.to_string());
-                changed = true;
-            }
-        }
+    if let Some(title) = updates.title.as_deref() {
+        changed |= state.set_tab_title(tab, title);
     }
     if let Some(url) = updates.url.as_deref().and_then(|u| url::Url::parse(u).ok()) {
         if state.shell.get_tab(tab).is_some_and(|info| info.url != url) {

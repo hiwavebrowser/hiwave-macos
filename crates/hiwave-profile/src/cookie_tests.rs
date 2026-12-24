@@ -61,8 +61,15 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
 
+/// The rows on disk, read from a copy: an open profile holds the file's lock.
 fn rows(dir: &Path) -> i64 {
-    let conn = rusqlite::Connection::open(dir.join("cookies.sqlite")).unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    for name in ["cookies.sqlite", "cookies.sqlite-wal"] {
+        if dir.join(name).exists() {
+            std::fs::copy(dir.join(name), copy.path().join(name)).unwrap();
+        }
+    }
+    let conn = rusqlite::Connection::open(copy.path().join("cookies.sqlite")).unwrap();
     conn.query_row("SELECT count(*) FROM cookies", [], |r| r.get(0)).unwrap()
 }
 
@@ -107,6 +114,25 @@ fn an_expired_row_is_not_restored_and_max_age_zero_deletes_a_row() {
     let (jar, _profile) = start(dir.path(), &key());
     assert_eq!(jar.header_for(&site(), false), None);
     assert_eq!(rows(dir.path()), 0, "the expired row was deleted at startup");
+}
+
+/// CLEAR-DATA-COOKIES (R1 6302569261 on #1843): clearing the jar deletes
+/// the kept rows, so a restart restores nothing.
+#[test]
+fn a_clear_leaves_nothing_to_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let (jar, profile) = start(dir.path(), &key());
+        set(&jar, "keep=1; Max-Age=3600");
+        set(&jar, "sess=1");
+        flush(&profile);
+        assert_eq!(rows(dir.path()), 1);
+        jar.clear();
+        flush(&profile);
+        assert_eq!(rows(dir.path()), 0, "the clear deleted the kept row");
+    }
+    let (jar, _profile) = start(dir.path(), &key());
+    assert_eq!(jar.header_for(&site(), false), None);
 }
 
 /// Privacy: a persistent cookie replaced by a session cookie of the same
@@ -238,10 +264,14 @@ fn a_file_that_cannot_be_opened_is_left_alone() {
 #[test]
 fn a_failed_write_makes_the_flush_fail() {
     let dir = tempfile::tempdir().unwrap();
+    saved_by_an_earlier_run(dir.path());
+    rusqlite::Connection::open(dir.path().join("cookies.sqlite"))
+        .unwrap()
+        .execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON cookies WHEN NEW.name = 'b' BEGIN SELECT RAISE(ABORT, 'no'); END;")
+        .unwrap();
     let (jar, profile) = start(dir.path(), &key());
     set(&jar, "a=1; Max-Age=3600");
     flush(&profile);
-    rusqlite::Connection::open(dir.path().join("cookies.sqlite")).unwrap().execute_batch("DROP TABLE cookies").unwrap();
     set(&jar, "b=1; Max-Age=3600");
     assert!(!profile.as_ref().unwrap().flush(FLUSH), "the write failed, so the flush did");
 }
@@ -280,14 +310,114 @@ fn rows_past_the_cap_at_restore_are_deleted() {
 /// #1844 R2 nit: SQLite's side files are private too.
 #[cfg(unix)]
 #[test]
-fn the_wal_and_shared_memory_files_are_private() {
+fn the_wal_file_is_private_and_there_is_no_shared_memory_file() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (jar, profile) = start(dir.path(), &key());
     set(&jar, "keep=1; Max-Age=3600");
     flush(&profile);
-    for side in ["cookies.sqlite-wal", "cookies.sqlite-shm"] {
-        let meta = std::fs::metadata(dir.path().join(side)).unwrap_or_else(|e| panic!("{side}: {e}"));
-        assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{side}");
+    let wal = std::fs::metadata(dir.path().join("cookies.sqlite-wal")).expect("the log");
+    assert_eq!(wal.permissions().mode() & 0o777, 0o600);
+    assert!(!dir.path().join("cookies.sqlite-shm").exists(), "one process only: nothing to share");
+}
+
+/// A profile with one saved cookie, closed again, as a previous run leaves it.
+fn saved_by_an_earlier_run(dir: &Path) {
+    let (jar, profile) = start(dir, &key());
+    set(&jar, "keep=1; Max-Age=3600");
+    flush(&profile);
+    assert!(profile.unwrap().close(FLUSH));
+}
+
+/// R2 6449632789: with no key this run the saved cookies cannot be reached, so a clear must not
+/// report them cleared.
+#[test]
+fn a_clear_when_the_key_was_refused_reports_the_saved_cookies() {
+    let dir = tempfile::tempdir().unwrap();
+    saved_by_an_earlier_run(dir.path());
+    let jar = Arc::new(CookieJar::new());
+    let why = CookieProfile::open(&jar, dir.path(), &NoKeychain).err().expect("no key").to_string();
+    let error = crate::clear_saved(None, Some(&why), dir.path(), FLUSH).err().expect("still on disk");
+    assert!(error.contains("key"), "{error}");
+    assert_eq!(rows(dir.path()), 1, "left as it was");
+}
+
+#[test]
+fn a_clear_when_the_file_would_not_open_reports_the_saved_cookies() {
+    let dir = tempfile::tempdir().unwrap();
+    saved_by_an_earlier_run(dir.path());
+    rusqlite::Connection::open(dir.path().join("cookies.sqlite"))
+        .unwrap()
+        .execute_batch("INSERT INTO schema_version (version) VALUES (2)")
+        .unwrap();
+    let jar = Arc::new(CookieJar::new());
+    let why = CookieProfile::open(&jar, dir.path(), &key()).err().expect("a newer schema").to_string();
+    assert!(crate::clear_saved(None, Some(&why), dir.path(), FLUSH).is_err());
+}
+
+/// Keeping cookies is off and an earlier delete failed: the files are still there. A clear deletes
+/// them now, and reports it when it cannot.
+#[cfg(unix)]
+#[test]
+fn a_clear_after_a_failed_delete_deletes_the_files_or_reports_them() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    saved_by_an_earlier_run(dir.path());
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let blocked = crate::clear_saved(None, None, dir.path(), FLUSH);
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(blocked.is_err(), "the file could not be deleted, so it is not cleared");
+    crate::clear_saved(None, None, dir.path(), FLUSH).expect("deleted now");
+    assert!(!dir.path().join("cookies.sqlite").exists());
+}
+
+/// The attached store confirms the clear: no row, no name in any byte of the files, and no damaged
+/// copy moved aside earlier.
+#[test]
+fn a_clear_of_the_attached_store_leaves_no_saved_cookie_anywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("cookies.sqlite"), b"this is not a database, it is garbage of some length").unwrap();
+    let (jar, profile) = start(dir.path(), &key());
+    for n in 0..40 {
+        set(&jar, &format!("SAVEDNAME{n}x=1; Max-Age=3600"));
     }
+    flush(&profile);
+    assert!(contains(&raw_bytes(dir.path()), "SAVEDNAME1"));
+    jar.clear();
+    crate::clear_saved(profile.as_ref(), None, dir.path(), FLUSH).expect("cleared");
+    assert_eq!(rows(dir.path()), 0);
+    assert!(!contains(&raw_bytes(dir.path()), "SAVEDNAME"), "a cookie name is still in the files");
+    let names: Vec<String> =
+        std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert!(!names.iter().any(|n| n.starts_with("cookies.corrupt-")), "the damaged copy still holds cookies: {names:?}");
+}
+
+/// Turning cookies off: the files are deleted only after the writer has written everything and
+/// closed the file. A writer that cannot finish leaves them, to be deleted at the next start.
+#[test]
+fn turning_off_keeps_the_files_until_the_writer_has_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, profile) = start(dir.path(), &key());
+    // More than the writer can finish in no time at all.
+    for n in 0..2_000 {
+        set(&jar, &format!("c{n}=1; Max-Age=3600"));
+    }
+    jar.set_observer(Box::new(|_| {}));
+    let result = crate::turn_off(profile, dir.path(), Duration::ZERO);
+    assert!(result.is_err(), "the writer was still writing");
+    assert!(dir.path().join("cookies.sqlite").exists(), "deleted under the writer");
+
+    // The writer finishes on its own and lets the file go.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let (jar, profile) = loop {
+        let (jar, profile) = start(dir.path(), &key());
+        if profile.is_some() {
+            break (jar, profile);
+        }
+        assert!(std::time::Instant::now() < deadline, "the first writer never closed the file");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    jar.set_observer(Box::new(|_| {}));
+    crate::turn_off(profile, dir.path(), FLUSH).expect("the writer finished");
+    assert!(!dir.path().join("cookies.sqlite").exists());
 }

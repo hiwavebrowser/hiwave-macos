@@ -49,6 +49,11 @@ impl CanvasBitmap {
         Some(CanvasBitmap(Arc::new(pm)))
     }
 
+    /// A transparent bitmap; `None` when empty or past the canvas limit ([`crate::bitmap_fits`]).
+    pub fn transparent(width: u32, height: u32) -> Option<Self> {
+        crate::bitmap_fits(width, height).then(|| Pixmap::new(width, height)).flatten().map(|pm| CanvasBitmap(Arc::new(pm)))
+    }
+
     pub fn width(&self) -> u32 {
         self.0.width()
     }

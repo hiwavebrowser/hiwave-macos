@@ -43,6 +43,41 @@ def load_corpus(directory: Path) -> tuple[list[dict], int]:
     return programs, skipped
 
 
+def load_test262_language(suite_dir: Path) -> list[dict]:
+    """Load test262 `test/language/**/*.js` programs, skipping `*_FIXTURE` files."""
+    lang_dir = suite_dir / "test" / "language"
+    if not lang_dir.is_dir():
+        return []
+    programs = []
+    for path in sorted(lang_dir.rglob("*.js")):
+        if "_FIXTURE" in path.name:
+            continue
+        programs.append(
+            {
+                "source": "test262/language",
+                "name": path.relative_to(suite_dir).as_posix(),
+                "js": path.read_text(encoding="utf-8", errors="replace"),
+            }
+        )
+    return programs
+
+
+def load_jetstream(directory: Path) -> list[dict]:
+    """Load JetStream `*.js` workload files under `directory`."""
+    if not directory.is_dir():
+        return []
+    programs = []
+    for path in sorted(directory.rglob("*.js")):
+        programs.append(
+            {
+                "source": "jetstream",
+                "name": path.relative_to(directory).as_posix(),
+                "js": path.read_text(encoding="utf-8", errors="replace"),
+            }
+        )
+    return programs
+
+
 def generate_eval_order(count: int, dest: Path) -> list[dict]:
     """Run the eval-order generator and return its programs. Does not touch the repo copy."""
     dest.parent.mkdir(parents=True, exist_ok=True)

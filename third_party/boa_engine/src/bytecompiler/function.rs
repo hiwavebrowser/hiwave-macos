@@ -238,6 +238,12 @@ impl FunctionCompiler {
             compiler.variable_scope = scopes.function_scope().clone();
             compiler.lexical_scope = scopes.function_scope().clone();
         }
+        // HIWAVE PATCH (block-function-hoisting): with an expression in the parameters, the body's `var`s have
+        // a scope of their own. A function in a block was written to the outer one, found no binding there and
+        // became a global.
+        if let Some(body_scope) = scopes.parameters_scope() {
+            compiler.variable_scope = body_scope.clone();
+        }
 
         // Taken from:
         //  - 15.9.3 Runtime Semantics: EvaluateAsyncConciseBody: <https://tc39.es/ecma262/#sec-runtime-semantics-evaluateasyncconcisebody>
@@ -284,7 +290,15 @@ impl FunctionCompiler {
 
         {
             let mut compiler = compiler.position_guard(body);
+            // HIWAVE PATCH (using-runtime)
+            let dispose = ByteCompiler::statement_list_has_sync_using(body.statement_list());
+            if dispose {
+                compiler.push_dispose_scope();
+            }
             compiler.compile_statement_list(body.statement_list(), false, false);
+            if dispose {
+                compiler.pop_dispose_scope();
+            }
         }
 
         compiler.params = parameters.clone();

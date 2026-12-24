@@ -532,6 +532,8 @@ pub struct ByteCompiler<'ctx> {
     pub(crate) lexical_scope: Scope,
 
     pub(crate) current_open_environments_count: u32,
+    // HIWAVE PATCH (using-runtime): disposal stacks open in this compilation.
+    pub(crate) current_open_dispose_scopes: u32,
     code_block_flags: CodeBlockFlags,
     handlers: ThinVec<Handler>,
     pub(crate) ic: Vec<InlineCache>,
@@ -671,6 +673,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             params: FormalParameterList::default(),
             parameter_scope: Scope::default(),
             current_open_environments_count: 0,
+            current_open_dispose_scopes: 0,
 
             register_allocator,
             code_block_flags,
@@ -2708,9 +2711,10 @@ impl<'ctx> ByteCompiler<'ctx> {
                                 self.bytecode.emit_store_undefined(value.variable());
                             }
 
-                            // TODO(@abhinavs1920): Add resource to disposal stack
-                            // For now, we just bind the variable like a let declaration
-                            // Full implementation will add: AddDisposableResource opcode
+                            // HIWAVE PATCH (using-runtime): add the resource before the binding,
+                            // so a TypeError leaves the name uninitialized.
+                            self.bytecode
+                                .emit_add_disposable_resource(value.variable());
 
                             self.emit_binding(BindingOpcode::InitLexical, ident, &value);
                             self.register_allocator.dealloc(value);
@@ -2803,7 +2807,16 @@ impl<'ctx> ByteCompiler<'ctx> {
 
                     let value = self.register_allocator.alloc();
                     self.emit_binding_access(BindingAccessOpcode::GetName, &index, &value);
-                    match self.variable_scope.set_mutable_binding_var(name.clone()) {
+                    // HIWAVE PATCH (block-function-hoisting): `set_mutable_binding_var` looks only in function
+                    // scopes, and the body's own scope (see `FunctionCompiler::compile`) is not one.
+                    let in_body = (!self.variable_scope.is_function())
+                        .then(|| self.variable_scope.get_binding_reference(&name))
+                        .flatten();
+                    let target = match in_body {
+                        Some(binding) => Ok(binding),
+                        None => self.variable_scope.set_mutable_binding_var(name.clone()),
+                    };
+                    match target {
                         Ok(binding) => {
                             let index = self.get_binding(&binding);
                             self.emit_binding_access(BindingAccessOpcode::SetName, &index, &value);

@@ -56,12 +56,11 @@ HiWave is a privacy-first browser for macOS built in Rust. Its engine,
 JavaScript is Boa (vendored and patched in `third_party/boa_engine`, see its
 `PATCHES.md`). Ad and tracker blocking is Brave's adblock-rust.
 
-On macOS, RustKit draws everything by default: page content and the browser's
-own UI (tab bar, address bar, shelf, Inspector, settings). The system WebKit
-view survives only as an escape hatch for the browser UI
-(`HIWAVE_RUSTKIT_CHROME=0`). `tao` still provides the window and event loop
-and `muda` the menu bar. The Windows and Linux ports live in their own
-repositories (`hiwave-windows`, `hiwave-linux`) and sync from this one.
+On macOS, RustKit draws everything: page content and the browser's
+own UI (tab bar, address bar, shelf, Inspector, settings). `tao` still
+provides the window and event loop and `muda` the menu bar. The Windows and
+Linux ports live in their own repositories (`hiwave-windows`, `hiwave-linux`)
+and sync from this one.
 
 ## Build and test
 
@@ -162,8 +161,7 @@ strings. Logs carry shapes (command name, kind, size), never bodies.
 | File | Purpose |
 |---|---|
 | `crates/hiwave-app/src/main.rs` | entry point, event loop, IPC routing |
-| `crates/hiwave-app/src/webview_rustkit.rs` | RustKit content views, content thread |
-| `crates/hiwave-app/src/webview_rustkit_chrome.rs` | RustKit chrome views |
+| `crates/hiwave-app/src/webview_rustkit.rs` | RustKit content, chrome, and panel views, content thread |
 | `crates/hiwave-app/src/ipc/` | IPC message types and handlers |
 | `crates/hiwave-app/src/ui/` | the browser's own pages |
 | `crates/hiwave-app/src/state.rs` | AppState, persistence |
@@ -210,23 +208,30 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
 (gate 0, no new warnings), then runs, in order:
 
 1. the headless engine suite, then every crate's suite
-2. the app crate once, with no flake tolerance (three times in the nightly)
+2. the app crate once, with no flake tolerance
 3. script guards and tool tests
 4. release, test-hooks and parity-capture builds
-5. the parity campaign (`scripts/parity_test.py` cases vs Chrome)
-6. the chrome board, both arms (develop and candidate)
+5. the parity campaign (`scripts/parity_test.py` cases vs Chrome): nightly
+   tip gate only, or `nightly_checks = true`
+6. the chrome board, both arms (develop and candidate): nightly tip gate
+   only, or `nightly_checks = true`
 7. the 19-site A/B (develop vs candidate; movers are rerun with arms swapped)
 8. the animation leg (`scripts/gate/anim.py`: `fixtures/anim_gate/` with `--animations`, both arms)
 9. the WPT Tier-1 reftests (`scripts/wpt_tier1.py`)
 10. the real-site board
 11. the real window (`tools/real_window/driver.py`): the SMOKE set with
-    app startup on every batch, and two full runs only when the batch
-    touches app or event-loop code (`rw_set = "auto"`,
-    `scripts/gate/stages.py` `RW_FULL_PATHS`); the full set runs nightly
-12. the live real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py
-    need` says so: an A/B mover or candidate-only cut, a request-path change
-    or a member marked `default_flip = true`; the nightly runs it develop
-    vs develop
+    app startup on every full batch; the full set runs nightly only, or with
+    `rw_set = "full"`
+12. the real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py need`
+    says so. Only a site that stops loading on replay, or a broken
+    instrument, blocks a batch; any other loss is read
+
+The tip gate (`scripts/gate/tip.py`) runs these stages, except RS-PAIR, on
+develop's tip every night at 22:30, and again in the early afternoon without
+the campaign and board (skipped on 2026-12-22 only). The night run is
+skipped only when develop has not moved since the last night run; the
+afternoon run also when any gate ended within 8 hours. `docs/CHECKS.md`
+records what each check catches and costs.
 
 Rules of the gate:
 
@@ -326,9 +331,9 @@ their life between handoffs.
 10. **The author marks a PR ready.** Once R1 is CLEAR and R2 passes, the
     author takes it out of draft without being asked.
 11. **Gate by risk.** Test-only, tooling and docs PRs take the light gate
-    (gate 0, counts, the suites, the campaign) and batch together in any
-    number. PRs that change engine behaviour take the full gate (adds the
-    board, the 19-site A/B, WPT, test262 and the real window) in batches of
+    (gate 0, counts, the suites) and batch together in any number. PRs that
+    change engine behaviour take the full gate (adds the 19-site A/B, the
+    animation leg, WPT, test262 and the real-window SMOKE set) in batches of
     2-3. A red in a light batch is bisected; a red in a full batch drops the
     member.
 12. **Settle board movers on replay first.** A live-site mover is replayed

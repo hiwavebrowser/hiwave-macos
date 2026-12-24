@@ -5,8 +5,12 @@ the driver through HIWAVE_RW_CHECKS; a smoke pass is valid with every smoke chec
 Pure Python standard library only (script-guards CI lane). Run: python3 scripts/tests/test_gate_rw_smoke.py
 """
 import os
+import re
 import sys
+import tempfile
+import types
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -14,8 +18,10 @@ sys.path.insert(0, str(GATE))
 sys.path.insert(0, str(GATE.parents[1] / "tools" / "real_window"))
 import config  # noqa: E402
 import driver  # noqa: E402
+import parse  # noqa: E402
 import stages  # noqa: E402
 
+ROOT = GATE.parents[1]
 SEAT = {"display_asleep": False, "screen_locked": False}
 
 
@@ -25,23 +31,10 @@ def batch(extra=""):
 
 
 class Smoke(unittest.TestCase):
-    def test_a_missing_entry_point_asks_for_full(self):
-        # R2 on #2007: a renamed entry point must not silently drop its derived set to smoke.
-        src = (GATE.parents[1] / "crates/rustkit-engine/src/lib.rs").read_text()
-        renamed = src.replace("fn mouse_down_at_point", "fn mouse_down_at_point_v2")
-        self.assertEqual(stages.rw_lib_hunks("@@ -1 +1 @@\n-a\n+b\n", renamed),
-                         ["entry point missing: mouse_down_at_point"])
-
-    def test_an_edit_in_an_input_callee_or_handler_of_the_real_lib_asks_for_full(self):
-        # R2 on #2007: the input logic lives in the entry points' callees and in handlers they never name.
-        src = (GATE.parents[1] / "crates/rustkit-engine/src/lib.rs").read_text()
-        lines = src.splitlines()
-        for name in ("mouse_down_with", "handle_text_key", "scroll_at"):
-            span = stages.fn_spans(src, (name,))[name]
-            hunk = "@@ -%d +%d @@\n-a\n+b\n" % (span[0] + 1, span[0] + 1)
-            self.assertIn(name, stages.rw_lib_hunks(hunk, src), name)
-        self.assertEqual(stages.rw_lib_hunks("@@ -1 +1 @@\n-a\n+b\n", src), [])   # the file's first line
-        self.assertTrue(lines)
+    def test_the_campaign_and_the_board_run_only_at_night_or_when_asked(self):
+        names = lambda text: [n for n, _, _ in stages.stages(batch(text))]  # noqa: E731
+        self.assertFalse({"campaign", "board"} & set(names('tier = "full"')))
+        self.assertLess({"campaign", "board"}, set(names('tier = "full"\nnightly_checks = true')))
 
     def test_rustkit_http_is_a_gate_suite(self):
         # its lib tests ran only in Develop Compile, which is compile-only since TEST-CADENCE
@@ -69,10 +62,21 @@ class Smoke(unittest.TestCase):
         self.assertIn("NOT RUN", stages.rw_invalid(b, dict(all_ran, tally={"PASS": 79, "NOT RUN": 1})))
         self.assertIn("display", stages.rw_invalid(b, dict(all_ran, seat={"display_asleep": True})))
 
-    def test_full_validity_still_counts_every_assertion(self):
+    def test_full_validity_wants_every_check_the_driver_was_asked_to_run(self):
         b = batch('rw_set = "full"')
-        self.assertEqual(stages.rw_invalid(b, {"seat": SEAT, "tally": {"PASS": 572, "FAIL": 1}}), "")
-        self.assertIn("!= 573", stages.rw_invalid(b, {"seat": SEAT, "tally": {"PASS": 80}}))
+        rows = [{"check": c, "status": "PASS"} for c in ("h1", "h2", "h3")]
+        full = {"seat": SEAT, "tally": {"PASS": 3}, "asked": ["h1", "h2", "h3"], "assertions": rows}
+        self.assertEqual(stages.rw_invalid(b, full), "")
+        self.assertIn("checks missing: ['h3']", stages.rw_invalid(b, dict(full, assertions=rows[:2])))
+        self.assertIn("NOT RUN", stages.rw_invalid(b, dict(full, tally={"PASS": 2, "NOT RUN": 1})))
+        self.assertIn("no list", stages.rw_invalid(b, {k: v for k, v in full.items() if k != "asked"}))
+        self.assertFalse(hasattr(b, "rw_total"))   # no hand-kept count to go stale (573 while the set had 596)
+
+    def test_the_driver_writes_the_checks_it_was_asked_to_run(self):
+        d = driver.Driver.__new__(driver.Driver)
+        d.binary, d.pre, d.fixture, d.asked = "app", SEAT, None, ["h1", "h2"]
+        d.results = [("h1", "x", "PASS", "", None)]
+        self.assertEqual(d.summarise()[1]["asked"], ["h1", "h2"])
 
     def test_the_stage_hands_the_smoke_set_to_the_driver_and_runs_one_pass(self):
         calls = []
@@ -98,61 +102,121 @@ class Smoke(unittest.TestCase):
             stages.rw_pass = orig
             os.environ.pop("HIWAVE_RW_CHECKS", None)
 
-    def test_auto_runs_full_only_when_app_or_event_loop_code_changed(self):
+    def tip_stage(self, cargo_text, build_rc=0, rc=0, rw="ok", windows=()):
+        """stage_realwindow of a tip run on this checkout, cargo, the screen and the driver replaced: (green, notes, commands)."""
+        notes, ran = [], []
+
         class Ctx:
-            def __init__(self, b):
-                self.batch, self.notes = b, []
+            wt = ROOT
+            target = Path("/nonexistent/target")
+            store = types.SimpleNamespace(cargo="cargo")
+            note = log = staticmethod(lambda m, stamp=True: notes.append(m))
 
-            def note(self, m):
-                self.notes.append(m)
-        orig = stages.git
-        try:
-            for diff, want in (("crates/rustkit-css/src/lib.rs\ncrates/rustkit-layout/src/flex.rs", "smoke"),
-                               ("crates/rustkit-css/src/lib.rs\ncrates/hiwave-app/src/main.rs", "full"),
-                               ("crates/rustkit-engine/src/presenter.rs", "full"),
-                               ("crates/rustkit-viewhost/src/input_queue.rs", "full"),
-                               ("tools/real_window/driver.py", "full"),
-                               ("crates/rustkit-engine/src/select_popup_engine.rs", "full"),
-                               ("crates/rustkit-engine/src/tab_focus.rs", "full"),
-                               ("crates/rustkit-engine/src/drag_drop.rs", "full"),
-                               ("crates/rustkit-engine/src/window_scroll.rs", "full"),
-                               ("crates/rustkit-engine/src/selection.rs", "full"),
-                               ("crates/rustkit-engine/src/frame_stages.rs", "full"),
-                               ("crates/rustkit-engine/src/wgate.rs", "full"),
-                               ("Cargo.lock", "full"),
-                               ("crates/rustkit-css/Cargo.toml", "full"),
-                               ("", "smoke")):
-                stages.git = lambda ctx, *a, check=True, d=diff: d
-                ctx = Ctx(batch())
-                self.assertEqual(stages.resolve_rw_set(ctx), want, diff)
-                self.assertEqual(ctx.batch.rw_set, want)
-                self.assertIn("rw_set auto -> " + want, ctx.notes[0])
+            def __init__(self):
+                self.batch, self.logs = batch('rw_set = "smoke"'), {}
+                self.batch.members[0].tip = True
 
-            # rustkit-engine lib.rs: full only when a changed line is inside an input or scroll entry point
-            lib = "crates/rustkit-engine/src/lib.rs"
-            src = ("impl Engine {\n"                           # 1
-                   "    pub fn layout_now(&mut self) {\n"      # 2
-                   "        let x = 1;\n"                      # 3
-                   "    }\n"                                   # 4
-                   "    pub fn wheel_at(&mut self, x: f32) {\n"  # 5
-                   "        if x > 0.0 { self.y(); }\n"        # 6
-                   "    }\n"                                   # 7
-                   "}\n"                                       # 8
-                   + "".join("fn %s() {}\n" % f for f in stages.RW_ENGINE_LIB_FNS if f != "wheel_at"))  # 9.. (all present)
-            for hunk, want in (("@@ -6 +6 @@\n-a\n+b\n", "full"), ("@@ -3 +3 @@\n-a\n+b\n", "smoke"),
-                               ("@@ -2,0 +3,2 @@\n+a\n+b\n", "smoke"), ("@@ -7,2 +7,0 @@\n-a\n-b\n", "full")):
-                def fake(ctx, *a, check=True, hunk=hunk):
-                    return hunk if "-U0" in a else src if a[0] == "show" else lib
-                stages.git = fake
-                self.assertEqual(stages.resolve_rw_set(Ctx(batch())), want, hunk)
+            def cargo(self, name, args, timeout_s=0):
+                ran.append(name)
+                return build_rc
 
-            def boom(ctx, *a, check=True):
-                raise RuntimeError("no such revision")
-            stages.git = boom
-            self.assertEqual(stages.resolve_rw_set(Ctx(batch())), "full")   # an unreadable diff runs the full set
-            self.assertEqual(stages.resolve_rw_set(Ctx(batch('rw_set = "smoke"'))), "smoke")   # explicit wins
-        finally:
-            stages.git = orig
+            def sh(self, name, argv, timeout_s=0, env=None, wait=True):
+                ran.append(name)
+                assert not wait, "it would wait for the real-window lock its own pass holds"
+                self.logs[name] = cargo_text(re.findall(r"--test (\S+)", " ".join(argv)))
+                return rc
+
+            def logtext(self, name):
+                return self.logs.get(name, "")
+
+        def rw_pass(ctx, k, first=None):
+            if first and not rw.startswith("held") and (why := first()):
+                return "held: " + why
+            ran.append("driver")
+            return rw
+        with mock.patch.object(stages, "rw_pass", rw_pass), mock.patch.dict(os.environ), \
+                mock.patch.object(stages.smoke, "screen_windows", lambda: list(windows)):
+            return stages.stage_realwindow(Ctx()), "\n".join(notes), ran
+
+    def test_a_tip_gate_runs_every_window_test_and_a_skip_there_is_red(self):
+        def log(skip="", lost=""):
+            return lambda names: "".join("     Running tests/%s.rs (target/debug/deps/%s-1)\n%s\n" % (
+                n, n, "skipped: no display in this session" if n == skip else "ok: it holds") for n in names if n != lost)
+        ok, notes, ran = self.tip_stage(log())
+        self.assertTrue(ok, notes)
+        self.assertEqual(ran, ["build-windowtests-rustkit-engine", "build-windowtests-rustkit-viewhost",
+                               "windowtests-rustkit-engine", "windowtests-rustkit-viewhost", "driver"])
+        on_disk = sorted(p.stem for c in ("rustkit-engine", "rustkit-viewhost") for p in (ROOT / "crates" / c / "tests").glob("macos_*.rs"))
+        self.assertEqual(sum(map(int, re.findall(r"rc 0, (\d+) tests", notes))), len(on_disk))
+        ok, notes, ran = self.tip_stage(log(skip="macos_live_click"))
+        self.assertFalse(ok)
+        self.assertIn("RED window tests: macos_live_click skipped itself (skipped: no display in this session)", notes)
+        self.assertIn("driver", ran)   # the rest of the window phase still runs
+        self.assertIn("RED window tests: macos_set_bounds did not run", self.tip_stage(log(lost="macos_set_bounds"))[1])
+        self.assertIn("RED window tests: rustkit-engine's do not build", self.tip_stage(log(), build_rc=101)[1])
+        failed = lambda names: log()(names) + "error: 1 target failed:\n    `-p rustkit-engine --test macos_live_click`\n"  # noqa: E731
+        self.assertIn("rc 101, failed: macos_live_click", self.tip_stage(failed, rc=101)[1])
+
+    def test_a_window_nobody_could_use_runs_neither_and_a_batch_does_not_run_them(self):
+        ok, notes, ran = self.tip_stage(lambda names: "", rw="held: the machine was in use for 30 min")
+        self.assertFalse(ok)
+        self.assertIn("HELD rw1", notes)
+        self.assertNotIn("RED window tests", notes)
+        self.assertEqual([r for r in ran if r.startswith("windowtests")], [])
+
+    DIALOG = ["UserNotificationCenter", 0, 1, 1075, 203, 410, 400]
+
+    def test_a_system_window_that_comes_up_during_the_window_part_is_no_red_and_no_pass(self):
+        lost = lambda names: ""  # noqa: E731 - none of them started
+        ok, notes, ran = self.tip_stage(lost, windows=[self.DIALOG])
+        self.assertFalse(ok)
+        self.assertRegex(notes, r"HELD rw1: held: window part not judged: a system window covers the test area \(UserNotificationCenter\)"
+                                r"; not touched; seen before that: macos_\w+ did not run")
+        self.assertNotIn("RED", notes)
+        self.assertNotIn("driver", ran)
+        fine = lambda names: "".join("     Running tests/%s.rs (x)\nok\n" % n for n in names)  # noqa: E731
+        ok, notes, _ = self.tip_stage(fine, rw="red: 3 check(s) failed", windows=[self.DIALOG])
+        self.assertFalse(ok)
+        self.assertIn("not touched; seen before that: red: 3 check(s) failed", notes)
+        self.assertNotIn("RED", notes)
+        # with nothing in the way the same two are red
+        self.assertIn("RED window tests", self.tip_stage(lost)[1])
+        self.assertIn("RED rw1: red: 3 check(s) failed", self.tip_stage(fine, rw="red: 3 check(s) failed")[1])
+        # tests that do not build are red with a window in the way too
+        self.assertIn("RED window tests: rustkit-engine's do not build", self.tip_stage(lost, build_rc=101, windows=[self.DIALOG])[1])
+
+    def test_a_pass_does_not_start_under_a_system_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            pre = Path(d) / "pre"
+            pre.write_text("#!/bin/sh\necho '{\"display_asleep\": false, \"screen_locked\": false}'\n")
+            pre.chmod(0o755)
+            quiet = lambda *a: None  # noqa: E731
+            ctx = types.SimpleNamespace(batch=batch('rw_set = "smoke"'), store=types.SimpleNamespace(lock=Path(d) / "lock", hwdrive_pre=pre),
+                                        load_max=1e9, wait_lock=quiet, wait_load=quiet, wait_hid=quiet)
+            began = []
+            with mock.patch.object(stages, "COVER_WAIT_S", 0), mock.patch.object(stages.smoke, "screen_windows", lambda: [self.DIALOG]):
+                r = stages.rw_pass(ctx, 1, lambda: began.append(1) or "")
+            self.assertEqual(r, "held: window part not judged: a system window covers the test area (UserNotificationCenter); not touched")
+            self.assertEqual(began, [])
+            self.assertFalse(ctx.store.lock.exists())
+            # one that comes up while the window tests run: the lock goes back, the driver does not start
+            with mock.patch.object(stages.smoke, "screen_windows", lambda: []):
+                ctx.dir = Path(d)
+                self.assertEqual(stages.rw_pass(ctx, 1, lambda: "window part not judged: x"), "held: window part not judged: x")
+            self.assertFalse(ctx.store.lock.exists())
+
+    def test_the_tests_own_words_for_a_skip_are_found_and_other_words_are_not(self):
+        for said in ("skipped: no display in this session", "SKIPPED canvas_gpu: no GPU adapter", "Skipping test: no engine (NoAdapter)",
+                     "SKIP: no GPU adapter", "HIWAVE_GC_POLICY is set: skipped (this test checks the default policy)"):
+            self.assertTrue(parse.SKIP.search(said), said)
+        for said in ("layout-skipped 4, chatter", "ok: clicks in a real window reach the link under them", "the skipper"):
+            self.assertFalse(parse.SKIP.search(said), said)
+
+    def test_auto_is_the_smoke_set_and_an_explicit_choice_wins(self):
+        for text, want in (("", "smoke"), ('rw_set = "smoke"', "smoke"), ('rw_set = "full"', "full")):
+            class Ctx:
+                batch = batch(text)
+            self.assertEqual(stages.resolve_rw_set(Ctx), want)
 
 
 if __name__ == "__main__":

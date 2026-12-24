@@ -47,6 +47,7 @@ REQUEST_PATHS = (
     "crates/rustkit-http/",
     "crates/rustkit-net/",
     "crates/rustkit-common/src/identity.rs",
+    "crates/rustkit-engine/src/engine_resources.rs",
     "crates/rustkit-engine/src/script_net.rs",
     "crates/rustkit-sw/",
     "crates/rustkit-worker/",

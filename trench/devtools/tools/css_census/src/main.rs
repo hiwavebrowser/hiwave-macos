@@ -192,8 +192,7 @@ fn run() -> Result<(), String> {
     if spec.is_empty() {
         return Err("no properties selected".into());
     }
-    let engine_src = fs::read_to_string(root.join("crates/rustkit-engine/src/lib.rs"))
-        .map_err(|e| e.to_string())?;
+    let engine_src = engine_sources(&root).map_err(|e| e.to_string())?;
     let helpers = crate_sources(&root);
     let unread = unread_guards(&engine_src, &helpers);
     if !unread.is_empty() {

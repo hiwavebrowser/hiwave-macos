@@ -30,7 +30,7 @@
 //! are cancelled) and its bytes.
 //!
 //! Step 3 (§3.2, §3.3): when the engine has a [`MediaBackend`] (the main-thread
-//! `MediaHost`, feature `media-avf`), an element whose metadata is in gets a player
+//! `MediaHost`, always compiled on macOS), an element whose metadata is in gets a player
 //! there: `Create`, then `Load` over a feed of the same bytes, which the element keeps
 //! fetching by range as the player reads. The host answers with snapshots, drained at
 //! each live turn ([`MediaElements::tick_host`]): a failed item is
@@ -612,6 +612,8 @@ enum Stage {
         /// The wall-clock time ([`MediaElements::wall`]) the position was last moved at
         /// while playing; None when it does not move (paused, seeking, waiting).
         clock: Option<f64>,
+        /// How long before buffered data a position still plays it (`mse::range_at`).
+        near: f64,
     },
 }
 
@@ -682,6 +684,9 @@ struct Playback {
     default_start: Option<f64>,
     /// The seek out is the one to the start position, at metadata.
     start_seek: bool,
+    /// The seek under way brings a MediaSource's first data: `loadeddata` comes after `seeked`
+    /// (Chrome 148, media_mse_autoplay_cft148 seek_to_the_data).
+    first_data: bool,
     volume: Option<f64>,
     /// Script set `muted` (else the `muted` attribute counts).
     muted: Option<bool>,
@@ -927,6 +932,7 @@ impl MediaElements {
             .as_array()
             .and_then(|v| Some((v.first()?.as_u64()? as u32, v.get(1)?.as_u64()? as u32)));
         let init = status["init"].as_bool().unwrap_or(false);
+        let near_now = status["near"].as_f64().unwrap_or(0.0);
         let ended = status["state"].as_str() == Some("ended");
         let Some(e) = self.elements.get_mut(&node) else {
             return false;
@@ -937,11 +943,13 @@ impl MediaElements {
             data,
             changed,
             source_ended,
+            near,
             ..
         } = &mut e.stage
         else {
             return false;
         };
+        *near = near_now;
         *source_ended = ended;
         let before = (e.state.clone(), *metadata, *data);
         let mut kinds: Vec<(&'static str, MediaState)> = Vec::new();
@@ -951,10 +959,13 @@ impl MediaElements {
             e.state.ready_state = 1;
             e.state.duration = duration;
             kinds.push(("durationchange", e.state.clone()));
-            if let (true, Some((w, h))) = (video, size) {
-                e.state.width = w;
-                e.state.height = h;
-                resized = true;
+            if video {
+                if let Some((w, h)) = size {
+                    e.state.width = w;
+                    e.state.height = h;
+                    resized = true;
+                }
+                // With audio alone too (Chrome 148 init_audio_only).
                 kinds.push(("resize", e.state.clone()));
             }
             e.state.buffered = buffered.clone();
@@ -964,13 +975,14 @@ impl MediaElements {
             kinds.push(("durationchange", e.state.clone()));
         }
         let mut seek_done = false;
+        let mut ready = false;
         if *metadata {
             e.state.buffered = buffered.clone();
             let t = e.state.current_time;
             // At the end of an ended MediaSource the last frame is all there is to have:
             // HAVE_ENOUGH_DATA stays (Chrome 148 play_through: rs 4 once ended).
             let at_end = ended && buffered.last().is_some_and(|r| (t - r.1).abs() < 1e-3);
-            let covered = at_end || buffered.iter().any(|&(s, end)| s <= t + 1e-6 && t < end);
+            let covered = at_end || rustkit_media::mse::range_at(&buffered, t, near_now).is_some();
             if e.state.error.is_some() {
                 // After a decode error the readiness stays where it was.
             } else if e.state.seeking {
@@ -978,7 +990,7 @@ impl MediaElements {
                 // seek: seg4 alone does not complete a seek to 2.0201, seg3 does).
                 if covered {
                     seek_done = true;
-                    *data = true;
+                    e.play.first_data = !std::mem::replace(data, true);
                 }
             } else if covered && e.state.ready_state < 4 {
                 e.state.ready_state = 4;
@@ -992,6 +1004,7 @@ impl MediaElements {
                 }
                 kinds.push(("canplaythrough", e.state.clone()));
                 e.play.stalled = false;
+                ready = true;
             } else if !covered && e.state.ready_state > 1 && !e.play.stalled {
                 e.state.ready_state = 1;
             }
@@ -1014,6 +1027,10 @@ impl MediaElements {
                 e.play.stalled = false;
             }
             self.seeked(node);
+            ready = true;
+        }
+        if ready {
+            self.autoplay(node);
         }
         resized
     }
@@ -1343,6 +1360,7 @@ impl MediaElements {
                 clock,
                 source_ended,
                 audio,
+                near,
                 ..
             } = &mut e.stage
             else {
@@ -1372,16 +1390,11 @@ impl MediaElements {
                     continue;
                 }
             }
-            let source_ended = *source_ended;
+            let (source_ended, near) = (*source_ended, *near);
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
             let next = (t + (now - at) * rate).max(0.0);
-            let range_end = e
-                .state
-                .buffered
-                .iter()
-                .find(|&&(s, end)| s <= t + EPS && t < end)
-                .map(|r| r.1);
+            let range_end = rustkit_media::mse::range_at(&e.state.buffered, t, near).map(|r| r.1);
             let duration = e.state.duration.filter(|d| d.is_finite());
             if let (true, Some(d)) = (source_ended, duration) {
                 if next >= d - EPS && range_end.is_none_or(|end| end >= d - 1e-3) {
@@ -1392,6 +1405,8 @@ impl MediaElements {
                     }
                     e.state.paused = true;
                     e.state.ended = true;
+                    // Paused by its end: a seek back does not start it (Chrome 148, ended_then_seek).
+                    e.play.autoplay_tried = true;
                     self.queue(node, "timeupdate");
                     self.queue(node, "pause");
                     self.queue(node, "ended");
@@ -1747,6 +1762,7 @@ impl MediaElements {
                             presented: false,
                             source_ended: false,
                             clock: None,
+                            near: 0.0,
                         };
                         self.queue(raw, "loadstart");
                         continue;
@@ -2105,10 +2121,18 @@ impl MediaElements {
             self.queue(node, "playing");
         }
         self.queue(node, "canplaythrough");
-        let e = self.elements.get_mut(&node).expect("there");
+        self.autoplay(node);
+    }
+
+    /// Start a ready element with `autoplay`, once a resource, if the autoplay policy
+    /// (web_media.rs) lets it: muted, or after a user activation. For a file and for a
+    /// MediaSource.
+    fn autoplay(&mut self, node: usize) {
+        let Some(e) = self.elements.get_mut(&node) else {
+            return;
+        };
         if e.play.autoplay && e.state.paused && !e.play.autoplay_tried {
             e.play.autoplay_tried = true;
-            // The autoplay policy (web_media.rs): muted, or after a user activation.
             if e.muted() || self.activated {
                 self.play(node);
             }
@@ -2282,6 +2306,11 @@ impl MediaElements {
             return;
         };
         e.play.wants_data = true;
+        // pause() ends the autoplay of this resource, on a paused element too. Before the first
+        // resource there is none to end (Chrome 148, paused_before_the_source).
+        if e.serial != 0 {
+            e.play.autoplay_tried = true;
+        }
         if e.state.paused {
             return;
         }
@@ -2362,6 +2391,7 @@ impl MediaElements {
         // it (Chrome 148, time_before_metadata: `timeupdate` and `seeked` at
         // HAVE_ENOUGH_DATA, then `loadeddata`).
         let start = std::mem::take(&mut e.play.start_seek);
+        let first_data = std::mem::take(&mut e.play.first_data);
         let ready =
             matches!(&e.stage, Stage::Playing { player, .. } if player.status == ItemStatus::Ready);
         let back = if start && ready {
@@ -2380,7 +2410,7 @@ impl MediaElements {
             .last_update = now;
         self.queue(node, "timeupdate");
         self.queue(node, "seeked");
-        if start && ready {
+        if first_data || (start && ready) {
             self.queue(node, "loadeddata");
         }
         if back >= 3 {
@@ -2427,6 +2457,7 @@ impl MediaElements {
             }
             e.state.paused = true;
             e.state.ended = true;
+            e.play.autoplay_tried = true;
             self.queue(node, "timeupdate");
             self.queue(node, "pause");
             self.queue(node, "ended");
