@@ -135,3 +135,71 @@ fn a_listed_apple_emoji_has_chromes_advance() {
     let run = shape("list-emoji", &[face("Body", AHEM, &[])], "Body, \"Apple Color Emoji\"", "X\u{1F600}\u{2764}X");
     assert_eq!(advances(&run), [20.0, 22.0, 22.0, 20.0]);
 }
+
+/// A letter and its marks are drawn from one face: the first family that has all of them (a font
+/// with the composed letter has them), else the system's font. Widths of each character, or letter
+/// with its marks, in Chrome 148 at 20px. MarkA has `a` and `e` (1em); MarkB also `é`; MarkC (1.5em)
+/// and MarkG (1.2em) have U+0301, G also `é`; MarkD only U+0301; MarkE and MarkF U+0915, F also U+093E.
+#[test]
+fn a_letter_and_its_marks_come_from_one_face() {
+    macro_rules! font {
+        ($name:literal) => {
+            include_bytes!(concat!("../../rustkit-text/tests/fixtures/", $name, ".ttf"))
+        };
+    }
+    const ASCII: (u32, u32) = (0x20, 0x7E);
+    const MARKS: (u32, u32) = (0x300, 0x36F);
+    let faces = [
+        face("A", font!("MarkA"), &[]),
+        face("B", font!("MarkB"), &[]),
+        face("C", font!("MarkC"), &[]),
+        face("D", font!("MarkD"), &[]),
+        face("E", font!("MarkE"), &[]),
+        face("F", font!("MarkF"), &[]),
+        face("G", font!("MarkG"), &[]),
+        face("Gr", font!("MarkG"), &[(0x20, 0xFF)]),
+        face("Cr", font!("MarkC"), &[ASCII]),
+        face("Sub", font!("MarkC"), &[MARKS]),
+        face("Sub", font!("MarkA"), &[ASCII]),
+        face("Sub2", font!("MarkC"), &[(0x61, 0x7A), MARKS]),
+        face("Sub2", font!("MarkA"), &[ASCII]),
+    ];
+    let (acute, both) = ("ae\u{301}a", "ae\u{302}\u{301}a");
+    let mut wrong = Vec::new();
+    for (list, text, chrome) in [
+        ("A, C", acute, &[20.0, 30.0, 20.0][..]),
+        ("B, C", acute, &[20.0, 20.0, 20.0]),
+        ("C", acute, &[30.0, 30.0, 30.0]),
+        ("G", acute, &[24.0, 24.0, 24.0]),
+        ("Gr, C", acute, &[24.0, 24.0, 24.0]),
+        ("Cr, A", acute, &[30.0, 8.88, 30.0]),
+        ("Cr, C", acute, &[30.0, 30.0, 30.0]),
+        ("Sub", acute, &[20.0, 8.88, 20.0]),
+        ("Sub2", acute, &[20.0, 30.0, 20.0]),
+        ("A, D", acute, &[20.0, 8.88, 20.0]),
+        ("A, Helvetica", acute, &[20.0, 11.12, 20.0]),
+        ("A, C", both, &[20.0, 10.34, 20.0]),
+        ("A, Helvetica", both, &[20.0, 11.12, 20.0]),
+        ("B, Helvetica", both, &[20.0, 11.12, 20.0]),
+        ("Helvetica", acute, &[11.12, 11.12, 11.12]),
+        ("E, F", "\u{915}\u{93E}", &[60.0]),
+        ("E", "\u{915}\u{93E}", &[40.0]),
+        ("A, C", "a\u{301}", &[30.0]),
+        ("A, C", "\u{301}a", &[0.0, 20.0]),
+        ("A, Helvetica", "a\u{20DD}a", &[40.0, 20.0]),
+    ] {
+        let run = shape("list-marks", &faces, list, text);
+        let mut widths: Vec<f32> = Vec::new();
+        for (ch, glyph) in text.chars().zip(&run.glyphs) {
+            let mark = matches!(ch, '\u{301}' | '\u{302}' | '\u{93E}' | '\u{20DD}');
+            match widths.last_mut() {
+                Some(last) if mark => *last += glyph.advance,
+                _ => widths.push(glyph.advance),
+            }
+        }
+        if widths.len() != chrome.len() || widths.iter().zip(chrome).any(|(w, c)| (w - c).abs() > 0.05) {
+            wrong.push(format!("{list}, {text:?}: {widths:?}, Chrome {chrome:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
