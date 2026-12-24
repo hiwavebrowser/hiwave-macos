@@ -657,7 +657,7 @@ impl Client {
             .await?
             .connect(server_name, stream)
             .await
-            .map_err(|e| HttpError::TlsError(e.to_string()))?;
+            .map_err(handshake_error)?;
 
         let negotiated = match tls_stream.get_ref().1.alpn_protocol() {
             Some(b"h2") => NegotiatedProtocol::H2,
@@ -2052,11 +2052,36 @@ pub mod blocking {
     }
 }
 
+/// A failed handshake as our error. rustls writes a name mismatch with the host asked for and every
+/// name in the certificate; errors are logged, so this one names none.
+fn handshake_error(e: std::io::Error) -> HttpError {
+    use tokio_rustls::rustls::{CertificateError, Error};
+    HttpError::TlsError(match e.get_ref().and_then(|e| e.downcast_ref::<Error>()) {
+        Some(Error::InvalidCertificate(
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+        )) => "the certificate is for another name".into(),
+        _ => e.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use std::io::Read as _;
+
+    #[test]
+    fn a_certificate_for_another_name_is_reported_without_the_names() {
+        use tokio_rustls::rustls::{CertificateError, Error};
+        let failed = |why| handshake_error(std::io::Error::new(std::io::ErrorKind::InvalidData, Error::InvalidCertificate(why)));
+        let e = failed(CertificateError::NotValidForNameContext {
+            expected: ServerName::try_from("intranet").unwrap(),
+            presented: vec!["payroll".into(), "files.example.com".into()],
+        });
+        assert_eq!(e.to_string(), "TLS error: the certificate is for another name");
+        assert!(!format!("{e:?}").contains("intranet") && !format!("{e:?}").contains("payroll"));
+        assert!(failed(CertificateError::UnknownIssuer).to_string().contains("UnknownIssuer"));
+    }
 
     /// A server that never ends its headers, or one header, fails at the limit.
     #[test]
