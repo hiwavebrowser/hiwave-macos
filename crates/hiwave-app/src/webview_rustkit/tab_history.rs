@@ -67,6 +67,12 @@ impl TabHistory {
         true
     }
 
+    /// The path of every entry, and which one is on screen.
+    #[cfg(test)]
+    pub(super) fn paths(&self) -> (Vec<&str>, usize) {
+        (self.entries.iter().map(Url::path).collect(), self.index)
+    }
+
     pub(super) fn apply(&mut self, entry: Entry, url: Url) {
         self.coming = None;
         match entry {
