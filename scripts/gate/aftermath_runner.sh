@@ -26,6 +26,7 @@ set -u
 export GATE_STATE_DIR="${GATE_STATE_DIR:-$HOME/repos/gate-state}"
 export GATE_QUEUE_DIR="${GATE_QUEUE_DIR:-$GATE_STATE_DIR/queue}"
 export GATE_ARTIFACT_DIR="${GATE_ARTIFACT_DIR:-$GATE_STATE_DIR/artifacts}"
+export STRESS_SUITES="${STRESS_SUITES:-$GATE_STATE_DIR/stress-suites}"   # tools/stress: no default of its own
 Q="$GATE_QUEUE_DIR"; D="$Q/done"; L="$Q/runner.log"
 mkdir -p "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }

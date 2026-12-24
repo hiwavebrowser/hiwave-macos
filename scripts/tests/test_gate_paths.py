@@ -134,7 +134,7 @@ class SmokeHelpers(unittest.TestCase):
         import smoke
         self.smoke = smoke
         self.tmp = Path(tempfile.mkdtemp(prefix="smoke_"))
-        self.posts = []
+        self.posts, self.windows = [], []
         self.real_post = smoke.post
         smoke.post = lambda sha, state, desc, enabled: self.posts.append((state, desc))
 
@@ -184,6 +184,115 @@ class SmokeHelpers(unittest.TestCase):
         share.mkdir()
         self.fake_machine(share, queue)
         return self.smoke.guarded(self.smoke.window, a)
+
+    DIALOG = ["UserNotificationCenter", 8, 1, 1070, 260, 420, 430]
+
+    def test_only_a_window_the_app_cannot_go_in_front_of_covers_the_test_area(self):
+        c = self.smoke.covered
+        self.assertEqual(c([["Terminal", 0, 1, 488, 46, 860, 1150], ["Dock", 20, 1, 0, 0, 2560, 1440], ["Window Server", 24, 1, 0, 0, 2560, 30],
+                            ["Notification Center", -2147483601, 1, 700, 218, 360, 180], ["Problem Reporter", 3, 1, 2100, 60, 400, 300]]), "")
+        self.assertEqual(c([["Terminal", 0, 1, 488, 46, 860, 1150], self.DIALOG]), "UserNotificationCenter")
+        self.assertEqual(c([["UserNotificationCenter", 0, 1, 1070, 260, 420, 430]]), "UserNotificationCenter")
+
+    def requeued(self):
+        q = self.tmp / "q"
+        return [p.name for p in q.glob("*.cmd")] if q.exists() else []
+
+    def test_a_dialog_over_the_test_area_sends_the_window_phase_to_the_back_with_its_build(self):
+        self.smoke.COVER_WAIT_S, was = 0, self.smoke.COVER_WAIT_S
+        self.addCleanup(setattr, self.smoke, "COVER_WAIT_S", was)
+        self.windows = [self.DIALOG]
+        a, out = self.window_args()
+        build = self.tmp / "build"
+        build.mkdir()
+        a.remove_after = [str(build)]
+        (self.tmp / "share").mkdir()
+        self.fake_machine(self.tmp / "share", self.tmp / "q")
+        self.assertEqual(self.smoke.guarded(self.smoke.window, a), 0)
+        self.assertEqual(self.posts[-1][0], "pending")
+        self.assertIn("a window of UserNotificationCenter covers the test area", self.posts[-1][1])
+        self.assertEqual(self.requeued(), ["out-w2.cmd"])
+        self.assertIn("--remove-after %s" % build, (self.tmp / "q/out-w2.cmd").read_text())
+        self.assertTrue(build.exists())
+        self.assertFalse((self.tmp / "rw.lock").exists())
+
+    def test_a_dialog_that_comes_up_during_the_run_is_not_the_prs_failure_either(self):
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        stop = '{"error": "another process\'s window is over the point", "owner_name": "UserNotificationCenter"}'
+        self.assertEqual(self.run_window_with([ok], stop=stop), 0)
+        self.assertEqual((self.posts[-1][0], self.requeued()), ("pending", ["out-w2.cmd"]))
+
+    def test_a_panic_before_that_dialog_is_a_failure_not_a_wait(self):
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        got = self.run_window_with([ok], stop="another process's window is over the point", app_log="thread 'main' panicked at src/main.rs:1:1")
+        self.assertEqual((got, self.posts[-1][0], self.requeued()), (1, "failure", []))
+        self.assertIn("app panicked", self.posts[-1][1])
+
+    @unittest.skipUnless(sys.platform == "darwin", "the serial runner's machine is a Mac")
+    def test_a_requeued_window_job_is_run_by_the_serial_runner(self):
+        """Under its old name the new job file was moved to done/ with the old one, and the status said "waiting" for good."""
+        import os
+        import signal
+        import subprocess
+        import time
+        q = self.tmp / "state/queue"
+        (q / "done").mkdir(parents=True)
+        gate = Path(self.smoke.__file__).parent
+        py = ("import sys; sys.path.insert(0, %r)\nfrom pathlib import Path\nfrom types import SimpleNamespace as N\nimport smoke\n"
+              "smoke.queue_window(N(pr=1, wt=%r, post=False, remove_after=[]), Path(%r), 1)\n" % (str(gate), str(self.tmp), str(self.tmp / "smoke1-aaaaaaaa")))
+        (self.tmp / "again.py").write_text(py)
+        (q / "smoke1-aaaaaaaa-w.cmd").write_text("%s %s\n" % (sys.executable, self.tmp / "again.py"))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GATE_")}
+        env.update(HOME=str(self.tmp), GATE_STATE_DIR=str(self.tmp / "state"), GATE_LEGACY_QUEUE_LINK="", GATE_BUSY_DIR=str(self.tmp / "share"))
+        p = subprocess.Popen(["bash", str(gate / "aftermath_runner.sh")], env=env, cwd=str(self.tmp), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            end, second = time.time() + 40, q / "done/smoke1-aaaaaaaa-w2.cmd"
+            while time.time() < end and not second.exists():
+                time.sleep(0.2)
+            self.assertTrue(second.exists(), (q / "runner.log").read_text())
+            self.assertIn("EXIT", (q / "done/smoke1-aaaaaaaa-w2.log").read_text())   # it ran (and stopped: it has no smoke.json)
+        finally:
+            p.send_signal(signal.SIGTERM)
+            p.wait(20)
+
+    def test_a_window_check_the_pr_itself_takes_away_fails_unless_its_list_says_so(self):
+        import subprocess
+        wt = self.tmp / "repo"
+        g = lambda *a: subprocess.run(["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-C", str(wt), *a], check=True,
+                                      capture_output=True, text=True).stdout.strip()
+        for d in ("tools/real_window", "scripts/gate"):
+            (wt / d).mkdir(parents=True)
+        g("init", "-q")
+        def commit(driver, smoke_list):
+            (wt / "tools/real_window/driver.py").write_text(driver)
+            (wt / "scripts/gate/rw_smoke.txt").write_text(smoke_list)
+            g("add", "tools", "scripts")
+            g("commit", "-q", "-m", "x")
+            return g("rev-parse", "HEAD")
+        base = commit('CHECKS = ["h2", "h3"]', "h2  a\nh3  b\n")
+        commit('CHECKS = ["h2"]', "h2  a\nh3  b\n")
+        self.assertEqual(self.smoke.dropped_checks(wt, base, ["h3", "newer"]), ["h3"])
+        commit('CHECKS = ["h2"]', "h2  a\n")   # it retires the check openly
+        self.assertEqual(self.smoke.dropped_checks(wt, base, ["h3", "newer"]), [])
+
+    def test_a_failed_check_before_that_dialog_is_still_a_failure(self):
+        bad = {"check": "h3", "name": "a click lands", "status": "FAIL"}
+        self.assertEqual(self.run_window_with([bad], stop="another process's window is over the point"), 1)
+        self.assertEqual(self.requeued(), [])
+
+    def test_a_check_the_prs_older_driver_does_not_have_is_left_out_and_named(self):
+        import json
+        a, out = self.window_args(checks=("a2_chrome_boots", "w1_post_new_tab"))
+        (Path(a.wt) / "tools/real_window/driver.py").write_text(
+            "import json, os, sys\nCHECKS = [\"a2_chrome_boots\"]\ngot = sys.argv[sys.argv.index('--checks') + 1].split(',')\n"
+            "if set(got) - set(CHECKS):\n    print('unknown checks'); sys.exit(2)\nout = sys.argv[sys.argv.index('--out') + 1]\nos.makedirs(out)\n"
+            "json.dump({'tally': {'PASS': 1}, 'assertions': [{'check': c, 'status': 'PASS'} for c in got]}, open(out + '/result.json', 'w'))\n")
+        (self.tmp / "share").mkdir()
+        self.fake_machine(self.tmp / "share", self.tmp / "q")
+        self.assertEqual(self.smoke.guarded(self.smoke.window, a), 0)
+        self.assertEqual(self.posts[-1][0], "success")
+        self.assertIn("not in this PR's driver: w1_post_new_tab", self.posts[-1][1])
 
     def test_failures_before_a_hid_stop_are_a_result_not_an_interruption(self):
         boots = {"check": "a2_chrome_boots", "name": "the app fetched the page it was restored on", "status": "FAIL"}
@@ -337,6 +446,10 @@ class SmokeHelpers(unittest.TestCase):
         os.chmod(self.tmp / "pre", 0o755)
         sys.modules["store"] = types.SimpleNamespace(Store=lambda: store)
         sys.modules["runner"] = types.SimpleNamespace(hid_idle_s=lambda: 999, load1=lambda: 0.0)
+        real = self.smoke.screen_windows
+        self.smoke.screen_windows = lambda: self.windows
+        self.addCleanup(setattr, self.smoke, "screen_windows", real)
+        queue.mkdir(exist_ok=True)
         os.environ.update(GATE_BUSY_DIR=str(share), GATE_QUEUE_DIR=str(queue))
         self.addCleanup(lambda: [sys.modules.pop(m, None) for m in ("store", "runner")])
         self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("GATE_BUSY_DIR", "GATE_QUEUE_DIR")])
