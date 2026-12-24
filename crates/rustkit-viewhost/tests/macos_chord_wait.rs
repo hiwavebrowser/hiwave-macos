@@ -232,12 +232,20 @@ fn main() {
 
         // A chord the page still has `after` its press. A machine that lets
         // the whole bound go by meanwhile has not asked the question: again.
+        // One the menu ran before its bound is no slow machine; it is kept
+        // for the last check.
+        let early = std::cell::RefCell::new(Vec::<Duration>::new());
         let press_and_wait = |keycode: u16, ch: &str, counter: &AtomicUsize, after: Duration| -> Press {
             for _ in 0..20 {
                 let before = count(counter);
                 let p = press(keycode, ch);
                 run(after);
-                if count(counter) == before && control(p).is_none() {
+                if count(counter) != before {
+                    let ran = RAN.lock().unwrap().last().expect("the menu ran").1.saturating_duration_since(p.at);
+                    if ran < BOUND - SLACK {
+                        early.borrow_mut().push(ran);
+                    }
+                } else if control(p).is_none() {
                     return p;
                 }
                 run_past(p);
@@ -281,12 +289,16 @@ fn main() {
         //    the menu runs at the bound, once. An answer after that, claimed
         //    or not, is dropped: it neither runs the menu again nor takes
         //    the chord back.
+        let mut alone: Vec<Duration> = Vec::new();
         for late in [None, Some(false), Some(true)] {
             let before = count(&FOCUS_URL);
             let p = press(37, "l");
             let came = run_until(&|| count(&FOCUS_URL) != before);
             run_past(p);
             let in_time = came && on_time(p, last_run());
+            if came {
+                alone.push(last_run().saturating_duration_since(p.at));
+            }
             if let Some(claimed) = late {
                 finish_key_equivalent(p.token, claimed);
                 run(LATER);
@@ -390,6 +402,15 @@ fn main() {
             !took && count(&FOCUS_URL) == before + 1,
             format!("a chord whose wait ran out is the menu's, not the page's to take ({} menu runs)", count(&FOCUS_URL) - before),
         );
+
+        // 10. The controls cannot see a view that holds the main thread: it
+        //     delays them too. The fastest of the chords held alone can: a
+        //     busy machine does not slow every one of them.
+        check(
+            alone.iter().min().is_some_and(|fastest| *fastest < BOUND + LATER),
+            format!("the fastest chord held alone reached the menu within {:?} of its press: {alone:?}", BOUND + LATER),
+        );
+        check(early.borrow().is_empty(), format!("no chord went to the menu before its bound: {:?}", early.borrow()));
 
         assert!(failures.is_empty(), "{} failed: {failures:#?}", failures.len());
         println!("ok: a Cmd chord waits at most {BOUND:?} for the page's answer");
