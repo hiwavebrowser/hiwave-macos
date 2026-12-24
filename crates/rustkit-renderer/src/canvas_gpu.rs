@@ -1052,7 +1052,7 @@ fn submit_part(device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::C
     }
 }
 
-/// Tests: the parts `submit_part` submitted on this thread.
+// Tests: the parts `submit_part` submitted on this thread.
 #[cfg(test)]
 thread_local!(static PARTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
 
