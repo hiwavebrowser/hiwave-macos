@@ -1091,6 +1091,10 @@ def rw_pass(ctx, k: int, first=None) -> str:
     try:
         if first and (why := first()):
             return "held: " + why
+        if first and hid_idle_s() < b.hid_idle_s:   # somebody came while they ran; the driver's own guard asks for 30 s only
+            ctx.wait_hid("rw%d, after the window tests" % k, 600)
+            if hid_idle_s() < b.hid_idle_s:
+                return "held: the machine was in use after the window tests"
         driver = rw_driver()
         ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked driver %s" % (k, hid_idle_s(), load1(), driver))
         with open(ctx.dir / "logs" / ("rw%d.log" % k), "w") as f:

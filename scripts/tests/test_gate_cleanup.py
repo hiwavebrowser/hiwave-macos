@@ -471,6 +471,9 @@ class Names(unittest.TestCase):
         for lines in ('L="idb"\nL+=" memw"', 'L="idb\nmemw"', "L='idb\nmemw'"):
             for n in ("idb", "memw"):
                 self.assertTrue(self.n(lines + "\nfor d in $L; do rm $GATE_ARTIFACT_DIR/$d-target; done", Path("/s/artifacts/%s-target" % n)), (lines, n))
+        for lines in ("L=$(cat /s/list)", "L=x$(cat /s/list)", 'L="$(cat /s/list)"', "L=`cat /s/list`"):   # what a command prints
+            body = lines + "\nfor d in $L; do rm $GATE_ARTIFACT_DIR/$d-target; done"
+            self.assertEqual(self.n(body, Path("/s/artifacts/xidb-target")), "guess", lines)
         self.assertFalse(self.n('L=""\nM=\nfor d in $L $M x; do rm $GATE_ARTIFACT_DIR/$d-target; done'))
 
     def test_a_name_made_from_a_loop_on_the_same_line_is_known(self):
