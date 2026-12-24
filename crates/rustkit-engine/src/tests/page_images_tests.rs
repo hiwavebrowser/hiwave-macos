@@ -133,6 +133,33 @@ fn each_site_loads_an_image_for_itself_and_then_keeps_it() {
     }
 }
 
+/// An https page loads its http images over https, one that an http page of the same host has loaded included.
+#[test]
+fn an_https_page_loads_an_http_pages_image_for_itself() {
+    const IMAGE: &str = "http://a.test/a.png";
+    const HTML: &[u8] = b"<img src=http://a.test/a.png onload='window.got = 1' onerror='window.got = 0'>";
+    let (port, asked_for) = serve(&[
+        ("http://a.test/one", "text/html", HTML),
+        ("https://a.test/two", "text/html", HTML),
+        // Not there over https.
+        (IMAGE, "image/png", PNG),
+    ]);
+    let proxy = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+    let config = EngineConfig { replay_proxy: Some(proxy), post_load_requests_live: true, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+    let image = Url::parse(IMAGE).unwrap();
+    for (page, shown) in [("http://a.test/one", true), ("https://a.test/two", false)] {
+        load(&mut engine, view, page);
+        assert_eq!(engine.images_of(view).holds(&image), shown, "{page}");
+        let got = engine.execute_script(view, "String(window.got)").unwrap();
+        assert_eq!(got, format!("String(\"{}\")", u8::from(shown)), "{page}");
+    }
+    let asked_for = asked_for.lock().unwrap();
+    assert_eq!(asked_for.iter().filter(|url| *url == IMAGE).count(), 1, "{asked_for:?}");
+    assert!(asked_for.iter().any(|url| url == "https://a.test/a.png"), "{asked_for:?}");
+}
+
 /// A page with no site (`about:blank`, a file) shares its images with no other.
 #[test]
 fn a_page_of_no_site_starts_empty() {

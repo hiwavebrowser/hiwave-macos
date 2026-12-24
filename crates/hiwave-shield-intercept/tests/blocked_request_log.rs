@@ -48,6 +48,8 @@ fn request(url: &str, destination: RequestDestination, referrer: Option<&str>) -
         referrer_policy: Default::default(),
         destination,
         mode: None,
+        container: Default::default(),
+        image_set: false,
         is_replay_proxied: false,
         cache_site: None,
         user_activation: false,

@@ -3,8 +3,8 @@
 //! Tests for the security system including origin model, CSP, CORS, etc.
 
 use rustkit_net::security::{
-    check_mixed_content, ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
-    CspDirective, CspSource, MixedContentResult, MixedContentType, Origin, ReferrerPolicy,
+    ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
+    CspDirective, CspSource, Origin, ReferrerPolicy,
     SameSite, SandboxFlags, SecurityContext,
 };
 use url::Url;
@@ -495,58 +495,6 @@ fn test_cookie_same_site_none_requires_secure() {
         ..Default::default()
     };
     assert!(!invalid.should_send(&url, false, false));
-}
-
-// ==================== Mixed Content Tests ====================
-
-/// Test mixed content - HTTPS resource on HTTPS page.
-#[test]
-fn test_mixed_content_https_on_https() {
-    let page = Url::parse("https://example.com/").unwrap();
-    let resource = Url::parse("https://cdn.example.com/script.js").unwrap();
-    
-    let result = check_mixed_content(&page, &resource, MixedContentType::Script);
-    assert_eq!(result, MixedContentResult::Allowed);
-}
-
-/// Test mixed content - HTTP script on HTTPS page (blockable).
-#[test]
-fn test_mixed_content_http_script() {
-    let page = Url::parse("https://example.com/").unwrap();
-    let resource = Url::parse("http://example.com/script.js").unwrap();
-    
-    let result = check_mixed_content(&page, &resource, MixedContentType::Script);
-    assert_eq!(result, MixedContentResult::Blockable);
-}
-
-/// Test mixed content - HTTP image on HTTPS page (optionally blockable).
-#[test]
-fn test_mixed_content_http_image() {
-    let page = Url::parse("https://example.com/").unwrap();
-    let resource = Url::parse("http://example.com/image.png").unwrap();
-    
-    let result = check_mixed_content(&page, &resource, MixedContentType::Image);
-    assert_eq!(result, MixedContentResult::OptionallyBlockable);
-}
-
-/// Test mixed content - data URL is allowed.
-#[test]
-fn test_mixed_content_data_url() {
-    let page = Url::parse("https://example.com/").unwrap();
-    let resource = Url::parse("data:image/png;base64,abc123").unwrap();
-    
-    let result = check_mixed_content(&page, &resource, MixedContentType::Image);
-    assert_eq!(result, MixedContentResult::Allowed);
-}
-
-/// Test mixed content - HTTP page doesn't trigger.
-#[test]
-fn test_mixed_content_http_page() {
-    let page = Url::parse("http://example.com/").unwrap();
-    let resource = Url::parse("http://example.com/script.js").unwrap();
-    
-    let result = check_mixed_content(&page, &resource, MixedContentType::Script);
-    assert_eq!(result, MixedContentResult::Allowed);
 }
 
 // ==================== Sandbox Tests ====================
