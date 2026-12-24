@@ -120,6 +120,18 @@ for (let i = 0; i < 5; i++) {
   loading = seen;
   await page.close();
 }
+// Where the picture is a background and a mask: painted, or the page's white.
+for (const [name, path] of [['painted', '/'], ['painted_late', '/?late']]) {
+  const page = await browser.newPage({ viewport: { width: 40, height: 40 } });
+  await page.goto(at(three, path)); await page.waitForTimeout(500);
+  const shot = (await page.screenshot()).toString('base64');
+  loading[name] = await page.evaluate(async (png) => {
+    const i = new Image(); i.src = 'data:image/png;base64,' + png; await i.decode();
+    const c = document.createElement('canvas'); c.width = 40; c.height = 40; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+    return { background: [...g.getImageData(20, 10, 1, 1).data].join(), mask: [...g.getImageData(20, 30, 1, 1).data].join() };
+  }, shot);
+  await page.close();
+}
 console.log('loading', JSON.stringify(loading));
 await browser.close(); one.close(); two.close(); three.close();
 if (process.argv.includes('--write')) {
