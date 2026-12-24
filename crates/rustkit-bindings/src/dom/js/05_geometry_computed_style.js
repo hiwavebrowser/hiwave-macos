@@ -215,7 +215,7 @@
         if (name === 'border-color' || name === 'overflow') return /\s/.test(t.replace(/\([^)]*\)/g, ''));
         if (name === 'vertical-align') return /[0-9]/.test(t);
         if (name === 'aspect-ratio') return t.indexOf('/') < 0 && t.indexOf('.') >= 0;
-        return name === 'flex-flow' || name === 'background-position-x' || name === 'background-position-y';
+        return name === 'background-position-x' || name === 'background-position-y';
     }
     var LOSSY_LONGHANDS = {
         'transition': ['transition-property', 'transition-duration', 'transition-delay', 'transition-timing-function'],

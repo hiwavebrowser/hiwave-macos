@@ -1143,9 +1143,11 @@ fn a_hover_inside_a_complex_not_member_takes_the_short_path() {
 /// `:is()` / `:where()`, on a compound left of a combinator, with
 /// `:not([disabled],[aria-disabled=true])`, a `::after`, and the
 /// `:has(:hover)` debug rule. Every move takes the short path, and its two
-/// builds take a small fraction of the full build (both are printed).
+/// builds go into, or step over, under a tenth of the page's boxes, and style
+/// under a tenth of the elements a full build does. The times are printed,
+/// not held to a limit: on a loaded machine they say how busy it is.
 #[test]
-fn a_marketplace_shaped_sheet_hovers_on_the_short_path_in_a_few_ms() {
+fn a_marketplace_shaped_sheet_hovers_on_the_short_path() {
     let mut html = String::from(
         "<style>body{margin:0;font:13px/16px sans-serif}\
          .grid{width:1200px}\
@@ -1179,44 +1181,54 @@ fn a_marketplace_shaped_sheet_hovers_on_the_short_path_in_a_few_ms() {
     assert!(total > 5000, "{total} boxes");
     let mut full = Vec::new();
     let mut full_ms = Vec::new();
+    let mut full_elements = 0;
     for _ in 0..3 {
+        let elements = built_elements_for_test();
         let started = std::time::Instant::now();
         engine.relayout(view).expect("relayout");
         full_ms.push(started.elapsed().as_secs_f64() * 1000.0);
         full.push(last_build_ms(&engine, view));
+        full_elements = built_elements_for_test() - elements;
     }
+    assert!(full_elements > 330 * 9, "a full build goes into every item: {full_elements} elements");
     let mut short = Vec::new();
     let mut move_ms = Vec::new();
+    let (mut most_steps, mut most_elements) = (0, 0);
     let mut split: [Vec<f64>; 4] = Default::default();
     for n in 10..20 {
         let target = if n % 2 == 0 { "" } else { ".querySelector('.title')" };
         let at = centre(&mut engine, view, &format!("document.getElementById('i{n}'){target}"));
         let before = skipped(&engine, view);
         clear_miss();
+        let (over, elements, cascades) = (skipped_siblings_for_test(), built_elements_for_test(), cascades_for_test());
         let started = std::time::Instant::now();
         hover(&mut engine, view, at);
         move_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        let over = skipped_siblings_for_test() - over;
+        let elements = (built_elements_for_test() - elements).max(cascades_for_test() - cascades);
         let last = LAST_RESTYLE_SPLIT.with(|last| last.get());
         for (part, ms) in split.iter_mut().zip(last) {
             part.push(ms);
         }
         assert_eq!(last_miss(), "", "item {n}: the short path was taken");
         assert_eq!(skipped(&engine, view), before + 1, "item {n}: every hover rule is paint");
+        // The two builds together: the nodes they went into and the siblings they stepped over.
+        let steps = walked() + over;
+        assert!(steps * 10 < total, "item {n}: the two builds went into {} and stepped over {over} of {total} boxes", walked());
+        assert!(elements * 10 < full_elements, "item {n}: the move styled {elements} elements, a full build {full_elements}");
+        most_steps = most_steps.max(steps);
+        most_elements = most_elements.max(elements);
         short.push(last_build_ms(&engine, view));
     }
     assert_same(&painted(&engine, view), &painted_by_a_full_relayout(&mut engine, view), "item 19's title hovered");
     let (short, full, move_ms, full_ms) = (median(short), median(full), median(move_ms), median(full_ms));
     let [builds, list, snapshot, render] = split.map(median);
     println!(
-        "LAT3 marketplace shape: boxes={total} build_ms per move {short:.2} (short path) vs {full:.2} (full build); \
+        "LAT3 marketplace shape: boxes={total} steps_most={most_steps} elements_most={most_elements} of {full_elements}; \
+         build_ms per move {short:.2} (short path) vs {full:.2} (full build); \
          whole move {move_ms:.1} ms (builds+patch {builds:.1}, display list {list:.1}, snapshot {snapshot:.1}, \
          render {render:.1}) vs whole relayout {full_ms:.1} ms"
     );
-    // Measured 5.1-5.4 ms against 100 ms in a debug build: ~2 ms of each
-    // of the two builds is the walk past the grid's 329 other items, which
-    // the restyle build steps over one by one (#894's design, not changed
-    // here). Gated at a tenth of the full build for a loaded machine.
-    assert!(short * 10.0 < full, "a move's builds took {short:.2} ms (full build {full:.2} ms)");
 }
 
 // ---------------------------------------------------------------------------

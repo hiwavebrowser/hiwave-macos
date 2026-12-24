@@ -18,28 +18,73 @@ import group  # noqa: E402
 import smoke  # noqa: E402
 
 
-def on_github(head, labels=("r2-pass", "r1-clear"), checks=None, **kv):
+def review(writes, line, head="", login="someone", state="COMMENTED"):
+    return {"author": {"login": login}, "writes": writes, "state": state, "body": (line % head if "%s" in line else line) + "\n\nmore"}
+
+
+def on_github(head, labels=("r1-clear",), checks=None, r2=(True, "R2 PASS @ %s"), **kv):
     checks = {**{n: "SUCCESS" for n in group.NEED}, **(checks or {})}
-    nodes = [{"name": n, "conclusion": v} for n, v in checks.items() if v != "no"]
+    nodes = [{"context": n, "state": v} if n.startswith("hosted ") else {"name": n, "conclusion": v} for n, v in checks.items() if v != "no"]
     return {"state": "OPEN", "isDraft": False, "baseRefName": "develop", "isCrossRepository": False, "headRefOid": head, "labels": {"nodes": [{"name": l} for l in labels]},
+            "reviews": {"nodes": [review(*r2, head)] if r2 else []},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}}]}, **kv}
 
 
 class Finished(unittest.TestCase):
     def test_only_a_pr_with_its_reviews_and_ci_done_may_be_in(self):
-        ok = lambda kind="full", **kv: group.unfinished(on_github("a", **kv), kind)
+        ok = lambda kind="full", taken=(), **kv: group.unfinished(on_github("a", **kv), kind, taken)
         self.assertEqual(ok(), "")
         self.assertEqual(ok(checks={"draft: checks not run": "FAILURE", "extra": "SKIPPED", "aftermath-smoke": "PENDING"}), "")
-        self.assertEqual(ok("test", labels=("r2-pass",)), "")
-        for kv in ({"labels": ("r2-pass",)}, {"labels": ("r1-clear",)}, {"labels": ("r2-pass", "r1-clear", "r2-fail")}):
-            self.assertIn("reviews not finished", ok(**kv))
+        self.assertEqual(ok("test", labels=()), "")
+        self.assertEqual(ok(labels=("r1-clear", "r2-fail")), "")   # the stamp bot's label decides nothing
+        self.assertIn("reviews not finished (no r1-clear)", ok(labels=()))
         for v in ("FAILURE", None, "CANCELLED", "no"):
             self.assertIn("CI not green: f1-test-compile", ok(checks={"f1-test-compile": v}))
         self.assertIn("CI not green: other", ok(checks={"other": "FAILURE"}))
-        self.assertIn("no-check", ok(labels=("r2-pass", "r1-clear", "no-check")))
+        red = {"hosted rustkit-engine": "FAILURE", "hosted rustkit-css": "SUCCESS"}
+        self.assertIn("red on a hosted machine: rustkit-engine (--hosted-red-ok", ok(checks=red))
+        self.assertEqual(ok(checks=red, taken=["rustkit-engine"]), "")
+        self.assertIn("red on a hosted machine: rustkit-js (", ok(checks={**red, "hosted rustkit-js": "FAILURE"}, taken=["rustkit-engine"]))
+        self.assertIn("CI not green: other", ok(checks={**red, "other": "FAILURE"}, taken=["rustkit-engine"]))
+        self.assertIn("no-check", ok(labels=("r1-clear", "no-check")))
         self.assertIn("green check already", ok(checks={"aftermath-smoke": "SUCCESS"}))
         for kv in ({"isDraft": True}, {"state": "MERGED"}, {"baseRefName": "master"}, {"isCrossRepository": True}):
             self.assertIn("not an open", ok(**kv))
+
+
+    def test_the_r2_that_counts_is_ours_and_names_this_head(self):
+        head = "82cd7f8715b7879024043b0c701d401c090a998b"
+        look = lambda *said: group.unfinished({**on_github(head), "reviews": {"nodes": list(said)}}, "full")
+        ours, passed = True, review(True, "R2 PASS @ " + head)
+        self.assertEqual(look(passed), "")
+        self.assertEqual(look(review(ours, "R2 PASS @ 82cd7f871")), "")
+        self.assertEqual(look(review(ours, "R2 FAIL @ 0123456789"), passed), "")   # an older head's
+        for said in ((), (review(ours, "R2 PASS @ 0123456789"),), (review(ours, "R1 CLEAR @ " + head),), (review(ours, "See below\nR2 PASS @ " + head),),
+                     (review(False, "R2 PASS @ " + head),), (review(ours, "R2 PASS @ " + head, state="DISMISSED"),), (review(ours, "R2 PASS @ " + head, login="cursor[bot]"),),
+                     (review(ours, "R2-STAMP: PASS @ " + head),)):
+            self.assertIn("no R2 PASS at this head", look(*said), said)
+        for said in ((passed, review(ours, "R2 FAIL @ " + head)), (review(ours, "R2 FAIL @ " + head), passed)):
+            self.assertIn("R2 FAIL at this head", look(*said))
+        self.assertIn("no R2 PASS", look({"author": None, "writes": False, "state": "COMMENTED", "body": "R2 PASS @ " + head}))
+        self.assertIn("reviews(last:100)", group.FIELDS)
+
+    def test_who_can_write_is_asked_once_per_reviewer_and_no_answer_stops_the_cut(self):
+        nodes = [{"author": {"login": l}, "state": "COMMENTED", "body": b} for l, b in (
+            ("ann", "R2 PASS @ a"), ("ann", "R2 PASS @ b"), ("bob", "R2 PASS @ a"), ("cat", "nice"), ("ghost", "R2 PASS @ a"))] + [{"author": None, "state": "COMMENTED", "body": None}]
+        asked = []
+
+        def gh(cmd, **kw):
+            done = lambda rc, out="", err="": types.SimpleNamespace(returncode=rc, stdout=out, stderr=err)
+            if "graphql" in cmd:
+                return done(0, json.dumps({"data": {"repository": {"p1": {"reviews": {"nodes": [dict(n) for n in nodes]}}}}}))
+            asked.append(cmd[2].split("/")[-2])
+            return {"ann": done(0, "write\n"), "bob": done(0, "read\n"), "ghost": self.ghost}[asked[-1]]
+        self.ghost = types.SimpleNamespace(returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)")
+        with mock.patch.object(group.subprocess, "run", gh):
+            self.assertEqual([r["writes"] for r in group.ask([1])[1]["reviews"]["nodes"]], [True, True, False, False, False, False])
+            self.assertEqual(asked, ["ann", "bob", "ghost"])
+            self.ghost.stderr = "HTTP 502"
+            self.assertRaises(RuntimeError, group.ask, [1])
 
 
 class Search(unittest.TestCase):
@@ -225,7 +270,7 @@ class Start(Bed):
         self.spec([1, 2, 3, 4])
         self.pr(2, "2.rs", "newer")
         self.github[2] = on_github(self.g(self.src, "rev-parse", "refs/pull/2/head"))
-        self.github[3] = on_github(self.heads[3], labels=("r2-fail",))
+        self.github[3] = on_github(self.heads[3], r2=(True, "R2 FAIL @ %s"))
         self.commit("4.rs", "develop has it now")
         self.assertEqual(self.lane([1, 2, 3, 4]), 0)
         self.assertEqual([m["pr"] for m in smoke.GROUP["members"]], [1])
@@ -473,7 +518,7 @@ class OnTop(Bed):
         self.heads[8] = self.pr(8, "lib.rs", "eight")   # no conflict with PR 1 or 2
         self.github[8] = on_github(self.heads[8])
         with mock.patch.object(group, "HERE", self.wt / "a/b"):
-            cut = lambda **kv: group.cut(types.SimpleNamespace(**{**dict(name="g8", members=["4", "8"], window=True, on="g7", queue=True, post=True), **kv}))
+            cut = lambda **kv: group.cut(types.SimpleNamespace(**{**dict(name="g8", members=["4", "8"], window=True, on="g7", share=[], hosted_red_ok=[], queue=True, post=True), **kv}))
             self.assertEqual(cut(), 2)   # there is no g7
             self.ends(self.check("g7", [1, 2])[1])
             self.assertEqual(cut(), 0)
@@ -494,7 +539,7 @@ class Red(Bed):
     def test_only_the_failed_test_looks_for_the_member_and_the_rest_gets_one_full_check(self):
         self.broken = {"m::b": {"4.rs"}}
         f = self.spec(list(self.heads))
-        group.write(f, {**json.loads(f.read_text()), "window": True})
+        group.write(f, {**json.loads(f.read_text()), "window": True, "share": ["1.rs"]})
         self.assertEqual(smoke.guarded(smoke.lane, self.args(group=str(f))), 1)
         self.assertEqual(self.queued(), ["smk-g7-0123abcd-find.cmd"])
         self.assertEqual((self.lanes / self.queued()[0]).stat().st_mtime, 0)
@@ -514,6 +559,7 @@ class Red(Bed):
         self.assertEqual([m["pr"] for m in json.loads((self.tmp / "state/groups/g7b.json").read_text())["members"]], [1, 2, 3, 5, 6])
         self.assertIn("g7b.json", (self.lanes / name).read_text())
         self.assertTrue(json.loads((self.tmp / "state/groups/g7b.json").read_text())["window"])   # the rest is asked for the same
+        self.assertEqual(json.loads((self.tmp / "state/groups/g7b.json").read_text())["share"], ["1.rs"])
         for n in (1, 2, 3, 5, 6):
             self.assertIn("queued on aftermath in group g7b", self.last()[n][1])
         self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 5)
@@ -622,7 +668,7 @@ class SharedFiles(Bed):
                         (was + '#[cfg(all(test, unix))]\n#[path = "tests/x.rs"]\nmod x_tests;\n', True)):
             with self.subTest(now[-60:]):
                 head = self.pr(23, group.MODULES, now)
-                ins, outs, _ = group.choose(self.wt, self.g(self.src, "rev-parse", "develop"), [{"pr": 23, "kind": "test"}], {23: on_github(head, labels=("r2-pass",))})
+                ins, outs, _ = group.choose(self.wt, self.g(self.src, "rev-parse", "develop"), [{"pr": 23, "kind": "test"}], {23: on_github(head, labels=())})
                 self.assertEqual(len(ins), int(ok))
                 self.assertIn("" if ok else "is not tests only", "" if ok else outs[0][1])
 
@@ -660,7 +706,24 @@ class Cut(Bed):
     def cut(self, *members, **kv):
         self.said = []
         with mock.patch.object(group, "HERE", self.wt / "a/b"), mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
-            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, on=None, queue=True, post=True), **kv}))
+            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, on=None, share=[], hosted_red_ok=[], queue=True, post=True), **kv}))
+
+    def test_a_member_with_a_red_hosted_suite_needs_a_reason_and_the_records_keep_it(self):
+        self.github[2] = on_github(self.heads[2], checks={"hosted rustkit-engine": "FAILURE"})
+        self.assertEqual(self.cut(3, 2), 1)
+        self.assertIn("OUT  #2 red on a hosted machine: rustkit-engine (--hosted-red-ok PR=REASON takes it)", self.said)
+        for bad in ("2", "2=", "2= ", "9=fonts", "=fonts"):
+            self.assertEqual(self.cut(3, 2, hosted_red_ok=[bad]), 2, bad)
+        self.assertEqual(self.queued(), [])
+        self.assertEqual(self.cut(3, 2, hosted_red_ok=["2=Linux's fonts, a=b", "3=nothing is red"]), 0)
+        self.assertIn("#3 has no red hosted suite: its reason is not kept", self.said)
+        f = self.tmp / "state/groups/g7.json"
+        said = lambda file: [(m.get("hosted_red_ok"), m.get("hosted_red")) for m in json.loads(file.read_text())["members"]]
+        self.assertEqual(said(f), [(None, None), ("Linux's fonts, a=b", ["rustkit-engine"])])
+        (self.lanes / "running/smk-g7-0123abcd.cmd").write_text("")
+        self.assertEqual(smoke.guarded(smoke.lane, self.args("lane", group=str(f))), 0)   # its check reads GitHub again
+        smoke.post(smoke.GROUP["commit"], "success", "9 tests", True)
+        self.assertEqual(said(f.parent / "green/g7.json"), said(f))
 
     def test_it_queues_one_job_in_the_first_ones_place_and_parks_their_own(self):
         for n in (1, 2, 3):
@@ -767,10 +830,47 @@ class Cut(Bed):
 
     def test_a_tests_only_pr_changes_only_tests(self):
         self.heads.update({9: self.pr(9, "a_tests.rs"), 10: self.pr(10, "src.rs")})
-        self.github.update({n: on_github(self.heads[n], labels=("r2-pass",)) for n in (9, 10)})
+        self.github.update({n: on_github(self.heads[n], labels=()) for n in (9, 10)})
         self.assertEqual(self.cut(1, "9:test", "10:test", queue=False), 0)
         self.assertIn("IN   #9 " + self.heads[9], self.said)
         self.assertIn("OUT  #10 is not tests only (src.rs): it needs r1-clear", self.said)
+
+    def test_members_may_change_a_file_that_is_named_and_everyone_hears_who_does(self):
+        text = lambda top, end: "%s\n%send%s\n" % (top, "x\n" * 20, end)
+        self.commit("a.rs", text("", ""))
+        self.commit("b.rs", text("", ""))
+        self.g(self.src, "checkout", "-q", "develop")
+        for n, files in ((11, {"a.rs": text("eleven", "")}), (12, {"a.rs": text("", "twelve"), "b.rs": text("twelve", "")}), (13, {"b.rs": text("", "thirteen")})):
+            self.g(self.src, "checkout", "-q", "--detach", "develop")
+            for name, t in files.items():
+                self.heads[n] = self.commit(name, t)
+            self.g(self.src, "update-ref", "refs/pull/%d/head" % n, self.heads[n])
+            self.g(self.src, "checkout", "-q", "develop")
+            self.github[n] = on_github(self.heads[n])
+        self.assertEqual(self.cut(11, 12, 13, queue=False), 0)
+        self.assertIn("OUT  #12 touches a.rs, as #11 does", self.said)
+        self.assertEqual(self.cut(11, 12, 13, share=["a.rs"]), 0)   # the other file keeps the rule
+        self.assertIn("OUT  #13 touches b.rs, as #12 does", self.said)
+        self.assertIn("SHARED a.rs: #11 #12", self.said)
+        f = self.tmp / "state/groups/g7.json"
+        self.assertEqual(json.loads(f.read_text())["share"], ["a.rs"])
+        for state in ("success", "failure"):
+            smoke.GROUP.clear()
+            self.assertEqual(smoke.guarded(smoke.lane, self.args(group=str(f))), 0)
+            self.assertEqual((smoke.GROUP["shared"], smoke.GROUP["files"]), ({"a.rs": [11, 12]}, ["a.rs", "b.rs"]))
+            smoke.post(smoke.GROUP["commit"], state, "the end", True)
+            self.assertIn("shared a.rs 11+12; the end", self.last()[12][1])
+            if state == "success":
+                self.assertEqual(json.loads((f.parent / "green/g7.json").read_text())["shared"], {"a.rs": [11, 12]})
+        self.assertEqual(self.cut(1, 2, share=["a.rs"], name="g8"), 0)
+        self.assertIn("SHARED a.rs: by no two of them", self.said)
+        self.assertNotIn("share", json.loads((f.parent / "g8.json").read_text()))
+
+    def test_a_conflict_in_a_named_file_keeps_the_later_one_out(self):
+        self.heads.update({11: self.pr(11, "1.rs", "one"), 12: self.pr(12, "1.rs", "two")})
+        self.github.update({n: on_github(self.heads[n]) for n in (11, 12)})
+        self.assertEqual(self.cut(11, 12, 2, share=["1.rs"], queue=False), 0)
+        self.assertIn("OUT  #12 conflicts with develop or a member before it", self.said)
 
     def test_the_lanes_runner_knows_its_names(self):
         text = (GATE / "aftermath_lanes.sh").read_text()

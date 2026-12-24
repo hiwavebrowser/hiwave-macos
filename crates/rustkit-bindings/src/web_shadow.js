@@ -16,8 +16,9 @@
 //
 // A <style> in a shadow root styles that tree only, and document rules
 // stop at the boundary (engine `shadow_tree.rs`: `:host`, `::slotted`).
-// What this is not, yet: `::part` is not understood. `slotchange` does not
-// fire. Manual slot assignment (`slot.assign()`) assigns nothing.
+// `slotchange` fires in the microtask after the script that changed a slot's
+// nodes, once per slot (rustkit-dom `slot_changes.rs`).
+// What this is not, yet: `::part` is not understood.
 // `adoptedStyleSheets` is installed by web_cssom.js, which loads next, and
 // the engine applies that CSS with this tree's `<style>` elements.
 // composedPath() hides the inside of a closed shadow root from listeners
@@ -85,10 +86,33 @@
             a = host;
         }
     }
+    // After each write, once there is a shadow root: one microtask asks the DOM which slots are owed the event
+    // (DOM §4.3.4 "notify mutation observers"). The standard has one step for slots and observers, so whichever
+    // microtask comes first does both, and the other finds its turn taken.
+    var asked = 0, turns = 0;
+    function slotsMayChange() {
+        if (asked) return;
+        var mine = asked = ++turns;
+        Promise.resolve().then(function () { if (asked === mine) deliver(false); });
+    }
+    // The slots are taken first, then the records are delivered, then the events fire: a slot an observer changes
+    // again gets an event of its own. With no slot changed, the observers wait for their own microtask.
+    function deliver(observersTurn) {
+        asked = 0;
+        var owed = S.nodes('slotchanges', document);
+        if ((owed.length || observersTurn) && HOOKS.notifyObservers) HOOKS.notifyObservers();
+        owed.forEach(function (slot) {
+            var e = __rk.make('Event', 'slotchange', { bubbles: true });
+            __rk.trust(e);
+            __rk.dispatchTo(slot, e);
+        });
+    }
     var installed = false;
     function installHooks() {
         if (installed) return;
         installed = true;
+        HOOKS.slots = slotsMayChange;
+        HOOKS.deliver = deliver;
         HOOKS.hostOf = hostOf;
         HOOKS.shadowParent = function (n, event) { return event.composed ? hostOf(n) : null; };
         HOOKS.retarget = retarget;
@@ -104,7 +128,11 @@
     if (typeof reset === 'function') {
         __rk.domReset = function (newGen) {
             var r = reset.apply(this, arguments);
-            if (S.call('any', document) === true) installHooks();
+            if (S.call('any', document) === true) {
+                installHooks();
+                // The parser's own slots have what they had when the page was parsed: no script was there to hear of it.
+                S.nodes('slotchanges', document);
+            }
             return r;
         };
     }
@@ -249,7 +277,16 @@
             var list = options && options.flatten ? flattened(this, []) : assigned(this);
             return list.filter(function (n) { return n.nodeType === 1; });
         });
-        method(SP, 'assign', function assign() {});
+        method(SP, 'assign', function assign() {
+            var ids = Array.prototype.map.call(arguments, function (n) {
+                if (n === null || typeof n !== 'object' || (n.nodeType !== 1 && n.nodeType !== 3)) {
+                    throw new TypeError("Failed to execute 'assign' on 'HTMLSlotElement': parameter 1 is not of type 'Element' or 'Text'.");
+                }
+                return S.id(n);
+            });
+            S.call('assign', this, ids.join(' '));
+            if (HOOKS.slots) HOOKS.slots();
+        });
     }
     // The parent in the flat tree, through open and closed roots alike (dom/node_apis.js, what can take the focus):
     // null at the top, `false` for a node that is not in the flat tree.

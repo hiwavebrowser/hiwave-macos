@@ -25,7 +25,7 @@ use tracing::{debug, trace};
 pub struct ShieldInterceptHandler {
     /// Whether blocking is enabled.
     enabled: Arc<AtomicBool>,
-    /// Counter for blocked requests.
+    /// Requests blocked on this view's current page: a committed top-level page starts it again.
     blocked_count: Arc<AtomicU64>,
     /// Per-destination attempted/blocked census.
     census: Arc<ShieldCensus>,
@@ -216,6 +216,9 @@ impl ShieldInterceptHandler {
 
 impl InterceptHandler for ShieldInterceptHandler {
     fn top_level_committed(&self, url: &Url) {
+        // The badge counts the shown page's blocks. Not at the request: a load that fails leaves
+        // the old page shown.
+        self.blocked_count.store(0, Ordering::Relaxed);
         if let Ok(mut site) = self.top_site.write() {
             *site = hiwave_shield::site_of_url(url);
         }
@@ -942,5 +945,22 @@ mod tests {
         assert!(!blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "http://127.0.0.1:8000/"));
         interceptor.top_level_committed(&Url::parse("http://localhost:8000/").unwrap());
         assert!(blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "http://localhost:8000/"));
+    }
+
+    /// The count is the shown page's: only a committed top-level page starts it again, not the
+    /// navigation's request and not an iframe's document.
+    #[test]
+    fn a_committed_page_starts_the_blocked_count_again() {
+        let handler = ShieldInterceptHandler::with_counter(Arc::new(AtomicU64::new(0)));
+        let page = Some("https://news.example/");
+        let ad = test_request_with("https://doubleclick.net/a.js", RequestDestination::Script, page);
+        let _ = handler.intercept(&ad);
+        let _ = handler.intercept(&ad);
+        let _ = handler.intercept(&test_request_with("https://news.example/f", RequestDestination::Iframe, page));
+        let next = Url::parse("https://other.example/").unwrap();
+        let _ = handler.intercept(&test_request_with(next.as_str(), RequestDestination::Document, page));
+        assert_eq!(handler.blocked_count(), 2, "the old page is still shown");
+        handler.top_level_committed(&next);
+        assert_eq!(handler.blocked_count(), 0);
     }
 }

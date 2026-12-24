@@ -270,6 +270,66 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(self.run_window_with([ok], stop=stop), 0)
         self.assertEqual((self.posts[-1][0], self.requeued()), ("pending", ["out-w2.cmd"]))
 
+    def stopped(self, wait_for):
+        """The window phase, stopped by SIGTERM's SystemExit at a moment `wait_for` or the run picks"""
+        import os
+        a, out = self.window_args()
+        q = self.tmp / "q"
+        q.mkdir(exist_ok=True)
+        (self.tmp / "share").mkdir(exist_ok=True)
+        self.fake_machine(self.tmp / "share", q)
+        real, self.smoke.wait_for = self.smoke.wait_for, wait_for
+        self.addCleanup(setattr, self.smoke, "wait_for", real)
+        (q / "out-w.cmd").write_text("this job")
+        os.utime(q / "out-w.cmd", (1000, 1000))
+        build = self.tmp / "build"
+        build.mkdir(exist_ok=True)
+        a.remove_after, self.last_args = [str(build)], a
+        return self.smoke.guarded(self.smoke.window, a), out, build
+
+    def test_a_stop_while_the_window_phase_only_waits_queues_it_again_in_its_place(self):
+        import json
+        def wait_for(cond, what, until, every=30):
+            raise SystemExit("SIGTERM")
+        rc, out, build = self.stopped(wait_for)
+        self.assertEqual((rc, sorted(self.requeued())), (0, ["out-w.cmd", "out-w2.cmd"]))
+        self.assertEqual((self.tmp / "q/out-w2.cmd").stat().st_mtime, 1000)
+        self.assertEqual([s for s, _ in self.posts], ["pending"])
+        self.assertIn("stopped while it waited", self.posts[0][1])
+        self.assertTrue(build.exists())
+        self.assertFalse((self.tmp / "rw.lock").exists())
+        self.assertEqual(json.loads((out / "smoke.json").read_text())["stopped"], 1)
+        (out / "smoke.json").write_text(json.dumps({**json.loads((out / "smoke.json").read_text()), "covered": 1}))   # a dialog after it, then a second stop
+        (self.tmp / "q/out-w2.cmd").rename(self.tmp / "q/out-w3.cmd")
+        self.assertEqual(self.smoke.guarded(self.smoke.window, self.last_args), 0)
+        self.assertEqual(sorted(self.requeued()), ["out-w.cmd", "out-w3.cmd", "out-w4.cmd"])
+        self.assertEqual((self.tmp / "q/out-w4.cmd").stat().st_mtime, 1000)
+
+    def test_a_stop_right_after_the_lock_is_taken_leaves_no_lock(self):
+        lock, real = self.tmp / "rw.lock", self.smoke.timed_holds
+        for error, rc in ((SystemExit("SIGTERM"), 0), (OSError("a bad marker"), 2)):
+            def timed_holds(*a, **k):
+                if lock.exists():
+                    self.seen = True
+                    raise error
+                return False
+            self.seen, self.smoke.timed_holds = False, timed_holds
+            self.addCleanup(setattr, self.smoke, "timed_holds", real)
+            __import__("shutil").rmtree(self.tmp / "out", ignore_errors=True)
+            __import__("shutil").rmtree(self.tmp / "wt", ignore_errors=True)
+            got, _, build = self.stopped(lambda *a, **k: None)
+            self.assertEqual((self.seen, got, lock.exists()), (True, rc, False))
+            self.assertEqual((self.posts[-1][0], build.exists()), ("failure", False) if rc else ("pending", True))
+        self.assertEqual(sorted(self.requeued()), ["out-w.cmd", "out-w2.cmd"])
+
+    def test_a_stop_after_the_checks_began_is_a_failure_as_before(self):
+        real, self.smoke.run_window = self.smoke.run_window, lambda *a: (_ for _ in ()).throw(SystemExit("SIGTERM"))
+        self.addCleanup(setattr, self.smoke, "run_window", real)
+        rc, out, build = self.stopped(lambda *a, **k: None)
+        self.assertEqual((rc, self.posts[-1][0], self.requeued()), (2, "failure", ["out-w.cmd"]))
+        self.assertFalse(build.exists())
+        self.assertFalse((self.tmp / "rw.lock").exists())
+
     def test_a_panic_before_that_dialog_is_a_failure_not_a_wait(self):
         ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
         got = self.run_window_with([ok], stop="another process's window is over the point", app_log="thread 'main' panicked at src/main.rs:1:1")
@@ -916,12 +976,30 @@ class RepairedTests(unittest.TestCase):
         self.assertLessEqual(len(text), 140, text)
         self.assertIn("(#2272, run 3 of 3)", text)
 
+    def test_a_test_program_without_libtest_is_read_too(self):
+        """rustkit-media's media_host prints no list of its failures; the end of a run of 2026-12-23, now with --no-fail-fast."""
+        lib = "     Running unittests src/lib.rs (target/debug/deps/m-1)\ntest a::b ... ok\n\ntest result: ok. 67 passed; 0 failed; 0 ignored; 0 measured\n\n"
+        own = ("     Running tests/media_host.rs (target/debug/deps/media_host-1)\ntest a_seek ... ok\n\nthread 'engine' panicked at media_host.rs:280:9:\npaused\n"
+               "test the_pause ... FAILED\ntest the_end ... ok\n\ntest result: FAILED. 8 passed; 1 failed\nerror: test failed, to rerun pass `-p one --test media_host`\n")
+        end = "error: 1 target failed:\n    `-p one --test media_host`\n"
+        f = self.smoke.failed_tests
+        self.assertEqual(f(lib + own + lib + end, True), ["the_pause"])
+        self.assertEqual(f(lib + own.replace("1 failed\n", "1 failed; 0 ignored\n") + lib + end, True), ["the_pause"])   # its line since #2276
+        self.assertEqual(f(lib + own.replace("; 1 failed", "; 2 failed") + end, True), [])   # a failure it does not name
+        self.assertEqual(f(lib + own + lib, True), [])                                       # cargo's last word is missing
+        self.assertEqual(f(lib + own + end.replace("1 target", "2 targets"), True), [])      # another target crashed
+        self.assertEqual(f(self.log_of(["m::slow"]).split("error: 1")[0] + own + end.replace("1 target", "2 targets"), True), ["m::slow", "the_pause"])
+        self.list.write_text("one the_pause %s #11 3\n" % self.repair)
+        self.fails, self.alone = {"one": lib + own + end}, {"the_pause": [101, 0]}
+        rc, (state, desc) = self.lane()
+        self.assertEqual((rc, len(self.alone_runs())), (0, 2), desc)
+
     def test_the_list_itself_can_be_read(self):
         import re
         rows = [l.split() for l in (REPO / "scripts/gate/repaired_tests.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
         for r in rows:
             self.assertTrue((REPO / "crates" / r[0]).is_dir(), r)
-            self.assertRegex(" ".join(r[1:]), r"^\w+(::\w+)+ [0-9a-f]{40} #\d+( [23])?$")
+            self.assertRegex(" ".join(r[1:]), r"^\w+(::\w+)* [0-9a-f]{40} #\d+( [23])?$")
         self.assertEqual(len({tuple(r[:2]) for r in rows}), len(rows))
 
     def test_the_guards_line_is_still_the_one_the_engine_writes(self):

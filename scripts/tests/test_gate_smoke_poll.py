@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "gate"))
@@ -297,6 +298,37 @@ class Poll(unittest.TestCase):
         own.with_suffix("").unlink()
         self.assertEqual(poll("queued on aftermath in group g1: #11 #13"), [(A, "error", "not checked, queue it by itself: the job of g1 is gone")])
         self.assertEqual([(state, desc[:14]) for _, state, desc in poll("queued on aftermath")], [("error", "smoke job lost")])   # its own check, as before
+
+    def test_a_held_job_waits_for_six_hours_and_is_lost_then(self):
+        """Someone set it aside as .cmd.held (2026-12-24: the poll took a held group for lost after 15 min)."""
+        sp.limits.get = lambda key: 10 ** 9
+        got, q = self.posted(), self.tmp / "q"
+        (q / "done").mkdir()
+        (self.tmp / "groups").mkdir()
+        (self.tmp / "groups/g1.json").write_text(json.dumps({"name": "g1", "members": [{"pr": 11, "kind": "full", "head": A}]}))
+        clock, said = sp.time.time, []
+
+        def poll(desc, hours):
+            got.clear()
+            said.clear()
+            self.statuses[A] = [{"context": sp.CONTEXT, "state": "pending", "description": desc, "updated_at": "2026-12-21T08:00:00Z"}]
+            with mock.patch.object(sp.time, "time", lambda: clock() + hours * 3600), mock.patch.object(sp, "say", said.append):
+                sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0)))
+            return [(state, d[:14]) for _, state, d in got]
+        for job, desc, lost in (("lanes/smk-g1-aaaaaaaa.cmd", "queued on aftermath in group g1: #11 #13", "not checked, q"),
+                                ("smokeg1-aaaaaaaa-w.cmd", "g1, 2 members: 9 tests green in 1m00s; real window queued", "not checked, q"),
+                                (sp.window_name(11, A) + ".cmd", "9 tests green in 1m00s; real window queued", "smoke job lost"),
+                                ("lanes/" + sp.job_name(11, A) + ".cmd", "queued on aftermath", "smoke job lost")):
+            with self.subTest(job):
+                f = q / job
+                f.write_text("")
+                os.utime(f, (0, 0))   # its place in the queue: older than any limit
+                held = f.rename(q / (job + ".held"))
+                self.assertEqual((poll(desc, 0), poll(desc, 5.9)), ([], []))
+                self.assertFalse(any(f.stem in n for n in sp.ours(q)[1]))   # no slot, and its PR is not busy
+                self.assertEqual(poll(desc, 6.1), [("error", lost)])
+                self.assertIn("held by hand for 6.1 h (limit 6)", " ".join(said))
+                held.unlink()
 
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
         sp.limits.get = lambda key: 10 ** 9

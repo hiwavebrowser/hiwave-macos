@@ -35,6 +35,9 @@ MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustki
 # Tests ubuntu cannot judge; the file says why. Reported apart and not counted. Tests under cfg(macos) do not exist
 # there at all. Use <crate>@mac.
 NOT_JUDGED = Path(__file__).with_name("ubuntu_not_judged.txt")
+# A media test that finds no decoder in its build fails with these words (`needs_decoder` in
+# crates/rustkit-engine/src/tests/media_fetch_tests.rs). On ubuntu that is no judgement either, and needs no list.
+NO_DECODER = "NO MEDIA DECODER IN THIS BUILD"
 
 
 def not_judged():
@@ -84,8 +87,10 @@ def item(spec):
     crate, at, where = crate.partition("@")
     if at and where not in ("mac", "linux"):
         die("%s: only @mac or @linux" % spec)
+    if "|" in filt:  # the workflow's separator: the rest of the filter would be lost
+        die("%s: no | in a filter" % spec)
     mac = where == "mac" or (not at and crate in MAC)
-    return mac, {"id": re.sub(r"[^A-Za-z0-9_.-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
+    return mac, {"id": re.sub(r"[^A-Za-z0-9_.@-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
                  "filter": filt}
 
 
@@ -101,10 +106,13 @@ def plan(specs):
             continue
         if same:
             same[0]["filter"] += " " + i["filter"]
-            same[0]["id"] = (same[0]["id"] + "+" + re.sub(r"[^A-Za-z0-9_.-]+", "-", i["filter"]))[:120]
+            same[0]["id"] = (same[0]["id"] + "+" + re.sub(r"[^A-Za-z0-9_.-]+", "-", i["filter"]))
         else:
             suites[name].append(i)
     for name, all_ in suites.items():
+        for s in all_:  # the id names a file and a status: short, and never the same for other filters
+            if len(s["id"]) > 120:
+                s["id"] = s["id"][:111] + "-" + hashlib.sha1(s["filter"].encode()).hexdigest()[:8]
         big = [s for s in all_ if s["crate"] == "rustkit-engine" and not s["filter"]]
         for n, group in enumerate([[s for s in all_ if s not in big]] + [[s] for s in big]):
             if group:
@@ -198,10 +206,16 @@ def listed(text):
     return not_judged().get(crate.group(1), {}) if crate else {}
 
 
+def undecoded(body):
+    """The failed tests of this output whose own panic is NO_DECODER: said by the test's thread, not by another."""
+    return {b.split()[1] for b in re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
+            if re.search(r"(?m)^thread '%s' .*panicked at .*:\n%s: " % (re.escape(b.split()[1]), NO_DECODER), b)}
+
+
 def parse(text):
     """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
     out = []
-    skip = listed(text)
+    known, linux = listed(text), re.search(r"(?m)^##RS os Linux ", text)
     for part in re.split(r"(?m)^##RS commit ", text)[1:]:
         head, _, body = part.partition("\n")
         r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
@@ -211,10 +225,12 @@ def parse(text):
         sums = re.findall(r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", body)
         r["passed"], r["failed"], r["ignored"] = (sum(int(x[i]) for x in sums) for i in range(3))
         r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
+        r["undecoded"] = sorted(undecoded(body) & set(r["names"])) if linux else []
+        skip = {**known, **dict.fromkeys(r["undecoded"], True)}
         # Only when every failure is a named test (101 is cargo's code for that) and every test program that started
         # reported its result: a crash, an abort, a kill or a doctest that does not build beside them is still RED.
         r["unjudged"] = [n for n in r["names"] if n in skip]
-        r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if skip.get(n))
+        r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if known.get(n))
         r["names"] = [n for n in r["names"] if n not in skip]
         started = len(re.findall(r"(?m)^ +(?:Running (?:unittests |tests/|benches/|examples/)|Doc-tests )", body))
         complete = (r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
@@ -249,7 +265,7 @@ def unmatched(text, commit):
     not stand in for another's."""
     filters = re.search(r"(?m)^##RS filter (.*)$", text)
     body = text.partition("##RS commit " + commit)[2].partition("##RS commit ")[0]
-    skip = listed(text)
+    skip = set(listed(text)) | (undecoded(body) if "\n##RS os Linux " in text else set())
     ran = [n for n, rest in re.findall(r"(?m)^test (?!result:)(\S+)(.*)$", body)
            if not rest.endswith("ignored") and "... ignored," not in rest and not (n in skip and rest.endswith("FAILED"))]
     return [f for f in (filters.group(1).split() if filters else []) if not any(f in n for n in ran)]
@@ -274,8 +290,8 @@ def report(name, text, run, want, show):
         for n in r["names"]:
             print("    FAILED " + n)
         if r["unjudged"]:
-            print("    NOT JUDGED: %d tests that also fail on ubuntu on a green develop; use @mac for them" %
-                  len(r["unjudged"]))
+            print("    NOT JUDGED: %d tests ubuntu cannot run (%d for want of a media decoder, %d on the list); use @mac"
+                  " for them" % (len(r["unjudged"]), len(r["undecoded"]), len(r["unjudged"]) - len(r["undecoded"])))
         if r["listed_passes"]:
             print("    LISTED BUT PASSED, take off scripts/ci/%s: %s" % (NOT_JUDGED.name, " ".join(r["listed_passes"])))
         for d in r["detail"][:show]:
@@ -299,7 +315,84 @@ def report(name, text, run, want, show):
     return 0 if verdict(runs[-1]) == "green" else 1
 
 
+def in_words(name, text, run, want):
+    """(did the suite pass at the last commit of `want`?, what became of it there, in a few words)"""
+    runs = parse(text) if text and text.startswith("##RS run %s job %s\n" % (run, name)) else []
+    if [r["commit"] for r in runs] != want:
+        return False, "no result"
+    last, what = runs[-1], verdict(runs[-1])
+    if what == "RED":
+        return False, "%d failed" % len(last["names"]) if last["names"] else "failed"
+    if what == "green" and unmatched(text, want[-1]):
+        return False, "no test judged"
+    return what == "green", what.lower()
+
+
+def judge(folder, linux, mac, run, want):
+    """The line for the name of the run's last job, from the logs of this run: what GitHub shows of it.
+    A suite without a log counts as one that failed."""
+    logs = {}
+    for log in Path(folder).glob("log-*/*.txt"):
+        text = log.read_text(encoding="utf-8", errors="replace")
+        named = re.search(r"\A##RS run \S+ job (\S+)\n", text)
+        logs[named.group(1) if named else log.name] = text
+    bad, good = [], []
+    # A job without `suites` is a request from a script older than 2026-12-22: it is the suite.
+    for name, asked in {s["id"]: s.get("filter") or "" for j in linux + mac for s in j.get("suites") or [j]}.items():
+        text = logs.get(name)
+        if text and asked not in re.findall(r"(?m)^##RS filter (.*)$", text)[:1]:
+            bad.append("%s: ran other tests than asked" % name)
+            continue
+        if text and not report(name, text, run, want, 0):
+            good.append(name)
+            continue
+        ok, what = in_words(name, text, run, want)
+        bad.append("%s: %s" % (name, "red-then-green not proven" if ok else what))
+    line = ("RED " + "; ".join(bad) if bad else "green " + ", ".join(good)) if bad or good else "RED nothing ran"
+    return line if len(line) <= 200 else line[:197] + "..."
+
+
+def status_name(text):
+    """"hosted rustkit-css", "hosted rustkit-css on macOS", "hosted rustkit-css: one two": what this log is of. Other
+    tests or another system never share a name; the order of the filters makes no difference. scripts/gate/group.py knows
+    these statuses by their first word."""
+    system, crate, asked = re.search(r"\A.*\n##RS os (\S+) crate (\S+)\n##RS filter (.*)", text).groups()
+    asked = " ".join(sorted(set(asked.split())))
+    name = "hosted " + crate + (" on macOS" if system == "macOS" else "") + (": " + asked if asked else "")
+    return name if len(name) <= 200 else name[:191] + " " + hashlib.sha1(asked.encode()).hexdigest()[:8]
+
+
+def post(sha, name, text, run, want):
+    """The suite's verdict as a commit status on the commit it is about, where the merge tool sees it. The run's own
+    checks hang on develop's tip, whatever it tested. A later run of the same tests replaces it. Nothing is said of a
+    commit that was not judged: no test ran, or the log is lost or cut short before the build ended."""
+    ok, what = in_words(name, text, run, want)
+    if what.startswith(("no ", "did not run")):
+        return
+    context = status_name(text)
+    # An older run that is read late must not replace a newer one's.
+    newer = [u for u in gh("api", "--paginate", "repos/%s/commits/%s/statuses?per_page=100" % (REPO, sha), "--jq",
+                           ".[]|[.context,.target_url]|@json", fatal=False).splitlines()
+             for c, u in [json.loads(u)] if c == context and int((re.findall(r"/runs/(\d+)", u or "") or [0])[0]) > int(run)]
+    if newer:
+        print("%-34s not posted on %s: a newer run of the same tests has" % (name, sha[:9]))
+        return
+    told = gh("api", "-X", "POST", "repos/%s/statuses/%s" % (REPO, sha), "-f", "state=" + ("success" if ok else "failure"),
+              "-f", "context=" + context, "-f", "description=" + what[:140],
+              "-f", "target_url=https://github.com/%s/actions/runs/%s" % (REPO, run), "--jq", ".state", fatal=False)
+    if not told:
+        print("%-34s its verdict could not be posted on %s" % (name, sha[:9]))
+
+
 def main():
+    if sys.argv[1:2] == ["--judge"]:  # in the workflow: the logs' folder; the rest is the run's own environment
+        e = os.environ
+        line = judge(sys.argv[2], json.loads(e["LINUX"]), json.loads(e["MAC"]), e["GITHUB_RUN_ID"],
+                     [c for c in (e["RED"], e["SHA"]) if c])
+        with open(e["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write("line=%s\n" % line)
+        print(line)
+        return 0
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("target", nargs="?")
     p.add_argument("suites", nargs="*")
@@ -370,7 +463,7 @@ def main():
     while True:
         jobs = [j for line in gh("api", "--paginate", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
                                  "--jq", ".jobs[]|[.name,.status,.conclusion,.id]|@json").splitlines()
-                for j in [json.loads(line)] if not j[0].startswith("seed") and j[2] != "skipped"]
+                for j in [json.loads(line)] if not j[0].startswith(("seed", "judge", "VERDICT")) and j[2] != "skipped"]
         if jobs and all(j[1] == "completed" and j[3] not in again for j in jobs):
             new = set() if again else start_again(run, jobs)
             if new == set():
@@ -397,6 +490,7 @@ def main():
             worst = 2
         elif name in logs:
             worst = max(worst, report(name, logs[name], run, want, a.show))
+            post(want[-1], name, logs[name], run, want)
         else:
             print("%-34s %s" % (name, "NO MACHINE: it never started" if job_of.get(name) in unserved
                                 else "DID NOT RUN (see the run)"))
@@ -407,7 +501,8 @@ def main():
         worst = 2
     # With --attach the suites asked for are not known here.
     lost = [j[0] for j in jobs if j[2] != "success" and j[0] not in unserved]
-    if lost or len(list(out.glob("log-*"))) < len(jobs) - len(unserved):
+    folders = {d.name for d in out.glob("log-*")} - {"log-judge", "log-verdict"}  # those two hold no suite's log
+    if lost or len(folders) < len(jobs) - len(unserved):
         print("NO RESULT from every job: %s" % (", ".join(lost) or "a log is missing"))
         worst = 2
     print("logs: %s" % out)
