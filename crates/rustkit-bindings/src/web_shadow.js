@@ -251,6 +251,17 @@
         });
         method(SP, 'assign', function assign() {});
     }
+    // The parent in the flat tree, through open and closed roots alike (dom/node_apis.js, what can take the focus):
+    // null at the top, `false` for a node that is not in the flat tree.
+    __rk.flatParent = function (n) {
+        var p = n.parentNode;
+        if (!p) return hostOf(n);
+        if (p.nodeType === 1) {
+            if (S.call('root', p) !== null) return S.node('slot', n) || false;
+            if (p.localName === 'slot' && inShadowTree(p) && assigned(p).length) return false;
+        }
+        return p;
+    };
     // Element.assignedSlot and Text.assignedSlot: only through an open shadow root.
     function assignedSlot() {
         var slot = S.node('slot', this);

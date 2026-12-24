@@ -729,6 +729,15 @@ class Batch150Nits(unittest.TestCase):
             self.assertEqual(Path(first.split()[2]).resolve(), Path(d).resolve())   # the cwd checkout, not the tool's
             self.assertIn("no test files", r.stdout)
 
+    def test_a_test262_gain_is_not_called_a_new_failure(self):
+        out = "head vs expectations.txt (9 listed): not passing and not listed %d; listed but passing %d\nT262 RED: new failures standing %d"
+        gain = stages.t262_reason(out % (0, 1, 0))
+        self.assertIn("passes now", gain)
+        self.assertNotIn("new failure", gain)
+        self.assertEqual(stages.t262_reason(out % (0, 0, 2)), "a new failure stands after reruns")
+        self.assertIn("not in expectations.txt", stages.t262_reason(out % (3, 0, 0)))
+        self.assertIn("did not finish", stages.t262_reason("Traceback"))
+
     def test_the_linux_wait_is_its_own_column(self):
         with tempfile.TemporaryDirectory() as d:
             ctx = runner.Ctx(cfg(), Store(Path(d) / "store"), Path(d) / "run", dry=True)

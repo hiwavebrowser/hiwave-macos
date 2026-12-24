@@ -32,7 +32,7 @@ CONTEXT = "aftermath-smoke"
 CAP = int(os.environ.get("SMOKE_POLL_CAP", "2"))              # smoke lane jobs queued or running at once
 PREFIX = "smk-pr"
 JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only; other smk-* jobs are not ours
-WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
+WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w\d*$")   # smoke.py's window phase (serial queue), any smoke's
 LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
 
 
@@ -151,7 +151,7 @@ def ours(q: Path) -> tuple[dict, set]:
     for f in (q / "lanes" / "running").glob(PREFIX + "*.cmd"):
         if JOB.match(f.name[:-4]) and alive(f.with_suffix(".pid")):
             running.add(f.name[:-4])
-    for f in q.glob("smoke*-w.cmd"):   # the serial runner runs a job in place and moves it to done/ after EXIT
+    for f in q.glob("smoke*-w*.cmd"):   # the serial runner runs a job in place and moves it to done/ after EXIT
         if WINDOW.match(f.name[:-4]):
             running.add(f.name[:-4])
     return waiting, running
@@ -236,7 +236,7 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         if not st or st.get("state") != "pending":
             continue
         name, w = job_name(p["number"], p["sha"]), window_name(p["number"], p["sha"])
-        if name in running or w in running or any(f.name == name + ".cmd" for f in waiting.get(p["number"], [])):
+        if name in running or any(re.fullmatch(re.escape(w) + r"\d*", r) for r in running) or any(f.name == name + ".cmd" for f in waiting.get(p["number"], [])):
             continue
         if not (q / "done" / (name + ".log")).exists():
             continue   # not this poller's job

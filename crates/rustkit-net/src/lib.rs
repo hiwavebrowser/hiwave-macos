@@ -2490,7 +2490,7 @@ mod cache_hit_checks_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let url = Url::parse(&format!("{}/kept.css", server.uri())).unwrap();
             for from_cache in [false, true] {
-                assert_eq!(loader.fetch(Request::get(url.clone())).await.unwrap().from_cache, from_cache);
+                assert_eq!(loader.fetch(Request::unprompted(url.clone())).await.unwrap().from_cache, from_cache);
             }
         });
     }

@@ -384,6 +384,9 @@ mod script_error_detail;
 #[path = "tests/window_error_event_tests.rs"]
 mod window_error_event_tests;
 #[cfg(test)]
+#[path = "tests/focus_shown_tests.rs"]
+mod focus_shown_tests;
+#[cfg(test)]
 #[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
 #[cfg(test)]
