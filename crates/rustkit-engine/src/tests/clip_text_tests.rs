@@ -12,7 +12,8 @@ fn commands(css: &str, body: &str) -> Vec<DisplayCommand> {
     let html = format!("<!doctype html><style>body{{margin:0}}{css}</style><body>{body}</body>");
     let document = Document::parse_html(&html).expect("parse");
     let mut root = engine.build_layout_from_document(&document, &[]);
-    root.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 600.0), ..Default::default() });
+    // The page starts at the containing block's bottom edge: height 0 puts it at the top.
+    root.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 0.0), ..Default::default() });
     DisplayList::build(&root).commands.iter().cloned().collect()
 }
 
