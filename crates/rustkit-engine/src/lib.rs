@@ -1548,6 +1548,9 @@ mod grid_flexible_row_tests;
 #[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_flow_tests.rs"]
+mod flex_flow_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_block_axis_align_tests.rs"]
 mod grid_block_axis_align_tests;
 #[cfg(all(test, feature = "headless"))]
