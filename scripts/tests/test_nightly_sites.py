@@ -32,14 +32,33 @@ def har(body, status=200, url="https://a.example/"):
 
 
 class Loads(unittest.TestCase):
-    def capture(self, res, code=0, frac=0.5, text="", body="<p>hi</p>"):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ns.board, "run_json", lambda *a, **k: (res, "exit -11, no JSON" if res is None else None, code)), \
+    def capture(self, res, code=0, frac=0.5, text="", body="<p>hi</p>", scripts=(), chrome=CHROME):
+        def run_json(cmd, **_):
+            self.cmd = cmd
+            return res, "exit -11, no JSON" if res is None else None, code
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ns.board, "run_json", run_json), \
                 mock.patch.object(ns.board, "non_background_fraction", lambda p: frac), \
                 mock.patch.object(ns.board, "rustkit_viewport_text", lambda *a: text):
             for f in ("f.ppm", "dl.json"):
                 (Path(d) / f).write_bytes(b"x")
             (Path(d) / "h.har").write_text(har(body))
-            return ns.hiwave(Path("bin"), "https://a.example/", Path(d), CHROME)
+            (Path(d) / "scripts.json").write_text(json.dumps({"scripts": list(scripts)}))
+            return ns.hiwave(Path("bin"), "https://a.example/", Path(d), chrome)
+
+    def test_a_capture_runs_with_the_apps_settings(self):
+        self.capture({"status": "ok"})
+        for flag in ("--post-load-live", "--interrupt-scripts", "--shield"):
+            self.assertIn(flag, self.cmd)
+        self.assertEqual(self.cmd[self.cmd.index("--script-budget-ms") + 1], str(ns.board.app_budget_ms()))
+
+    def test_a_page_whose_scripts_the_budget_refused_is_not_scored(self):
+        ran, cut = {"outcome": "ran", "detail": None}, {"outcome": "over_budget", "detail": None}
+        large = {"outcome": "skipped", "detail": "too large to run inside the script budget"}
+        chrome = {**CHROME, "words": {"hello"}}
+        whole = self.capture({"status": "ok"}, text="hello", scripts=[ran, {"outcome": "skipped", "detail": "nomodule"}], chrome=chrome)
+        self.assertEqual((whole["refused"], whole["readable"]), (0, True))
+        part = self.capture({"status": "ok"}, text="hello", scripts=[ran, cut, large], chrome=chrome)
+        self.assertEqual((part["loads"], part["refused"], "readable" in part), (True, 2, False))
 
     def test_a_drawn_page_loads_and_a_blank_one_does_not(self):
         self.assertTrue(self.capture({"status": "ok"})["loads"])
@@ -157,16 +176,22 @@ class Report(unittest.TestCase):
         self.assertIn("- 2 b.example: blank; no error logged", text)
         self.assertIn("**Not measured: 1 sites** (d.example: time limit)", text)
         self.assertNotIn("c.example", text)
+        self.assertIn("Scripts refused by the budget (first screen not scored): none.", text)
+        rows[0]["hiwave"] = {**OK, "refused": 17}
+        text = ns.report("2026-12-21", rows, tk, self.INFO)
+        self.assertIn("Scripts refused by the budget (first screen not scored): a.example 17.", text)
+        self.assertIn("Chrome's words | 0 of 0 |", text)
 
     def test_the_baseline_is_the_first_full_pass_and_does_not_move(self):
         with tempfile.TemporaryDirectory() as d:
             h = Path(d) / "history.jsonl"
-            row = lambda part, n, full=True: json.dumps({"date": "2026-12-%02d" % n, "part": part, "full": full, "sites": 100, "chrome": 80, "hiwave": 60, "crashes": 0})  # noqa: E731
-            h.write_text("\n".join([row(9, 10, False)] + [row(k, 11 + k) for k in range(9)]) + "\n")   # a trial does not count
+            row = lambda part, n, full=True, settings="app": json.dumps({"settings": settings, "date": "2026-12-%02d" % n, "part": part, "full": full, "sites": 100, "chrome": 80, "hiwave": 60, "crashes": 0})  # noqa: E731
+            h.write_text("\n".join([row(9, 9, settings=None), row(9, 10, False)] + [row(k, 11 + k) for k in range(9)]) + "\n")   # a trial does not count
             self.assertIn("9 of 10 parts", ns.baseline_line(Path(d)))
             with open(h, "a") as f:
                 f.write(row(9, 20) + "\n")
-            want = "Baseline (first full pass, 2026-12-11 to 2026-12-20): HiWave 600 of the 800 sites Chrome loads."
+            want = "Measured with the app's settings since 2026-12-10; a jump from the nights before is the settings, not the browser. " \
+                "Baseline (first full pass, 2026-12-11 to 2026-12-20): HiWave 600 of the 800 sites Chrome loads."
             self.assertEqual(ns.baseline_line(Path(d)), want)
             with open(h, "a") as f:
                 f.write(row(0, 21).replace("60", "79") + "\n")

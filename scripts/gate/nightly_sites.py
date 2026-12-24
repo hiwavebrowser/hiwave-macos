@@ -15,8 +15,9 @@ has popular and rare sites and ten nights cover the list. A site counts when Chr
 no HTTP error, no challenge page, a frame that is not blank. HiWave loads it on the same terms; a challenge or an HTTP
 error is "blocked", not loaded, whatever the status says. A miss is tried again once. WORSE is measured, not remembered:
 what HiWave misses twice is run with last night's binary too. A site or task that breaks the harness costs only itself.
-The first full pass (each of the ten parts once, both browsers on the same night) is the baseline, <state dir>/nightly/
-baseline.json. The 12-04 run used another harness and site set: its rates are history, never set beside these.
+HiWave runs with the app's settings (app_flags). A site where the script budget refused scripts is named in the report,
+and its first screen is not scored. The first full pass (each of the ten parts once, both browsers on the same night)
+with these settings is the baseline, <state dir>/nightly/baseline-app.json; nights before them do not count for it. The 12-04 run used another harness and site set: its rates are history, never set beside these.
 Results: <state dir>/nightly/<date>/, nightly-latest.md.
 """
 from __future__ import annotations
@@ -160,13 +161,28 @@ def cause(res: dict, scripts: Path, why: str | None) -> str:
     return "blank; no error logged"
 
 
+def app_flags() -> list[str]:
+    """What the app does and a capture leaves out by default: its script budget with the stop at its end, and requests
+    a page makes after its load. With a capture's own 5 s, microsoft.com lost 17 to 209 scripts and its header."""
+    return ["--post-load-live", "--interrupt-scripts", "--script-budget-ms", str(board.app_budget_ms())]
+
+
+def refused(scripts: Path) -> int:
+    """How many scripts the budget stopped or never let start, from a --dump-scripts file."""
+    try:
+        rows = json.loads(scripts.read_text(errors="replace"))["scripts"]
+    except (OSError, ValueError, KeyError):
+        return 0
+    return sum(r.get("outcome") == "over_budget" or "script budget" in str(r.get("detail") or "") for r in rows)
+
+
 def hiwave(binary: Path, url: str, d: Path, chrome: dict) -> dict:
     """One capture as the app loads a page (shield on, 3 s of live turns, the page's own navigations followed)."""
     d.mkdir(parents=True, exist_ok=True)
     frame, dl, scripts = d / "f.ppm", d / "dl.json", d / "scripts.json"
     t0 = time.time()
     res, err, code = board.run_json(
-        [str(binary), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "40000", "--live-ms", "3000", "--shield",
+        [str(binary), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "40000", "--live-ms", "3000", "--shield", *app_flags(),
          "--follow-script-navigation", "3", "--event-summary", "--dump-frame", str(frame), "--dump-display-list", str(dl),
          "--dump-scripts", str(scripts), "--dump-har", str(d / "h.har")], timeout=60)
     res = res or {"status": "timeout" if "killed" in (err or "") else "crash", "error": err}
@@ -175,7 +191,8 @@ def hiwave(binary: Path, url: str, d: Path, chrome: dict) -> dict:
     gate = gated(d / "h.har", text) if res["status"] == "ok" else None
     loads = bool(loads and not http_error(res) and not gate)
     out = {"loads": loads, "blocked": bool(gate or http_error(res)), "status": "crash" if is_crash(res) else res["status"], "exit": code, "s": round(time.time() - t0, 1)}
-    if loads and chrome["words"]:
+    out["refused"] = refused(scripts)
+    if loads and chrome["words"] and not out["refused"]:   # a page without some of its scripts is no picture of the site
         got = board.words(text)
         out["readable"] = len(chrome["words"] & got) / len(chrome["words"]) >= board.READABLE_MIN
     if not loads:
@@ -293,6 +310,9 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
          "| sites that crashed it (first or second try) | %d | |" % len(crash),
          "| worse than last night's binary | %s | |" % ("%d sites, %d tasks" % (len(worse), len(tworse)) if info["prev"] else "no earlier binary to compare"), "",
          "Part %d of %d of the list. Binary: %s; last night's %s. %d min." % (info["part"], PARTS, info["bin"], info["prev"] or "none", info["min"]), ""]
+    cut = [s for s in sites if s["hiwave"].get("refused")]
+    L += ["Scripts refused by the budget (first screen not scored): %s." % (
+        ", ".join("%s %d" % (s["site"], s["hiwave"]["refused"]) for s in cut) or "none"), ""]
     lost = [s for s in rows if "hiwave" not in s]
     if lost:
         L += ["**Not measured: %d sites** (%s)." % (len(lost), ", ".join("%s: %s" % (s["site"], s.get("skipped") or s.get("error")) for s in lost[:12])
@@ -331,15 +351,18 @@ def full_pass(rows: list[dict]) -> dict | None:
 
 def baseline_line(home: Path) -> str:
     """The report's line on the baseline; writes baseline.json the night the first full pass completes."""
-    bp, hist = home / "baseline.json", home / "history.jsonl"
+    bp, hist = home / "baseline-app.json", home / "history.jsonl"
     rows = [json.loads(l) for l in hist.read_text().splitlines()] if hist.exists() else []
+    rows = [r for r in rows if r.get("settings") == "app"]
+    since = "Measured with the app's settings since %s; a jump from the nights before is the settings, not the browser. " % (
+        rows[0]["date"] if rows else "tonight")
     if not bp.exists():
         b = full_pass(rows)
         if b is None:
-            return "Baseline: not set; %d of %d parts have run." % (len({r["part"] for r in rows if r.get("full")}), PARTS)
+            return since + "Baseline: not set; %d of %d parts have run." % (len({r["part"] for r in rows if r.get("full")}), PARTS)
         bp.write_text(json.dumps(b, indent=1))
     b = json.loads(bp.read_text())
-    return "Baseline (first full pass, %s to %s): HiWave %d of the %d sites Chrome loads." % (*b["nights"], b["hiwave"], b["chrome"])
+    return since + "Baseline (first full pass, %s to %s): HiWave %d of the %d sites Chrome loads." % (*b["nights"], b["hiwave"], b["chrome"])
 
 
 def run(a) -> int:
@@ -375,7 +398,7 @@ def run(a) -> int:
         sites = [s for s in got if "hiwave" in s]
         real = [s for s in sites if s["chrome"]]
         with open(home / "history.jsonl", "a") as f:
-            f.write(json.dumps({"date": date, "full": len(sites) >= 0.9 * len(tonight(rows, part)), "part": part, "bin": info["bin"], "sites": len(sites),
+            f.write(json.dumps({"date": date, "settings": "app", "full": len(sites) >= 0.9 * len(tonight(rows, part)), "part": part, "bin": info["bin"], "sites": len(sites),
                                 "chrome": len(real), "hiwave": sum(s["hiwave"]["loads"] for s in real), "crashes": sum(bool(s["crashes"]) for s in sites),
                                 "tasks": len(tk), "tasks_pass": sum(t["hiwave"].get("pass") is True for t in tk)}) + "\n")
         print(write(out, home, date, got, tk, info, t0))
