@@ -42,7 +42,9 @@ ROWS = {
     "back": ("the Back button", None),
     "forward": ("the Forward button", None),
     "script_back": ("history.back() from a timer; the page was never touched", (False, False)),
+    "frame_click": ("a timer sets location 6.5 s after a real click inside a frame of another origin only", None),
 }
+
 
 class Site:
     """alpha.html and bravo.html on two ports. What a page does is set here, not in its address: the address bar stays short."""
@@ -77,6 +79,9 @@ class Site:
                         elif name == "slow.css":
                             time.sleep(CSS_MS / 1000)
                             body, ctype = b"a{letter-spacing:1px}", "text/css"
+                        elif name == "frame":       # on the page's own colour; it tells when it is pressed
+                            body, ctype = (b"<!doctype html><body style='background:rgb(%d,%d,%d)'><script>addEventListener('mousedown',"
+                                           b"function(){fetch('/frame_pressed')})</script>" % agree.PAGES["alpha"]), "text/html"
                         elif name == "go":
                             body, ctype = b"1" if q.get("k") in srv.released else b"0", "text/plain"
                         else:
@@ -119,7 +124,8 @@ class Site:
                "go": "var go=0,iv=setInterval(function(){if(go){clearInterval(iv);%s;return}fetch('/go?k=%s').then(function(r){return r.text()})"
                      ".then(function(t){go=t=='1'})},100);" % (act, name)}.get(p.get("on"), "")
         body = "<a href='%s' style='position:fixed;inset:0;color:#fff;text-decoration:none'>%s</a>" % (p["link"], name.upper()) \
-            if p.get("link") else "<div style='position:fixed;inset:0;color:#fff'>%s</div>" % name.upper()
+            if p.get("link") else "<iframe src='%s' style='position:fixed;left:30%%;top:30%%;width:60%%;height:60%%;border:0'></iframe>" % p["frame"] \
+            if p.get("frame") else "<div style='position:fixed;inset:0;color:#fff'>%s</div>" % name.upper()
         return ("<!doctype html><html><head><title>-</title><script>fetch('/start?k=%s&n=%d&t='+Date.now(),{keepalive:true})</script>%s%s"
                 "<style>html,body{margin:0;height:100%%;background:rgb(%d,%d,%d);font:bold 90px Arial}</style></head><body>%s"
                 "<script>%s%s</script></body></html>"
@@ -166,6 +172,9 @@ class Hold(agree.Agree):
             s.pages["alpha"] = {"on": "go", "act": set_b}
             wait = {"timer": None, "timer_old_click": 6.5, "timer_fresh_click": 0.3}[row]
             do = go("alpha") if wait is None else (lambda: (self.click_page(), time.sleep(wait), s.released.add("alpha")))
+        elif row == "frame_click":
+            s.pages["alpha"] = {"on": "go", "act": set_b, "frame": s.url("frame", "port")}
+            do = lambda: (self.click_page(), time.sleep(6.5), s.released.add("alpha"))  # noqa: E731
         elif row == "link":
             s.pages["alpha"] = {"link": B}
             do = self.click_page
@@ -273,6 +282,8 @@ class Hold(agree.Agree):
             said = left[-1] if left else {}
             if any(x is not None and said.get(k) != str(x).lower() for k, x in zip(("active", "been"), want)):
                 out["says"] = "not set up: the old page's activation was %s" % out["old_page_said"]
+        if row == "frame_click" and not (self.site.seen("frame_pressed") and out["old_page_said"] and out["old_page_said"]["since"] == "-1"):
+            out["says"] = "not set up: the press was not in the frame alone"
         keep = {r["file"] for i, r in enumerate(rows) if i == 0 or r["page"] != rows[i - 1]["page"] or r["addr"] != rows[i - 1]["addr"]}
         for _, p in shots:
             if p.name not in keep:
