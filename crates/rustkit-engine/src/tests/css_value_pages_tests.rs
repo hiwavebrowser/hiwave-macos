@@ -61,3 +61,9 @@ fn line_height_unset_inherits_and_needs_a_viewport_for_vw() {
         .expect("script");
     assert_eq!(read, "String(\"33px,normal\")");
 }
+
+/// `<a>` without `href`, `background-clip` in the shorthand, the text fill.
+#[test]
+fn css_text_paint_matches_chromium() {
+    assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_text_paint_cases.json"));
+}
