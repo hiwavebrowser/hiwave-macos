@@ -747,7 +747,11 @@ impl Node {
             }
 
             // Remove from parent's children
-            parent.children.borrow_mut().retain(|c| !Rc::ptr_eq(c, self));
+            parent.children.borrow_mut().retain(|c| {
+                #[cfg(test)]
+                CHILD_VISITS.with(|v| v.set(v.get() + 1));
+                !Rc::ptr_eq(c, self)
+            });
 
             // Clear our parent reference
             *self.parent.borrow_mut() = None;
@@ -764,7 +768,11 @@ impl Node {
         note_form_tree_change(&new_child);
         // Find the index of the reference node
         let mut children = self.children.borrow_mut();
-        let ref_idx = children.iter().position(|c| Rc::ptr_eq(c, &reference));
+        let ref_idx = children.iter().position(|c| {
+                #[cfg(test)]
+                CHILD_VISITS.with(|v| v.set(v.get() + 1));
+                Rc::ptr_eq(c, &reference)
+        });
 
         if let Some(idx) = ref_idx {
             self.end_sheet();
@@ -2266,8 +2274,12 @@ mod windows_parser_pins {
 thread_local! {
     /// #1488: how many id-table entries data writes visited (`Document::replace_node_data`).
     static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
+    /// Children looked at to find one of them.
+    static CHILD_VISITS: Cell<u64> = const { Cell::new(0) };
 }
 
+#[cfg(test)]
+mod child_visit_tests;
 #[cfg(test)]
 mod form_encoding_tests;
 #[cfg(test)]
