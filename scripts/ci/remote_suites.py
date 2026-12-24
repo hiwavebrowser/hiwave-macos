@@ -87,7 +87,7 @@ def item(spec):
     if "|" in filt:  # the workflow's separator: the rest of the filter would be lost
         die("%s: no | in a filter" % spec)
     mac = where == "mac" or (not at and crate in MAC)
-    return mac, {"id": re.sub(r"[^A-Za-z0-9_.-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
+    return mac, {"id": re.sub(r"[^A-Za-z0-9_.@-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
                  "filter": filt}
 
 
@@ -341,13 +341,24 @@ def judge(folder, linux, mac, run, want):
     return line if len(line) <= 200 else line[:197] + "..."
 
 
-def post(sha, name, ok, what, run):
+def status_name(text):
+    """"hosted rustkit-css", "hosted rustkit-css on macOS", "hosted rustkit-css: one two": what this log is of. Other
+    tests or another system never share a name; the order of the filters makes no difference. scripts/gate/group.py knows
+    these statuses by their first word."""
+    system, crate, asked = re.search(r"\A.*\n##RS os (\S+) crate (\S+)\n##RS filter (.*)", text).groups()
+    asked = " ".join(sorted(set(asked.split())))
+    name = "hosted " + crate + (" on macOS" if system == "macOS" else "") + (": " + asked if asked else "")
+    return name if len(name) <= 200 else name[:191] + " " + hashlib.sha1(asked.encode()).hexdigest()[:8]
+
+
+def post(sha, name, text, run, want):
     """The suite's verdict as a commit status on the commit it is about, where the merge tool sees it. The run's own
-    checks hang on develop's tip, whatever it tested. A later run of the same suite and filter replaces it. A call that
-    ran no test says nothing of the commit."""
-    if "no test" in what:
+    checks hang on develop's tip, whatever it tested. A later run of the same tests replaces it. Nothing is said of a
+    commit that was not judged: no test ran, or the log is lost or cut short before the build ended."""
+    ok, what = in_words(name, text, run, want)
+    if what.startswith(("no ", "did not run")):
         return
-    context = ("hosted " + name)[:200]
+    context = status_name(text)
     # An older run that is read late must not replace a newer one's.
     newer = [u for u in gh("api", "--paginate", "repos/%s/commits/%s/statuses?per_page=100" % (REPO, sha), "--jq",
                            ".[]|[.context,.target_url]|@json", fatal=False).splitlines()
@@ -468,12 +479,10 @@ def main():
             worst = 2
         elif name in logs:
             worst = max(worst, report(name, logs[name], run, want, a.show))
-            post(want[-1], name, *in_words(name, logs[name], run, want), run)
+            post(want[-1], name, logs[name], run, want)
         else:
             print("%-34s %s" % (name, "NO MACHINE: it never started" if job_of.get(name) in unserved
                                 else "DID NOT RUN (see the run)"))
-            if job_of.get(name) not in unserved:
-                post(want[-1], name, False, "did not run", run)
             worst = 2
     if unserved:
         print("NO MACHINE for %s: GitHub had none free. Not a failure and not a pass: run it later or on aftermath" %

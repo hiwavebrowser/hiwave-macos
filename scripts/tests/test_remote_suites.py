@@ -378,8 +378,22 @@ class RemoteSuites(unittest.TestCase):
         logs = {css: log((HEAD, []), job=css, crate=css), js: log((HEAD, ["a"]), job=js, crate=js)}
         code, text = self.run_main(["b", css, js, text_], logs)
         self.assertEqual(code, 2, text)
-        self.assertEqual(self.posted, {("hosted " + css, HEAD): ("success", "green"), ("hosted " + js, HEAD): ("failure", "1 failed"),
-                                       ("hosted " + text_, HEAD): ("failure", "did not run")})
+        # The third log is lost, by the job or on the way here: nobody judged that suite, so nothing is said of it.
+        self.assertEqual(self.posted, {("hosted " + css, HEAD): ("success", "green"), ("hosted " + js, HEAD): ("failure", "1 failed")})
+        for cut, said in (("##RS build", {}), ("test result", {("hosted " + css, HEAD): ("failure", "timed out")})):
+            body = logs[css]
+            self.assertEqual(self.run_main(["b", css], {css: body[:body.index(cut)]})[0], 2)
+            self.assertEqual(self.posted, said)
+
+    def test_a_status_names_the_tests_and_the_system(self):
+        name = lambda f="", system="Linux": rs.status_name(log((HEAD, []), filters=f, system=system))  # noqa: E731
+        self.assertEqual([name(), name("mac"), name("", "macOS"), name("b a"), name("a b")],
+                         ["hosted rustkit-css", "hosted rustkit-css: mac", "hosted rustkit-css on macOS",
+                          "hosted rustkit-css: a b", "hosted rustkit-css: a b"])
+        long = [name("a" * 250 + x) for x in "cd"]
+        self.assertEqual((len(set(long)), max(map(len, long))), (2, 200))
+        ids = [s["id"] for jobs in rs.plan(["rustkit-css@mac", "rustkit-css:mac"]).values() for j in jobs for s in j["suites"]]
+        self.assertEqual(len(set(ids)), 2)
 
     def test_a_lost_log_is_noticed_when_the_suites_asked_for_are_not_known(self):
         named = "remote-suites x sha=%s red=" % HEAD
@@ -407,7 +421,7 @@ class RemoteSuites(unittest.TestCase):
             job = "rustkit-css-mine"
             self.run_main(["b", "rustkit-css:mine", "--red", "red-rev"],
                           {job: log((RED, old), (HEAD, []), job=job, filters="mine", ran=("mine",))})
-            self.assertEqual(self.posted, {("hosted " + job, HEAD): ("success", "green")})
+            self.assertEqual(self.posted, {("hosted rustkit-css: mine", HEAD): ("success", "green")})
 
     def test_a_call_that_judged_no_test_or_got_no_machine_posts_nothing(self):
         job = "rustkit-css-mine"

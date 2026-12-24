@@ -4,6 +4,7 @@
     group.py cut g7 2152 2157 2272:test [--window --queue --post]     run from the tools checkout on the build machine
     group.py cut g8 2174 2199 --on g7 ...                    test it on develop plus g7, which waits, runs or is green and not merged yet
     group.py cut g8 2295 2296 --share PATH [--share PATH]    these two or more members may change this file; the group's file and statuses say who does
+    group.py cut g9 2290 2301 --hosted-red-ok "2290=REASON"    a suite is red on a hosted machine there (Linux's fonts, say); the group's file keeps the reason
     group.py back g7 [--post]                                its job is gone (killed): give the members their own checks back
 
 `cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches (but see `exempt` and --share);
@@ -42,6 +43,7 @@ KINDS = ("full", "squash", "test")   # for the merge tool: squash lands as one c
 AGAIN_S = 10   # before a green status that GitHub did not take is sent again
 TESTS = re.compile(r"(^|/)tests?/|_tests?\.(rs|py)$|(^|/)test_[^/]*\.py$|^docs/")   # all that a PR:test may change
 NEED = ["script-guards (%d)" % i for i in range(4)] + ["f1-test-compile"]
+HOSTED = "hosted "   # how the names of remote_suites.py's statuses begin
 FIELDS = """state isDraft isCrossRepository baseRefName headRefOid labels(first:50){nodes{name}} reviews(last:100){nodes{author{login} state body}} commits(last:1){nodes{commit{statusCheckRollup{
  contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}"""
 
@@ -68,8 +70,16 @@ def our_r2(p: dict) -> str:
     return "R2 FAIL at this head" if any("FAIL" in l for l in said) else "" if said else "no R2 PASS at this head"
 
 
-def unfinished(p: dict, kind: str) -> str:
-    """Why this PR may not be in a group ("" when it may): the merge tool's own conditions, less the check itself."""
+def hosted_red(p: dict) -> list[str]:
+    """The suites that scripts/ci/remote_suites.py found red on Linux or a hosted Mac at this head (its statuses are "hosted <suite>")."""
+    roll = (p["commits"]["nodes"][0]["commit"] or {}).get("statusCheckRollup") or {"contexts": {"nodes": []}}
+    return sorted(c["context"][len(HOSTED):] for c in roll["contexts"]["nodes"]
+                  if (c.get("context") or "").startswith(HOSTED) and c.get("state") in ("FAILURE", "ERROR"))
+
+
+def unfinished(p: dict, kind: str, word: str = "") -> str:
+    """Why this PR may not be in a group ("" when it may): the merge tool's own conditions, less the check itself. word: why
+    a red hosted suite does not matter (--hosted-red-ok); the group's own run judges the same suites."""
     labels = {l["name"] for l in p["labels"]["nodes"]}
     roll = (p["commits"]["nodes"][0]["commit"] or {}).get("statusCheckRollup") or {"contexts": {"nodes": [], "pageInfo": {}}}
     if p["state"] != "OPEN" or p["isDraft"] or p["baseRefName"] != "develop" or p["isCrossRepository"]:
@@ -84,13 +94,16 @@ def unfinished(p: dict, kind: str) -> str:
     by = {}
     for c in roll["contexts"]["nodes"]:
         name = c.get("name") or c.get("context")
-        if not name.startswith("draft:"):   # a draft's placeholder; the real checks have their own names
+        # not "draft:", a draft's placeholder (the real checks have their own names); "hosted" ones are looked at below
+        if not name.startswith(("draft:", HOSTED)):
             by.setdefault(name, set()).add(c.get("conclusion") or c.get("state") or "PENDING")
     if "SUCCESS" in by.pop(smoke.CONTEXT, set()):
         return "has a green check already"
     by = {n: (v - {"SKIPPED", "CANCELLED"} or v) for n, v in by.items()}
     open_ = sorted(n for n, v in by.items() if v - {"SUCCESS", "NEUTRAL", "SKIPPED"}) + [n for n in NEED if "SUCCESS" not in by.get(n, set())]
-    return "CI not green: %s" % ", ".join(dict.fromkeys(open_)) if open_ else ""
+    if open_:
+        return "CI not green: %s" % ", ".join(dict.fromkeys(open_))
+    return "red on a hosted machine: %s (--hosted-red-ok PR=REASON takes it)" % ", ".join(hosted_red(p)) if hosted_red(p) and not word else ""
 
 
 def ask(prs: list[int]) -> dict:
@@ -169,7 +182,7 @@ def choose(wt: Path, base: str, members: list[dict], state: dict, share: list = 
     for m in members:
         p = state[m["pr"]]
         head = p["headRefOid"]
-        why = "its head moved to %s" % head[:8] if m.get("head") not in (None, head) else unfinished(p, m["kind"])
+        why = "its head moved to %s" % head[:8] if m.get("head") not in (None, head) else unfinished(p, m["kind"], m.get("hosted_red_ok", ""))
         if not why:
             smoke.git(wt, "fetch", "-q", "origin", "pull/%d/head" % m["pr"])
             if smoke.git(wt, "rev-parse", "FETCH_HEAD") != head:
@@ -368,6 +381,13 @@ def cut(a) -> int:
     if odd:
         print("%s: a member is PR, or PR:%s" % (odd[0], ", PR:".join(KINDS)))
         return 2
+    for said in a.hosted_red_ok:
+        n, _, reason = said.partition("=")
+        mine = [m for m in members if str(m["pr"]) == n]
+        if not mine or not reason.strip():
+            print("%s: PR=REASON, for a PR of this group" % said)
+            return 2
+        mine[0]["hosted_red_ok"] = reason.strip()   # goes with the member into the group's file and the green one
     if a.on:
         try:
             develop, base, _ = beneath(wt, a.on, started=False)
@@ -377,7 +397,12 @@ def cut(a) -> int:
     else:
         smoke.git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
         develop = base = smoke.git(wt, "rev-parse", "origin/develop")
-    ins, outs, _ = choose(wt, base, members, ask([m["pr"] for m in members]), a.share)
+    state = ask([m["pr"] for m in members])
+    for m in members:
+        if m.get("hosted_red_ok") and not hosted_red(state[m["pr"]]):
+            print("#%d has no red hosted suite: its reason is not kept" % m["pr"])
+            m.pop("hosted_red_ok")
+    ins, outs, _ = choose(wt, base, members, state, a.share)
     has = grouped()
     for m in list(ins):
         why = "is in %s" % has[m["pr"]] if m["pr"] in has else "its own check is running" if (lanes() / "running" / single(m).name).exists() else \
@@ -388,7 +413,8 @@ def cut(a) -> int:
     outs += [(m, "the group is full (%d)" % MOST) for m in ins[MOST:]]
     ins = ins[:MOST]
     for m in ins:
-        print("IN   #%d %s" % (m["pr"], m["head"]))
+        print("IN   #%d %s%s" % (m["pr"], m["head"], " (%s; taken: %s)" % (
+            "red on a hosted machine: " + ", ".join(hosted_red(state[m["pr"]])), m["hosted_red_ok"]) if m.get("hosted_red_ok") else ""))
     for m, why in outs:
         print("OUT  #%d %s" % (m["pr"], why))
     shared = meet(wt, base, ins, a.share)
@@ -667,6 +693,8 @@ def main(argv=None) -> int:
     c.add_argument("--window", action="store_true", help="the whole real-window SMOKE set, also when no member's paths ask for it")
     c.add_argument("--on", metavar="NAME", help="on top of this group, which waits, runs or is green and not merged yet")
     c.add_argument("--share", metavar="PATH", action="append", default=[], help="a file that several members may change, by its full path; once per file")
+    c.add_argument("--hosted-red-ok", metavar="PR=REASON", action="append", default=[], help="take this PR although a hosted suite is red at its head; once per PR. "
+                   "The reason is kept in the group's file")
     c.add_argument("--queue", action="store_true", help="queue the check (else only say who would be in)")
     c.add_argument("--post", action="store_true", help="post the statuses; without it a green group goes to groups/trial/")
     b = sub.add_parser("back")
