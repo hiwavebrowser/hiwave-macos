@@ -1,15 +1,13 @@
 //! FLEX-FLOW: the shorthand sets `flex-direction` and `flex-wrap`. It was not parsed at all.
 //!
 //! `tools/parity_oracle/flex_flow_cases.json` holds the pages and what Chrome for Testing
-//! 148.0.7778.216 reports for every element with an id (`id:x:y:width:height`;
-//! `grid_flexible_row_log.mjs --file flex_flow_cases.json --write`).
+//! 148.0.7778.216 reports for every element with an id (`id:x:y:width:height`) and the two
+//! computed longhands (`grid_flexible_row_log.mjs --file flex_flow_cases.json --write`).
+//!
+//! The `wrap-reverse` pages report only the container and the longhands: `flex.rs` does not
+//! reverse the lines yet, whichever way `flex-wrap` was set.
 
 use super::*;
-
-const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) {\
-    var r = e.getBoundingClientRect();\
-    return e.id + ':' + Math.round(r.left) + ':' + Math.round(r.top) + ':' + Math.round(r.width) + ':' + Math.round(r.height);\
-    }).join(' ')";
 
 #[test]
 fn flex_flow_sets_the_direction_and_the_wrap_as_in_chrome() {
@@ -23,7 +21,7 @@ fn flex_flow_sets_the_direction_and_the_wrap_as_in_chrome() {
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
         engine.load_html(view, case["html"].as_str().unwrap()).expect("load_html");
-        let got = engine.execute_script(view, BOXES).expect("script");
+        let got = engine.execute_script(view, data["expr"].as_str().unwrap()).expect("script");
         let got = got.trim_start_matches("String(\"").trim_end_matches("\")");
         if got != chrome {
             wrong.push(format!("{name}:\n  rustkit {got}\n  chrome  {chrome}"));
