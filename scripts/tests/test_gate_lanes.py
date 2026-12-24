@@ -131,24 +131,17 @@ class Run(unittest.TestCase):
     def test_the_lanes_overlap_keep_their_order_and_every_stage_is_timed_with_its_lane(self):
         with tempfile.TemporaryDirectory() as d:
             bed = Bed(d)
-            order, live, peak = [], set(), [0]
+            order = []
+            first, second = threading.Barrier(3), threading.Barrier(2)   # who waits here goes on only when the others run too, however slow the machine is
 
             def stage(name):
                 def fn(c):
-                    live.add(c.lane)
-                    peak[0] = max(peak[0], len(live))
                     order.append(name)
-                    time.sleep(0.3)
-                    live.discard(c.lane)
+                    (second if name in ("net", "board") else first).wait(60)   # raises when the lanes run one after another
                     return True
                 return (name, "light", fn)
             side = {"crates": [stage("js"), stage("net")], "captures": [stage("campaign"), stage("board")], "test262": [stage("css")]}
-            t0 = time.time()
-            self.assertTrue(lanes.run(bed.ctx, side, bed.st, bed.step))
-            wall = time.time() - t0
-            self.assertEqual(peak[0], 3)                                    # three lanes were running at once
-            ran = sum(r["wall_s"] for r in bed.timing())
-            self.assertLess(wall, 0.8 * ran)                                # 5 x 0.3 s of stages in about 0.6 s; on a busy machine both grow
+            self.assertTrue(lanes.run(bed.ctx, side, bed.st, bed.step))     # three lanes were running at once, then two
             self.assertLess(order.index("js"), order.index("net"))          # a lane keeps its own order
             self.assertLess(order.index("campaign"), order.index("board"))
             self.assertEqual(sorted(bed.st["done"]), ["board", "campaign", "css", "js", "net"])

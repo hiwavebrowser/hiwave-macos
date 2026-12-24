@@ -13,6 +13,7 @@ import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 KINDS = ("failed", "passed", "skipped", "xfailed", "xpassed", "errors")
@@ -41,12 +42,15 @@ def main(argv=None) -> int:
     if rc or not listed:
         print("%s\nthe tests could not be listed (rc %d)" % (text, rc))
         return 1
-    total, bad = Counter(), []
+    none = sorted(str(p) for p in Path(a.dir).rglob("test_*.py") if str(p) not in {str(Path(f)) for f in listed})
+    if none:   # pytest runs nothing of them, here or in one run for all
+        print("no test listed in: %s" % " ".join(none), flush=True)
+    bad = []
 
-    def one(f: str) -> None:
+    def one(f: str) -> Counter:
+        print("%-60s starts" % f, flush=True)   # a run that hangs names its file
         rc, text, secs = run(PYTEST + ["-rs", f])
         n = summary(text)
-        total.update(n)
         ran = sum(n.values())
         short = "" if ran == listed[f] else ": %d tests ran or were skipped, the list has %d" % (ran, listed[f])
         if rc or short:
@@ -54,8 +58,9 @@ def main(argv=None) -> int:
         print("%-60s %4d tests in %5.1f s%s" % (f, ran, secs, "  RED" if rc or short else ""), flush=True)
         for l in re.findall(r"^SKIPPED .*", text, re.M):
             print("  " + l, flush=True)
+        return n
     with ThreadPoolExecutor(a.jobs) as pool:
-        list(pool.map(one, sorted(listed)))
+        total = sum(pool.map(one, sorted(listed)), Counter())
     for f, text, why in sorted(bad):
         print("\n==== %s%s\n%s" % (f, why, text))
     for f, _, why in sorted(bad):

@@ -136,7 +136,7 @@ class OneAtATime(Bed):
         self.job(SHARD, self.HOLD)
         self.until(lambda: SHARD in self.running(), 11)
         self.assertEqual(self.running(), sorted(["a", SHARD]))
-        self.until(lambda: len(self.running()) == 4, 60)
+        self.until(lambda: len(self.starts()) == 4, 60)   # from the log: a job's pid file comes a moment before its line
         t = self.starts()
         self.assertLess(t[SHARD] - t["a"], 12)
         self.assertGreaterEqual(t["b"] - t["a"], 12)

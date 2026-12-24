@@ -174,6 +174,9 @@ class ScriptsStage(unittest.TestCase):
         self.assertEqual((rc, parse.pytest_summary(out)), (0, (3, 0)), out)
         self.assertRegex(out.splitlines()[-1], r"^3 passed, 1 skipped in [\d.]+s$")
         self.assertIn("no node here", out)   # why each one was skipped
+        self.assertRegex(out, r"(?m)^\S*test_a\.py +starts$")
+        self.assertNotIn("no test listed", out)
+        self.assertRegex(self.script_tests({**files, "test_e.py": "print('a script, no tests')\n"})[1], r"(?m)^no test listed in: \S*test_e\.py$")
         rc, out = self.script_tests({**files, "test_d.py": "def test_5(): assert 1 == 2\n"})
         self.assertEqual((rc, parse.pytest_summary(out)), (1, (3, 1)), out)
         self.assertIn("assert 1 == 2", out)
