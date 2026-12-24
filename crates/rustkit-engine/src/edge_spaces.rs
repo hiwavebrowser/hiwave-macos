@@ -225,6 +225,19 @@ pub(crate) fn settle_as(fresh: &mut LayoutBox, kept: &LayoutBox) -> Option<Vec<L
     Some(dropped)
 }
 
+impl layout_ctx::LayoutCtx {
+    /// `settle_as` in a splice, noting the style of what is dropped. `false`: a full build is due.
+    pub(crate) fn settle_spliced(&self, fresh: &mut LayoutBox, kept: &LayoutBox) -> bool {
+        let Some(dropped) = settle_as(fresh, kept) else {
+            return false;
+        };
+        for gone in &dropped {
+            self.note_boxless_style(gone, Some(&fresh.style));
+        }
+        true
+    }
+}
+
 /// `settle_as` for each of `roots` in builds of a pointer restyle, whose boxes are in `laid`.
 /// Answers each root of the last build with the inline boxes it dropped.
 pub(crate) fn settle_builds_as(

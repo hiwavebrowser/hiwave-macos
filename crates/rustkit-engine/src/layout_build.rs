@@ -872,11 +872,8 @@ impl layout_ctx::LayoutCtx {
                     {
                         return miss("a box changed level");
                     }
-                    let Some(gone) = edge_spaces::settle_as(&mut fresh, kept) else {
+                    if !self.settle_spliced(&mut fresh, kept) {
                         return miss("a space at an inline's edge");
-                    };
-                    for gone in &gone {
-                        self.note_boxless_style(gone, Some(&fresh.style));
                     }
                     if edge_spaces::left_or_joined_a_line(kept, &fresh) {
                         moved_lines.push(*root);
