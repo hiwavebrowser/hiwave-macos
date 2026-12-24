@@ -1623,6 +1623,9 @@ mod nested_absolute_work_tests;
 #[path = "tests/abspos_containing_width_tests.rs"]
 mod abspos_containing_width_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_controls_tests.rs"]
+mod abspos_controls_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
 #[cfg(all(test, feature = "headless"))]
