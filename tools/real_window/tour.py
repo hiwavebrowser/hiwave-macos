@@ -30,6 +30,9 @@ import pictures  # noqa: E402
 VIEW = (1200, 700)      # the page area both browsers get, in points
 SERVER = HERE.parent / "replay" / "server.py"
 
+HOLD = re.compile(r"Content thread hold .*?entry=\S* ?ms=(?:[5-9]\d|\d{3,})\b")
+LOADED = re.compile(r"Navigation finished")
+
 # (recording, start page, [(step name, action, argument)])
 PAGES = {
     "wikipedia": ("wikipedia-scroll/chrome.har.gz", None, [
@@ -137,8 +140,33 @@ class Tour(agree.Agree):
             return super().now_shows(c)
         return "page" if pictures.flat_share(self.picture(c)) < 0.97 else "blank"
 
-    def settle(self, c, limit=6.0, still=1.2):
-        """Until the page's picture stops changing for `still` seconds (a moving page: `limit`)."""
+    def answers(self, c, limit=60.0):
+        """Seconds until ours has finished loading and has had no long turn for 1.5 s; None when it never does.
+
+        github.com held the page's thread 11 to 29 s: what is clicked meanwhile waits, and a tour that goes on then
+        judges a page that has not heard it. Chrome never came near this, so only our log is read.
+        """
+        if self.is_chrome:
+            return 0.0
+        t0 = seen = time.time()
+        size = 0
+        while time.time() - t0 < limit:
+            log = self.app.log_text()
+            if len(HOLD.findall(log)) != size:
+                size, seen = len(HOLD.findall(log)), time.time()
+            if len(LOADED.findall(log)) >= 2 and time.time() - seen >= 1.5:     # the first one is the toolbar's own page
+                return round(seen - t0, 1)
+            time.sleep(0.2)
+        return None
+
+    def settle(self, c, limit=6.0, still=1.2, before=None):
+        """Until the page's picture stops changing for `still` seconds (a moving page: `limit`).
+
+        With `before`, the picture an action was done on, up to 4 s are given for the first change to show.
+        """
+        first = time.time() + 4
+        while before is not None and time.time() < first and not differs(self.picture(c), before):
+            time.sleep(0.1)
         last, since, end = None, time.time(), time.time() + limit
         while time.time() < end:
             now = self.picture(c)
@@ -168,6 +196,10 @@ class Tour(agree.Agree):
         """One step; pictures taken while it scrolls are judged for blank flashes. False: the step could not be done."""
         pid = self.app.proc.pid
         mid = (self.area[0] + VIEW[0] / 2, self.area[1] + VIEW[1] / 2)
+        if action == "wait":
+            s = self.answers(c)
+            print("  the page answers %s after it was first drawn" % ("%.1f s" % s if s is not None else "NOT within 60 s"), flush=True)
+            return self.expect(c, "%s: the page answers within 60 s" % step, s is not None)
         if action in ("click", "hover"):
             at = self.find(c, arg)
             if not self.expect(c, "%s: \"%s\" can be read on the page" % (step, arg), at is not None):
@@ -233,8 +265,9 @@ class Tour(agree.Agree):
             if not self.start(c, rep.home if rep else self.pages.url(url[:-5]), rep and rep.proxy):
                 return
             for step, action, arg in steps:
+                before = None if action in ("wait", "wheel", "bottom", "top", "resize") else self.picture(c)
                 done = self.act(c, step, action, arg)
-                still = self.settle(c)
+                still = self.settle(c, before=before)
                 p = self.out / ("%s.%s.png" % (name, step))
                 self.picture(c).save(p)
                 self.taken["%s/%s" % (name, step)] = {"done": bool(done), "still": still, "picture": p.name,
@@ -268,13 +301,30 @@ def take(a) -> int:
     return rc
 
 
+def differs(a, b) -> bool:
+    return changed(a, b) > 0.0002
+
+
+def changed(a, b) -> float:
+    """The share of the page's pixels that differ; 1 when the pictures are not the same size."""
+    import numpy as np
+    x, y = (np.asarray(i.convert("RGB")).astype(int) for i in (a, b))
+    return float((abs(x - y).max(axis=2) > 24).mean()) if x.shape == y.shape else 1.0
+
+
+def nothing_happened(ours: tuple, chrome: tuple) -> bool:
+    """The step changed Chrome's page and left ours as it was; each is (picture before, picture after)."""
+    c = changed(*chrome)
+    return c > 0.0003 and changed(*ours) < c / 10
+
+
 def measure(ours: pathlib.Path, chrome: pathlib.Path) -> dict:
     """{step: compare()'s result, or None where ours could not do a step Chrome did}; writes the marked pictures."""
     from PIL import Image
     mine, theirs = (json.loads((d / "tour.json").read_text()) for d in (ours, chrome))
-    out = {}
+    out, last = {}, None
     for k, c in theirs.items():
-        m = mine.get(k)
+        m, prev, last = mine.get(k), last, k
         if not c["done"]:
             continue
         if m is None or not m["done"]:
@@ -282,6 +332,9 @@ def measure(ours: pathlib.Path, chrome: pathlib.Path) -> dict:
             continue
         po, pc = Image.open(ours / m["picture"]), Image.open(chrome / c["picture"])
         out[k] = pictures.compare(po, pc, m["words"], c["words"])
+        if prev and prev.split("/")[0] == k.split("/")[0] and mine.get(prev):
+            out[k]["dead"] = nothing_happened((Image.open(ours / mine[prev]["picture"]), po),
+                                              (Image.open(chrome / theirs[prev]["picture"]), pc))
         pictures.diff_picture(po, pc, out[k]["marks"], ours / ("%s.diff.png" % k.replace("/", ".")))
     return out
 
@@ -295,6 +348,7 @@ def learn(runs: list) -> dict:
             out[k] = {"done": False}
             continue
         out[k] = {"accepted": {m: max(r[m] for r in rs) for m in pictures.MARGIN},
+                  "dead": any(r.get("dead") for r in rs),
                   "spread": {m: round(max(r[m] for r in rs) - min(r[m] for r in rs), 1) for m in pictures.MARGIN}}
     return out
 
@@ -308,10 +362,17 @@ def verdict(k: str, now: dict | None, known: dict | None) -> list:
         spread = known.get("spread", {})
         margin = {m: max(v, 2 * spread.get(m, 0)) for m, v in pictures.MARGIN.items()}
         why = pictures.worse(now, known.get("accepted"), margin)
-    differs = known.get("done") is False or any(v > pictures.MARGIN[m] for m, v in known.get("accepted", {}).items())
-    if differs and not (known.get("why") and known.get("owner")):
+        if now.get("dead") and not known.get("dead"):
+            why.insert(0, "nothing happened in ours; the same step changed Chrome's page")
+    known_differs = known.get("done") is False or known.get("dead") or any(v > pictures.MARGIN[m] for m, v in known.get("accepted", {}).items())
+    if known_differs and not (known.get("why") and known.get("owner")):
         why.append("its known difference has no reason or no owner in tour_accepted.json")
     return why
+
+
+def blind(known: dict | None) -> bool:
+    """The step already differs so much that a new break in it could go unseen: it guards nothing until that is fixed."""
+    return bool(known) and (known.get("done") is False or known.get("accepted", {}).get("missing", 0) >= 40)
 
 
 def judge(a) -> int:
@@ -325,14 +386,19 @@ def judge(a) -> int:
         acc.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n")
         print("learned %d steps from %d runs -> %s" % (len(new), len(runs), acc))
         return 0
-    red = 0
+    red = old = unseen = 0
     for k, now in runs[0].items():
         bad = verdict(k, now, known.get(k))
-        red += bool(bad)
-        print("%s %-20s %s" % ("FAIL" if bad else "ok  ", k, "  ".join("%s %.1f" % (x, now[x]) for x in pictures.MARGIN) if now else ""))
+        kept = not bad and bool(known.get(k, {}).get("why"))
+        red, old, unseen = red + bool(bad), old + kept, unseen + (kept and blind(known[k]))
+        print("%-5s %-20s %s" % ("FAIL" if bad else "known" if kept else "ok", k,
+                                 "  ".join("%s %.1f" % (x, now[x]) for x in pictures.MARGIN) if now else ""))
+        if kept:
+            print("       %s [%s]" % (known[k]["why"], known[k]["owner"]))
         for b in bad:
             print("       %s" % b)
-    print("%d of %d steps fail" % (red, len(runs[0])))
+    print("%d of %d steps fail; %d differ from Chrome as already known, %d of those too much to show a new break" % (
+        red, len(runs[0]), old, unseen))
     return 1 if red else 0
 
 

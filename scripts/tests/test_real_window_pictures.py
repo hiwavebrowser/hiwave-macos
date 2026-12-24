@@ -143,9 +143,33 @@ class Known(unittest.TestCase):
 
 
 class Flash(unittest.TestCase):
+    def test_a_step_that_changes_only_chromes_page_is_named(self):
+        """Typing on google.com: "weather" showed in Chrome, nothing in ours, and one missing word is under the margin."""
+        import tour
+        from PIL import Image, ImageDraw
+        before = Image.new("RGB", (400, 300), (255, 255, 255))
+        after = before.copy()
+        ImageDraw.Draw(after).rectangle((50, 50, 90, 60), fill=(0, 0, 0))
+        self.assertTrue(tour.nothing_happened((before, before), (before, after)))
+        self.assertFalse(tour.nothing_happened((before, after), (before, after)))
+        self.assertFalse(tour.nothing_happened((before, before), (before, before)), "Chrome did nothing either")
+        now = {m: 0.0 for m in pictures.MARGIN} | {"says": {}, "dead": True}
+        self.assertIn("nothing happened", tour.verdict("google/typed", now, None)[0])
+        self.assertEqual(tour.verdict("google/typed", now, {"dead": True, "why": "autofocus", "owner": "x"}), [])
+        self.assertIn("no owner", tour.verdict("google/typed", now, {"dead": True})[0])
+
+    def test_a_long_turn_and_the_end_of_loading_are_read_from_our_log(self):
+        import tour
+        line = "WARN rustkit_engine::wgate: Content thread hold entry=load ms=%d build_ms=14458.5"
+        self.assertTrue(tour.HOLD.search(line % 28620))
+        self.assertTrue(tour.HOLD.search(line % 50))
+        self.assertFalse(tour.HOLD.search(line % 12))
+        self.assertTrue(tour.LOADED.search("rustkit_core: Navigation finished navigation_id=NavigationId(2) elapsed_ms=28620"))
+
     def test_a_blank_between_two_drawn_pictures_is_a_flash_and_a_page_that_ends_empty_is_not(self):
         self.assertEqual(pictures.flashes([0.4, 0.45, 0.99, 0.42, 0.4]), [2])
         self.assertEqual(pictures.flashes([0.4, 0.6, 0.8, 0.95, 0.97]), [])
+        self.assertEqual(pictures.flashes([0.4, 0.45, 0.93, 0.42, 0.4]), [], "an empty section between its two border lines")
 
 
 if __name__ == "__main__":

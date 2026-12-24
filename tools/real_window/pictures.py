@@ -175,12 +175,16 @@ def flat_share(img) -> float:
     return float((dev < 3).mean())
 
 
-def flashes(shares: list, jump=0.35) -> list:
-    """Indexes of pictures much emptier than both neighbours' level: a blank flash in a scroll."""
+def flashes(shares: list, jump=0.35, blank=0.98) -> list:
+    """Indexes of pictures with next to nothing drawn between two that were not: a blank flash in a scroll.
+
+    A section that is really empty still shows its borders (github.com's in ours: 0.93), so it is not one. A flash of
+    PART of the page is not told apart from such a section and is not reported here.
+    """
     out = []
     for i in range(1, len(shares) - 1):
         before = min(shares[max(0, i - 3):i])
         after = min(shares[i + 1:i + 4])
-        if shares[i] - max(before, after) > jump:
+        if shares[i] >= blank and shares[i] - max(before, after) > jump:
             out.append(i)
     return out
