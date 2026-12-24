@@ -3,9 +3,11 @@
 No cargo, no browser. Run: python3 scripts/tests/test_gate_tip.py"""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import unittest.mock as mock
@@ -233,6 +235,23 @@ class Queue(unittest.TestCase):
             self.assertRegex(job.name, r"^periodic-\d{4}-\d\d-\d\d-02\.cmd$")
             self.assertIn("periodic.sh nightly", job.read_text())
             self.assertRegex(job.read_text(), r"tip\.py\" window \d{4}-")
+            # before every waiting job, and with the times after which it no longer measures
+            self.assertEqual(int(job.stat().st_mtime), tip.FRONT)
+            first, last = (int(re.search(k + r"=(\d+)", job.read_text())[1]) for k in ("GATE_TIMED_FIRST_BY", "GATE_TIMED_LAST_BY"))
+            self.assertEqual([time.strftime("%F %H:%M", time.localtime(t)) for t in (first, last)],
+                             [time.strftime("%F ") + h for h in ("03:00", "06:00")])
+
+    def test_the_gate_job_runs_the_waiting_timed_jobs_last_and_keeps_its_own_result(self):
+        with tempfile.TemporaryDirectory() as d, self.env(d):
+            (Path(d) / "done").mkdir()
+            tip.poll("day")
+            job = next(Path(d).glob("*.cmd")).read_text()
+            for rc in (0, 1, 143):   # 143: someone stopped the gate; nothing more starts then
+                log = Path(d) / "log"
+                log.write_text("")
+                stubs = 'python() { echo gate >> "%s"; return %d; }; bash() { echo "$2" >> "%s"; }\n' % (log, rc, log)
+                p = subprocess.run(["bash", "-c", stubs + job], env={**os.environ, "HOME": d})
+                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc == 143 else ["gate", "after-tip"]))
 
 
 class Verdict(unittest.TestCase):
@@ -342,6 +361,20 @@ class Window(unittest.TestCase):
             self.assertIn("1 checks gone: b: x", desc)
             self.assertEqual(w(["a"], seat=(True, False))[0], "error")
             self.assertEqual(w(["a"], not_run=3)[0], "error")
+
+
+    def test_a_night_with_no_summary_leaves_the_older_nights_status_alone(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PER_HOME": d, "HIWAVE_GATE_STORE": d, "GATE_STATE_DIR": d}), \
+                mock.patch.object(tip, "Store", return_value=types.SimpleNamespace(root=Path(d))), \
+                mock.patch.object(tip, "post_status") as post:
+            slot = Path(d) / "periodic" / "2026-12-24-02"
+            slot.mkdir(parents=True)
+            (slot.parent / "last.json").write_text(json.dumps({"sha": A, "slot": "2026-12-23-02"}))
+            self.assertEqual(tip.window("2026-12-24-02"), 1)
+            post.assert_not_called()
+            (slot / "summary.json").write_text(json.dumps({"develop": B, "not_measured": "too late"}))   # its passes still count
+            tip.window("2026-12-24-02")
+            self.assertEqual(post.call_args[0][0], B)
 
 
 class NewWarnings(unittest.TestCase):

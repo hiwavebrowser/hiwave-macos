@@ -44,14 +44,19 @@ MIN_GAP_H = 8              # a gate holds the lane jobs: no gate this soon after
 KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
 FIRST_TIP = 20000000       # numbers from here up are tip runs, below are batches
 DAY_SKIP = ("campaign", "board")   # they caught nothing in four weeks: once a night is enough
+FRONT = 946702800          # 2000-01-01: the date that puts a job at the front of the serial queue
 JOB = """#!/bin/bash
 # develop's tip through the full gate (queued by scripts/gate/tip.py). a-gate*: lane jobs wait while it runs.
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:$PATH
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false CARGO_INCREMENTAL=0
-exec python "%s" run%s
+python "%s" run%s; rc=$?
+[ $rc = 143 ] || bash "%s" after-tip   # the timed jobs that wait: the lanes are still closed here (20 min at most)
+exit $rc
 """
 PERIODIC = """#!/bin/bash
 # the 02:00 nightly in clones of its own, then its real-window result to GitHub (queued by scripts/gate/tip.py)
+# It goes before every waiting job. A first measurement not begun by 03:00 is "not measured"; none begins after 06:00.
+export GATE_TIMED_FIRST_BY=%d GATE_TIMED_LAST_BY=%d
 A=${GATE_ARTIFACT_DIR:-$HOME/repos/gate-state/artifacts}
 [ -d "$A/periodic-repo" ] && export PER_REPO="$A/periodic-repo" PER_W="$A/periodic-wt"
 $HOME/periodic.sh nightly %s; rc=$?
@@ -84,14 +89,17 @@ def git(wt, *args) -> str:
     return r.stdout.strip()
 
 
-def queue_job(name: str, body: str) -> bool:
-    """Put a job in the serial queue unless one of that name is there or already ran."""
+def queue_job(name: str, body: str, first: bool = False) -> bool:
+    """Put a job in the serial queue unless one of that name is there or already ran. first: before every waiting job (the
+    runner goes by date, and lets nothing past a routine job that looks older than its age cap)."""
     q = queue_dir()
     if (q / (name + ".cmd")).exists() or (q / "done" / (name + ".log")).exists():
         say("%s is queued or ran already" % name)
         return False
     tmp = q / (name + ".cmd.tmp")
     tmp.write_text(body)
+    if first:
+        os.utime(tmp, (FRONT, FRONT))
     tmp.rename(q / (name + ".cmd"))
     say("queued %s" % name)
     return True
@@ -123,7 +131,8 @@ def poll(slot: str | None) -> int:
         return 0
     if slot == "periodic":   # same job name as the laptop's trigger, which skips when it is queued: never twice
         name = time.strftime("%Y-%m-%d-02")
-        queue_job("periodic-" + name, PERIODIC % (name, Path(__file__).resolve(), name))
+        by = [int(time.mktime(time.strptime(name[:10] + h, "%Y-%m-%d %H:%M"))) for h in (" 03:00", " 06:00")]
+        queue_job("periodic-" + name, PERIODIC % (*by, name, Path(__file__).resolve(), name), first=True)
         return 0
     skip = state_dir() / ("tip-skip-%s-%s" % (time.strftime("%Y%m%d"), slot))   # one slot, by hand; its text says why
     waiting = sorted(p.name for p in queue_dir().glob("a-gate-tip-*.cmd") if slot == "day" or p.name.endswith("-night.cmd"))
@@ -133,7 +142,7 @@ def poll(slot: str | None) -> int:
         say("no %s gate: %s" % (slot, why))
         return 0
     queue_job("a-gate-tip-%s-%s" % (time.strftime("%Y%m%d"), slot),
-              JOB % (Path(__file__).resolve(), " --day" if slot == "day" else ""))
+              JOB % (Path(__file__).resolve(), " --day" if slot == "day" else "", HERE / "timed_queue.sh"))
     return 0
 
 
@@ -431,7 +440,11 @@ def window(slot: str, by: str | None = None) -> int:
     try:
         sha = json.loads((d / "summary.json").read_text())["develop"]
     except (OSError, ValueError, KeyError):
-        sha = json.loads((d.parent / "last.json").read_text())["sha"]
+        last = json.loads((d.parent / "last.json").read_text())
+        if last.get("slot") != slot:   # an earlier night's commit: its result stands
+            say("nightly %s left no summary: no status" % slot)
+            return 1
+        sha = last["sha"]
     state, desc, names = window_result(d, json.loads(fp.read_text())["names"] if fp.exists() else None)
     if by and state == "pending":
         if not APPROVAL.match(by):
