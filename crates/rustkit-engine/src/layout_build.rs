@@ -315,7 +315,8 @@ impl Engine {
             let out_of_flow = matches!(
                 grand.position,
                 rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed
-            ) || grand.float != rustkit_layout::Float::None;
+            ) || grand.float != rustkit_layout::Float::None
+                || grand.is_off_the_line();
             if out_of_flow {
                 continue;
             }
@@ -2352,7 +2353,7 @@ impl Engine {
                     || Engine::empty_block_affects_layout(child, parent_style)
             }
             BoxType::Inline => {
-                Engine::has_content_children(child) || Engine::has_visible_styling(&child.style)
+                Engine::has_content_children(child) || Engine::has_visible_styling(&child.style) || child.only_anchors()
             }
             BoxType::Text(_)
             | BoxType::Image { .. }

@@ -611,7 +611,33 @@ impl LayoutBox {
     }
 
     pub(crate) fn is_in_flow_child(&self) -> bool {
-        !matches!(self.position, Position::Absolute | Position::Fixed) && self.float == Float::None
+        !matches!(self.position, Position::Absolute | Position::Fixed) && self.float == Float::None && !self.is_off_the_line()
+    }
+
+    /// A positioned inline with only out-of-flow boxes in it: their containing block, and nothing else.
+    pub fn only_anchors(&self) -> bool {
+        matches!(self.box_type, BoxType::Inline)
+            && self.style.display == rustkit_css::Display::Inline
+            && self.style.position != rustkit_css::Position::Static
+            && self.is_in_flow_position()
+            && !self.children.is_empty()
+            && self.children.iter().all(|c| !c.is_in_flow_position() || c.only_anchors())
+    }
+
+    /// `only_anchors`, without an edge of its own that makes a line (CSS 2.1 §9.4.2): the line it
+    /// is in hears nothing of it, and margins collapse through it.
+    pub fn is_off_the_line(&self) -> bool {
+        let none = |l: &Length| matches!(l, Length::Auto | Length::Zero | Length::Px(0.0));
+        let s = &self.style;
+        self.only_anchors()
+            && [&s.margin_left, &s.margin_right, &s.padding_left, &s.padding_right, &s.border_left_width, &s.border_right_width]
+                .into_iter()
+                .all(none)
+            && self.children.iter().all(|c| !c.is_in_flow_position() || c.is_off_the_line())
+    }
+
+    fn is_in_flow_position(&self) -> bool {
+        !matches!(self.position, Position::Absolute | Position::Fixed)
     }
 
     /// Every margin of a box that `collapses_through`, in order.
@@ -1311,6 +1337,21 @@ impl LayoutBox {
                 // A box that is not a block never takes the hint (#1043 R1
                 // LOW): it must not outlive this layout.
                 child.abspos_cb_hint = None;
+                continue;
+            }
+
+            // Placed as an inline-level absolute box is, for the boxes it anchors.
+            if child.is_off_the_line() {
+                let (line_left, band_width) = floats.line_band(cursor_y, empty_line_height, container_width);
+                let mut cb = self.dimensions.clone();
+                cb.content.x += line_left + cursor_x;
+                cb.content.height =
+                    cursor_y + collapse.as_ref().map_or(0.0, |(margin_ctx, _, _)| margin_ctx.resolve());
+                child.layout_with_percent_base(&cb, None);
+                inline_oof.push((i, band_width));
+                if line_start_index.is_none() && pending_oof.is_none() {
+                    pending_oof = Some(i);
+                }
                 continue;
             }
 
@@ -2016,6 +2057,11 @@ impl LayoutBox {
                     band_width,
                     text_align,
                 );
+            }
+            // On a line with content its rect is its content area, as for any inline.
+            for c in self.children[start..end].iter_mut().filter(|c| c.is_off_the_line()) {
+                let (_, half_leading) = c.inline_content_area();
+                c.shift_inline_content_area(half_leading);
             }
             // Slice C: vertical alignment about the line baseline.
             Self::apply_vertical_align(&mut self.children[start..end], &valign_font);
