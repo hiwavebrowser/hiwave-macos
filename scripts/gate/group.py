@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """A group check: one full check (smoke.py, suites and window phase) for develop plus several reviewed PRs in one test tree.
 
-    group.py cut g7 2152 2157 2272:test [--queue --post]     run from the tools checkout on the build machine
+    group.py cut g7 2152 2157 2272:test [--window --queue --post]     run from the tools checkout on the build machine
     group.py back g7 [--post]                                its job is gone (killed): give the members their own checks back
 
 `cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches (but see `exempt`);
 with --queue it queues the job and parks the members' own checks. A member whose own check was red may be in: it is found. A PR with a window or picture condition of its own is for
-the caller to leave out. The job merges the members onto develop's tip in that order (a head that moved, or conflicts by now,
+the caller to leave out; --window runs the whole real-window SMOKE set whatever the paths ask for. The job merges the members onto develop's tip in that order (a head that moved, or conflicts by now,
 is out) and runs the check. The group merges whole, in order, or not at all:
   green   groups/green/<name>.json (base, tree, commit, members with full heads, files), then `aftermath-smoke` on each head;
   red     the failed tests alone run on smaller sets of members (`find`, a lane job of its own); the PRs that fail them alone,
@@ -224,7 +224,7 @@ def queue(spec: dict, develop: str, enabled: bool, at: float | None = None) -> s
     """Queue the group's full check; the members' heads say so."""
     ids = hashlib.sha1("".join(m["head"] for m in spec["members"]).encode()).hexdigest()[:8]
     f = folder() / (spec["name"] + ".json")
-    write(f, {k: spec[k] for k in ("name", "members")})
+    write(f, {k: spec[k] for k in ("name", "members", "window") if k in spec})
     name, prs = "smk-%s-%s" % (spec["name"], ids), " ".join("#%d" % m["pr"] for m in spec["members"])
     body = smoke_poll.lane_body(name, "one check for %s together (scripts/gate/group.py)" % prs, "--group %s" % shlex.quote(str(f)),
                                 "smoke%s-%s" % (spec["name"], ids), [m["head"] for m in spec["members"]], develop, enabled,
@@ -273,7 +273,7 @@ def cut(a) -> int:
             places = [t for t in map(park, ins) if t]
             started = [m for m in ins if (lanes() / "running" / single(m).name).exists()]
             if not started:
-                print("queued", queue({"name": a.name, "members": ins}, base, a.post, min(places, default=None)))
+                print("queued", queue({"name": a.name, "members": ins, "window": a.window}, base, a.post, min(places, default=None)))
                 return 0
             print("#%d's own check started just now: nothing queued, run it again" % started[0]["pr"])
         finally:
@@ -493,7 +493,7 @@ def find(a) -> int:
     rest = [m for m in spec["members"] if m["pr"] not in bad]
     if rest:   # first: should this fail, every member's own check still goes back
         name = spec["name"] + "b" if spec["name"][-1].isdigit() else spec["name"][:-1] + chr(ord(spec["name"][-1]) + 1)
-        smoke.say("queued %s" % queue({"name": name, "members": rest}, smoke.git(HERE, "rev-parse", "HEAD"), a.post, 1))
+        smoke.say("queued %s" % queue({"name": name, "members": rest, "window": spec.get("window", False)}, smoke.git(HERE, "rev-parse", "HEAD"), a.post, 1))
     a.posted_sha = None   # each member hears its own result from here on
     for n in bad:
         smoke_poll.post_status(by[n]["head"], "failure", "FAIL, found in group %s and fails on develop with this PR alone: %s" % (spec["name"], what), a.post)
@@ -507,6 +507,7 @@ def main(argv=None) -> int:
     c = sub.add_parser("cut")
     c.add_argument("name")
     c.add_argument("members", nargs="+", metavar="PR[:KIND]", help="full (the default), squash, or test: a tests-only PR, which needs no r1-clear")
+    c.add_argument("--window", action="store_true", help="the whole real-window SMOKE set, also when no member's paths ask for it")
     c.add_argument("--queue", action="store_true", help="queue the check (else only say who would be in)")
     c.add_argument("--post", action="store_true", help="post the statuses; without it a green group goes to groups/trial/")
     b = sub.add_parser("back")

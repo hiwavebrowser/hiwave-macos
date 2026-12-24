@@ -183,6 +183,15 @@ class Green(Bed):
             self.g(self.src, "merge", "-q", "--no-ff", "-m", "m", self.heads[n])
         self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), d["tree"])
 
+    def test_a_group_may_ask_for_the_whole_window_set(self):
+        for ask in (False, True):
+            f = self.spec([1, 2])
+            group.write(f, {**json.loads(f.read_text()), "window": ask})
+            self.assertEqual(smoke.guarded(smoke.lane, self.args(group=str(f))), 0)
+            st = json.loads((self.out / "smoke.json").read_text())
+            self.assertEqual(st["window"], [smoke.STARTUP_CHECK] + (smoke.rw_smoke_checks() if ask else []))
+        self.assertGreater(len(st["window"]), 5)
+
     def test_a_head_that_moves_during_the_check_leaves_no_green_group(self):
         self.lane([1, 2])
         self.pr(2, "2.rs", "newer")
@@ -248,7 +257,9 @@ class Red(Bed):
 
     def test_only_the_failed_test_looks_for_the_member_and_the_rest_gets_one_full_check(self):
         self.broken = {"m::b": {"4.rs"}}
-        self.assertEqual(self.lane(list(self.heads)), 1)
+        f = self.spec(list(self.heads))
+        group.write(f, {**json.loads(f.read_text()), "window": True})
+        self.assertEqual(smoke.guarded(smoke.lane, self.args(group=str(f))), 1)
         self.assertEqual(self.queued(), ["smk-g7-0123abcd-find.cmd"])
         self.assertEqual((self.lanes / self.queued()[0]).stat().st_mtime, 0)
         self.assertEqual(subprocess.run(["bash", "-n", str(self.lanes / self.queued()[0])]).returncode, 0)
@@ -266,6 +277,7 @@ class Red(Bed):
         self.assertRegex(name, r"^smk-g7b-[0-9a-f]{8}\.cmd$")
         self.assertEqual([m["pr"] for m in json.loads((self.tmp / "state/groups/g7b.json").read_text())["members"]], [1, 2, 3, 5, 6])
         self.assertIn("g7b.json", (self.lanes / name).read_text())
+        self.assertTrue(json.loads((self.tmp / "state/groups/g7b.json").read_text())["window"])   # the rest is asked for the same
         for n in (1, 2, 3, 5, 6):
             self.assertIn("queued on aftermath in group g7b", self.last()[n][1])
         self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 5)
@@ -393,7 +405,7 @@ class Cut(Bed):
     def cut(self, *members, **kv):
         self.said = []
         with mock.patch.object(group, "HERE", self.wt / "a/b"), mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
-            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], queue=True, post=True), **kv}))
+            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, queue=True, post=True), **kv}))
 
     def test_it_queues_one_job_in_the_first_ones_place_and_parks_their_own(self):
         for n in (1, 2, 3):
@@ -455,7 +467,8 @@ class Cut(Bed):
         self.all_back([1, 2], "g7's job is gone")
 
     def test_a_squash_member_keeps_its_kind_and_an_unknown_kind_is_refused(self):
-        self.assertEqual(self.cut(1, "2:squash"), 0)
+        self.assertEqual(self.cut(1, "2:squash", window=True), 0)
+        self.assertTrue(json.loads((self.tmp / "state/groups/g7.json").read_text())["window"])
         self.assertEqual([m["kind"] for m in json.loads((self.tmp / "state/groups/g7.json").read_text())["members"]], ["full", "squash"])
         self.assertEqual(self.cut(3, "4:sqash", name="g8"), 2)
 
