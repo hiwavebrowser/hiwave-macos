@@ -290,6 +290,38 @@ class Red(Bed):
             self.assertIsNone(ask("test-one", f), f)
 
 
+class SharedFiles(Bed):
+    LIB = "use a::b;\n\nmod one;\n\nfn f() {}\n\nmod two;\n\nfn g() {}\n\nmod three;\n"
+
+    def two(self, file, was, first, second):
+        """What `choose` says of two PRs that turn `was` into first and second: "" or why the second is out."""
+        (self.src / file).parent.mkdir(parents=True, exist_ok=True)
+        self.commit(file, was)
+        heads = {n: self.pr(n, file, t) for n, t in ((21, first), (22, second))}
+        self.g(self.wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
+        ins, outs, _ = group.choose(self.wt, self.g(self.src, "rev-parse", "develop"), [{"pr": n, "kind": "full"} for n in heads],
+                                    {n: on_github(h) for n, h in heads.items()})
+        self.assertEqual([m["pr"] for m in ins][:1], [21])
+        return outs[0][1] if outs else ""
+
+    def test_two_members_may_add_mod_lines_to_the_engines_lib_rs(self):
+        first = self.LIB.replace("mod one;\n", "mod one;\n// its tests\n#[cfg(test)]\nmod one_tests;\n")
+        for second, ok in ((self.LIB + "#[cfg(all(test, unix))]\n// why\npub(crate) mod new_tests; // here\n", True), (self.LIB.replace("mod three;\n", ""), True),
+                           (self.LIB + "mod inline {\n}\n", False), (self.LIB + "#[path = \"x.rs\"]\nmod x;\n", False),
+                           (self.LIB.replace("fn g() {}", "#[cfg(test)]\nfn g() {}"), False), (self.LIB.replace("fn g() {}", "fn g() { f() }"), False),
+                           (self.LIB + "mod x;\nfn h() {}\n", False)):
+            with self.subTest(second[-60:]):
+                said = self.two(group.MODULES, self.LIB, first, second)
+                self.assertEqual(said, "" if ok else "touches %s, as #21 does" % group.MODULES)
+                self.assertEqual(bool(self.two(group.MODULES, self.LIB + "\n", second + "\n", first + "\n")), not ok)   # in either order
+
+    def test_a_conflict_in_a_shared_file_still_keeps_one_out_and_other_files_keep_the_rule(self):
+        add = lambda n: self.LIB.replace("mod one;\n", "mod one;\nmod %s;\n" % n)
+        self.assertIn("conflicts with", self.two(group.MODULES, self.LIB, add("x"), add("y")))
+        self.assertEqual(self.two(group.NOTES, self.LIB, "top\n" + self.LIB, self.LIB + "end\n"), "")
+        self.assertIn("touches crates/other/src/lib.rs", self.two("crates/other/src/lib.rs", self.LIB, add("x"), self.LIB + "mod y;\n"))
+
+
 class Cut(Bed):
     def cut(self, *members, **kv):
         self.said = []

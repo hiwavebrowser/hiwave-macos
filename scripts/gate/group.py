@@ -3,7 +3,7 @@
 
     group.py cut g7 2152 2157 2272:test [--queue --post]     run from the tools checkout on the build machine
 
-`cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches;
+`cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches (but see `apart`);
 with --queue it queues the job and parks the members' own checks. A PR with a window or picture condition of its own is for
 the caller to leave out. The job merges the members onto develop's tip in that order (a head that moved, or conflicts by now,
 is out) and runs the check. The group merges whole, in order, or not at all:
@@ -94,6 +94,39 @@ def merge(wt: Path, onto: str, head: str) -> str | None:
                                                r.stdout.split("\n", 1)[0], "-p", onto, "-p", head, "-m", "group check: %s" % head[:8])
 
 
+NOTES = "third_party/boa_engine/PATCHES.md"        # the list of our changes to Boa: text, one entry each
+MODULES = "crates/rustkit-engine/src/lib.rs"      # nearly every engine PR adds the `mod` line of its tests here
+MOD = re.compile(r"^(pub(\([\w: ]+\))? )?mod \w+;( *//.*)?$")
+CFG = re.compile(r"^#\[cfg\(.*\)\]$")
+
+
+def only_mod_lines(wt: Path, base: str, head: str, file: str) -> bool:
+    """Every line the PR adds to or takes from the file is a `mod x;` line, a comment, blank, or a one-line #[cfg] of a `mod`."""
+    diff = smoke.git(wt, "diff", "-U0", "--no-color", "--no-ext-diff", "%s...%s" % (base, head), "--", file).splitlines()
+    text = {"-": smoke.git(wt, "show", "%s:%s" % (smoke.git(wt, "merge-base", base, head), file), check=False).splitlines(),
+            "+": smoke.git(wt, "show", "%s:%s" % (head, file), check=False).splitlines()}
+    at, hunks = {}, 0
+    for l in diff:
+        h = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", l)
+        if h:
+            at, hunks = {"-": int(h[1]), "+": int(h[2])}, hunks + 1
+        elif hunks and l[:1] in at:
+            line, after = l[1:].strip(), text[l[0]][at[l[0]]:]
+            at[l[0]] += 1
+            if CFG.match(line):   # what it applies to: the next line that is no attribute and no comment
+                line = next((a.strip() for a in after if a.strip() and not CFG.match(a.strip()) and not a.strip().startswith("//")), "?")
+                if not MOD.match(line):
+                    return False
+            elif line and not line.startswith("//") and not MOD.match(line):
+                return False
+    return hunks > 0
+
+
+def apart(wt: Path, base: str, file: str, head: str, other: str) -> bool:
+    """Two members may both change this file: a conflict in it still keeps one out."""
+    return file == NOTES or (file == MODULES and only_mod_lines(wt, base, head, file) and only_mod_lines(wt, base, other, file))
+
+
 def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[dict], list[tuple[dict, str]], str]:
     """(the members that are in, [(member, why it is out)], the merged commit). `head` is filled in for a new member; one that
     has a head must still have it."""
@@ -109,14 +142,15 @@ def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[
         if not why:
             m = {**m, "head": head}
             files = paths.changed(wt, base, head)
-            both = [f for f in files if f in taken]
+            both = [(f, o["pr"]) for f in files for o in taken.get(f, []) if not apart(wt, base, f, head, o["head"])]
             new = None if both else merge(wt, at, head)
-            why = "touches %s, as #%d does" % (both[0], taken[both[0]]) if both else "" if new else "conflicts with develop or a member before it"
+            why = "touches %s, as #%d does" % both[0] if both else "" if new else "conflicts with develop or a member before it"
         if why:
             outs.append((m, why))
             continue
         at = new
-        taken.update({f: m["pr"] for f in files})
+        for f in files:
+            taken.setdefault(f, []).append(m)
         ins.append(m)
     return ins, outs, at
 
