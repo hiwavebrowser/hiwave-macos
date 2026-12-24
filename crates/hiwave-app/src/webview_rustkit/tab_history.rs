@@ -1,8 +1,7 @@
 //! Where one tab has been. The view keeps one of these for the tab it shows
 //! and one for every other tab it has shown ([`TabHistories`]). A page is
 //! added when it replaces the one on screen, not when it is asked for: an
-//! address that never answers is nowhere to go back to. Chrome 148 does both
-//! (`tools/parity_oracle/history_steps_cases.json`).
+//! address that never answers is nowhere to go back to. Chrome 148 does both.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
