@@ -10,6 +10,7 @@ Run: python3 scripts/tests/test_gate_smoke_poll.py
 """
 import argparse
 import fcntl
+import json
 import os
 import shutil
 import subprocess
@@ -255,6 +256,47 @@ class Poll(unittest.TestCase):
         self.assertEqual(got, [])   # too recent
         sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=now)
         self.assertEqual([(sha, state) for sha, state, _ in got], [(A, "error")])
+
+    def test_the_job_of_a_live_group_stands_for_its_members_own(self):
+        """On 2026-12-23 two members of a running group got "smoke job lost": their own checks had run before."""
+        sp.limits.get = lambda key: 10 ** 9
+        got, q = self.posted(), self.tmp / "q"
+        (q / "done").mkdir()
+        (self.tmp / "groups").mkdir()
+        (self.tmp / "groups/g1.json").write_text(json.dumps({"name": "g1", "members": [{"pr": 11, "kind": "full", "head": A}, {"pr": 13, "kind": "full", "head": C}]}))
+        own = q / "lanes" / (sp.job_name(11, A) + ".cmd.grouped")
+        now = sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0))
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+
+        def poll(said):
+            got.clear()
+            self.statuses[A] = [{"context": sp.CONTEXT, "state": "pending", "description": said, "updated_at": "2026-12-21T08:00:00Z"}]
+            sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=now)
+            return [(sha, state, desc) for sha, state, desc in got]
+        for ran_before in (False, True):
+            if ran_before:
+                (q / "done" / (sp.job_name(11, A) + ".log")).write_text("EXIT 1\n")
+            for job in ("lanes/smk-g1-aaaaaaaa.cmd", "lanes/running/smk-g1-aaaaaaaa.cmd", "lanes/running/smokeg1-aaaaaaaa-bbbbbbbb-rustkit-engine-s1.cmd",
+                        "lanes/smk-g1-aaaaaaaa-find.cmd", "smokeg1-aaaaaaaa-w.cmd", "lanes/smk-g1b-aaaaaaaa.cmd"):
+                (q / job).write_text("")
+                for said in ("queued on aftermath in group g1: #11 #13", "g1, 2 members: running: build and suites", "queued on aftermath"):
+                    self.assertEqual(poll(said), [], (job, said, ran_before))
+                (q / job).unlink()
+        # a reboot leaves the job in running/ with a dead pid: the lane runner queues it again, so it is not gone yet
+        left = [q / "lanes/running/smk-g1-aaaaaaaa.cmd", q / "lanes/running/smk-g1-aaaaaaaa.pid"]
+        left[0].write_text("")
+        left[1].write_text("1 %d\n" % dead.pid)
+        own.write_text("x")
+        self.assertEqual((poll("g1, 2 members: running: build and suites"), own.exists()), ([], True))
+        for f in left:
+            f.unlink()
+        # the job is gone: the member's own check goes back to the queue, or the head says that it has none
+        self.assertEqual(poll("g1, 2 members: running: build and suites"), [(A, "pending", "own check queued again; the job of g1 is gone")])
+        self.assertEqual((own.exists(), own.with_suffix("").exists()), (False, True))
+        own.with_suffix("").unlink()
+        self.assertEqual(poll("queued on aftermath in group g1: #11 #13"), [(A, "error", "not checked, queue it by itself: the job of g1 is gone")])
+        self.assertEqual([(state, desc[:14]) for _, state, desc in poll("queued on aftermath")], [("error", "smoke job lost")])   # its own check, as before
 
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
         sp.limits.get = lambda key: 10 ** 9
