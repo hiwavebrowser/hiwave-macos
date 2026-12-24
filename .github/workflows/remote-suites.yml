@@ -13,7 +13,7 @@ on:
     inputs:
       sha: { description: "commit to test (on a branch of this repository)", required: true }
       red: { description: "optional second commit, run first", default: "" }
-      linux: { description: 'JSON list of jobs for ubuntu: {"id","draws","suites":[{"id","crate","args","filter"}]}', default: "[]" }
+      linux: { description: 'JSON list of jobs for ubuntu: {"id","draws","suites":[{"id","crate","args","filter","part"}]}', default: "[]" }
       mac: { description: "the same for macOS", default: "[]" }
       seed: { description: "systems whose build cache to renew: linux, mac", default: "" }
       tag: { description: "label in the run name", default: "manual" }
@@ -80,7 +80,7 @@ jobs:
           set +e -uo pipefail
           mkdir -p "$RUNNER_TEMP/out"
           # One log per suite. A job without `suites` is a request from a script older than 2026-12-22: one suite, log.txt.
-          jq -r '(.suites // [. + {log: "log"}])[] | [.id, .crate, .args, .filter, .log // .id] | join("|")' <<< "$JOB" > "$RUNNER_TEMP/suites"
+          jq -r '(.suites // [. + {log: "log"}])[] | [.id, .crate, .args, .filter, .log // .id, .part] | join("|")' <<< "$JOB" > "$RUNNER_TEMP/suites"
           [ -z "$RED" ] || git checkout -q --detach "$RED"
           seed=$(cat target/.seed-sha 2>/dev/null || true)
           if [ -n "$seed" ] && git diff --name-only -z "$seed" HEAD > "$RUNNER_TEMP/changed"; then
@@ -88,7 +88,7 @@ jobs:
             while IFS= read -r -d '' f; do [ ! -e "$f" ] || touch "$f"; done < "$RUNNER_TEMP/changed"
           fi
           # The suites share one target directory, so a crate is built once for all of them.
-          for c in $RED "$SHA"; do while IFS='|' read -r ID CRATE ARGS FILTER LOG <&3; do
+          for c in $RED "$SHA"; do while IFS='|' read -r ID CRATE ARGS FILTER LOG PART <&3; do
             git checkout -q --detach "$c"
             log="$RUNNER_TEMP/out/$LOG.txt"; read -ra args <<< "$ARGS"; read -ra filter <<< "$FILTER"
             [ -e "$log" ] || printf '##RS run %s job %s\n##RS os %s crate %s\n##RS filter %s\n' "$GITHUB_RUN_ID" "$ID" "$RUNNER_OS" "$CRATE" "$FILTER" | tee "$log"
@@ -96,9 +96,15 @@ jobs:
             t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-run 2>&1 | tee -a "$log"; rc=$?
             echo "##RS build rc=$rc s=$((SECONDS-t0))" | tee -a "$log"
             [ $rc = 0 ] || continue
+            if [ -n "$PART" ]; then  # "1/2": every second name of the program's own list, from the first (a name can be there twice)
+              cargo test -p "$CRATE" ${args[@]+"${args[@]}"} -- --list > "$RUNNER_TEMP/list" 2>/dev/null
+              echo "##RS lists $(awk '/^[0-9]+ tests?, /{n+=$1} END{print n+0}' "$RUNNER_TEMP/list")" | tee -a "$log"
+              read -ra filter <<< "$(sed -n 's/: test$//p' "$RUNNER_TEMP/list" | awk -v k="${PART%/*}" -v n="${PART#*/}" '!seen[$0]++ && ++i % n == k % n' | tr '\n' ' ')"
+              filter=(--exact "${filter[@]}")
+            fi
             t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-fail-fast -- ${filter[@]+"${filter[@]}"} 2>&1 | tee -a "$log"; rc=$?
             echo "##RS test rc=$rc s=$((SECONDS-t0))" | tee -a "$log"
-            [ $rc = 0 ] || echo "::warning::$CRATE is RED at $c (this job is green because it delivered a result)"
+            [ $rc = 0 ] || echo "::warning::$CRATE: cargo reports a failure at $c; whether it counts is in the name of the run's VERDICT job"
           done 3< "$RUNNER_TEMP/suites"; done
           grep -hE '^(##RS|test result|error|test .*FAILED)' "$RUNNER_TEMP"/out/*.txt | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -144,7 +150,7 @@ jobs:
   verdict:
     needs: judge
     if: ${{ !cancelled() && needs.judge.result != 'skipped' }}
-    name: VERDICT ${{ needs.judge.outputs.line || 'RED the logs were not judged' }}
+    name: VERDICT ${{ needs.judge.outputs.line || 'NO RESULT the logs were not judged' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

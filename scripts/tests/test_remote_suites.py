@@ -96,6 +96,7 @@ class RemoteSuites(unittest.TestCase):
         def download(cmd):
             for job, body in logs.items():
                 d = Path(cmd[cmd.index("-D") + 1]) / ("log-mac-0" if "##RS os macOS" in body else "log-linux-0")
+                d = d.with_name("log-linux-%s" % job[-4]) if rs.PART.search(job) else d  # a part has a job of its own
                 d.mkdir(parents=True, exist_ok=True)
                 (d / (job + ".txt")).write_text(body)
             for name in "log-judge", "log-verdict":  # the workflow's two placeholders
@@ -232,9 +233,12 @@ class RemoteSuites(unittest.TestCase):
         p = rs.plan(["rustkit-css", "rustkit-net", "rustkit-engine:a", "rustkit-engine:b::c", "rustkit-css",
                      "rustkit-engine", "hiwave-app"])
         self.assertEqual([[s["id"] for s in j["suites"]] for j in p["linux"]],
-                         [["rustkit-css", "rustkit-net", "rustkit-engine-a+b-c"], ["rustkit-engine"]])
+                         [["rustkit-css", "rustkit-net", "rustkit-engine-a+b-c"], ["rustkit-engine.1of2"], ["rustkit-engine.2of2"]])
+        self.assertEqual([s["part"] for j in p["linux"][1:] for s in j["suites"]], ["1/2", "2/2"])
+        (alone,) = rs.plan(["rustkit-engine@mac"])["mac"]
+        self.assertNotIn("part", alone["suites"][0])
         self.assertEqual(p["linux"][0]["suites"][2]["filter"], "a b::c")
-        self.assertEqual([j["draws"] for j in p["linux"]], [True, True])
+        self.assertEqual([j["draws"] for j in p["linux"]], [True] * 3)
         self.assertEqual([[s["id"] for s in j["suites"]] for j in p["mac"]], [["hiwave-app"]])
         self.assertFalse(rs.plan(["rustkit-css"])["linux"][0]["draws"])
 
@@ -370,8 +374,56 @@ class RemoteSuites(unittest.TestCase):
                 ("no log", None, "no result")):
             logs = {css: good[css], **({js: text} if text else {})}
             got = self.judged(logs, both)
-            self.assertEqual(got, "RED rustkit-js: " + word, what)
-        self.assertEqual(self.judged({}, []), "RED nothing ran")
+            self.assertEqual(got, ("NO RESULT" if word == "no result" else "RED") + " rustkit-js: " + word, what)
+        self.assertEqual(self.judged({}, []), "NO RESULT nothing ran")
+        # A failure is not hidden behind a suite that has no result.
+        self.assertEqual(self.judged({js: log((HEAD, ["a"]), job=js, crate=js)}, both), "RED rustkit-css: no result; rustkit-js: 1 failed")
+
+    def test_a_suite_in_parts_is_one_suite_and_every_listed_test_ran_in_one_of_them(self):
+        engine = "rustkit-engine"
+
+        def part(k, lists=6, bad=(), commit=HEAD, run=RUN):  # each part passes 3 tests
+            text = log((commit, list(bad)), job="%s.%dof2" % (engine, k), crate=engine, ran=("p%d" % k,), run=run)
+            return text.replace("     Running", "##RS lists %d\n     Running" % lists)
+
+        crash = part(1)
+        crash = crash[:crash.index("test result")] + "process didn't exit successfully: x %s\n##RS test rc=101 s=1\n" % ("t " * 9999)
+        jobs, status = rs.plan([engine])["linux"], ("hosted " + engine, HEAD)
+        for what, one, two, code, word in (
+                ("all ran", part(1), part(2), 0, "green"),
+                ("one between the parts", part(1, 7), part(2, 7), 1, "the parts ran 6 tests, the list has 7"),
+                ("one in both parts", part(1, 5), part(2, 5), 1, "the parts ran 6 tests, the list has 5"),
+                ("two lists", part(1, 6), part(2, 7), 1, "the parts ran 6 tests, the list has 6 and 7"),
+                ("no list", part(1), part(2).replace("##RS lists 6\n", ""), 1, "the parts ran 6 tests, the list has 6 and none"),
+                ("one failed", part(1), part(2, 7, ["a"]), 1, "1 failed"),
+                ("one crashed", crash, part(2), 1, "the parts ran 3 tests, the list has 6"),
+                ("one does not end", part(1)[:part(1).index("test result")], part(2), 2, "timed out"),
+                ("a part is lost", part(1), None, 2, None),
+                ("a part is of another run", part(1), part(2, run="778"), 2, None),
+                ("a part is of another commit", part(1), part(2, commit=OTHER), 2, None),
+                ("the same part twice", part(1), part(1), 2, None)):
+            logs = {"%s.%dof2" % (engine, n): t for n, t in ((1, one), (2, two)) if t}
+            got, text = self.run_main(["b", engine], logs, jobs=("linux-1 a", "linux-2 b"))
+            self.assertEqual(got, code, what + "\n" + text)
+            self.assertEqual(self.posted, {status: ("success" if code == 0 else "failure", word)} if word else {}, what)
+            self.assertEqual(self.judged(logs, jobs), "green " + engine if code == 0 else
+                             "RED %s: %s" % (engine, word) if word else "NO RESULT %s: no result" % engine, what)
+            self.assertLess(len(text), 9000, what)
+            if what == "one crashed":
+                self.assertIn("process didn't exit successfully", text)
+        self.assertEqual(self.run_main(["--attach", RUN], {engine + ".1of2": part(1)}, jobs=("linux-1", "linux-2"))[0], 2)
+
+    def test_the_workflow_gives_each_listed_name_to_one_part(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8")
+        (names,) = [l for l in workflow.splitlines() if l.strip().startswith("read -ra filter <<<") and "/list" in l]
+        (count,) = [l.partition(" | tee")[0] for l in workflow.splitlines() if 'echo "##RS lists' in l]
+        with tempfile.TemporaryDirectory() as d:
+            # web_storage.rs has a test with two #[test] lines: the program lists it twice, and runs it twice when asked once.
+            (Path(d) / "list").write_text("a: test\nb::c: test\nb::c: test\nd: test\ne: test\n\n5 tests, 0 benchmarks\n")
+            for part, want in (("1/2", "a d"), ("2/2", "b::c e"), ("2/3", "b::c")):
+                got = subprocess.run(["bash", "-c", '%s\n%s\necho "${filter[*]}"' % (count, names)], capture_output=True, text=True,
+                                     env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": d, "PART": part})
+                self.assertEqual(got.stdout, "##RS lists 5\n%s\n" % want, got.stderr)
 
     def test_the_last_job_knows_the_list_the_filters_and_the_red_proof(self):
         crate = "rustkit-layout"
@@ -383,7 +435,7 @@ class RemoteSuites(unittest.TestCase):
         jobs = rs.plan([crate + ":mine"])["linux"]
         job = jobs[0]["suites"][0]["id"]
         one = lambda *c, ran=("mine",): {job: log(*c, job=job, crate=crate, filters="mine", ran=ran)}  # noqa: E731
-        self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs), "RED %s: no test judged" % job)
+        self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs), "NO RESULT %s: no test judged" % job)
         two = rs.plan([crate + ":mine", crate + ":other"])["linux"]
         name = two[0]["suites"][0]["id"]
         text = log((HEAD, []), job=name, crate=crate, filters="mine", ran=("mine",))

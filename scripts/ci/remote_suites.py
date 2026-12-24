@@ -50,6 +50,8 @@ def not_judged():
     return out
 
 
+PARTS = 2  # a full engine suite on ubuntu took 49 of the 60 minutes a job has: this many jobs share it
+PART = re.compile(r"\.(\d)of(\d)$")  # the end of a part's id
 DRAWS = {"rustkit-engine", "parity-capture"}  # need a (software) GPU on ubuntu
 MAX_QUEUED, MAX_BRANCH_QUEUED, AUDIT_WAIT_MIN = 10, 2, 3
 POLL_S = 120  # every worker shares one API quota (5,000 calls an hour)
@@ -96,7 +98,7 @@ def item(spec):
 
 def plan(specs):
     """{system: [job]}: every suite of a system in one job, where they share one build; filters of one crate
-    in one suite. A full engine suite has a job of its own (over half an hour)."""
+    in one suite. A full engine suite has jobs of its own: on ubuntu each runs one part of its tests."""
     jobs = {"linux": [], "mac": []}
     suites = {"linux": [], "mac": []}
     for mac, i in (item(s) for s in specs):
@@ -114,12 +116,65 @@ def plan(specs):
             if len(s["id"]) > 120:
                 s["id"] = s["id"][:111] + "-" + hashlib.sha1(s["filter"].encode()).hexdigest()[:8]
         big = [s for s in all_ if s["crate"] == "rustkit-engine" and not s["filter"]]
-        for n, group in enumerate([[s for s in all_ if s not in big]] + [[s] for s in big]):
+        parts = [s if name == "mac" else dict(s, id="%s.%dof%d" % (s["id"], k, PARTS), part="%d/%d" % (k, PARTS))
+                 for s in big for k in range(1, 2 if name == "mac" else PARTS + 1)]
+        for n, group in enumerate([[s for s in all_ if s not in big]] + [[s] for s in parts]):
             if group:
                 jobs[name].append({"id": "%s-%d %s" % (name, n, " ".join(s["id"] for s in group)[:80]),
                                    "log": "%s-%d" % (name, n), "draws": any(s["crate"] in DRAWS for s in group),
                                    "suites": group})
     return jobs
+
+
+def suite_of(part):
+    """The id of the suite that this id, of a suite or of a part of one, belongs to."""
+    return PART.sub("", part)
+
+
+def join(parts):
+    """One log of a suite whose parts ran in jobs of their own, or "" if a part is missing or is of another run or
+    commit. `lists` keeps how many tests each part's test program says it has, for parse() to compare."""
+    heads = [re.match(r"##RS run (\S+) job (\S+)\.(\d)of(\d)\n(##RS os .*\n##RS filter .*\n)", t) for t in parts]
+    if not all(heads) or len({h.group(1, 2, 4, 5) for h in heads}) > 1 or (
+            sorted(int(h.group(3)) for h in heads) != list(range(1, int(heads[0].group(4)) + 1))):
+        return ""
+    out = "##RS run %s job %s\n%s" % heads[0].group(1, 2, 5)
+    commits = [re.split(r"(?m)^##RS commit ", t)[1:] for t in parts]
+    if len({tuple(c.split()[0] for c in part) for part in commits}) > 1:
+        return ""
+    for bodies in zip(*commits):
+        out += "##RS commit " + bodies[0].partition("\n")[0] + "\n"
+        # A part that crashed goes last: the end of the log is what is shown of a crash. Cargo then prints the whole
+        # command, every test's name in it.
+        for b in sorted(bodies, key=lambda b: "process didn't exit successfully" in b):
+            out += "".join(line[:1000].rstrip("\n") + "\n" for line in b.splitlines()[1:]
+                           if not line.startswith(("##RS build ", "##RS test ", "##RS lists ")))
+        for step in "build", "test":
+            ends = [re.search(r"(?m)^##RS %s rc=(\d+) s=(\d+)" % step, b) for b in bodies]
+            if all(ends):
+                codes = [int(e.group(1)) for e in ends]
+                out += "##RS %s rc=%d s=%d\n" % (step, max(codes, key=lambda c: (c not in (0, 101), c)),
+                                                max(int(e.group(2)) for e in ends))
+        out += "##RS lists %s\n" % " ".join((re.findall(r"(?m)^##RS lists (\d+)$", b) or ["none"])[0] for b in bodies)
+    return out
+
+
+def read_logs(folder):
+    """{suite: its log} from a run's downloaded logs."""
+    logs, parts = {}, {}
+    for log in sorted(Path(folder).glob("log-*/*.txt")):
+        text = log.read_text(encoding="utf-8", errors="replace")
+        named = re.search(r"\A##RS run \S+ job (\S+)\n", text)
+        name = named.group(1) if named else log.parent.name + "/" + log.name
+        if PART.search(name):
+            parts.setdefault(suite_of(name), []).append(text)
+        else:
+            logs[name] = text
+    for name, texts in parts.items():
+        logs[name] = join(texts)
+        if not logs[name]:
+            print("%-34s a part of it is missing" % name)
+    return logs
 
 
 def queued_suites():
@@ -237,13 +292,19 @@ def parse(text):
                     and started == len(sums))
         if r["test_rc"] == 101 and r["unjudged"] and not r["names"] and complete:
             r["test_rc"] = 0
+        # A suite in parts: every test its program lists ran in one of them, or was ignored there.
+        lists, r["short"] = re.findall(r"(?m)^##RS lists (.*)$", body), ""
+        ran = r["passed"] + r["failed"] + r["ignored"]
+        if lists and r["test_rc"] is not None and set(lists[-1].split()) != {str(ran)}:
+            r["short"] = "the parts ran %d tests, the list has %s" % (ran, " and ".join(sorted(set(lists[-1].split()))))
+            r["test_rc"] = r["test_rc"] or 1
         blocks = re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
         blocks = [b for b in blocks if b.split()[1] not in skip]
         if r["build_rc"]:
             blocks = re.findall(r"(?ms)^error.*?(?=^$|^##RS)", body)
         elif r["test_rc"] and not blocks:  # aborted, crashed or did not compile a doctest
             blocks = ["\n".join(body.splitlines()[-25:])]
-        r["detail"] = ["\n".join(b.rstrip().splitlines()[:25]) for b in blocks]
+        r["detail"] = [r["short"]] * bool(r["short"]) + ["\n".join(b.rstrip().splitlines()[:25]) for b in blocks]
         out.append(r)
     return out
 
@@ -315,6 +376,9 @@ def report(name, text, run, want, show):
     return 0 if verdict(runs[-1]) == "green" else 1
 
 
+NOT_JUDGED_WORDS = ("no ", "did not run")  # how in_words() begins when it cannot say pass or fail
+
+
 def in_words(name, text, run, want):
     """(did the suite pass at the last commit of `want`?, what became of it there, in a few words)"""
     runs = parse(text) if text and text.startswith("##RS run %s job %s\n" % (run, name)) else []
@@ -322,7 +386,7 @@ def in_words(name, text, run, want):
         return False, "no result"
     last, what = runs[-1], verdict(runs[-1])
     if what == "RED":
-        return False, "%d failed" % len(last["names"]) if last["names"] else "failed"
+        return False, "%d failed" % len(last["names"]) if last["names"] else last["short"] or "failed"
     if what == "green" and unmatched(text, want[-1]):
         return False, "no test judged"
     return what == "green", what.lower()
@@ -330,25 +394,23 @@ def in_words(name, text, run, want):
 
 def judge(folder, linux, mac, run, want):
     """The line for the name of the run's last job, from the logs of this run: what GitHub shows of it.
-    A suite without a log counts as one that failed."""
-    logs = {}
-    for log in Path(folder).glob("log-*/*.txt"):
-        text = log.read_text(encoding="utf-8", errors="replace")
-        named = re.search(r"\A##RS run \S+ job (\S+)\n", text)
-        logs[named.group(1) if named else log.name] = text
-    bad, good = [], []
+    RED when a suite failed; NO RESULT when none did but one was not judged (GitHub had no machine, or its log is lost)."""
+    logs = read_logs(folder)
+    bad, good, red = [], [], False
     # A job without `suites` is a request from a script older than 2026-12-22: it is the suite.
-    for name, asked in {s["id"]: s.get("filter") or "" for j in linux + mac for s in j.get("suites") or [j]}.items():
+    for name, asked in {suite_of(s["id"]): s.get("filter") or "" for j in linux + mac for s in j.get("suites") or [j]}.items():
         text = logs.get(name)
         if text and asked not in re.findall(r"(?m)^##RS filter (.*)$", text)[:1]:
             bad.append("%s: ran other tests than asked" % name)
+            red = True
             continue
         if text and not report(name, text, run, want, 0):
             good.append(name)
             continue
         ok, what = in_words(name, text, run, want)
         bad.append("%s: %s" % (name, "red-then-green not proven" if ok else what))
-    line = ("RED " + "; ".join(bad) if bad else "green " + ", ".join(good)) if bad or good else "RED nothing ran"
+        red = red or ok or not what.startswith(NOT_JUDGED_WORDS)
+    line = ("RED " if red else "NO RESULT ") + "; ".join(bad) if bad else "green " + ", ".join(good) if good else "NO RESULT nothing ran"
     return line if len(line) <= 200 else line[:197] + "..."
 
 
@@ -367,7 +429,7 @@ def post(sha, name, text, run, want):
     checks hang on develop's tip, whatever it tested. A later run of the same tests replaces it. Nothing is said of a
     commit that was not judged: no test ran, or the log is lost or cut short before the build ended."""
     ok, what = in_words(name, text, run, want)
-    if what.startswith(("no ", "did not run")):
+    if what.startswith(NOT_JUDGED_WORDS):
         return
     context = status_name(text)
     # An older run that is read late must not replace a newer one's.
@@ -413,7 +475,7 @@ def main():
             p.error("a branch and at least one crate")
         sha = lambda rev: gh("api", "repos/%s/commits/%s" % (REPO, rev), "--jq", ".sha").strip()  # noqa: E731
         jobs = plan(a.suites)
-        job_of = {s["id"]: j["id"] for js in jobs.values() for j in js for s in j["suites"]}
+        job_of = {suite_of(s["id"]): j["id"] for js in jobs.values() for j in js for s in j["suites"]}
         expected = set(job_of)
         if a.red and not all(s["filter"] for js in jobs.values() for j in js for s in j["suites"]):
             p.error("--red needs <crate>:<test>")
@@ -479,11 +541,7 @@ def main():
     gh("run", "download", run, "-R", REPO, "-D", str(out), fatal=False)  # a log that is missing is reported below
     worst = 0
     unserved = {j[0] for j in jobs if no_machine(j)}
-    logs = {}
-    for log in out.glob("log-*/*.txt"):
-        text = log.read_text(errors="replace")
-        named = re.search(r"\A##RS run \S+ job (\S+)\n", text)
-        logs[named.group(1) if named else log.parent.name + "/" + log.name] = text
+    logs = read_logs(out)
     for name in sorted(expected | set(logs)):
         if expected and name not in expected:
             print("%-34s NO RESULT: a log nobody asked for" % name)
