@@ -290,8 +290,8 @@ fn a_frame_has_its_own_rules_and_import_map() {
         (frame(&bad.replace("/v.js", "\"&nbsp;/v.js\"")), "  |  "),
         (frame(&(bad.replace("/v.js", "\" /v.js \"") + STATIC)), "  |  "),
         // The page's script puts the element into the frame.
-        (format!("{STATIC}{}", into_frame(JS_SHA256)), "/v.js static ran,inserted error |  "),
-        (format!("{STATIC}{}", into_frame("")), "/v.js static ran,inserted load | /v.js "),
+        (format!("{STATIC}{}", into_frame(JS_SHA256)), "/v.js inserted error,static ran |  "),
+        (format!("{STATIC}{}", into_frame("")), "/v.js inserted load,static ran | /v.js "),
     ];
     let differ = differing(&cases);
     assert!(differ.is_empty(), "{}", differ.join("\n"));
