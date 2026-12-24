@@ -117,8 +117,63 @@ class Worse(unittest.TestCase):
 
     def test_a_second_try_that_loads_is_a_load_and_its_first_crash_still_counts(self):
         rec, calls = self.run_site([{**BAD, "status": "crash", "cause": "CRASH: exit -11"}, OK])
-        self.assertEqual(self.run_site([{**BAD, "refused": 3}, OK])[0]["hiwave"]["refused"], 3)
+        self.assertNotIn("refused", self.run_site([{**BAD, "refused": 3}, OK])[0]["hiwave"])   # the number is that of the page that is scored
         self.assertEqual((rec["hiwave"]["loads"], rec["hiwave"]["flaky"], rec["crashes"]), (True, True, ["CRASH: exit -11"]))
+
+
+class RefusedAlone(unittest.TestCase):
+    """A site that lost scripts while several ran at once is loaded once more, alone, and that load counts."""
+
+    def settle(self, first, answer, late=False):
+        rec = {"rank": 1, "site": "a.example", "chrome": True, "crashes": [], "hiwave": first, "reference": CHROME}
+        clean = {"rank": 2, "site": "b.example", "chrome": True, "crashes": [], "hiwave": dict(OK)}
+        calls = []
+
+        def hw(binary, url, d, ch):
+            calls.append(url)
+            if isinstance(answer, Exception):
+                raise answer
+            return dict(answer)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ns, "hiwave", hw), mock.patch.object(ns, "ALONE_MIN", -1 if late else 10):
+            ns.settle_refused([rec, clean, {"rank": 3, "site": "c.example", "skipped": "time limit"}], Path("b"), Path(d))
+        json.dumps([rec, clean])   # what write() does; the reference holds a set
+        return rec, calls
+
+    def text(self, rec):
+        return ns.report("2026-12-21", [rec], [], Report.INFO)
+
+    def test_measure_hands_over_only_a_site_that_lost_scripts(self):
+        for refused, want in ((0, False), (4, True)):
+            with mock.patch.object(ns, "chrome_load", lambda *a: CHROME), mock.patch.object(ns, "hiwave", lambda *a: {**OK, "refused": refused}):
+                self.assertEqual("reference" in ns.measure(1, "a.example", Path("b"), None, Path("/nonexistent")), want)
+
+    def test_none_refused_alone_is_no_loss_and_is_said(self):
+        rec, calls = self.settle({**OK, "refused": 209}, {**OK, "refused": 0})
+        self.assertEqual((calls, rec["hiwave"]["refused"]), (["https://a.example/"], 0))
+        text = self.text(rec)
+        self.assertIn("| sites with scripts refused in the app's own limit | 0 |", text)
+        self.assertIn("none alone (not a loss): a.example (209).", text)
+
+    def test_refused_alone_too_is_a_loss_with_the_second_number_and_the_load(self):
+        rec, _ = self.settle({**OK, "refused": 209}, {**OK, "refused": 17})
+        self.assertIn("- 1 a.example: 17 scripts (alone, at machine load %s; 209 in parallel)" % rec["machine_load"], self.text(rec))
+        self.assertIn("The limit is real time (15 s a load)", self.text(rec))
+
+    def test_a_site_whose_second_load_gave_nothing_keeps_the_first_number_and_says_so(self):
+        for answer, late, why in ((OK, True, "time limit"), (OSError("x"), False, "harness error OSError"), ({**BAD, "refused": 0}, False, "did not load")):
+            rec, _ = self.settle({**OK, "refused": 5}, answer, late)
+            self.assertIn("- 1 a.example: 5 scripts (in parallel only; the load alone gave no number: %s)" % why, self.text(rec))
+            self.assertTrue(rec["hiwave"]["loads"])
+
+    def test_a_miss_that_loads_alone_is_a_load_and_a_crash_alone_counts(self):
+        rec, _ = self.settle({**BAD, "refused": 5}, {**OK, "refused": 0})
+        self.assertEqual((rec["hiwave"]["loads"], rec["hiwave"]["flaky"]), (True, True))
+        rec, _ = self.settle({**OK, "refused": 5}, {**BAD, "refused": 0, "status": "crash", "cause": "CRASH: exit -11"})
+        self.assertEqual(rec["crashes"], ["CRASH: exit -11"])
+
+    def test_an_earlier_miss_stays_named(self):
+        rec, _ = self.settle({**OK, "refused": 5, "flaky": True, "first_cause": "blank"}, {**OK, "refused": 0})
+        self.assertEqual((rec["hiwave"]["flaky"], rec["hiwave"]["first_cause"]), (True, "blank"))
 
 
 class Bounds(unittest.TestCase):
@@ -179,15 +234,15 @@ class Report(unittest.TestCase):
         self.assertNotIn("c.example", text)
         self.assertIn("| sites with scripts refused in the app's own limit | 0 |", text)
         self.assertNotIn("## Scripts refused", text)
-        self.assertIn("unsteady with the app's settings: the recording lacks 7 to 11 answers", text)
-        self.assertNotIn("unsteady", ns.report("2026-12-21", rows, [], self.INFO))
+        self.assertIn("The tasks run with a capture's own settings, not the app's.", text)
 
     def test_refused_scripts_are_a_loss_and_the_site_stays_in_every_count(self):
-        rows = [{"rank": 1, "site": "a.example", "chrome": True, "crashes": [], "hiwave": {**OK, "readable": True, "refused": 17}},
-                {"rank": 2, "site": "b.example", "chrome": True, "crashes": [], "hiwave": {**BAD, "refused": 209}}]
+        alone = {"alone": "counted", "machine_load": 3.1, "refused_in_parallel": 210, "chrome": True, "crashes": []}
+        rows = [{"rank": 1, "site": "a.example", "hiwave": {**OK, "readable": True, "refused": 17}, **alone},
+                {"rank": 2, "site": "b.example", "hiwave": {**BAD, "refused": 209}, **alone}]
         text = ns.report("2026-12-21", rows, [], self.INFO)
         for line in ("| sites with scripts refused in the app's own limit | 2 |", "of the 2 of 2 Chrome loads tonight | 1 (50%) | 2 |", "Chrome's words | 1 of 1 |",
-                     "- 2 b.example: 209 scripts, and it did not load\n- 1 a.example: 17 scripts\n", "- 2 b.example: blank; no error logged"):
+                     "- 2 b.example: 209 scripts (alone, at machine load 3.1; 210 in parallel), and it did not load\n- 1 a.example: 17 scripts (alone", "- 2 b.example: blank; no error logged"):
             self.assertIn(line, text)
 
     def test_the_baseline_is_the_first_full_pass_and_does_not_move(self):
@@ -198,7 +253,7 @@ class Report(unittest.TestCase):
             self.assertIn("9 of 10 parts", ns.baseline_line(Path(d)))
             with open(h, "a") as f:
                 f.write(row(9, 20) + "\n")
-            want = "Measured with the app's settings since 2026-12-10; a jump from the nights before is the settings, not the browser. " \
+            want = "Sites measured with the app's settings since 2026-12-10; a jump from the nights before is the settings, not the browser. " \
                 "Baseline (first full pass, 2026-12-11 to 2026-12-20): HiWave 600 of the 800 sites Chrome loads."
             self.assertEqual(ns.baseline_line(Path(d)), want)
             with open(h, "a") as f:

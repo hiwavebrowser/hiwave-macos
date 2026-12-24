@@ -15,10 +15,13 @@ has popular and rare sites and ten nights cover the list. A site counts when Chr
 no HTTP error, no challenge page, a frame that is not blank. HiWave loads it on the same terms; a challenge or an HTTP
 error is "blocked", not loaded, whatever the status says. A miss is tried again once. WORSE is measured, not remembered:
 what HiWave misses twice is run with last night's binary too. A site or task that breaks the harness costs only itself.
-HiWave runs with the app's settings (app_flags). A site whose scripts the app's own limit refused is a loss, named
-with their number: users get the same page. It is scored like every other site and stays in every count. The first full
-pass (each of the ten parts once, both browsers on the same night) with these settings is the baseline, <state dir>/nightly/baseline-app.json; nights before them do not count for it. The
-12-04 run used another harness and site set: its rates are history, never set beside these.
+The sites run with the app's settings (app_flags); the tasks still run with a capture's own (tools/everyday_tasks/run.py).
+The app's script limit is real time, so a busy machine can refuse scripts that users get: a site that lost some while
+PARALLEL ran is loaded once more, alone, and that load counts (settle_refused). Scripts refused there too are a loss,
+named with their number; the site is scored like every other and stays in every count. The first full pass (each of the
+ten parts once, both browsers on the same night) with these settings is the baseline, <state dir>/nightly/baseline-app.json;
+nights before them do not count for it. The 12-04 run used another harness and site set: its rates are history, never
+set beside these.
 Results: <state dir>/nightly/<date>/, nightly-latest.md.
 """
 from __future__ import annotations
@@ -51,11 +54,9 @@ PARALLEL = 3
 KEEP_FRAMES = False   # a trial (--limit) keeps every frame beside Chrome's, to be looked at
 KEEP_NIGHTS = 14
 SITES_MIN = 60        # no site starts after this; the report says how many were not reached
+ALONE_MIN = 10        # the second loads of sites that lost scripts, together
 TASKS_MIN = 20        # all task runs together
 STALE_DAYS = 3        # an older binary is named as old in the report
-# Said in every report with task results, so that nobody looks for the reason again. Measured 2026-12-24.
-UNSTEADY = "microsoft's recording is unsteady with the app's settings: the recording lacks 7 to 11 answers that the page then asks for. " \
-           "A changing first screen there says nothing of the browser."
 GATE_WORDS = 60       # a challenge page shows little text; many whole sites carry the same vendors' scripts
 GATE_TEXT = re.compile(r"verify (?:that )?you are (?:a )?human|checking your browser|are you a robot|not a robot|unusual traffic|"
                        r"enable javascript and cookies to continue|just a moment|access denied|press and hold|security check", re.I)
@@ -234,10 +235,12 @@ def measure(rank: int, domain: str, binary: Path, prev: Path | None, out: Path) 
     if ch["loads"] and not hw["loads"]:
         again = hiwave(binary, url, d / "h2", ch)
         crashes += [again["cause"]] if again["status"] == "crash" else []
-        hw = {**again, "flaky": True, "first_cause": hw["cause"], "refused": max(hw.get("refused", 0), again.get("refused", 0))} if again["loads"] else hw
+        hw = {**again, "flaky": True, "first_cause": hw["cause"]} if again["loads"] else hw
         if not again["loads"] and prev:
             rec["previous"] = hiwave(prev, url, d / "p1", ch)["loads"]
     rec.update(chrome=ch["loads"], chrome_why=ch["why"], hiwave=hw, crashes=crashes)
+    if hw.get("refused"):
+        rec["reference"] = ch   # for settle_refused, which takes it out again
     print("%s %4d %-32s chrome=%s hiwave=%s %s" % (time.strftime("%T"), rank, domain, ch["loads"], hw["loads"], hw.get("cause", "")), flush=True)
     return rec
 
@@ -258,6 +261,51 @@ def measure_safe(rank: int, domain: str, binary: Path, prev: Path | None, out: P
     finally:
         if not KEEP_FRAMES:
             shutil.rmtree(out / "sites" / domain, ignore_errors=True)
+
+
+def settle_refused(rows: list[dict], binary: Path, out: Path) -> None:
+    """Load each site that lost scripts beside the others once more, alone. That load is the site's result and its number
+    of refused scripts, unless only the first one loaded. The first number and the machine's load are kept beside it."""
+    end = time.time() + ALONE_MIN * 60
+    for rec in rows:
+        ch = rec.pop("reference", None)
+        if ch is None:
+            continue
+        first, d = rec["hiwave"], out / "sites" / rec["site"]
+        rec["refused_in_parallel"] = first["refused"]
+        if time.time() > end:
+            rec["alone"] = "time limit"
+            continue
+        rec["machine_load"] = round(os.getloadavg()[0], 1)
+        try:
+            again = hiwave(binary, "https://%s/" % rec["site"], d / "alone", ch)
+        except Exception as e:  # noqa: BLE001  one odd site must not cost the night
+            rec["alone"] = "harness error " + type(e).__name__
+            continue
+        finally:
+            if not KEEP_FRAMES:
+                shutil.rmtree(d, ignore_errors=True)
+        if again["status"] == "crash":
+            rec["crashes"].append(again["cause"])
+        if again["loads"] or not first["loads"]:
+            tries = {k: first[k] for k in ("flaky", "first_cause") if k in first}
+            if again["loads"] and not first["loads"]:
+                tries = {"flaky": True, "first_cause": first["cause"]}
+            rec["hiwave"] = {**again, **tries}
+            rec["alone"] = "counted"
+        else:
+            rec["hiwave"] = {**first, "flaky": True}
+            rec["alone"] = "did not load"
+        print("%s %4d %-32s alone: %d scripts refused, %d in parallel, machine load %s" % (
+            time.strftime("%T"), rec["rank"], rec["site"], again["refused"], first["refused"], rec["machine_load"]), flush=True)
+
+
+def refused_line(s: dict) -> str:
+    """One site's line in the report's list of refused scripts."""
+    alone = s.get("alone")
+    how = "alone, at machine load %s; %d in parallel" % (s["machine_load"], s["refused_in_parallel"]) if alone == "counted" else \
+        "in parallel only; the load alone gave no number: %s" % alone
+    return "- %d %s: %d scripts (%s)%s" % (s["rank"], s["site"], s["hiwave"]["refused"], how, "" if s["hiwave"]["loads"] else ", and it did not load")
 
 
 def offline_holds() -> bool:
@@ -328,8 +376,13 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
     if crash:
         L += ["## Crashes", ""] + ["- %s: %s" % (s["site"], "; ".join(s["crashes"])) for s in crash] + [""]
     if cut:
-        L += ["## Scripts refused in the app's own limit", "", "Users get these pages without those scripts. The sites are in all counts above.", ""]
-        L += ["- %d %s: %d scripts%s" % (s["rank"], s["site"], s["hiwave"]["refused"], "" if s["hiwave"]["loads"] else ", and it did not load") for s in cut] + [""]
+        L += ["## Scripts refused in the app's own limit", "",
+              "The limit is real time (%g s a load), so a slower or busier machine refuses more. The sites are in all counts above." % (board.app_budget_ms() / 1000), ""]
+        L += [refused_line(s) for s in cut] + [""]
+    beside = [s for s in sites if s.get("alone") == "counted" and not s["hiwave"].get("refused")]
+    if beside:
+        L += ["Lost scripts only while %d sites ran at once, none alone (not a loss): %s." % (
+            PARALLEL, ", ".join("%s (%d)" % (s["site"], s["refused_in_parallel"]) for s in beside)), ""]
     if miss:
         L += ["## Sites Chrome loads and HiWave does not", ""]
         L += ["- %d %s: %s" % (s["rank"], s["site"], s["hiwave"]["cause"]) for s in sorted(miss, key=lambda s: s["rank"])] + [""]
@@ -338,10 +391,10 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
         L += ["## Tasks that fail", ""] + ["- %s (Chrome %s) %s" % (t["id"], "passes" if t["chrome"].get("pass") else "fails too", t.get("note", ""))
                                            for t in fail] + [""]
     if tk:
-        L += [UNSTEADY, ""]
+        L += ["The tasks run with a capture's own settings, not the app's.", ""]
     flaky = [s["site"] for s in real if s["hiwave"].get("flaky")]
     if flaky:
-        L += ["Loaded on the second try only: %s." % ", ".join(flaky), ""]
+        L += ["Loaded on one of two tries only: %s." % ", ".join(flaky), ""]
     return "\n".join(L)
 
 
@@ -362,7 +415,7 @@ def baseline_line(home: Path) -> str:
     bp, hist = home / "baseline-app.json", home / "history.jsonl"
     rows = [json.loads(l) for l in hist.read_text().splitlines()] if hist.exists() else []
     rows = [r for r in rows if r.get("settings") == "app"]
-    since = "Measured with the app's settings since %s; a jump from the nights before is the settings, not the browser. " % (
+    since = "Sites measured with the app's settings since %s; a jump from the nights before is the settings, not the browser. " % (
         rows[0]["date"] if rows else "tonight")
     old = home / "baseline.json"   # from nights without the app's settings: kept to be read, never compared
     if old.exists():
@@ -405,6 +458,7 @@ def run(a) -> int:
                 "tasks_why": "not finished"}
         with concurrent.futures.ThreadPoolExecutor(PARALLEL) as ex:
             got = list(ex.map(lambda r: measure_safe(*r, binary, prev, out, t0 + SITES_MIN * 60), tonight(rows, part)[:a.limit]))
+        settle_refused(got, binary, out)
         write(out, home, date, got, [], info, t0)   # the sites are safe before a task runs
         tk, info["tasks_why"] = ([], "left out") if a.no_tasks else tasks(binary, prev, store.root / "tasks-hars", out)
         sites = [s for s in got if "hiwave" in s]
