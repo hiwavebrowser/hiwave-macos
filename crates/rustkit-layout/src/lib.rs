@@ -966,6 +966,9 @@ pub struct LayoutBox {
     /// box. A pseudo-element has no node of its own (`node_id` is `None`),
     /// so a paint-only animation frame finds its boxes by this.
     pub pseudo_animation_key: Option<usize>,
+    /// An inline box's own first and last collapsible space, taken from it because of what is
+    /// beside it on the line. A box the engine builds alone is given the same edges.
+    pub edge_spaces_taken: (bool, bool),
     /// The box is a flex or grid item: it establishes an independent
     /// formatting context whatever its own style says (css-flexbox-1 §3,
     /// css-grid-1 §6), so its auto height encloses its floats. Set by the
@@ -1045,6 +1048,7 @@ impl LayoutBox {
             scrollbar_overflows: std::cell::Cell::new((false, false)),
             scrollbar_thumb_hovered: std::cell::Cell::new(false),
             pseudo_animation_key: None,
+            edge_spaces_taken: (false, false),
             formatting_root: false,
             text_line_pitch: None,
             hit_overflow: HitOverflowMark::default(),

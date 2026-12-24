@@ -1485,87 +1485,10 @@ impl layout_ctx::LayoutCtx {
                 });
                 layout_box.children.shrink_to_fit();
 
-                // css-text §4.2 phase 2: collapsed spaces at segment
-                // boundaries do not render. A text child's leading space is
-                // stripped unless the previous sibling is inline-level; its
-                // trailing space unless the next sibling is inline-level.
-                // Text boxes reduced to nothing (inter-block whitespace)
-                // are removed entirely.
-                // An absolutely positioned box is not on the line (css-text
-                // §4.1.1): the neighbours that decide are the nearest in-flow
-                // siblings on each side, and a space after one that already
-                // ends in a collapsible space collapses into it. wikipedia's
-                // language button (`<input abs> <label inline-flex>` in a
-                // shrink-to-fit float) kept the space after its absolute
-                // checkbox, so the label wrapped to a second line.
-                let n = layout_box.children.len();
-                // A text box already stripped to nothing is not a neighbour
-                // either (the retain below removes it).
-                let out_of_flow = |b: &LayoutBox| {
-                    matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
-                        || matches!(&b.box_type, BoxType::Text(t) if t.is_empty())
-                };
-                for i in 0..n {
-                    let prev = (0..i).rev().find(|&j| !out_of_flow(&layout_box.children[j]));
-                    // Past an out-of-flow box, a whitespace-only text is
-                    // no neighbour either: it collapses into this run's
-                    // trailing space (its own is stripped below, `prev_inline`),
-                    // so what follows it decides whether that space survives.
-                    // `XXXXX <abs> </span>` at a line end keeps no space, as
-                    // in Chrome 148 (WPT position-absolute-in-inline-006);
-                    // taking the whitespace for the neighbour kept one, and
-                    // the span's last fragment was a space too wide.
-                    let blank = |b: &LayoutBox| matches!(&b.box_type, BoxType::Text(t) if t.trim_matches(' ').is_empty());
-                    let next = (i + 1..n).find(|&j| {
-                        let c = &layout_box.children[j];
-                        !out_of_flow(c) && !(blank(c) && (i + 1..j).any(|k| !matches!(&layout_box.children[k].box_type, BoxType::Text(_))))
-                    });
-                    let across_oof = prev.is_some_and(|j| j + 1 < i);
-                    let prev_inline = prev.is_some_and(|j| {
-                        let p = &layout_box.children[j];
-                        Engine::is_inline_level_box(p)
-                            && !(across_oof && matches!(&p.box_type, BoxType::Text(t) if t.ends_with(' ')))
-                    });
-                    let next_inline = next.is_some_and(|j| Engine::is_inline_level_box(&layout_box.children[j]));
-                    // Phase 2 only applies to COLLAPSIBLE spaces. Under
-                    // pre/pre-wrap/break-spaces every space is preserved
-                    // and renders (css-text §4.1.1): " XX" in a pre-wrap
-                    // box starts with a space-wide gap, and a
-                    // whitespace-only line is a line. Stripping here made
-                    // WPT word-break-break-all-011's " <br>X<br>X" lose
-                    // its first line entirely.
-                    let preserved = matches!(
-                        layout_box.children[i].style.white_space,
-                        rustkit_css::WhiteSpace::Pre
-                            | rustkit_css::WhiteSpace::PreWrap
-                            | rustkit_css::WhiteSpace::BreakSpaces
-                    );
-                    if preserved {
-                        continue;
-                    }
-                    let child = &mut layout_box.children[i];
-                    if let BoxType::Text(ref mut t) = child.box_type {
-                        // Strip the collapsed SPACE only: `trim_start()` also
-                        // eats a following nbsp, which is content.
-                        let before = t.chars().count();
-                        let mut from = 0;
-                        if !prev_inline && t.starts_with(' ') {
-                            let kept = t.trim_start_matches(' ').to_string();
-                            from = before - kept.chars().count();
-                            *t = kept;
-                        }
-                        if !next_inline && t.ends_with(' ') {
-                            *t = t.trim_end_matches(' ').to_string();
-                        }
-                        if t.chars().count() != before {
-                            let len = t.chars().count();
-                            child.keep_text_sources(from, len);
-                        }
-                    }
+                // css-text-3 §4.1.1 and §4.1.2: spaces at line edges and beside other spaces go.
+                for gone in edge_spaces::settle(&mut layout_box) {
+                    self.note_boxless_style(&gone, Some(&layout_box.style));
                 }
-                layout_box
-                    .children
-                    .retain(|c| !matches!(&c.box_type, BoxType::Text(t) if t.is_empty()));
 
                 // CSS 2.1 §17.2.1: anonymous rows, cells and tables around
                 // misparented table boxes among this element's children

@@ -826,6 +826,7 @@ impl layout_ctx::LayoutCtx {
                 return miss("an inline the kept tree split around a block or a line break");
             }
         }
+        let mut moved_lines = Vec::new();
         let mut numbering = lay.forced_numbering.borrow_mut();
         if let Some(target) = numbering.as_ref().and_then(|numbers| numbers.resize) {
             if plan.roots.as_slice() != [target] {
@@ -870,6 +871,12 @@ impl layout_ctx::LayoutCtx {
                         || kept.style.display == rustkit_css::Display::Contents
                     {
                         return miss("a box changed level");
+                    }
+                    if !edge_spaces::settle_as(&mut fresh, kept) {
+                        return miss("a space at an inline's edge");
+                    }
+                    if edge_spaces::left_or_joined_a_line(kept, &fresh) {
+                        moved_lines.push(*root);
                     }
                     if list_item(kept) != list_item(&fresh) {
                         return miss("a box became or stopped being a list item");
@@ -932,6 +939,13 @@ impl layout_ctx::LayoutCtx {
                     number_spliced_boxes(&mut fresh, None, &mut next_id);
                     parent_box.children.insert(at, fresh);
                 }
+            }
+        }
+        for root in moved_lines {
+            let parent = document.get_node(rustkit_dom::NodeId::new(root)).and_then(|n| flat_parent(&n));
+            let beside = parent.and_then(|p| box_of_node(&tree, p.id.raw()));
+            if beside.is_none_or(|p| p.children.iter().any(Engine::is_inline_level_box)) {
+                return miss("a box left or joined a line");
             }
         }
         // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
@@ -2347,7 +2361,9 @@ impl Engine {
                     || Engine::empty_block_affects_layout(child, parent_style)
             }
             BoxType::Inline => {
-                Engine::has_content_children(child) || Engine::has_visible_styling(&child.style)
+                Engine::has_content_children(child)
+                    || Engine::has_visible_styling(&child.style)
+                    || edge_spaces::holds_a_space(child)
             }
             BoxType::Text(_)
             | BoxType::Image { .. }
