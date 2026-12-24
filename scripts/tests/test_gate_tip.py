@@ -398,11 +398,31 @@ class Timer(unittest.TestCase):
 
     def test_a_slot_nobody_polled_for_shows_too_and_one_that_owes_nothing_does_not(self):
         self.poll("18:30")
-        self.assertEqual(self.posts, [(A, "error", "NOT STARTED: due at 17:00, never queued: no poll at that time")])
+        self.assertEqual(self.posts, [(A, "error", "NOT STARTED: due at 17:00, not queued: no poll at that time")])
         self.posts.clear()
         (self.d / "tip-late").unlink()
         self.state(last={"night": A})
         self.poll("18:40")
+        self.assertEqual(self.posts, [])
+
+    def test_a_slot_held_back_by_another_run_says_which(self):
+        self.poll("13:00")
+        self.assertEqual(self.poll("17:00"), [])
+        self.poll("18:00")
+        self.assertIn((A, "error", "NOT STARTED: due at 17:00, not queued: a-gate-tip-20261224-1300-day.cmd is still queued or running"), self.posts)
+
+    def test_an_idle_run_looks_again_when_its_turn_comes(self):
+        now = lambda hm: mock.patch.object(tip.time, "time", lambda: time.mktime(time.strptime("2026-12-24 " + hm, "%Y-%m-%d %H:%M")))
+        self.ran("09:40")
+        self.poll("10:50")   # its own job is in the queue and does not hold it back
+        started = mock.patch.object(tip, "git", side_effect=InterruptedError("it started"))
+        with now("11:00"), started, self.assertRaises(InterruptedError):
+            tip.run_locked(True, True, {}, idle=True)
+        for why, hm, before in (("a fixed run is near", "11:40", lambda: None), ("the last run ended", "11:00", lambda: self.ran("10:20")),
+                                ("gated meanwhile", "11:00", lambda: (self.ran("09:40"), self.state(tried=A)))):
+            before()
+            with self.subTest(why), now(hm), started:
+                self.assertEqual(tip.run_locked(True, True, {}, idle=True), 0)
         self.assertEqual(self.posts, [])
 
     def test_a_run_waits_for_the_builds_that_run_and_never_starts_beside_one(self):

@@ -211,6 +211,7 @@ def queue_slot(at: float, kind: str, head: str | None) -> None:
          "develop has not moved since %s was gated" % head[:9] if head and not owed(base_state(Store()), head, kind == "day") else None)
     if why:
         say("no %s gate: %s" % (kind, why))
+        (state_dir() / "tip-not-queued").write_text("%s %s" % (job_of(at, kind), why))   # for say_late, an hour later
         return
     queue_job(job_of(at, kind), gate_job(kind), first=True)
 
@@ -241,8 +242,8 @@ def working(waiting: bool) -> list[str]:
     return got
 
 
-def not_idle(now: float, head: str | None) -> str | None:
-    """Why no run starts between the slots, None when one may."""
+def not_idle(now: float, head: str | None, queued: bool = False) -> str | None:
+    """Why no run starts between the slots, None when one may. `queued`: asked by that run itself, when its turn comes."""
     hm, store = time.strftime("%H:%M", time.localtime(now)), Store()
     if hm >= NIGHT_FROM:
         return "the nightly comes first"
@@ -260,7 +261,7 @@ def not_idle(now: float, head: str | None) -> str | None:
     st = base_state(store)
     if not head or head == st.get("tried") or not owed(st, head, True):
         return "develop has not moved" if head else "GitHub does not answer"
-    if any(queue_dir().glob("a-gate-tip-*.cmd")):
+    if not queued and any(queue_dir().glob("a-gate-tip-*.cmd")):
         return "one is queued or runs"
     busy = working(waiting=True)
     return "%s and %d more run or wait" % (busy[0], len(busy) - 1) if busy else None
@@ -279,7 +280,10 @@ def say_late(now: float, head: str | None) -> None:
             continue
         waits = re.findall(r"\] waits for (.*)", text)
         runs = re.findall(r"\] run (\S+)", (q / "runner.log").read_text(errors="replace")) if (q / "runner.log").exists() else []
-        why = "waits for " + waits[-1] if waits else "never queued: no poll at that time" if not (q / (name + ".cmd")).exists() else \
+        held = state_dir() / "tip-not-queued"
+        job, _, held_by = held.read_text().partition(" ") if held.exists() else ("", "", "")
+        why = "waits for " + waits[-1] if waits else \
+            "not queued: " + (held_by if job == name else "no poll at that time") if not (q / (name + ".cmd")).exists() else \
             "behind %s in the queue" % runs[-1] if runs else "the queue does not run"
         line, seen = "%s %s" % (name, why), state_dir() / "tip-late"
         if seen.exists() and seen.read_text() == line:
@@ -511,8 +515,8 @@ def run(day: bool, post: bool, idle: bool = False) -> int:
 def run_locked(day: bool, post: bool, at: dict, idle: bool = False) -> int:
     store, wt = Store(), checkout()
     sp = store.root / "tip.json"
-    if idle and (busy := working(waiting=True)):
-        say("skipped: no longer idle: %s" % ", ".join(busy[:3]))
+    if idle and (why := not_idle(time.time(), tip_head(), queued=True)):   # it may have waited in the queue for hours
+        say("skipped: no longer idle: %s" % why)
         return 0
     if busy := wait_alone():
         why = "NOT RUN: %s still ran after %d min" % (", ".join(busy[:3]), ALONE_S // 60)

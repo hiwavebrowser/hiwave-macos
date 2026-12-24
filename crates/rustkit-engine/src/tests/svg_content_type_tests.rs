@@ -47,8 +47,9 @@ fn an_extensionless_img_is_routed_to_the_svg_lane_by_its_content_type() {
     });
     let typed = format!("http://127.0.0.1:{port}/h/typed");
     let untyped = format!("http://127.0.0.1:{port}/h/untyped");
-    let svg_cache = engine.lctx.svg_cache.borrow();
+    let images = engine.images_of(view);
+    let svg_cache = images.svgs();
     let doc = svg_cache.get(&typed).expect("image/svg+xml img must land in the SVG cache");
     assert_eq!(doc.get_size(0.0, 0.0), (40.0, 20.0));
-    assert!(!engine.lctx.svg_cache.borrow().contains_key(&untyped), "SVG is never sniffed from bytes");
+    assert!(!svg_cache.contains_key(&untyped), "SVG is never sniffed from bytes");
 }
