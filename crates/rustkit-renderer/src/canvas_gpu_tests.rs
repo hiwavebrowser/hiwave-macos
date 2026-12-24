@@ -302,6 +302,8 @@ fn a_canvas_frame_of_many_passes_matches_the_cpu_bitmap() {
         }
     });
     check("many destination-in fills", 240, 240, &g, &c);
+    // Two passes a pair or more.
+    assert!(PARTS.take() >= 3000 / crate::MAX_PASSES_PER_SUBMIT, "submitted in parts");
     let (g, c) = both(&mut r, 240, 240, 1, |c, _| {
         let mut img = ImageData::new(6, 6);
         img.data.iter_mut().for_each(|v| *v = 255);
@@ -316,6 +318,7 @@ fn a_canvas_frame_of_many_passes_matches_the_cpu_bitmap() {
         }
     });
     check("many puts between fills", 240, 240, &g, &c);
+    assert!(PARTS.take() >= 1500 / crate::MAX_PASSES_PER_SUBMIT, "submitted in parts");
 }
 
 /// The same recording handed over across several frames draws what one

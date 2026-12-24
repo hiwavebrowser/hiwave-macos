@@ -1047,8 +1047,14 @@ fn submit_part(device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::C
         *passes = 0;
         let next = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("canvas_gpu") });
         queue.submit(std::iter::once(std::mem::replace(encoder, next).finish()));
+        #[cfg(test)]
+        PARTS.with(|n| n.set(n.get() + 1));
     }
 }
+
+/// Tests: the parts `submit_part` submitted on this thread.
+#[cfg(test)]
+thread_local!(static PARTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
 
 fn encode_put(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture, size: (u32, u32), rect: (u32, u32, u32, u32), rgba: &[u8]) {
     let (x, y, w, h) = rect;
