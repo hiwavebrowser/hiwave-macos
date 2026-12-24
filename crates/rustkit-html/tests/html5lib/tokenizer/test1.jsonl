@@ -1,0 +1,69 @@
+{"input":"<!DOCTYPE html>","output":[["DOCTYPE","html",null,null,true]]}
+{"input":"<!DOCTYPE HTML>","output":[["DOCTYPE","html",null,null,true]]}
+{"input":"<!DOCTYPE HtMl>","output":[["DOCTYPE","html",null,null,true]]}
+{"input":"<!DOCTYPE HtMl","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"<!DOC>","output":[["Comment","DOC"]]}
+{"input":"<!DOCTYPE foo>","output":[["DOCTYPE","foo",null,null,true]]}
+{"input":"<h>","output":[["StartTag","h",{}]]}
+{"input":"</>","output":[]}
+{"input":"<>","output":[["Character","<>"]]}
+{"input":"<h a='b'>","output":[["StartTag","h",{"a":"b"}]]}
+{"input":"<h a=b>","output":[["StartTag","h",{"a":"b"}]]}
+{"input":"<h></h>","output":[["StartTag","h",{}],["EndTag","h"]]}
+{"input":"<p>One<p>Two","output":[["StartTag","p",{}],["Character","One"],["StartTag","p",{}],["Character","Two"]]}
+{"input":"<h></h a='b'>","output":[["StartTag","h",{}],["EndTag","h"]]}
+{"input":"<h a='b' c='d'>","output":[["StartTag","h",{"a":"b","c":"d"}]]}
+{"input":"<h a='b'c='d'>","output":[["StartTag","h",{"a":"b","c":"d"}]]}
+{"input":"<h a='b' a='d'>","output":[["StartTag","h",{"a":"b"}]]}
+{"input":"<!--comment-->","output":[["Comment","comment"]]}
+{"input":"<!----->","output":[["Comment","-"]]}
+{"input":"<!-- --comment -->","output":[["Comment"," --comment "]]}
+{"input":"<!--<!-->","output":[["Comment","<!"]]}
+{"input":"<!--comment","output":[["Comment","comment"]]}
+{"input":"<!-- <!--","output":[["Comment"," <!"]]}
+{"input":"<!-","output":[["Comment","-"]]}
+{"input":"<!-->","output":[["Comment",""]]}
+{"input":"<!--->","output":[["Comment",""]]}
+{"input":"<!---->","output":[["Comment",""]]}
+{"input":"<!-- <test-->","output":[["Comment"," <test"]]}
+{"input":"<!--<<-->","output":[["Comment","<<"]]}
+{"input":"<!-- <!test-->","output":[["Comment"," <!test"]]}
+{"input":"<!-- <!-test-->","output":[["Comment"," <!-test"]]}
+{"input":"<!-- <!--test-->","output":[["Comment"," <!--test"]]}
+{"input":"<!-- <<!--test-->","output":[["Comment"," <<!--test"]]}
+{"initialStates":["Script data state"],"input":"<test-->","output":[["Character","<test-->"]]}
+{"initialStates":["Script data state"],"input":"<!test-->","output":[["Character","<!test-->"]]}
+{"initialStates":["Script data state"],"input":"<!-test-->","output":[["Character","<!-test-->"]]}
+{"initialStates":["Script data state"],"input":"<!--test-->","output":[["Character","<!--test-->"]]}
+{"initialStates":["Script data state"],"input":"<!-- < test -->","output":[["Character","<!-- < test -->"]]}
+{"initialStates":["Script data state"],"input":"<!-- </ test -->","output":[["Character","<!-- </ test -->"]]}
+{"initialStates":["Script data state"],"input":"<!-- <test> -->","output":[["Character","<!-- <test> -->"]]}
+{"initialStates":["Script data state"],"input":"<!-- </test> -->","output":[["Character","<!-- </test> -->"]]}
+{"initialStates":["Script data state"],"input":"<!--<script>-</script>-->","output":[["Character","<!--<script>-</script>-->"]]}
+{"initialStates":["Script data state"],"input":"<!--<script>--</script>-->","output":[["Character","<!--<script>--</script>-->"]]}
+{"initialStates":["Script data state"],"input":"<!--<script>---</script>-->","output":[["Character","<!--<script>---</script>-->"]]}
+{"initialStates":["Script data state"],"input":"<!--<script> - </script>-->","output":[["Character","<!--<script> - </script>-->"]]}
+{"initialStates":["Script data state"],"input":"<!--<script> -- </script>-->","output":[["Character","<!--<script> -- </script>-->"]]}
+{"input":"&","output":[["Character","&"]]}
+{"input":"&&","output":[["Character","&&"]]}
+{"input":"& ","output":[["Character","& "]]}
+{"input":"&f","output":[["Character","&f"]]}
+{"input":"&#","output":[["Character","&#"]]}
+{"input":"&#x","output":[["Character","&#x"]]}
+{"input":"I'm &not;it","output":[["Character","I'm \u00acit"]]}
+{"input":"I'm &notin;","output":[["Character","I'm \u2209"]]}
+{"input":"I'm &notit","output":[["Character","I'm \u00acit"]]}
+{"input":"I'm &notin","output":[["Character","I'm \u00acin"]]}
+{"input":"I'm &no","output":[["Character","I'm &no"]]}
+{"input":"&\u00ac;","output":[["Character","&\u00ac;"]]}
+{"input":"&#0036;","output":[["Character","$"]]}
+{"input":"&#x3f;","output":[["Character","?"]]}
+{"input":"<h a='&#x3f;'></h>","output":[["StartTag","h",{"a":"?"}],["EndTag","h"]]}
+{"input":"<h a='&notx'>","output":[["StartTag","h",{"a":"&notx"}]]}
+{"input":"<h a='&not1'>","output":[["StartTag","h",{"a":"&not1"}]]}
+{"input":"<h a='&noti'>","output":[["StartTag","h",{"a":"&noti"}]]}
+{"input":"<h a='&COPY'>","output":[["StartTag","h",{"a":"\u00a9"}]]}
+{"input":"<s o=& t>","output":[["StartTag","s",{"o":"&","t":""}]]}
+{"input":"<a a=a&>foo","output":[["StartTag","a",{"a":"a&"}],["Character","foo"]]}
+{"input":"<plaintext>foobar","output":[["StartTag","plaintext",{}],["Character","foobar"]]}
+{"input":"<a a=f<>","output":[["StartTag","a",{"a":"f<"}]]}
