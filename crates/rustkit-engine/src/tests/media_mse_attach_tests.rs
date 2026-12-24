@@ -108,15 +108,18 @@ impl Page {
     }
 
     /// Run an oracle case (an async function body taking `AV`) to its result, pumping the
-    /// live loop for up to 10 s.
+    /// live loop for up to a minute (a case that never ends fails; a slow machine does not).
     pub(crate) fn case(&mut self, body: &str) -> serde_json::Value {
-        self.case_within(body, 10)
+        self.case_within(body, 60)
     }
 
-    /// [`Page::case`], pumping for up to `secs`.
+    /// [`Page::case`], pumping for up to `secs`. Every turn moves the page's clock, on which its timers
+    /// and its media run, 16 ms, however long the turn took: a slow machine changes nothing the page can
+    /// time with them. `performance.now()` is real time and says nothing about the media here;
+    /// `window.__clock_ms` is the page time given so far.
     pub(crate) fn case_within(&mut self, body: &str, secs: u64) -> serde_json::Value {
         let script = format!(
-            "window.__out = undefined; (async (AV) => {{ {body} }})({AV:?}).then(\
+            "window.__out = undefined; window.__clock_ms = 0; (async (AV) => {{ {body} }})({AV:?}).then(\
              (r) => {{ window.__out = JSON.stringify(r); }}, \
              (e) => {{ window.__out = JSON.stringify({{ failed: String(e) }}); }}); 0"
         );
@@ -124,7 +127,10 @@ impl Page {
             .execute_script(self.view, &script)
             .expect("case");
         let started = std::time::Instant::now();
+        let mut clock_ms = 0;
         while started.elapsed() < std::time::Duration::from_secs(secs) {
+            clock_ms += 16;
+            self.read(&format!("window.__clock_ms = {clock_ms}"));
             self.rt.block_on(self.engine.pump_live(self.view, 16));
             if self.read("window.__out !== undefined") == "true" {
                 let out = self.read("window.__out");
