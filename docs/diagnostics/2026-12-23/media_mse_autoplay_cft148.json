@@ -1,0 +1,76 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "muted": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  },
+  "muted_set_when_attached": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  },
+  "muted_set_when_ready": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
+  "sound": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
+  "sound_play": {
+   "played": "NotAllowedError",
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
+  "paused_by_script": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  }
+ }
+}
