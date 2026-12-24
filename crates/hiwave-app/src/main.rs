@@ -76,6 +76,10 @@ mod chrome_state;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
+mod address_bar;
+use address_bar::claim_view;
+#[cfg(target_os = "macos")]
+use address_bar::{on_history_step, on_tab_page_update, page_update_events, show_document_url, uses_page};
 mod external_urls;
 
 use content_webview_trait::{ContentWebViewOps, Rect};
@@ -116,6 +120,10 @@ const INSPECTOR_INJECT: &str = include_str!("ui/inspector_inject.js");
 const INSPECTOR_HEIGHT_DEFAULT: u32 = 0;
 /// Expanded height when inspector is open
 const INSPECTOR_HEIGHT_EXPANDED: u32 = 300;
+
+/// How long the first page waits for saved cookies another HiWave is about to let go of. The
+/// window is up meanwhile.
+const COOKIE_WAIT_AT_START: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn create_window_icon() -> Option<Icon> {
     const SIZE: u32 = 32;
@@ -196,6 +204,10 @@ enum NavOutcome {
 #[allow(dead_code)]
 enum UserEvent {
     Navigate(String, NavInitiator),
+    /// COOKIE-LOCK: the restored tab's page, once the saved cookies are ready or the wait is over.
+    RestoreFirstPage(String),
+    /// COOKIE-LOCK: "held" when another HiWave has the cookie file, "free" when this one took it over.
+    SavedCookies(&'static str),
     /// A tab the app just made goes to its URL, if it is still the one shown (a tab switch can come
     /// first); otherwise it loads its URL when it is next shown. `window.open` and OPEN-URL.
     NavigateTab(u64, String, NavInitiator),
@@ -284,6 +296,8 @@ enum UserEvent {
         tab: u64,
         url: Option<String>,
         title: Option<String>,
+        /// A pending address is over ([`webview_rustkit::ChromeUpdates::settled`]).
+        settled: bool,
     },
     // Focus mode events
     EnterFocusMode,
@@ -298,6 +312,9 @@ enum UserEvent {
     SaveFocusModeConfigFromSettings(serde_json::Value),
     AddToFocusBlocklistFromSettings(String),
     RemoveFromFocusBlocklistFromSettings(String),
+    // Per-site shield exceptions from the settings page: change one, or list them.
+    SetShieldSiteFromSettings { site: String, allowed: bool },
+    GetShieldExceptionsForSettings,
     // Script evaluation (for IPC responses that need to send data back to chrome)
     EvaluateScript(String),
     // Script evaluation on content webview
@@ -662,7 +679,7 @@ fn last_content_rect() -> Option<Rect> {
 fn build_tab_view(
     window: &tao::window::Window,
     chrome: &ChromeView,
-    shield: &(Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicBool>),
+    shield: &webview_rustkit::ContentShield,
 ) -> Option<Arc<UnifiedContentWebView>> {
     let rect = last_content_rect()?;
     let at = rect.position.to_logical::<f64>(1.0);
@@ -764,8 +781,8 @@ fn pump_background_tab(
         }
     }
     let updates = view.take_chrome_updates();
-    if updates.url.is_some() || updates.title.is_some() {
-        let _ = proxy.send_event(UserEvent::TabPageUpdate { tab: tab.0, url: updates.url, title: updates.title });
+    if updates.url.is_some() || updates.title.is_some() || updates.settled {
+        let _ = proxy.send_event(UserEvent::TabPageUpdate { tab: tab.0, url: updates.url, title: updates.title, settled: updates.settled });
     }
     if let Some(url) = updates.finished {
         let _ = proxy.send_event(UserEvent::RecordVisit { url });
@@ -1632,6 +1649,13 @@ fn handle_chrome_ipc(
                 info!("Unblock domain response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncBlocklist);
             }
+            IpcMessage::SetShieldSiteException { .. } => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Shield site exception response: {}", ipc_log_shape(body, &response));
+                for event in shield_exception_events(&chrome_state, &response) {
+                    let _ = chrome_proxy.send_event(event);
+                }
+            }
             IpcMessage::GetDownloads => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Get downloads response: {}", ipc_log_shape(body, &response));
@@ -1903,6 +1927,12 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
             IpcMessage::RemoveFromFocusBlocklist { domain } => {
                 let _ = settings_proxy.send_event(UserEvent::RemoveFromFocusBlocklistFromSettings(domain));
             }
+            IpcMessage::SetShieldSiteException { site, allowed } => {
+                let _ = settings_proxy.send_event(UserEvent::SetShieldSiteFromSettings { site, allowed });
+            }
+            IpcMessage::GetShieldExceptions => {
+                let _ = settings_proxy.send_event(UserEvent::GetShieldExceptionsForSettings);
+            }
             // Vault IPC commands
             IpcMessage::GetVaultStatus => {
                 let _ = settings_proxy.send_event(UserEvent::GetVaultStatus);
@@ -1999,7 +2029,7 @@ fn sync_tabs_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
                 serde_json::json!({
                     "id": tab.id.0,
                     "title": tab.title.clone().unwrap_or_else(|| "New Tab".to_string()),
-                    "url": tab.url.to_string(),
+                    "url": s.shown_url(tab),
                     "is_active": Some(tab.id) == active_tab_id,
                     "locked": tab.locked,
                     "last_visited": tab.last_visited,
@@ -2054,13 +2084,35 @@ fn sync_workspaces_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeU
     }
 }
 
+/// What follows a per-site exception change: the shield button's new state, and a reload of the
+/// shown tab when the change is for its site (a page loaded under the old rule keeps what it got).
+fn shield_exception_events(state: &Arc<Mutex<AppState>>, response: &ipc::IpcResponse) -> Vec<UserEvent> {
+    let mut events = vec![UserEvent::SyncShieldStats];
+    let ipc::IpcResponse::Success { data } = response else { return events };
+    let changed = data.get("changed").and_then(|c| c.as_bool()).unwrap_or(false);
+    let site = data.get("site").and_then(|s| s.as_str());
+    let shown = state
+        .lock()
+        .ok()
+        .and_then(|s| s.shell.get_active_tab().and_then(|tab| hiwave_shield::site_of_url(&tab.url)));
+    if changed && site.is_some() && site == shown.as_deref() {
+        events.push(UserEvent::Reload);
+    }
+    events
+}
+
 fn sync_shield_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
     if let Ok(s) = state.lock() {
         let stats = s.shield.get_stats();
+        // The shown page's site, for the shield panel's per-site choice (none on the app's pages).
+        let site = s.shell.get_active_tab().and_then(|tab| hiwave_shield::site_of_url(&tab.url));
+        let site_allowed = site.as_deref().is_some_and(|site| s.shield_exceptions().contains_site(site));
         let payload = serde_json::json!({
             "enabled": s.shield.is_enabled(),
             "requests_blocked": stats.requests_blocked,
-            "trackers_blocked": stats.trackers_blocked
+            "trackers_blocked": stats.trackers_blocked,
+            "site": site,
+            "site_allowed": site_allowed
         });
         let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
         chrome.send_state("shield", json);
@@ -2122,6 +2174,7 @@ fn sync_history_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) 
 /// page had held the keyboard, and nothing loaded (NEWTAB-URL-NO-LOAD).
 fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi) {
     info!("New tab - navigating to start page");
+    claim_view(state, content);
     load_new_tab(content);
     chrome_url(chrome, "");
     sync_shield_to_chrome(state, chrome);
@@ -2246,6 +2299,20 @@ fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
 
 /// [`show_selected_tab`], where `live(url)` shows the tab's own live view as
 /// it was and says so (MULTI-VIEW-TABS); otherwise the tab's URL is loaded.
+/// The shield every content view shares: the blocked-request counter, the Settings switch and the
+/// user's per-site exceptions, read from `state` at startup.
+#[cfg(target_os = "macos")]
+pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::ContentShield {
+    // One guard: two `state.lock()` in one expression deadlock (the first guard lives to the end
+    // of the statement).
+    let s = state.lock().unwrap();
+    webview_rustkit::ContentShield {
+        counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        switch: s.shield_switch(),
+        exceptions: s.shield_exceptions(),
+    }
+}
+
 pub(crate) fn show_selected_tab_view(
     state: &Arc<Mutex<AppState>>,
     content: &impl ContentWebViewOps,
@@ -2979,17 +3046,16 @@ fn navigate_content(
         return NavOutcome::Refused;
     }
     info!("Navigating content to: {}", crate::page_url_for_log(&url));
-    // #1839 R2: the page loaded next is the active tab's, and so is its
-    // `sessionStorage`: the content view is shared by every tab.
-    if let Some(tab) = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0)) {
-        content.set_storage_tab(tab);
-    }
+    let claimed = claim_view(state, content);
     let parsed = url::Url::parse(&url).ok();
     if parsed.as_ref().is_some_and(|u| u.scheme() == "data") {
         // Not the new tab page, and not followed: Chrome does not navigate a
         // tab's top frame to a page's `data:` URL. (One typed in the address
         // bar needs the navigation's initiator to tell apart.)
         info!(url = %crate::page_url_for_log(&url), "Not navigating the tab to a data URL");
+        if claimed {
+            let _ = content.load_html(BLANK_HTML);
+        }
         return NavOutcome::Refused;
     }
     if let Some(blank) = parsed.filter(|u| u.scheme() == "about" && u.path().eq_ignore_ascii_case("blank")) {
@@ -3003,6 +3069,7 @@ fn navigate_content(
         return NavOutcome::Followed;
     }
     if url == NEW_TAB_URL {
+        set_active_tab_url(state, NEW_TAB_URL);
         load_new_tab(content);
         chrome_url(chrome, "");
         sync_shield_to_chrome(state, chrome);
@@ -3027,16 +3094,33 @@ fn navigate_content(
         } else {
             format!("https://duckduckgo.com/?q={}", urlencoding::encode(&url))
         };
-        // Update the tab model BEFORE loading, like the about/report
-        // branches above. Without this the URL bar showed the typed URL
-        // only until the next renderTabs, which rewrote it from the stale
-        // model (live run 2026-08-05: typed wikipedia, bar snapped back to
-        // the old eBay URL).
-        set_active_tab_url(state, &full_url);
-        if let Err(e) = content.load_url(&full_url) {
-            error!("Failed to navigate: {}", e);
+        // The tab's URL is its document's, and stays so until this page
+        // replaces it. A view that has just become the tab's has no document:
+        // the tab is at the address it goes to. In a page the user left from
+        // the browser's UI the bar alone shows where to, meanwhile.
+        if claimed {
+            set_active_tab_url(state, &full_url);
         }
-        chrome_url(chrome, &full_url);
+        let loaded = content.load_url(&full_url);
+        match &loaded {
+            // At once: the page's thread may be busy with the page it leaves.
+            Ok(()) => chrome_loading(chrome, true),
+            Err(e) => error!("Failed to navigate: {}", e),
+        }
+        let shown = state.lock().ok().and_then(|mut s| {
+            let tab = s.shell.get_active_tab()?.id;
+            s.pending_urls.remove(&tab);
+            if loaded.is_ok() && initiator != NavInitiator::Page && !claimed {
+                s.pending_urls.insert(tab, full_url.clone());
+            }
+            s.shell.get_tab(tab).map(|tab| s.shown_url(tab))
+        });
+        if let Some(shown) = shown {
+            chrome_url(chrome, &shown);
+        }
+    } else if claimed {
+        // Nothing to load, but the view has left the other tab's page.
+        let _ = content.load_html(BLANK_HTML);
     }
     NavOutcome::Followed
 }
@@ -3045,6 +3129,7 @@ fn navigate_content(
 fn set_active_tab_url(state: &Arc<Mutex<AppState>>, url: &str) {
     if let Ok(mut s) = state.lock() {
         if let Some(tab_id) = s.shell.get_active_tab().map(|tab| tab.id) {
+            s.pending_urls.remove(&tab_id);
             if let Ok(parsed_url) = url::Url::parse(url) {
                 let _ = s.shell.update_tab_url(tab_id, parsed_url);
             }
@@ -3611,10 +3696,7 @@ fn main() {
     // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
     // with MULTI-VIEW-TABS).
     #[cfg(target_os = "macos")]
-    let content_shield = (
-        Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        state.lock().unwrap().shield_switch(),
-    );
+    let content_shield = content_shield_of(&state);
     // RustKit content webview (macOS with rustkit feature, default)
     #[cfg(target_os = "macos")]
     let content_webview = {
@@ -3674,8 +3756,25 @@ fn main() {
             // refactor, a separate unit — but it now blocks behind a
             // painted, visibly-alive window instead of a void.
             info!(url = %crate::page_url_for_log(&initial_url), "Deferring restored-tab navigation until after first paint");
-            let _ = proxy.send_event(UserEvent::Navigate(initial_url.clone(), NavInitiator::Browser));
+            // COOKIE-LOCK: right after a quick quit and reopen the saved cookies are free a moment
+            // later. The first page waits for them, or it would be shown signed out.
         }
+        let restored = (!is_new_tab_url(&initial_url)).then(|| initial_url.clone());
+        let (first, later) = (proxy.clone(), proxy.clone());
+        webview_rustkit::when_cookies_are_ready(
+            COOKIE_WAIT_AT_START,
+            move |ready| {
+                if !ready {
+                    let _ = first.send_event(UserEvent::SavedCookies("held"));
+                }
+                if let Some(url) = restored {
+                    let _ = first.send_event(UserEvent::RestoreFirstPage(url));
+                }
+            },
+            move || {
+                let _ = later.send_event(UserEvent::SavedCookies("free"));
+            },
+        );
         info!("Content WebView created (RustKit)");
     }
     
@@ -4202,7 +4301,7 @@ fn main() {
                     // most 200 ms.
                     rustkit_engine::flush_frame_log_on_exit();
                     #[cfg(target_os = "macos")]
-                    webview_rustkit::flush_cookie_profile_on_exit();
+                    webview_rustkit::close_profile_on_exit();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     // Secondary window close (settings, vault) - just hide it
@@ -4457,6 +4556,9 @@ fn main() {
                                     let _ = chrome_for_events.eval("window.__hiwaveOutsideClick && __hiwaveOutsideClick();");
                                 }
                             }
+                            if uses_page(&event.kind) {
+                                show_document_url(&state_for_events, &*chrome_for_events, view.page_tab());
+                            }
                             dispatch_view_input(view, InputTarget::Page, event.kind, &mut devtools, &inspector_for_events, &click_proxy);
                         }
                         // Timers that came due, late fetches, and what the
@@ -4512,43 +4614,16 @@ fn main() {
                         // 2026-11-05 nothing read these on macOS: the address
                         // bar kept the typed URL after a redirect, and the tab
                         // never got its title, its spinner's end or a visit.
-                        {
-                            use crate::webview::IWebContent as _;
-                            let updates = view.take_chrome_updates();
-                            // MULTI-VIEW-TABS: the URL and title go to this
-                            // view's own tab, even if another is shown by the
-                            // time the event is handled.
-                            let own_tab = tab_views.borrow().per_tab().then(|| tab_views.borrow().active_tab()).flatten();
-                            if let Some(tab) = own_tab.filter(|_| updates.url.is_some() || updates.title.is_some()) {
-                                let _ = click_proxy.send_event(UserEvent::TabPageUpdate {
-                                    tab: tab.0,
-                                    url: updates.url.clone(),
-                                    title: updates.title.clone(),
-                                });
-                            }
-                            if let Some(url) = updates.url {
-                                if own_tab.is_none() {
-                                    let _ = click_proxy.send_event(UserEvent::UpdateUrl(url.clone()));
-                                    let _ = click_proxy.send_event(UserEvent::UpdateActiveTabUrl(url));
-                                }
-                                let _ = click_proxy.send_event(UserEvent::NavigationStateChanged {
-                                    can_go_back: view.can_go_back(),
-                                    can_go_forward: view.can_go_forward(),
-                                });
-                            }
-                            if let Some(title) = updates.title.filter(|_| own_tab.is_none()) {
-                                let _ = click_proxy.send_event(UserEvent::UpdateTitle(title));
-                            }
-                            if updates.started {
-                                let _ = click_proxy.send_event(UserEvent::SetLoading(true));
-                            }
-                            if updates.loading == Some(false) {
-                                let _ = click_proxy.send_event(UserEvent::SetLoading(false));
-                                let _ = click_proxy.send_event(UserEvent::SyncShieldStats);
-                            }
-                            if let Some(url) = updates.finished {
-                                let _ = click_proxy.send_event(UserEvent::RecordVisit { url });
-                            }
+                        // MULTI-VIEW-TABS: the URL and title go to this
+                        // view's own tab, even if another is shown by the
+                        // time the event is handled.
+                        let own_tab = if tab_views.borrow().per_tab() {
+                            tab_views.borrow().active_tab().map(|tab| tab.0)
+                        } else {
+                            view.page_tab()
+                        };
+                        for event in page_update_events(view, own_tab) {
+                            let _ = click_proxy.send_event(event);
                         }
                         // The page's console lines, and a new tree after it
                         // changed. No clock: the devtools thread wakes the
@@ -4560,6 +4635,9 @@ fn main() {
                             show_page_context_menu(view, x, y);
                         }
                         // DIALOGS: the page's alert, confirm or prompt as a sheet.
+                        if view.dialog_waiting() {
+                            show_document_url(&state_for_events, &*chrome_for_events, view.page_tab());
+                        }
                         page_dialog::pump(view, &dialog_wake);
                     }
                 }
@@ -4622,38 +4700,39 @@ fn main() {
                         #[cfg(not(target_os = "macos"))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
+                    UserEvent::RestoreFirstPage(url) => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
+                            if view.has_navigated() {
+                                info!("Not restoring the first page: the person went somewhere else");
+                            } else {
+                                on_navigate(&tab_views, url, NavInitiator::Browser, &state_for_events, &*content_for_events, &*chrome_for_events);
+                            }
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        navigate_content(url, NavInitiator::Browser, &state_for_events, &*content_for_events, &*chrome_for_events);
+                    }
+                    UserEvent::SavedCookies(what) => {
+                        info!(what, "Saved cookies: telling the person");
+                        chrome_for_events.send_state("cookies", serde_json::json!(what).to_string());
+                    }
                     UserEvent::ShowSelectedTab(id) => {
                         #[cfg(target_os = "macos")]
                         on_show_selected_tab(&tab_views, &state_for_events, &content_for_events, &*chrome_for_events, id);
                         #[cfg(not(target_os = "macos"))]
                         show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                     }
-                    UserEvent::TabPageUpdate { tab, url, title } => {
+                    UserEvent::TabPageUpdate { tab, url, title, settled } => {
                         #[cfg(target_os = "macos")]
-                        {
-                            let tab = hiwave_core::types::TabId(tab);
-                            let updates = webview_rustkit::ChromeUpdates { url: url.clone(), title: title.clone(), ..Default::default() };
-                            let active = match state_for_events.lock() {
-                                Ok(mut s) => {
-                                    tab_views::apply_page_update(&mut s, tab, &updates);
-                                    s.shell.get_active_tab().map(|t| t.id) == Some(tab)
-                                }
-                                Err(_) => false,
-                            };
-                            if active {
-                                if let Some(url) = &url {
-                                    chrome_url(&*chrome_for_events, url);
-                                    sync_shield_to_chrome(&state_for_events, &chrome_for_events);
-                                }
-                                if let Some(title) = title.as_deref().filter(|t| !t.trim().is_empty()) {
-                                    chrome_title(&*chrome_for_events, title);
-                                }
-                            }
-                            sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
-                            sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
-                        }
+                        on_tab_page_update(
+                            &state_for_events,
+                            &*chrome_for_events,
+                            tab,
+                            &webview_rustkit::ChromeUpdates { url, title, settled, ..Default::default() },
+                        );
                         #[cfg(not(target_os = "macos"))]
-                        let _ = (tab, url, title);
+                        let _ = (tab, url, title, settled);
                     }
                     UserEvent::PersistTabSelection(id) => {
                         if let Ok(s) = state_for_events.lock() {
@@ -4669,7 +4748,7 @@ fn main() {
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !v.nav_back() {
+                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_back()) {
                                 info!("GoBack: nowhere to go");
                             }
                         }
@@ -4683,7 +4762,7 @@ fn main() {
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !v.nav_forward() {
+                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_forward()) {
                                 info!("GoForward: nowhere to go");
                             }
                         }
@@ -4697,7 +4776,7 @@ fn main() {
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !v.nav_reload() {
+                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_reload()) {
                                 info!("Reload: nowhere to go");
                             }
                         }
@@ -5852,6 +5931,36 @@ fn main() {
                             let _ = settings_wv.eval(&script);
                         }
                     }
+                    UserEvent::SetShieldSiteFromSettings { site, allowed } => {
+                        let response = ipc::commands::handle_message(
+                            &state_for_events,
+                            IpcMessage::SetShieldSiteException { site, allowed },
+                        );
+                        let reply = match &response {
+                            ipc::IpcResponse::Success { data } => serde_json::json!({
+                                "type": "shield_exceptions_updated",
+                                "exceptions": data.get("exceptions").cloned().unwrap_or_default(),
+                            }),
+                            ipc::IpcResponse::Error { message } => serde_json::json!({
+                                "type": "shield_exceptions_updated",
+                                "error": message,
+                            }),
+                        }
+                        .to_string();
+                        if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
+                            let _ = settings_wv.eval(&format!("window.postMessage({}, '*');", reply));
+                        }
+                        for event in shield_exception_events(&state_for_events, &response) {
+                            let _ = click_proxy.send_event(event);
+                        }
+                    }
+                    UserEvent::GetShieldExceptionsForSettings => {
+                        let list = state_for_events.lock().unwrap().user_settings.shield_site_exceptions.clone();
+                        let reply = serde_json::json!({ "type": "shield_exceptions_updated", "exceptions": list }).to_string();
+                        if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
+                            let _ = settings_wv.eval(&format!("window.postMessage({}, '*');", reply));
+                        }
+                    }
                     UserEvent::RemoveFromFocusBlocklistFromSettings(domain) => {
                         let mut state = state_for_events.lock().unwrap();
                         let removed = state.focus_mode_config.remove_from_blocklist(&domain);
@@ -6706,7 +6815,7 @@ fn main() {
             Event::LoopDestroyed => {
                 rustkit_engine::flush_frame_log_on_exit();
                 #[cfg(target_os = "macos")]
-                webview_rustkit::flush_cookie_profile_on_exit();
+                webview_rustkit::close_profile_on_exit();
             }
             _ => {}
         }

@@ -1,0 +1,135 @@
+//! The address bar and the tab follow the page the view shows: what the page reports reaches its
+//! own tab, and an address on its way (`AppState::pending_urls`) shows until its page is there or
+//! something else ends it. `navigate_content` starts the loads. Tests: `window_page_tests`.
+
+use std::sync::{Arc, Mutex};
+
+use crate::content_webview_trait::ContentWebViewOps;
+use crate::AppState;
+#[cfg(target_os = "macos")]
+use crate::{
+    chrome_title, chrome_url, sync_shield_to_chrome, sync_tabs_to_chrome, sync_workspaces_to_chrome, tab_views, webview_rustkit,
+    ChromeUi, UserEvent,
+};
+#[cfg(target_os = "macos")]
+use tracing::error;
+
+/// The page loaded next is the active tab's, and so is its `sessionStorage`
+/// (#1839 R2): the content view is shared by every tab. Whether the view was
+/// not this tab's until now; one that showed another tab's page is empty from
+/// here.
+pub(crate) fn claim_view(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps) -> bool {
+    let tab = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0));
+    tab.is_some_and(|tab| content.set_storage_tab(tab))
+}
+
+/// `UserEvent::TabPageUpdate`: what `tab`'s page reported, in its tab and, when it is the
+/// active one, in the chrome.
+#[cfg(target_os = "macos")]
+pub(crate) fn on_tab_page_update(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi, tab: u64, updates: &webview_rustkit::ChromeUpdates) {
+    let tab = hiwave_core::types::TabId(tab);
+    let shown = state.lock().ok().and_then(|mut s| {
+        if updates.settled {
+            s.pending_urls.remove(&tab);
+        }
+        let changed = tab_views::apply_page_update(&mut s, tab, updates);
+        // A page loaded at the same URL (a new tab's first, a reload) is a visit too.
+        if updates.settled && updates.url.is_some() {
+            let _ = s.touch_tab(tab);
+            if !changed {
+                if let Err(e) = s.save_workspace_state() {
+                    error!("Failed to persist workspace state: {}", e);
+                }
+            }
+        }
+        s.shell.get_active_tab().filter(|t| t.id == tab).map(|t| s.shown_url(t))
+    });
+    if let Some(shown) = shown {
+        if updates.url.is_some() || updates.settled {
+            chrome_url(chrome, &shown);
+            sync_shield_to_chrome(state, chrome);
+        }
+        if let Some(title) = updates.title.as_deref().filter(|t| !t.trim().is_empty()) {
+            chrome_title(chrome, title);
+        }
+    }
+    sync_tabs_to_chrome(state, chrome);
+    sync_workspaces_to_chrome(state, chrome);
+}
+
+/// The page still on screen is used while another is on its way: the bar shows its own
+/// address again. The load goes on.
+#[cfg(target_os = "macos")]
+pub(crate) fn show_document_url(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi, tab: Option<u64>) {
+    let Some(tab) = tab.map(hiwave_core::types::TabId) else { return };
+    let url = state.lock().ok().and_then(|mut s| {
+        s.pending_urls.remove(&tab)?;
+        s.shell.get_active_tab().filter(|t| t.id == tab).map(|t| t.url.to_string())
+    });
+    if let Some(url) = url {
+        chrome_url(chrome, &url);
+        sync_tabs_to_chrome(state, chrome);
+    }
+}
+
+/// Back, Forward or Reload as the event loop handles it; `step` starts the load and says whether
+/// it did. That load is not the one an address on its way was for. Whether it started.
+#[cfg(target_os = "macos")]
+pub(crate) fn on_history_step(
+    state: &Arc<Mutex<AppState>>,
+    chrome: &impl ChromeUi,
+    view: &webview_rustkit::RustKitView,
+    step: impl FnOnce(&webview_rustkit::RustKitView) -> bool,
+) -> bool {
+    let started = step(view);
+    if started {
+        show_document_url(state, chrome, view.page_tab());
+    }
+    started
+}
+
+/// Whether `kind` is the user using the page: a press or a key, not the pointer passing or a
+/// key let go.
+#[cfg(target_os = "macos")]
+pub(crate) fn uses_page(kind: &rustkit_viewhost::InputKind) -> bool {
+    use rustkit_viewhost::{InputKind, PointerInput};
+    match kind {
+        InputKind::Pointer(p) => p.down && matches!(p.input, PointerInput::Button | PointerInput::Secondary),
+        InputKind::Key(_) | InputKind::Ime(_) | InputKind::Edit(_) | InputKind::Accessibility(_) => true,
+        InputKind::Wheel(_) | InputKind::KeyEquivalent { .. } => false,
+    }
+}
+
+/// The events for what `view`'s page reported since the last turn. `own_tab` is the tab the
+/// view shows: its URL and title go there, even if another tab is active by the time they
+/// are handled.
+#[cfg(target_os = "macos")]
+pub(crate) fn page_update_events(view: &webview_rustkit::RustKitView, own_tab: Option<u64>) -> Vec<UserEvent> {
+    use crate::webview::IWebContent as _;
+    let updates = view.take_chrome_updates();
+    let mut out = Vec::new();
+    if let Some(tab) = own_tab.filter(|_| updates.url.is_some() || updates.title.is_some() || updates.settled) {
+        out.push(UserEvent::TabPageUpdate { tab, url: updates.url.clone(), title: updates.title.clone(), settled: updates.settled });
+    }
+    if let Some(url) = updates.url {
+        if own_tab.is_none() {
+            out.push(UserEvent::UpdateUrl(url.clone()));
+            out.push(UserEvent::UpdateActiveTabUrl(url));
+        }
+        out.push(UserEvent::NavigationStateChanged { can_go_back: view.can_go_back(), can_go_forward: view.can_go_forward() });
+    }
+    if let Some(title) = updates.title.filter(|_| own_tab.is_none()) {
+        out.push(UserEvent::UpdateTitle(title));
+    }
+    if updates.started {
+        out.push(UserEvent::SetLoading(true));
+    }
+    if updates.loading == Some(false) {
+        out.push(UserEvent::SetLoading(false));
+        out.push(UserEvent::SyncShieldStats);
+    }
+    if let Some(url) = updates.finished {
+        out.push(UserEvent::RecordVisit { url });
+    }
+    out
+}

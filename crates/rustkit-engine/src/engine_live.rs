@@ -672,7 +672,7 @@ impl Engine {
             // Fetched while no turn waits: the document the frame shows stays until the answer is in.
             let sent = self.frame_request(id, request.node, target);
             let from = page_url.clone();
-            let work = frame_load::fetch_document(loader.clone(), sent, from);
+            let work = frame_load::fetch_document(loader.clone(), sent, from, self.media_backend.is_some());
             let answer: script_net::LiveFuture<Option<frame_load::FrameAnswer>> = match script_net::spawn_on_net(work) {
                 Ok(spawned) => spawned,
                 Err(work) => Box::pin(async move { Some(work.await) }),
