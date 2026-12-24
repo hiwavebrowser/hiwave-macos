@@ -4,8 +4,10 @@ name: Remote Suites
 # reads the results. workflow_dispatch runs THIS file from the ref it is dispatched on (develop) and checks out the
 # commit it is asked for, so the tested branch does not need the file. Read-only token, no secrets,
 # plain hosted labels, and only commits on a branch of this repository.
-# A job is green when it DELIVERED a result: its check lands on develop's tip, where a worker's red branch must not
-# read as a broken develop. The verdict is in the job summary, the artifact and the script's exit code.
+# A suite's job is green when it DELIVERED a result, so that a job no machine took can be started again without
+# repeating it. The run's last job carries the verdict: its name says it, and it and the run are red unless every
+# suite built, ran to the end and passed (less what ubuntu cannot judge). GitHub hangs these checks on develop's tip,
+# whatever branch was tested: a red VERDICT there names suites of the commit in the run's title, not of develop.
 
 on:
   workflow_dispatch:
@@ -114,6 +116,43 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 75
     steps: *suite
+
+  judge:
+    needs: [linux, mac]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'hiwavebrowser/hiwave-macos' && (inputs.linux != '[]' || inputs.mac != '[]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs: { line: "${{ steps.judge.outputs.line }}", ok: "${{ steps.judge.outputs.ok }}" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { sparse-checkout: scripts/ci, persist-credentials: false }  # the script this file came with
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: "log-*", path: "${{ runner.temp }}/logs" }
+      - id: judge
+        env:
+          LINUX: ${{ inputs.linux }}
+          MAC: ${{ inputs.mac }}
+          SHA: ${{ inputs.sha }}
+          RED: ${{ inputs.red }}
+        run: mkdir -p "$RUNNER_TEMP/logs" && python3 scripts/ci/remote_suites.py --judge "$RUNNER_TEMP/logs" | tee "$RUNNER_TEMP/line.json"
+      # A script from before 2026-12-24 wants one log-* a job and else calls a green run "a log is missing": one for
+      # this job, one for the next. Delete both steps in January.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: log-judge, path: "${{ runner.temp }}/line.json", overwrite: true, retention-days: 1 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: log-verdict, path: "${{ runner.temp }}/line.json", overwrite: true, retention-days: 1 }
+
+  verdict:
+    needs: judge
+    if: ${{ !cancelled() && needs.judge.result != 'skipped' }}
+    name: VERDICT ${{ needs.judge.outputs.line || 'RED the logs were not judged' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env: { OK: "${{ needs.judge.outputs.ok }}", LINE: "${{ needs.judge.outputs.line }}" }
+        run: |
+          echo "$LINE" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$OK" = yes ] || { echo "::error::$LINE"; exit 1; }
 
   # One cache per OS and day: every crate's dependencies and libraries at develop's tip. The script asks for it when
   # the day has none; nothing waits for it. Only develop's tree is ever saved.
