@@ -2513,11 +2513,13 @@ impl RustKitView {
     }
 
     /// The picture on screen may outlive its document for `picture_hold`, so
-    /// a page that draws soon replaces it without a blank frame between.
+    /// a page that draws soon replaces it without a blank frame between. Not
+    /// if the next page may not keep it (`ContentThread::cleared_nav`).
     /// After that the view is empty until the new page draws. How long until
     /// then, while the old picture is held.
     fn clear_left_page(&self) -> Option<Duration> {
-        let current = self.content.as_ref()?.committed_nav();
+        let thread = self.content.as_ref()?;
+        let current = thread.committed_nav();
         let mut latest = self.latest_commit.borrow_mut();
         if latest.as_ref().is_none_or(|frame| frame.document >= current) {
             self.clear_at.set(None);
@@ -2525,7 +2527,8 @@ impl RustKitView {
         }
         let now = Instant::now();
         let at = self.clear_at.get().unwrap_or(now + self.picture_hold.get());
-        if now < at {
+        let kept = latest.as_ref().is_some_and(|frame| frame.document >= thread.cleared_nav());
+        if kept && now < at {
             self.clear_at.set(Some(at));
             return Some(at - now);
         }

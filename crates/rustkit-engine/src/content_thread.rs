@@ -290,6 +290,14 @@ impl ContentThread {
         }
     }
 
+    /// The newest navigation that did not keep the picture of the page before it.
+    pub fn cleared_nav(&self) -> u64 {
+        match self.boot() {
+            Some(Ok(boot)) => boot.control.cleared_nav(),
+            _ => 0,
+        }
+    }
+
     fn signal_stop(&self) {
         if let Some(Ok(boot)) = self.boot() {
             boot.control.stop_all();

@@ -912,6 +912,7 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, generation);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         // The page is this URL's from here on (after redirects): the shield's per-site exceptions
@@ -1490,6 +1491,7 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, watch.nav_id);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc("document-replace", "url=about:blank");
