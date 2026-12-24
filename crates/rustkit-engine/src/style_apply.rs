@@ -714,6 +714,24 @@ impl layout_ctx::LayoutCtx {
                     style.flex_basis = basis;
                 }
             }
+            // One of each at most, in any order; an omitted half is its initial value.
+            "flex-flow" => {
+                let (mut direction, mut wrap) = (None, None);
+                for token in value.to_ascii_lowercase().split_whitespace() {
+                    match token {
+                        "row" | "row-reverse" | "column" | "column-reverse" if direction.is_none() => {
+                            direction = Some(token.to_string());
+                        }
+                        "nowrap" | "wrap" | "wrap-reverse" if wrap.is_none() => wrap = Some(token.to_string()),
+                        _ => return,
+                    }
+                }
+                if direction.is_none() && wrap.is_none() {
+                    return;
+                }
+                self.apply_style_property(style, "flex-direction", direction.as_deref().unwrap_or("row"));
+                self.apply_style_property(style, "flex-wrap", wrap.as_deref().unwrap_or("nowrap"));
+            }
             "flex-direction" => {
                 style.flex_direction = match value.trim() {
                     "row" => rustkit_css::FlexDirection::Row,
@@ -1803,6 +1821,10 @@ impl layout_ctx::LayoutCtx {
                 style.flex_grow = 0.0;
                 style.flex_shrink = 1.0;
                 style.flex_basis = rustkit_css::FlexBasis::Auto;
+            }
+            "flex-flow" => {
+                style.flex_direction = Default::default();
+                style.flex_wrap = Default::default();
             }
             // Not inherited, so `unset` lands here too: the initial value is
             // `auto`, no ratio.

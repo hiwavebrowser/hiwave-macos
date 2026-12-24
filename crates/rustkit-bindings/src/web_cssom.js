@@ -604,7 +604,7 @@
      'border-left-width border-radius border-right border-right-color border-right-style border-right-width ' +
      'border-start-end-radius border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
      'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing clear color ' +
-     'column-count column-gap content display flex flex-basis flex-direction flex-grow flex-shrink flex-wrap float font ' +
+     'column-count column-gap content display flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap float font ' +
      'font-family font-size font-style font-weight gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows ' +
      'grid-column grid-column-end grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template ' +
      'grid-template-areas grid-template-columns grid-template-rows height inset justify-content justify-items ' +

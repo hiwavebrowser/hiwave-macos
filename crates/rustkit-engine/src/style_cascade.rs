@@ -1648,6 +1648,10 @@ impl Engine {
                 style.outline.width = parent.outline.width.clone();
                 style.outline.color = parent.outline.color;
             }
+            "flex-flow" => {
+                style.flex_direction = parent.flex_direction;
+                style.flex_wrap = parent.flex_wrap;
+            }
             "outline-style" => style.outline.style = parent.outline.style,
             "outline-width" => style.outline.width = parent.outline.width.clone(),
             "outline-color" => style.outline.color = parent.outline.color,
