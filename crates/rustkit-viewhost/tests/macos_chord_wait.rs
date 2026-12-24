@@ -22,9 +22,11 @@
 //! never. The main menu's items count what reaches them.
 //!
 //! How long a wait may take is judged against a control: a timer of the
-//! same 100 ms on the same queue, armed right after the press. A busy
-//! machine delays both (a hosted Mac ran a chord's menu item 311 ms after
-//! its press), a view that waits too long delays only the chord.
+//! same 100 ms on the same queue, armed right after the press. Whatever
+//! holds the main thread delays both: a busy machine, or the menu run of
+//! the chord before (three quick chords reached the menu 102, 204 and
+//! 312 ms after their presses on a hosted Mac, each with its control). A
+//! view that waits too long delays only the chord.
 //! Runs without the
 //! test harness: AppKit only makes windows on the main thread. The window is
 //! never shown.
@@ -242,6 +244,16 @@ fn main() {
             }
             panic!("{after:?} after a press its wait was over, 20 times: the view does not wait, or the machine is far too busy");
         };
+        // Not judged: how long the menu itself takes for a chord. A chord
+        // whose wait ends meanwhile runs that much later.
+        let menu_runs: Vec<Duration> = (0..3)
+            .map(|_| {
+                let start = Instant::now();
+                let _: bool = msg_send![menu, performKeyEquivalent: chord(37, "l")];
+                start.elapsed()
+            })
+            .collect();
+        println!("a menu run by itself takes {menu_runs:?}");
         let last_run = || RAN.lock().unwrap().last().expect("the menu ran").1;
 
         // 1. In time, not claimed: the menu runs once, at the answer.
