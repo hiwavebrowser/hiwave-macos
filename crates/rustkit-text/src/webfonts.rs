@@ -1480,7 +1480,7 @@ mod linux_tests {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
-    use core_text::font as ct_font;
+    use crate::FaceRequest;
 
     const AHEM: &[u8] = include_bytes!("../tests/fixtures/Ahem.ttf");
     const AHEM_WOFF: &[u8] = include_bytes!("../tests/fixtures/Ahem.woff");
