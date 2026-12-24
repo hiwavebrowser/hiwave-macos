@@ -244,6 +244,7 @@ impl Page {
 
     /// The recorder in a same-origin iframe (`f`) of a blank page, with frames on.
     fn open_framed(host: bool) -> Page {
+        needs_decoder();
         let frame = format!("<!doctype html><body><script>{RECORDER}</script></body>");
         let top = "<!doctype html><body><iframe id=f src=/frame.html></iframe></body>";
         let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };

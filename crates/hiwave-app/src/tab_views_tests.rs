@@ -588,7 +588,7 @@ fn a_page_resized_while_hidden_shows_at_its_new_size() {
     load(&views.active_content(), &page("A"));
     views.mark_loaded(a);
     let page_a = views.active_content();
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while rk(&page_a).published_size_for_test() != Some((800, 600)) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }

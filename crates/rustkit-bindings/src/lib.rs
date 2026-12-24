@@ -758,7 +758,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     var FR = __rk.fr;
     var Q = SHARED.timerQueue;
     // VT2: a hidden page's timers wake once per this many ms of its clock (Chrome's hidden-page
-    // alignment; the bound is checked against hidden_tab_timers_log.mjs on Chrome 148).
+    // alignment; the bound is checked against tools/parity_oracle/hidden_tab_timers_chrome.py on Chrome 148).
     var HIDDEN_WAKE_MS = 1000;
     // The tree's first document makes the record; its time origin is the
     // page clock's zero.
