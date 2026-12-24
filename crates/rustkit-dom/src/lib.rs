@@ -747,11 +747,11 @@ impl Node {
             }
 
             // Remove from parent's children
-            parent.children.borrow_mut().retain(|c| {
-                #[cfg(test)]
-                CHILD_VISITS.with(|v| v.set(v.get() + 1));
-                !Rc::ptr_eq(c, self)
-            });
+            let mut siblings = parent.children.borrow_mut();
+            if let Some(at) = child_index(&siblings, self) {
+                siblings.remove(at);
+            }
+            drop(siblings);
 
             // Clear our parent reference
             *self.parent.borrow_mut() = None;
@@ -768,11 +768,7 @@ impl Node {
         note_form_tree_change(&new_child);
         // Find the index of the reference node
         let mut children = self.children.borrow_mut();
-        let ref_idx = children.iter().position(|c| {
-                #[cfg(test)]
-                CHILD_VISITS.with(|v| v.set(v.get() + 1));
-                Rc::ptr_eq(c, &reference)
-        });
+        let ref_idx = child_index(&children, &reference);
 
         if let Some(idx) = ref_idx {
             self.end_sheet();
@@ -949,6 +945,17 @@ pub fn style_element_text(element: &Node) -> String {
     text
 }
 
+/// Where `node` is in `children`, searched from both ends: the parser moves
+/// first and last children, of which there can be many.
+fn child_index(children: &[Rc<Node>], node: &Rc<Node>) -> Option<usize> {
+    let last = children.len().checked_sub(1)?;
+    (0..=last / 2).find_map(|i| {
+        #[cfg(test)]
+        CHILD_VISITS.with(|v| v.set(v.get() + 1));
+        [i, last - i].into_iter().find(|at| Rc::ptr_eq(&children[*at], node))
+    })
+}
+
 /// Sink for building a Document from HTML parsing.
 struct DocumentSink {
     doc: Document,
@@ -1111,8 +1118,12 @@ impl rustkit_html::TreeSink for DocumentSink {
     }
 
     fn reparent_children(&mut self, from: &Rc<Node>, to: &Rc<Node>) {
-        for child in from.children() {
+        let children = from.children();
+        // The last first: taking the first out moves all the others.
+        for child in children.iter().rev() {
             child.remove_from_parent();
+        }
+        for child in children {
             to.append_child(child);
         }
     }
@@ -2274,7 +2285,7 @@ mod windows_parser_pins {
 thread_local! {
     /// #1488: how many id-table entries data writes visited (`Document::replace_node_data`).
     static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
-    /// Children looked at to find one of them.
+    /// Children `child_index` looked at.
     static CHILD_VISITS: Cell<u64> = const { Cell::new(0) };
 }
 
