@@ -35,8 +35,14 @@ class Fault(unittest.TestCase):
         for text in (BIN + '"$C" --version', BIN + '[ -x "$C" ] || exit 4\npython3 x.py "$C"', BIN + "export PARITY_CHROME_PATH=\"$C\"\nnode a.mjs",
                      "// Chrome\nconst b = await chromium.launch({ args: ['--headless=new'], ignoreDefaultArgs: ['--mute-audio'] });",
                      '# Chrome beside it\nhiwave --headless', "Chrome's --dump-dom prints it", "scripts/chrome.sh --headless=new http://a   # Chrome",
+                     'pgrep -f -- "--user-data-dir=/tmp/x"  # chrome', 'grep -c "--headless=new" "$OUT/chrome.log"', 'assert "--headless=new" in chrome_cmd',
                      '# Chrome too\nLADYBIRD = ["--headless=manual"]', "cargo test"):
             self.assertIsNone(rule.fault(text), text)
+
+    def test_a_long_line_costs_nothing(self):
+        t = time.time()
+        self.assertIsNone(rule.fault("chrome\n" + "$x " * 200_000))
+        self.assertLess(time.time() - t, 5)
 
     def test_every_script_here_passes_both(self):
         files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.py", "*.mjs", "*.js", "*.sh"], capture_output=True, text=True, check=True).stdout.split("\n")
@@ -92,6 +98,9 @@ class Jobs(unittest.TestCase):
         self.assertEqual(rule.look(), ["bad"])
         self.assertEqual(sorted(p.name for p in self.q.glob("*.cmd*")), ["bad.cmd.held", "good.cmd", "now.cmd", "other.cmd"])
         self.assertIn("HELD, not run: bad.cmd starts Chrome itself", (self.q / "done/bad.log").read_text())
+        for last, on in (("run a", "a"), ("done a rc=0", ""), ("routine r resumes", "r"), ("routine r paused", ""), ("runner start pid 5 (tty none)", "")):
+            self.put("runner.log", "[t] run r\n[t] done b rc=0\n[t] %s\n" % last)
+            self.assertEqual(rule.running(self.q), on, last)
 
     def test_a_lane_job_that_is_refused_never_starts(self):
         for text, rc, ran in ((BIN + 'touch "$0.ran"\n"$C" http://a\n', 3, False), ('touch "$0.ran"\nexit 5\n', 5, True)):

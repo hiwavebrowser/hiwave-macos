@@ -34,19 +34,22 @@ HELPED = re.compile(r"chrome\.sh\b|gate-state/bin/chrome\b|\.launch(?:Persistent
 BINARY = re.compile(r"^\s*(?:export\s+)?(\w+)=.*(?:Google Chrome for Testing|MacOS/Google Chrome|chrome-headless-shell)[\"']?\s*$", re.M)
 IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w., ]+))|(?:from|import)\s*\(?\s*[\"'](\.[^\"']+)[\"']", re.M)
 MOST_FILES = 200
+MOST_LINE = 4000   # a longer line is data or a bundle, and the patterns take the square of its length
+LOOKS = re.compile(r"^\s*(?:!\s*)?(?:pgrep|pkill|grep|egrep|ps|assert)\s|\|\s*(?:grep|egrep)\s")   # a line that looks for a Chrome, or for its switches
 SCRIPT = re.compile(r"/[^\s\"'`;|&()<>$*]+\.(?:py|mjs|js|sh)\b")
 
 
 def fault(text: str) -> tuple[str, list[str]] | None:
     """The line that starts Chrome itself and the switches the file lacks, or None."""
-    code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith(("#", "//")))
+    code = "\n".join(l for l in text.split("\n") if len(l) <= MOST_LINE and not l.lstrip().startswith(("#", "//")))
     if not CHROME.search(code):
         return None
     lacks = [s for s in SWITCHES if s not in code]
     called = "|".join(sorted(set(BINARY.findall(code))))
     direct = re.compile(r"(?:^|[;&|(!]|\b(?:then|do|else|exec|nohup|time)\s|\btimeout\s+(?:-\S+\s+)*\S+\s)\s*\"?\$\{?(?:%s)\}?\"?(?=\s|$)(?!\s+--version)" % called) if called else None
+    helped = HELPED.search(code)
     for line in code.split("\n"):
-        if ALL_OFF.search(line) or (direct and direct.search(line)) or (OWN.search(line) and not HELPED.search(code)):
+        if ALL_OFF.search(line) or (direct and direct.search(line)) or (OWN.search(line) and not LOOKS.search(line) and not helped):
             return line.strip()[:160], lacks
     return None
 
@@ -106,7 +109,7 @@ def look(queue: Path | None = None) -> list[str]:
             why = refused(job)
             if not why or (q / "yield").exists() and (q / "yield").read_text().split()[:1] == [job.stem]:
                 continue
-            if "run " + job.stem == running(q):   # it runs already
+            if job.stem == running(q):   # it runs already
                 continue
             with (q / "done" / (job.stem + ".log")).open("a") as f:
                 f.write("[%s] HELD, not run: %s\n" % (time.strftime("%F %T"), why))
@@ -118,14 +121,15 @@ def look(queue: Path | None = None) -> list[str]:
 
 
 def running(q: Path) -> str:
-    """The serial runner's last word: "run <job>" while one runs."""
+    """The job the serial runner is on: the last one it started, or the routine job that resumed after others ran in its pause."""
     try:
         with (q / "runner.log").open("rb") as f:
             f.seek(max(0, f.seek(0, 2) - 20000))
-            said = re.findall(r"^\[[^]]*\] (run \S+|done \S+|runner st\w+)", f.read().decode(errors="replace"), re.M)
+            said = re.findall(r"^\[[^]]*\] (?:(run|done) (\S+)|routine (\S+) (resumes)|runner st\w+)", f.read().decode(errors="replace"), re.M)
     except OSError:
         return ""
-    return said[-1] if said else ""
+    did, name, routine, _ = said[-1] if said else ("", "", "", "")
+    return routine or (name if did == "run" else "")
 
 
 def main(argv: list[str]) -> int:
