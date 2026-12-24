@@ -24,7 +24,11 @@ fetch('/r/fetch-foreign-init', {referrer: 'http://elsewhere.test/spoof', referre
 </script></body></html>"#;
 
 fn engine() -> (Engine, EngineViewId) {
-    let mut engine = Engine::new_page(EngineConfig::default(), None, Arc::new(AtomicU64::new(0))).expect("engine");
+    engine_with(EngineConfig::default())
+}
+
+fn engine_with(config: EngineConfig) -> (Engine, EngineViewId) {
+    let mut engine = Engine::new_page(config, None, Arc::new(AtomicU64::new(0))).expect("engine");
     let id = engine.create_page_view(Bounds::new(0, 0, 800, 600)).expect("page view");
     (engine, id)
 }
@@ -74,20 +78,21 @@ setTimeout(function () { meta('origin'); fetch('/r/timer-fetch'); }, 10);
 
 #[test]
 fn a_meta_referrer_that_script_inserts_applies_to_the_requests_after_it() {
-    let server = serve_byte_routes(vec![("/page?q=1", "text/html", INSERTED.as_bytes().to_vec())]);
-    let (mut engine, id) = engine();
-    let page = format!("http://127.0.0.1:{}/page?q=1", server.port);
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(id, Url::parse(&page).unwrap())).expect("load_url");
-    let sent = |path: &str| {
-        let served = server.served(path);
-        assert_eq!(served.len(), 1, "{path} went out once");
-        referer(&served[0].head)
-    };
-    assert_eq!(sent("/r/inserted-sync"), None);
-    assert_eq!(sent("/r/inserted-fetch"), None);
-    let origin = format!("http://127.0.0.1:{}/", server.port);
-    assert_eq!(sent("/r/timer-fetch").as_deref(), Some(origin.as_str()));
+    for config in crate::as_the_app_tests::both() {
+        let server = serve_byte_routes(vec![("/page?q=1", "text/html", INSERTED.as_bytes().to_vec())]);
+        let (mut engine, id) = engine_with(config);
+        let page = format!("http://127.0.0.1:{}/page?q=1", server.port);
+        crate::as_the_app_tests::load(&mut engine, id, Url::parse(&page).unwrap());
+        let sent = |path: &str| {
+            let served = server.served(path);
+            assert_eq!(served.len(), 1, "{path} went out once");
+            referer(&served[0].head)
+        };
+        assert_eq!(sent("/r/inserted-sync"), None);
+        assert_eq!(sent("/r/inserted-fetch"), None);
+        let origin = format!("http://127.0.0.1:{}/", server.port);
+        assert_eq!(sent("/r/timer-fetch").as_deref(), Some(origin.as_str()));
+    }
 }
 
 /// META-REFERRER-STICKY: the policy a meta sets is kept when the meta goes, and the last one set in
@@ -111,20 +116,21 @@ setTimeout(function () {
 
 #[test]
 fn a_meta_referrer_policy_is_kept_when_its_meta_goes_and_the_last_set_wins() {
-    let server = serve_byte_routes(vec![("/page?q=1", "text/html", STICKY.as_bytes().to_vec())]);
-    let (mut engine, id) = engine();
-    let page = format!("http://127.0.0.1:{}/page?q=1", server.port);
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(id, Url::parse(&page).unwrap())).expect("load_url");
-    let sent = |path: &str| {
-        let served = server.served(path);
-        assert_eq!(served.len(), 1, "{path} went out once");
-        referer(&served[0].head)
-    };
-    // The inserted no-referrer was removed again: its policy holds (Chrome: none).
-    assert_eq!(sent("/r/after-removed"), None);
-    // unsafe-url, set last though first in the tree, wins over the no-referrer after it.
-    assert_eq!(sent("/r/inserted-first").as_deref(), Some(page.as_str()));
-    // And the engine's own subresource requests see the same policy.
-    assert_eq!(engine.subresource_referrer(id).policy, "unsafe-url".parse().unwrap());
+    for config in crate::as_the_app_tests::both() {
+        let server = serve_byte_routes(vec![("/page?q=1", "text/html", STICKY.as_bytes().to_vec())]);
+        let (mut engine, id) = engine_with(config);
+        let page = format!("http://127.0.0.1:{}/page?q=1", server.port);
+        crate::as_the_app_tests::load(&mut engine, id, Url::parse(&page).unwrap());
+        let sent = |path: &str| {
+            let served = server.served(path);
+            assert_eq!(served.len(), 1, "{path} went out once");
+            referer(&served[0].head)
+        };
+        // The inserted no-referrer was removed again: its policy holds (Chrome: none).
+        assert_eq!(sent("/r/after-removed"), None);
+        // unsafe-url, set last though first in the tree, wins over the no-referrer after it.
+        assert_eq!(sent("/r/inserted-first").as_deref(), Some(page.as_str()));
+        // And the engine's own subresource requests see the same policy.
+        assert_eq!(engine.subresource_referrer(id).policy, "unsafe-url".parse().unwrap());
+    }
 }

@@ -220,7 +220,7 @@ fn console_text() -> EngineConfig {
 fn load_page(config: EngineConfig, routes: Vec<Route>) -> (Engine, EngineViewId, TestServer) {
     let server = serve(routes);
     let (mut engine, view) = inspected_engine(config);
-    runtime().block_on(engine.load_url(view, server.url("/"))).expect("load_url");
+    crate::as_the_app_tests::load(&mut engine, view, server.url("/"));
     (engine, view, server)
 }
 
@@ -1556,24 +1556,26 @@ throw new Error('TLA_TIMER');
 await Promise.resolve();
 throw new Error('TLA_MICRO');
 </script></body></html>";
-    let (engine, view, _server) = load_page(EngineConfig::default(), vec![Route::html("/", page)]);
-    let mut errors: Vec<(String, String, String, bool)> = records(&engine, view)
-        .into_iter()
-        .filter_map(|r| match r.event {
-            InspectorEvent::ScriptError { name, message, script, unhandled_rejection, value, message_len, .. } => {
-                Some((name, shown_message(&message, &value, message_len), script, unhandled_rejection))
-            }
-            _ => None,
-        })
-        .collect();
-    errors.sort();
-    assert_eq!(
-        errors,
-        vec![
-            ("Error".to_string(), "<error len=9>".to_string(), "inline#1".to_string(), false),
-            ("Error".to_string(), "<error len=9>".to_string(), "inline#2".to_string(), false),
-        ]
-    );
+    for config in crate::as_the_app_tests::both() {
+        let (engine, view, _server) = load_page(config, vec![Route::html("/", page)]);
+        let mut errors: Vec<(String, String, String, bool)> = records(&engine, view)
+            .into_iter()
+            .filter_map(|r| match r.event {
+                InspectorEvent::ScriptError { name, message, script, unhandled_rejection, value, message_len, .. } => {
+                    Some((name, shown_message(&message, &value, message_len), script, unhandled_rejection))
+                }
+                _ => None,
+            })
+            .collect();
+        errors.sort();
+        assert_eq!(
+            errors,
+            vec![
+                ("Error".to_string(), "<error len=9>".to_string(), "inline#1".to_string(), false),
+                ("Error".to_string(), "<error len=9>".to_string(), "inline#2".to_string(), false),
+            ]
+        );
+    }
 }
 
 // ---- Review R1 hold, round 2 (#676 @ 56cbdfed) ----
