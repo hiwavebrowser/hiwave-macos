@@ -79,6 +79,32 @@ fn an_abspos_box_in_a_narrower_static_box_is_laid_out_once() {
     }
 }
 
+/// Pages of one shape nested in itself: name, parts, depth, and the most layout visits.
+/// `MENU` is padded: its content is then narrower than the width it is the containing block with.
+const MENU: (&str, &str) = ("<div style=\"position:absolute;width:100%;padding:1px\">", "</div>");
+const NESTED_ABSOLUTE: &[(&str, &[(&str, &str)], usize, u64)] = &[
+    ("inline", &[MENU, ("<span>a", "</span>")], 24, 0),
+    ("relative inline", &[MENU, ("<span style=\"position:relative\">a", "</span>")], 24, 0),
+    ("inline-block in a relative inline", &[MENU, ("<span style=\"position:relative\">a<b style=\"display:inline-block;padding:1px\">", "</b></span>")], 12, 0),
+    ("flex item that is a flex box", &[MENU, ("<div style=\"display:flex\"><div style=\"display:flex;padding:1px\">", "</div></div>")], 12, 0),
+    ("relative flex item that is a flex box", &[MENU, ("<div style=\"display:flex\"><div style=\"display:flex;position:relative;padding:1px\">", "</div></div>")], 12, 0),
+    ("grid item", &[MENU, ("<div style=\"display:grid\"><div style=\"padding:1px\">", "</div></div>")], 12, 0),
+    ("relative grid item", &[MENU, ("<div style=\"display:grid\"><div style=\"position:relative;padding:1px\">", "</div></div>")], 12, 0),
+    ("relative flex item", &[MENU, ("<div style=\"display:flex\"><div style=\"position:relative;padding:1px\">", "</div></div>")], 12, 0),
+];
+
+#[test]
+fn absolute_boxes_nested_in_each_kind_of_parent_do_not_double_the_work() {
+    let mut rows = Vec::new();
+    let mut over = false;
+    for (name, parts, depth, most) in NESTED_ABSOLUTE {
+        let (half, all) = (visits(&nest(parts, depth / 2)), visits(&nest(parts, *depth)));
+        over |= all > *most;
+        rows.push(format!("{name}: {half} visits at {} levels, {all} at {depth}, at most {most}", depth / 2));
+    }
+    assert!(!over, "\n{}", rows.join("\n"));
+}
+
 #[test]
 fn inline_blocks_and_nested_floats_stay_within_a_small_multiple_of_the_boxes() {
     // Inline-blocks holding inline content cost a constant ~3 per box; nested floats grow

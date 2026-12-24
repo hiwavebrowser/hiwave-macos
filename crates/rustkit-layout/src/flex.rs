@@ -989,13 +989,21 @@ fn layout_flex_container_at_run(
                     // item collection; lay them out against the item's FINAL
                     // dimensions so `inset: 0` overlays position AND stretch
                     // (the pre-pass ran them against pre-flex dims).
+                    // An absolute one at the width of its containing block, which the
+                    // re-anchor would otherwise lay it out again for.
+                    let _width = crate::positioned::AbsposWidth::inside(item.layout_box);
                     let cb = item.layout_box.dimensions.clone();
+                    let mut held = cb.clone();
+                    held.content.width = crate::positioned::AbsposWidth::get().unwrap_or(cb.content.width);
                     for child in &mut item.layout_box.children {
-                        if matches!(
-                            child.style.position,
-                            rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
-                        ) {
-                            child.layout_with_definite_height(&cb, cb.content.height);
+                        match child.style.position {
+                            rustkit_css::Position::Absolute => {
+                                child.layout_with_definite_height(&held, held.content.height)
+                            }
+                            rustkit_css::Position::Fixed => {
+                                child.layout_with_definite_height(&cb, cb.content.height)
+                            }
+                            _ => {}
                         }
                     }
                     item.layout_box.reanchor_absolute_children();

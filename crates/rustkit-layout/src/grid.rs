@@ -3242,6 +3242,8 @@ fn layout_grid_pass(
                     child.style.position,
                     rustkit_css::Position::Static
                 );
+                // The width Phase 9.9 anchors them at: the item's padding box.
+                let grid_item_holds = grid_item_width + child.dimensions.padding.horizontal();
 
                 trace!(
                     "Phase 9: Re-laying out children of grid item. grid_item_height={}, grid_item_y={}",
@@ -3308,7 +3310,7 @@ fn layout_grid_pass(
                                 content: crate::Rect::new(
                                     grid_item_x,
                                     grid_item_y,
-                                    grid_item_width,
+                                    grid_item_holds,
                                     cb_height,
                                 ),
                                 ..Default::default()

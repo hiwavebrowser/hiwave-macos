@@ -1226,9 +1226,22 @@ fn scan(laid: &LayoutBox, r: &[usize], stop: Option<usize>) -> Result<(), Fallba
             if i > on_path && contains_fixed(c) {
                 return Err("fixed_after");
             }
+            // Placed by a box outside `c`: it does not move with `c`, and moves when that box grows.
+            if (i > on_path || grows(depth)) && holds_an_outside_absolute(c) {
+                return Err("absolute_outside");
+            }
         }
     }
     Ok(())
+}
+
+/// An absolute box in `b`, placed or sized vertically by a containing block that is not in `b`.
+fn holds_an_outside_absolute(b: &LayoutBox) -> bool {
+    if b.position == Position::Absolute {
+        let set = |l: &Option<Length>| l.as_ref().is_some_and(|l| !matches!(l, Length::Auto));
+        return set(&b.style.top) || set(&b.style.bottom) || percent(&b.style.height);
+    }
+    !b.is_abspos_containing_block() && b.children.iter().any(holds_an_outside_absolute)
 }
 
 fn contains_fixed(b: &LayoutBox) -> bool {

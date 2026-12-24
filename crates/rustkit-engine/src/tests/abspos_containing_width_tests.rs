@@ -81,3 +81,29 @@ fn an_absolute_box_held_outside_the_changed_block_is_laid_out_right() {
     assert!(got.contains("a:3:"), "{got}");
     assert!(got.contains(":310:4"), "{got}");
 }
+
+/// The same for one beside the changed block: the block under it moves, the box does not, or
+/// follows the bottom edge of a containing block that grows.
+#[test]
+fn an_absolute_box_beside_the_changed_block_stays_with_its_containing_block() {
+    set_mode_for_test(Some(Mode::Verify));
+    const BOX: &str = "position:absolute;right:0;width:9px;height:9px";
+    let pages = [
+        format!("<p id=t>b</p><div><div id=a style='{BOX};top:0'></div></div>"),
+        format!("<div style='position:relative'><p id=t>b</p><div><div id=a style='{BOX};top:0'></div></div></div>"),
+        format!("<div style='position:relative'><div><div id=a style='{BOX};bottom:0'></div></div><p id=t>b</p></div>"),
+        format!("<p id=t>b</p><div>x<div id=a style='{BOX}'></div></div>"),
+    ];
+    for page in pages {
+        let html = format!("<style>body,p{{margin:0}}</style>{page}<p>after</p>");
+        let (mut engine, view) = load(&html, 800, 600);
+        engine
+            .execute_script(view, "document.getElementById('t').firstChild.data = 'many more words in this text now '.repeat(20)")
+            .expect("script");
+        let got = boxes(&mut engine, view);
+        let after = html.replace(">b<", &format!(">{}<", "many more words in this text now ".repeat(20)));
+        let (mut fresh, view) = load(&after, 800, 600);
+        assert_eq!(got, boxes(&mut fresh, view), "{html}");
+    }
+    set_mode_for_test(None);
+}
