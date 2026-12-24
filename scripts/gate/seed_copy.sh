@@ -22,7 +22,7 @@ if [ "$(uname)" = Darwin ]; then c="-cR"; else c="-Rp"; fi
 cp $c "$from" "$tmp" 2>/dev/null || no "the copy of $from is not whole (its owner builds or removed it)"
 sleep 1
 n=$(git -C "$wt" ls-files -z | tr -dc '\0' | wc -c | tr -d ' ') || no "could not list the files of $wt"
-(cd "$wt" && git ls-files -z | xargs -0 touch -c -h) || no "could not touch the files of $wt"
+[ "$n" = 0 ] || (cd "$wt" && git ls-files -z | xargs -0 touch -c -h) || no "could not touch the files of $wt"   # none: GNU xargs would run a bare touch
 [ ! -e "$to" ] || no "$to appeared meanwhile" 2
 mv "$tmp" "$to" || no "could not move the copy to $to"
 echo "seed $from, $n files of $wt touched"

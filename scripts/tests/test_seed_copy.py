@@ -97,7 +97,8 @@ class SeedCopy(unittest.TestCase):
 
     def test_a_clone_without_its_files_is_fine_and_touches_none(self):
         subprocess.run(["git", "clone", "-q", "--no-checkout", str(self.wt), str(self.d / "bare")], check=True, capture_output=True)
-        r = self.run_it(self.seed, self.to, self.d / "bare")
+        # GNU xargs runs its command once on empty input, macOS's does not: a touch without a file is an error there
+        r = self.run_it(self.seed, self.to, self.d / "bare", xargs='exec touch\n')
         self.assertEqual((r.returncode, "0 files" in r.stdout), (0, True), r.stderr)
         self.assertTrue((self.to / "debug/dep-lib-a").exists())
 
