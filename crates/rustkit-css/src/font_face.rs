@@ -189,13 +189,13 @@ fn first_fetchable_src(value: &str) -> Option<String> {
 }
 
 /// An `@font-face` weight descriptor as a range: one weight, or the two ends a
-/// variable font declares (`200 900`), in either order. `None` when it is
-/// neither.
+/// variable font declares (`200 900`), in either order; a decimal is rounded.
+/// `None` when it is neither.
 fn parse_font_face_weights(value: &str) -> Option<(u16, u16)> {
     let one = |word: &str| match word.to_ascii_lowercase().as_str() {
         "normal" => Some(FontWeight::NORMAL.0),
         "bold" => Some(FontWeight::BOLD.0),
-        n => n.parse::<u16>().ok().filter(|w| (1..=1000).contains(w)),
+        n => n.parse::<f32>().ok().filter(|w| (1.0..=1000.0).contains(w)).map(|w| w.round() as u16),
     };
     let mut words = value.split_whitespace();
     let first = one(words.next()?)?;
@@ -244,7 +244,8 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
                 }
             }
             "src" => src = first_fetchable_src(value),
-            "font-weight" => weights = parse_font_face_weights(value),
+            // A value that is no weight leaves an earlier one standing.
+            "font-weight" => weights = parse_font_face_weights(value).or(weights),
             "font-style" => {
                 style = match value.to_ascii_lowercase().as_str() {
                     "italic" => FontStyle::Italic,
@@ -327,6 +328,9 @@ mod tests {
         assert_eq!(weights("font-weight: 700"), (700, Some((700, 700))));
         assert_eq!(weights(""), (400, None), "declares none");
         assert_eq!(weights("font-weight: 200 900 1000"), (400, None), "not a weight");
+        assert_eq!(weights("font-weight: 300 500; font-weight: nonsense"), (300, Some((300, 500))));
+        assert_eq!(weights("font-weight: 250.4 700.6"), (250, Some((250, 701))));
+        assert_eq!(weights("font-weight: 0 1001"), (400, None), "out of range");
     }
 
     #[test]
