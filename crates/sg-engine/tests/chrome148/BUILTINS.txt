@@ -1,0 +1,435 @@
+==== sg-case 90d396c86934c53a
+function Object 1 object true null true true
+# ok
+==== sg-case f4fa67c9d3307fa8
+true object object object object 0 object
+# ok
+==== sg-case 15bc508195307039
+0,1,b,a y,x,1,2 4 b 1 0
+# ok
+==== sg-case 19cd187f719cb420
+0,1 0,2 0,1,length 0,1,length h,i 0,z
+# ok
+==== sg-case 1fbab45b7d4bb8ca
+1,2,b,a,-1,01 1,2,b,a,h,-1,01
+# ok
+==== sg-case 8b3491b8061bec52
+TypeError
+TypeError
+TypeError
+# ok
+==== sg-case c9f575f153142436
+1 0 1 false false false value,writable,enumerable,configurable false 1
+# ok
+==== sg-case a61cdc15867eae6d
+TypeError true
+1
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+false false
+# ok
+==== sg-case b7f1d34fde234f1c
+42 function function true true false false get set get,set,enumerable,configurable
+# ok
+==== sg-case eec0e7c5fe5710ab
+ecvw 7 false true false
+# ok
+==== sg-case c19d1e79deffa305
+got undefined true true
+5 false true true false
+# ok
+==== sg-case 66fa49f03282b901
+1 2 a a,b
+TypeError false
+# ok
+==== sg-case 9671e9d8bef414f5
+a,b 1 function undefined true undefined b false true 3
+# ok
+==== sg-case 233110b7e84b674b
+true true 1 true
+key first
+TypeError
+# ok
+==== sg-case 0c557638378d22c9
+1 1
+TypeError 1
+1 false
+z
+TypeError 1
+1
+# ok
+==== sg-case e4a17bb7994aba8d
+hi x true null false a
+TypeError
+TypeError
+# ok
+==== sg-case a7d289fbc26d998b
+true 1 true
+TypeError
+1 object true
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+true
+# ok
+==== sg-case 1fec1fc8eee39254
+1 true 0 true false
+true
+undefined undefined
+1 true y
+null
+true __proto__
+# ok
+==== sg-case 20a7f07072d837f4
+function function false true get __proto__ set __proto__ true undefined
+TypeError
+TypeError
+TypeError
+# ok
+==== sg-case ff682f3de3bcb87a
+TypeError
+TypeError
+TypeError
+1 5 true true false true 1 false true true
+# ok
+==== sg-case 53ae0496685554d9
+false 2 undefined true false false true
+true false
+true function
+# ok
+==== sg-case 83e08fc43d3b9573
+1,2 2 true
+TypeError
+TypeError
+TypeError
+TypeError
+1,2,3 2
+# ok
+==== sg-case 2d463516836c126c
+true false 1 false
+undefined 3 true false
+TypeError
+# throw TypeError
+==== sg-case e1cfda6b951c6752
+true false true true false true true false true true
+# ok
+==== sg-case 106584888e8d6689
+true 3 2 3 x y 0,1,a,b,c
+TypeError
+TypeError
+b1a2 object
+# ok
+==== sg-case 3d8c2fc5a15647c1
+true false true false true true true false false true [object Object] [object Object] object
+# ok
+==== sg-case 6b25bb0b39c7ff2a
+[object Undefined] [object Null] [object Number] [object String] [object Boolean] [object Array] [object Function] [object Object] [object Error] [object Error] [object Number]
+# ok
+==== sg-case 1ce688d53c23c9ba
+[object Object] [object Object]1  [object Object] 1,23 0 5 NaN true true true  ,1 1,2,3 [object Object] true true
+# ok
+==== sg-case da6a44bf94095e83
+ts ts1 43 42 [object Object] true true ts,[object Object]
+TypeError
+TypeError
+TypeError
+# ok
+==== sg-case 66165fce4fd7d5ad
+true true true false true true true true true true true true
+# ok
+==== sg-case 1434b2e6cc40bedc
+6 6 NaN NaN 12 NaN NaN NaN
+# ok
+==== sg-case 7181588d6d55e65e
+number:1 string:s object:null undefined:undefined undefined:undefined boolean:true number:7
+true
+# ok
+==== sg-case 2437304d12997e0e
+object object true true object object object
+# ok
+==== sg-case 85b445a4a434e35f
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+# ok
+==== sg-case 43032acfc76c8e31
+T|1|2|3 T|1|2|3 bound f bound bound f 2 1 undefined false true length,name
+# ok
+==== sg-case 349829454c8dcdaa
+1 2 3 true true true true 5 true false false undefined
+# ok
+==== sg-case 2b23b5c99918ae28
+5 true 0
+Infinity
+0
+0
+0 bound  bound bound named
+# ok
+==== sg-case fe5b609c80da01db
+object true 2 2 2 5
+TypeError
+TypeError
+# ok
+==== sg-case 14da9571d8275f77
+function true function undefined undefined 0 true true 1 Function true true
+# ok
+==== sg-case a8f694669260962f
+3 6 15 24 6 12
+# ok
+==== sg-case d0a977ce2f576fcf
+boom Error Error: boom Error: boom true 0 true false true
+# ok
+==== sg-case f6813ce1335a5af2
+Error 1 Error m0 true true Error true true true true true Error: m0 true true
+TypeError 1 TypeError m1 true true TypeError true true true true false TypeError: m1 true true
+RangeError 1 RangeError m2 true true RangeError true true true true false RangeError: m2 true true
+ReferenceError 1 ReferenceError m3 true true ReferenceError true true true true false ReferenceError: m3 true true
+SyntaxError 1 SyntaxError m4 true true SyntaxError true true true true false SyntaxError: m4 true true
+EvalError 1 EvalError m5 true true EvalError true true true true false EvalError: m5 true true
+URIError 1 URIError m6 true true URIError true true true true false URIError: m6 true true
+# ok
+==== sg-case 785c16e8c77d38fe
+true true false true 0 true false false ts false false true false got
+# ok
+==== sg-case e47ebfac91931872
+Error N Error: M N: M M Error true 1: 2 RangeError: r
+TypeError
+TypeError
+# ok
+==== sg-case 27a356b5e4830032
+true true TypeError true true string
+true true true
+true true
+true
+made
+# ok
+==== sg-case d0bdbd2e9ca40357
+MyErr: bad true true true
+via call false true true
+# ok
+==== sg-case 8947d1e978814bc1
+Renamed true
+custom
+real fake
+true
+# ok
+==== sg-case a77329936930bf20
+# throw Mine
+==== sg-case 75996b8ec7c38a58
+# throw RangeError
+==== sg-case e8ec8d8aeaae4fde
+# throw Custom
+==== sg-case 2ec97984284a2123
+# throw TypeError
+==== sg-case 0526b4cba39be472
+# throw TypeError
+==== sg-case a186f5bfecff573e
+# throw RangeError
+==== sg-case eea419941c368bfe
+# throw TypeError
+==== sg-case db4f26d716647c6f
+3 false 1,2 2 1 3 0 0 1 Array 0 true
+RangeError
+RangeError
+4294967295 1 null 1
+# ok
+==== sg-case fc5c13e774ac6319
+true false false true false 1 1,2,3 0 1
+2 2 a b true false true true
+# ok
+==== sg-case f565d644024d8487
+3 5 2 true
+2 false true 1,2 1-2 0,1,length
+# ok
+==== sg-case 406e885d8b5a9b89
+0 1 3 1,2,3 3 2 1 undefined 1
+3 x 3 x 2 false
+undefined 0 0 0
+# ok
+==== sg-case a11afce9339c8146
+1 2,3 4 8,9,2,3 4 undefined 4
+2 false 3
+3 false 0,,3
+y z 2
+undefined 0 0 0
+# ok
+==== sg-case a431bcf6319287e2
+4294967296 more
+TypeError 9007199254740991
+TypeError
+far
+# ok
+==== sg-case 0004beb90ac1384a
+1,2,3,4,5 2,3,4,5 2,3 4,5 3,4 0 1,2,3,4,5 1,2,3,4,5 1,2,3,4,5 2 false 1,2 2,3 0 1
+3 false
+3 b,c true
+# ok
+==== sg-case e682693baa1c3e63
+2,3|1,4,5 |1,x,y,4,5 5|1,x,y,4 |1,x,y,4 x,y,4|1 |7,8,9,1 8|7,r,9,1 4|1 1|0 |1,2,3 1|2,3 00
+# ok
+==== sg-case 548f611a1f4ca4ac
+2 false true 3 false 1,,5
+true b 4 X Y c
+1,only,5,6 4 false
+5 false false 1,,3,,5
+# ok
+==== sg-case 7c05e8c4781e1884
+7 1,2,3,4,5,,six 1 false six false 1 2 object 2 false 2
+# ok
+==== sg-case ca069522a3be237b
+1,2,3 1-2-3 123 ,,1 1,2;3  1 1null2 1,2,3,4 a+b a.b.c x 1<>2  true,false
+# ok
+==== sg-case 7ddb1e6dfb55645d
+J [object Object] [object Number] [object Object] 1,2 el,ts
+mine mine mine
+[object Object] replaced
+# ok
+==== sg-case c8d1b129e099545f
+true 3,2,1 4,3,2,1 
+4 false true false true 3 1
+c false a
+only false
+# ok
+==== sg-case b21ed9d562fd9f91
+1,2,3 1,10,100,9 a,b,c,, 1,2,[object Object],a,,true  1 4 1,2,1 -1,-10,-2,0,5 B,C,a,b
+# ok
+==== sg-case 4ce954c142197fdf
+1,2,3,4,5 5,4,3,2,1 true
+00 03 06 09 012 015 018 021 024 027 030 033 036 039 11 14 17 110 113 116 119 122 125 128 131 134 137 22 25 28 211 214 217 220 223 226 229 232 235 238 
+TypeError
+TypeError
+TypeError
+1,2 3,1,, 2,1,3 1,2,3
+# ok
+==== sg-case 41a0bbb038d6feb2
+true a b c
+3 1,3, false true
+5 1,3,,, true true false
+a z false false
+# ok
+==== sg-case 9ab5e3ef224fb542
+true 8 480 992 300 29559396 104 528 992
+# ok
+==== sg-case b33a8f6b9868e031
+1 3 -1 -1 4 6 -1 3 1 1 -1 4 true true false true true -1 true 0 -1 0 0 0 false 6 -1 -1 false true 1
+# ok
+==== sg-case 38112388d4de618d
+true false false true 12 1 44 4 undefined -1 undefined 0 false true 1 -1 130
+# ok
+==== sg-case f813df65d9852ebf
+1 3 undefined undefined 2 1 1 2 3 z undefined undefined 0,0,0 1,9,9 1,9,3 1,2,3 x,x,x ,, 1,7,7 1,2,3 f true
+# ok
+==== sg-case 8016e3fbc9d2bb60
+1:0:3:false 3:2:3:false undefined
+3 false 2,,6 1,3 13,15 0 1,3 2
+# ok
+==== sg-case 0aa4bde2538f1d39
+true,5,string,,true,object
+# ok
+==== sg-case eab0a9bf91ab95ac
+1,changed 4
+1,2,, 1,9
+undefined -1 3,2,late
+# ok
+==== sg-case d0f8c1df52fb70d3
+TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError,TypeError,true,TypeError,len,TypeError
+# ok
+==== sg-case 0b7f66e9ec8686c4
+6 16 321 2 5:7@3 5 init 3 7:5@1 3 3 false
+TypeError
+TypeError
+# ok
+==== sg-case a27184d25329b254
+insidetrue insidetrue insidetrue insidetrue insidetrue insidetrue insidetrue insidetrue insidetrue insidetrue insidetrue 
+# ok
+==== sg-case 04f8f89066e06f58
+a,b L01
+L01
+L01
+L01
+L10
+# throw TypeError
+==== sg-case 4e62ac42102ac747
+a,b 0 0 -1 1 v aabb 2 true cba
+# ok
+==== sg-case db233161582bc7b9
+2 1,0,3 1 true 1 0,3 undefined from,to,from,to,from,from,from,from,to,from
+-1 0
+# ok
+==== sg-case c6a24c458a7d97c2
+3 true true true true
+TypeError
+TypeError
+TypeError
+true true
+# ok
+==== sg-case 7e81ab1b463b28cc
+at1 concat1 every1 fill1 filter1 find1 findIndex1 findLast1 findLastIndex1 forEach1 includes1 indexOf1 join1 lastIndexOf1 map1 pop0 push1 reduce1 reduceRight1 reverse0 shift0 slice2 some1 sort1 splice2 toString0 unshift1  1 0 isArray of
+# ok
+==== sg-case 3386ca1fe250fffd
+assign2 create2 defineProperties2 defineProperty3 entries1 freeze1 getOwnPropertyDescriptor2 getOwnPropertyDescriptors1 getOwnPropertyNames1 getPrototypeOf1 hasOwn2 is2 isExtensible1 isFrozen1 isSealed1 keys1 preventExtensions1 seal1 setPrototypeOf2 values1 hasOwnProperty1 isPrototypeOf1 propertyIsEnumerable1 toLocaleString0 toString0 valueOf0 apply2 bind1 call1 toString0  toString 0
+# ok
+==== sg-case 451fe020e7593b10
+false false false true false true true false true false false true false false true true false true 0 0 -1 0
+# ok
+==== sg-case 1a654d4f1a2cb045
+TypeError false function TypeError false function TypeError false function TypeError false function TypeError false function TypeError false function TypeError false function 
+# ok
+==== sg-case 573e13ba5d58a544
+1 true flat true true
+# ok
+==== sg-case 63ea21191a222705
+5 5 -1 true false
+# ok
+==== sg-case 0fd15823b31685be
+mine 3 function 3
+# ok
+==== sg-case 3b10a5f87fbe7688
+f 0 true 1 0
+true true true true false
+# ok
+==== sg-case af9d2e343003b64c
+47262215 43210 4 true 15
+# ok
+==== sg-case a877161a1a9ef522
+3 3 2 items false true
+1999000 0
+# ok
+==== sg-case bd8fd5bb16860166
+apple,fig,kiwi,pear apple=1&fig=2&kiwi=1&pear=1 fig 5 1 4 fig,fig,pear,kiwi,apple
+# ok
+==== sg-case 12fa205826784afa
+Object: assign,create,defineProperties,defineProperty,entries,freeze,fromEntries,getOwnPropertyDescriptor,getOwnPropertyDescriptors,getOwnPropertyNames,getOwnPropertySymbols,getPrototypeOf,groupBy,hasOwn,is,isExtensible,isFrozen,isSealed,keys,length,name,preventExtensions,prototype,seal,setPrototypeOf,values
+Object.prototype: __defineGetter__,__defineSetter__,__lookupGetter__,__lookupSetter__,__proto__,constructor,hasOwnProperty,isPrototypeOf,propertyIsEnumerable,toLocaleString,toString,valueOf
+Function.prototype: apply,arguments,bind,call,caller,constructor,length,name,toString
+Error.prototype: constructor,message,name,toString
+TypeError: length,name,prototype
+TypeError.prototype: constructor,message,name
+RangeError: length,name,prototype
+EvalError.prototype: constructor,message,name
+Array: from,fromAsync,isArray,length,name,of,prototype
+Array.prototype: at,concat,constructor,copyWithin,entries,every,fill,filter,find,findIndex,findLast,findLastIndex,flat,flatMap,forEach,includes,indexOf,join,keys,lastIndexOf,length,map,pop,push,reduce,reduceRight,reverse,shift,slice,some,sort,splice,toLocaleString,toReversed,toSorted,toSpliced,toString,unshift,values,with
+fn: length,name,prototype
+strict fn: length,name,prototype
+arrow: length,name
+bound: length,name
+array: 0,length
+method: length,name
+getter: length,name
+native: length,name
+object: 
+# ok
+==== sg-case 27a650ea2cf7ee40
+true true false false false false false false false 1 isError true false true
+true false true
+false
+true
+# ok

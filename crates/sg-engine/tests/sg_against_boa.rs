@@ -6,7 +6,8 @@ fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -
     rustkit_js::spawn_script_thread("sg-against-boa", f).expect("thread").join().expect("engine panicked")
 }
 
-/// Every engine's answer must be the fork's, with the heap moving never and at every allocation.
+/// Every engine's answer must be the fork's, with the heap moving never and at every allocation. Only the generated
+/// programs of a seed nobody recorded go this way: a place where both engines are wrong passes it.
 fn same(programs: Vec<String>) {
     let bad = on_script_thread(move || {
         let mut bad = Vec::new();
@@ -22,6 +23,58 @@ fn same(programs: Vec<String>) {
         bad
     });
     assert!(bad.is_empty(), "{} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}
+
+/// The line that starts a recorded answer: the FNV-1a hash of the program it answers.
+const CASE: &str = "==== sg-case ";
+
+fn fnv64(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// What Chrome for Testing 148.0.7778.216 printed for each program of `list`, from `tests/chrome148/<list>.txt`, which
+/// `tools/sg/oracle/record.py` writes. An entry is for one source: a program that changed has to be recorded again.
+fn recorded(list: &str) -> Vec<(u64, String)> {
+    let path = format!("{}/tests/chrome148/{list}.txt", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}; run tools/sg/oracle/record.py"));
+    let mut cases: Vec<(u64, String)> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        match line.strip_prefix(CASE) {
+            Some(hash) => cases.push((u64::from_str_radix(hash.trim_end(), 16).expect("a hash"), String::new())),
+            None => cases.last_mut().expect("a case line first").1.push_str(line),
+        }
+    }
+    cases
+}
+
+/// The engine's answer must be Chrome's, with the heap moving never and at every allocation. With `SG_CORPUS_DIR`
+/// set the programs are written there instead, for the recorder.
+fn as_chrome(list: &str, programs: Vec<String>) {
+    if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
+        let json = serde_json::to_string(&programs).expect("json");
+        std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
+        return;
+    }
+    let cases = recorded(list);
+    assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
+    let name = list.to_owned();
+    let bad = on_script_thread(move || {
+        let mut bad = Vec::new();
+        for (source, (hash, want)) in programs.into_iter().zip(cases) {
+            if fnv64(&source) != hash {
+                bad.push(format!("--- changed since it was recorded; run tools/sg/oracle/record.py {name}\n{source}\n"));
+                continue;
+            }
+            for stress in [0, 1] {
+                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
+                if got.as_deref() != Ok(&want) {
+                    bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
+                }
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
 }
 
 const PROGRAMS: &[&str] = &[
@@ -106,8 +159,8 @@ const PROGRAMS: &[&str] = &[
 ];
 
 #[test]
-fn written_programs_answer_as_the_fork_does() {
-    same(PROGRAMS.iter().map(|p| (*p).to_owned()).collect());
+fn written_programs_answer_as_chrome_does() {
+    as_chrome("PROGRAMS", PROGRAMS.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// Objects, arrays, properties, `this` and `new`, with no library but `print`: nothing here may depend on a built-in.
@@ -218,8 +271,8 @@ const OBJECTS: &[&str] = &[
 ];
 
 #[test]
-fn objects_answer_as_the_fork_does() {
-    same(OBJECTS.iter().map(|p| (*p).to_owned()).collect());
+fn objects_answer_as_chrome_does() {
+    as_chrome("OBJECTS", OBJECTS.iter().map(|p| (*p).to_owned()).collect());
 }
 
 const BUILTINS: &[&str] = &[
@@ -461,8 +514,8 @@ const BUILTINS: &[&str] = &[
 ];
 
 #[test]
-fn builtins_answer_as_the_fork_does() {
-    same(BUILTINS.iter().map(|p| (*p).to_owned()).collect());
+fn builtins_answer_as_chrome_does() {
+    as_chrome("BUILTINS", BUILTINS.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// The `arguments` object: what it is, when it shares its elements with the parameters, and what the name means.
@@ -544,8 +597,8 @@ const ARGUMENTS: &[&str] = &[
 ];
 
 #[test]
-fn the_arguments_object_answers_as_the_fork_does() {
-    same(ARGUMENTS.iter().map(|p| (*p).to_owned()).collect());
+fn the_arguments_object_answers_as_chrome_does() {
+    as_chrome("ARGUMENTS", ARGUMENTS.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// The fork is wrong here too (a `ReferenceError`, a `TypeError`, `undefined`), so the pin is what Chrome for Testing
@@ -620,8 +673,8 @@ const FOR_IN: &[&str] = &[
 ];
 
 #[test]
-fn for_in_answers_as_the_fork_does() {
-    same(FOR_IN.iter().map(|p| (*p).to_owned()).collect());
+fn for_in_answers_as_chrome_does() {
+    as_chrome("FOR_IN", FOR_IN.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// The `name` of a function made by a literal's method, accessor or property. Chrome for Testing 148.0.7778.216
@@ -642,7 +695,7 @@ const FUNCTION_NAMES: &[&str] = &[
 
 #[test]
 fn a_function_in_a_literal_is_named_as_the_fork_names_it() {
-    same(FUNCTION_NAMES.iter().map(|p| (*p).to_owned()).collect());
+    as_chrome("FUNCTION_NAMES", FUNCTION_NAMES.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// `new.target`: in a function called and constructed, in arrow functions inside it, in default parameters, through
@@ -666,8 +719,8 @@ const NEW_TARGET: &[&str] = &[
 ];
 
 #[test]
-fn new_target_answers_as_the_fork_does() {
-    same(NEW_TARGET.iter().map(|p| (*p).to_owned()).collect());
+fn new_target_answers_as_chrome_does() {
+    as_chrome("NEW_TARGET", NEW_TARGET.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// Classes without `extends`: declarations and expressions, the constructor, methods, accessors and static members,
@@ -754,8 +807,8 @@ const CLASSES: &[&str] = &[
 ];
 
 #[test]
-fn classes_answer_as_the_fork_does() {
-    same(CLASSES.iter().map(|p| (*p).to_owned()).collect());
+fn classes_answer_as_chrome_does() {
+    as_chrome("CLASSES", CLASSES.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// Where the fork is wrong about a class, with the answers of Chrome for Testing 148.0.7778.216: a field that reads
@@ -960,8 +1013,8 @@ const SUBCLASSES: &[&str] = &[
 ];
 
 #[test]
-fn subclasses_answer_as_the_fork_does() {
-    same(SUBCLASSES.iter().map(|p| (*p).to_owned()).collect());
+fn subclasses_answer_as_chrome_does() {
+    as_chrome("SUBCLASSES", SUBCLASSES.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// Where the fork is wrong about a subclass, with the answers of Chrome for Testing 148.0.7778.216: a constructor
@@ -1076,8 +1129,8 @@ const PRIVATE_NAMES: &[&str] = &[
 ];
 
 #[test]
-fn private_names_answer_as_the_fork_does() {
-    same(PRIVATE_NAMES.iter().map(|p| (*p).to_owned()).collect());
+fn private_names_answer_as_chrome_does() {
+    as_chrome("PRIVATE_NAMES", PRIVATE_NAMES.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// Where the fork is wrong about a private name, with the answers of Chrome for Testing 148.0.7778.216: an object
@@ -1148,8 +1201,8 @@ const NAMES: &[&str] = &[
 ];
 
 #[test]
-fn names_come_in_the_order_the_fork_gives_them() {
-    same(NAMES.iter().map(|p| (*p).to_owned()).collect());
+fn names_come_in_the_order_chrome_gives_them() {
+    as_chrome("NAMES", NAMES.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// `Math` and `Boolean`. The numbers are the fork's: where a function is approximated (`sin`, `pow`, `atan2`, ...)
@@ -1189,8 +1242,8 @@ const MATH_AND_BOOLEAN: &[&str] = &[
 ];
 
 #[test]
-fn math_and_boolean_answer_as_the_fork_does() {
-    same(MATH_AND_BOOLEAN.iter().map(|p| (*p).to_owned()).collect());
+fn math_and_boolean_answer_as_chrome_does() {
+    as_chrome("MATH_AND_BOOLEAN", MATH_AND_BOOLEAN.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// The fork makes a global here. Chrome for Testing 148.0.7778.216 throws, as strict code must for a name that does
@@ -1335,7 +1388,7 @@ fn many_locals_spill_and_long_branches_are_compiled_apart() {
     let far = format!("function f(x, n) {{ for (var i = 0; i < n; i++) {{ if (x < 0) {{ {long} }} else x = -x; }} return x; }} print(f(5, 3));");
     let captured: String = (0..300).map(|i| format!("let c{i} = () => c{} + 1; ", (i + 1) % 300)).collect();
     let slots = format!("function f() {{ {captured} return typeof c299; }} print(f());");
-    same(vec![spill, far, slots]);
+    as_chrome("LARGE", vec![spill, far, slots]);
 }
 
 /// Generates programs that end: loops are bounded and functions call only earlier ones.
@@ -1480,8 +1533,14 @@ impl Gen {
 }
 
 #[test]
-fn generated_programs_answer_as_the_fork_does() {
+fn generated_programs_answer_as_chrome_does() {
     let count = std::env::var("SG_GENERATE").ok().and_then(|n| n.parse().ok()).unwrap_or(300);
     let seed = std::env::var("SG_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
-    same((seed..seed + count).map(Gen::program).collect());
+    let programs: Vec<String> = (seed..seed + count).map(Gen::program).collect();
+    // The recorded answers are for the seeds every run uses; another seed has only the fork to go by.
+    if (seed, count) == (1, 300) {
+        as_chrome("GENERATED", programs);
+    } else {
+        same(programs);
+    }
 }
