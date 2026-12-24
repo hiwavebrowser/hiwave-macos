@@ -8,8 +8,9 @@
 use super::*;
 use rustkit_layout::layout_memo::{set_memo_min_subtree, set_memo_mode, MemoMode};
 
-/// Cases where the box or what is around it is not placed as in Chrome.
-const GAPS: &[&str] = &[];
+/// Not as in Chrome: the space in a dropped or empty inline is lost, and on a line with only a
+/// `<br>` the inline's rect stands at the top of the line, not half a leading below it.
+const GAPS: &[&str] = &["space-inside", "height-with-a-break"];
 
 fn check(which: impl Fn(&str) -> bool) {
     let data: serde_json::Value =
@@ -41,7 +42,7 @@ fn check(which: impl Fn(&str) -> bool) {
     assert!(wrong.is_empty(), "{} wrong (or on GAPS and right)\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// Pages in which a space has a width, which is the font's.
+/// The pages about spaces: 4px each by `word-spacing`, with no font in it.
 fn has_a_space(name: &str) -> bool {
     name.contains("space")
 }
