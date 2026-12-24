@@ -842,7 +842,7 @@ impl DisplayList {
                 self.render_reached_children(child, z_index, layer, false);
                 self.depth -= 1;
             } else {
-                self.next_stacking = (!reached, reached);
+                self.next_stacking = (!reached, reached || child.releases());
                 self.next_keeps_clips = false;
                 self.painting_item = items;
                 self.render_stacking_context(child, z_index, layer);

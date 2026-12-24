@@ -1,6 +1,9 @@
 use crate::{BoxType, DisplayList, LayoutBox, Position, Rect};
 use rustkit_css::Float;
 
+mod release;
+use release::name_path;
+
 /// `LayoutBox::hit_overflow`. A note the hit test keeps beside the layout,
 /// not part of it: two trees that lay out the same are the same tree
 /// whether or not a point was ever asked of them, so it prints as nothing.
@@ -368,13 +371,17 @@ impl LayoutBox {
     ///
     /// The boxes are named by their place under this box (`StackOrder::boxes`), so the order can be kept
     /// with the layout (`stack_order_kept`) and a lifted box shares the path above it with its siblings.
-    pub(crate) fn stack_entries(&self, lifts: bool, reached: bool) -> StackOrder {
-        let mut order = StackOrder { flags: (lifts, reached), ..StackOrder::default() };
+    ///
+    /// Both: this is a clipping box that `releases`, and the context above takes what it does not contain
+    /// (`StackOrder::released`). `generation`: as for `paint_stack_order`.
+    pub(crate) fn stack_entries(&self, generation: u64, lifts: bool, reached: bool) -> StackOrder {
+        let mut order = StackOrder { flags: (lifts, reached), generation, ..StackOrder::default() };
+        let taken = reached && !lifts;
         for (i, child) in self.children.iter().enumerate() {
             let i = i as u32;
             let context = self.child_forms_stacking_context(child);
             let paint_z = self.child_paint_z(child);
-            if reached && (paint_z.is_some() || context) {
+            if taken && (paint_z.is_some() || context) {
                 continue;
             }
             let node = order.node(NO_NODE, i);
@@ -386,7 +393,9 @@ impl LayoutBox {
                 context,
                 positioned_like,
                 held_on_path: false,
-                escapes: false,
+                escapes: child.position == Position::Absolute && !self.holds_absolute_boxes(),
+                fixed: child.position == Position::Fixed,
+                any: false,
                 via_len: 0,
             };
             if let Some(z) = paint_z {
@@ -403,16 +412,19 @@ impl LayoutBox {
             } else {
                 order.normal.push(entry(0, false));
             }
-            if lifts && !context && !child.clips_for_stacking() {
+            if lifts && !context && (!child.clips_for_stacking() || child.releases()) {
                 let mut sub = 0u32;
                 let mut path = vec![(node, i)];
                 let held = HeldBy { any: false, flow: true, absolute: self.holds_absolute_boxes() }.under(child);
-                child.lift_into(i, &mut sub, &mut path, held, &mut order);
+                child.lift_from(i, &mut sub, &mut path, held, &mut order);
                 order.close(node);
             }
         }
         order.neg.sort_by(|a, b| a.z.cmp(&b.z).then(a.key.cmp(&b.key)));
         order.pos.sort_by(|a, b| a.z.cmp(&b.z).then(a.key.cmp(&b.key)));
+        if lifts && reached {
+            self.release(&mut order);
+        }
         order
     }
 
@@ -429,7 +441,7 @@ impl LayoutBox {
         let order = match kept {
             Some(order) => order,
             None => {
-                let order = std::sync::Arc::new(self.stack_entries(lifts, reached));
+                let order = std::sync::Arc::new(self.stack_entries(generation, lifts, reached));
                 if generation != 0 {
                     *self.stack_order.0.borrow_mut() = Some((generation, order.clone()));
                 }
@@ -451,16 +463,25 @@ impl LayoutBox {
                 return order;
             }
         }
-        let order = std::sync::Arc::new(self.stack_entries(lifts, reached));
+        let order = std::sync::Arc::new(self.stack_entries(generation, lifts, reached));
         if generation != 0 {
             *self.stack_order.0.borrow_mut() = Some((generation, order.clone()));
         }
         order
     }
 
+    /// `lift_into`, or for a clipping box what it releases.
+    fn lift_from(&self, i: u32, sub: &mut u32, path: &mut Vec<(u32, u32)>, held: HeldBy, order: &mut StackOrder) {
+        if self.clips_for_stacking() {
+            self.lift_released(i, sub, path, held, order);
+        } else {
+            self.lift_into(i, sub, path, held, order);
+        }
+    }
+
     /// The positioned boxes and stacking contexts inside this box that belong to the stacking context
     /// above (see `stack_entries`), in tree order: one is taken, and the walk goes on through boxes that
-    /// form no stacking context and do not clip. `path` is the boxes from the context's child down to
+    /// form no stacking context and do not clip (`lift_released` for one that clips). `path` is the boxes from the context's child down to
     /// here, each with its node once something under it is taken (`NO_NODE` before) and its index in its
     /// parent; `held` is what they and the context hold.
     fn lift_into(&self, i: u32, sub: &mut u32, path: &mut Vec<(u32, u32)>, held: HeldBy, order: &mut StackOrder) {
@@ -472,14 +493,10 @@ impl LayoutBox {
             if paint_z.is_some() || context {
                 *sub += 1;
                 let z = paint_z.unwrap_or(0);
-                // The boxes above get their nodes the first time one under them is taken.
-                for k in 1..path.len() {
-                    if path[k].0 == NO_NODE {
-                        path[k].0 = order.node(path[k - 1].0, path[k].1);
-                    }
-                }
+                name_path(path, order);
                 node = order.node(path[path.len() - 1].0, ci);
-                let inside = child.position == Position::Fixed || held.holds(child);
+                let fixed = child.position == Position::Fixed;
+                let inside = fixed || held.holds(child);
                 let entry = OrderEntry {
                     node,
                     key: (i, *sub),
@@ -489,6 +506,8 @@ impl LayoutBox {
                     positioned_like: true,
                     held_on_path: held.any && inside,
                     escapes: !inside,
+                    fixed,
+                    any: held.any,
                     via_len: path.len() as u32,
                 };
                 if z < 0 {
@@ -497,9 +516,9 @@ impl LayoutBox {
                     order.pos.push(entry);
                 }
             }
-            if !context && !child.clips_for_stacking() {
+            if !context && (!child.clips_for_stacking() || child.releases()) {
                 path.push((node, ci));
-                child.lift_into(i, sub, path, held.under(child), order);
+                child.lift_from(i, sub, path, held.under(child), order);
                 order.close(path[path.len() - 1].0);
                 path.pop();
             }
@@ -1158,6 +1177,10 @@ pub struct StackOrder {
     neg: Vec<OrderEntry>,
     normal: Vec<OrderEntry>,
     pos: Vec<OrderEntry>,
+    /// What a clipping box leaves to the context above (`LayoutBox::release`), in tree order.
+    released: Vec<OrderEntry>,
+    /// The generation it was made in.
+    generation: u64,
 }
 
 /// A node's bounds for the hit test (`StackOrder::bounds`).
@@ -1193,7 +1216,17 @@ struct OrderEntry {
     positioned_like: bool,
     held_on_path: bool,
     escapes: bool,
+    fixed: bool,
+    /// A box between it and the context holds absolute boxes.
+    any: bool,
     via_len: u32,
+}
+
+impl OrderEntry {
+    /// The box this order was made for does not contain it.
+    fn outside(&self) -> bool {
+        self.fixed || self.escapes
+    }
 }
 
 /// What the boxes from a stacking context down to a box in `lift_into`'s walk hold.
@@ -1339,11 +1372,13 @@ pub struct StackEntry<'a> {
 
 impl StackEntry<'_> {
     /// `(lifts, reached)` for this box's own children: it lifts when it is a stacking context, or clips
-    /// (the context above takes nothing from under a clip, so the box orders what it holds itself); its
-    /// children were taken by the context above when it is neither and was reached.
+    /// (the context above takes nothing a clip holds, so the box orders that itself); its children were
+    /// taken by the context above when it is neither and was reached. Both: it clips, and the context above
+    /// took what it `releases`.
     pub(crate) fn child_flags(&self, passes_lift: bool) -> (bool, bool) {
         let lifts = self.context || self.b.clips_for_stacking();
-        (lifts, !lifts && (self.lifted || passes_lift))
+        let taken = !lifts || (!self.context && self.b.releases());
+        (lifts, taken && (self.lifted || passes_lift))
     }
 }
 
