@@ -1,12 +1,20 @@
 //! Drawing filled outlines (`DisplayCommand::FillPath`): their masks' atlas and their quads.
 
+use crate::path_bands::{channels, mean, Bands};
 use crate::{clip_polygon_to_rect, path_mask, ColorVertex, Renderer, TextureVertex};
-use rustkit_css::Color;
 use rustkit_layout::{PathPaint, PathShape, Rect};
 
 /// Texture coordinates of a full texel of the path mask atlas.
 const WHITE_TEXEL: [f32; 2] =
     [path_mask::WHITE.0 / path_mask::ATLAS as f32, path_mask::WHITE.1 / path_mask::ATLAS as f32];
+
+/// Gradient bands a frame's outlines may go through. After that a gradient is drawn as its mean colour.
+const BANDS_PER_FRAME: u64 = 2_000_000;
+
+enum Fill {
+    Flat([f32; 4]),
+    Bands(Bands),
+}
 
 impl Renderer {
     /// With outlines batched, move the color triangles pushed since `(v0, i0)` to their batch: a flush draws
@@ -58,25 +66,15 @@ impl Renderer {
                 (clip.y + clip.height).min(vh),
             ];
         }
-        let channels = |c: &Color| [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0, c.a];
-        // The bands where they land, each with its box.
-        type Band = (Vec<ColorVertex>, [f32; 4]);
-        let bands: Vec<Band> = match paint {
-            PathPaint::Color(_) => Vec::new(),
-            PathPaint::Bands { bands, .. } => bands
-                .iter()
-                .map(|(points, colors)| {
-                    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-                    let polygon = points.iter().zip(colors).map(|(&(x, y), color)| {
-                        let position = [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
-                        b = [b[0].min(position[0]), b[1].min(position[1]), b[2].max(position[0]), b[3].max(position[1])];
-                        ColorVertex { position, color: channels(color) }
-                    });
-                    (polygon.collect(), b)
-                })
-                .collect(),
+        let spent = self.path_masks.work.bands;
+        let paint = match paint {
+            PathPaint::Color(color) => Fill::Flat(channels(color)),
+            PathPaint::Bands { bands, .. } if spent + bands.len() as u64 > BANDS_PER_FRAME => Fill::Flat(mean(bands)),
+            PathPaint::Bands { along, bands } => {
+                self.path_masks.work.bands += bands.len() as u64;
+                Fill::Bands(Bands::new(bands, *along, m))
+            }
         };
-        self.stats.path_band_tests += bands.len() as u64;
         for piece in pieces.iter() {
             let (px, py) = ((left + piece.x) as f32, (top + piece.y) as f32);
             let (x0, y0) = (px.max(seen[0]), py.max(seen[1]));
@@ -92,19 +90,14 @@ impl Renderer {
                 None => WHITE_TEXEL,
             };
             let level = piece.level as f32 / 255.0;
-            match paint {
-                PathPaint::Color(color) => {
-                    let mut color = channels(color);
-                    color[3] *= level;
+            match &paint {
+                Fill::Flat([r, g, b, a]) => {
+                    let color = [*r, *g, *b, a * level];
                     let at = |x, y| TextureVertex { position: [x, y], tex_coords: texel(x, y), color };
                     self.push_path_quad([at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)]);
                 }
-                PathPaint::Bands { .. } => {
-                    for (polygon, b) in &bands {
-                        self.stats.path_band_tests += 1;
-                        if b[0] >= x1 || b[2] <= x0 || b[1] >= y1 || b[3] <= y0 {
-                            continue;
-                        }
+                Fill::Bands(bands) => {
+                    for polygon in bands.touching([x0, y0, x1, y1], &mut self.path_masks.work.bands) {
                         let kept = clip_polygon_to_rect(polygon, Rect::new(x0, y0, x1 - x0, y1 - y0));
                         let at = |v: &ColorVertex| {
                             let [r, g, b, a] = v.color;
@@ -128,6 +121,7 @@ impl Renderer {
         self.stats.path_masks_rasterized = work.rasterized;
         self.stats.path_masks_rough = work.rough;
         self.stats.path_mask_texels = work.texels;
+        self.stats.path_band_tests = work.bands;
     }
 
     /// Write the masks made since the last call to the atlas. A slot drawn from in this frame is never written

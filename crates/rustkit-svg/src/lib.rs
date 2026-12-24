@@ -3424,6 +3424,38 @@ mod tests {
     }
 
     #[test]
+    fn test_the_bands_of_a_gradient_follow_one_another_in_the_direction_they_say() {
+        let bands_of = |gradient: &str| {
+            let doc = SvgDocument::parse(&format!(
+                r##"<svg width="60" height="40"><defs>{gradient}</defs><path fill="url(#g)" d="M3 2H55L48 37H9Z"/></svg>"##
+            ))
+            .expect("parse");
+            match doc.render(0.0, 0.0, 60.0, 40.0).into_iter().next() {
+                Some(DisplayCommand::FillPath { paint: PathPaint::Bands { along, bands }, .. }) => (along, bands),
+                other => panic!("no bands: {other:?}"),
+            }
+        };
+        let stops = r##"<stop stop-color="red"/><stop offset=".3" stop-color="blue"/><stop offset="1" stop-color="lime"/>"##;
+        // From one band to the next: how often it goes back, and by how much it goes on otherwise.
+        let backwards = |along: (f32, f32), bands: &[rustkit_layout::Band]| {
+            let start = |(points, _): &rustkit_layout::Band| points.iter().map(|p| p.0 * along.0 + p.1 * along.1).fold(f32::MAX, f32::min);
+            bands.windows(2).filter(|w| start(&w[1]) < start(&w[0]) - 1e-3).count()
+        };
+        for turn in ["", "rotate(37)", "scale(-1 1) rotate(20)", "matrix(1 .4 -.8 .5 3 1)"] {
+            let (along, bands) = bands_of(&format!(
+                r##"<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="3" spreadMethod="repeat" gradientTransform="{turn}">{stops}</linearGradient>"##
+            ));
+            assert!(bands.len() > 8, "{turn}: {} bands", bands.len());
+            assert!((along.0.hypot(along.1) - 1.0).abs() < 1e-5, "{turn}: {along:?}");
+            assert_eq!(backwards(along, &bands), 0, "{turn}: {along:?}");
+        }
+        // A radial one's go back once a column.
+        let (along, bands) = bands_of(&format!(r##"<radialGradient id="g">{stops}</radialGradient>"##));
+        assert_eq!(along, (0.0, 1.0));
+        assert!(bands.len() > 1000 && backwards(along, &bands) < 64, "{} bands", bands.len());
+    }
+
+    #[test]
     fn test_user_space_gradient_follows_its_transform_and_stop_opacity() {
         // bing's logo overlay, reduced: a userSpaceOnUse vector flipped by
         // gradientTransform, fading to a transparent stop, on a concave path.

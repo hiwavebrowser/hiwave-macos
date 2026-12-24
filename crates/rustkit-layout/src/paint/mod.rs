@@ -15,7 +15,7 @@ pub use command::{
     BackgroundRepeat, BackgroundSize, BorderRadius, CornerRadius, DisplayCommand, ImageDrawRect,
     ObjectFit, TextDecorationStyleValue, tint_mask_commands,
 };
-pub use path_shape::{PathPaint, PathShape};
+pub use path_shape::{Band, PathPaint, PathShape};
 use border_outline::{
     at_least, inset, outline_box, outline_dashes, outline_ring, shrunk, three_d_colors,
 };

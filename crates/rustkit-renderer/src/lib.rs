@@ -64,6 +64,7 @@ mod frame_stats;
 mod glyph_grid;
 mod gradient_bake;
 mod image_repeat;
+mod path_bands;
 mod path_draw;
 mod path_mask;
 use image_repeat::Sampling;

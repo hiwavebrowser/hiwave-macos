@@ -25,7 +25,7 @@ const CELL_ROWS: u32 = 30;
 const TILES_TOP: u32 = CELL_ROWS * CELL + 4;
 /// Where in a pixel a shape can start: steps of 1/256, as its points. Coarser ones move an edge past a sample.
 const PHASES: f64 = 256.0;
-/// A box larger than this many viewports is only rasterised around the viewport.
+/// A box larger than this many viewports, or longer than this many of its sides, is only rasterised around it.
 const WHOLE_VIEWPORTS: f64 = 4.0;
 /// That part's corners are multiples of this, so a scroll finds the same part again.
 const WINDOW: i64 = 256;
@@ -42,6 +42,14 @@ const WORK_SAVED: u64 = 32 << 20;
 const WORK_FLOOR: u64 = 1 << 16;
 /// The most pixels a texel's side may stand for.
 const ROUGHEST: u32 = 1024;
+/// Going through a row of pixels that no line is in.
+const EMPTY_ROW: u64 = 8;
+/// What a line costs at least, cut from a curve and sorted.
+const LINE: u64 = 64;
+/// Pieces a frame may draw at their full size, then at a half, a quarter, …: tiles twice as large are fewer.
+const PIECES_PER_SIZE: u64 = 1 << 17;
+/// The most pieces of a mask the atlas has no room for. One with more is made at a half, a quarter, ….
+const MOST_RUNS: usize = 1 << 16;
 
 /// Where a full texel is: the first tile is kept for it.
 pub(crate) const WHITE: (f32, f32) = (8.0, TILES_TOP as f32 + 8.0);
@@ -76,13 +84,15 @@ struct Key {
     linear: [u32; 4],
     phase: (u8, u8),
     window: Option<[i64; 4]>,
+    /// The pixels a texel's side stands for at least.
+    least: u32,
 }
 
 struct Mask {
     pieces: Arc<[Piece]>,
     slots: Vec<u16>,
     small: bool,
-    /// Worked out at less than its size.
+    /// Worked out at less than its size for want of work saved up.
     rough: bool,
     used: u64,
     bytes: usize,
@@ -101,6 +111,8 @@ pub(crate) struct Work {
     pub steps: u64,
     /// Pieces handed out, for new masks and kept ones.
     pub pieces: u64,
+    /// Gradient bands gone through (`path_draw`).
+    pub bands: u64,
 }
 
 pub(crate) struct PathMasks {
@@ -179,8 +191,10 @@ impl PathMasks {
         if around[2] <= 0.0 || around[3] <= 0.0 || around[0] >= vw || around[1] >= vh || around.iter().any(|v| v.is_nan()) {
             return None;
         }
-        let area = (around[2] - around[0]) * (around[3] - around[1]);
-        let window = (area > WHOLE_VIEWPORTS * vw * vh).then(|| {
+        let (wide, high) = (around[2] - around[0], around[3] - around[1]);
+        // Each side by itself too: a long one has as many rows or tiles however thin it is.
+        let whole = [wide * high / vh, wide].iter().all(|v| *v <= WHOLE_VIEWPORTS * vw) && high <= WHOLE_VIEWPORTS * vh;
+        let window = (!whole).then(|| {
             let down = |v: i64| v.div_euclid(WINDOW) * WINDOW;
             // As long as the viewport and one step more, so both ends move at the same scroll.
             let long = |v: f64| down(v as i64 + 2 * WINDOW - 1);
@@ -189,7 +203,10 @@ impl PathMasks {
         });
         // One zero, so -0 and 0 are the same transform.
         let linear = [m[0], m[1], m[2], m[3]].map(|v| (v + 0.0).to_bits());
-        let key = Key { shape: shape.key(), linear, phase: (fx, fy), window };
+        // A small one is one piece at any size.
+        let sizes = if wide.max(high) <= SMALL { 0 } else { self.work.pieces / PIECES_PER_SIZE };
+        let least = 1 << sizes.min(ROUGHEST.ilog2().into());
+        let key = Key { shape: shape.key(), linear, phase: (fx, fy), window, least };
         let (frame, saved) = (self.frame, self.saved);
         if let Some(mask) = self.masks.get_mut(&key) {
             if !(mask.rough && saved == WORK_SAVED) {
@@ -200,24 +217,32 @@ impl PathMasks {
             self.forget(&key);
         }
 
-        let mut raster = {
+        let raster = |least: u32, allowed: u64| {
             let phase = (f64::from(fx) / PHASES, f64::from(fy) / PHASES);
             // The shape's points are kept from its origin already.
             let place = |x: f32, y: f32| {
                 let (x, y) = (f64::from(x), f64::from(y));
                 (m64[0] * x + m64[2] * y + phase.0, m64[1] * x + m64[3] * y + phase.1)
             };
-            rasterize(shape, place, window, self.saved.max(WORK_FLOOR))
-        }?;
-        self.work.rough += u64::from(raster.rough);
-        // One too costly for all that can be saved up is not tried again.
-        raster.rough &= self.saved < WORK_SAVED;
-        self.saved = self.saved.saturating_sub(raster.work);
-        self.work.spent += raster.work;
+            rasterize(shape, place, window, least, allowed)
+        };
         self.work.rasterized += 1;
-        self.work.texels += raster.texels;
-        self.work.steps += raster.steps;
-        let pieces = self.keep(key, raster);
+        let mut least = least;
+        let pieces = loop {
+            let mut raster = raster(least, self.saved.max(WORK_FLOOR))?;
+            // One too costly for all that can be saved up is not tried again.
+            raster.rough &= self.saved < WORK_SAVED;
+            self.saved = self.saved.saturating_sub(raster.work);
+            self.work.spent += raster.work;
+            self.work.texels += raster.texels;
+            self.work.steps += raster.steps;
+            let scale = raster.scale;
+            if let Some(pieces) = self.keep(key, raster) {
+                self.work.rough += u64::from(scale > 1);
+                break pieces;
+            }
+            least = scale * 2;
+        };
         self.work.pieces += pieces.len() as u64;
         Some(((px, py), pieces))
     }
@@ -256,13 +281,15 @@ impl PathMasks {
         done
     }
 
-    /// Cut a rasterised mask into pieces and keep it; one there is no room for is drawn as plain quads.
-    fn keep(&mut self, key: Key, raster: Raster) -> Arc<[Piece]> {
+    /// Cut a rasterised mask into pieces and keep it; one there is no room for is drawn as plain quads, unless they
+    /// are too many: `None`.
+    fn keep(&mut self, key: Key, raster: Raster) -> Option<Arc<[Piece]>> {
         let small = raster.small;
         let kind = usize::from(!small);
         let slots = raster.pieces.iter().filter(|p| p.texel.is_some()).count();
         if !self.make_room(kind, slots) {
-            return runs(&raster).into();
+            let pieces = runs(&raster);
+            return (pieces.len() <= MOST_RUNS || raster.scale >= ROUGHEST).then(|| pieces.into());
         }
         let mut pieces = raster.pieces;
         let mut taken = Vec::with_capacity(slots);
@@ -282,7 +309,7 @@ impl PathMasks {
         self.bytes += bytes;
         let mask = Mask { pieces: pieces.clone(), slots: taken, small, rough: raster.rough, used: self.frame, bytes };
         self.masks.insert(key, mask);
-        pieces
+        Some(pieces)
     }
 }
 
@@ -293,6 +320,8 @@ struct Raster {
     /// Their texels' coverage, one piece after the other, row by row.
     coverage: Vec<u8>,
     small: bool,
+    scale: u32,
+    /// Made with less than it asked for.
     rough: bool,
     /// Texels worked out one by one.
     texels: u64,
@@ -357,6 +386,7 @@ fn rasterize(
     shape: &PathShape,
     place: impl Fn(f32, f32) -> (f64, f64),
     window: Option<[i64; 4]>,
+    least: u32,
     allowed: u64,
 ) -> Option<Raster> {
     // Past this, rounding could put a line beside the tile it was found in.
@@ -413,6 +443,10 @@ fn rasterize(
         });
     };
     let most_steps = (MAX_LINES / curves.max(1)).clamp(1, 1024);
+    let affordable = (allowed / (LINE * curves.max(1) as u64)).clamp(1, 1024) as usize;
+    let short_of_work = affordable < most_steps;
+    let most_steps = most_steps.min(affordable);
+    let mut cut_short = false;
     for contour in shape.contours() {
         let Some(first) = contour.first().and_then(|s| s.points().last()) else { continue };
         let first = place(first.0, first.1);
@@ -426,12 +460,12 @@ fn rasterize(
                 }
                 Segment::Quad(c, p) => {
                     let (c, p) = (place(c.0, c.1), place(p.0, p.1));
-                    curve(&[from, c, p], rule, most_steps, &mut line);
+                    cut_short |= curve(&[from, c, p], rule, most_steps, &mut line);
                     p
                 }
                 Segment::Cubic(c1, c2, p) => {
                     let (c1, c2, p) = (place(c1.0, c1.1), place(c2.0, c2.1), place(p.0, p.1));
-                    curve(&[from, c1, c2, p], rule, most_steps, &mut line);
+                    cut_short |= curve(&[from, c1, c2, p], rule, most_steps, &mut line);
                     p
                 }
             };
@@ -441,30 +475,40 @@ fn rasterize(
     }
     lines.sort_unstable_by(|a, b| a.y0.total_cmp(&b.y0));
 
-    // The largest size that is allowed. Every texel of a crossed tile is charged, so are the lines and the tiles.
+    // The rows no line is in.
+    let (mut reached, mut empty) = (0, 0);
+    for l in &lines {
+        empty += (l.y0.max(0.0) as u64).saturating_sub(reached);
+        reached = reached.max(l.y1.min(h as f64).max(0.0).ceil() as u64);
+    }
+    empty += (h as u64).saturating_sub(reached);
+
+    // The largest size that is allowed. Every texel of a crossed tile is charged, so are the lines, rows and tiles.
     let small = w <= CELL as usize && h <= CELL as usize;
     let (of_row, of_texel) = if rule == Rule::Samples { (4, 5) } else { (24, 3) };
     let count = (lines.len() + level.len()) as u64;
     let rows: u64 = lines.iter().map(|l| (l.y1.min(h as f64) - l.y0.max(0.0)).max(0.0).ceil() as u64).sum();
-    let (mut scale, mut lines_at) = (1, 1);
+    let (mut scale, mut lines_at) = (least, 1);
     // Cutting the curves and sorting.
     let mut spent = 16 * count;
     let mut steps = 0;
     let (grid, texels) = loop {
-        let of_lines = of_row * (rows / u64::from(scale) + 2 * count);
-        if spent + of_lines <= allowed || scale == ROUGHEST {
+        let of_rows = of_row * (rows / u64::from(scale) + 2 * count) + EMPTY_ROW * empty / u64::from(scale);
+        let side = if small { CELL } else { TILE };
+        // The grid is only made if there is enough for it.
+        let of_grid = 2 * count + [w, h].iter().map(|v| v.div_ceil((scale * side) as usize) as u64).product::<u64>();
+        if spent + of_rows + of_grid <= allowed || scale == ROUGHEST {
             let smaller = f64::from(scale / lines_at);
             for l in lines.iter_mut().chain(&mut level).filter(|_| scale > lines_at) {
                 (l.x0, l.y0, l.x1, l.y1) = (l.x0 / smaller, l.y0 / smaller, l.x1 / smaller, l.y1 / smaller);
             }
             lines_at = scale;
-            let side = if small { CELL } else { TILE };
             let grid = Grid::new(w.div_ceil(scale as usize), h.div_ceil(scale as usize), side as usize, &lines, &level);
             let texels = grid.texels();
             steps += grid.crossed.len() as u64;
-            spent += 2 * count + grid.crossed.len() as u64;
-            if spent + of_lines + of_texel * texels <= allowed || scale == ROUGHEST {
-                spent += of_lines + of_texel * texels;
+            spent += of_grid;
+            if spent + of_rows + of_texel * texels <= allowed || scale == ROUGHEST {
+                spent += of_rows + of_texel * texels;
                 break (grid, texels);
             }
         }
@@ -473,7 +517,7 @@ fn rasterize(
     let corner = (i32::try_from(area[0]).ok()?, i32::try_from(area[1]).ok()?);
     let (pieces, coverage, rows) = fill(&grid, &lines, rule, shape.even_odd(), corner, scale, small);
     steps += rows + grid.crossed.len() as u64;
-    Some(Raster { pieces, coverage, small, rough: scale > 1, texels, work: spent, steps })
+    Some(Raster { pieces, coverage, small, scale, rough: scale > least || (short_of_work && cut_short), texels, work: spent, steps })
 }
 
 /// The mask's tiles, and which of them a line crosses. The outline is closed, so all of any other tile has the
@@ -556,7 +600,9 @@ fn fill(
                 _ => spans.push(tx..tx + 1),
             }
         }
-        for y in 0..high {
+        // Where no line crosses a tile, its first row tells all.
+        let read = if spans.is_empty() { 1 } else { high };
+        for y in 0..read {
             rows += 1;
             let at = (top + y) as f64;
             live.retain(|l| l.y1 > at);
@@ -619,16 +665,17 @@ fn fill(
 }
 
 /// A curve (3 or 4 points) as lines. The steps are Chrome's for the rule, so a flat stretch lands on the same
-/// side of a sample as its does.
-fn curve(p: &[(f64, f64)], rule: Rule, most: usize, line: &mut impl FnMut((f64, f64), (f64, f64))) {
-    let mut steps = |p: &[(f64, f64)], n: usize| {
-        let n = n.clamp(1, most);
+/// side of a sample as its does. True when it needs more than `most`.
+fn curve(p: &[(f64, f64)], rule: Rule, most: usize, line: &mut impl FnMut((f64, f64), (f64, f64))) -> bool {
+    let mut steps = |p: &[(f64, f64)], needed: usize| {
+        let n = needed.clamp(1, most);
         let mut from = p[0];
         for i in 1..=n {
             let to = if i == n { p[p.len() - 1] } else { split(p, i as f64 / n as f64).0[p.len() - 1] };
             line(from, to);
             from = to;
         }
+        needed > most
     };
     if rule != Rule::Small {
         // Wang's formula: within 1/4 px, in a power of two of steps; a circle within 1/50 px.
@@ -640,7 +687,7 @@ fn curve(p: &[(f64, f64)], rule: Rule, most: usize, line: &mut impl FnMut((f64, 
     // Cut where it turns vertically, then 2^n steps by how far the middle is from the chord, in 1/64 px.
     let mut turns = turns(p).into_iter().filter(|t| *t > 0.0 && *t < 1.0).collect::<Vec<_>>();
     turns.sort_unstable_by(f64::total_cmp);
-    let (mut rest, mut done) = ([(0.0, 0.0); 4], 0.0);
+    let (mut rest, mut done, mut cut_short) = ([(0.0, 0.0); 4], 0.0, false);
     let n = p.len();
     rest[..n].copy_from_slice(p);
     for t in turns.into_iter().chain([1.0]) {
@@ -665,8 +712,9 @@ fn curve(p: &[(f64, f64)], rule: Rule, most: usize, line: &mut impl FnMut((f64, 
         let distance = (dx.max(dy) + dx.min(dy) / 2 + 4) >> 3;
         let shift = (64 - distance.leading_zeros()) / 2;
         let shift = if n == 4 { shift + 1 } else { shift.max(1) };
-        steps(&part[..n], 1 << shift.min(6));
+        cut_short |= steps(&part[..n], 1 << shift.min(6));
     }
+    cut_short
 }
 
 /// Where a curve's y stops rising or falling.
