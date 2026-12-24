@@ -54,10 +54,26 @@ fn picture(view: &RustKitView) -> &'static str {
     }
 }
 
-/// The pictures after `next` replaces page A, each with when it came
-/// (from the moment the page had its document), until blue or `limit`.
+/// How page A is left.
+#[derive(Clone, Copy, PartialEq)]
+enum Leave {
+    /// From the browser's UI, the page untouched.
+    Untouched,
+    /// The same after a press on the page.
+    Pressed,
+    /// The page's script leaves, the page untouched.
+    Script,
+}
+
+/// [`pictures_of`] a page of A's own origin, A untouched.
 fn pictures(next: &str, hold: Duration, limit: Duration) -> Vec<(&'static str, Duration)> {
     let base = server();
+    pictures_of(&base, &format!("{base}{next}"), Leave::Untouched, hold, limit)
+}
+
+/// The pictures after `next` replaces page A of `base`, each with when it
+/// came (from the moment the page had its document), until blue or `limit`.
+fn pictures_of(base: &str, next: &str, leave: Leave, hold: Duration, limit: Duration) -> Vec<(&'static str, Duration)> {
     let view = RustKitView::headless_content(Bounds::new(0, 0, 400, 300));
     view.picture_hold.set(hold);
     let turn = |view: &RustKitView| {
@@ -73,13 +89,29 @@ fn pictures(next: &str, hold: Duration, limit: Duration) -> Vec<(&'static str, D
         turn(&view);
     }
     let first = view.content.as_ref().unwrap().committed_nav();
-    view.wry_load_url(&format!("{base}{next}")).unwrap();
+    if leave == Leave::Pressed {
+        view.mouse_down_at_point(20.0, 20.0);
+        view.click_at_point(20.0, 20.0);
+    }
+    let mut next = next.to_string();
+    if leave == Leave::Script {
+        view.wry_evaluate_script(&format!("location.href = '{next}'")).unwrap();
+        next = loop {
+            assert!(Instant::now() < deadline, "the script did not leave");
+            turn(&view);
+            if let Some((url, _)) = view.take_script_navigation() {
+                break url;
+            }
+        };
+    }
+    view.wry_load_url(&next).unwrap();
     while view.content.as_ref().unwrap().committed_nav() == first {
         assert!(Instant::now() < deadline, "{next} did not come");
         assert_eq!(picture(&view), "green", "cleared before the next page was there");
         turn(&view);
     }
     let started = Instant::now();
+    turn(&view);
     let mut seen = vec![(picture(&view), Duration::ZERO)];
     while started.elapsed() < limit && seen.last().unwrap().0 != "blue" {
         let wait = turn(&view);
@@ -115,4 +147,32 @@ fn a_page_that_draws_late_replaces_the_empty_view() {
     let seen = pictures("/sheet?1500", Duration::from_millis(200), Duration::from_secs(15));
     let names: Vec<_> = seen.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, ["green", "blank", "blue"], "{seen:?}");
+}
+
+/// Chrome 148 (`Navigator::DidNavigate`): the old picture stays for a page of
+/// the same origin, or when the person has used the page they leave.
+#[test]
+fn another_origins_page_takes_an_untouched_pages_picture_away_at_once() {
+    for leave in [Leave::Script, Leave::Untouched] {
+        let (base, other) = (server(), server());
+        let seen = pictures_of(&base, &format!("{other}/sheet?700"), leave, Duration::from_secs(5), Duration::from_secs(10));
+        let names: Vec<_> = seen.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["blank", "blue"], "{seen:?}");
+    }
+}
+
+#[test]
+fn another_origins_page_replaces_the_picture_of_a_page_the_person_used() {
+    let (base, other) = (server(), server());
+    let seen = pictures_of(&base, &format!("{other}/sheet?700"), Leave::Pressed, Duration::from_secs(5), Duration::from_secs(10));
+    let names: Vec<_> = seen.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["green", "blue"], "{seen:?}");
+}
+
+#[test]
+fn a_script_that_goes_to_the_same_origin_keeps_the_picture() {
+    let base = server();
+    let seen = pictures_of(&base, &format!("{base}/sheet?700"), Leave::Script, Duration::from_secs(5), Duration::from_secs(10));
+    let names: Vec<_> = seen.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["green", "blue"], "{seen:?}");
 }
