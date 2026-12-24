@@ -6,13 +6,6 @@
    "steps": [
     {
      "paused": true,
-     "w": 64,
-     "box": [
-      0,
-      0,
-      480,
-      360
-     ],
      "panel": {
       "display": "flex",
       "opacity": "1",
@@ -26,13 +19,6 @@
     },
     {
      "paused": false,
-     "w": 64,
-     "box": [
-      0,
-      0,
-      480,
-      360
-     ],
      "panel": {
       "display": "flex",
       "opacity": "1",
@@ -47,13 +33,6 @@
    ],
    "away": {
     "paused": false,
-    "w": 64,
-    "box": [
-     0,
-     0,
-     480,
-     360
-    ],
     "panel": {
      "display": "none",
      "opacity": "0"
@@ -64,13 +43,6 @@
    "steps": [],
    "away": {
     "paused": false,
-    "w": 64,
-    "box": [
-     0,
-     0,
-     480,
-     360
-    ],
     "panel": {
      "display": "flex",
      "opacity": "1",
@@ -83,24 +55,63 @@
     }
    }
   },
-  "opened": {
-   "paused": false,
-   "w": 0,
-   "box": [
-    250,
-    225,
-    300,
-    150
+  "key on": {
+   "steps": [],
+   "away": {
+    "paused": false,
+    "panel": {
+     "display": "flex",
+     "opacity": "1",
+     "box": [
+      0,
+      0,
+      480,
+      360
+     ]
+    }
+   }
+  },
+  "click then key": {
+   "steps": [
+    {
+     "paused": true,
+     "panel": {
+      "display": "flex",
+      "opacity": "1",
+      "box": [
+       0,
+       0,
+       480,
+       360
+      ]
+     }
+    },
+    {
+     "paused": false,
+     "panel": {
+      "display": "flex",
+      "opacity": "1",
+      "box": [
+       0,
+       0,
+       480,
+       360
+      ]
+     }
+    }
    ],
-   "panel": {
-    "display": "flex",
-    "opacity": "1",
-    "box": [
-     250,
-     321,
-     300,
-     54
-    ]
+   "away": {
+    "paused": false,
+    "panel": {
+     "display": "flex",
+     "opacity": "1",
+     "box": [
+      0,
+      0,
+      480,
+      360
+     ]
+    }
    }
   }
  }

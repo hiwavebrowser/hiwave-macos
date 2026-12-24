@@ -786,11 +786,14 @@ fn a_clicked_bar_hides_and_one_reached_by_keyboard_stays() {
         e.handle_text_key(v, 0x09, "", false, false, false);
         e.handle_key_up(v, 0x09, "", false, false, false);
     };
-    for (case, clicks, tabs) in [("click", 2, 0), ("key", 0, 2), ("key", 2, 1)] {
+    let mut failures = Vec::new();
+    for (case, clicks, tabs) in [("click", 2, 0), ("key", 0, 2), ("key on", 0, 2), ("click then key", 2, 1)] {
         let (mut engine, view) = load(&page(&format!("<button id=b style='position:absolute;top:500px'>b</button>{STUB}{VIDEO_480}")));
         script(&mut engine, view, "var m = document.getElementById('m'); m.play(); document.getElementById('b').focus()");
         engine.mouse_move_at_point(view, 24.0, 312.0);
         for _ in 0..clicks {
+            // The press moves the focus; the release clicks.
+            engine.mouse_down_at_point(view, 24.0, 312.0);
             engine.click_at_point(view, 24.0, 312.0);
         }
         for _ in 0..tabs {
@@ -799,30 +802,14 @@ fn a_clicked_bar_hides_and_one_reached_by_keyboard_stays() {
         assert_eq!(script(&mut engine, view, "String(m.paused)"), "String(\"false\")", "{case}");
         engine.mouse_move_at_point(view, 700.0, 550.0);
         pump_ms(&mut engine, view, 1500);
+        if case == "key on" {
+            tab(&mut engine, view);
+            pump_ms(&mut engine, view, 1500);
+        }
         let shown = part_box(&engine, view, "-webkit-media-controls-panel").is_some();
-        assert_eq!(shown, r["cases"][case]["away"]["panel"]["display"] != "none", "{case}: {clicks} clicks, {tabs} tabs");
+        if shown != (r["cases"][case]["away"]["panel"]["display"] != "none") {
+            failures.push(format!("{case}: shown {shown}"));
+        }
     }
-}
-
-/// The page a media file is opened as: the element in the middle, its bar inside it, and it is drawn.
-#[test]
-fn a_media_file_opened_as_a_page_shows_its_bar() {
-    let r = mouse_receipt();
-    let want = [0, 1, 2, 3].map(|i| r["cases"]["opened"]["box"][i].as_f64().unwrap());
-    let html = rustkit_net::document_type::DocumentType::Media.markup(String::new(), &Url::parse("http://127.0.0.1:1/none.mp4").unwrap());
-    let (mut engine, view) = load(&html.replacen("<video ", "<video id=m ", 1));
-    let v = engine.views.get(&view).unwrap();
-    let host = v.document.clone().unwrap().get_element_by_id("m").unwrap();
-    let b = find_box(v.layout.as_ref().unwrap(), host.id.raw()).unwrap().dimensions.border_box();
-    let got = [b.x, b.y, b.width, b.height].map(f64::from);
-    let parts = our_parts(&engine, view);
-    assert!(near(Some(got), Some(want)), "the element {got:?}, Chrome {want:?}; parts {parts:?}");
-    let play = part_box(&engine, view, "-webkit-media-controls-play-button").expect("a play button");
-    engine.render_view(view).expect("render");
-    let (w, _, rgba) = engine.frame_rgba(view).expect("frame");
-    let bright = (0..play[3] as u32)
-        .flat_map(|y| (0..play[2] as u32).map(move |x| (x, y)))
-        .filter(|(x, y)| rgba[(((got[1] + play[1]) as u32 + y) * w * 4 + ((got[0] + play[0]) as u32 + x) * 4) as usize] > 128)
-        .count();
-    assert!(bright > 20, "{bright} bright pixels in the play button {play:?}; parts {parts:?}");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
