@@ -230,3 +230,29 @@ p { margin: 0; white-space: pre; }
     assert!(dark(40, 70) > 100 && dark(90, 120) > 100, "ink: {} and {}", dark(40, 70), dark(90, 120));
     assert_eq!(dark(71, 89), 0, "the space");
 }
+
+/// Two faces of a family that match alike and cover the same characters: the later rule wins
+/// (Chrome 148), whichever file arrived first. The `data:` face is there before the served one.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_later_rule_wins_whichever_file_arrives_first() {
+    use base64::Engine as _;
+    let inline = format!("data:font/ttf;base64,{}", base64::engine::general_purpose::STANDARD.encode(AHEM));
+    let face = |inline_last: bool| {
+        let srcs = if inline_last { ["/n.ttf", &inline] } else { [&inline, "/n.ttf"] };
+        let rules: String = srcs.iter().map(|src| format!("@font-face {{ font-family: S; src: url({src}); }}\n")).collect();
+        let html = format!("<!doctype html><style>{rules}body {{ font: 20px/20px S; }}</style><p>XXXX</p>");
+        let server = serve_byte_routes(vec![
+            ("/", "text/html", html.into_bytes()),
+            ("/n.ttf", "font/ttf", NOTO.to_vec()),
+        ]);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 120 }).expect("view");
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        rt().block_on(engine.load_url(view, url)).expect("load page");
+        rt().block_on(engine.pump_live(view, 16));
+        lines(&engine, view).remove(0).1
+    };
+    assert_eq!(face(true), "Ahem", "the data: rule is last");
+    assert_eq!(face(false), "NotoSans-Regular", "the served rule is last");
+}
