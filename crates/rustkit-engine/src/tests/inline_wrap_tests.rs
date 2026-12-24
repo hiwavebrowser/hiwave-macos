@@ -52,3 +52,29 @@ fn same_as_chrome(group: &str) {
 fn an_inline_wraps_past_floats_as_in_chrome() {
     same_as_chrome("floats");
 }
+
+#[test]
+fn clicks_on_wrapped_links_land_as_in_chrome() {
+    use base64::Engine as _;
+    let cases: serde_json::Value = serde_json::from_str(include_str!("zz_clicks.json")).unwrap();
+    let face = base64::engine::general_purpose::STANDARD.encode(AHEM);
+    let size = if cfg!(target_os = "macos") { "10px/20px Ahem" } else { "20px/20px Ahem" };
+    let css = cases["css"].as_str().unwrap().replace("10px/20px Ahem", size);
+    let mut out = String::new();
+    let mut wrong = 0;
+    for case in cases["cases"].as_array().unwrap() {
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+        let html = format!(
+            "<!doctype html><style>@font-face{{font-family:Ahem;src:url(data:font/ttf;base64,{face})}}{css}</style><body>{}",
+            case["body"].as_str().unwrap()
+        );
+        engine.load_html(view, &html).expect("load_html");
+        let got = engine.execute_script(view, cases["ask"].as_str().unwrap()).expect("ask");
+        let got = got.trim_start_matches("String(").trim_end_matches(')').trim_matches('"').to_string();
+        let chrome = case["chrome"].as_str().unwrap();
+        wrong += (got != chrome) as u32;
+        out += &format!("CLICK {}\nCLICK   chrome {chrome}\nCLICK   here   {got}\n", case["name"]);
+    }
+    assert!(wrong == 0, "{wrong} wrong\n{out}");
+}
