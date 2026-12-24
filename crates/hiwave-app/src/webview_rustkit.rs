@@ -74,6 +74,9 @@ struct Recovery {
     app_page: RefCell<Option<String>>,
     /// The page that failed: what Reload loads while its error page shows.
     failed_url: RefCell<Option<String>>,
+    /// The page asked for, until it is on screen or its load has ended. `current_url` cannot say:
+    /// a loading page reports the address of the document it has not replaced yet.
+    asked_url: RefCell<Option<String>>,
     /// The latest restarts. A page that fails again and again is left alone.
     restarts: RefCell<Vec<Instant>>,
     /// An app-owned view was restarted: the app sends its state again.
@@ -1248,7 +1251,7 @@ impl RustKitView {
         let url = failed.or_else(|| self.current_url.borrow().clone());
         match url {
             Some(u) => {
-                // PAGE-RECOVERY: the error page is `about:blank`; if the page fails again, its address is this.
+                // PAGE-RECOVERY: the error page is `about:blank`; this is the address the person sees.
                 *self.current_url.borrow_mut() = Some(u.clone());
                 self.load_url_blocking(&u);
                 true
@@ -1815,6 +1818,7 @@ impl RustKitView {
         self.cancel_load();
         self.revive();
         self.recovery.failed_url.borrow_mut().take();
+        self.recovery.asked_url.borrow_mut().take();
         if self.app_owned.get() {
             *self.recovery.app_page.borrow_mut() = Some(html.to_string());
         }
@@ -1988,6 +1992,7 @@ impl RustKitView {
         self.cancel_load();
         self.revive();
         self.recovery.failed_url.borrow_mut().take();
+        *self.recovery.asked_url.borrow_mut() = Some(url.to_string());
         self.chrome_updates.borrow_mut().settled = false;
 
         if let Some(thread) = &self.content {
@@ -2313,7 +2318,10 @@ impl RustKitView {
             restarts.retain(|at| at.elapsed() < RESTART_WINDOW);
             restarts.len()
         };
+        let url = self.recovery.failed_url.borrow().clone();
+        let url = url.or_else(|| self.recovery.asked_url.borrow().clone()).or_else(|| self.current_url.borrow().clone());
         if recent >= RESTARTS_MAX || !self.restart_page(failure) {
+            *self.recovery.failed_url.borrow_mut() = url;
             return;
         }
         if self.app_owned.get() {
@@ -2324,7 +2332,6 @@ impl RustKitView {
             }
             return;
         }
-        let url = self.recovery.failed_url.borrow().clone().or_else(|| self.current_url.borrow().clone());
         self.show_failed_page(&crate::load_error_page::stopped(failure, url.as_deref()), url);
     }
 
@@ -2431,6 +2438,9 @@ impl RustKitView {
                     *self.current_url.borrow_mut() = Some(url.to_string());
                 }
                 PageEvent::LoadState { state, .. } => {
+                    if !matches!(state, LoadState::Started) {
+                        self.recovery.asked_url.borrow_mut().take();
+                    }
                     let mut updates = self.chrome_updates.borrow_mut();
                     match &state {
                         LoadState::Started => {
@@ -4709,12 +4719,21 @@ window.go = function () {\
 
     /// PAGE-RECOVERY: a request handler that breaks the page thread the way a
     /// bug in page code does: a panic at `/panic`, no return at `/hang`.
-    struct Breaks;
+    /// While `hold` is set the page is still loading when it breaks.
+    #[derive(Default)]
+    struct Breaks {
+        hold: Arc<std::sync::atomic::AtomicBool>,
+    }
 
     impl rustkit_net::InterceptHandler for Breaks {
         fn intercept(&self, request: &rustkit_net::Request) -> rustkit_net::InterceptAction {
             match request.url.path() {
-                "/panic" => panic!("page code panics (test)"),
+                "/panic" => {
+                    while self.hold.load(std::sync::atomic::Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    panic!("page code panics (test)")
+                }
                 "/hang" => std::thread::sleep(Duration::from_secs(20)),
                 _ => {}
             }
@@ -4723,8 +4742,12 @@ window.go = function () {\
     }
 
     fn breakable_view() -> RustKitView {
+        breakable_view_with(Breaks::default())
+    }
+
+    fn breakable_view_with(breaks: Breaks) -> RustKitView {
         let mut interceptor = rustkit_net::RequestInterceptor::new();
-        interceptor.add_handler(Arc::new(Breaks));
+        interceptor.add_handler(Arc::new(breaks));
         RustKitView::headless_content_with(content_view_builder().request_interceptor(interceptor), Bounds::new(0, 0, 400, 300))
     }
 
@@ -4794,6 +4817,49 @@ window.go = function () {\
         assert!(broken.asks_failed_page_again(&url));
     }
 
+    /// A page says whose document is on screen while it loads: the one before it. The window has
+    /// heard that when the page breaks, as it has whenever a load takes longer than one wake.
+    fn break_once_the_page_before_was_named(view: &RustKitView, hold: &std::sync::atomic::AtomicBool, before: &str) {
+        let heard = wake_while(view, Duration::from_secs(15), |v| v.current_url.borrow().as_deref() == Some(before));
+        assert!(heard.is_some(), "the loading page named {before}: {:?}", view.current_url.borrow());
+        hold.store(false, std::sync::atomic::Ordering::Release);
+        assert!(wake_while(view, Duration::from_secs(15), |v| v.recovery.failed_url.borrow().is_some()).is_some());
+        wait_for_text(view, "This page stopped working");
+    }
+
+    #[test]
+    fn a_page_that_breaks_while_it_loads_is_named_and_not_the_page_before_it() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let breaks = Breaks::default();
+        let hold = Arc::clone(&breaks.hold);
+        let view = breakable_view_with(breaks);
+        load_and_settle(&view, &base);
+        let url = format!("{base}panic");
+        hold.store(true, std::sync::atomic::Ordering::Release);
+        view.wry_load_url(&url).unwrap();
+        assert_eq!(view.current_url.borrow().as_deref(), Some(url.as_str()));
+        break_once_the_page_before_was_named(&view, &hold, &base);
+        assert_eq!(view.take_chrome_updates().url.as_deref(), Some(url.as_str()), "the bar");
+        assert_eq!(view.recovery.failed_url.borrow().as_deref(), Some(url.as_str()), "what Reload loads");
+    }
+
+    #[test]
+    fn the_error_page_of_a_failed_reload_still_has_its_button() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let breaks = Breaks::default();
+        let hold = Arc::clone(&breaks.hold);
+        let view = breakable_view_with(breaks);
+        let url = format!("{base}panic");
+        view.wry_load_url(&url).unwrap();
+        wait_for_text(&view, "This page stopped working");
+        hold.store(true, std::sync::atomic::Ordering::Release);
+        assert!(view.nav_reload());
+        break_once_the_page_before_was_named(&view, &hold, "about:blank");
+        let _ = read(&view, "document.getElementById('reload').click()");
+        let asked = wake_while(&view, Duration::from_secs(15), |v| v.script_nav.borrow().is_some()).and_then(|_| view.take_script_navigation());
+        assert_eq!(asked.map(|(url, _)| url), Some(url));
+    }
+
     #[test]
     fn a_hung_page_is_replaced_without_waiting_for_it() {
         let base = slow_server(Duration::ZERO, "<p>fine</p>");
@@ -4816,6 +4882,14 @@ window.go = function () {\
             view.replace_failed(PageFailure::Crashed);
         }
         assert_eq!(view.recovery.restarts.borrow().len(), RESTARTS_MAX);
+        // Left alone, the view still knows what Reload loads.
+        let url = format!("{}panic", slow_server(Duration::ZERO, "<p>fine</p>"));
+        view.wry_load_url(&url).unwrap();
+        assert!(wake_while(&view, Duration::from_secs(15), |v| v.content.as_ref().unwrap().failure().is_some()).is_some());
+        *view.current_url.borrow_mut() = Some("https://before.example/".into());
+        wake(&view);
+        assert_eq!(view.recovery.restarts.borrow().len(), RESTARTS_MAX);
+        assert_eq!(view.recovery.failed_url.borrow().as_deref(), Some(url.as_str()));
     }
 
     #[test]
