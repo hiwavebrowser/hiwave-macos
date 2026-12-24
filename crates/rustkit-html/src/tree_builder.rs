@@ -180,6 +180,15 @@ const MAX_OPEN: usize = 512;
 
 const HEADINGS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6"];
 
+/// Count `n` steps through the stack or the formatting list, in tests.
+#[inline(always)]
+fn step(n: usize) {
+    #[cfg(test)]
+    crate::work_tests::STEPS.with(|steps| steps.set(steps.get() + n as u64));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
 fn is_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{c}' | '\r' | ' ')
 }
@@ -485,12 +494,15 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn index_of(&self, node: &S::NodeId) -> Option<usize> {
-        self.open.iter().rposition(|e| self.sink.same_node(&e.node, node))
+        let at = self.open.iter().rposition(|e| self.sink.same_node(&e.node, node));
+        step(self.open.len() - at.unwrap_or(0));
+        at
     }
 
     /// Is an element that `target` takes in this scope (§13.2.4.2).
     fn scoped(&self, scope: Scope, target: impl Fn(&Open<S::NodeId>) -> bool) -> bool {
         for entry in self.open.iter().rev() {
+            step(1);
             if target(entry) {
                 return true;
             }
@@ -517,6 +529,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn has_open_template(&self) -> bool {
+        step(self.open.len());
         self.open.iter().any(|e| e.is("template"))
     }
 
@@ -527,6 +540,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     /// Take the entry at `at` off the stack. How deep its content was wrapped
     /// is now a fact about the content of the one below.
     fn close(&mut self, at: usize) -> Open<S::NodeId> {
+        step(self.open.len() - at);
         let entry = self.open.remove(at);
         self.open_ps -= usize::from(entry.is("p"));
         if let Some(below) = at.checked_sub(1).and_then(|i| self.open.get_mut(i)) {
@@ -605,6 +619,7 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     fn appropriate_mode(&self) -> Mode {
         for (i, entry) in self.open.iter().enumerate().rev() {
+            step(1);
             let last = i == 0;
             let (name, namespace) = match &self.fragment {
                 Some(context) if last => (context.name.as_str(), context.namespace),
@@ -640,6 +655,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         if !(self.foster_parenting && entry.has(class::TABLE)) {
             return Place::LastChildOf(entry.node.clone());
         }
+        step(2 * self.open.len());
         let template = self.open.iter().rposition(|e| e.is("template"));
         let table = self.open.iter().rposition(|e| e.is("table"));
         match (template, table) {
@@ -775,6 +791,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         let mut alike = 0;
         let mut earliest = None;
         for (i, entry) in self.active.iter().enumerate().rev() {
+            step(1);
             match entry {
                 Formatting::Marker => break,
                 Formatting::Element { name: n, attrs: a, .. } => {
@@ -806,6 +823,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     /// The last active element named `name` after the last marker.
     fn active_named(&self, name: &str) -> Option<usize> {
         for (i, entry) in self.active.iter().enumerate().rev() {
+            step(1);
             match entry {
                 Formatting::Marker => return None,
                 Formatting::Element { name: n, .. } if n == name => return Some(i),
@@ -855,6 +873,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             if self.open[element_at + 1..].iter().any(|e| e.has(class::SCOPE)) {
                 return;
             }
+            step(self.open.len() - element_at);
             let Some(furthest_at) = (element_at + 1..self.open.len()).find(|i| self.open[*i].has(class::SPECIAL)) else {
                 self.close_from(element_at);
                 self.active.remove(formatting);
@@ -925,6 +944,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             let mut entry = self.close(element_at);
             entry.node = clone;
             if let Some(furthest_at) = self.index_of(&furthest) {
+                step(self.open.len() - furthest_at);
                 self.open.insert(furthest_at + 1, entry);
             }
         }
@@ -1422,6 +1442,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     /// the same list.
     fn close_list_item(&mut self, names: &[&str]) {
         for i in (0..self.open.len()).rev() {
+            step(1);
             let entry = &self.open[i];
             if entry.is_any(names) {
                 let name = entry.name.clone();
@@ -1517,6 +1538,7 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     fn any_other_end_tag(&mut self, name: &str) {
         for i in (0..self.open.len()).rev() {
+            step(1);
             if self.open[i].is(name) {
                 self.generate_implied_end_tags(name);
                 self.close_from(i);
@@ -2018,6 +2040,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             }
             Token::EndTag { name } => {
                 for i in (1..self.open.len()).rev() {
+                    step(1);
                     if self.open[i].namespace == Namespace::Html {
                         return self.process_in(self.mode, Token::EndTag { name });
                     }

@@ -13,6 +13,8 @@ pub mod entities;
 pub mod foreign;
 pub mod tokenizer;
 pub mod tree_builder;
+#[cfg(test)]
+mod work_tests;
 
 pub use foreign::Namespace;
 pub use tree_builder::{FragmentContext, QuirksMode};
