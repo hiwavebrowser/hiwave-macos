@@ -1,0 +1,26 @@
+==== sg-case 79fb7f7366e44200
+z1,z2,z3
+# ok
+==== sg-case ecc1f2ec90011166
+zb,za,zd,zc,zf
+# ok
+==== sg-case 50d176a35dcd056c
+zb:undefined,za:function,zc:function
+zb,za,zc 2
+# ok
+==== sg-case 5b99949aa40bc4a2
+# throw TypeError
+==== sg-case 0020e4a18f2037c4
+function function undefined
+NaN Infinity
+# ok
+==== sg-case 58de7d329d76e560
+# ok
+==== sg-case 1f8dd3f84d9caed9
+zk:undefined,zm:number,zj:undefined
+true true true
+1 true true true
+# ok
+==== sg-case 30d2caa67d673d66
+za,zc,zd,ze,zg,zh,zi,zf,zj,zk,zl,zm,zn,zo
+# ok
