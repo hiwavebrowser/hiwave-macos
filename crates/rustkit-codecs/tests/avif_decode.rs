@@ -42,7 +42,10 @@ fn every_fixture_is_sniffed_as_avif() {
 const DECODED: [&str; 9] = ["basic", "alpha", "orient6", "orient2", "anim", "icc_p3", "tall", "deep10", "trail8"];
 
 /// The red test: each file decodes to Chrome's size and, at every sample, to Chrome's pixel within
-/// 3 per channel (straight alpha; a transparent pixel's colour is not compared). Orientation
+/// 3 per channel, colour compared premultiplied (a transparent pixel's colour is not compared).
+/// ImageIO's draw stores colour premultiplied and truncates: at alpha 64 one premultiplied level
+/// is 4 straight (macOS 27.3.1 gives blue 253 at alpha 64, drawn as 63, read back as 251; Chrome
+/// 255). Opaque pixels are compared as they are. Orientation
 /// (`irot`, `imir`), alpha, 10 bit, an ICC profile and bytes after the last box all show in these
 /// numbers; a sequence gives its first frame, as Chrome shows at load.
 #[cfg(target_os = "macos")]
@@ -62,8 +65,15 @@ fn avif_files_decode_to_chromes_pixels() {
             let got = &img.data()[at..at + 4];
             let want: Vec<i64> = want["px"][i].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
             let channels = if want[3] == 0 { 3..4 } else { 0..4 };
+            // Colour at its own alpha, rounded as one 8-bit premultiplied level; alpha as it is.
+            let premul = |v: i64, a: i64| if a == 255 { v } else { (v * a + 127) / 255 };
             for c in channels {
-                assert!((i64::from(got[c]) - want[c]).abs() <= 3, "{name} at ({x},{y}): got {got:?}, Chrome 148 {want:?}");
+                let (g, w) = if c == 3 {
+                    (i64::from(got[3]), want[3])
+                } else {
+                    (premul(i64::from(got[c]), i64::from(got[3])), premul(want[c], want[3]))
+                };
+                assert!((g - w).abs() <= 3, "{name} at ({x},{y}): got {got:?}, Chrome 148 {want:?}");
             }
         }
     }
