@@ -1917,7 +1917,7 @@ impl Engine {
                 }
             }
         }
-        // Files of web fonts that text asked for since the load.
+        // Web font files that came since the last turn.
         out.relaid_out |= self.settle_web_fonts(id, LIVE_NETWORK_SLICE).await;
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as
@@ -1981,7 +1981,10 @@ impl Engine {
                 debug!(?id, error = %e, "video frame present failed");
             }
         }
-        if let Some(view) = self.views.get(&id) {
+        // The web font files this turn's text asked for.
+        let fonts = self.start_wanted_web_fonts(id);
+        if let Some(view) = self.views.get_mut(&id) {
+            view.live_fonts.extend(fonts);
             out.in_flight += view.live_images.len() + view.live_sheets.len() + view.live_fonts.len() + view.live_media.len();
         }
         if out.timers_ran > 0 || out.requests > 0 {

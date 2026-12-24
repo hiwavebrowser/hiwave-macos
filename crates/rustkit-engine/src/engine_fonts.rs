@@ -330,9 +330,9 @@ impl Engine {
     // no caller: `FontLoader::load_font` tracked rules and fetched nothing,
     // so every `@font-face` family fell through to the platform fallback.
     // This is the missing middle: collect the document's rules, fetch the
-    // bytes (local sources synchronously, remote ones with the other
-    // subresources), file them in the view's partition, and hand that
-    // partition's faces to the text stack before each layout and paint.
+    // bytes (local sources synchronously, remote ones when text uses them),
+    // file them in the view's partition, and hand the document's faces to
+    // the text stack before each layout and paint.
     // -----------------------------------------------------------------
 
     /// The font-cache partition a document belongs to: its host for
@@ -391,7 +391,7 @@ impl Engine {
     }
 
     /// Start fetching the files the view's text asked for.
-    fn start_wanted_web_fonts(&mut self, id: EngineViewId) -> Vec<WebFontFetch> {
+    pub(crate) fn start_wanted_web_fonts(&mut self, id: EngineViewId) -> Vec<WebFontFetch> {
         let wanted = self.take_wanted_web_fonts(id);
         if wanted.is_empty() {
             return Vec::new();
@@ -458,15 +458,10 @@ impl Engine {
         (asked, fetched.into_iter().map(|font| self.keep_web_font(font)).filter(|here| *here).count())
     }
 
-    /// The live turn's share: files text asked for since the last one are fetched, and the page is
-    /// laid out again with those that came. Returns whether it was.
+    /// Lay the page out with the files that came since the last live turn. Returns whether any did.
     pub(crate) async fn settle_web_fonts(&mut self, id: EngineViewId, slice: std::time::Duration) -> bool {
-        let started = self.start_wanted_web_fonts(id);
         let fetched = match self.views.get_mut(&id) {
-            Some(view) => {
-                view.live_fonts.extend(started);
-                script_net::settle_live(&mut view.live_fonts, slice).await
-            }
+            Some(view) => script_net::settle_live(&mut view.live_fonts, slice).await,
             None => return false,
         };
         // A file that failed counts too: its characters may be another face's of the family.
