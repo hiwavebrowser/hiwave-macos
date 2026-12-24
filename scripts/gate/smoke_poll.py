@@ -26,6 +26,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import chrome_rule  # noqa: E402
+import cleanup  # noqa: E402
 import limits  # noqa: E402
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
 CONTEXT = "aftermath-smoke"
@@ -35,6 +37,7 @@ JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only;
 WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w\d*$")   # smoke.py's window phase (serial queue), any smoke's
 IN_GROUP = re.compile(r"^(?:queued on aftermath in group )?(g\d+[a-z]?)[:,] ")   # a pending that a group check (group.py) put there
 LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
+HELD_S = int(os.environ.get("SMOKE_POLL_HELD_S", str(6 * 3600)))   # a job held by hand (.cmd.held) this long is lost too
 
 
 def state_dir() -> Path:
@@ -158,6 +161,17 @@ def ours(q: Path) -> tuple[dict, set]:
     return waiting, running
 
 
+def holds(q: Path) -> dict:
+    """{job name: seconds} of the queued jobs someone set aside as .cmd.held. By ctime, which the rename sets: the mtime is the place in the queue."""
+    out = {}
+    for f in [*q.glob("*.cmd.held"), *(q / "lanes").glob("*.cmd.held")]:
+        try:
+            out[f.name.removesuffix(".cmd.held")] = time.time() - f.stat().st_ctime
+        except FileNotFoundError:   # back in the queue just now
+            pass
+    return out
+
+
 def window_name(pr: int, sha: str) -> str:
     return "smoke%d-%s-w" % (pr, sha[:8])
 
@@ -179,7 +193,7 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
         if status_of(p["sha"]) or p["number"] in busy:
             continue
         stale = [f for f in old if f.name != name + ".cmd"]
-        if room + len(stale) <= 0:   # the slots of its stale jobs count only if they are dropped
+        if room <= 0 and not stale:   # a job for an old head gives its place to the new one's, also when more wait than the cap (put there by hand)
             continue
         drop += stale
         queue.append(p)
@@ -238,7 +252,8 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
     poller's job did start (done/ has it), and nothing changed for LOST_S. It gets `error`. The job snapshot
     (`running`, `waiting`) is older than `status`, and the status is read again right before the post: a job that
     finished during the poll has posted its result, which must not be overwritten. `grouped`, {pr: group}, are the members
-    of the groups with a live job (of that same snapshot): theirs stands for the PR's own. A member of a group whose job is gone gets its own check back."""
+    of the groups with a live job (of that same snapshot): theirs stands for the PR's own. A member of a group whose job is gone gets its own check back.
+    A job held by hand is not lost before HELD_S; it takes no slot meanwhile."""
     import group
     for p in prs:
         st = status.get(p["sha"])
@@ -250,7 +265,12 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         if p["number"] in (grouped or {}):
             continue
         of = IN_GROUP.match(st.get("description") or "")
-        if not of and not (q / "done" / (name + ".log")).exists():
+        own = re.compile(r"(smk-|smoke)%s-.*" % re.escape(of[1]) if of else r"%s|%s\d*" % (re.escape(name), re.escape(w)))
+        held = [age for n, age in holds(q).items() if own.fullmatch(n)]
+        back = [*q.glob("smoke*-w*.cmd"), *(q / "lanes").glob("*.cmd"), *(f for f in (q / "lanes/running").glob("*.cmd") if alive(f.with_suffix(".pid")))]
+        if any(age < HELD_S for age in held) or any(own.fullmatch(f.name[:-4]) for f in back):   # or let go since the snapshot
+            continue
+        if not (of or held) and not (q / "done" / (name + ".log")).exists():
             continue   # not this poller's job
         try:
             age = now - calendar.timegm(time.strptime(st.get("updated_at", ""), "%Y-%m-%dT%H:%M:%SZ"))
@@ -261,7 +281,7 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         again = status_of(p["sha"], gh)
         if not again or again.get("state") != "pending" or again.get("description") != st.get("description"):
             continue
-        say("%s: pending %d min with no live job behind it" % (name, age // 60))
+        say("%s: pending %d min with no live job behind it%s" % (name, age // 60, "; it was held by hand for %.1f h (limit %.0f)" % (max(held) / 3600, HELD_S / 3600) if held else ""))
         if of and not dry:
             group.back([{"pr": p["number"], "head": p["sha"]}], "the job of %s is gone" % of[1], post)
         elif not dry:
@@ -278,7 +298,15 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
     q = qdir()
     grouped = group.grouped()
     waiting, running = ours(q)   # before the statuses: a job not live now cannot start during this poll (the lock)
-    mine = [p for p in open_prs(gh) if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
+    every = open_prs(gh)
+    if post and not dry:
+        try:
+            cleanup.mark_old_heads({p["number"]: p["sha"] for p in every})
+            if cleanup.sweep_early():
+                say("disk %d GB free: a sweep started now" % cleanup.free_gb())
+        except Exception as e:  # noqa: BLE001 - the checks go on without it
+            say("disk: %s: %s" % (type(e).__name__, str(e)[:200]))
+    mine = [p for p in every if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
     status = {p["sha"]: status_of(p["sha"], gh) for p in mine}
     sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh, grouped)
     prs = [p for p in mine if not (p["draft"] or "no-check" in p["labels"])]
@@ -330,6 +358,11 @@ def main(argv=None) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)   # launchd may start a poll while the last one runs
         except BlockingIOError:
             return 0
+        try:
+            for name in [] if a.dry_run else chrome_rule.look():
+                say("held %s: it would start Chrome without the keychain switches (its log says where)" % name)
+        except Exception as e:   # a look that fails must not cost the poll
+            say("chrome_rule: %s: %s" % (type(e).__name__, e))
         return poll(a.post, a.dry_run)
 
 

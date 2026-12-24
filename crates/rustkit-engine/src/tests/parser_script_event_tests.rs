@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 #[test]
 fn a_classic_script_in_the_markup_fires_load_or_error() {
     let page = include_str!("../../../../docs/diagnostics/2026-12-21/parser_script_load_event.html");
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
@@ -92,6 +92,21 @@ fn a_missing_first_deferred_script_reports_its_error_after_interactive() {
          <script defer src=/ok.js onload=\"log.push('loaded in ' + document.readyState)\"></script><p>x",
     );
     assert_eq!(read_log(&engine, view), "state interactive | error in interactive | ran | loaded in interactive | dcl | state complete");
+}
+
+/// Chrome 148: a `src` of HTML spaces names nothing, and a no-break space is part of the address.
+#[test]
+fn a_src_of_spaces_is_empty_and_a_no_break_space_is_not() {
+    let events = |name: &str| format!("onload=\"log.push('{name} load')\" onerror=\"log.push('{name} error')\"");
+    let (engine, view) = loaded(&format!(
+        "<meta charset=utf-8><script>var log = [];</script><script src=\" \t\n\" {}></script><script src=\" /ok.js \" {}></script>\
+         <script type=module src=\" \" {}></script><script type=module src=\"\u{a0}/ok.js\" {}></script>",
+        events("spaces"),
+        events("spaced"),
+        events("module"),
+        events("no-break")
+    ));
+    assert_eq!(read_log(&engine, view), "spaces error | ran | spaced load | module error | no-break error");
 }
 
 /// Chrome 148: `stop()` in a script's `error` handler ends the parser there, as it does in a script.

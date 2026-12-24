@@ -23,6 +23,7 @@ use tao::{
     window::{Icon, WindowBuilder},
 };
 use tracing::{error, info, trace, warn};
+use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, FmtSubscriber};
 
 /// Default height of the chrome top bar area (workspace + tabs + toolbar)
@@ -73,6 +74,7 @@ mod content_webview_trait;
 #[cfg(target_os = "macos")]
 mod content_webview_enum;
 mod chrome_state;
+mod crash_reports;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
@@ -86,7 +88,7 @@ use content_webview_trait::{ContentWebViewOps, Rect};
 #[cfg(target_os = "macos")]
 use content_webview_enum::ContentWebView as UnifiedContentWebView;
 
-use ipc::{IpcMessage, JS_BRIDGE};
+use ipc::{json_fault, IpcMessage, JS_BRIDGE};
 use state::AppState;
 
 /// The HTML content for the browser chrome
@@ -97,6 +99,8 @@ const SHELF_HTML: &str = include_str!("ui/shelf.html");
 const NEW_TAB_URL: &str = "hiwave://newtab";
 /// The about page (also the new tab page), its version badge filled in.
 mod about_version;
+#[cfg(target_os = "macos")]
+mod log_file;
 use about_version::{about_html, settings_html};
 const ABOUT_URL: &str = "hiwave://about";
 /// The HTML content for the settings window
@@ -104,6 +108,8 @@ const SETTINGS_HTML: &str = include_str!("ui/settings.html");
 /// The HTML content for the analytics report page
 const REPORT_HTML: &str = include_str!("ui/report.html");
 const REPORT_URL: &str = "hiwave://report";
+/// The crash reports saved on this computer (CRASH-REPORTS).
+const CRASH_REPORT_URL: &str = "hiwave://crash-report";
 /// The document an `about:blank` navigation shows.
 const BLANK_HTML: &str = "<html><head></head><body></body></html>";
 pub(crate) const FIND_IN_PAGE_HELPER: &str = include_str!("ui/find_in_page.js");
@@ -714,6 +720,7 @@ fn show_live_tab(url: &str, state: &Arc<Mutex<AppState>>, content: &UnifiedConte
     let UnifiedContentWebView::RustKit(ref view) = *content;
     chrome_nav_state(chrome, view.can_go_back(), view.can_go_forward());
     chrome_loading(chrome, view.page_loading());
+    note_page_blocks(view, state, chrome);
     sync_shield_to_chrome(state, chrome);
 }
 
@@ -1665,6 +1672,13 @@ fn handle_chrome_ipc(
                 info!("Clear downloads response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncDownloads);
             }
+            IpcMessage::DeleteCrashReports => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Delete crash reports response: {}", ipc_log_shape(body, &response));
+                if matches!(response, ipc::IpcResponse::Error { .. }) {
+                    let _ = chrome_proxy.send_event(UserEvent::EvaluateScript("hiwaveChrome.showCrashNotice('failed');".into()));
+                }
+            }
             IpcMessage::GetVisitHistory => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Get visit history response: {}", ipc_log_shape(body, &response));
@@ -1737,7 +1751,7 @@ fn handle_chrome_ipc(
             }
         },
         Err(e) => {
-            error!("Failed to parse IPC: {}", e);
+            error!("Failed to parse IPC: {}", json_fault(&e));
         }
     }
 }
@@ -1787,7 +1801,7 @@ fn handle_shelf_ipc(
             }
         }
         Err(e) => {
-            error!("Failed to parse Shelf IPC: {}", e);
+            error!("Failed to parse Shelf IPC: {}", json_fault(&e));
         }
     }
 }
@@ -1865,7 +1879,7 @@ fn handle_inspector_ipc(body: &str, inspector_proxy: &tao::event_loop::EventLoop
             }
         }
         Err(e) => {
-            error!("Failed to parse Inspector IPC: {}", e);
+            error!("Failed to parse Inspector IPC: {}", json_fault(&e));
         }
     }
 }
@@ -1966,7 +1980,7 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
                 let _ = settings_proxy.send_event(UserEvent::ExportAnalyticsData { format });
             }
             _ => {
-                info!("Settings window received unhandled IPC: {:?}", ipc_msg);
+                info!(cmd = %ipc_cmd(body), len = body.len(), "Settings window: message not handled");
             }
         }
     }
@@ -2084,6 +2098,15 @@ fn sync_workspaces_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeU
     }
 }
 
+/// The shown view's blocked-request count, to the shield badge when it changed.
+#[cfg(target_os = "macos")]
+fn note_page_blocks(view: &webview_rustkit::RustKitView, state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
+    let changed = state.lock().is_ok_and(|mut s| s.set_page_blocked(view.blocked_on_page()));
+    if changed {
+        sync_shield_to_chrome(state, chrome);
+    }
+}
+
 /// What follows a per-site exception change: the shield button's new state, and a reload of the
 /// shown tab when the change is for its site (a page loaded under the old rule keeps what it got).
 fn shield_exception_events(state: &Arc<Mutex<AppState>>, response: &ipc::IpcResponse) -> Vec<UserEvent> {
@@ -2103,14 +2126,12 @@ fn shield_exception_events(state: &Arc<Mutex<AppState>>, response: &ipc::IpcResp
 
 fn sync_shield_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
     if let Ok(s) = state.lock() {
-        let stats = s.shield.get_stats();
         // The shown page's site, for the shield panel's per-site choice (none on the app's pages).
         let site = s.shell.get_active_tab().and_then(|tab| hiwave_shield::site_of_url(&tab.url));
         let site_allowed = site.as_deref().is_some_and(|site| s.shield_exceptions().contains_site(site));
         let payload = serde_json::json!({
             "enabled": s.shield.is_enabled(),
-            "requests_blocked": stats.requests_blocked,
-            "trackers_blocked": stats.trackers_blocked,
+            "requests_blocked": s.page_blocked(),
             "site": site,
             "site_allowed": site_allowed
         });
@@ -2307,7 +2328,6 @@ pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::Con
     // of the statement).
     let s = state.lock().unwrap();
     webview_rustkit::ContentShield {
-        counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         switch: s.shield_switch(),
         exceptions: s.shield_exceptions(),
     }
@@ -2343,11 +2363,17 @@ pub(crate) fn show_selected_tab_view(
     }
 }
 
-/// #1839 R2: the app closed tab `tab`: its `sessionStorage` goes with it
-/// (Chrome: a session area ends with its tab).
+/// #1839 R2: the app closed tab `tab`: its `sessionStorage` and its history
+/// go with it (Chrome: a session area ends with its tab).
 pub(crate) fn tab_storage_closed(tab: u64) {
     #[cfg(target_os = "macos")]
-    rustkit_engine::close_storage_tab(tab);
+    {
+        rustkit_engine::close_storage_tab(tab);
+        // A view of its own ends with its history.
+        if !tab_views::view_per_tab_enabled() {
+            webview_rustkit::tab_closed(tab);
+        }
+    }
     #[cfg(not(target_os = "macos"))]
     let _ = tab;
 }
@@ -2548,7 +2574,7 @@ fn dispatch_view_input(
             // shortcuts are keys with nothing focused.
             view.grab_keyboard();
             if let Some(tag) = outcome.focused {
-                info!(%tag, "Focused content element");
+                info!(tag = tag_for_log(&tag), "Focused content element");
                 view.relayout();
             }
             if let Some(url) = outcome.navigate.filter(|_| target == InputTarget::Page) {
@@ -2725,6 +2751,16 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
     }
 }
 
+/// How long a test waits for something that must happen, before it says that it never did. Generous: it
+/// ends a test that would hang, and a loaded machine must not. Not for a test whose claim is the time.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const EVENT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`EVENT_LIMIT`] where the test holds something that lets go by itself (a server's 25 s silence, the 30 s
+/// live stop, the network's 30 s): shorter than that, or the wait would end in what it is there to rule out.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const HELD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 #[cfg(all(test, target_os = "macos"))]
 mod accessibility_journey_tests;
 
@@ -2806,7 +2842,7 @@ mod panel_tests {
         let chrome = webview_rustkit::RustKitView::headless_content(rustkit_viewhost::Bounds::new(0, 0, 1200, 120));
         load_app_document(&chrome, &chrome_html_with_bridge()).unwrap();
         assert!(chrome.is_app_owned());
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + EVENT_LIMIT;
         let mut got = Vec::new();
         while !got.iter().any(|m: &String| m.contains(r#""cmd":"get_sidebar_width""#)) {
             assert!(Instant::now() < deadline, "the chrome posted {got:?}");
@@ -3084,6 +3120,11 @@ fn navigate_content(
         set_active_tab_url(state, REPORT_URL);
         load_report_page(content);
         chrome_url(chrome, REPORT_URL);
+    } else if url == CRASH_REPORT_URL {
+        set_active_tab_url(state, CRASH_REPORT_URL);
+        let dir = state.lock().map(|s| crash_reports::dir(&s.config.data_dir)).unwrap_or_default();
+        let _ = content.load_html(&crash_reports::page(&hiwave_crash::Reports::open(&dir)));
+        chrome_url(chrome, CRASH_REPORT_URL);
     } else if !url.starts_with("about:") && !url.starts_with("hiwave://") {
         // Skip about: URLs (about:blank, about:srcdoc, etc.)
         // Skip hiwave:// protocol URLs (handled above if recognized, otherwise ignore)
@@ -3174,6 +3215,11 @@ mod chrome_ipc_log_tests {
     }
 
     #[test]
+    fn a_custom_element_is_logged_without_its_name() {
+        assert_eq!(["input", "example-shop-editor", "div"].map(tag_for_log), ["input", "custom element", "div"]);
+    }
+
+    #[test]
     fn the_logged_command_name_is_a_short_snake_case_word_or_unknown() {
         let ok = ipc::IpcResponse::success(serde_json::json!(1));
         for body in [
@@ -3214,6 +3260,39 @@ mod chrome_ipc_log_tests {
             }
         }
         assert!(whole_response_logs.is_empty(), "a command's response is logged whole: {whole_response_logs:?}");
+
+        // A message is not logged whole either, nor serde's own words about one it cannot read:
+        // they quote the value.
+        let mut message_logs: Vec<&str> = Vec::new();
+        for mac in ["info!(", "warn!(", "debug!(", "trace!(", "error!("] {
+            for (at, _) in production.match_indices(mac) {
+                let call = production[at..].split(");").next().unwrap_or("");
+                if call.contains("ipc_msg") || (call.contains("Failed to parse") && !call.contains("json_fault(")) {
+                    message_logs.push(call.lines().next().unwrap_or("").trim());
+                }
+            }
+        }
+        assert!(message_logs.is_empty(), "a message's text is logged: {message_logs:?}");
+        assert!(!production.contains("(%tag,"), "an element's tag is logged without tag_for_log");
+
+        // The vault and the ad blocker log no site and no user name, unless `RUST_LOG` asks for debug lines.
+        let mut site_logs: Vec<String> = Vec::new();
+        for (file, text) in [
+            ("hiwave-vault", include_str!("../../hiwave-vault/src/lib.rs")),
+            ("hiwave-shield", include_str!("../../hiwave-shield/src/lib.rs")),
+        ] {
+            for mac in ["info!(", "warn!(", "error!("] {
+                for (at, _) in text.match_indices(mac) {
+                    let call = text[at..].split(");").next().unwrap_or("");
+                    // What stands outside the quotes.
+                    let args: String = call.split('"').step_by(2).collect();
+                    if ["domain", "url", "host", "username", "password"].iter().any(|w| args.contains(w) || call.contains(&format!("{{{w}"))) {
+                        site_logs.push(format!("{file}: {}", call.lines().next().unwrap_or("").trim()));
+                    }
+                }
+            }
+        }
+        assert!(site_logs.is_empty(), "a log line names a site: {site_logs:?}");
 
         // No statement in the app's own code posts credentials into a page: not in main.rs and not
         // in ipc/autofill.rs (where the delivery now lives), and across wrapped lines. The chrome's
@@ -3352,6 +3431,39 @@ mod rust_log_tests {
         assert_eq!(rust_log_filter(Some("warn")).max_level_hint(), Some(LevelFilter::WARN));
         assert_eq!(rust_log_filter(Some("info,rustkit_engine=debug")).max_level_hint(), Some(LevelFilter::DEBUG));
     }
+
+    #[test]
+    fn the_log_file_is_scrubbed_unless_rust_log_really_asks() {
+        for (rust_log, scrubbed) in [
+            (None, true),
+            (Some(""), true),
+            (Some("  "), true),
+            (Some("===bad==="), true),
+            (Some("debug"), false),
+        ] {
+            assert_eq!(super::asked_filter(rust_log).is_none(), scrubbed, "{rust_log:?}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_log_file_never_lists_requests() {
+        use tracing_subscriber::fmt::writer::MakeWriterExt;
+        for rust_log in [None, Some("trace"), Some("off,rustkit_http::answers=debug"), Some("off,rustkit_http::answers[{message}]=debug")] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("log");
+            let file = std::sync::Mutex::new(std::fs::File::create(&path).unwrap());
+            let file = file.with_filter(crate::log_file::may_go_to_the_file);
+            let subscriber = tracing_subscriber::fmt().with_env_filter(super::rust_log_filter(rust_log)).with_writer(file).finish();
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::error!(target: "rustkit_http::answers", "200 GET www.example.com/a");
+                tracing::error!(target: "rustkit_http", "something else");
+            });
+            let log = std::fs::read_to_string(&path).unwrap();
+            assert!(!log.contains("example.com"), "{rust_log:?}: {log}");
+            assert_eq!(log.contains("something else"), !rust_log.is_some_and(|r| r.starts_with("off")), "{rust_log:?}");
+        }
+    }
 }
 
 /// The settings page's `save_settings` payload applied to `state` and written
@@ -3462,10 +3574,37 @@ mod settings_save_tests {
 /// Unset, blank, and unparseable values stay at info, which is what the
 /// app logged before `RUST_LOG` was read.
 fn rust_log_filter(rust_log: Option<&str>) -> EnvFilter {
-    match rust_log.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) => EnvFilter::try_new(value).unwrap_or_else(|_| EnvFilter::new("info")),
-        None => EnvFilter::new("info"),
+    asked_filter(rust_log).unwrap_or_else(|| EnvFilter::new("info"))
+}
+
+/// What `RUST_LOG` asks for; `None` if it is unset, blank or not a directive.
+fn asked_filter(rust_log: Option<&str>) -> Option<EnvFilter> {
+    let value = rust_log.map(str::trim).filter(|value| !value.is_empty())?;
+    EnvFilter::try_new(value).ok()
+}
+
+/// An element's tag for a log line: a custom element's name (it has a hyphen) is the site's own.
+fn tag_for_log(tag: &str) -> &str {
+    if tag.contains('-') { "custom element" } else { tag }
+}
+
+/// Sets up logging, with log compatibility. `RUST_LOG` selects the level when it is set; otherwise
+/// info. The log goes to stdout, or to a file when stdout goes nowhere (log_file.rs).
+fn init_logging() {
+    tracing_log::LogTracer::init().expect("Failed to set log tracer");
+    let rust_log = std::env::var("RUST_LOG").ok();
+    let subscriber = FmtSubscriber::builder().with_env_filter(rust_log_filter(rust_log.as_deref()));
+    // The file's lines are scrubbed unless `RUST_LOG` really asks for something.
+    #[cfg(target_os = "macos")]
+    if let Some(file) = log_file::open_if_unseen(asked_filter(rust_log.as_deref()).is_none()) {
+        use tracing_subscriber::fmt::writer::MakeWriterExt;
+        file.record_panics();
+        let writer = (move || file.clone()).with_filter(log_file::may_go_to_the_file);
+        let subscriber = subscriber.with_ansi(false).with_writer(writer).finish().with(hiwave_crash::LogTail);
+        tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
+        return;
     }
+    tracing::subscriber::set_global_default(subscriber.finish().with(hiwave_crash::LogTail)).expect("Failed to set subscriber");
 }
 
 /// Stack size of the calling thread, as the OS reports it. Logged at startup
@@ -3509,15 +3648,12 @@ fn main() {
     // native-recursion budget (the 1 MiB fallback would throw on pages Chrome renders).
     #[cfg(target_os = "macos")]
     rustkit_engine::set_thread_native_stack_budget(Some(main_thread_stack_size() / 2));
-    // Initialize logging with log compatibility. `RUST_LOG` selects the
-    // level when it is set; otherwise info, as before.
-    tracing_log::LogTracer::init().expect("Failed to set log tracer");
-    let subscriber = FmtSubscriber::builder()
-        .with_env_filter(rust_log_filter(std::env::var("RUST_LOG").ok().as_deref()))
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
+    init_logging();
+
+    let crash_reports = crash_reports::start();
 
     info!("Starting HiWave...");
+    info!("Build: {}", about_version::label(env!("CARGO_PKG_VERSION"), about_version::build_commit()));
     #[cfg(target_os = "macos")]
     info!(
         "Main thread stack: {} MiB",
@@ -3692,9 +3828,8 @@ fn main() {
             .map(|tab| tab.url.to_string())
             .unwrap_or_else(|| NEW_TAB_URL.to_string())
     };
-    // The shield's blocked-request counter and the Settings "shield" switch
-    // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
-    // with MULTI-VIEW-TABS).
+    // The Settings "shield" switch (SHIELD-SETTING-UNWIRED), shared by every
+    // content view (one per tab with MULTI-VIEW-TABS).
     #[cfg(target_os = "macos")]
     let content_shield = content_shield_of(&state);
     // RustKit content webview (macOS with rustkit feature, default)
@@ -3904,6 +4039,7 @@ fn main() {
     let inspector_webview = Arc::new(inspector_webview);
 
     let chrome_for_events = Arc::clone(&chrome_webview);
+    crash_reports::announce(&crash_reports, &chrome_for_events);
     #[cfg(not(target_os = "macos"))]
     let content_for_events = Arc::clone(&content_webview);
     // CH3.A3: the RustKit chrome goes over the page, so its popups can
@@ -4136,7 +4272,7 @@ fn main() {
                         // clears focus, which is what makes a later keystroke
                         // unambiguous about where it belongs.
                         if let Some(tag) = view.focus_at_point(content_x as f32, content_y as f32) {
-                            info!(%tag, "Focused content element");
+                            info!(tag = tag_for_log(&tag), "Focused content element");
                         }
                         // The content view already recorded this click when
                         // the page runs on its own thread. Asking here races
@@ -4382,6 +4518,14 @@ fn main() {
                 let chrome_input = {
                     let ChromeView::RustKit(ref chrome) = **chrome_for_events;
                     chrome.process_events();
+                    if chrome.take_restarted() {
+                        // PAGE-RECOVERY: its page is new and knows nothing.
+                        chrome_for_events.send_all_again();
+                        let url = state_for_events.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.url.to_string()));
+                        if let Some(url) = url {
+                            chrome_url(&chrome_for_events, if url == NEW_TAB_URL { "" } else { &url });
+                        }
+                    }
                     // Its input (step 3b), through the page's dispatch. Taken
                     // whatever the page is doing: the address bar answers
                     // while a page loads, as the WebKit chrome did. The
@@ -4625,6 +4769,7 @@ fn main() {
                         for event in page_update_events(view, own_tab) {
                             let _ = click_proxy.send_event(event);
                         }
+                        note_page_blocks(view, &state_for_events, &chrome_for_events);
                         // The page's console lines, and a new tree after it
                         // changed. No clock: the devtools thread wakes the
                         // window when the open panel's view records (T6b).
@@ -4808,26 +4953,21 @@ fn main() {
                         open_new_tab_page(&state_for_events, &*content_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateTitle(title) => {
-                        let trimmed = title.trim();
-                        // Only update title if non-empty to prevent reverting to "New Tab"
-                        // during navigation when the document title temporarily becomes empty
-                        if !trimmed.is_empty() {
-                            if let Ok(mut s) = state_for_events.lock() {
-                                let active_tab_id = s.shell.get_active_tab().map(|tab| tab.id);
-                                if let Some(tab) = active_tab_id.and_then(|id| s.shell.get_tab_mut(id)) {
-                                    if tab.title.as_deref() != Some(trimmed) {
-                                        tab.title = Some(trimmed.to_string());
-                                        if let Err(e) = s.save_workspace_state() {
-                                            error!("Failed to persist workspace state: {}", e);
-                                        }
-                                    }
+                        if let Ok(mut s) = state_for_events.lock() {
+                            let active = s.shell.get_active_tab().map(|tab| tab.id);
+                            if active.is_some_and(|id| s.set_tab_title(id, &title)) {
+                                if let Err(e) = s.save_workspace_state() {
+                                    error!("Failed to persist workspace state: {}", e);
                                 }
                             }
-                            chrome_title(&*chrome_for_events, &title);
-                            sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
-                            // Also sync workspaces so sidebar tab info updates
-                            sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                         }
+                        // With no title the strip names the host itself (`getDisplayName`).
+                        if !title.trim().is_empty() {
+                            chrome_title(&*chrome_for_events, &title);
+                        }
+                        sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
+                        // Also sync workspaces so sidebar tab info updates
+                        sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateUrl(url) => {
                         chrome_url(&*chrome_for_events, &url);
@@ -5394,7 +5534,7 @@ fn main() {
                         }
                     }
                     UserEvent::ImportBookmarks { browser, profile_path } => {
-                        info!("Importing bookmarks from {} at {}", browser, profile_path);
+                        info!("Importing bookmarks from {}", browser);
                         let browser_type = match browser.to_lowercase().as_str() {
                             "chrome" => import::Browser::Chrome,
                             "firefox" => import::Browser::Firefox,

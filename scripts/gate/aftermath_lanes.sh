@@ -33,11 +33,15 @@
 #     check, sgNNN, so holding it stalled both). The gate's job writes the names of the lane jobs it waits on, one bare
 #     name per line (whitespace around it is ignored), into $GATE_QUEUE_DIR/lanes/gate-waits/<its job name> (e.g. lanes/gate-waits/a-gate258 holding sg258).
 #     Only those jobs start, and only while that gate is the one running; every other lane job still waits;
+#   - none but a running smoke's shards starts while a fixed run of the tip gate (a-gate-tip-*, not -idle) waits in the serial queue;
 #   - a running smoke's shards go before every other job (next_job);
 #   - none starts while less than DISK_BUILD_MIN_GB is free (limits.env; a smoke's shard: DISK_SHARD_MIN_GB): it keeps its
 #     place in the queue instead of starting and giving up;
 #   - none starts less than LANES_START_GAP_S after the last one, and no full check (smk-pr*, a group's smk-g*) while LANES_FULL_CHECKS_MAX of
 #     them run: other jobs go past it then. A running smoke's shards are free of both (limits.env);
+#   - no worker job that builds while LANES_BUILDS_MAX of them run (owner 2026-12-24: builds side by side slow the machine down). Every job
+#     that is not a full check or a shard counts as one that builds, unless a line of its script starts with "# no-build" and no line calls cargo,
+#     rustc or xcodebuild: a build inside another script does not show here. "# no-build" jobs go past the ones that wait;
 #   - none starts while a serial job that needs a quiet machine waits or runs (quiet.sh, through gate.smoke);
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
@@ -231,20 +235,61 @@ is_full() { [[ $1 =~ ^smk-(pr[0-9]+|g[0-9]+[a-z]?)- ]]; }   # a full check: its 
 full_high() {   # as many full checks run as may
   local n k=0
   for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do is_full "$n" && k=$((k + 1)); done
-  [ "$k" -ge "${LANES_FULL_CHECKS_MAX:-3}" ]
+  [ "$k" -ge "${LANES_FULL_CHECKS_MAX:-1}" ]
+}
+builds() {   # file: a worker job that builds, or may
+  local n; n=$(basename "$1" .cmd)
+  is_shard "$n" && return 1
+  is_full "$n" && return 1
+  grep -qE '^# no-build([^[:alnum:]_-]|$)' "$1" 2>/dev/null || return 0
+  grep -vE '^[[:space:]]*#' "$1" | grep -qE '(^|[^[:alnum:]_.-])(cargo|rustc|xcodebuild)([[:space:]"'"'"',]|$)'
+}
+builds_high() {   # as many worker jobs that build run as may
+  local n k=0
+  for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do builds "$R/$n.cmd" && k=$((k + 1)); done
+  [ "$k" -ge "${LANES_BUILDS_MAX:-1}" ]
+}
+full_waiting() { local f; for f in "$Q"/*.cmd; do is_full "$(basename "$f" .cmd)" && return 0; done; return 1; }
+worker_waiting() { local f; for f in "$Q"/*.cmd; do [ -e "$f" ] && ! is_full "$(basename "$f" .cmd)" && return 0; done; return 1; }
+all_wait() {   # why no waiting job may start, when none may
+  local why=""
+  full_waiting && full_high && why="${LANES_FULL_CHECKS_MAX:-1} full checks run"
+  worker_waiting && builds_high && why="$why${why:+, }${LANES_BUILDS_MAX:-1} worker builds run"
+  echo "$why"
+}
+mark_full() {   # gate.full names the full check that runs: CI starts one job at a time meanwhile (ci_job_started.sh)
+  local s now="" f="$SHARE/gate.full"
+  for s in $(seq 1 "$N"); do
+    [ -n "${PID_OF[$s]:-}" ] && is_full "${NAME_OF[$s]:-}" && { now="${NAME_OF[$s]} pid ${PID_OF[$s]}"; break; }
+  done
+  [ -d "$SHARE" ] && [ "$now" != "$(cat "$f" 2>/dev/null)" ] || return 0
+  if [ -n "$now" ]; then echo "$now" > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"; else rm -f "$f"; fi
+}
+tip_due() {   # a fixed run of the tip gate waits in the serial queue: its name (one between the slots, -idle, waits for the lanes instead)
+  local f
+  [ -n "$SERIAL_PID" ] || serial_start_pid
+  serial_runner_alive "$SERIAL_PID" || return 1   # nobody would start it
+  for f in "$GATE_QUEUE_DIR"/a-gate-tip-*.cmd; do
+    case $f in *-idle.cmd) continue ;; esac
+    [ -e "$f" ] && { basename "$f" .cmd; return 0; }
+  done
+  return 1
 }
 just_started() {   # the last job (shards apart) started a moment ago; a file, so a restarted runner knows it too
   local t; t=$(date -r "$Q/last-start" +%s 2>/dev/null) || return 1
   [ $(($(date +%s) - t)) -lt "${LANES_START_GAP_S:-90}" ]
 }
 next_job() {   # the oldest queued shard, else the oldest job that may run beside what runs
-  local f first="" full=""
+  local f first="" full="" build=""
   full_high && full=1
+  builds_high && build=1
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     is_shard "$(basename "$f" .cmd)" && { echo "$f"; return 0; }
+    [ -z "$first" ] || continue
     [ -n "$full" ] && is_full "$(basename "$f" .cmd)" && continue
-    [ -n "$first" ] || first=$f
+    [ -n "$build" ] && builds "$f" && continue
+    first=$f
   done < <(ls -tr "$Q"/*.cmd 2>/dev/null)
   [ -n "$first" ] && echo "$first"
 }
@@ -259,18 +304,20 @@ free_slot() { local s; for s in $(seq 1 "$N"); do [ -z "${PID_OF[$s]:-}" ] && { 
 
 . "$HERE/one_instance.sh" || { log "missing one_instance.sh"; exit 1; }
 one_instance lanes "$L"
+# before the start is logged: a stop that comes while the runner still looks around is an orderly one too
+trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; one_instance_end lanes; exit 0' INT TERM
 log "lanes start pid $$ slots $N load_max $LOAD_MAX nofile $(ulimit -n)"
 . "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
 legacy_queue_link
 adopt
-trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; one_instance_end lanes; exit 0' INT TERM
 said=""
 while :; do
   legacy_queue_check
   reap
   export_limits
+  mark_full
   next=$(next_job)
-  [ -z "$next" ] && full_high && ls "$Q" | grep -qE "^smk-(pr|g)[0-9].*[.]cmd$" && [ "$said" != full ] && { log "holding: ${LANES_FULL_CHECKS_MAX:-3} full checks run"; said=full; }
+  [ -z "$next" ] && why=$(all_wait) && [ -n "$why" ] && [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run or a job that needs a quiet machine holds or waits for it"
@@ -278,9 +325,11 @@ while :; do
       if wanted=$(gate_wanted); then
         next=$wanted; log "gate job $GATE_JOB waits on lane job $(basename "$next" .cmd): starting it"
       else
-        why="gate job $GATE_JOB is running"
+        # a tip run begins with waiting for the full check that runs, and that one for its shards
+        [[ $GATE_JOB == a-gate-tip-* ]] && is_shard "$(basename "$next" .cmd)" || why="gate job $GATE_JOB is running"
       fi
     fi
+    [ -z "$why" ] && [ -z "$GATE_JOB" ] && ! is_shard "$(basename "$next" .cmd)" && due=$(tip_due) && why="$due is due"
     [ -z "$why" ] && ! is_shard "$(basename "$next" .cmd)" && just_started && why="the last job started less than ${LANES_START_GAP_S:-90} s ago"
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
     [ -z "$why" ] && why=$(disk_low "$(basename "$next" .cmd)")

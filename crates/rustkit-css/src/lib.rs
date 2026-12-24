@@ -583,6 +583,64 @@ pub enum Length {
     /// A `calc()` that reduces to a single unit is NOT this variant — see
     /// `CalcSum::into_length`.
     Calc(Box<CalcSum>),
+    /// `round()`, `mod()` or `rem()`, scaled and added to: what a `calc()` around one comes to.
+    Round(Box<Stepped>),
+}
+
+/// `scale * f(value, step) + plus`, where `f` is a stepped-value function (css-values-4 §10.3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stepped {
+    pub how: Step,
+    pub value: Length,
+    pub step: Length,
+    pub scale: f32,
+    pub plus: Length,
+}
+
+/// The stepped-value functions: `round()` by its strategy, `mod()` and `rem()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Nearest,
+    Up,
+    Down,
+    ToZero,
+    Mod,
+    Rem,
+}
+
+impl Step {
+    /// The function on numbers. A zero step or an infinite value has no answer, which a length uses as 0; an infinite
+    /// step rounds to 0 or away to infinity (css-values-4 §10.3.1).
+    pub fn apply(self, value: f32, step: f32) -> f32 {
+        let out = match self {
+            Step::Mod if step.is_infinite() => {
+                if value.is_sign_negative() == step.is_sign_negative() || value == 0.0 { value } else { f32::NAN }
+            }
+            Step::Rem if step.is_infinite() => value,
+            Step::Mod => value - (value / step).floor() * step,
+            Step::Rem => value % step,
+            _ => {
+                let step = step.abs();
+                if step.is_infinite() {
+                    match self {
+                        Step::Up if value > 0.0 => f32::INFINITY,
+                        Step::Down if value < 0.0 => f32::NEG_INFINITY,
+                        _ => 0.0,
+                    }
+                } else {
+                    let steps = value / step;
+                    step * match self {
+                        Step::Up => steps.ceil(),
+                        Step::Down => steps.floor(),
+                        Step::ToZero => steps.trunc(),
+                        // Halfway goes up, towards positive infinity.
+                        _ => (steps + 0.5).floor(),
+                    }
+                }
+            }
+        };
+        if out.is_nan() { 0.0 } else { out }
+    }
 }
 
 /// One corner of `border-radius`: the two radii of its quarter ellipse
@@ -627,7 +685,8 @@ impl Length {
             | Length::FitContent
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_) => return None,
+            | Length::Clamp(_)
+            | Length::Round(_) => return None,
         }
         Some(sum)
     }
@@ -727,6 +786,12 @@ impl Length {
                 // css-values-4 §10.1: max(MIN, min(VAL, MAX)), so MIN wins
                 // over a smaller MAX. `f32::clamp` panics there.
                 pref.min(max_val).max(min_val)
+            }
+            Length::Round(r) => {
+                let px = |l: &Length| {
+                    l.to_px_with_viewport(font_size, root_font_size, container_size, viewport_width, viewport_height)
+                };
+                r.scale * r.how.apply(px(&r.value), px(&r.step)) + px(&r.plus)
             }
             Length::Calc(sum) => {
                 sum.px
@@ -2141,6 +2206,11 @@ pub enum LineHeight {
     Number(f32),
     /// Absolute length in pixels.
     Px(f32),
+    /// A length or percentage of the element's own font size, plus pixels
+    /// (`150%`, `1.5em`, `calc(1em + 4px)`). It computes to pixels once the
+    /// font size is known, so a child inherits those, not the factor
+    /// (CSS 2.1 §10.8.1).
+    Relative { em: f32, px: f32 },
 }
 
 /// Fallback ratio for `line-height: normal` when no font metrics are available.
@@ -2173,6 +2243,7 @@ impl LineHeight {
             LineHeight::Normal => normal_px,
             LineHeight::Number(n) => font_size * n,
             LineHeight::Px(px) => *px,
+            LineHeight::Relative { em, px } => font_size * em + px,
         }
     }
 
@@ -2187,7 +2258,7 @@ impl LineHeight {
         match self {
             LineHeight::Normal => Some(1.2),
             LineHeight::Number(n) => Some(*n),
-            LineHeight::Px(_) => None,
+            LineHeight::Px(_) | LineHeight::Relative { .. } => None,
         }
     }
 }
@@ -3308,6 +3379,7 @@ impl ComputedStyle {
         // The background longhands the cascade recorded (YT-POSTER-TILED) are not painted: paint
         // reads the layers, compared on their own below. A hover `background: #eee` records them.
         self.background_longhands = from.background_longhands.clone();
+        self.explicit_inherits = from.explicit_inherits;
         // VISIBILITY-PAINT: between `visible` and `hidden`, a box keeps its place and size; only its
         // own painting and hit testing change. `collapse` is laid out on table rows and columns
         // (the row's space goes), so a change to or from it is not paint.
@@ -3765,6 +3837,11 @@ pub struct ComputedStyle {
     pub background_clip: BackgroundClip,
     pub webkit_text_fill_color: Option<Color>,
 
+    /// The animatable properties, by the engine's index, that `inherit` copied
+    /// here though they do not inherit by themselves. A frame that moves one on
+    /// the parent moves it here too. Not a property.
+    pub explicit_inherits: u64,
+
     /// Custom properties (`--*`) in effect on this element, with `var()`
     /// already substituted (CSS Variables 1 §2: they inherit, and resolve at
     /// computed-value time on the element that declares them). Shared with
@@ -4023,7 +4100,8 @@ impl ComputedStyle {
             text_decoration_thickness: Length::Auto,
 
             // Non-inherited get defaults
-            ..Default::default()
+            // Initial values, not `Default`'s zeroes: `opacity` is 1 and `width` is `auto`.
+            ..Self::new()
         }
     }
 }
@@ -4068,6 +4146,9 @@ pub struct Rule {
     /// The rule declares `direction` or `writing-mode` (set at parse): the
     /// cascade walks only such rules to find an element's `logical_flow`.
     pub declares_flow: bool,
+    /// A declaration's value is `revert` or `revert-layer` (set at parse):
+    /// the cascade keeps the UA style only for elements such a rule matches.
+    pub declares_revert: bool,
 }
 
 /// `Rule::layer_order` of an unlayered rule: above every layer, since
@@ -4287,7 +4368,11 @@ impl Stylesheet {
             .into_iter()
             .map(|r| Rule {
                 declares_flow: r.declarations.iter().any(|d| {
-                    matches!(d.property.as_str(), "direction" | "writing-mode" | "-webkit-writing-mode")
+                    matches!(d.property.as_str(), "all" | "direction" | "writing-mode" | "-webkit-writing-mode")
+                }),
+                declares_revert: r.declarations.iter().any(|d| {
+                    let value = d.value.trim();
+                    value.eq_ignore_ascii_case("revert") || value.eq_ignore_ascii_case("revert-layer")
                 }),
                 media: r.media,
                 container: r.container,
@@ -4335,7 +4420,8 @@ impl Stylesheet {
 }
 
 pub mod background;
-mod color_mix;
+mod color_space;
+pub use color_space::{is_modern_color, Interpolation};
 pub mod mask;
 pub use mask::Mask;
 
@@ -4349,7 +4435,7 @@ pub mod media;
 pub use media::{media_query_list_matches, media_query_list_serialize};
 
 mod color_fn;
-pub use color_fn::is_unreadable_color_function;
+pub use color_fn::{is_unreadable_color_function, parse_number_value};
 #[cfg(test)]
 mod color_syntax_tests;
 #[cfg(test)]
@@ -4564,12 +4650,12 @@ pub fn parse_color(value: &str) -> Option<Color> {
         return Some(Color::new(r, g, b, a));
     }
 
-    if value.starts_with("color-mix(") {
-        return color_mix::parse_color_mix(&value.to_lowercase());
-    }
-
+    // color-mix(), lab(), oklch(), color(), and relative colours; then
     // rgb() / rgba() / hsl() / hsla(), comma or space syntax
     let lower = value.to_ascii_lowercase();
+    if color_space::is_wide(&lower) {
+        return color_space::parse_wide(&lower).map(color_space::Wide::to_color);
+    }
     if lower.starts_with("hwb(") {
         return color_fn::parse_hwb(&lower);
     }
@@ -4680,8 +4766,25 @@ pub(crate) fn nesting_depth(value: &str) -> usize {
     deepest
 }
 
+/// The largest length: 2^25 px, where Chromium holds one past it, whether
+/// written out (`3.40282e38px`) or as `calc(infinity * 1px)`. Layout
+/// arithmetic on `f32::MAX` overflows to infinities and NaNs.
+pub const MAX_LENGTH_PX: f32 = 33_554_432.0;
+
 /// Parse a length value.
 pub fn parse_length(value: &str) -> Option<Length> {
+    let hold = |v: f32| v.clamp(-MAX_LENGTH_PX, MAX_LENGTH_PX);
+    Some(match parse_length_unheld(value)? {
+        Length::Px(px) => Length::Px(hold(px)),
+        Length::Calc(mut sum) if sum.px.abs() > MAX_LENGTH_PX => {
+            sum.px = hold(sum.px);
+            Length::Calc(sum)
+        }
+        length => length,
+    })
+}
+
+fn parse_length_unheld(value: &str) -> Option<Length> {
     let value = value.trim();
 
     if value == "auto" {
@@ -4697,6 +4800,11 @@ pub fn parse_length(value: &str) -> Option<Length> {
     // the getComputedStyle gap read) read a bare `0` as unset (CH2.B14).
     if value == "0" {
         return Some(Length::Px(0.0));
+    }
+
+    // Function names, keywords and units in any case: `ROUND(DOWN, 27px, 10PX)`.
+    if value.contains('(') && value.bytes().any(|b| b.is_ascii_uppercase()) {
+        return parse_length(&value.to_ascii_lowercase());
     }
 
     // Math functions nest at most MATH_MAX_NESTING deep, counting their parentheses too, as in
@@ -4722,6 +4830,12 @@ pub fn parse_length(value: &str) -> Option<Length> {
             parse_math_arg(preferred)?,
             parse_math_arg(max)?,
         ))));
+    }
+
+    for name in ["round", "mod", "rem"] {
+        if let Some(inner) = function_body(value, name) {
+            return parse_stepped(inner, name);
+        }
     }
 
     if let Some(inner) = function_body(value, "calc") {
@@ -4791,8 +4905,8 @@ pub fn parse_length(value: &str) -> Option<Length> {
         return Some(Length::Percent(num));
     }
 
-    // Try plain number (treated as px)
-    if let Ok(num) = value.parse::<f32>() {
+    // Try plain number (treated as px); Rust also reads `infinity` and `nan`.
+    if let Some(num) = value.parse::<f32>().ok().filter(|_| value.ends_with(|c: char| c.is_ascii_digit() || c == '.')) {
         return Some(Length::Px(num));
     }
 
@@ -5096,6 +5210,39 @@ fn parse_min_max(inner: &str, is_min: bool) -> Option<Length> {
     bounded_math(level.pop()?)
 }
 
+/// `round(<strategy>?, A, B?)`, `mod(A, B)` or `rem(A, B)` over lengths (css-values-4 §10.3). Without `B`, `round()` takes
+/// only a number, so for a length it is invalid.
+fn parse_stepped(inner: &str, name: &str) -> Option<Length> {
+    let mut args = math_function_args(inner)?;
+    let how = match name {
+        "mod" => Step::Mod,
+        "rem" => Step::Rem,
+        _ => {
+            let strategy = match args.first()?.trim().to_ascii_lowercase().as_str() {
+                "nearest" => Some(Step::Nearest),
+                "up" => Some(Step::Up),
+                "down" => Some(Step::Down),
+                "to-zero" => Some(Step::ToZero),
+                _ => None,
+            };
+            if strategy.is_some() {
+                args.remove(0);
+            }
+            strategy.unwrap_or(Step::Nearest)
+        }
+    };
+    let [value, step] = <[&str; 2]>::try_from(args).ok()?;
+    // A bare number is no length: `round(20px, 3)` is invalid.
+    if [value, step].iter().any(|a| a.trim().parse::<f32>().is_ok()) {
+        return None;
+    }
+    let (value, step) = (parse_math_arg(value)?, parse_math_arg(step)?);
+    if let (Length::Px(value), Length::Px(step)) = (&value, &step) {
+        return Some(Length::Px(how.apply(*value, *step)));
+    }
+    bounded_math(Length::Round(Box::new(Stepped { how, value, step, scale: 1.0, plus: Length::Px(0.0) })))
+}
+
 /// How deep a tree of min()/max()/clamp() nodes may be. Resolving one and
 /// dropping it recurse once per level, so this bounds both. Chrome's
 /// nesting limit (100 levels of parentheses, `MATH_MAX_NESTING`) is the
@@ -5109,6 +5256,7 @@ fn math_depth(l: &Length) -> usize {
     match l {
         Length::Min(p) | Length::Max(p) => 1 + math_depth(&p.0).max(math_depth(&p.1)),
         Length::Clamp(t) => 1 + math_depth(&t.0).max(math_depth(&t.1)).max(math_depth(&t.2)),
+        Length::Round(r) => 1 + math_depth(&r.value).max(math_depth(&r.step)).max(math_depth(&r.plus)),
         _ => 1,
     }
 }
@@ -5137,6 +5285,7 @@ fn math_nodes(l: &Length) -> usize {
     match l {
         Length::Min(p) | Length::Max(p) => 1 + math_nodes(&p.0) + math_nodes(&p.1),
         Length::Clamp(t) => 1 + math_nodes(&t.0) + math_nodes(&t.1) + math_nodes(&t.2),
+        Length::Round(r) => 1 + math_nodes(&r.value) + math_nodes(&r.step) + math_nodes(&r.plus),
         _ => 1,
     }
 }
@@ -5164,6 +5313,11 @@ fn math_add(a: Length, b: Length, sign: f32) -> Option<Length> {
                 math_add(v, b.clone(), sign)?,
                 math_add(hi, b, sign)?,
             )))
+        }
+        // Rounding does not commute with adding: the other operand waits outside it.
+        Length::Round(mut r) => {
+            r.plus = math_add(std::mem::take(&mut r.plus), b, sign)?;
+            Length::Round(r)
         }
         a if a.to_calc_sum().is_some() => {
             // `a` is a sum and `b` a function: a + sign*b, with sign*b
@@ -5198,6 +5352,11 @@ fn math_scale(a: Length, k: f32) -> Option<Length> {
             } else {
                 return bounded_math(Length::Min(Box::new((lo, Length::Max(Box::new((v, hi)))))));
             }
+        }
+        Length::Round(mut r) => {
+            r.scale *= k;
+            r.plus = math_scale(std::mem::take(&mut r.plus), k)?;
+            Length::Round(r)
         }
         _ => return None,
     })
@@ -5236,7 +5395,7 @@ fn parse_math_unit(input: &str) -> Option<Length> {
     if let Some(inner) = s.strip_prefix('(') {
         return parse_math_sum(inner.strip_suffix(')')?);
     }
-    if ["min(", "max(", "clamp(", "calc("].iter().any(|f| s.starts_with(f)) {
+    if ["min(", "max(", "clamp(", "calc(", "round(", "mod(", "rem("].iter().any(|f| s.starts_with(f)) {
         return parse_length(s);
     }
     parse_calc_unit(s).map(CalcSum::into_length)
@@ -5367,6 +5526,18 @@ fn parse_calc_unit(input: &str) -> Option<CalcSum> {
 /// which is what makes `100px * 2px` invalid rather than silently 200px.
 fn parse_plain_number(input: &str) -> Option<f32> {
     let s = input.trim();
+    // css-values-4 §10.7.1, the constants a length is scaled by. An infinity
+    // is held at `f32::MAX` (the parser takes no infinities).
+    for (name, value) in [
+        ("infinity", f32::MAX),
+        ("-infinity", -f32::MAX),
+        ("pi", std::f32::consts::PI),
+        ("e", std::f32::consts::E),
+    ] {
+        if s.eq_ignore_ascii_case(name) {
+            return Some(value);
+        }
+    }
     match split_number_and_unit(s) {
         Some((num, "")) => Some(num),
         // A number-valued sub-expression: `(5 - 1)` in ebay's
@@ -6122,6 +6293,22 @@ mod tests {
         assert_eq!(Length::FitContent.to_px(16.0, 16.0, 500.0), 0.0);
     }
 
+    /// css-values-4 §10.3.1: an infinite or zero step, which no authored px value reaches without `infinity`.
+    #[test]
+    fn stepping_by_zero_or_infinity() {
+        let inf = f32::INFINITY;
+        assert_eq!(Step::Nearest.apply(20.0, 0.0), 0.0);
+        assert_eq!(Step::Mod.apply(20.0, 0.0), 0.0);
+        assert_eq!(Step::Nearest.apply(20.0, inf), 0.0);
+        assert_eq!(Step::Up.apply(20.0, inf), inf);
+        assert_eq!(Step::Up.apply(-20.0, inf), 0.0);
+        assert_eq!(Step::Down.apply(-20.0, inf), -inf);
+        assert_eq!(Step::Mod.apply(20.0, inf), 20.0);
+        assert_eq!(Step::Mod.apply(-20.0, inf), 0.0);
+        assert_eq!(Step::Rem.apply(-20.0, inf), -20.0);
+        assert_eq!(Step::Down.apply(inf, 5.0), inf);
+    }
+
     #[test]
     fn test_parse_length_math_functions() {
         // Test min()
@@ -6400,8 +6587,10 @@ mod tests {
         let child = ComputedStyle::inherit_from(&parent);
         assert_eq!(child.color, parent.color);
         assert_eq!(child.font_size, parent.font_size);
-        // Non-inherited properties should be default
+        // Non-inherited properties have their initial values.
         assert_eq!(child.display, Display::Block);
+        assert_eq!((child.opacity, child.flex_shrink), (1.0, 1.0));
+        assert_eq!((child.width, child.min_width, child.max_width), (Length::Auto, Length::Auto, Length::Auto));
     }
 
     // Grid template expansion tests
@@ -6855,5 +7044,18 @@ mod windows_shadow_pins {
         // spread paints nothing.
         let s = BoxShadow { color: Color::BLACK, ..Default::default() };
         assert!(!s.is_visible());
+    }
+
+    /// Chromium 148 computes every one of these radii to 3.35544e+07px. An
+    /// infinite one was refused and `f32::MAX` overflowed at paint, so a pill
+    /// had square corners.
+    #[test]
+    fn lengths_hold_at_the_largest_one() {
+        for value in ["calc(infinity * 1px)", "calc(1px * INFINITY)", "3.40282e38px", "1e40px"] {
+            assert_eq!(parse_length(value), Some(Length::Px(MAX_LENGTH_PX)), "{value}");
+        }
+        assert_eq!(parse_length("calc(-infinity * 1px)"), Some(Length::Px(-MAX_LENGTH_PX)));
+        assert_eq!(parse_length("9999px"), Some(Length::Px(9999.0)));
+        assert_eq!(parse_length("infinity"), None);
     }
 }

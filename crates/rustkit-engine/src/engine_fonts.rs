@@ -24,7 +24,15 @@ pub(crate) fn split_font_shorthand(value: &str) -> Option<FontShorthand> {
     ) {
         return None;
     }
-    let tokens: Vec<&str> = value.split_whitespace().collect();
+    // Outside parentheses: `clamp(1rem, 2vw, 2rem)/calc(1.25 / .875)` is one.
+    let tokens = split_top_level_whitespace(value);
+    let split_slash = |t: &str| -> Option<usize> {
+        let mut depth = 0i32;
+        t.bytes().position(|b| {
+            depth += i32::from(b == b'(') - i32::from(b == b')');
+            b == b'/' && depth == 0
+        })
+    };
     // The size is the first token that is a length, a size keyword, or a
     // `size/line-height` pair. Everything before is prefix, after is family.
     let size_keyword = |t: &str| -> Option<&'static str> {
@@ -43,17 +51,17 @@ pub(crate) fn split_font_shorthand(value: &str) -> Option<FontShorthand> {
     // A bare number is a weight (`font: 300 30px serif`), never a size:
     // font-size takes no unitless value but `0`.
     let is_length = |t: &str| {
-        t.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        (t.starts_with(|c: char| c.is_ascii_digit() || c == '.') || t.ends_with(')'))
             && (t == "0" || t.parse::<f32>().is_err())
             && parse_length(t).is_some()
     };
     let idx = tokens.iter().position(|t| {
-        let (size, _) = t.split_once('/').unwrap_or((t, ""));
+        let size = &t[..split_slash(t).unwrap_or(t.len())];
         let lower = size.to_ascii_lowercase();
         size_keyword(&lower).is_some() || is_length(size)
     })?;
-    let (size_part, lh_part) = match tokens[idx].split_once('/') {
-        Some((s, lh)) => (s, Some(lh)),
+    let (size_part, lh_part) = match split_slash(tokens[idx]) {
+        Some(at) => (&tokens[idx][..at], Some(&tokens[idx][at + 1..])),
         None => (tokens[idx], None),
     };
     let lower = size_part.to_ascii_lowercase();
@@ -327,16 +335,12 @@ impl Engine {
     // partition's faces to the text stack before each layout and paint.
     // -----------------------------------------------------------------
 
-    /// The font-cache partition a document belongs to: its host for
-    /// http(s), the opaque bucket for inline/about:/file: content.
-    pub(crate) fn font_partition(url: Option<&Url>) -> rustkit_layout::TopLevelSite {
-        match url {
-            Some(u) if matches!(u.scheme(), "http" | "https") => u
-                .host_str()
-                .map(rustkit_layout::TopLevelSite::from_host)
-                .unwrap_or_else(rustkit_layout::TopLevelSite::opaque),
-            _ => rustkit_layout::TopLevelSite::opaque(),
-        }
+    /// The font-cache partition of view `id`: the site of its top-level page
+    /// ([`Self::top_site`]), so a frame's faces are filed under its page; the
+    /// opaque bucket for inline/about:/file: content.
+    pub(crate) fn font_site(&self, id: EngineViewId) -> rustkit_layout::TopLevelSite {
+        self.cache_site(id)
+            .map_or_else(rustkit_layout::TopLevelSite::opaque, |site| rustkit_layout::TopLevelSite::from_site(&site))
     }
 
     pub(crate) fn layout_font_face(rule: &rustkit_css::FontFaceRule) -> rustkit_layout::FontFaceRule {
@@ -346,6 +350,7 @@ impl Engine {
             family: rule.family.clone(),
             src: rule.src.clone(),
             weight: rule.weight,
+            weights: rule.weights,
             style: rule.style,
             stretch: rule.stretch,
             unicode_range: rule.unicode_range.clone(),
@@ -380,14 +385,14 @@ impl Engine {
 
     /// Load every face reachable WITHOUT the network — `data:` payloads,
     /// `file:` URLs and (for local documents) filesystem paths — into the
-    /// partition for `base`. Returns how many faces newly loaded; remote
+    /// `partition`; `base` resolves their URLs. Returns how many faces newly loaded; remote
     /// sources are left for [`load_remote_web_fonts`](Self::load_remote_web_fonts).
     pub(crate) fn load_local_web_fonts_from(
         &self,
+        partition: &rustkit_layout::TopLevelSite,
         base: Option<&Url>,
         rules: &[rustkit_css::FontFaceRule],
     ) -> usize {
-        let partition = Self::font_partition(base);
         let mut loaded = 0;
         for rule in rules {
             let face = Self::layout_font_face(rule);
@@ -425,7 +430,7 @@ impl Engine {
     pub(crate) fn load_local_web_fonts(&self, id: EngineViewId) -> usize {
         let base = self.views.get(&id).and_then(|v| v.url.clone());
         let rules = self.view_font_face_rules(id);
-        let n = self.load_local_web_fonts_from(base.as_ref(), &rules);
+        let n = self.load_local_web_fonts_from(&self.font_site(id), base.as_ref(), &rules);
         if n > 0 {
             info!(?id, count = n, "Loaded local web fonts");
         }
@@ -439,7 +444,7 @@ impl Engine {
         rules: Vec<rustkit_css::FontFaceRule>,
     ) -> usize {
         let base = self.views.get(&id).and_then(|v| v.url.clone());
-        let partition = Self::font_partition(base.as_ref());
+        let partition = self.font_site(id);
         let mut targets = Vec::new();
         for rule in rules {
             let face = Self::layout_font_face(&rule);
@@ -555,16 +560,15 @@ impl layout_ctx::LayoutCtx {
     /// Loaded faces in the partition of the view being built (the opaque one
     /// for a view-less build).
     pub(crate) fn web_font_count(&self) -> usize {
-        let base = self.building_url();
-        self.font_loader.faces_for(&Engine::font_partition(base.as_ref())).len()
+        let site = self.building.borrow().as_ref().map_or_else(rustkit_layout::TopLevelSite::opaque, |b| b.font_site.clone());
+        self.font_loader.faces_for(&site).len()
     }
 }
 
 impl Engine {
 
     pub(crate) fn install_web_fonts(&self, id: EngineViewId) {
-        let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        self.lctx.install_web_fonts_for(&Self::font_partition(base));
+        self.lctx.install_web_fonts_for(&self.font_site(id));
         // ROOT-REM (R1 nit 2 on #1408): `rem` is per thread too. The frames that paint over boxes
         // already laid out (an animation frame, an element scroll) and the glyph raster come here
         // without a layout, after another view's layout set its own `rem`.

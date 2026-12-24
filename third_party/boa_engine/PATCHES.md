@@ -36,6 +36,7 @@ on a stale index or a `## Patch` section here.
 - [computed-key-patterns](patches/computed-key-patterns.md): a computed key in a pattern that was read as an object literal (`computed-key-patterns`)
 - [cyclic-to-primitive](patches/cyclic-to-primitive.md): cyclic ToPrimitive and Array join (cyclic to-primitive)
 - [date-local-offset](patches/date-local-offset.md): local dates near a daylight-saving change (`date-local-offset`)
+- [date-parse-formats](patches/date-parse-formats.md): `Date.parse` reads the formats browsers read (`date-parse-formats`)
 - [disposable-stack](patches/disposable-stack.md): `DisposableStack`, `AsyncDisposableStack` and `SuppressedError` (`disposable-stack`)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
 - [error-stack-getter-this](patches/error-stack-getter-this.md): Error.prototype.stack getter throws on a non-object this (`error-stack-getter-this`)
@@ -57,6 +58,7 @@ on a stale index or a `## Patch` section here.
 - [ic-proto-chain](patches/ic-proto-chain.md): a read found two or more prototype levels up is cached behind a chain guard (`ic-proto-chain`)
 - [ic-set-dedupe](patches/ic-set-dedupe.md): one inline cache entry per shape (`ic-set-dedupe`)
 - [interrupt](patches/interrupt.md): a cross-thread interrupt word
+- [intl-default-locale](patches/intl-default-locale.md): Intl's DefaultLocale is the embedder's, en-US until set (`intl-default-locale`)
 - [js-perf1](patches/js-perf1.md): whole-number double keys without a string (`js-perf1`)
 - [js-perf2-index-access](patches/js-perf2-index-access.md): `a[i]` and `a[i] = v` without the general path (`js-perf2`, item 2)
 - [js-perf2-register-copies](patches/js-perf2-register-copies.md): fewer register copies in the bytecode compiler (`js-perf2`, item 6)
@@ -73,6 +75,7 @@ on a stale index or a `## Patch` section here.
 - [parse-count](patches/parse-count.md): a read of how many parses a context has begun (`parse-count`)
 - [parseint-precision](patches/parseint-precision.md): `parseInt` of a long digit string is rounded once (`parseint-precision`)
 - [parser-binding-list-newline](patches/parser-binding-list-newline.md): `boa_parser` binding list across a newline (STR-5)
+- [private-symbols](patches/private-symbols.md): symbols no script can see (`private-symbols`)
 - [promise-mark-handled](patches/promise-mark-handled.md): a promise can be marked handled without running page code (`promise-mark-handled`)
 - [proto-transition-weak](patches/proto-transition-weak.md): a shape's prototype transitions do not keep the prototype (`proto-transition-weak`)
 - [regex-exec-result](patches/regex-exec-result.md): an exec result is built from a cached shape (`regex-exec-result`)

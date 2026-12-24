@@ -38,7 +38,7 @@ class Bed(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GATE_", "AFTERMATH_", "DISK_"))}
         self.env = {**env, "HOME": str(self.tmp), "GATE_STATE_DIR": str(self.state), "GATE_LEGACY_QUEUE_LINK": "", "GATE_BUSY_DIR": str(self.tmp / "share"),
                     "AFTERMATH_LANES": self.lanes, "AFTERMATH_LANES_LOAD": "100000", "AFTERMATH_LANES_CLEANUP": "0", "ONE_INSTANCE_SETTLE_S": "0.2", "ORDER": str(self.order)}
-        self.limits(LANES_START_GAP_S=0, DISK_BUILD_MIN_GB=0, DISK_SHARD_MIN_GB=0)
+        self.limits(LANES_START_GAP_S=0, DISK_BUILD_MIN_GB=0, DISK_SHARD_MIN_GB=0, LANES_BUILDS_MAX=9)
         self.ps = []
 
     def tearDown(self):
@@ -48,7 +48,9 @@ class Bed(unittest.TestCase):
                 p.wait(10)
         for f in self.run_.glob("*.pid"):   # jobs of ours that a killed runner left
             try:
-                os.kill(int(f.read_text().split()[1]), signal.SIGTERM)
+                pid = int(f.read_text().split()[1])
+                if pid != os.getpid():   # two tests write their own as "someone else's", and the runner may be stopped before it removes the file
+                    os.kill(pid, signal.SIGTERM)
             except (OSError, ValueError, IndexError):
                 pass
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -110,7 +112,7 @@ class Order(Bed):
         self.until(lambda: self.exit_of("build") == "0")
 
 
-class OneAtATime(Bed):
+class Many(Bed):
     lanes = "8"
     HOLD = 'until [ -e "$GO" ]; do sleep 0.1; done'
 
@@ -127,6 +129,8 @@ class OneAtATime(Bed):
         rows = [l for l in self.log().splitlines() if "] run " in l]
         return {l.split("] run ")[1].split()[0]: time.mktime(time.strptime(l[1:20], "%Y-%m-%d %H:%M:%S")) for l in rows}
 
+
+class OneAtATime(Many):
     def test_jobs_start_a_gap_apart_and_a_running_checks_shard_does_not_wait(self):
         self.limits(LANES_START_GAP_S=12)
         for i, n in enumerate(("a", "b", "c")):
@@ -136,7 +140,7 @@ class OneAtATime(Bed):
         self.job(SHARD, self.HOLD)
         self.until(lambda: SHARD in self.running(), 11)
         self.assertEqual(self.running(), sorted(["a", SHARD]))
-        self.until(lambda: len(self.running()) == 4, 60)
+        self.until(lambda: len(self.starts()) == 4, 60)   # from the log: a job's pid file comes a moment before its line
         t = self.starts()
         self.assertLess(t[SHARD] - t["a"], 12)
         self.assertGreaterEqual(t["b"] - t["a"], 12)
@@ -182,6 +186,57 @@ class OneAtATime(Bed):
         self.assertEqual(self.running(), want)
         (self.tmp / "go.0").write_text("")   # one ends: the next may start
         self.until(lambda: full[2] in self.running())
+        self.go.write_text("")
+
+
+class OneBuild(Many):
+    """At most one full check and one worker job that builds; a job that says it builds nothing keeps its slot (owner 2026-12-24)."""
+    NO = "# no-build: replays only"
+
+    def held(self, name):
+        return (self.q / "lanes" / (name + ".cmd")).exists()
+
+    def test_one_full_check_and_one_worker_build_and_the_rest_that_builds_nothing(self):
+        self.lim = {}
+        self.limits(LANES_START_GAP_S=0, DISK_BUILD_MIN_GB=0, DISK_SHARD_MIN_GB=0)   # the repository's own two numbers
+        own = 'until [ -e "$GO.%s" ] || [ -e "$GO" ]; do sleep 0.1; done'
+        order = [("smk-g12a-aaaaaaaa", ""), ("through-a-script", "true ./build.sh"), ("smk-pr2-aaaaaaaa", ""), ("second-build", "true cargo test"),
+                 ("claims-too-much", self.NO + "\ntrue cargo test"), ("also", "# no-builder\n# no-rerun"), ("replay", self.NO + "\n# cargo is not used\nPATH=$HOME/.cargo/bin:$PATH")]
+        for i, (n, body) in enumerate(order):
+            self.job(n, "%s\n%s" % (body, own % n), age=900 - i)
+        self.job("smokeg12a-dfd663d5-7b1827b0-rustkit-engine-s1", self.HOLD)
+        first = self.start()
+        want = sorted(["smk-g12a-aaaaaaaa", "smokeg12a-dfd663d5-7b1827b0-rustkit-engine-s1", "through-a-script", "replay"])
+        self.until(lambda: self.running() == want)
+        self.until(lambda: "holding: 1 full checks run, 1 worker builds run" in self.log())
+        first.send_signal(signal.SIGTERM)   # a restarted runner counts the ones it finds
+        first.wait(20)
+        self.start()
+        self.until(lambda: "adopted through-a-script" in self.log())
+        time.sleep(6)
+        self.assertEqual(self.running(), want)
+        for done, now in (("through-a-script", "second-build"), ("second-build", "claims-too-much"), ("claims-too-much", "also")):   # file order
+            Path("%s.%s" % (self.go, done)).write_text("")
+            self.until(lambda: now in self.running())
+            self.assertEqual([n for n in self.running() if n in ("through-a-script", "second-build", "claims-too-much", "also")], [now])
+            self.assertTrue(self.held("smk-pr2-aaaaaaaa"))   # a free build slot is not for a full check
+        Path("%s.smk-g12a-aaaaaaaa" % self.go).write_text("")
+        self.until(lambda: "smk-pr2-aaaaaaaa" in self.running())
+        self.assertIn("also", self.running())
+        self.go.write_text("")
+        self.until(lambda: not self.running() and not list((self.q / "lanes").glob("*.cmd")))
+
+    def test_the_machines_file_changes_the_number_without_a_restart(self):
+        self.limits(LANES_BUILDS_MAX=1)
+        for i, n in enumerate(("a", "b", "c")):
+            self.job(n, self.HOLD, age=100 - i)
+        self.start()
+        self.until(lambda: "holding: 1 worker builds run" in self.log())
+        self.assertEqual(self.running(), ["a"])
+        self.limits(LANES_BUILDS_MAX=2)
+        self.until(lambda: self.running() == ["a", "b"])
+        time.sleep(6)
+        self.assertEqual(self.running(), ["a", "b"])
         self.go.write_text("")
 
 
@@ -299,7 +354,8 @@ class Survive(Bed):
     def test_of_six_started_at_once_on_a_stale_lock_one_runs(self):
         os.symlink("999999", self.q / "lanes.lock")
         ps = [self.start() for _ in range(6)]
-        self.until(lambda: sum(p.poll() == 75 for p in ps) == 5)
+        # the five may be gone while the one that got the lock still settles (ONE_INSTANCE_SETTLE_S): it logs its start after that
+        self.until(lambda: sum(p.poll() == 75 for p in ps) == 5 and "lanes start pid" in self.log())
         self.assertEqual(self.log().count("lanes start pid"), 1)
 
     def test_a_job_that_outlives_its_runner_keeps_its_exit_code(self):

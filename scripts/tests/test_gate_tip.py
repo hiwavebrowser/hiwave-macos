@@ -3,9 +3,11 @@
 No cargo, no browser. Run: python3 scripts/tests/test_gate_tip.py"""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import unittest.mock as mock
@@ -43,6 +45,17 @@ class Config(unittest.TestCase):
     def test_the_day_run_leaves_out_the_campaign_and_the_board(self):
         night, day = ([n for n, _, _ in stages.stages(batch(d))] for d in (False, True))
         self.assertEqual([n for n in night if n not in day], ["campaign", "board"])
+
+
+def setUpModule():
+    """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
+    global quiet
+    quiet = mock.patch.object(runner, "load1", lambda: 0.0)
+    quiet.start()
+
+
+def tearDownModule():
+    quiet.stop()
 
 
 class KeepGoing(unittest.TestCase):
@@ -152,8 +165,9 @@ class Report(unittest.TestCase):
             info = {"number": 1, "good": 2, "base": base, "head": git(wt, "rev-parse", "HEAD"), "day": False,
                     "landings": tip.landings(wt, base, "HEAD"), "wall_s": 60,
                     "result": "RED", "red": ["net"], "not_run": ["wpt"]}
-            text = tip.report(run, wt, info, {"net": {"a::b": False}})
-            self.assertIn("a::b (fails alone too)", text)
+            (run / "logs/net.again.json").write_text(json.dumps({"runs": 5, "passed": {"a::b": 3}}))
+            text = tip.report(run, wt, info, {"net": tip.again(run, "net"), "gone": tip.again(run, "gone")})
+            self.assertIn("a::b (passed 3 of 5 runs by itself)", text)
             self.assertIn("touch crates/rustkit-net: #11 title 11\n", text)
             self.assertNotIn("RED js", text)
             self.assertIn("Did not run: wpt", text)
@@ -164,15 +178,10 @@ class Report(unittest.TestCase):
 
 class Queue(unittest.TestCase):
     def env(self, d):
+        p = mock.patch.object(tip, "tip_head", lambda: A)
+        p.start()
+        self.addCleanup(p.stop)
         return mock.patch.dict(os.environ, {"GATE_QUEUE_DIR": d, "GATE_STATE_DIR": d, "HIWAVE_GATE_STORE": d + "/store"})
-
-    def gate_ended(self, d, hours_ago, day=False, **info):
-        import time
-        run = Path(d) / "store/runs/batch26122120"
-        run.mkdir(parents=True, exist_ok=True)
-        (run / "tip.json").write_text(json.dumps({"day": day, "not_run": [], **info}))
-        at = time.time() - hours_ago * 3600
-        os.utime(run / "tip.json", (at, at))
 
     def queued(self, d, slot):
         for j in Path(d).glob("a-gate-tip-*.cmd"):
@@ -180,21 +189,7 @@ class Queue(unittest.TestCase):
         tip.poll(slot)
         return [j.name for j in Path(d).glob("a-gate-tip-*.cmd")]
 
-    def test_a_day_gate_waits_8_hours_after_any_gate_and_the_night_set_is_owed_every_night(self):
-        with tempfile.TemporaryDirectory() as d, self.env(d):
-            (Path(d) / "done").mkdir()
-            self.gate_ended(d, 1, day=True)
-            self.assertEqual(self.queued(d, "day"), [])
-            self.assertEqual(len(self.queued(d, "night")), 1)      # a day gate never stands in for the night's
-            self.gate_ended(d, 1)
-            self.assertEqual(self.queued(d, "night"), [])
-            self.gate_ended(d, 9)
-            self.assertEqual(len(self.queued(d, "day")), 1)
-            self.gate_ended(d, 1, not_run=["wpt"])
-            self.assertEqual(len(self.queued(d, "night")), 1)      # an unfinished run is no gate
-
     def test_a_waiting_day_gate_does_not_hold_the_night_one_and_a_parked_or_skipped_one_is_ignored(self):
-        import time
         with tempfile.TemporaryDirectory() as d, self.env(d):
             (Path(d) / "done").mkdir()
             tip.poll("day")
@@ -233,6 +228,198 @@ class Queue(unittest.TestCase):
             self.assertRegex(job.name, r"^periodic-\d{4}-\d\d-\d\d-02\.cmd$")
             self.assertIn("periodic.sh nightly", job.read_text())
             self.assertRegex(job.read_text(), r"tip\.py\" window \d{4}-")
+            # before every waiting job, and with the times after which it no longer measures
+            self.assertEqual(int(job.stat().st_mtime), tip.FRONT)
+            first, last = (int(re.search(k + r"=(\d+)", job.read_text())[1]) for k in ("GATE_TIMED_FIRST_BY", "GATE_TIMED_LAST_BY"))
+            self.assertEqual([time.strftime("%F %H:%M", time.localtime(t)) for t in (first, last)],
+                             [time.strftime("%F ") + h for h in ("03:00", "06:00")])
+
+    def test_the_gate_job_runs_the_waiting_timed_jobs_last_and_keeps_its_own_result(self):
+        with tempfile.TemporaryDirectory() as d, self.env(d):
+            (Path(d) / "done").mkdir()
+            tip.poll("day")
+            job = next(Path(d).glob("*.cmd")).read_text()
+            for rc in (0, 1, 130, 137, 143):   # 128 and up: a signal ended it: someone stopped the gate; nothing more starts then
+                log = Path(d) / "log"
+                log.write_text("")
+                stubs = 'python() { echo gate >> "%s"; return %d; }; bash() { echo "$2" >> "%s"; }\n' % (log, rc, log)
+                p = subprocess.run(["bash", "-c", stubs + job], env={**os.environ, "HOME": d})
+                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"] + ["gate"] * (rc == 1)))   # red: then the search
+
+
+class Timer(unittest.TestCase):
+    """The owner's four-hour plan (2026-12-24): fixed runs, one more while the machine is idle, and no run that is missed in silence."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name)
+        for p in ("lanes/running", "done", "store/runs"):
+            (self.d / p).mkdir(parents=True)
+        self.head, self.posts = A, []
+        for p in (mock.patch.dict(os.environ, {"GATE_QUEUE_DIR": str(self.d), "GATE_STATE_DIR": str(self.d), "HIWAVE_GATE_STORE": str(self.d / "store")}),
+                  mock.patch.object(tip, "tip_head", lambda: self.head),
+                  mock.patch.object(tip, "post_status", lambda sha, state, desc, context="tip-gate": self.posts.append((sha, state, desc)))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def poll(self, hm, day="2026-12-24"):
+        """The jobs a poll at this time queued."""
+        before = {f.name for f in self.d.glob("*.cmd")}
+        tip.poll(None, time.mktime(time.strptime(day + " " + hm, "%Y-%m-%d %H:%M")))
+        return sorted({f.name for f in self.d.glob("*.cmd")} - before)
+
+    def state(self, **st):
+        (self.d / "store/tip.json").write_text(json.dumps(st))
+
+    def ran(self, hm, day="2026-12-24"):
+        run = self.d / "store/runs/batch26122400"
+        run.mkdir(exist_ok=True)
+        (run / "tip.json").write_text("{}")
+        at = time.mktime(time.strptime(day + " " + hm, "%Y-%m-%d %H:%M"))
+        os.utime(run / "tip.json", (at, at))
+
+    def test_every_slot_queues_its_run_first_in_line_and_once(self):
+        for hm, name in (("05:00", "0500-day"), ("09:00", "0900-day"), ("13:03", "1300-day"), ("17:50", "1700-day"), ("21:00", "2100-night")):
+            with self.subTest(hm):
+                self.assertEqual(self.poll(hm), ["a-gate-tip-20261224-%s.cmd" % name])
+                f = self.d / ("a-gate-tip-20261224-%s.cmd" % name)
+                self.assertEqual(int(f.stat().st_mtime), tip.FRONT)
+                self.assertEqual("run --day" in f.read_text(), "day" in name)
+                self.assertEqual(self.poll(hm), [])
+                f.rename(self.d / "done" / (f.stem + ".log"))
+                self.assertEqual(self.poll(hm), [])
+        self.assertEqual(self.poll("01:50"), ["periodic-2026-12-24-02.cmd"])
+
+    def test_one_more_line_is_one_more_run(self):
+        with mock.patch.dict(tip.SLOTS, {"01:00": "day"}):
+            self.assertEqual(self.poll("01:00"), ["a-gate-tip-20261224-0100-day.cmd"])
+
+    def test_a_fixed_run_comes_again_on_the_same_commit_only_without_a_complete_result(self):
+        self.state(last={"day": A}, tried=A)
+        self.assertEqual(self.poll("13:00"), [])       # complete, red or green
+        self.assertEqual(self.poll("21:00"), ["a-gate-tip-20261224-2100-night.cmd"])   # the night set is still owed
+        (self.d / "a-gate-tip-20261224-2100-night.cmd").unlink()
+        self.state(tried=A)                            # killed, no room, a suite without tests: `last` was not set
+        self.assertEqual(self.poll("17:00"), ["a-gate-tip-20261224-1700-day.cmd"])
+
+    def test_it_can_be_skipped_by_hand_by_kind_or_by_time(self):
+        (self.d / "tip-skip-20261224-1300").write_text("hand test")
+        self.assertEqual(self.poll("13:00"), [])
+        self.assertEqual(self.poll("17:00"), ["a-gate-tip-20261224-1700-day.cmd"])
+
+    def test_an_idle_machine_starts_one_between_the_slots(self):
+        self.ran("09:40")
+        self.assertEqual(self.poll("10:50"), ["a-gate-tip-20261224-1050-idle.cmd"])
+        f = self.d / "a-gate-tip-20261224-1050-idle.cmd"
+        self.assertIn("run --day --idle", f.read_text())
+        self.assertGreater(f.stat().st_mtime, tip.FRONT)   # behind what waits
+        self.assertEqual(self.poll("11:10"), [])           # one is there
+
+    def test_what_holds_an_idle_run_back(self):
+        lanes = self.d / "lanes"
+        def job(p, text="cargo test\n"):
+            p.write_text(text)
+            self.addCleanup(p.unlink, missing_ok=True)
+            return p
+        cases = {"last run": lambda: self.ran("10:10"), "same commit": lambda: self.state(tried=A), "gated": lambda: self.state(last={"night": A}),
+                 "waiting build": lambda: job(lanes / "w-1.cmd"), "unknown job": lambda: job(lanes / "w-2.cmd", "python3 x.py\n"),
+                 "running check": lambda: job(lanes / "running/smk-pr1-0123abcd.cmd", "x\n"), "its window phase": lambda: job(self.d / "smoke1-0123abcd-w.cmd", "x\n"),
+                 "timed job": lambda: job(self.d / "c2x-1.cmd", "x\n"), "quiet job": lambda: job(self.d / "m.cmd", ". quiet.sh\n")}
+        for name, make in cases.items():
+            with self.subTest(name):
+                made = make()
+                self.assertEqual(self.poll("10:50"), [])
+                self.state()
+                self.ran("06:00")
+                if isinstance(made, Path):
+                    made.unlink()
+        for hm in ("11:30", "12:00", "23:30", "00:10", "02:30", "04:00"):   # 90 minutes before a slot, and the night
+            self.assertEqual([n for n in self.poll(hm) if "idle" in n], [], hm)
+        for f in self.d.glob("*.cmd"):
+            f.unlink()
+        self.head = None
+        self.assertEqual(self.poll("10:50"), [])
+        self.head = A
+        job(lanes / "w-3.cmd", "# no-build\npython3 count.py\n")   # and jobs that build and time nothing do not
+        job(self.d / "viz-1.cmd", "python3 look.py\n")
+        self.assertEqual(self.poll("10:50"), ["a-gate-tip-20261224-1050-idle.cmd"])
+
+    def test_after_the_nightly_a_run_may_start_before_the_slot_only_with_90_minutes_left(self):
+        (self.d / "done/periodic-2026-12-24-02.log").write_text("x\nEXIT 0 2026-12-24 03:10:00\n")
+        self.assertEqual([n for n in self.poll("03:20") if "idle" in n], ["a-gate-tip-20261224-0320-idle.cmd"])
+
+    def test_a_run_that_did_not_start_in_an_hour_shows_with_its_reason_once(self):
+        self.poll("17:00")
+        self.assertEqual(self.posts, [])
+        (self.d / "runner.log").write_text("[2026-12-24 16:50:00] run viz-9\n")
+        self.poll("17:50")
+        self.assertEqual(self.posts, [])
+        self.poll("18:00")
+        self.poll("18:10")
+        self.assertEqual(self.posts, [(A, "error", "NOT STARTED: due at 17:00, behind viz-9 in the queue")])
+        log = self.d / "done/a-gate-tip-20261224-1700-day.log"
+        log.write_text("START\n[2026-12-24 18:11:00] waits for fonts-9\n")
+        self.poll("18:20")
+        self.assertEqual(self.posts[-1][2], "NOT STARTED: due at 17:00, waits for fonts-9")
+        log.write_text(log.read_text() + "[2026-12-24 18:21:00] tip aaaa against bbbb (bank 1): 2 landings\n")
+        self.poll("18:30")
+        self.assertEqual(len(self.posts), 2)
+
+    def test_a_slot_nobody_polled_for_shows_too_and_one_that_owes_nothing_does_not(self):
+        self.poll("18:30")
+        self.assertEqual(self.posts, [(A, "error", "NOT STARTED: due at 17:00, not queued: no poll at that time")])
+        self.posts.clear()
+        (self.d / "tip-late").unlink()
+        self.state(last={"night": A})
+        self.poll("18:40")
+        self.assertEqual(self.posts, [])
+
+    def test_a_slot_held_back_by_another_run_says_which(self):
+        self.poll("13:00")
+        self.assertEqual(self.poll("17:00"), [])
+        self.poll("18:00")
+        self.assertIn((A, "error", "NOT STARTED: due at 17:00, not queued: a-gate-tip-20261224-1300-day.cmd is still queued or running"), self.posts)
+
+    def test_an_idle_run_looks_again_when_its_turn_comes(self):
+        now = lambda hm: mock.patch.object(tip.time, "time", lambda: time.mktime(time.strptime("2026-12-24 " + hm, "%Y-%m-%d %H:%M")))
+        self.ran("09:40")
+        self.poll("10:50")   # its own job is in the queue and does not hold it back
+        started = mock.patch.object(tip, "git", side_effect=InterruptedError("it started"))
+        with now("11:00"), started, self.assertRaises(InterruptedError):
+            tip.run_locked(True, True, {}, idle=True)
+        for why, hm, before in (("a fixed run is near", "11:40", lambda: None), ("the last run ended", "11:00", lambda: self.ran("10:20")),
+                                ("gated meanwhile", "11:00", lambda: (self.ran("09:40"), self.state(tried=A)))):
+            before()
+            with self.subTest(why), now(hm), started:
+                self.assertEqual(tip.run_locked(True, True, {}, idle=True), 0)
+        self.assertEqual(self.posts, [])
+
+    def test_a_run_waits_for_the_builds_that_run_and_never_starts_beside_one(self):
+        f = self.d / "lanes/running/w-1.cmd"
+        f.write_text("cargo test\n")
+        (self.d / "lanes/running/n-1.cmd").write_text("# no-build\ntrue\n")
+        (self.d / "lanes/w-2.cmd").write_text("cargo test\n")   # it waits: the lanes hold it
+        self.assertEqual(tip.wait_alone(0), ["w-1"])
+        with mock.patch.object(tip.time, "sleep", lambda s: f.unlink()):
+            self.assertEqual(tip.wait_alone(60), [])
+        f.write_text("cargo test\n")
+        with mock.patch.object(tip, "ALONE_S", 0), mock.patch.object(tip, "git", side_effect=AssertionError("it started")):
+            self.assertEqual(tip.run_locked(True, True, {}), 3)
+        self.assertEqual(self.posts, [(A, "error", "NOT RUN: w-1 still ran after 0 min")])
+        self.assertEqual(tip.run_locked(True, True, {}, idle=True), 0)   # an idle run does not wait at all
+        self.assertEqual(len(self.posts), 1)
+
+    def test_the_two_ways_to_tell_a_build_agree(self):
+        """may_build here and `builds` in aftermath_lanes.sh."""
+        sh = (GATE / "aftermath_lanes.sh").read_text()
+        fn = sh[sh.index("builds() {"):sh.index("builds_high() {")]
+        for text in ("cargo test\n", "# no-build\ntrue\n", "# no-build: reads\n/opt/bin/cargo x\n", "# no-build\nPATH=$HOME/.cargo/bin:$PATH\n", "# no-build\n# cargo\n",
+                     "# no-builder\ntrue\n", "x\n", "# no-build\npython3 -c 'run([\"cargo\", \"b\"])'\n", "# no-build\nxcodebuild -v\n", "# no-build\n  rustc\n"):
+            f = self.d / "j.cmd"
+            f.write_text(text)
+            rc = subprocess.run(["bash", "-c", "is_shard() { return 1; }; is_full() { return 1; }\n" + fn + '\nbuilds "$1"', "-", str(f)]).returncode
+            self.assertEqual(tip.may_build(text), rc == 0, text)
 
 
 class Verdict(unittest.TestCase):
@@ -250,6 +437,33 @@ class Verdict(unittest.TestCase):
 
     def test_a_window_nobody_could_use_did_not_run_and_did_not_fail(self):
         self.assertEqual(tip.verdict(1, "HELD rw1: held: the machine was in use", ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+        # its window tests ran before the driver was stopped: their red stands
+        both = "RED window tests: macos_live_click did not run\nHELD rw1: held: HID"
+        self.assertEqual(tip.verdict(1, both, ["realwindow"], [])[0], "RED")
+
+    HELD = "[1] HELD rw1: held: window part not judged: a system window covers the test area (X); not touched"
+
+    def test_a_system_window_in_the_way_leaves_the_rest_its_verdict_and_is_never_green(self):
+        self.assertEqual(tip.verdict(1, self.HELD, ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+        self.assertEqual(tip.verdict(1, self.HELD, ["js", "realwindow"], []), ("RED", ["js"], ["realwindow"]))
+        self.assertEqual(tip.window_note(self.HELD, []), "window part not judged: a system window covers the test area")
+        self.assertEqual(tip.window_note("HELD rw1: held: the machine was in use for 30 min", []), "")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "times.txt").write_text(self.HELD + "\n")
+            info = dict(number=1, head="a" * 40, base="b" * 40, good=0, landings=[], day=True, wall_s=60, not_run=["realwindow"])
+            fine = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+            bad = tip.report(Path(d), None, {**info, "result": "RED", "red": ["test262"]}, {})
+        for text in (fine, bad):
+            self.assertIn("**Window part not judged: a system window covers the test area.**", text)
+            self.assertNotIn("## RED realwindow", text)
+        self.assertIn("Of the other stages, none is red.", fine)
+        self.assertNotIn("stopped before its stages ran", fine)
+        self.assertIn("## RED test262", bad)
+        with tempfile.TemporaryDirectory() as d:   # a finding to judge is shown, but such a run cannot be accepted
+            (Path(d) / "times.txt").write_text(self.HELD + "\nNOTE-JUDGE A/B google: MOVER\n")
+            text = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+        self.assertIn("NOTE-JUDGE A/B google", text)
+        self.assertNotIn("tip.py accept", text)
 
     def test_a_failed_check_in_a_tip_runs_real_window_is_red(self):
         body = Path(stages.__file__).read_text()
@@ -286,7 +500,7 @@ class Run(unittest.TestCase):
                 (rd / "state.json").write_text(json.dumps({"done": names if done_all else names[:3], "red": []}))
                 (rd / "times.txt").write_text("[1] GATE START\n%s\n[2] GATE DONE\n" % result_line)
             return mock.Mock(returncode=0)
-        env = {"GATE_STATE_DIR": d, "GATE_ARTIFACT_DIR": d + "/artifacts", "HIWAVE_GATE_STORE": str(root)}
+        env = {"GATE_STATE_DIR": d, "GATE_QUEUE_DIR": d, "GATE_ARTIFACT_DIR": d + "/artifacts", "HIWAVE_GATE_STORE": str(root)}
         with mock.patch.dict(os.environ, env), mock.patch.object(tip, "git", lambda wt, *a: C if a[0] == "rev-parse" else ""), \
                 mock.patch.object(tip.subprocess, "run", fake_run), mock.patch.object(tip, "run_gate", lambda cmd: fake_run(cmd).returncode), mock.patch.object(tip.limits, "get", lambda k: 0), \
                 mock.patch.object(tip, "post_status", lambda sha, state, desc, context="tip-gate": posts.append((state, desc))):
@@ -304,6 +518,19 @@ class Run(unittest.TestCase):
             self.assertEqual((posts[0][0], banked, st["good_sha"]), ("pending", [], A))
             self.assertIn("NEEDS JUDGING: 1", posts[0][1])
 
+    def test_a_run_that_is_green_by_rerun_is_banked_and_its_status_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            line = "[9] RERUN headless: 2 failed, then passed 5 of 5 runs by themselves (load 12 at the start, 48 at the end): a::b, c::d"
+            posts, banked, st = self.go(d, line)
+            self.assertEqual((posts[0][0], len(banked)), ("success", 1))
+            self.assertIn("; 2 tests failed, then passed 5 reruns (headless)", posts[0][1])
+            self.assertLessEqual(len(posts[0][1]), 140)
+            text = (Path(d) / "tip-latest.md").read_text()
+            self.assertIn("## Green by rerun: headless", text)
+            self.assertIn("load 12 at the start, 48 at the end", text)
+            self.assertIn("- c::d: no panic text", text)
+            self.assertEqual([json.loads(l)["ran"] for l in (Path(d) / "store/repair-list.jsonl").read_text().splitlines()], [True])
+
     def test_a_report_only_day_sets_no_base_and_posts_no_success(self):
         with tempfile.TemporaryDirectory() as d:
             posts, banked, st = self.go(d, report_only=True)
@@ -313,6 +540,11 @@ class Run(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             posts, banked, st = self.go(d, done_all=False)
             self.assertEqual((posts[0][0], banked, st.get("last")), ("error", [], None))
+
+    def test_a_suite_that_ran_no_test_is_no_complete_result(self):
+        with tempfile.TemporaryDirectory() as d:
+            _, _, st = self.go(d, "[9] RED css: NO TESTS ran\n[9] RED css (keep going)")
+            self.assertEqual((st.get("last"), st["tried"]), (None, C))
 
     def test_a_crash_in_the_tool_and_missing_floors_say_so(self):
         for kw in ({"boom": True}, {"floors": "nothing\n"}):
@@ -344,6 +576,20 @@ class Window(unittest.TestCase):
             self.assertEqual(w(["a"], not_run=3)[0], "error")
 
 
+    def test_a_night_with_no_summary_leaves_the_older_nights_status_alone(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PER_HOME": d, "HIWAVE_GATE_STORE": d, "GATE_STATE_DIR": d}), \
+                mock.patch.object(tip, "Store", return_value=types.SimpleNamespace(root=Path(d))), \
+                mock.patch.object(tip, "post_status") as post:
+            slot = Path(d) / "periodic" / "2026-12-24-02"
+            slot.mkdir(parents=True)
+            (slot.parent / "last.json").write_text(json.dumps({"sha": A, "slot": "2026-12-23-02"}))
+            self.assertEqual(tip.window("2026-12-24-02"), 1)
+            post.assert_not_called()
+            (slot / "summary.json").write_text(json.dumps({"develop": B, "not_measured": "too late"}))   # its passes still count
+            tip.window("2026-12-24-02")
+            self.assertEqual(post.call_args[0][0], B)
+
+
 class NewWarnings(unittest.TestCase):
     def gate0(self, tip_member, rc=0):
         logs = []
@@ -368,15 +614,15 @@ class Stopped(unittest.TestCase):
         import time
         with tempfile.TemporaryDirectory() as d:
             pids = Path(d) / "pids"
-            child = "import os,subprocess,time;p=subprocess.Popen(['sleep','60']);open(%r,'w').write('%%d %%d'%%(os.getpid(),p.pid));time.sleep(60)" % str(pids)
+            child = "import os,subprocess,time;p=subprocess.Popen(['sleep','300']);open(%r,'w').write('%%d %%d'%%(os.getpid(),p.pid));time.sleep(300)" % str(pids)
             job = subprocess.Popen([sys.executable, "-c", "import sys;sys.path.insert(0,%r);import tip;tip.run_gate([sys.executable,'-c',%r])" % (str(GATE), child)])
-            end = time.time() + 20
+            end = time.time() + 60
             while not (pids.exists() and pids.read_text()) and time.time() < end:
                 time.sleep(0.1)
             job.send_signal(signal.SIGTERM)
-            self.assertEqual(job.wait(20), 143)
+            self.assertEqual(job.wait(60), 143)
             for pid in map(int, pids.read_text().split()):
-                for _ in range(50):
+                for _ in range(600):
                     try:
                         os.kill(pid, 0)
                         time.sleep(0.1)
@@ -385,6 +631,36 @@ class Stopped(unittest.TestCase):
                 else:
                     os.kill(pid, signal.SIGKILL)
                     self.fail("process %d outlived its job" % pid)
+
+    def test_a_signal_to_the_jobs_shell_stops_the_step_it_is_in_and_starts_no_other(self):
+        """The runner knows the job by its shell's pid. The shell waits for what it stopped: until then the lanes stay closed."""
+        import signal
+        by = (1, 2)
+        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE", "SEARCH"), "gate"), (tip.JOB % ("TIP", "", "QUEUE", "SEARCH"), "after"),
+                          (tip.PERIODIC % (*by, "n", "TIP", "n"), "gate")):
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                with tempfile.TemporaryDirectory() as d, self.subTest(slow=slow, sig=sig, job=job[12:60]):
+                    log, pid = Path(d) / "log", Path(d) / "pid"
+                    work = ('#!/bin/bash\necho %s >> "' + str(log) + '"\n[ %s = ' + slow + ' ] || exit 0\n'
+                            'trap \'kill $C; sleep 0.5; echo stopped >> "' + str(log) + '"; exit 143\' TERM\n'
+                            'sleep 300 & C=$!; echo $C > "' + str(pid) + '.new"; mv "' + str(pid) + '.new" "' + str(pid) + '"; wait\n')
+                    bins = Path(d) / ".venvs/gate/bin"
+                    bins.mkdir(parents=True)
+                    for f, n in ((bins / "python", "gate"), (Path(d) / "periodic.sh", "gate"), (Path(d) / "QUEUE", "after")):
+                        f.write_text(work % (n, n))
+                        f.chmod(0o755)
+                    # a lane job is started in the background, so SIGINT is ignored there, and a shell cannot trap what it inherits ignored
+                    p = subprocess.Popen(["bash", "-c", job], env={**os.environ, "HOME": d}, cwd=d, start_new_session=True,
+                                         preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)])
+                    end = time.time() + 60
+                    while not pid.exists() and time.time() < end:
+                        time.sleep(0.05)
+                    child = int(pid.read_text())
+                    p.send_signal(sig)   # to the shell alone
+                    self.assertEqual(p.wait(50), 143)   # its step would go on for 300 s
+                    self.assertEqual(log.read_text().split(), (["gate"] if slow == "gate" else ["gate", "after"]) + ["stopped"])
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child, 0)
 
 
 if __name__ == "__main__":

@@ -1827,6 +1827,7 @@ fn a_new_web_font_set_invalidates_text_measurements() {
         &[rustkit_text::webfonts::WebFontFace {
             family: "TextMeasureMemoTestFace".into(),
             weight: 400,
+            weights: None,
             italic: false,
             data: std::sync::Arc::new(vec![0u8; 64]),
             unicode_range: Vec::new(),
@@ -2015,3 +2016,61 @@ fn test_layout_box_with_float() {
     assert_eq!(layout_box.float, Float::Left);
 }
 
+/// The tiles of a `width` x `height` image in a 300x200 box at (10, 20).
+fn tiles_in_a_box(width: f32, height: f32, offset: (f32, f32), repeat: BackgroundRepeat) -> Vec<Rect> {
+    let size = BackgroundSize::Explicit { width: Some(width), height: Some(height) };
+    background_tiles(Rect::new(10.0, 20.0, 300.0, 200.0), &size, (0.0, 0.0), offset, repeat, width, height)
+}
+
+#[test]
+fn tiles_are_placed_directly_from_the_visible_area() {
+    let (done, wait) = std::sync::mpsc::channel();
+    // On a thread of its own, for the time limit.
+    std::thread::spawn(move || {
+        let far = [-1e13, 1e13, -3.3e7, 3.3e7, f32::MIN, f32::MAX, f32::NEG_INFINITY, f32::INFINITY, f32::NAN];
+        let repeats = [BackgroundRepeat::Repeat, BackgroundRepeat::RepeatX, BackgroundRepeat::RepeatY];
+        for repeat in repeats {
+            for v in far {
+                for offset in [(v, 0.0), (0.0, v), (v, v)] {
+                    done.send(tiles_in_a_box(800.0, 800.0, offset, repeat).len()).unwrap();
+                }
+            }
+        }
+        for repeat in repeats.into_iter().chain([BackgroundRepeat::Space, BackgroundRepeat::Round]) {
+            for v in [1e-30, 1e-6, 0.01, 1e13, f32::MAX, f32::INFINITY, f32::NAN] {
+                for (width, height) in [(v, 50.0), (50.0, v), (v, v)] {
+                    done.send(tiles_in_a_box(width, height, (3.0, -7.0), repeat).len()).unwrap();
+                }
+            }
+        }
+    });
+    let mut answers = 0;
+    loop {
+        match wait.recv_timeout(std::time::Duration::from_secs(20)) {
+            Ok(count) => assert!(count <= MAX_BACKGROUND_TILES, "{count} tiles, answer {answers}"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("no answer {answers}"),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        answers += 1;
+    }
+    assert_eq!(answers, 3 * 9 * 3 + 5 * 7 * 3);
+}
+
+#[test]
+fn repeated_tiles_cover_the_box_from_where_the_image_is_placed() {
+    let starts = |tiles: &[Rect]| tiles.iter().map(|t| t.x).collect::<Vec<_>>();
+    for (offset, want) in [
+        (0.0, vec![10.0, 110.0, 210.0]),
+        (30.0, vec![-60.0, 40.0, 140.0, 240.0]),
+        (-30.0, vec![-20.0, 80.0, 180.0, 280.0]),
+        (430.0, vec![-60.0, 40.0, 140.0, 240.0]),
+        (-400.0, vec![10.0, 110.0, 210.0]),
+    ] {
+        assert_eq!(starts(&tiles_in_a_box(100.0, 200.0, (offset, 0.0), BackgroundRepeat::Repeat)), want, "{offset}");
+    }
+    assert_eq!(tiles_in_a_box(2.0, 200.0, (0.0, 0.0), BackgroundRepeat::RepeatX).len(), 150);
+    // `round` fits a whole number of tiles, with no sliver of one more.
+    for n in 1..200_usize {
+        assert_eq!(tiles_in_a_box(300.0 / n as f32, 200.0, (0.0, 0.0), BackgroundRepeat::Round).len(), n);
+    }
+}
