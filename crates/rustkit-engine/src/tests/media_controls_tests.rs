@@ -813,3 +813,56 @@ fn a_clicked_bar_hides_and_one_reached_by_keyboard_stays() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn zz_probe_bar_focus() {
+    let mut out = Vec::new();
+    for (name, button, focus_b, tour, play_first) in [
+        ("b focused", true, true, false, true),
+        ("b not focused", true, false, false, true),
+        ("no b", false, false, false, true),
+        ("no b, tour", false, false, true, true),
+        ("b focused, tour", true, true, true, true),
+        ("no b, paused at first", false, false, false, false),
+    ] {
+        let b = if button { "<button id=b style='position:absolute;top:500px'>b</button>" } else { "" };
+        let (mut engine, view) = load(&page(&format!("{b}{STUB}{VIDEO_480}")));
+        let play_raw = {
+            let v = engine.views.get(&view).unwrap();
+            let root = v.document.clone().unwrap().get_element_by_id("m").unwrap().shadow_root().unwrap();
+            let mut nodes = Vec::new();
+            parts(&root, &mut nodes);
+            nodes.into_iter().find(|(p, _)| p == "-webkit-media-controls-play-button").unwrap().1.id.raw()
+        };
+        script(&mut engine, view, "var ev = []; ['focusin','focusout','blur','focus'].forEach(function (t) { document.addEventListener(t, function (e) { ev.push(t + '@' + (e.target.id || e.target.nodeName)); }, true); }); var m = document.getElementById('m');");
+        if play_first { script(&mut engine, view, "m.play()"); }
+        if focus_b { script(&mut engine, view, "document.getElementById('b').focus()"); }
+        let shown = |e: &Engine| part_box(e, view, "-webkit-media-controls-panel").is_some();
+        let mut line = format!("{name}:");
+        if tour {
+            engine.mouse_move_at_point(view, 700.0, 550.0);
+            pump_ms(&mut engine, view, 1500);
+            line += &format!(" away {}", shown(&engine));
+            engine.mouse_move_at_point(view, 240.0, 150.0);
+            pump_ms(&mut engine, view, 800);
+            line += &format!(" over {}", shown(&engine));
+        }
+        engine.mouse_move_at_point(view, 24.0, 312.0);
+        for n in 1..=2 {
+            engine.mouse_down_at_point(view, 24.0, 312.0);
+            line += &format!(" | press {n} focus {:?} (play {play_raw})", engine.page_focus(view));
+            engine.click_at_point(view, 24.0, 312.0);
+            line += &format!(" release focus {:?} active {} paused {}", engine.page_focus(view), script(&mut engine, view, "String(document.activeElement.id || document.activeElement.nodeName)"), script(&mut engine, view, "String(m.paused)"));
+            pump_ms(&mut engine, view, 1200);
+        }
+        line += &format!(" shown {}", shown(&engine));
+        engine.mouse_move_at_point(view, 400.0, 480.0);
+        for ms in [500, 1500, 4000] {
+            pump_ms(&mut engine, view, ms);
+            line += &format!(" away+{ms} {}", shown(&engine));
+        }
+        line += &format!(" focus {:?} events {}", engine.page_focus(view), script(&mut engine, view, "ev.join(' ')"));
+        out.push(line);
+    }
+    panic!("PROBE\n{}", out.join("\n"));
+}
