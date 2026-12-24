@@ -4566,6 +4566,7 @@ fn layout_grid_pass(
     if needed && PERCENT_PASS_DEPTH.with(|d| d.get()) >= PERCENT_PASS_DEPTH_CAP {
         needed = false;
         PERCENT_CAPPED.with(|n| n.set(n.get() + 1));
+        PERCENT_CAPPED_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let rerun_floors = if needed {
         PERCENT_RERUNS.with(|n| n.set(n.get() + 1));
@@ -4593,6 +4594,20 @@ thread_local! {
     static PERCENT_CAPPED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// In this process, on any thread: the deepest nesting of second passes for a
+/// cyclic percentage that ran, and the second passes the cap left out.
+static PERCENT_PASS_DEPTH_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static PERCENT_CAPPED_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The deepest nesting of grid second passes for a cyclic percentage that ran in
+/// this process, and how many the nesting cap (`PERCENT_PASS_DEPTH_CAP`, 4) left
+/// out, for the capture tool's debug line: a page that reaches the cap is drawn
+/// with some percentages at their measured heights.
+pub fn percent_pass_depth_seen() -> (u32, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (PERCENT_PASS_DEPTH_SEEN.load(Relaxed), PERCENT_CAPPED_SEEN.load(Relaxed))
+}
+
 /// The second passes left out under the nesting cap on this thread, for tests.
 #[doc(hidden)]
 pub fn percent_passes_capped_for_test() -> u64 {
@@ -4604,7 +4619,11 @@ struct PercentPassDepth;
 
 impl PercentPassDepth {
     fn enter() -> Self {
-        PERCENT_PASS_DEPTH.with(|d| d.set(d.get() + 1));
+        let depth = PERCENT_PASS_DEPTH.with(|d| {
+            d.set(d.get() + 1);
+            d.get()
+        });
+        PERCENT_PASS_DEPTH_SEEN.fetch_max(depth, std::sync::atomic::Ordering::Relaxed);
         PercentPassDepth
     }
 }
