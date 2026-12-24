@@ -233,6 +233,21 @@ impl InterceptHandler for ShieldInterceptHandler {
 
     /// The verdict, which a redirect's target gets without being counted as another attempt.
     fn intercept_hop(&self, request: &Request) -> InterceptAction {
+        let verdict = self.judge(request);
+        if let InterceptAction::BlockedBy(reason) = &verdict {
+            let dest = request.destination;
+            self.census.blocked(dest);
+            self.blocked_count.fetch_add(1, Ordering::Relaxed);
+            debug!(host = %rustkit_net::origin_for_log(&request.url), ?dest, list = %reason.list, "Shield blocked request");
+            if let Some(ref callback) = self.on_blocked {
+                callback(request.url.as_str());
+            }
+        }
+        verdict
+    }
+
+    /// The verdict alone: no block is counted or reported.
+    fn judge(&self, request: &Request) -> InterceptAction {
         let dest = request.destination;
 
         // Global kill-switch (debugging): HIWAVE_SHIELD_OFF=1 wins over
@@ -277,17 +292,7 @@ impl InterceptHandler for ShieldInterceptHandler {
             }
         };
 
-        if let Some(reason) = blocked {
-            self.census.blocked(dest);
-            self.blocked_count.fetch_add(1, Ordering::Relaxed);
-            debug!(host = %rustkit_net::origin_for_log(&request.url), ?dest, list = %reason.list, "Shield blocked request");
-            if let Some(ref callback) = self.on_blocked {
-                callback(request.url.as_str());
-            }
-            InterceptAction::BlockedBy(reason)
-        } else {
-            InterceptAction::Allow
-        }
+        blocked.map_or(InterceptAction::Allow, InterceptAction::BlockedBy)
     }
 }
 
@@ -779,6 +784,8 @@ mod tests {
         assert!(matches!(handler.intercept(&ask("https://news.example/out?to=ad")), InterceptAction::Allow));
         assert!(matches!(handler.intercept_hop(&ask("https://news.example/again")), InterceptAction::Allow));
         assert!(matches!(handler.intercept_hop(&ask("https://doubleclick.net/pixel.gif")), InterceptAction::BlockedBy(_)));
+        // A cached response's hop: judged, and counted where the request is refused for good.
+        assert!(matches!(handler.judge(&ask("https://doubleclick.net/pixel.gif")), InterceptAction::BlockedBy(_)));
         assert_eq!(handler.census_snapshot()[3], (1, 1));
         assert_eq!(handler.blocked_count(), 1);
     }

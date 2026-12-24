@@ -201,15 +201,15 @@ fn admit_hop(request: &Request, next: &Url) -> Result<(), NetError> {
 type Interceptor = Arc<RwLock<RequestInterceptor>>;
 
 /// Everything a redirect's target is put to before it is asked for: mixed content, then the interceptor.
-/// A navigation is neither's business.
-fn vet_hop(request: &Request, next: &Url, interceptor: Option<&Interceptor>) -> Result<(), NetError> {
+/// A navigation is neither's business. `cached`: the redirect is a cached response's.
+fn vet_hop(request: &Request, next: &Url, interceptor: Option<&Interceptor>, cached: bool) -> Result<(), NetError> {
     if request.destination == RequestDestination::Document {
         return Ok(());
     }
     admit_hop(request, next)?;
     let Some(interceptor) = interceptor else { return Ok(()) };
     // Nothing writes to it once the loader is made; if that changes, a hop nobody could judge is refused.
-    let verdict = interceptor.try_read().map_err(|_| None).and_then(|i| i.permits_hop(request, next));
+    let verdict = interceptor.try_read().map_err(|_| None).and_then(|i| i.permits_hop(request, next, cached));
     verdict.map_err(|reason| {
         let list = reason.as_ref().map_or("", |r| r.list.as_str());
         warn!(url = %origin_for_log(next), %list, "Redirect blocked by interceptor");
@@ -236,7 +236,7 @@ fn hop_check(
             cors(url, sent, response)?;
         }
         let next = response.get(http::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| url.join(to).ok());
-        next.map_or(Ok(()), |next| vet_hop(&asked, &next, interceptor.as_ref())).map_err(|why| {
+        next.map_or(Ok(()), |next| vet_hop(&asked, &next, interceptor.as_ref(), false)).map_err(|why| {
             let text = why.to_string();
             *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
             text
@@ -1172,7 +1172,7 @@ impl ResourceLoader {
                                 check(&current.url, &sent, &response.headers)
                                     .map_err(|why| NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))?;
                             }
-                            vet_hop(&request, &next_url, self.interceptor.as_ref())?;
+                            vet_hop(&request, &next_url, self.interceptor.as_ref(), false)?;
                             // Each hop keeps the origin restriction (the WPT harness): before hops were
                             // followed here, the address policy refused a foreign one (R1 on #1683).
                             if let Some(interceptor) = &self.interceptor {
@@ -1246,7 +1246,7 @@ impl ResourceLoader {
             let hit = self.cache.get(&key).filter(|hit| {
                 (hit.redirect_chain.is_empty() || client.follows_redirects())
                     && (!hit.any_address || client.reaches_any_address())
-                    && hops_of(hit).all(|hop| vet_hop(&request, hop, self.interceptor.as_ref()).is_ok())
+                    && hops_of(hit).all(|hop| vet_hop(&request, hop, self.interceptor.as_ref(), true).is_ok())
             });
             if let Some(cached) = hit {
                 debug!(url = %request.url, "Serving from cache");

@@ -22,6 +22,10 @@ impl InterceptHandler for Shield {
         self.1.fetch_add(usize::from(!matches!(verdict, InterceptAction::Allow)), Ordering::Relaxed);
         verdict
     }
+
+    fn judge(&self, request: &Request) -> InterceptAction {
+        self.verdict(request)
+    }
 }
 
 impl Shield {
