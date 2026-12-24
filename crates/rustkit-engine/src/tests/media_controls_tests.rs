@@ -336,11 +336,10 @@ fn the_controls_go_where_the_page_puts_the_element() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The flex pass lays the controls out again at the item's final size: a video in nested flex boxes has the same
-/// controls with the layout memo off and on. Not in the memo's checked mode: on macOS that reports `children_laid_at`
-/// of the volume control, which layout reads for absolute boxes only (and grids, just after writing it).
+/// The flex pass lays the controls out again at the item's final size. The layout memo's checked mode panics if a
+/// recorded layout differs from a fresh one, so a video in nested flex boxes runs through all three modes.
 #[test]
-fn the_controls_in_nested_flex_boxes_are_the_same_with_the_memo_off_and_on() {
+fn the_controls_in_nested_flex_boxes_are_the_same_in_every_memo_mode() {
     use rustkit_layout::layout_memo::{set_memo_min_subtree, set_memo_mode, take_memo_counters, MemoMode};
     let receipt: serde_json::Value =
         serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_placement_cft148.json")).unwrap();
@@ -361,9 +360,12 @@ fn the_controls_in_nested_flex_boxes_are_the_same_with_the_memo_off_and_on() {
         (parts, counters)
     };
     let (off, _) = laid(MemoMode::Off);
+    let (checked, v) = laid(MemoMode::Verify);
     let (on, c) = laid(MemoMode::On);
     assert!(!off.is_empty());
+    assert!(v.verified > 0, "nothing was checked: {v:?}");
     assert!(c.hits > 0, "the memo restored nothing: {c:?}");
+    assert_eq!(off, checked);
     assert_eq!(off, on);
 }
 
