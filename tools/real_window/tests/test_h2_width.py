@@ -28,13 +28,17 @@ class Beacons:
     def __init__(self, arrive):
         self.now, self.opened, self.arrive = 0.0, None, list(arrive)
 
+    def rows(self):
+        return ["/beacon?h2-" + b for t, b in self.arrive if t <= self.now - self.opened]
+
     def seen(self, needle, since=0):
-        return ["/beacon?h2-" + b for t, b in self.arrive if t <= self.now - self.opened and needle in "/beacon?h2-" + b]
+        return [row for row in self.rows()[since:] if needle in row]
 
     def mark(self):
         if self.opened is None:
             self.opened = self.now
-        return 0
+            return 0
+        return len(self.rows())
 
     def wait(self, needle, timeout, since=0, count=1):
         return True
@@ -48,7 +52,7 @@ def h2(tmp_path, monkeypatch, arrive, after_resize=None, window_w=1280):
     monkeypatch.setattr(rw.time, "sleep", lambda s: setattr(beacons, "now", beacons.now + s))
 
     def hw(verb, *args):
-        if verb == "resize" and after_resize:
+        if verb == "resize":
             beacons.arrive += [(beacons.now - beacons.opened + 0.1, b) for b in after_resize.get(args[1], [])]
         return 0, {"w": window_w, "h": 832, "id": 1}
 
@@ -95,3 +99,16 @@ def test_another_resize_is_not_the_answer_to_a_real_one(tmp_path, monkeypatch):
     d = h2(tmp_path, monkeypatch, [(0, "width-1280")], {900: ["resize-1060"], 1500: ["resize-1280"]})
     assert status(d, "h2", "the page heard resize at 900x600")[0] == "FAIL"
     assert status(d, "h2", "the page heard resize at 1500x900")[0] == "PASS"
+
+
+def test_the_width_a_page_started_with_is_no_answer_to_a_resize(tmp_path, monkeypatch):
+    # 1500 less the sidebar is 1280, what a page that is never told anything still says.
+    d = h2(tmp_path, monkeypatch, [(0, "width-1280")], {})
+    for name in (BESIDE, "the page heard resize at 900x600", "the page heard resize at 1500x900"):
+        assert status(d, "h2", name)[0] == "FAIL", name
+
+
+def test_it_says_how_long_the_width_took(tmp_path, monkeypatch):
+    # The check looks for the width 0.5 s after the page was fetched.
+    detail = status(h2(tmp_path, monkeypatch, [(0, "width-1280"), (2.5, "resize-1060")]), "h2", BESIDE)[1]
+    assert detail.endswith("after 2.0 s"), detail

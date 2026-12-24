@@ -896,9 +896,10 @@ class Driver:
                                 self.why_not("Accessibility"))
         before = self.frame(c, "before", [MAGENTA, CYAN])
         for (w, h) in [(900, 600), (1500, 900)]:
+            mark = self.fixture.mark()
             code, out = self.hw("resize", self.app.proc.pid, w, h)
             self.expect(c, "the window took the size %dx%d" % (w, h), code == 0, json.dumps(out))
-            self.h2_settles(c, "the page heard resize at %dx%d" % (w, h), w)
+            self.h2_settles(c, "the page heard resize at %dx%d" % (w, h), w, mark)
             time.sleep(1.0)
             after = self.frame(c, "at-%dx%d" % (w, h), [MAGENTA, CYAN])
             if before is None or after is None:
@@ -915,16 +916,19 @@ class Driver:
                         (got_ratio - 1) * (want - 1) > 0,
                         "window width ratio %.2f, box area ratio %.2f" % (want, got_ratio))
 
-    def h2_settles(self, c, name, window_w):
-        """Within 5 s the page's width becomes the window's less the sidebar's."""
-        want, end = window_w - SIDEBAR_W, time.time() + 5
+    def h2_settles(self, c, name, window_w, mark=None):
+        """Within 5 s the page's width becomes the window's less the sidebar's.
+        After a resize of the window (`mark`) only what the page heard since
+        counts: 1500 px gives back the width a page can have started with."""
+        want, began = window_w - SIDEBAR_W, time.time()
         while True:
-            start, resizes = h2_widths(lambda needle: self.fixture.seen(needle, self.since))
-            if h2_last_width(start, resizes) == want or time.time() >= end:
+            start, resizes = h2_widths(lambda needle: self.fixture.seen(needle, self.since if mark is None else mark))
+            last, took = h2_last_width(start if mark is None else [], resizes), time.time() - began
+            if last == want or took >= 5:
                 break
             time.sleep(0.05)
-        self.expect(c, name, h2_last_width(start, resizes) == want,
-                    "innerWidth at the start %s, at each resize %s; expected %d" % (start, resizes, want))
+        self.expect(c, name, last == want, "innerWidth at the start %s, at each resize %s; expected %d; after %.1f s"
+                    % (start if mark is None else "(not counted)", resizes, want, took))
 
     def h3(self):
         """H3: hovering and pressing restyle and repaint."""
