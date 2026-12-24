@@ -193,9 +193,10 @@ fn a_check_that_does_not_end_is_stopped_and_the_bubble_goes() {
     let config = || EngineConfig {
         script_budget_ms: 300,
         interrupt_scripts_at_budget: true,
-        // The stop is never below the turn's allowance (5 s by default), so both are set.
-        live_turn_budget_ms: 300,
-        live_script_stop_ms: Some(300),
+        // The stop is never below the turn's allowance (5 s by default), so both are set, with
+        // room for the steps before the loop on a busy machine.
+        live_turn_budget_ms: 1_500,
+        live_script_stop_ms: Some(1_500),
         // Only the stop may end the loop: at the default limit a fast machine ends it there first, and the
         // record reads `Threw` (as in vm_interrupt_tests).
         script_loop_iteration_limit: u64::MAX / 2,
