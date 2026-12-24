@@ -202,6 +202,17 @@ impl LayoutBox {
                 if matches!(child.position, Position::Absolute | Position::Fixed) {
                     continue;
                 }
+                // After other content of this inline, one that got nothing onto the line starts on the next.
+                if (spanned > 1 || pen > start_pen) && Self::first_line_took_nothing(child) {
+                    let lh = child.get_line_height();
+                    first_line_end.get_or_insert(pen);
+                    spanned += 1;
+                    f.go_down(lh, lh);
+                    (last_lh, pen) = (lh, 0.0);
+                    (cb.content.x, cb.content.y) = (f.left, f.line_top);
+                    child.inline_flow = Some(InlineFlow { pen, ..f.clone() });
+                    child.layout_with_definite_height(&cb, 0.0);
+                }
                 match child.inline_flow_end {
                     Some((n, end, lh)) => {
                         let d = &child.dimensions;
@@ -800,6 +811,16 @@ impl LayoutBox {
         self.dimensions.content.width = container_width;
         self.dimensions.content.height = line_count as f32 * line_height;
         (line_count, last_width)
+    }
+
+    /// Whether the wrapped `inline` has none of its content on the line it was laid out on, because
+    /// its first word was too long for the rest of that line: its box starts on the next one.
+    pub(crate) fn first_line_took_nothing(inline: &LayoutBox) -> bool {
+        let first = inline.children.iter().find(|c| !matches!(c.position, Position::Absolute | Position::Fixed));
+        first.is_some_and(|c| match &c.text_lines {
+            Some(lines) => lines.len() > 1 && lines[0].text.is_empty(),
+            None => matches!(c.box_type, BoxType::Inline) && Self::first_line_took_nothing(c),
+        })
     }
 
     /// The text of an inline from `pen` along the line `flow` is on: `layout_text_in_flow` with the

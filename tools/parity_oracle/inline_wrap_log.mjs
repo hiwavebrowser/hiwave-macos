@@ -1,5 +1,5 @@
 // Where an inline element's lines end up near floats:
-// the paragraph's height, and the place of the inline-block after the inline. Ahem, 10px/20px.
+// the paragraph's height, and the place of the inline-block after the inline, or of the link that is `t`. Ahem, 10px/20px.
 // Writes inline_wrap_cases.json, read by rustkit-engine's inline_wrap_tests.
 //   PARITY_CHROME_PATH=<pinned Chrome for Testing> node tools/parity_oracle/inline_wrap_log.mjs
 import { chromium } from 'playwright';
@@ -51,6 +51,14 @@ const FLOATS = [
   ['a picture in the paragraph, in the span', p(`<span>${fl(40, 'left').replaceAll('div', 'b')}${LONG}</span>`)],
   ['a float that ends where the line starts: two spans', fl(20) + '<div style="height:20px"></div>' + p(MIXED)],
   ['a list of references in columns after an infobox', `${fl(20)}${GAP}<div style="column-width:150px"><ol style="margin:0;padding-left:30px">${li('p', T)}${li('q', '')}</ol></div>`],
+  ['no float: a link of two words that starts the next line', `<p id=p>xxxx xxxx xxxx xxx <a id=t>xxxx xx</a> xx</p>`],
+  ['no float: the same with padding', `<p id=p>xxxx xxxx xxxx xxx <a id=t style="padding:0 10px">xxxx xx</a> xx</p>`],
+  ['no float: the same in a span', `<p id=p><span>xxxx xxxx xxxx xxx <a id=t>xxxx xx</a> xx</span></p>`],
+  ['no float: the same, all of the span', `<p id=p>xxxx xxxx xxxx xxx <span><a id=t>xxxx xx</a> xx</span></p>`],
+  ['a float beside every line: a link of two words that starts the next line', `${fl(200)}<p id=p>xxxx xxxx xxx <a id=t>xxxx xx</a> xx</p>`],
+  ['a float beside the first line: the same', `${fl(20)}<p id=p>xxxx xxxx xxx <a id=t>xxxx xx</a> xx</p>`],
+  ['a left float beside the first line: the same', `${fl(20, 'left')}<p id=p>xxxx xxxx xxx <a id=t>xxxx xx</a> xx</p>`],
+  ['a left float beside the first line: the same in a span', `${fl(20, 'left')}<p id=p><span>xxxx xxxx xxx <a id=t>xxxx xx</a> xx</span></p>`],
 ];
 
 const browser = await chromium.launch({ ...getDeterministicLaunchOptions(), executablePath: getPinnedExecutablePath() });
