@@ -677,6 +677,26 @@ case "menu":
     usleep(200_000)
     emit(["menu": args[2], "item": args[3], "ax_error": Int(err.rawValue)], code: err == .success ? 0 : 2)
 
+case "hide":
+    // `hide <pid> 1|0`: hide the app or show it again, as Cmd+H and another app's "Show All" do
+    // (NSRunningApplication: no Apple Event, so no permission prompt). Showing does not activate
+    // it. Waits up to 2 s for its first window to go off or on screen (a minimised one stays off).
+    guard args.count >= 3 else { emit(["error": "hide needs 1 or 0"], code: 2) }
+    guard let target = NSRunningApplication(processIdentifier: pid) else {
+        emit(["error": "no running app for pid \(pid)"], code: 2)
+    }
+    let hide = args[2] == "1"
+    let asked = hide ? target.hide() : target.unhide()
+    let t0 = DispatchTime.now().uptimeNanoseconds
+    var onScreen = mainWindow(pid)?.onScreen
+    while asked, onScreen != !hide, DispatchTime.now().uptimeNanoseconds < t0 + 2_000_000_000 {
+        usleep(5_000)
+        onScreen = mainWindow(pid)?.onScreen
+    }
+    emit(["hidden": hide, "asked": asked, "is_hidden": target.isHidden, "on_screen": onScreen.map { $0 as Any } ?? NSNull(),
+          "frontmost": NSWorkspace.shared.frontmostApplication?.processIdentifier == pid],
+         code: asked && onScreen == !hide ? 0 : 2)
+
 case "minimize":
     // `minimize <pid> 1|0`: minimise or restore the app's first window through Accessibility (the
     // grant input already needs; no Apple Event, so no new permission prompt). Waits up to 2 s for
