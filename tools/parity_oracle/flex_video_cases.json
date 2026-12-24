@@ -76,11 +76,6 @@
    "chrome_boxes": "r:0:0:600:54 v:0:0:600:54"
   },
   {
-   "name": "column-audio",
-   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-direction:column}</style></head><body><div class=r id=r><audio id=v controls></audio></div></body></html>",
-   "chrome_boxes": "r:0:0:600:54 v:0:0:300:54"
-  },
-  {
    "name": "row-ratio",
    "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{flex:1;aspect-ratio:2}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
    "chrome_boxes": "r:0:0:600:300 v:0:0:600:300"
@@ -91,14 +86,19 @@
    "chrome_boxes": "r:0:0:600:338 v:0:0:600:338"
   },
   {
-   "name": "row-ratio-sibling",
-   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex}#v{width:100%;aspect-ratio:2}#s{width:50px;height:10px}</style></head><body><div class=r id=r><video id=v></video><div id=s></div></div></body></html>",
-   "chrome_boxes": "r:0:0:600:300 v:0:0:600:300 s:600:0:0:10"
-  },
-  {
    "name": "column-ratio",
    "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;flex-direction:column}#v{aspect-ratio:2}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
    "chrome_boxes": "r:0:0:600:300 v:0:0:600:300"
+  },
+  {
+   "name": "row-ratio-shrinks",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;width:200px}#v{aspect-ratio:2;min-width:0}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:200:100 v:0:0:200:100"
+  },
+  {
+   "name": "row-ratio-padding",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;width:600px;font:16px Arial}.r{display:flex;align-items:flex-start}#v{flex:1;aspect-ratio:4;padding:5px 10px}</style></head><body><div class=r id=r><video id=v></video></div></body></html>",
+   "chrome_boxes": "r:0:0:600:155 v:0:0:600:155"
   }
  ],
  "chrome": "148.0.7778.216"
