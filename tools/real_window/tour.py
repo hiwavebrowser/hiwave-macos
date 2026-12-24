@@ -278,6 +278,7 @@ class Tour(agree.Agree):
                                                       "words": self.words(p)}
             self.expect(c, "the app is still running", self.app.alive())
         finally:
+            (self.out / "tour.json").write_text(json.dumps(self.taken))     # a later page that breaks loses only itself
             self.close_page()
             if rep:
                 rep.close()
@@ -301,7 +302,6 @@ def take(a) -> int:
     finally:
         driver.ignore_stop_signals()
         t.close_page()
-    (t.out / "tour.json").write_text(json.dumps(t.taken))
     return rc
 
 
