@@ -138,3 +138,47 @@ fn existing_members_are_not_overridden() {
     // a.href and script.src are the DOM layer's; they still resolve and reflect.
     assert_eq!(ev(&b, "[document.getElementById('a').href, document.getElementById('s').src].join()"), "https://example.test/p,https://example.test/app.js");
 }
+
+/// The submission attributes of forms, buttons and inputs set by script, as in Chrome 148
+/// (tools/parity_oracle/form_reflect_cases.json).
+#[test]
+fn the_submission_attributes_can_be_set_by_script() {
+    let case: serde_json::Value = serde_json::from_str(include_str!("../../../tools/parity_oracle/form_reflect_cases.json")).unwrap();
+    let lines = |key: &str| case[key].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    b.set_location(&url::Url::parse("http://127.0.0.1/").unwrap()).unwrap();
+    let got = ev(&b, &lines("read").join("\n"));
+    let got: Vec<&str> = got.split('\n').collect();
+    let want: Vec<String> = lines("expect").iter().map(|l| l.replace(":PORT", "")).collect();
+    assert_eq!(got.len(), want.len(), "{got:?}");
+    let wrong: Vec<String> = want.iter().zip(&got).filter(|(w, g)| w != *g).map(|(w, g)| format!("Chrome {w}\nours   {g}")).collect();
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The attributes a submit button puts in place of its form's: absent, then each value, then what the property
+/// writes. The same for `<button>` and `<input>` in Chrome 148.
+#[test]
+fn a_submit_buttons_form_attributes_reflect() {
+    let b = bound();
+    for control in ["document.getElementById('b')", "document.createElement('input')"] {
+        let read = |prop: &str, values: &str, written: &str| {
+            ev(&b, &format!(
+                "(function () {{ var e = {control}, r = {values}.map(function (v) {{ e.removeAttribute('{prop}'); if (v !== null) e.setAttribute('{prop}', v); return e.{prop}; }}); \
+                 e.{prop} = {written}; r.push(e.getAttribute('{prop}')); return JSON.stringify(r); }})()"
+            ))
+        };
+        let page = "https://example.test/dir/page?x=1";
+        assert_eq!(
+            read("formAction", "[null, '', 'submit', 'https://x.test/a']", "'POST'"),
+            format!(r#"["{page}","{page}","https://example.test/sub/submit","https://x.test/a","POST"]"#)
+        );
+        assert_eq!(read("formMethod", "[null, '', 'GET', 'post', 'dialog', 'bogus']", "'POST'"), r#"["","get","get","post","dialog","get","POST"]"#);
+        assert_eq!(
+            read("formEnctype", "[null, '', 'text/plain', 'MULTIPART/form-data', 'bogus']", "'POST'"),
+            r#"["","application/x-www-form-urlencoded","text/plain","multipart/form-data","application/x-www-form-urlencoded","POST"]"#
+        );
+        assert_eq!(read("formTarget", "[null, '', '_blank']", "'POST'"), r#"["","","_blank","POST"]"#);
+        assert_eq!(read("formNoValidate", "[null, '', 'false']", "true"), r#"[false,true,true,""]"#);
+    }
+}

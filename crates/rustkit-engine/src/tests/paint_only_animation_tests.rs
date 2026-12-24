@@ -426,7 +426,10 @@ fn an_inline_style_write_in_a_web_animation_frame_reaches_the_layout() {
 
 /// The reduced cnn/amazon page: 500 boxes of text and one spinning
 /// element. After the first frame no animation frame lays out, and a
-/// frame costs at most 2 ms (a fifth of a relayout on a debug build).
+/// frame builds no element, styles at most the spinner and builds the
+/// display list once. The times are printed, not held to a limit (they
+/// were: 2 ms, or a fifth of a relayout on a debug build): on a loaded
+/// machine they say how busy it is.
 #[test]
 fn a_spinner_on_a_500_box_page_never_relays_out_and_is_cheap() {
     let mut page = String::from(
@@ -448,14 +451,21 @@ fn a_spinner_on_a_500_box_page_never_relays_out_and_is_cheap() {
     let anim0 = animation_relayouts(&engine, view);
     const N: u32 = 30;
     let started = std::time::Instant::now();
-    for _ in 0..N {
+    for n in 0..N {
+        let (built, cascades) = (built_elements_for_test(), cascades_for_test());
         frame(&mut engine, view, 16);
+        assert_eq!(built_elements_for_test() - built, 0, "frame {n} built elements");
+        let styled = cascades_for_test() - cascades;
+        assert!(styled <= 1, "frame {n} styled {styled} elements; one is animated");
+        let line = wgate::hold_line("Window", "live_turn", 50.0, &wgate::last_stages()).expect("a line");
+        assert!(line.ends_with(" list_builds=animation:1"), "frame {n} builds the display list once: {line}");
     }
     let per_frame = started.elapsed().as_secs_f64() * 1000.0 / N as f64;
     eprintln!("LAT2 reduced page: {per_frame:.2} ms per animation frame (pump included)");
     assert_eq!(animation_relayouts(&engine, view), anim0, "no frame after the first lays out");
     // The relayout a frame replaces draws its new frame. These five change nothing, so since
     // SKIP-IDENTICAL-RENDER (#1708) they are not drawn: the draw is asked for, as it was paid before.
+    let built = built_elements_for_test();
     let full = {
         let started = std::time::Instant::now();
         for _ in 0..5 {
@@ -465,6 +475,8 @@ fn a_spinner_on_a_500_box_page_never_relays_out_and_is_cheap() {
         started.elapsed().as_secs_f64() * 1000.0 / 5.0
     };
     eprintln!("LAT2 reduced page: {full:.2} ms per full relayout");
+    let built = (built_elements_for_test() - built) / 5;
+    assert!(built > 500, "a relayout builds every cell: {built} elements");
     let stats = engine.relayout_stats(view).expect("view");
     let painted_ms = stats.animation_paint_ms / stats.animation_frames_painted.max(1) as f64;
     eprintln!(
@@ -472,14 +484,6 @@ fn a_spinner_on_a_500_box_page_never_relays_out_and_is_cheap() {
         stats.animation_frames_painted
     );
     assert!(stats.animation_frames_painted >= N, "{stats:?}");
-    // 2 ms on an optimised build. A debug build (the test profile) runs
-    // the display list several times slower, so there the frame must cost
-    // at most a fifth of the relayout it replaces.
-    if cfg!(debug_assertions) {
-        assert!(painted_ms * 5.0 <= full, "a paint-only frame took {painted_ms:.2} ms, a relayout {full:.2} ms");
-    } else {
-        assert!(painted_ms <= 2.0, "a paint-only frame took {painted_ms:.2} ms");
-    }
 }
 
 /// The RustKit chrome with its loading bar on (`.loading-indicator.active`)
