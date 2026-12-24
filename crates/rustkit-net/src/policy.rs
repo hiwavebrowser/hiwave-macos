@@ -2725,8 +2725,7 @@ mod tests {
         let s = serve(|_| resp(200, &[("Cache-Control", "max-age=600")], b"private body")).await;
         let l = loader();
         let url = s.url("/cached.css");
-        let nav = Request::get(url.clone()).destination(RequestDestination::Document).cached_for("http://127.0.0.1");
-        let nav = Request::unprompted(url.clone()).destination(RequestDestination::Document);
+        let nav = Request::unprompted(url.clone()).destination(RequestDestination::Document).cached_for("http://127.0.0.1");
         l.fetch(nav).await.expect("navigation caches it");
         assert!(denied(l.fetch(sub(&url, "http://example.com/", RequestDestination::Style)).await));
         assert_eq!(s.hits(), 1, "second request must not connect, and must not be served from cache");
