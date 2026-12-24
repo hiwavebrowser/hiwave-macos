@@ -1783,7 +1783,7 @@
                         a.download = `hiwave-analytics-${date}.${data.format}`;
                         a.click();
                         URL.revokeObjectURL(url);
-                        showStatus(elements.analyticsStatus, 'success', `Exported analytics data as ${data.format.toUpperCase()}`);
+                        showStatus(elements.analyticsStatus, 'success', `Saving ${a.download} to your Downloads folder`);
                         setTimeout(() => hideStatus(elements.analyticsStatus), 3000);
                     }
                     break;

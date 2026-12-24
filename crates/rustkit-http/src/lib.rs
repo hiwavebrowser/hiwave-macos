@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Version};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio_rustls::rustls::pki_types::ServerName;
 use thiserror::Error;
@@ -25,6 +26,8 @@ use url::Url;
 mod addr;
 pub mod cookies;
 pub mod fetch_site;
+#[cfg(test)]
+mod body_sink_tests;
 #[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
@@ -557,6 +560,8 @@ pub struct Client {
     address_policy: AddressPolicy,
     resolver: Arc<dyn Resolve>,
     max_body: Option<usize>,
+    /// Where a response body goes as it arrives, instead of being kept ([`BodySink`]).
+    sink: Option<Arc<SinkSlot>>,
     /// Where `Set-Cookie` goes and `Cookie` comes from, at every hop; `None`
     /// sends and keeps no cookies.
     cookies: Option<Arc<CookieJar>>,
@@ -596,6 +601,7 @@ impl Client {
             address_policy: AddressPolicy::default(),
             resolver: Arc::new(SystemResolver),
             max_body: None,
+            sink: None,
             cookies: None,
             tls_connector: Arc::new(std::sync::Mutex::new(None)),
         })
@@ -715,6 +721,14 @@ impl Client {
         self
     }
 
+    /// The same client, offering each response's body to `sink` as it arrives. The client's timeout
+    /// then limits the time without a byte written, not the whole exchange: a download of any
+    /// length may take as long as it keeps arriving.
+    pub fn with_body_sink(mut self, sink: Arc<dyn BodySink>) -> Self {
+        self.sink = Some(Arc::new(SinkSlot { sink, wrote: AtomicU64::new(0), jar: std::sync::Mutex::default() }));
+        self
+    }
+
     /// Resolve `host`, vet every address, connect to a vetted one.
     async fn connect(&self, host: &str, port: u16) -> Result<TcpStream, HttpError> {
         addr::connect_vetted(&*self.resolver, &self.address_policy, host, port).await
@@ -806,24 +820,40 @@ impl Client {
             }
         }
 
+        if let Some(slot) = &self.sink {
+            *slot.jar() = jar.cloned();
+        }
         // Connect with timeout
-        let response = timeout(self.config.timeout, async {
+        let exchange = async {
             match scheme {
                 "https" => self.request_https(host, port, &method, &url, &headers, &body).await,
                 "http" => self.request_http(host, port, &method, &url, &headers, &body).await,
                 _ => Err(HttpError::UnsupportedScheme(scheme.to_string())),
             }
-        })
-        .await
-        .map_err(|_| HttpError::Timeout)??;
-
-        // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
-        if let Some(jar) = jar {
-            for value in response.headers.get_all(http::header::SET_COOKIE) {
-                if let Ok(value) = value.to_str() {
-                    jar.set(&url, value, CookieSource::Http);
+        };
+        let response = match &self.sink {
+            None => timeout(self.config.timeout, exchange).await.map_err(|_| HttpError::Timeout)??,
+            Some(slot) => {
+                let mut exchange = std::pin::pin!(exchange);
+                loop {
+                    let before = slot.wrote.load(Ordering::Relaxed);
+                    match timeout(self.config.timeout, exchange.as_mut()).await {
+                        Ok(done) => break done?,
+                        Err(_) if slot.wrote.load(Ordering::Relaxed) != before => {}
+                        Err(_) => return Err(HttpError::Timeout),
+                    }
                 }
             }
+        };
+
+        // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
+        // With a sink they may be kept already ([`SinkSlot::takes`]).
+        let jar = match &self.sink {
+            Some(slot) => slot.jar().take(),
+            None => jar.cloned(),
+        };
+        if let Some(jar) = jar {
+            keep_cookies(&jar, &url, &response.headers);
         }
 
         // Handle redirects
@@ -963,6 +993,22 @@ impl Client {
         }
 
         let mut recv = response.into_body();
+        if let Some(slot) = self.sink.as_ref().filter(|slot| slot.takes(url, status, &response_headers)) {
+            let mut encoded_len = 0;
+            while let Some(chunk) = recv.data().await {
+                let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
+                slot.write(&chunk)?;
+                encoded_len += chunk.len() as u64;
+                let _ = recv.flow_control().release_capacity(chunk.len());
+            }
+            return Ok(RawResponse {
+                status,
+                version: Version::HTTP_2,
+                headers: response_headers,
+                body: Bytes::new(),
+                encoded_len,
+            });
+        }
         let mut collected: Vec<u8> = Vec::new();
         while let Some(chunk) = recv.data().await {
             let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
@@ -1186,6 +1232,8 @@ image/avif,image/webp,*/*;q=0.8",
         // Its headers are kept as sent, so no decoding either.
         let (body, encoded_len) = if response_has_no_body(method, status) {
             (Bytes::new(), 0)
+        } else if let Some(slot) = self.sink.as_ref().filter(|slot| slot.takes(url, status, &response_headers)) {
+            (Bytes::new(), sink_body(&mut reader, &response_headers, slot).await?)
         } else {
             let body = read_body(&mut reader, &response_headers, self.max_body).await?;
             let encoded_len = body.len() as u64;
@@ -1756,6 +1804,113 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
         return Err(HttpError::BodyTooLarge(cap));
     }
     Ok(Bytes::from(buf))
+}
+
+/// Takes a response's body as it arrives ([`Client::with_body_sink`]): for a download, which may be
+/// larger than memory and slower than a page's timeout.
+pub trait BodySink: Send + Sync {
+    /// The head of a response that has a body and no `Content-Encoding`. True takes the body
+    /// ([`Self::write`], and the [`Response`] has none); false leaves it to be kept as usual.
+    fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool;
+    /// The next bytes. An error ends the request with it.
+    fn write(&self, chunk: &[u8]) -> std::io::Result<()>;
+}
+
+struct SinkSlot {
+    sink: Arc<dyn BodySink>,
+    /// How often the sink was written to: a changed count is a transfer that has not stalled.
+    wrote: AtomicU64,
+    /// Where this hop's cookies go, until they are kept.
+    jar: std::sync::Mutex<Option<Arc<CookieJar>>>,
+}
+
+fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap) {
+    for value in headers.get_all(http::header::SET_COOKIE) {
+        if let Ok(value) = value.to_str() {
+            jar.set(url, value, CookieSource::Http);
+        }
+    }
+}
+
+impl SinkSlot {
+    fn takes(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
+        if headers.contains_key(http::header::CONTENT_ENCODING) {
+            return false;
+        }
+        // Kept now and not after the body, which may be long, or never read to its end.
+        if let Some(jar) = self.jar().take() {
+            keep_cookies(&jar, url, headers);
+        }
+        let takes = self.sink.begin(url, status, headers);
+        if takes {
+            // The sink may have waited for the user: that is no stall.
+            self.wrote.fetch_add(1, Ordering::Relaxed);
+        }
+        takes
+    }
+
+    fn jar(&self) -> std::sync::MutexGuard<'_, Option<Arc<CookieJar>>> {
+        self.jar.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write(&self, chunk: &[u8]) -> Result<(), HttpError> {
+        self.wrote.fetch_add(1, Ordering::Relaxed);
+        Ok(self.sink.write(chunk)?)
+    }
+}
+
+/// [`read_body`] into a sink: the body's length. A body cut short is an error (a page shows what
+/// arrived; a file with its end missing is not the file).
+async fn sink_body<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    headers: &HeaderMap,
+    slot: &SinkSlot,
+) -> Result<u64, HttpError> {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let chunked = header("transfer-encoding").is_some_and(|te| te.to_ascii_lowercase().contains("chunked"));
+    let mut total = 0;
+    if !chunked {
+        let length = header("content-length").and_then(|s| s.trim().parse::<u64>().ok());
+        return copy_to_sink(reader, length, slot).await;
+    }
+    loop {
+        let mut line = String::new();
+        // A chunk-size line is short; a server that never ends one does not grow this buffer.
+        if (&mut *reader).take(4096).read_line(&mut line).await? == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        let size = u64::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
+            .map_err(|_| HttpError::InvalidResponse("Invalid chunk size".to_string()))?;
+        if size == 0 {
+            return Ok(total);
+        }
+        total += copy_to_sink(reader, Some(size), slot).await?;
+        let mut crlf = [0u8; 2];
+        reader.read_exact(&mut crlf).await?;
+    }
+}
+
+/// Copy `length` bytes, or to the end of the stream, to the sink.
+async fn copy_to_sink<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    length: Option<u64>,
+    slot: &SinkSlot,
+) -> Result<u64, HttpError> {
+    let mut copied: u64 = 0;
+    let mut buffer = vec![0u8; 64 * 1024];
+    while length.is_none_or(|length| copied < length) {
+        let room = length.map_or(buffer.len(), |length| (length - copied).min(buffer.len() as u64) as usize);
+        let n = reader.read(&mut buffer[..room]).await?;
+        if n == 0 {
+            match length {
+                Some(_) => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()),
+                None => break,
+            }
+        }
+        slot.write(&buffer[..n])?;
+        copied += n as u64;
+    }
+    Ok(copied)
 }
 
 /// Read chunked transfer encoding body.

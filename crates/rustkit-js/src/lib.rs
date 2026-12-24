@@ -2605,6 +2605,24 @@ impl JsRuntime {
         }
     }
 
+    /// [`Self::blob_bytes`] with the blob's type, for a host function (which runs while the runtime is
+    /// borrowed): it reads the store the page's URLs are in when it is called.
+    pub fn blob_reader(&self, realm: RealmId) -> impl Fn(&str) -> Option<(Vec<u8>, String)> {
+        #[cfg(feature = "boa")]
+        {
+            let blobs = self.blobs.clone();
+            move |url: &str| {
+                let name = url.split('#').next().unwrap_or(url);
+                blobs.borrow().get(realm.0, name).map(|record| (record.bytes.clone(), record.kind.clone()))
+            }
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = realm;
+            |_: &str| None
+        }
+    }
+
     /// The origin of the document in `realm` (`null` for an opaque one),
     /// as the embedder knows it. Blob URLs made there carry it, and only
     /// documents of it reach them. A realm never told is opaque.

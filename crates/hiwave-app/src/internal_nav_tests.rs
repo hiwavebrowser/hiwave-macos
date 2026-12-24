@@ -19,6 +19,8 @@ use crate::{navigate_content, AppState, ChromeUi, NavInitiator, NavOutcome};
 #[derive(Default)]
 pub(crate) struct RecordingContent {
     pub(crate) loads: RefCell<Vec<String>>,
+    /// The URLs the person asked for (`load_asked_by`), and how many loads came before each.
+    pub(crate) by_user: RefCell<Vec<(String, usize)>>,
     /// How many times the app gave the page the keyboard (`take_keyboard`).
     pub(crate) keyboard_taken: std::cell::Cell<usize>,
 }
@@ -38,6 +40,10 @@ impl ContentWebViewOps for RecordingContent {
     }
     fn set_bounds(&self, _rect: crate::Rect) -> Result<(), String> {
         Ok(())
+    }
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        assert_eq!(by, rustkit_engine::AskedBy::User);
+        self.by_user.borrow_mut().push((url.to_string(), self.loads.borrow().len()));
     }
     fn take_keyboard(&self) {
         self.keyboard_taken.set(self.keyboard_taken.get() + 1);
@@ -201,6 +207,21 @@ fn open_external_url_makes_an_active_tab_for_web_urls_only() {
         assert!(crate::open_external_url(&state, refused).is_none(), "{refused} became a tab");
     }
     assert_eq!(count(&state), before + 1);
+}
+
+/// The engine hears that the person asked for an address typed or picked in the browser, before it
+/// loads, by the address it loads; and nothing of the kind for a page's own navigation.
+#[test]
+fn only_the_browsers_own_navigation_is_the_persons() {
+    for (typed, loaded) in [("https://site.test/a.zip", "https://site.test/a.zip"), ("site.test/a.zip", "https://site.test/a.zip")] {
+        for (initiator, asked) in [(NavInitiator::Browser, vec![(loaded.to_string(), 0)]), (NavInitiator::Page, vec![])] {
+            let (state, _dir) = state_with_tab(PAGE);
+            let content = RecordingContent::default();
+            navigate_content(typed.to_string(), initiator, &state, &content, &RecordingChrome::default());
+            assert_eq!(*content.loads.borrow(), [format!("url {loaded}")]);
+            assert_eq!(*content.by_user.borrow(), asked, "{typed}");
+        }
+    }
 }
 
 /// OPEN-URL R2: a `NavigateTab` for a new tab goes to it only while it is the one shown; after a tab
