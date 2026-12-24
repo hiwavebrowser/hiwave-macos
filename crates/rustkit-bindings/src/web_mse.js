@@ -205,7 +205,6 @@
                     if (got.init) {
                         // MSE §3.5.7 initialization segment received. The attached element
                         // reads it (and the video size) through __rk.mseStatus.
-                        m.init = true;
                         if (got.video) m.video = got.video;
                         if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
                         if (!st.active) {
@@ -215,6 +214,8 @@
                             active.items.sort(function (x, y) { return state(x).index - state(y).index; });
                             fireLater(m.active, 'addsourcebuffer');
                         }
+                        // The metadata waits for every SourceBuffer's (MSE §3.5.7 step 5).
+                        m.init = m.init || state(m.buffers).items.every(function (x) { return state(x).active; });
                     }
                     done(sb, st);
                 });
@@ -345,6 +346,8 @@
                 throw dom("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('" + type + "') is unsupported.", 'NotSupportedError');
             }
             if (st.readyState !== 'open') throw notOpen('addSourceBuffer');
+            // Chrome takes no more once every SourceBuffer has its initialization segment.
+            if (st.init) throw dom("Failed to execute 'addSourceBuffer' on 'MediaSource': This MediaSource has reached the limit of SourceBuffer objects it can handle. No additional SourceBuffer objects may be added.", 'QuotaExceededError');
             var sb = new SourceBuffer(KEY, this, call(0, 0, 'mseAdd', st.id));
             state(st.buffers).items.push(sb);
             fireLater(st.buffers, 'addsourcebuffer');
@@ -481,7 +484,7 @@
         var ms = ATTACHED.get(id);
         if (!ms) return null;
         var m = STATE.get(ms);
-        return m.init ? JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]') : [];
+        return JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]');
     };
     // The attached element took a decode error: appends throw from here on.
     __rk.mseErrored = function (id) {
@@ -489,7 +492,7 @@
         if (ms) STATE.get(ms).errored = true;
     };
     // What the attached element reads, as JSON: the MediaSource's readyState and duration
-    // ("Infinity" or null for NaN), whether an init segment came, the video size, and the
+    // ("Infinity" or null for NaN), whether every init segment came, the video size, and the
     // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `now`: the element's
     // playback position, where coded frame eviction keeps data.
     __rk.mseStatus = function (id, now) {

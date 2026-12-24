@@ -951,10 +951,13 @@ impl MediaElements {
             e.state.ready_state = 1;
             e.state.duration = duration;
             kinds.push(("durationchange", e.state.clone()));
-            if let (true, Some((w, h))) = (video, size) {
-                e.state.width = w;
-                e.state.height = h;
-                resized = true;
+            if video {
+                if let Some((w, h)) = size {
+                    e.state.width = w;
+                    e.state.height = h;
+                    resized = true;
+                }
+                // With audio alone too (Chrome 148 init_audio_only).
                 kinds.push(("resize", e.state.clone()));
             }
             e.state.buffered = buffered.clone();
