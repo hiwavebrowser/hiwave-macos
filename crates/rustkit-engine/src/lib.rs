@@ -1150,6 +1150,9 @@ mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_play_tests.rs"]
 mod media_mse_play_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_start_gap_tests.rs"]
+mod media_mse_start_gap_tests;
 // macOS only: it reads the AVFoundation audio output (`mse_audio`, macOS-only).
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/media_mse_switch_tests.rs"]
