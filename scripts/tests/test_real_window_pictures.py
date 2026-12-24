@@ -5,6 +5,7 @@ wrong beside Chrome's picture) and pictures.flashes. Planted damage must be name
 The picture tests need Pillow and numpy and are skipped without them. Run: python3 scripts/tests/test_real_window_pictures.py
 """
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -59,7 +60,6 @@ class Agreement(unittest.TestCase):
 
 class NeverLive(unittest.TestCase):
     def test_an_app_that_ignores_the_recording_is_refused_before_it_starts(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as d:
             for body, env in ((b"no hooks here", {"HIWAVE_REPLAY_PROXY": "http://127.0.0.1:1"}), (b"HIWAVE_REPLAY_PROXY", {})):
                 binary = Path(d) / "hiwave"
@@ -72,7 +72,6 @@ class NeverLive(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "sandbox-exec is macOS's")
     def test_a_finished_app_on_a_local_site_starts_and_reaches_this_machine_only(self):
         import socket
-        import tempfile
         here = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(here.close)
         with tempfile.TemporaryDirectory() as d:
@@ -117,6 +116,18 @@ class Compare(unittest.TestCase):
 
     def test_the_same_page_is_silent(self):
         self.assertEqual(self.found()[0], set())
+
+    def test_a_page_of_another_size_fails_and_does_not_stop_the_run(self):
+        """A cut-off page: 28 px missing at the right is one column of squares less, which numpy refused to compare."""
+        img, words = self.page()
+        for size in ((772, 600), (828, 640)):
+            other = Image.new("RGB", size, "white")
+            other.paste(img, (0, 0))
+            r = pictures.compare(other, img, words, words)
+            why = pictures.worse(r, {m: 100.0 for m in pictures.MARGIN})
+            self.assertEqual(why, ["the page is %dx%d here and 800x600 in Chrome" % size], "no accepted number excuses it")
+            with tempfile.TemporaryDirectory() as d:
+                pictures.diff_picture(other, img, r["marks"], Path(d) / "diff.png")
 
     def test_each_kind_of_damage_is_named(self):
         for damage, kind in (({"dx": 40, "dy": 14}, "moved"), ({"text": False}, "missing"), ({"photo": False}, "empty"),

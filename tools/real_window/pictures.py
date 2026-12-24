@@ -7,7 +7,7 @@ compare() takes two pictures of the page area (same size) and the words read in 
   faint     words with less than 60 % of Chrome's contrast
   empty     40 px squares with something drawn in Chrome and nothing in ours (a picture, an icon, a cut-off side)
   colour    squares whose average colour is more than 40 levels off
-and says each one in a sentence with the place. The numbers are held against the page's own accepted numbers (worse()),
+and says each one in a sentence with the place. A page of another size than Chrome's fails whatever else it shows. The numbers are held against the page's own accepted numbers (worse()),
 not against zero: we are not Chrome yet, but no change may make a page worse unseen.
 """
 from __future__ import annotations
@@ -79,7 +79,14 @@ def biggest_group(mask) -> tuple:
 def compare(ours, chrome, our_words: list, chrome_words: list) -> dict:
     """{measure: per cent}, "says": [sentences], "marks": boxes for the diff picture. Pictures: PIL, page area only."""
     import numpy as np
+    from PIL import Image
     W, H = chrome.size
+    size = ""
+    if ours.size != chrome.size:        # never the same page, whatever the rest says; what is not there counts as not drawn
+        size = "the page is %dx%d here and %dx%d in Chrome" % (*ours.size, W, H)
+        page = Image.new("RGB", (W, H), (255, 255, 255))
+        page.paste(ours.convert("RGB"), (0, 0))
+        ours = page
     # A line cut by the page's edge is read differently from one pixel to the next: not a word to miss.
     whole = lambda ws: [w for w in ws if w[2] > 4 and w[2] + w[4] < H - 6]  # noqa: E731
     mine, theirs = whole(tokens(our_words)), whole(tokens(chrome_words))
@@ -113,6 +120,8 @@ def compare(ours, chrome, our_words: list, chrome_words: list) -> dict:
            "faint": pct(len(faint), pairs), "empty": pct(int(empty.sum()), empty.size), "colour": pct(int(colour.sum()), colour.size),
            "words": len(theirs), "says": {}, "marks": []}
     s = out["says"]
+    if size:
+        s["size"] = size
     if missing:
         mx, my = sorted(t[1] for t in missing)[len(missing) // 2], sorted(t[2] for t in missing)[len(missing) // 2]
         s["missing"] = "%d of the %d words Chrome shows are not there, most at the %s (%s)" % (
@@ -143,8 +152,9 @@ def compare(ours, chrome, our_words: list, chrome_words: list) -> dict:
 def worse(now: dict, accepted: dict | None, margin: dict = MARGIN) -> list:
     """The sentences for every measure that is worse than the accepted one by more than its margin."""
     base = accepted or {}
-    return ["%s (%.1f %%, accepted %.1f %%)" % (now["says"].get(k, k), now[k], base.get(k, 0.0))
-            for k in margin if now[k] > base.get(k, 0.0) + margin[k]]
+    return [now["says"]["size"]] * ("size" in now["says"]) + [
+        "%s (%.1f %%, accepted %.1f %%)" % (now["says"].get(k, k), now[k], base.get(k, 0.0))
+        for k in margin if now[k] > base.get(k, 0.0) + margin[k]]
 
 
 def diff_picture(ours, chrome, marks: list, path):
