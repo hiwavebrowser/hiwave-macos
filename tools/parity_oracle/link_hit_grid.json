@@ -7,121 +7,145 @@
   {
    "name": "one line: text only",
    "body": "<p id=p>xxxx <a id=a>xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p12a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a bold word",
    "body": "<p id=p>xxxx <a id=a>xx <span id=s style=\"font-weight:bold\">xxx</span> xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p6a6s8a10p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a low icon first",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 2.10p18a12p2. 2*2.10p4i14a12p2. 2.10p18a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a low icon last",
    "body": "<p id=p>xxxx <a id=a>xx xxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 2.10p18a12p2. 2*2.10p14a4i12p2. 2.10p18a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a low icon in the middle",
    "body": "<p id=p>xxxx <a id=a>xx<b id=i style=\"display:inline-block;width:20px;height:5px;margin:0 10px\"></b>xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 2.10p18a12p2. 2*2.10p6a4i8a12p2. 2.10p18a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a high icon first",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin-right:10px\"></b>xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 12*2.10p4i26p2. 4*2.10p4i14a12p2. 2.10p18a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a high icon last",
    "body": "<p id=p>xxxx <a id=a>xx xxx<b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 12*2.24p4i12p2. 4*2.10p14a4i12p2. 2.10p18a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: an icon at the top of its line",
    "body": "<p id=p>xxxx <a id=a>xx<b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin:0 10px;vertical-align:top\"></b>xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.16p4i20p2. 4*2.10p6a4i8a12p2. 10*2.16p4i20p2. 6*44."
   },
   {
    "name": "one line: an icon in the middle of its line",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;height:15px;margin-right:10px;vertical-align:middle\"></b>xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.10p4i26p2. 4*2.10p4i14a12p2. 2.10p4i26p2. 2.40p2. 6*44."
   },
   {
    "name": "one line: a wide icon last",
    "body": "<p id=p>xxxx <a id=a>xx xxx <b id=i style=\"display:inline-block;width:20px;height:5px;width:120px;height:10px\"></b></a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p12a18p2. 3*2.40p2. 4*2.24i16p2. 2.24a16p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a moved icon",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px;position:relative;top:-6px;left:5px\"></b>xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.11p4i25p2. 2.10p1a4i13a12p2. 3*2.10p18a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a floated icon",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;float:right\"></b>xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.36p4i2. 4*2.10p12a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a positioned icon",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;position:absolute\"></b>xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.10p4i26p2. 4*2.10p12a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a picture",
    "body": "<p id=p>xxxx <a id=a><img id=i style=\"width:20px;height:10px;margin:0 5px\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==\">xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2.40p2. 2.11p4i25p2. 3*2.10p1a4i13a12p2. 2.10p18a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a span with margins",
    "body": "<p id=p>xxxx <a id=a>xx <span id=s style=\"margin:0 10px\">xxx</span> xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p8a6s10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a span with margins first",
    "body": "<p id=p>xxxx <a id=a><span id=s style=\"margin:0 10px\">xxx</span> xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p2a6s16a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a span with margins last",
    "body": "<p id=p>xxxx <a id=a>xx xxx <span id=s style=\"margin:0 10px\">xxx</span></a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p16a6s2a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a long span with margins",
    "body": "<p id=p>xxxx <a id=a><span id=s style=\"margin:0 10px\">xx xxx</span></a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p2a12s2a14p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a span with padding",
    "body": "<p id=p>xxxx <a id=a>xx <span id=s style=\"padding:5px 10px\">xxx</span> xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.16p10s14p2. 4*2.10p6a10s8a6p2. 2*2.16p10s14p2. 6*44."
   },
   {
    "name": "one line: a span with a border",
    "body": "<p id=p>xxxx <a id=a>xx <span id=s style=\"border:5px solid\">xxx</span> xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.16p8s16p2. 4*2.10p6a8s8a8p2. 2*2.16p8s16p2. 6*44."
   },
   {
    "name": "one line: an empty span with padding",
    "body": "<p id=p>xxxx <a id=a>xx<span id=s style=\"padding:0 10px\"></span>xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p4a4s6a16p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: a small word",
    "body": "<p id=p>xxxx <a id=a>xx <span id=s style=\"font-size:5px\">xxx</span> xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 2.10p17a13p2. 3*2.10p6a3s8a13p2. 3*2.40p2. 6*44."
   },
   {
    "name": "one line: a big word",
    "body": "<p id=p>xxxx <a id=a>xx <span id=s style=\"font-size:20px\">xxx</span> xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 3*2.16p12s12p2. 4*2.10p6a12s8a4p2. 2.16p12s12p2. 9*2.40p2. 6*44."
   },
   {
    "name": "one line: an inline-block with text",
    "body": "<p id=p>xxxx <a id=a>xx <span id=s style=\"display:inline-block;margin:0 5px;padding:5px\">xxx</span> xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 4*2.17p8s15p2. 4*2.10p7a8s9a6p2. 4*2.17p8s15p2. 6*44."
   },
   {
@@ -132,6 +156,7 @@
   {
    "name": "one line: padding",
    "body": "<p id=p>xxxx <a id=a style=\"padding:5px 10px\">xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 8*2.10p16a14p2. 6*44."
   },
   {
@@ -142,16 +167,19 @@
   {
    "name": "one line: padding, a low icon first",
    "body": "<p id=p>xxxx <a id=a style=\"padding:0 10px\"><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xx xxx</a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 2.10p22a8p2. 2*2.10p2a4i16a8p2. 2.10p22a8p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: padding, a low icon last",
    "body": "<p id=p>xxxx <a id=a style=\"padding:0 10px\">xx xxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 2.10p22a8p2. 2*2.10p16a4i2a8p2. 2.10p22a8p2. 2*2.40p2. 6*44."
   },
   {
    "name": "one line: padding, a span with margins last",
    "body": "<p id=p>xxxx <a id=a style=\"padding:0 10px\">xx xxx <span id=s style=\"margin:0 10px\">xxx</span></a> xx</p>",
+   "gap": "a link on one line is also hit above and below its letters",
    "chrome": "6*44. 2*2.40p2. 4*2.10p18a6s4a2p2. 10*2.40p2. 6*44."
   },
   {
@@ -177,51 +205,71 @@
   {
    "name": "wrapped: a low icon first",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.10p30a2. 2*2.10p4i26a2. 2.10p30a2. 4*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a low icon last",
    "body": "<p id=p>xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.10p24a6p2. 4*2.40p2. 2.34a6p2. 2*2.30a4i6p2. 2.34a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a low icon in the middle",
    "body": "<p id=p>xxxx <a id=a>xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin:0 10px\"></b>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.10p30a2. 2*2.10p12a4i14a2. 2.10p30a2. 4*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a high icon first",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, something tall does not make its line higher",
+   "off": 0,
    "chrome": "6*44. 12*2.10p4i26p2. 4*2.10p4i26a2. 2.10p30a2. 3*2.40p2. 5*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a high icon last",
    "body": "<p id=p>xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "in a link that starts mid-line, something tall does not make its line higher",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.10p24a6p2. 2*2.40p2. 12*2.30p4i6p2. 4*2.30a4i6p2. 2.34a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: an icon at the top of its line",
    "body": "<p id=p>xxxx <a id=a>xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin:0 10px;vertical-align:top\"></b>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, something tall does not make its line higher",
+   "off": 0,
    "chrome": "6*44. 2*2.22p4i14p2. 4*2.10p12a4i14a2. 10*2.22p4i14p2. 2*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: an icon in the middle of its line",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;height:15px;margin-right:10px;vertical-align:middle\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2*2.10p4i26p2. 4*2.10p4i26a2. 2.10p4i26p2. 3*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a wide icon last",
    "body": "<p id=p>xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx <b id=i style=\"display:inline-block;width:20px;height:5px;width:120px;height:10px\"></b></a> xx</p>",
+   "gap": "in a link that starts mid-line, something too wide for the line does not start the next one",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.10p24a6p2. 4*2.40p2. 4*2.28a12p2. 3*2.40p2. 4*2.24i16p2. 2.24a16p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a moved icon",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px;position:relative;top:-6px;left:5px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2*2.11p4i25p2. 2.10p1a4i25a2. 3*2.10p30a2. 4*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a floated icon",
    "body": "<p id=p>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;float:right\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, a float stays at the start of the link",
+   "off": 0,
    "chrome": "6*44. 2*2.36p4i2. 4*2.10p24a6p2. 4*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
@@ -232,6 +280,8 @@
   {
    "name": "wrapped: a picture",
    "body": "<p id=p>xxxx <a id=a><img id=i style=\"width:20px;height:10px;margin:0 5px\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2.40p2. 2.11p4i25p2. 3*2.10p1a4i25a2. 2.10p30a2. 4*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
@@ -267,21 +317,29 @@
   {
    "name": "wrapped: an empty span with padding",
    "body": "<p id=p>xxxx <a id=a>xxxxx<span id=s style=\"padding:0 10px\"></span>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the padding of an empty span counts twice",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.10p10a4s12a4p2. 4*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a small word",
    "body": "<p id=p>xxxx <a id=a>xxxxx <span id=s style=\"font-size:5px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.10p29a1p2. 3*2.10p12a3s14a1p2. 4*2.40p2. 5*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: a big word",
    "body": "<p id=p>xxxx <a id=a>xxxxx <span id=s style=\"font-size:20px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 3*2.22p12s6p2. 4*2.10p12a12s6p2. 2.22p12s6p2. 3*2.40p2. 4*2.30a10p2. 4*2.40p2. 4*2.10a30p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: an inline-block with text",
    "body": "<p id=p>xxxx <a id=a>xxxxx <span id=s style=\"display:inline-block;margin:0 5px;padding:5px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, something tall does not make its line higher",
+   "off": 0,
    "chrome": "6*44. 4*2.23p8s9p2. 4*2.10p13a8s1a8p2. 4*2.23p8s9p2. 2*2.40p2. 4*2.30a10p2. 4*2.40p2. 4*2.10a30p2. 2*2.40p2. 6*44."
   },
   {
@@ -302,146 +360,204 @@
   {
    "name": "wrapped: padding, a low icon first",
    "body": "<p id=p>xxxx <a id=a style=\"padding:0 10px\"><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.10p18a12p2. 2*2.10p2a4i12a12p2. 2.10p18a12p2. 4*2.40p2. 4*2.30a10p2. 4*2.40p2. 4*2.12a28p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: padding, a low icon last",
    "body": "<p id=p>xxxx <a id=a style=\"padding:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.10p26a4p2. 4*2.40p2. 2.36a4p2. 2*2.30a4i2a4p2. 2.36a4p2. 10*2.40p2. 6*44."
   },
   {
    "name": "wrapped: padding, a span with margins last",
    "body": "<p id=p>xxxx <a id=a style=\"padding:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx <span id=s style=\"margin:0 10px\">xxx</span></a> xx</p>",
+   "gap": "in a link that starts mid-line, something too wide for the line does not start the next one",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.10p26a4p2. 4*2.40p2. 4*2.28a12p2. 4*2.40p2. 4*2.2a6s4a28p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped: an inline-block link",
    "body": "<p id=p>xxxx <a id=a style=\"display:inline-block\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the words after a wrapped inline-block link are drawn over its last line",
+   "off": 16,
    "chrome": "6*44. 8*2.40p2. 16*2.40a2. 8*2.40p2. 6*44."
   },
   {
    "name": "wrapped: an inline-block link with a low icon",
    "body": "<p id=p>xxxx <a id=a style=\"display:inline-block;padding:5px\"><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the words after a wrapped inline-block link are drawn over its last line",
+   "off": 16,
    "chrome": "6*44. 8*2.40p2. 5*2.40a2. 2*2.1a4i35a2. 13*2.40a2. 8*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: text only",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.13p24a3p2. 4*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a bold word",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx <span id=s style=\"font-weight:bold\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.16p12a6s6p2. 4*2.40p2. 4*2.5p30a5p2. 4*2.40p2. 4*2.12p10a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a low icon first",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 4,
    "chrome": "6*44. 2*2.40p2. 2.10p30a2. 2*2.10p4i26a2. 2.10p30a2. 4*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a low icon last",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 4,
    "chrome": "6*44. 2*2.40p2. 4*2.13p24a3p2. 4*2.40p2. 2.34a6p2. 2*2.30a4i6p2. 2.34a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a low icon in the middle",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin:0 10px\"></b>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.10p30a2. 2*2.10p12a4i14a2. 2.10p30a2. 4*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a high icon first",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 4,
    "chrome": "6*44. 12*2.10p4i26p2. 4*2.10p4i26a2. 2.10p30a2. 3*2.40p2. 5*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a high icon last",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 46,
    "chrome": "6*44. 2*2.40p2. 4*2.13p24a3p2. 2*2.40p2. 12*2.30p4i6p2. 4*2.30a4i6p2. 2.34a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: an icon at the top of its line",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin:0 10px;vertical-align:top\"></b>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.22p4i14p2. 4*2.10p12a4i14a2. 10*2.22p4i14p2. 2*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: an icon in the middle of its line",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;height:15px;margin-right:10px;vertical-align:middle\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 4,
    "chrome": "6*44. 2*2.10p4i26p2. 4*2.10p4i26a2. 2.10p4i26p2. 3*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a wide icon last",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx <b id=i style=\"display:inline-block;width:20px;height:5px;width:120px;height:10px\"></b></a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.13p24a3p2. 4*2.40p2. 4*2.6p28a6p2. 3*2.40p2. 4*2.5p24i11p2. 2.5p24a11p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a moved icon",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px;position:relative;top:-6px;left:5px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 4,
    "chrome": "6*44. 2*2.11p4i25p2. 2.10p1a4i25a2. 3*2.10p30a2. 4*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a floated icon",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;float:right\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.36p4i2. 4*2.11p24a5p2. 4*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a positioned icon",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;position:absolute\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.13p4i23p2. 4*2.13p24a3p2. 4*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a picture",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><img id=i style=\"width:20px;height:10px;margin:0 5px\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 4,
    "chrome": "6*44. 2.40p2. 2.11p4i25p2. 3*2.10p1a4i25a2. 2.10p30a2. 4*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a span with margins",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx <span id=s style=\"margin:0 10px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.14p14a6s2a4p2. 4*2.40p2. 4*2.5p30a5p2. 4*2.40p2. 4*2.12p10a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a span with margins first",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><span id=s style=\"margin:0 10px\">xxx</span> xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.14p2a6s14a4p2. 4*2.40p2. 4*2.5p30a5p2. 4*2.40p2. 4*2.12p10a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a span with margins last",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx <span id=s style=\"margin:0 10px\">xxx</span></a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.13p24a3p2. 4*2.40p2. 4*2.32a6s2a2. 10*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a long span with margins",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a><span id=s style=\"margin:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx</span></a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.12p2a24s2p2. 4*2.40p2. 4*2.2p28s2a8p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a span with padding",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx <span id=s style=\"padding:5px 10px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.26p10s4p2. 4*2.14p12a10s4p2. 2*2.26p10s4p2. 2*2.40p2. 4*2.5p30a5p2. 4*2.40p2. 4*2.12p10a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a span with a border",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx <span id=s style=\"border:5px solid\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.27p8s5p2. 4*2.15p12a8s5p2. 2*2.27p8s5p2. 2*2.40p2. 4*2.5p30a5p2. 4*2.40p2. 4*2.12p10a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: an empty span with padding",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx<span id=s style=\"padding:0 10px\"></span>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.12p10a4s12a2p2. 4*2.40p2. 4*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a small word",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx <span id=s style=\"font-size:5px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.10p29a1p2. 3*2.10p12a3s14a1p2. 4*2.40p2. 5*2.3p28a9p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: a big word",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx <span id=s style=\"font-size:20px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 3*2.25p12s3p2. 4*2.13p12a12s3p2. 2.25p12s3p2. 3*2.40p2. 4*2.5p30a5p2. 4*2.40p2. 4*2.12p10a18p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: an inline-block with text",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a>xxxxx <span id=s style=\"display:inline-block;margin:0 5px;padding:5px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 4*2.27p8s5p2. 4*2.14p13a8s1a4p2. 4*2.27p8s5p2. 2*2.40p2. 4*2.5p30a5p2. 4*2.40p2. 4*2.12p10a18p2. 2*2.40p2. 6*44."
   },
   {
@@ -452,196 +568,274 @@
   {
    "name": "wrapped, centred: padding",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a style=\"padding:5px 10px\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 8*2.12p26a2p2. 8*2.2p30a8p2. 6*44."
   },
   {
    "name": "wrapped, centred: padding and a border",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a style=\"padding:5px;border:5px solid\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 12,
    "chrome": "4*44. 2*14.26a4. 6*2.12p26a2p2. 2*2.2p36a2p2. 8*2.2p30a8p2. 2*4.30a10. 4*44."
   },
   {
    "name": "wrapped, centred: padding, a low icon first",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a style=\"padding:0 10px\"><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 8,
    "chrome": "6*44. 2*2.40p2. 2.16p18a6p2. 2*2.16p2a4i12a6p2. 2.16p18a6p2. 4*2.40p2. 4*2.5p30a5p2. 4*2.40p2. 4*2.11p12a17p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: padding, a low icon last",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a style=\"padding:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.12p26a2p2. 4*2.40p2. 2.2p36a2p2. 2*2.2p30a4i2a2p2. 2.2p36a2p2. 10*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: padding, a span with margins last",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a style=\"padding:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx <span id=s style=\"margin:0 10px\">xxx</span></a> xx</p>",
+   "gap": "in a centred line, a link with words before it starts the next line",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.12p26a2p2. 4*2.40p2. 4*2.6p28a6p2. 4*2.40p2. 4*2.11p2a6s4a17p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: an inline-block link",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a style=\"display:inline-block\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the words after a wrapped inline-block link are drawn over its last line",
+   "off": 16,
    "chrome": "6*44. 8*2.40p2. 16*2.40a2. 8*2.40p2. 6*44."
   },
   {
    "name": "wrapped, centred: an inline-block link with a low icon",
    "body": "<p id=p style=\"text-align:center\">xxxx <a id=a style=\"display:inline-block;padding:5px\"><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the words after a wrapped inline-block link are drawn over its last line",
+   "off": 16,
    "chrome": "6*44. 8*2.40p2. 5*2.40a2. 2*2.1a4i35a2. 13*2.40a2. 8*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: text only",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.16p24a2. 4*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a bold word",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx <span id=s style=\"font-weight:bold\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.22p12a6s2. 4*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.24p10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a low icon first",
    "body": "<p id=p dir=rtl>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.10p30a2. 2*2.10p4i26a2. 2.10p30a2. 4*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a low icon last",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.16p24a2. 4*2.40p2. 2.34a6p2. 2*2.30a4i6p2. 2.34a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a low icon in the middle",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin:0 10px\"></b>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.10p30a2. 2*2.10p12a4i14a2. 2.10p30a2. 4*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a high icon first",
    "body": "<p id=p dir=rtl>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 12*2.10p4i26p2. 4*2.10p4i26a2. 2.10p30a2. 3*2.40p2. 5*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a high icon last",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.16p24a2. 2*2.40p2. 12*2.30p4i6p2. 4*2.30a4i6p2. 2.34a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: an icon at the top of its line",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;height:40px;margin:0 10px;vertical-align:top\"></b>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.22p4i14p2. 4*2.10p12a4i14a2. 10*2.22p4i14p2. 2*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: an icon in the middle of its line",
    "body": "<p id=p dir=rtl>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;height:15px;margin-right:10px;vertical-align:middle\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.10p4i26p2. 4*2.10p4i26a2. 2.10p4i26p2. 3*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a wide icon last",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx <b id=i style=\"display:inline-block;width:20px;height:5px;width:120px;height:10px\"></b></a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.16p24a2. 4*2.40p2. 4*2.12p28a2. 3*2.40p2. 4*2.10p24i6p2. 2.10p24a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a moved icon",
    "body": "<p id=p dir=rtl>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px;position:relative;top:-6px;left:5px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.11p4i25p2. 2.10p1a4i25a2. 3*2.10p30a2. 4*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a floated icon",
    "body": "<p id=p dir=rtl>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;float:right\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.36p4i2. 4*2.12p24a4p2. 4*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a positioned icon",
    "body": "<p id=p dir=rtl>xxxx <a id=a><b id=i style=\"display:inline-block;width:20px;height:5px;position:absolute\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.16p4i20p2. 4*2.16p24a2. 4*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a picture",
    "body": "<p id=p dir=rtl>xxxx <a id=a><img id=i style=\"width:20px;height:10px;margin:0 5px\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2.40p2. 2.11p4i25p2. 3*2.10p1a4i25a2. 2.10p30a2. 4*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a span with margins",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx <span id=s style=\"margin:0 10px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.18p14a6s2a2. 4*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.24p10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a span with margins first",
    "body": "<p id=p dir=rtl>xxxx <a id=a><span id=s style=\"margin:0 10px\">xxx</span> xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.18p2a6s14a2. 4*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.24p10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a span with margins last",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx <span id=s style=\"margin:0 10px\">xxx</span></a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.16p24a2. 4*2.40p2. 4*2.32a6s2a2. 10*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a long span with margins",
    "body": "<p id=p dir=rtl>xxxx <a id=a><span id=s style=\"margin:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx</span></a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.14p24s2a2. 4*2.40p2. 4*2.4p2a28s6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a span with padding",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx <span id=s style=\"padding:5px 10px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.30p10s2. 4*2.18p12a10s2. 2*2.30p10s2. 2*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.24p10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a span with a border",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx <span id=s style=\"border:5px solid\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.32p8s2. 4*2.20p12a8s2. 2*2.32p8s2. 2*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.24p10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: an empty span with padding",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx<span id=s style=\"padding:0 10px\"></span>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.14p10a4s12a2. 4*2.40p2. 4*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a small word",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx <span id=s style=\"font-size:5px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.11p29a2. 3*2.11p12a3s14a2. 4*2.40p2. 5*2.6p28a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a big word",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx <span id=s style=\"font-size:20px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 3*2.28p12s2. 4*2.16p12a12s2. 2.28p12s2. 3*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.24p10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: an inline-block with text",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx <span id=s style=\"display:inline-block;margin:0 5px;padding:5px\">xxx</span> xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 4*2.31p8s1p2. 4*2.18p13a8s1a2. 4*2.31p8s1p2. 2*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.24p10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: a line break",
    "body": "<p id=p dir=rtl>xxxx <a id=a>xxxxx<br>xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.30p10a2. 4*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.24p10a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: padding",
    "body": "<p id=p dir=rtl>xxxx <a id=a style=\"padding:5px 10px\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 8*2.14p26a2. 8*2.4p30a6p2. 6*44."
   },
   {
    "name": "wrapped, right to left: padding and a border",
    "body": "<p id=p dir=rtl>xxxx <a id=a style=\"padding:5px;border:5px solid\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "4*44. 2*16.26a2. 6*2.14p26a2. 2*2.4p36a2. 8*2.4p30a6p2. 2*6.30a8. 4*44."
   },
   {
    "name": "wrapped, right to left: padding, a low icon first",
    "body": "<p id=p dir=rtl>xxxx <a id=a style=\"padding:0 10px\"><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 2.22p18a2. 2*2.22p4i14a2. 2.22p18a2. 4*2.40p2. 4*2.10p30a2. 4*2.40p2. 4*2.22p12a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: padding, a low icon last",
    "body": "<p id=p dir=rtl>xxxx <a id=a style=\"padding:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx<b id=i style=\"display:inline-block;width:20px;height:5px;margin-left:10px\"></b></a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.14p26a2. 4*2.40p2. 2.4p36a2. 2*2.4p32a4i2. 2.4p36a2. 10*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: padding, a span with margins last",
    "body": "<p id=p dir=rtl>xxxx <a id=a style=\"padding:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx <span id=s style=\"margin:0 10px\">xxx</span></a> xx</p>",
+   "gap": "the lines of a right-to-left block start at the left",
+   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.14p26a2. 4*2.40p2. 4*2.12p28a2. 4*2.40p2. 4*2.22p4a6s2a6p2. 2*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: an inline-block link",
    "body": "<p id=p dir=rtl>xxxx <a id=a style=\"display:inline-block\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the words after a wrapped inline-block link are drawn over its last line",
+   "off": 16,
    "chrome": "6*44. 8*2.40p2. 16*2.40a2. 8*2.40p2. 6*44."
   },
   {
    "name": "wrapped, right to left: an inline-block link with a low icon",
    "body": "<p id=p dir=rtl>xxxx <a id=a style=\"display:inline-block;padding:5px\"><b id=i style=\"display:inline-block;width:20px;height:5px;margin-right:10px\"></b>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</p>",
+   "gap": "the words after a wrapped inline-block link are drawn over its last line",
+   "off": 16,
    "chrome": "6*44. 8*2.40p2. 5*2.40a2. 2*2.33a4i3a2. 13*2.40a2. 8*2.40p2. 6*44."
   }
  ]

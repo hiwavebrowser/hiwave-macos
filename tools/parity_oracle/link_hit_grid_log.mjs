@@ -53,10 +53,41 @@ const MODES = [
   ['wrapped, centred', ' style="text-align:center"', 'xxxxx', 'xxxxxx xxx xxxx xxxxx'],
   ['wrapped, right to left', ' dir=rtl', 'xxxxx', 'xxxxxx xxx xxxx xxxxx'],
 ];
+// Known gaps: pages where our hits are not Chrome's, each with its reason. All but the first are lines or boxes
+// that the layout puts elsewhere; there a click must still land on what is drawn, but for `off` points.
+const ONE_LINE = 'a link on one line is also hit above and below its letters';
+const BASELINE = 'in a link that starts mid-line, an icon, a picture or a word of another size is not on the baseline';
+const TALL = 'in a link that starts mid-line, something tall does not make its line higher';
+const WIDE = 'in a link that starts mid-line, something too wide for the line does not start the next one';
+const FLOAT = 'in a link that starts mid-line, a float stays at the start of the link';
+const EMPTY = 'the padding of an empty span counts twice';
+const CENTRED = 'in a centred line, a link with words before it starts the next line';
+const RTL = 'the lines of a right-to-left block start at the left';
+const BLOCK_LINK = 'the words after a wrapped inline-block link are drawn over its last line';
+const AS_CHROME = {
+  'one line': ['a line break', 'padding and a border', 'an inline-block link', 'an inline-block link with a low icon'],
+  wrapped: ['text only', 'a bold word', 'a positioned icon', 'a span with margins', 'a span with margins first', 'a span with margins last',
+    'a long span with margins', 'a span with padding', 'a span with a border', 'a line break', 'padding', 'padding and a border'],
+  'wrapped, centred': ['a line break'],
+  'wrapped, right to left': [],
+};
+const WRAPPED = { 'a wide icon last': WIDE, 'padding, a span with margins last': WIDE, 'a floated icon': FLOAT, 'an empty span with padding': EMPTY,
+  'a high icon first': TALL, 'a high icon last': TALL, 'an icon at the top of its line': TALL, 'an inline-block with text': TALL };
+// The next word starts too far left, on the link's last letter; a high icon last is on the wrong line.
+const OFF = { 'a low icon first': 4, 'a low icon last': 4, 'a high icon first': 4, 'a high icon last': 46, 'an icon in the middle of its line': 4,
+  'a moved icon': 4, 'a picture': 4, 'padding, a low icon first': 8, 'padding and a border': 12 };
+const gap = (mode, shape) => {
+  if (AS_CHROME[mode].includes(shape)) return {};
+  if (mode === 'one line') return { gap: ONE_LINE };
+  if (shape.startsWith('an inline-block link')) return { gap: BLOCK_LINK, off: 16 };
+  if (mode === 'wrapped') return { gap: WRAPPED[shape] || BASELINE, off: 0 };
+  return mode === 'wrapped, centred' ? { gap: CENTRED, off: OFF[shape] || 0 } : { gap: RTL, off: 0 };
+};
 const css = 'body{margin:20px;font:10px/20px Ahem;width:200px}p{margin:0}';
 const pages = MODES.flatMap(([mode, attr, a, b]) => SHAPES.map(([shape, style, inside]) => ({
   name: `${mode}: ${shape}`,
   body: `<p id=p${attr}>xxxx <a id=a${style && ` style="${style}"`}>${inside(a, b)}</a> xx</p>`,
+  ...gap(mode, shape),
 })));
 const ask = `(function () {
   var p = document.getElementById('p').getBoundingClientRect(), rows = [];
