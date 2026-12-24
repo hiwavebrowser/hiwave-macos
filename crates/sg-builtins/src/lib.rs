@@ -8,6 +8,7 @@
 mod array;
 mod boolean;
 mod error;
+mod fdlibm;
 mod function;
 mod math;
 mod object;
