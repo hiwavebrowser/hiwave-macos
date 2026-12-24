@@ -137,6 +137,12 @@ impl Csp {
         Csp { page: page.clone(), policies: RwLock::new(Arc::new(policies)), scripts: Mutex::default() }
     }
 
+    /// The policies of a document without a response of its own (`about:blank`, `srcdoc`): its creator's as they
+    /// are now, `'self'` included. What either adds later is its own.
+    pub fn inherited(&self) -> Self {
+        Csp { page: self.page.clone(), policies: RwLock::new(self.policies()), scripts: Mutex::default() }
+    }
+
     /// One more policy, from a `<meta http-equiv=Content-Security-Policy>` in the document's head.
     pub fn add_meta(&self, content: &str) {
         let added: Vec<Policy> = content

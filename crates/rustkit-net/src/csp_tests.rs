@@ -202,6 +202,20 @@ fn markup_before_a_meta_is_not_held_to_it() {
     assert_eq!(names, ["script-src"]);
 }
 
+#[test]
+fn an_inherited_policy_is_a_copy() {
+    let parent = csp("http://page.test/", &[("content-security-policy", "script-src 'self' a.test")]);
+    let child = parent.inherited();
+    parent.add_meta("script-src 'none'");
+    let allowed = |csp: &Csp, url: &str| csp.check(FetchDirective::ScriptElem, &u(url), false, &ElementFetch::default()).is_ok();
+    // `'self'` is still the creator's origin, and the creator's later policy is not the child's.
+    assert!(allowed(&child, "http://page.test/s.js") && allowed(&child, "http://a.test/"));
+    assert!(!allowed(&child, "http://b.test/"));
+    child.add_meta("script-src a.test");
+    assert!(!allowed(&child, "http://page.test/s.js") && allowed(&child, "http://a.test/"));
+    assert_eq!((parent.len(), child.len()), (2, 2));
+}
+
 mod loading {
     use super::*;
     use crate::{LoaderConfig, NetError, Request, ResourceLoader};

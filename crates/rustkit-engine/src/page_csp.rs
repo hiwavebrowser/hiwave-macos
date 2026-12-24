@@ -22,7 +22,19 @@ pub(crate) struct PageCsp {
 impl PageCsp {
     /// The policies of `document`, answered from `url` with `headers`. Metas a script adds later join them.
     pub(crate) fn of_response(url: &Url, headers: &http::HeaderMap, document: &Document) -> Self {
-        let csp = Arc::new(Csp::from_headers(url, headers));
+        Self::over(Csp::from_headers(url, headers), document)
+    }
+
+    /// The policies of a `document` that has no response (`about:blank`, `srcdoc`): its creator's, then its metas.
+    /// `url`: the creator's, for a creator without policies.
+    #[allow(dead_code)] // For frames with a document of their own (#2174).
+    pub(crate) fn inherited(creator: &PageCsp, url: &Url, document: &Document) -> Self {
+        let csp = creator.policies.as_ref().map(|csp| csp.inherited());
+        Self::over(csp.unwrap_or_else(|| Csp::from_headers(url, &Default::default())), document)
+    }
+
+    fn over(csp: Csp, document: &Document) -> Self {
+        let csp = Arc::new(csp);
         let mut before = HashMap::new();
         let mut early = Vec::new();
         document.traverse(|node| {
