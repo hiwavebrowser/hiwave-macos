@@ -115,6 +115,97 @@
    "y": 43
   },
   {
+   "name": "a float beside the first line: a span",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float beside the first line: a span in a span",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"\"><span>xx <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span></span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 170,
+   "y": 43
+  },
+  {
+   "name": "a float beside the first line: text, then a span",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"\">xx <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 170,
+   "y": 43
+  },
+  {
+   "name": "a float beside the first line: a long span and more",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span> <i>xx xxx</i> xxxx <span>xxx xxxx xxx</span><b class=t id=t></b></p>",
+   "height": 80,
+   "x": 170,
+   "y": 63
+  },
+  {
+   "name": "a left float beside two lines: a span",
+   "body": "<div style=\"float:left;width:60px;height:40px\"></div><p id=p style=\"\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 170,
+   "y": 43
+  },
+  {
+   "name": "a left float beside two lines: two spans",
+   "body": "<div style=\"float:left;width:60px;height:40px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 80,
+   "x": 120,
+   "y": 63
+  },
+  {
+   "name": "a left float beside two lines: a span in a span and more",
+   "body": "<div style=\"float:left;width:60px;height:40px\"></div><p id=p style=\"\"><span>xx <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span> xxx</span> xx<b class=t id=t></b></p>",
+   "height": 80,
+   "x": 190,
+   "y": 63
+  },
+  {
+   "name": "a float beside the first line, one below it: a span",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"float:left;clear:right;width:100px;height:20px\"></div><p id=p style=\"\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 80,
+   "x": 30,
+   "y": 63
+  },
+  {
+   "name": "a float beside the first line: centred span",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"text-align:center\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 155,
+   "y": 43
+  },
+  {
+   "name": "a float beside the first line: span to the right",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"text-align:right\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 190,
+   "y": 43
+  },
+  {
+   "name": "a float beside the first line: a span that keeps its spaces",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"\"><span style=\"white-space:pre-wrap\">xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a picture in the paragraph: a span round all of it",
+   "body": "<p id=p style=\"\"><b style=\"float:left;width:60px;height:40px\"></b><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 170,
+   "y": 43
+  },
+  {
+   "name": "a picture in the paragraph, in the span",
+   "body": "<p id=p style=\"\"><span><b style=\"float:left;width:60px;height:40px\"></b>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 170,
+   "y": 43
+  },
+  {
    "name": "a float that ends where the line starts: two spans",
    "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:20px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
    "height": 60,

@@ -9,9 +9,8 @@ const ASK: &str = "(function () { var p = document.getElementById('p').getBoundi
     t = document.getElementById('t').getBoundingClientRect(); \
     return [p.height, t.x - p.x, t.y - p.y].map(function (v) { return Math.round(v * 10) / 10; }).join(' '); })()";
 
-/// Not as in Chrome yet: an inline that starts beside a float keeps the narrow width below it too
-/// (100 high here for Chrome's 60). Off this list once it is right.
-const GAPS: &[&str] = &["a float beside the first line: two spans"];
+/// Not as in Chrome yet. Off this list once it is right.
+const GAPS: &[&str] = &[];
 
 fn same_as_chrome(group: &str) {
     use base64::Engine as _;
