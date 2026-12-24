@@ -115,7 +115,7 @@ jobs:
             git checkout -q --detach "$c"
             log="$RUNNER_TEMP/out/$LOG.txt"; read -ra args <<< "$ARGS"; read -ra filter <<< "$FILTER"
             [ -e "$log" ] || printf '##RS run %s job %s\n##RS os %s crate %s\n##RS filter %s\n' "$GITHUB_RUN_ID" "$ID" "$RUNNER_OS" "$CRATE" "$FILTER" | tee "$log"
-            echo "##RS commit $c seed ${seed:-none}" | tee -a "$log"
+            printf '##RS commit %s seed %s\n##RS args %s\n' "$c" "${seed:-none}" "$ARGS" | tee -a "$log"
             t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-run 2>&1 | tee -a "$log"; rc=$?
             echo "##RS build rc=$rc s=$((SECONDS-t0))" | tee -a "$log"
             [ $rc = 0 ] || continue

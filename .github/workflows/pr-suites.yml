@@ -12,10 +12,20 @@ on:
   pull_request_review:
     types: [submitted]
   pull_request:
-    types: [ready_for_review]
+    types: [ready_for_review, synchronize]  # synchronize only ends the older head's run: it starts no job
 
 permissions:
   contents: read
+
+# A new head ends the older one's run at once. A second pass at the same head waits, then repeats the first one's result.
+# Any other review, a stranger's above all, is in a group of its own, where it neither ends nor displaces a run.
+concurrency:
+  group: >-
+    pr-suites-${{ github.event.pull_request.number }}-${{ (github.event_name == 'pull_request'
+    || (startsWith(github.event.review.body, format('R2 PASS @ {0}', github.event.pull_request.head.sha))
+    && !contains(github.event.review.body, 'CURSOR_AUTOMATION') && github.event.review.user.type == 'User'
+    && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association))) && 'head' || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   choose:
@@ -23,12 +33,12 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
       && !github.event.pull_request.draft && github.event.pull_request.state == 'open'
-      && (github.event_name == 'pull_request' || (startsWith(github.event.review.body, 'R2 PASS')
+      && (github.event.action == 'ready_for_review' || (startsWith(github.event.review.body, format('R2 PASS @ {0}', github.event.pull_request.head.sha))
       && !contains(github.event.review.body, 'CURSOR_AUTOMATION') && github.event.review.user.type == 'User'
       && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)))
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: { contents: read, pull-requests: read, checks: read }
+    permissions: { contents: read, pull-requests: read, checks: read, actions: read }
     outputs:
       go: ${{ steps.choose.outputs.go }}
       linux: ${{ steps.choose.outputs.linux }}
@@ -52,8 +62,6 @@ jobs:
   suites:
     needs: choose
     if: needs.choose.outputs.go == 'true' && (needs.choose.outputs.linux != '[]' || needs.choose.outputs.mac != '[]')
-    # A newer head's suites end an older one's. The older head then has no green check, and needs none.
-    concurrency: { group: "pr-suites-${{ github.event.pull_request.number }}", cancel-in-progress: true }
     uses: ./.github/workflows/remote-suites.yml
     with:
       sha: ${{ github.event.pull_request.head.sha }}

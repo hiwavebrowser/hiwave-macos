@@ -13,6 +13,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -85,10 +87,55 @@ def passed_review(reviews, head):
     return bool(said) and not any("FAIL" in s for s in said)
 
 
-def pages(path):
+def pages(path, key=""):
     """A list from GitHub, all pages. No answer ends the job: the check is then missing or red, never green."""
-    out = rs.gh("api", "--paginate", path, "--jq", ".[]|@json" if "check-runs" not in path else ".check_runs[]|@json")
-    return [json.loads(x) for x in out.splitlines()]
+    return [json.loads(x) for x in rs.gh("api", "--paginate", path, "--jq", ".%s[]|@json" % key).splitlines()]
+
+
+def left_out(r):
+    """The tests of this result that Linux could not judge."""
+    return sorted(set(r["unjudged"]) | set(r["absent"]))
+
+
+def green_in(folder, run, head, asked):
+    """{suite id: tests not judged} of the suites of `asked` that this run's logs show green at `head`, whole and with
+    the same arguments; None for one it ran with another result."""
+    out = {}
+    for name, text in rs.read_logs(folder).items():
+        runs = rs.parse(text) if text.startswith("##RS run %s job " % run) else []
+        about = re.search(r"\A.*\n##RS os (\S+) crate (\S+)\n##RS filter *\n", text)
+        for s in asked if about and runs and runs[-1]["commit"] == head else []:
+            said = re.findall(r"(?m)^##RS args (.*)$", text.rpartition("\n##RS commit ")[2])
+            system = "macOS" if s["id"].endswith("@mac") else "Linux"
+            if about.groups() == (system, s["crate"]) and said and {" ".join(x.split()) for x in said} == {s["args"]}:
+                out[s["id"]] = left_out(runs[-1]) if rs.in_words(name, text, run, [r["commit"] for r in runs])[0] else None
+    return out
+
+
+def already_green(head, asked):
+    """{suite id: {run, left}} of the suites somebody ran at this head with remote_suites.py, when the newest such run is
+    green. Neither a status nor a review is believed: the run must be one of develop's own workflow, which only people
+    who can write here can start, and its logs are judged again."""
+    since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 4 * 86400))  # logs are kept for five days
+    runs = [r for r in pages("repos/%s/actions/workflows/%s/runs?event=workflow_dispatch&branch=develop&status=completed"
+                             "&created=%%3E%%3D%s&per_page=100" % (rs.REPO, rs.WORKFLOW, since), "workflow_runs")
+            if " sha=%s " % head in r["display_title"] and r["event"] == "workflow_dispatch" and r["head_branch"] == "develop"
+            and r["head_repository"]["full_name"] == rs.REPO and r["path"].split("@")[0] == ".github/workflows/" + rs.WORKFLOW]
+    out = {}
+    for r in sorted(runs, key=lambda r: r["id"]):
+        with tempfile.TemporaryDirectory() as d:
+            rs.gh("run", "download", str(r["id"]), "-R", rs.REPO, "-p", "log-*", "-D", d, fatal=False)
+            for suite, left in green_in(d, r["id"], head, asked).items():
+                out.pop(suite, None)
+                if left is not None:
+                    out[suite] = {"run": r["id"], "left": left}
+    return out
+
+
+def without(jobs, done):
+    """The jobs less the suites that are done; an engine suite in parts is one suite."""
+    jobs = [dict(j, suites=[s for s in j["suites"] if rs.suite_of(s["id"]) not in done]) for j in jobs]
+    return [j for j in jobs if j["suites"]]
 
 
 def output(**values):
@@ -107,13 +154,18 @@ def choose():
         print("no R2 PASS at %s: nothing to run" % head[:9])
         return output(go="false")
     # Once per head: a second pass or a change out of draft repeats the result. `gh run rerun` is a wish to run again.
-    before = [c for c in pages("repos/%s/commits/%s/check-runs?check_name=%s&filter=all&per_page=100" % (rs.REPO, head, CHECK))
+    before = [c for c in pages("repos/%s/commits/%s/check-runs?check_name=%s&filter=all&per_page=100" % (rs.REPO, head, CHECK),
+                                "check_runs")
               if c["app"]["slug"] == "github-actions" and c["name"] == CHECK and c["conclusion"] in ("success", "failure")]
     if before and e["GITHUB_RUN_ATTEMPT"] == "1":
         last = max(before, key=lambda c: c["started_at"])
         print("already judged at this head: %s %s" % (last["conclusion"], last["html_url"]))
         return output(go="true", linux="[]", mac="[]", plan=json.dumps({"before": last["conclusion"], "url": last["html_url"]}))
     p = read_plan(Path(e["TREE"]), e["BASE_SHA"], head)
+    asked = {rs.suite_of(s["id"]): dict(s, id=rs.suite_of(s["id"])) for j in p["linux"] + p["mac"] for s in j["suites"]}
+    p["done"] = already_green(head, asked.values()) if asked else {}
+    p["crates"] = {n: s["crate"] for n, s in asked.items() if n in p["done"]}
+    p["linux"], p["mac"] = without(p["linux"], p["done"]), without(p["mac"], p["done"])
     print(json.dumps(p, indent=1))
     output(go="true", linux=json.dumps(p.pop("linux")), mac=json.dumps(p.pop("mac")), plan=json.dumps(p))
 
@@ -131,18 +183,23 @@ def verdict(folder, plan, linux, mac, run, head):
         more.append("Only in the full check of develop: css-census's node_tools test (needs Playwright's Chromium).")
     if plan["window"]:
         more.append("Only in the full check of develop: the window tests of %s." % ", ".join(plan["window"]))
-    if not linux and not mac:
+    done = plan.get("done", {})
+    if not linux and not mac and not done:
         return True, "green: no suite needed", more
-    line = rs.judge(folder, linux, mac, run, [head])
-    logs, own, others = rs.read_logs(folder), {}, 0
-    for name, text in sorted(logs.items()):
+    line = rs.judge(folder, linux, mac, run, [head]) if linux or mac else "green nothing left to run"
+    if done:
+        line += " | %d suites were green at this head before" % len(done)
+        more.append("Not run again, green at this head before: %s." % ", ".join("%s (run %s)" % (n, d["run"]) for n, d in sorted(done.items())))
+    left = [(plan["crates"][n], d["left"]) for n, d in done.items()]
+    for _, text in sorted(rs.read_logs(folder).items()):
         crate = re.search(r"(?m)^##RS os \S+ crate (\S+)", text)
-        for r in rs.parse(text)[-1:]:
-            left = sorted(set(r["unjudged"]) | set(r["absent"]))
-            if crate and crate.group(1) in plan["edited"]:
-                own.setdefault(crate.group(1), []).extend(left)
-            else:
-                others += len(left)
+        left += [(crate.group(1) if crate else "", left_out(r)) for r in rs.parse(text)[-1:]]
+    own, others = {}, 0
+    for crate, names in left:
+        if crate in plan["edited"]:
+            own.setdefault(crate, []).extend(names)
+        else:
+            others += len(names)
     count = others + sum(map(len, own.values()))
     if count:
         more.append("Linux cannot judge %d tests of these suites: only the full check of develop does. %d belong to crates "

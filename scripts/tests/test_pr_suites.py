@@ -106,7 +106,7 @@ class Asked(unittest.TestCase):
         env = {"HEAD_REPO": repo, "HEAD_SHA": HEAD, "PR": "1", "GITHUB_RUN_ATTEMPT": attempt, "TREE": "/t", "BASE_SHA": OLD, "GITHUB_OUTPUT": out.name}
         plan = {"linux": [], "mac": [], "edited": [], "later": [], "part": [], "testless": [], "window": [], "node": False}
         with mock.patch.dict(ps.os.environ, env), mock.patch.object(ps, "read_plan", return_value=plan), mock.patch.object(
-                ps, "pages", side_effect=lambda p: checks if "check-runs" in p else [review("R2 PASS @ " + HEAD)]), \
+                ps, "pages", side_effect=lambda p, key="": checks if "check-runs" in p else [review("R2 PASS @ " + HEAD)]), \
                 contextlib.redirect_stdout(io.StringIO()):
             ps.choose()
         return dict(line.split("=", 1) for line in Path(out.name).read_text().splitlines())
@@ -162,6 +162,62 @@ class Verdict(unittest.TestCase):
         self.assertFalse([m for m in more if "other" in m])
 
 
+class Reuse(unittest.TestCase):
+    """A suite somebody ran at this head already is taken from that run's own logs, and only when it is the same one."""
+    ASKED = [{"id": "rustkit-css@linux", "crate": "rustkit-css", "args": ""}]
+
+    def folder(self, *texts):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        for i, text in enumerate(texts):
+            (Path(d.name) / ("log-%d" % i)).mkdir()
+            (Path(d.name) / ("log-%d" % i) / "x.txt").write_text(text)
+        return d.name
+
+    def text(self, *failing, head=HEAD, args="", **more):
+        return log((head, failing), **more).replace("seed none\n", "seed none\n##RS args %s\n" % args)
+
+    def test_only_the_same_suite_whole_and_at_this_head(self):
+        self.assertEqual(ps.green_in(self.folder(self.text()), 777, HEAD, self.ASKED), {"rustkit-css@linux": []})
+        self.assertEqual(ps.green_in(self.folder(self.text("t")), 777, HEAD, self.ASKED), {"rustkit-css@linux": None})
+        for other in (self.text(head=OLD), self.text(filters="one"), self.text(crate="rustkit-dom"), self.text(system="macOS"),
+                      self.text(args="--lib"), self.text(run="1"), log((HEAD, ()))):   # the last is from before the args line
+            self.assertEqual(ps.green_in(self.folder(other), 777, HEAD, self.ASKED), {}, other)
+
+    def already(self, runs, results):
+        with mock.patch.object(ps, "pages", return_value=runs), mock.patch.object(ps.rs, "gh"), \
+                mock.patch.object(ps, "green_in", side_effect=lambda d, run, *a: results[run]):
+            return ps.already_green(HEAD, self.ASKED)
+
+    @staticmethod
+    def run_(n, **other):
+        return dict({"id": n, "display_title": "remote-suites x sha=%s red=" % HEAD, "event": "workflow_dispatch", "head_branch": "develop",
+                     "head_repository": {"full_name": ps.rs.REPO}, "path": ".github/workflows/remote-suites.yml"}, **other)
+
+    def test_the_newest_run_decides(self):
+        s = "rustkit-css@linux"
+        self.assertEqual(self.already([self.run_(2), self.run_(1)], {1: {s: None}, 2: {s: []}}), {s: {"run": 2, "left": []}})
+        self.assertEqual(self.already([self.run_(2), self.run_(1)], {1: {s: []}, 2: {s: None}}), {})
+
+    def test_only_runs_of_develops_own_workflow(self):
+        for other in ({"head_branch": "mine"}, {"event": "push"}, {"path": ".github/workflows/x.yml"},
+                      {"head_repository": {"full_name": "stranger/hiwave-macos"}}, {"display_title": "remote-suites sha=%s red=" % OLD}):
+            self.assertEqual(self.already([self.run_(1, **other)], {1: {"rustkit-css@linux": []}}), {}, other)
+
+    def test_a_done_engine_suite_takes_all_its_parts_along(self):
+        s = select(ENGINE, ["rustkit-engine"])
+        left = ps.without(s["linux"], {"rustkit-engine@linux", "hiwave-mcp@linux"})
+        self.assertEqual([[x["id"] for x in j["suites"]] for j in left], [["parity-capture@linux", "rustkit-engine-tests@linux"]])
+
+    def test_the_verdict_names_what_was_not_run_again(self):
+        plan = dict(Verdict.PLAN, done={"rustkit-css@linux": {"run": 5, "left": ["font"]}}, crates={"rustkit-css@linux": "rustkit-css"})
+        ok, line, more = ps.verdict(self.folder(), plan, [], [], "777", HEAD)
+        self.assertTrue(ok)
+        self.assertIn("1 suites were green at this head before | 1 tests not judged on Linux", line)
+        self.assertIn("- rustkit-css (1): font", more)
+        self.assertTrue([m for m in more if "rustkit-css@linux (run 5)" in m])
+
+
 class Workflow(unittest.TestCase):
     TEXT = (ROOT / ".github" / "workflows" / "pr-suites.yml").read_text()
 
@@ -179,9 +235,15 @@ class Workflow(unittest.TestCase):
             self.assertIn(words, asked)
 
     def test_a_reviews_text_is_never_in_a_command(self):
-        """It is only compared in that one `if`: not in an env, a run line, a name or another expression."""
+        """It is only compared, in that `if` and in the group's name: not in an env, a run line or another expression."""
         asked = re.search(r"(?ms)^    if: >-\n(.*?)^    runs-on", self.TEXT).group(1)
-        self.assertNotIn("event.review", self.TEXT.replace(asked, ""))
+        group = re.search(r"(?ms)^  group: >-\n(.*?)^  cancel", self.TEXT).group(1)
+        self.assertNotIn("event.review", self.TEXT.replace(asked, "").replace(group, ""))
+        for text in asked, group:
+            for body in re.findall(r"\S*review\.body\S*", text):
+                self.assertRegex(body, r"^\(*!?(startsWith|contains)\(")
+            self.assertIn("author_association", text)
+            self.assertIn("'CURSOR_AUTOMATION'", text)
         for run in re.findall(r"(?ms)^ +(?:- )?run: (.*?)(?=^ {0,8}\S|\Z)", self.TEXT):
             self.assertNotIn("${{", run)
 
