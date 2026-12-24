@@ -3081,6 +3081,7 @@ mod tests {
     }
 
     /// [`slow_server`], and whether it has begun an answer yet: what ended before that did not wait for it.
+    /// `delay` has to be under the network's 30 s: a request that times out first ends with no answer too.
     fn slow_server_that_tells(delay: Duration, body: &'static str) -> (String, Arc<std::sync::atomic::AtomicBool>) {
         use std::io::{Read, Write};
         let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3320,7 +3321,7 @@ mod tests {
 
     #[test]
     fn stop_cancels_a_slow_load_without_waiting_for_it() {
-        let (url, answered) = slow_server_that_tells(Duration::from_secs(30), "<p>never</p>");
+        let (url, answered) = slow_server_that_tells(HELD_LIMIT, "<p>never</p>");
         let view = view();
         view.wry_load_url(&url).unwrap();
         assert!(view.is_loading());
@@ -3492,7 +3493,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
 
     #[test]
     fn a_new_load_replaces_the_one_in_progress() {
-        let (slow, answered) = slow_server_that_tells(Duration::from_secs(30), "<title>old</title>");
+        let (slow, answered) = slow_server_that_tells(HELD_LIMIT, "<title>old</title>");
         let fast = slow_server(Duration::ZERO, "<title>new</title>");
         let view = view();
         view.wry_load_url(&slow).unwrap();
