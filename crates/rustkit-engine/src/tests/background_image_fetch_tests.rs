@@ -46,7 +46,7 @@ fn recording_server() -> (u16, Seen) {
 /// [`recording_server`] serving `page`; `/green.svg` and `/blue.svg`
 /// are squares of that color.
 fn recording_server_for(page: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
@@ -207,7 +207,7 @@ document.getElementById('box').setAttribute('class', 'late');
 /// `image/avif`, PNG to any other. Records each request's path and
 /// `Accept`.
 fn negotiating_server(page: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();

@@ -7,7 +7,7 @@ type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
 /// Serve `/page` as `html` (with `doc_headers`), anything else as a
 /// stylesheet, and record each subresource request's path and Referer.
 fn recording_server(html: &str, doc_headers: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();

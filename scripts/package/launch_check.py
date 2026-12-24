@@ -200,14 +200,15 @@ def run(a, results, expect) -> int:
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "USER": os.environ.get("USER", ""),
            "TMPDIR": str(work / "tmp") + "/", "HIWAVE_RUSTKIT_PANEL_PROBE": "#x"}
     (work / "tmp").mkdir()
-    log_path = out / "launch.log"
+    # As from Finder: no output to see, so the app writes its log file.
+    logs = home / "Library/Logs/HiWave"
     t0 = time.time()
-    with open(log_path, "wb") as log:
-        proc = start([str(exe)], env=env, cwd="/", stdout=log, stderr=subprocess.STDOUT)
-    text = lambda: log_path.read_text(errors="replace")
+    proc = start([str(exe)], env=env, cwd="/", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    text = lambda: "".join(p.read_text(errors="replace") for p in sorted(logs.glob("hiwave-*.log")))
     try:
         while time.time() - t0 < 60 and proc.poll() is None and "Chrome: RustKit" not in text():
             time.sleep(0.2)
+        expect("one log file was written under Library/Logs/HiWave", len(list(logs.glob("hiwave-*.log"))) == 1)
         expect("the app started (Chrome: RustKit)", "Chrome: RustKit" in text(), "rc %s" % proc.poll())
         time.sleep(5)
         expect("the app is still running 5 s later", proc.poll() is None)
@@ -247,8 +248,8 @@ def run(a, results, expect) -> int:
         if proc.poll() is None:   # only the pid this script started
             proc.kill()
             proc.wait()
-        if not a.out:
-            print("log: %s" % log_path)
+        (out / "launch.log").write_text(text())
+        print("log: %s" % (out / "launch.log"))
     shutil.rmtree(work / "Applications", ignore_errors=True)
     shutil.rmtree(home, ignore_errors=True)
     failed = [n for n, ok in results if not ok]

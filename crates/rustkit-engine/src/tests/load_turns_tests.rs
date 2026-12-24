@@ -62,7 +62,7 @@ impl Fixture {
 }
 
 pub(crate) fn serve(routes: Vec<(&'static str, Route)>) -> Fixture {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let start = Instant::now();
     let seen = Arc::new(Mutex::new(Vec::new()));
