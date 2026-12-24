@@ -305,6 +305,23 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(sorted(self.requeued()), ["out-w.cmd", "out-w3.cmd", "out-w4.cmd"])
         self.assertEqual((self.tmp / "q/out-w4.cmd").stat().st_mtime, 1000)
 
+    def test_a_stop_right_after_the_lock_is_taken_leaves_no_lock(self):
+        lock, real = self.tmp / "rw.lock", self.smoke.timed_holds
+        for error, rc in ((SystemExit("SIGTERM"), 0), (OSError("a bad marker"), 2)):
+            def timed_holds(*a, **k):
+                if lock.exists():
+                    self.seen = True
+                    raise error
+                return False
+            self.seen, self.smoke.timed_holds = False, timed_holds
+            self.addCleanup(setattr, self.smoke, "timed_holds", real)
+            __import__("shutil").rmtree(self.tmp / "out", ignore_errors=True)
+            __import__("shutil").rmtree(self.tmp / "wt", ignore_errors=True)
+            got, _, build = self.stopped(lambda *a, **k: None)
+            self.assertEqual((self.seen, got, lock.exists()), (True, rc, False))
+            self.assertEqual((self.posts[-1][0], build.exists()), ("failure", False) if rc else ("pending", True))
+        self.assertEqual(sorted(self.requeued()), ["out-w.cmd", "out-w2.cmd"])
+
     def test_a_stop_after_the_checks_began_is_a_failure_as_before(self):
         real, self.smoke.run_window = self.smoke.run_window, lambda *a: (_ for _ in ()).throw(SystemExit("SIGTERM"))
         self.addCleanup(setattr, self.smoke, "run_window", real)

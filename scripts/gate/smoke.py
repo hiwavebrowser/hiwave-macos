@@ -707,7 +707,7 @@ def window(a) -> int:
     me, what = os.getpid(), "smoke-rw #%s" % st["pr"]
     t_wait = time.time()
     until = t_wait + WINDOW_WAIT_S
-    started = False
+    started = locked = False
     try:
         # Shared by default: the checks run beside lane and CI jobs. Emptying the machine first left 18 cores idle for
         # 19 minutes at a time with jobs queued (2026-12-21), and timing rows are report-only here anyway.
@@ -747,13 +747,16 @@ def window(a) -> int:
                 store.lock.mkdir()
             except FileExistsError:   # another window took it first: wait again, it is not the PR's failure
                 continue
+            locked = True
             if not timed_holds(share, me):
                 break
+            locked = False
             store.lock.rmdir()   # a timed run started in between: it goes first
         t0, started = time.time(), True
         try:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
         finally:
+            locked = False
             store.lock.rmdir()
     except Covered as e:
         st["covered"] = st.get("covered", 0) + 1
@@ -779,6 +782,8 @@ def window(a) -> int:
             signal.signal(signal.SIGTERM, old)
         return 0
     finally:
+        if locked:   # taken, and stopped before the checks began
+            store.lock.rmdir()
         unmark(share, "smoke")
 
 
