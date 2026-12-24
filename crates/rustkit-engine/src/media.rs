@@ -1401,6 +1401,8 @@ impl MediaElements {
                     }
                     e.state.paused = true;
                     e.state.ended = true;
+                    // Paused by its end: a seek back does not start it (Chrome 148, ended_then_seek).
+                    e.play.autoplay_tried = true;
                     self.queue(node, "timeupdate");
                     self.queue(node, "pause");
                     self.queue(node, "ended");
@@ -2450,6 +2452,7 @@ impl MediaElements {
             }
             e.state.paused = true;
             e.state.ended = true;
+            e.play.autoplay_tried = true;
             self.queue(node, "timeupdate");
             self.queue(node, "pause");
             self.queue(node, "ended");
