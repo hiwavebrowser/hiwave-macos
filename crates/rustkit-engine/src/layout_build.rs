@@ -1975,6 +1975,12 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             root_box.children.push(body_box);
+            // A positioned `<html>` is the containing block of the absolute boxes that have no
+            // other (CSS 2.1 §10.1), and its `min-height` counts: a footer at its bottom.
+            if let Some(html) = html_style.as_ref().filter(|s| s.position != rustkit_css::Position::Static) {
+                root_box.style.position = rustkit_css::Position::Relative;
+                root_box.style.min_height = html.min_height.clone();
+            }
             // Percentage heights on body resolve against html's height
             // (CSS 2.1 §10.5), which the anonymous root stands in for.
             root_box.root_element_height = Some(

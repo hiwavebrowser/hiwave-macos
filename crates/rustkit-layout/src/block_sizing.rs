@@ -756,7 +756,7 @@ impl LayoutBox {
     }
 
     /// Resolve a `min-height` or `max-height` length against the viewport height.
-    fn resolve_viewport_height_bound(&self, length: &Length, fallback: f32) -> f32 {
+    pub(crate) fn resolve_viewport_height_bound(&self, length: &Length, fallback: f32) -> f32 {
         match *length {
             Length::Px(px) => px,
             Length::Vh(vh) => vh / 100.0 * self.viewport.1,

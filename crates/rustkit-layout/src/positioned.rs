@@ -994,10 +994,14 @@ impl LayoutBox {
     /// a `Dimensions` whose content rect is that padding box, because
     /// `apply_position_offsets_absolute` reads `containing_block.content`.
     pub(crate) fn abspos_containing_block(&self) -> Dimensions {
-        Dimensions {
-            content: self.dimensions.padding_box(),
-            ..Default::default()
+        let mut content = self.dimensions.padding_box();
+        // `<html>`'s own height, where it has one: what overflows it does not make it taller.
+        if self.root_element_height.is_some() {
+            if let Some(height) = self.definite_content_height_for_children(0.0, false) {
+                content.height = height.max(self.resolve_viewport_height_bound(&self.style.min_height, 0.0));
+            }
         }
+        Dimensions { content, ..Default::default() }
     }
 
     /// Re-anchor every absolutely positioned child against this box's FINAL
