@@ -1736,6 +1736,32 @@ mod tests {
         assert!(seen.contains("140,140"), "{seen}");
     }
 
+    /// A swipe goes on past the end of the page and the page grows under it, as a feed that loads
+    /// more does: the next step moves by its own delta, not by all that was swiped at the end.
+    #[test]
+    fn steps_past_the_end_are_not_made_up_for_when_the_page_grows() {
+        let (page, mut frame) = window_page("");
+        let mut window = crate::WindowScroll::default();
+        let end = frame.max_scroll_offset.1;
+        let first = window.step(&mut frame, (10.0, 10.0), (0.0, -end), true, None);
+        send_step(&page, first, -end, true);
+        let mut frame = next_scroll_frame(&page, end);
+        window.reconcile(&mut frame);
+        for i in 0..5 {
+            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), false, None);
+            assert!(!step.moved(), "step {i} is at the end");
+            send_step(&page, step, -50.0, false);
+        }
+        let mut grown = page.eval("document.body.style.height = '8000px'");
+        assert!(wait_recv(&mut grown, Duration::from_secs(5)).unwrap().is_ok());
+        while frame.max_scroll_offset.1 <= end {
+            frame = next_scroll_frame(&page, end);
+        }
+        window.reconcile(&mut frame);
+        window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), false, None);
+        assert_eq!(frame.scroll_offset.1, end + 50.0);
+    }
+
     /// A page that cancels the gesture's first step keeps the gesture: nothing scrolled, so there is
     /// no answer to take over from, however many steps follow.
     #[test]
