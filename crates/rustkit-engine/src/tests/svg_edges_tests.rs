@@ -57,12 +57,13 @@ fn frame(svg: &str) -> Vec<u8> {
 /// What a case may differ by over its edge pixels: the mean, and any one of them.
 ///
 /// Straight edges are Chrome's own numbers, to rounding for a large path. A curve is not: Chrome flattens it
-/// with chords of its own, which moves an edge by up to a quarter of a pixel here and there.
+/// with chords of its own, which moves a small one by up to a quarter of a pixel here and there.
 fn allowed(name: &str) -> (f32, i32) {
     match name {
         "small_word" | "small_word_offset" => (12.0, 75),
         "small_ring_evenodd" | "small_ring_nonzero" => (6.0, 24),
-        "large_ring" => (18.0, 128),
+        // The outline is kept to 1/256 px, so a line that passes through a sample can land on its other side.
+        "large_ring" | "zoom_1_5" => (2.0, 64),
         // Two large paths that share an edge: Chrome keeps both paths' samples until the frame is done, so
         // they add up to a full pixel. Ours are blended one after the other, which leaves up to a quarter.
         "large_shared_edge" => (64.0, 64),
