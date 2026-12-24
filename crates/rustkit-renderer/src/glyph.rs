@@ -569,6 +569,11 @@ pub struct GlyphCache {
     /// The entries handed out before that point at places the glyphs
     /// rasterized after it are written over (see [`resets`](Self::resets)).
     resets: u64,
+    /// A full atlas hands out nothing until [`make_room`](Self::make_room), so the caller can draw
+    /// what it batched first.
+    hold: bool,
+    full: bool,
+    color_full: bool,
 }
 
 /// The largest glyph the atlas takes, in px a side.
@@ -748,6 +753,9 @@ impl GlyphCache {
             color_next_y: 1,
             color_row_height: 0,
             resets: 0,
+            hold: false,
+            full: false,
+            color_full: false,
         })
     }
 
@@ -770,6 +778,48 @@ impl GlyphCache {
         Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
         Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
         self.clear();
+    }
+
+    /// Whether a full atlas waits for [`make_room`](Self::make_room) or starts over by itself.
+    pub(crate) fn hold_when_full(&mut self, hold: bool) {
+        self.hold = hold;
+    }
+
+    /// A glyph found its atlas full while held.
+    pub(crate) fn is_full(&self) -> bool {
+        self.full || self.color_full
+    }
+
+    /// Start over what [`is_full`](Self::is_full) reported.
+    pub(crate) fn make_room(&mut self, queue: &wgpu::Queue) {
+        if std::mem::take(&mut self.full) {
+            self.reset_mask_atlas(queue);
+        }
+        if std::mem::take(&mut self.color_full) {
+            self.reset_color_atlas(queue);
+        }
+    }
+
+    fn reset_mask_atlas(&mut self, queue: &wgpu::Queue) {
+        self.resets += 1;
+        Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
+        self.entries.clear();
+        self.run_entries.clear();
+        // The tint masks live in this atlas too.
+        #[cfg(target_os = "macos")]
+        self.tint_entries.clear();
+        self.next_x = 1;
+        self.next_y = 1;
+        self.row_height = 0;
+    }
+
+    fn reset_color_atlas(&mut self, queue: &wgpu::Queue) {
+        self.resets += 1;
+        Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
+        self.color_entries.clear();
+        self.color_next_x = 1;
+        self.color_next_y = 1;
+        self.color_row_height = 0;
     }
 
     /// How much of the grayscale atlas is handed out: the rows used so far
@@ -1054,13 +1104,12 @@ impl GlyphCache {
             self.color_row_height = 0;
         }
         if self.color_next_y + height > self.atlas_size {
+            if self.hold {
+                self.color_full = true;
+                return None;
+            }
             tracing::warn!("Color glyph atlas full, clearing cache");
-            self.resets += 1;
-            Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
-            self.color_entries.clear();
-            self.color_next_x = 1;
-            self.color_next_y = 1;
-            self.color_row_height = 0;
+            self.reset_color_atlas(queue);
         }
         let x = self.color_next_x;
         let y = self.color_next_y;
@@ -1364,17 +1413,12 @@ impl GlyphCache {
 
         // Check if we've run out of space
         if self.next_y + height > self.atlas_size {
+            if self.hold {
+                self.full = true;
+                return None;
+            }
             tracing::warn!("Glyph atlas full, clearing cache");
-            self.resets += 1;
-            Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
-            self.entries.clear();
-            self.run_entries.clear();
-            // The tint masks live in this atlas too.
-            #[cfg(target_os = "macos")]
-            self.tint_entries.clear();
-            self.next_x = 1;
-            self.next_y = 1;
-            self.row_height = 0;
+            self.reset_mask_atlas(queue);
         }
 
         let x = self.next_x;

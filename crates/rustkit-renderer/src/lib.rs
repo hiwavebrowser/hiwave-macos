@@ -1731,18 +1731,17 @@ impl Renderer {
         }
         // The frame's glyphs do not fit in the atlas. Draw it as before
         // LAT13, a pass at a time with each submitted as it is recorded, so
-        // a pass samples the atlas as it was when it was recorded and only
-        // the text batched together with glyphs from after a reset is
-        // wrong. From an empty atlas, so the frame is the same every time.
-        tracing::warn!(
-            commands = count,
-            "One frame's glyphs do not fit in the glyph atlas: drawn a pass at a time, some of its text may be wrong"
-        );
+        // a pass samples the atlas as it was when it was recorded, and draw
+        // what is batched before the atlas starts over (`draw_in_passes`).
+        // From an empty atlas, so the frame is the same every time.
+        tracing::warn!(commands = count, "One frame's glyphs do not fit in the glyph atlas: drawn a pass at a time");
         self.stats = fresh_stats(self.stats.rebuilds + 1, true);
         self.submits.take();
         self.glyph_cache.start_over(&self.queue);
         self.per_pass = true;
+        self.glyph_cache.hold_when_full(true);
         let drawn = self.execute_once(parts, target);
+        self.glyph_cache.hold_when_full(false);
         self.per_pass = false;
         self.finish_frame(drawn)
     }
@@ -1947,7 +1946,12 @@ impl Renderer {
                 } else if !culled && self.batches_full() && !is_decoration(cmd) {
                     self.flush_mid_stream(target, &layers, &mut cleared)?;
                 }
-                if !culled {
+                if culled {
+                    continue;
+                }
+                if self.per_pass {
+                    self.draw_in_passes(cmd, target, &layers, &mut cleared)?;
+                } else {
                     self.process_command(cmd);
                 }
             }
@@ -2079,6 +2083,98 @@ impl Renderer {
                 Ok(())
             }
         }
+    }
+
+    /// `process_command` for a frame whose glyphs do not fit the atlas: when it finds the atlas
+    /// full, what is batched is drawn, the atlas starts over and the command is drawn again. A run
+    /// larger than the atlas goes a glyph at a time.
+    fn draw_in_passes(
+        &mut self,
+        cmd: &DisplayCommand,
+        base: &wgpu::TextureView,
+        layers: &[(wgpu::TextureView, LayerEffect)],
+        cleared: &mut bool,
+    ) -> Result<(), RendererError> {
+        let fits = self.draw_or_make_room(base, layers, cleared, |r| {
+            r.process_command(cmd);
+            true
+        })?;
+        if fits.is_some() {
+            return Ok(());
+        }
+        if let DisplayCommand::Text { run: Some(run), x, y, color, ascent, undilated, .. } = cmd {
+            let mut one = rustkit_layout::GlyphRun { glyphs: Vec::new(), ..(**run).clone() };
+            let mut held = true;
+            for (glyph, x) in run.glyphs.iter().zip(run.pen_positions(*x)) {
+                one.glyphs.clear();
+                one.glyphs.push(glyph.clone());
+                let ascent = Some(ascent.unwrap_or(run.ascent));
+                let drawn = self.draw_or_make_room(base, layers, cleared, |r| {
+                    r.draw_glyph_run(&one, x, *y, *color, ascent, *undilated)
+                })?;
+                held = drawn != Some(false);
+                if !held {
+                    break;
+                }
+            }
+            if held {
+                return Ok(());
+            }
+        }
+        // Not a run, and larger than the atlas: some of its glyphs may be wrong.
+        self.glyph_cache.hold_when_full(false);
+        self.process_command(cmd);
+        self.glyph_cache.hold_when_full(true);
+        Ok(())
+    }
+
+    /// `draw`, and again from an empty atlas after drawing the batches if it finds the atlas full.
+    /// `None` when it is full then too; the atlas is empty and nothing of `draw` is batched.
+    fn draw_or_make_room(
+        &mut self,
+        base: &wgpu::TextureView,
+        layers: &[(wgpu::TextureView, LayerEffect)],
+        cleared: &mut bool,
+        draw: impl Fn(&mut Self) -> bool,
+    ) -> Result<Option<bool>, RendererError> {
+        for _ in 0..2 {
+            let batched = self.batch_lengths();
+            let drawn = draw(self);
+            if !self.glyph_cache.is_full() {
+                return Ok(Some(drawn));
+            }
+            self.truncate_batches(batched);
+            self.flush_mid_stream(base, layers, cleared)?;
+            self.glyph_cache.make_room(&self.queue);
+        }
+        Ok(None)
+    }
+
+    fn batch_lengths(&self) -> [usize; 9] {
+        [
+            self.color_vertices.len(),
+            self.color_indices.len(),
+            self.texture_vertices.len(),
+            self.texture_indices.len(),
+            self.color_glyph_vertices.len(),
+            self.color_glyph_indices.len(),
+            self.image_vertices.len(),
+            self.image_indices.len(),
+            self.image_runs.len(),
+        ]
+    }
+
+    /// Back to `batch_lengths` before a command that drew text; it adds no image to an open run.
+    fn truncate_batches(&mut self, [cv, ci, tv, ti, gv, gi, iv, ii, runs]: [usize; 9]) {
+        self.color_vertices.truncate(cv);
+        self.color_indices.truncate(ci);
+        self.texture_vertices.truncate(tv);
+        self.texture_indices.truncate(ti);
+        self.color_glyph_vertices.truncate(gv);
+        self.color_glyph_indices.truncate(gi);
+        self.image_vertices.truncate(iv);
+        self.image_indices.truncate(ii);
+        self.image_runs.truncate(runs);
     }
 
     /// `PushOpacity` / `PushFilter`: what is batched belongs under the
@@ -3250,7 +3346,7 @@ impl Renderer {
                 let painted_from_run = run
                     .as_deref()
                     .is_some_and(|run| self.draw_glyph_run(run, *x, *y, *color, *ascent, *undilated));
-                if !painted_from_run {
+                if !painted_from_run && !self.glyph_cache.is_full() {
                     self.draw_text_with_metrics(
                         text,
                         *x,
