@@ -1443,6 +1443,9 @@ mod post_form_referrer_tests;
 #[path = "tests/post_navigation_tests.rs"]
 mod post_navigation_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/as_the_app_tests.rs"]
+mod as_the_app_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/post_onload_requests_tests.rs"]
 mod post_onload_requests_tests;
 #[cfg(all(test, feature = "headless"))]
