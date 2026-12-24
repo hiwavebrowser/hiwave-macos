@@ -1731,6 +1731,29 @@ impl JsRuntime {
         }
     }
 
+    /// Give the entered realm's host object a symbol under each name that no page can come by:
+    /// properties it keys are in no list of keys and reach no proxy trap.
+    pub fn define_private_symbols(&mut self, names: &[&str]) -> Result<(), JsError> {
+        self.realm_gone()?;
+        #[cfg(feature = "boa")]
+        {
+            let host = self.entered_host();
+            for name in names {
+                let name = boa_engine::JsString::from(*name);
+                let symbol = boa_engine::JsSymbol::new_private(Some(name.clone()))
+                    .ok_or_else(|| JsError::ExecutionError("no symbols left".into()))?;
+                host.create_data_property_or_throw(name, symbol, &mut self.context)
+                    .map_err(|e| JsError::ExecutionError(e.to_string()))?;
+            }
+            Ok(())
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = names;
+            Err(JsError::NotInitialized)
+        }
+    }
+
     /// [`reserve_host_slots`](Self::reserve_host_slots) for the object
     /// every realm's host object holds as `shared`: each name is an own
     /// property of it from now on. A name it already has (a later realm
