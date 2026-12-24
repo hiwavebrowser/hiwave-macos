@@ -368,6 +368,31 @@ fn a_border_is_not_overflow_and_a_write_rounds() {
     );
 }
 
+/// A box in a scroller that the stacking context above orders is painted outside the scroller's part of the list, so
+/// moving that part alone would leave the box behind.
+#[test]
+fn a_scroll_moves_the_boxes_ordered_with_the_context_above() {
+    for (what, item) in [
+        ("a flex item with a z-index", "z-index:1"),
+        ("a faded box", "opacity:.5"),
+        ("a box that is a group of its own", "isolation:isolate"),
+        ("a plain box", ""),
+    ] {
+        let page = format!(
+            "<!doctype html><style>body{{margin:0}}#s{{overflow:auto;width:200px;height:100px}}#f{{display:flex;height:400px}}\
+             #i{{width:50px;height:40px;background:red;{item}}}</style><div id=s><div id=f><div id=i></div></div></div>"
+        );
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+        engine.load_html(view, &page).expect("load");
+        engine.execute_script(view, "document.getElementById('s').scrollTop = 30").expect("scroll");
+        let doc = &engine.views[&view];
+        let edits = engine.relayout_stats(view).unwrap().panel_edits;
+        assert_eq!(edits, u32::from(item.is_empty()), "{what}: a plain panel is still moved without a new list");
+        assert_eq!(doc.display_list.as_ref().unwrap().commands, DisplayList::build(doc.layout.as_deref().unwrap()).commands, "{what}");
+    }
+}
+
 /// A group under a scroll fades where it was moved to.
 #[test]
 fn an_opacity_group_moves_with_the_scroll() {
