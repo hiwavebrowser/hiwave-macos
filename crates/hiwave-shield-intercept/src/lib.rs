@@ -567,6 +567,7 @@ mod tests {
             mode: None,
             container: Default::default(),
             image_set: false,
+            blob: None,
             is_replay_proxied: false,
             user_activation: false,
         }
