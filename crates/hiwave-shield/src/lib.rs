@@ -383,6 +383,8 @@ impl Default for AdBlocker {
 #[derive(Debug, Clone, Copy)]
 pub enum ResourceType {
     Document,
+    /// The document of a frame.
+    Subdocument,
     Script,
     Image,
     Stylesheet,
@@ -397,6 +399,7 @@ impl ResourceType {
     fn as_str(&self) -> &'static str {
         match self {
             ResourceType::Document => "document",
+            ResourceType::Subdocument => "subdocument",
             ResourceType::Script => "script",
             ResourceType::Image => "image",
             ResourceType::Stylesheet => "stylesheet",
@@ -514,10 +517,10 @@ mod tests {
         let before = AdBlocker::new();
         let after = AdBlocker::filter_engine(&[("EasyList", LIST)], false);
         let allowed = [
-            ("https://www.google.com/recaptcha/api2/aframe", ResourceType::Other),
-            ("https://www.google.com/recaptcha/api2/anchor?k=1", ResourceType::Other),
+            ("https://www.google.com/recaptcha/api2/aframe", ResourceType::Subdocument),
+            ("https://www.google.com/recaptcha/api2/anchor?k=1", ResourceType::Subdocument),
             ("https://hcaptcha.com/1/api.js", ResourceType::Script),
-            ("https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html", ResourceType::Other),
+            ("https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html", ResourceType::Subdocument),
             ("https://connect.facebook.net/en_US/sdk.js", ResourceType::Script),
             ("https://news.example/app.js", ResourceType::Script),
         ];

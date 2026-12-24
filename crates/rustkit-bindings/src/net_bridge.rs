@@ -45,6 +45,9 @@ pub struct NetRequest {
     /// one), `""` when none: a meta that script inserted applies at once, as in Chrome.
     #[serde(default)]
     pub document_referrer_policy: String,
+    /// fetch()'s `integrity`: what the response must match, `""` for nothing.
+    #[serde(default)]
+    pub integrity: String,
 }
 
 /// The outcome of one request, as the engine hands it back.
@@ -64,6 +67,21 @@ pub enum NetDelivery {
     Error(String),
 }
 
+/// `__rustkit_integrity_allows(metadata, base64 body)`, for web_fetch.js, which takes it off the global: a `blob:`
+/// URL is answered in script, so the engine does not check it. Every realm that runs web_fetch.js needs it.
+pub(crate) fn register_integrity(runtime: &mut JsRuntime) -> Result<(), JsError> {
+    runtime.register_host_function(
+        "__rustkit_integrity_allows",
+        2,
+        Box::new(|args| {
+            let (Some(JsValue::String(metadata)), Some(JsValue::String(body))) = (args.first(), args.get(1)) else {
+                return JsValue::Boolean(false);
+            };
+            JsValue::Boolean(rustkit_common::integrity::check_base64(metadata, body).is_ok())
+        }),
+    )
+}
+
 impl DomBindings {
     /// Install the bridge. Only the engine calls this, and only when it will
     /// drain the queue under a policy.
@@ -75,6 +93,7 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_xhr.js"))?;
+        register_integrity(&mut self.runtime.borrow_mut())?;
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_fetch.js"))?;

@@ -835,3 +835,57 @@ fn a_declared_web_font_is_the_face_the_text_is_measured_in() {
         "file-path @font-face did not reach the shaper: XXXX measured {via_file}px, expected 100"
     );
 }
+
+/// A variable web face is drawn at the weight asked for, held to the range its rule declares.
+/// `VarProbe.ttf`: `w` is 1em wide at wght 400, 1.5em at 900, 0.7em at 100. The widths are
+/// Chrome 148's for one `w` at 20px.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_variable_web_face_is_as_wide_as_the_weight_asked_for() {
+    use base64::Engine as _;
+    const VAR: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/VarProbe.ttf");
+    let src = base64::engine::general_purpose::STANDARD.encode(VAR);
+    let Some(engine) = test_engine() else { return };
+
+    fn width_of_w(b: &LayoutBox) -> Option<f32> {
+        if matches!(&b.box_type, BoxType::Text(t) if t.trim() == "w") {
+            return Some(b.dimensions.content.width);
+        }
+        b.children.iter().find_map(width_of_w)
+    }
+    let mut wrong = Vec::new();
+    for (n, (declared, weight, chrome)) in [
+        ("font-weight: 200 800", 400, 20.0),
+        ("font-weight: 200 800", 450, 21.0),
+        ("font-weight: 200 800", 700, 26.0),
+        ("font-weight: 200 800", 900, 28.0),
+        ("font-weight: 200 800", 100, 16.0),
+        ("font-weight: 800 200", 700, 26.0),
+        ("font-weight: 400", 700, 20.0),
+        ("font-weight: 700", 400, 26.0),
+        ("", 700, 26.0),
+        ("", 100, 14.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let html = format!(
+            r#"<!DOCTYPE html><html><head><style>
+            @font-face {{ font-family: "Var{n}"; src: url(data:font/ttf;base64,{src}); {declared} }}
+            #p {{ font: {weight} 20px "Var{n}"; }}
+            </style></head><body><span id="p">w</span></body></html>"#
+        );
+        let document = Rc::new(Document::parse_html(&html).expect("parse"));
+        let rules: Vec<rustkit_css::FontFaceRule> =
+            engine.extract_stylesheets(&document).iter().flat_map(|s| s.font_face_rules()).collect();
+        engine.load_local_web_fonts_from(None, &rules);
+        engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
+        let mut layout = engine.build_layout_from_document(&document, &[]);
+        layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 600.0), ..Default::default() });
+        let got = width_of_w(&layout).expect("the text box");
+        if (got - chrome).abs() > 0.05 {
+            wrong.push(format!("{declared:?} at {weight}: {got}, Chrome {chrome}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
