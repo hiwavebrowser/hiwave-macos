@@ -185,10 +185,14 @@ impl ContentThread {
                 "stack of {stack_bytes} bytes is below the 16 KiB minimum"
             )));
         }
+        #[cfg(test)]
+        let idle_wait = crate::page_protocol::IDLE_WAIT.get();
         let join = std::thread::Builder::new()
             .name("page".into())
             .stack_size(stack_bytes)
             .spawn(move || {
+                #[cfg(test)]
+                crate::page_protocol::IDLE_WAIT.set(idle_wait);
                 // Half the stack is the native-recursion budget (JSON, parser, proxy chains).
                 rustkit_js::set_thread_native_stack_budget(Some(stack_bytes / 2));
                 let built = (|| -> Result<(), String> {
@@ -577,6 +581,24 @@ mod tests {
         let owner = page.page_thread().expect("boot");
         assert_ne!(owner, caller, "the page ran on the caller");
         let _ = page.poll();
+    }
+
+    /// CH3.A9: a command ends the page thread's idle wait; it does not lie there until the page's next
+    /// timer. The wait is an hour here, so an answer says that the command ended it, however slow the
+    /// machine is. Each is sent as the last is answered, when the thread goes idle.
+    #[test]
+    fn a_command_ends_the_threads_idle_wait() {
+        crate::page_protocol::IDLE_WAIT.set(Some(Duration::from_secs(3_600)));
+        let page = page();
+        crate::page_protocol::IDLE_WAIT.set(None);
+        for n in 0..10 {
+            let mut answer = page.eval(&format!("'answer {n}'"));
+            let answer = wait_recv(&mut answer, Duration::from_secs(60));
+            let answer = answer.unwrap_or_else(|| panic!("command {n} waited for the idle wait to end")).expect("eval");
+            assert!(answer.contains(&format!("answer {n}")), "{answer}");
+            // Past the turn after the answer: the thread waits now.
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
