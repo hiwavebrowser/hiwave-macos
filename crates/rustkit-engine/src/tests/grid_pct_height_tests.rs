@@ -146,27 +146,30 @@ fn nested_percent_grids_cost_a_bounded_share_of_the_page_without_the_second_pass
     assert!(over.is_empty(), "\n{}", over.join("\n"));
 }
 
-/// At every level of 4 levels of `Nest::Grows` and of `Nest::Deep` (four
-/// nested second passes, within the cap) the percentage child fills its row.
+/// At every level of 4 levels of `Nest::Deep` (four nested second passes,
+/// within the cap) the percentage child fills its row, as in Chrome 148 on the
+/// same page: 156 126 96 66. (`Nest::Grows` is not pinned here: Chrome stretches
+/// each `display: grid` percentage child's next grid to its height, 156 152 148
+/// 144, and a stretched auto-height grid item does not stretch its own rows in
+/// RustKit; that is not this change.)
 #[test]
 fn nested_percent_grids_fill_their_rows_at_every_level() {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
-    for nest in [Nest::Grows, Nest::Deep] {
-        engine.load_html(id, &nested_percent_grids(4, nest)).expect("load_html");
-        let heights = engine
-            .execute_script(id, "Array.prototype.map.call(document.querySelectorAll('[style*=\"height:100%\"]'), function (e) { return Math.round(e.getBoundingClientRect().height); }).join(' ')")
-            .expect("script");
-        // Sides 160, 130, 100, 70 from the outside in; each item has 2px padding.
-        assert_eq!(heights, "String(\"156 126 96 66\")", "{nest:?}: heights of the percentage children, outside in");
-    }
+    engine.load_html(id, &nested_percent_grids(4, Nest::Deep)).expect("load_html");
+    let heights = engine
+        .execute_script(id, "Array.prototype.map.call(document.querySelectorAll('[style*=\"height:100%\"]'), function (e) { return Math.round(e.getBoundingClientRect().height); }).join(' ')")
+        .expect("script");
+    // Sides 160, 130, 100, 70 from the outside in; each item has 2px padding.
+    assert_eq!(heights, "String(\"156 126 96 66\")", "heights of the percentage children, outside in");
 }
 
 /// Below the nesting cap (four second passes inside one another) a percentage
 /// child keeps its measured height: at 6 levels of `Nest::Deep` the outer 4
 /// fill their rows (sides 220, 190, 160, 130 less 4px of padding) and the inner
 /// 2 do not (the fifth is the 70px grid inside it; the sixth is its line of
-/// text). A change to the cap changes this test.
+/// text). Chrome 148 fills all six (216 186 156 126 96 66). A change to the
+/// cap changes this test.
 #[test]
 fn percentage_children_below_four_nested_second_passes_keep_their_auto_height() {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
