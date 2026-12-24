@@ -970,6 +970,9 @@ pub struct LayoutBox {
     /// An inline box's own first and last collapsible space, taken from it because of what is
     /// beside it on the line. A box the engine builds alone is given the same edges.
     pub edge_spaces_taken: (bool, bool),
+    /// A text run that starts a line a soft wrap made: its first space is not on it. Set by the
+    /// inline loop around it just before the run is laid out.
+    pub(crate) starts_wrapped_line: bool,
     /// The box is a flex or grid item: it establishes an independent
     /// formatting context whatever its own style says (css-flexbox-1 §3,
     /// css-grid-1 §6), so its auto height encloses its floats. Set by the
@@ -1050,6 +1053,7 @@ impl LayoutBox {
             scrollbar_thumb_hovered: std::cell::Cell::new(false),
             pseudo_animation_key: None,
             edge_spaces_taken: (false, false),
+            starts_wrapped_line: false,
             formatting_root: false,
             text_line_pitch: None,
             hit_overflow: HitOverflowMark::default(),

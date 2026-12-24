@@ -274,6 +274,7 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
         b.children.len().hash(h);
         for c in &b.children {
             c.percent_height_is_auto.hash(h);
+            c.starts_wrapped_line.hash(h);
             c.context_floats.is_some().hash(h);
             roots.push(c.formatting_root);
             *floats |= c.float != Float::None;
@@ -343,6 +344,8 @@ fn classify_every_field(b: &LayoutBox) {
         containing_block_index: _,
         pseudo_animation_key: _,
         edge_spaces_taken: _,
+        // Set on a run by the inline loop before laying it out: `input_fingerprint` hashes it.
+        starts_wrapped_line: _,
         // Written by layout and held in `BoxOutputs`.
         dimensions: _,
         text_lines: _,

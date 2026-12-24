@@ -726,6 +726,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         element_id: _,
         // What the build took from the text, which is compared: also refreshed.
         edge_spaces_taken: _,
+        // Set by the inline loop just before the run is laid out.
+        starts_wrapped_line: _,
         identity,
         link_href,
         focused_caret,

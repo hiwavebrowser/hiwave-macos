@@ -76,22 +76,21 @@ impl LayoutBox {
         self.children.iter_mut().find(|c| shares && c.on_the_line())?.edge_text_mut()
     }
 
-    /// Move an inline that starts a wrapped line left by the space it starts with, so that its
-    /// text stands at the line's edge. Answers how far. One that wraps inside itself loses the
-    /// space from its first line instead.
-    pub(crate) fn hang_line_start_space(&mut self) -> f32 {
-        let space = self.edge_space(false);
-        if space > 0.0 && self.wraps_inside() {
-            let lines = self.edge_text_mut().and_then(|run| run.text_lines.as_mut());
-            if let Some(first) = lines.filter(|l| l.len() > 1).and_then(|l| l.first_mut()).filter(|l| l.text.starts_with(' ')) {
-                first.text = first.text.trim_start_matches(' ').to_string();
-                first.width = (first.width - space).max(0.0);
-            }
-            return 0.0;
+    /// Before this box is laid out: whether it starts a line a soft wrap made. The space its
+    /// first text starts with is then not on the line (`text_on_the_line`).
+    pub(crate) fn set_starts_wrapped_line(&mut self, starts: bool) {
+        let starts = starts && self.edge_space(false) > 0.0;
+        if let Some(run) = self.edge_text_mut() {
+            run.starts_wrapped_line = starts;
         }
-        if space > 0.0 {
-            crate::flex::translate_subtree(self, -space, 0.0);
+    }
+
+    /// `text`, this run's own, as its lines hold it.
+    pub(crate) fn text_on_the_line(&self, text: String) -> String {
+        if self.starts_wrapped_line {
+            text.trim_start_matches(' ').to_string()
+        } else {
+            text
         }
-        space
     }
 }

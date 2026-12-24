@@ -1418,6 +1418,11 @@ impl LayoutBox {
             // (the whole content width when there are none).
             let (mut line_left, mut line_avail) =
                 floats.line_band(cursor_y, empty_line_height, container_width);
+            // What starts a line inside an inline box may start the line of the box around it:
+            // that one's loop has said so.
+            if cursor_x > 0.0 || !matches!(self.box_type, BoxType::Inline) {
+                child.set_starts_wrapped_line(false);
+            }
             let flows_inline = is_inline_block
                 || (child.style.display == rustkit_css::Display::Inline
                     && matches!(
@@ -1524,6 +1529,7 @@ impl LayoutBox {
                     line_width = 0.0;
 
                     // Re-layout at new position
+                    child.set_starts_wrapped_line(true);
                     // The next line may be narrowed by floats too: move down
                     // until the box fits beside them or none remain. A
                     // non-atomic inline splits instead (it keeps the band).
@@ -1550,8 +1556,6 @@ impl LayoutBox {
                                 .or((cb.content.height > 0.0).then_some(cb.content.height)),
                         );
                     }
-                    cursor_x = -child.hang_line_start_space();
-                    line_width = cursor_x;
                 }
 
                 // At the start of a line beside floats, a box too wide for
