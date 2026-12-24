@@ -41,8 +41,18 @@ class SeedCopy(unittest.TestCase):
         os.utime(self.src, (OLD, OLD))
         os.utime(self.dep, (BUILT, BUILT))
 
-    def run_it(self, *args):
-        return subprocess.run(["bash", str(GATE / "seed_copy.sh"), *map(str, args)], capture_output=True, text=True, timeout=60)
+    def run_it(self, *args, **stubs):
+        """`stubs`: a program of that name in front of the real one, as a shell body."""
+        bin_ = self.d / "bin"
+        for name, body in stubs.items():
+            bin_.mkdir(exist_ok=True)
+            (bin_ / name).write_text("#!/bin/bash\n" + body)
+            (bin_ / name).chmod(0o755)
+        return subprocess.run(["bash", str(GATE / "seed_copy.sh"), *map(str, args)], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "PATH": "%s:%s" % (bin_, os.environ["PATH"])})
+
+    def nothing_left(self):
+        self.assertEqual(sorted(p.name for p in self.d.iterdir() if p.name != "bin"), ["seed", "wt"])
 
     def test_every_source_is_newer_than_the_copied_build(self):
         r = self.run_it(self.seed, self.to, self.wt)
@@ -67,8 +77,48 @@ class SeedCopy(unittest.TestCase):
         self.addCleanup(self.dep.chmod, 0o600)
         r = self.run_it(self.seed, self.to, self.wt)
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertEqual(sorted(p.name for p in self.d.iterdir()), ["seed", "wt"])
+        self.nothing_left()
         self.assertEqual(int(self.src.stat().st_mtime), OLD)
+
+    def test_files_that_cannot_be_listed_or_touched_leave_no_target(self):
+        r = self.run_it(self.seed, self.to, self.wt, touch="exit 1\n")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.nothing_left()
+        (self.wt / ".git/index").write_bytes(b"garbage")
+        r = self.run_it(self.seed, self.to, self.wt, touch='exec /usr/bin/touch "$@"\n')
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.nothing_left()
+
+    def test_a_folder_inside_a_checkout_or_outside_any_is_refused(self):
+        for wt in (self.wt / "crates", self.seed, self.d / "none"):
+            r = self.run_it(self.seed, self.to, wt)
+            self.assertEqual(r.returncode, 2, (wt, r.stdout))
+            self.nothing_left()
+
+    def test_a_clone_without_its_files_is_fine_and_touches_none(self):
+        subprocess.run(["git", "clone", "-q", "--no-checkout", str(self.wt), str(self.d / "bare")], check=True, capture_output=True)
+        r = self.run_it(self.seed, self.to, self.d / "bare")
+        self.assertEqual((r.returncode, "0 files" in r.stdout), (0, True), r.stderr)
+        self.assertTrue((self.to / "debug/dep-lib-a").exists())
+
+    def test_a_killed_run_leaves_no_target_and_the_next_one_is_whole(self):
+        r = self.run_it(self.seed, self.to, self.wt, sleep="kill -9 $PPID\n")   # the copy is whole, nothing is touched yet
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(self.to.exists())
+        (self.d / "to.copying/half").write_text("x")
+        r = self.run_it(self.seed, self.to, self.wt, sleep='exec /bin/sleep "$@"\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([p.name for p in self.to.iterdir()], ["debug"])
+        self.assertGreater(self.src.stat().st_mtime, BUILT)
+
+    def test_a_target_that_cannot_be_put_in_place_is_an_error(self):
+        r = self.run_it(self.seed, self.to, self.wt, mv="exit 1\n")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.nothing_left()
+        r = self.run_it(self.seed, self.to, self.wt, mv='exec /bin/mv "$@"\n', sleep='mkdir "%s"\n' % self.to)   # it appears during the run
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertEqual(list(self.to.iterdir()), [])
+        self.assertFalse((self.d / "to.copying").exists())
 
     def test_a_smoke_checks_its_sources_out_after_it_has_copied_a_target(self):
         body = smoke_poll.lane_body("smk-x", "a smoke", "--pr 1", "out", ["a" * 40], "b" * 40, False, source="/repo")
