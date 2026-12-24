@@ -52,7 +52,7 @@ fn wpt_asks_the_proxy_for_every_host() {
                 if let Some(url) = line.to_ascii_lowercase().strip_prefix("x-original-url: ") { original = url.trim().to_owned(); }
             }
             let body = if original.ends_with("/page") {
-                "<script src='http://www1.wpt.invalid/other.js'></script><script>function add_completion_callback(){};globalThis.__hiwaveWptResult='ok'</script>"
+                "<script src='https://www1.wpt.invalid:8444/other.js'></script><script>function add_completion_callback(){};globalThis.__hiwaveWptResult='ok'</script>"
             } else { "" };
             sent.send(original).unwrap();
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
@@ -66,6 +66,6 @@ fn wpt_asks_the_proxy_for_every_host() {
     assert!(result.status.success(), "{:?}", result);
     let asked: Vec<_> = requests.try_iter().collect();
     assert!(asked.iter().any(|url| url == "https://wpt.invalid:8443/page"), "{asked:?}");
-    assert!(asked.iter().any(|url| url == "http://www1.wpt.invalid/other.js"), "{asked:?}");
+    assert!(asked.iter().any(|url| url == "https://www1.wpt.invalid:8444/other.js"), "{asked:?}");
     assert!(!run("http://proxy.invalid:1").status.success(), "a proxy off this machine");
 }
