@@ -192,6 +192,48 @@
    "y": 43
   },
   {
+   "name": "a float beside every line: a span that keeps its spaces",
+   "body": "<div style=\"float:right;width:60px;height:200px\"></div><p id=p style=\"\"><span style=\"white-space:pre-wrap\">xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 80,
+   "x": 30,
+   "y": 63
+  },
+  {
+   "name": "a float beside the first line: a span with double spaces kept",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"\"><span style=\"white-space:pre-wrap\">xxxx xxx xxxxx  xx  xxxxxx xxx xxxx xxxxx  xx  xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 140,
+   "y": 43
+  },
+  {
+   "name": "a float beside two lines: a span with line breaks kept",
+   "body": "<div style=\"float:right;width:60px;height:40px\"></div><p id=p style=\"\"><span style=\"white-space:pre-wrap\">xxxx xxx\n\nxxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx\nxx xx</span><b class=t id=t></b></p>",
+   "height": 120,
+   "x": 50,
+   "y": 103
+  },
+  {
+   "name": "a float beside the first line: a span with only its line breaks kept",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"\"><span style=\"white-space:pre-line\">xx  xx\nxxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 80,
+   "x": 120,
+   "y": 63
+  },
+  {
+   "name": "a float beside the first line: text that keeps its spaces",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"white-space:pre-wrap\">xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx<b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float beside two lines: text with line breaks kept",
+   "body": "<div style=\"float:right;width:60px;height:40px\"></div><p id=p style=\"white-space:pre-wrap\">xxxx xxx\n\nxxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx\nxx xx<b class=t id=t></b></p>",
+   "height": 120,
+   "x": 50,
+   "y": 103
+  },
+  {
    "name": "a picture in the paragraph: a span round all of it",
    "body": "<p id=p style=\"\"><b style=\"float:left;width:60px;height:40px\"></b><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
    "height": 60,

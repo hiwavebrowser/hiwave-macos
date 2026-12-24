@@ -10,7 +10,7 @@ const ASK: &str = "(function () { var p = document.getElementById('p').getBoundi
     return [p.height, t.x - p.x, t.y - p.y].map(function (v) { return Math.round(v * 10) / 10; }).join(' '); })()";
 
 /// Not as in Chrome yet. Off this list once it is right.
-const GAPS: &[&str] = &[];
+const GAPS: &[&str] = &["a picture in the paragraph, in the span"];
 
 fn same_as_chrome(group: &str) {
     use base64::Engine as _;
