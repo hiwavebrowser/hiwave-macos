@@ -1157,7 +1157,7 @@ mod tests {
                 // Many of them, with nothing left to spend.
                 masks.begin_frame();
                 masks.saved = 0;
-                (0..200).for_each(|i| drop(masks.mask(&specks(long, across, i), PLAIN, VIEW)));
+                (1..=200).for_each(|i| drop(masks.mask(&specks(long, across, i), PLAIN, VIEW)));
                 assert_eq!(masks.work.rasterized, 200);
                 let Work { steps, spent, .. } = masks.work;
                 assert!(steps <= 200 * most && steps <= spent, "{long} px, across {across}: {steps} for {spent} units");
