@@ -5,7 +5,8 @@
 
 For the tests that stayed red when they ran again by themselves (flaky.rerun_on_tip): the last tip whose run had that suite green is
 the good end, the tip of this run the bad one, and only those tests run on the merges in between, by halves. A test counts as failing at a
-commit when it fails there once in RUNS runs, as good when it passes them all or is not there yet. Before a merge is named, it and the
+commit when it fails there once, as good when it passes every run or is not there yet: RUNS runs, more for one that passed some of
+its reruns (runs_for), so that a broken commit passes for good once in a hundred times at most. Before a merge is named, it and the
 commit before it are tried once more. No merge is named when the test fails at the good end too, when the second try says otherwise,
 when what lies between does not build, or when SEARCH_S is over: then the merges that are left are listed.
 Result: "search" in the run's tip.json, its report, the `tip-gate` status and a line per test in $GATE_STATE_DIR/red.log. It reverts nothing.
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import re
 import sys
 import time
@@ -29,7 +31,7 @@ import stages  # noqa: E402
 import tip  # noqa: E402
 from store import Store  # noqa: E402
 
-RUNS = 5            # a test that fails only sometimes still has to show it
+RUNS, RUNS_MAX = 5, 40
 SEARCH_S = 45 * 60  # the lanes are closed while this runs
 OK, BAD, NO_BUILD = "ok", "fails", "does not build"
 
@@ -84,10 +86,18 @@ def named(wt, sha: str) -> str:
     return "#%s %s" % (m[1], (body.strip().splitlines() or [subj])[0][:80]) if m else "%s %s" % (sha[:9], subj[:80])
 
 
+def runs_for(passed: int, of: int) -> int:
+    """How often a test must pass at a commit before the commit counts as good: one that failed `of - passed` of `of` reruns at the
+    tip shows its failure in that many runs with 99 %."""
+    if not 0 < passed < of:
+        return RUNS
+    return min(RUNS_MAX, max(RUNS, math.ceil(math.log(0.01) / math.log(passed / of))))
+
+
 class Probe:
     """The failed tests of one suite at a commit: {test: OK or BAD}, or NO_BUILD for all."""
 
-    def __init__(self, ctx, suite: str, tests: list, until: float):
+    def __init__(self, ctx, suite: str, tests: dict, until: float):   # tests: {name: how many runs it needs}
         self.ctx, self.suite, self.tests, self.until, self.seen, self.n = ctx, suite, tests, until, {}, 0
         self.args = flaky.flags_only(next(a for n, a, _ in stages.SUITES if n == suite)) + " --no-fail-fast"
 
@@ -107,17 +117,24 @@ class Probe:
         if self.cargo(self.args + " --no-run")[0]:
             return dict.fromkeys(self.tests, NO_BUILD)
         out = dict.fromkeys(self.tests, OK)
-        for _ in range(RUNS):
-            left = [t for t in self.tests if out[t] == OK]
+        for i in range(max(self.tests.values())):
+            left = [t for t, runs in self.tests.items() if out[t] == OK and runs > i]
             if not left:
                 break
-            rc, text = self.cargo("%s -- --exact %s" % (self.args, " ".join(left)))
-            failed = parse.failed_tests(text)
-            crash = rc and not failed   # a program that ends in the middle: whatever has no `ok` may have done it
-            for t in left:
-                if t in failed or (crash and not parse.named_ok(text, t)):
-                    out[t] = BAD
+            for t in self.fail(left):
+                out[t] = BAD
         return out
+
+    def fail(self, tests: list) -> list:
+        """Those of `tests` that fail in one run. A program that ends in the middle: whatever has no `ok` may have done it, or was only
+        in the same program, or is not there yet: each of them runs by itself then."""
+        rc, text = self.cargo("%s -- --exact %s" % (self.args, " ".join(tests)))
+        failed = parse.failed_tests(text)
+        bad = [t for t in tests if t in failed]
+        if rc and (not failed or parse.cut_short(text)):
+            open_ = [t for t in tests if t not in bad and not parse.named_ok(text, t)]
+            bad += open_ if len(tests) == 1 else [t for t in open_ if self.fail([t])]
+        return bad
 
     def at(self, sha: str, again: bool = False) -> dict:
         if again or sha not in self.seen:
@@ -131,7 +148,8 @@ def search(ctx, store, info: dict, until: float) -> dict:
     out, wt = {}, ctx.wt
     for suite in info["red"]:
         passed = (tip.again(ctx.dir, suite), json.loads((ctx.dir / "logs" / (suite + ".again.json")).read_text())) if tip.again(ctx.dir, suite) else None
-        tests = [t for t, n in passed[1]["passed"].items() if n < passed[1]["runs"]] if passed else []
+        tests = {t: runs_for(n, passed[1]["runs"]) for t, n in passed[1]["passed"].items() if n < passed[1]["runs"]} if passed else {}
+        sometimes = [t for t in tests if passed[1]["passed"][t]]
         good = last_good(store, wt, info["number"], suite, info["head"]) if tests else None
         if not good:
             continue
@@ -152,7 +170,7 @@ def search(ctx, store, info: dict, until: float) -> dict:
                         i, why = None, "a second try said otherwise: it fails only sometimes"
                 except TimeUp:
                     i, why = None, "the time was up before the second try"
-            res[t] = {"good": good[0], "good_run": good[1], **({"found": named(wt, line[i]), "sha": line[i]} if i is not None else
+            res[t] = {"good": good[0], "good_run": good[1], **({"found": named(wt, line[i]), "sha": line[i], **({"sometimes": True} if t in sometimes else {})} if i is not None else
                                                                {"why": why, "left": [named(wt, s) for s in line[lo + 1:hi + 1]]})}
         out[suite] = res
     return out
@@ -160,7 +178,7 @@ def search(ctx, store, info: dict, until: float) -> dict:
 
 def words(found: dict) -> list[str]:
     """One line per red test, for the report and red.log."""
-    return ["%s %s: %s" % (suite, t, "since %s" % r["found"] if "found" in r else
+    return ["%s %s: %s" % (suite, t, "%ssince %s" % ("fails only sometimes, probably " if r.get("sometimes") else "", r["found"]) if "found" in r else
                            "no merge named, %s; %d left since %s (run %d)" % (r["why"], len(r["left"]), r["good"][:9], r["good_run"]))
             for suite, res in found.items() for t, r in res.items()]
 
@@ -187,19 +205,23 @@ def main(argv=None) -> int:
             tip.say("no search: another tip run holds the checkout")
             return 1
         ctx = runner.Ctx(config.load(store.config(number)), store, rd)
-        found = search(ctx, store, info, time.time() + SEARCH_S)
-    info["search"] = found
+        broke = ""
+        try:
+            found = search(ctx, store, info, time.time() + SEARCH_S)
+        except Exception as e:  # noqa: BLE001 - the run's own result stands; that nobody looked must show
+            found, broke = {}, "the search broke: %s: %s" % (type(e).__name__, str(e)[:200])
+    info["search"], info["search_broke"] = found, broke
     (rd / "tip.json").write_text(json.dumps(info, indent=1))
     text = tip.report(rd, ctx.wt, info, info["solo"])
     (rd / "report.md").write_text(text)
     (tip.state_dir() / "tip-latest.md").write_text(text)
-    said = words(found)
+    said = words(found) + ([broke] if broke else [])
     print("\n".join(said))
     with open(tip.state_dir() / "red.log", "a") as f:
         f.writelines("%s TIP %d %s\n" % (time.strftime("%F %T"), number, w) for w in said)
     prs = sorted({r["found"].split()[0] for res in found.values() for r in res.values() if "found" in r})
     if "--no-post" not in argv:
-        tip.post_status(info["head"], "failure", "RED: %s; %s" % (", ".join(info["red"]), "since " + ", ".join(prs) if prs else "no merge named"))
+        tip.post_status(info["head"], "failure", "RED: %s; %s" % (", ".join(info["red"]), "since " + ", ".join(prs) if prs else "the search broke" if broke else "no merge named"))
     return 0
 
 
