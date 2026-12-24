@@ -35,9 +35,13 @@ impl LayoutBox {
         if kept || !(if end { text.ends_with(' ') } else { text.starts_with(' ') }) {
             return 0.0;
         }
-        let (size, s) = (run.font_size_px(), &run.style);
+        run.width_of(" ")
+    }
+
+    fn width_of(&self, text: &str) -> f32 {
+        let (size, s) = (self.font_size_px(), &self.style);
         let (letter, word) = style_spacing_px(s, size);
-        measure_text_with_spacing(" ", &s.font_family, size, s.font_weight, s.font_style, letter, word).width
+        measure_text_with_spacing(text, &s.font_family, size, s.font_weight, s.font_style, letter, word).width
     }
 
     fn wraps_inside(&self) -> bool {
@@ -45,16 +49,46 @@ impl LayoutBox {
     }
 
     /// The space at the end of a line holding `boxes`: it hangs, `text-align` does not count it.
-    /// An inline that wraps ends its line inside itself.
+    /// An inline that wraps ends its line inside itself. A line the space did not fit on was
+    /// closed without all of it: only what the line's width still holds is answered.
     pub(crate) fn line_end_space(boxes: &[LayoutBox]) -> f32 {
         let last = boxes.iter().rev().find(|b| b.on_the_line());
-        last.filter(|b| !(matches!(b.box_type, BoxType::Inline) && b.wraps_inside())).map_or(0.0, |b| b.edge_space(true))
+        let Some(last) = last.filter(|b| !(matches!(b.box_type, BoxType::Inline) && b.wraps_inside())) else {
+            return 0.0;
+        };
+        let space = last.edge_space(true);
+        let Some(run) = last.edge_text(true).filter(|_| space > 0.0) else {
+            return 0.0;
+        };
+        let (text, width) = match (&run.box_type, run.text_lines.as_ref().and_then(|lines| lines.last())) {
+            (_, Some(line)) => (line.text.as_str(), line.width),
+            (BoxType::Text(text), None) => (text.as_str(), run.dimensions.content.width),
+            _ => return 0.0,
+        };
+        (width - run.width_of(text.trim_end_matches(' '))).clamp(0.0, space)
+    }
+
+    fn edge_text_mut(&mut self) -> Option<&mut LayoutBox> {
+        if matches!(self.box_type, BoxType::Text(_)) {
+            return Some(self);
+        }
+        let shares = matches!(self.box_type, BoxType::Inline) && self.style.display == rustkit_css::Display::Inline;
+        self.children.iter_mut().find(|c| shares && c.on_the_line())?.edge_text_mut()
     }
 
     /// Move an inline that starts a wrapped line left by the space it starts with, so that its
-    /// text stands at the line's edge. Answers how far.
+    /// text stands at the line's edge. Answers how far. One that wraps inside itself loses the
+    /// space from its first line instead.
     pub(crate) fn hang_line_start_space(&mut self) -> f32 {
-        let space = if self.wraps_inside() { 0.0 } else { self.edge_space(false) };
+        let space = self.edge_space(false);
+        if space > 0.0 && self.wraps_inside() {
+            let lines = self.edge_text_mut().and_then(|run| run.text_lines.as_mut());
+            if let Some(first) = lines.filter(|l| l.len() > 1).and_then(|l| l.first_mut()).filter(|l| l.text.starts_with(' ')) {
+                first.text = first.text.trim_start_matches(' ').to_string();
+                first.width = (first.width - space).max(0.0);
+            }
+            return 0.0;
+        }
         if space > 0.0 {
             crate::flex::translate_subtree(self, -space, 0.0);
         }

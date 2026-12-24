@@ -1500,6 +1500,7 @@ impl LayoutBox {
                 // split across the lines (INLINE-MID-LINE).
                 if container_allows_wrap
                     && cursor_x > 0.0
+                    && cursor_x + child_width > line_avail
                     && cursor_x + child_width - child.edge_space(true) > line_avail
                     && child.inline_flow_end.is_none()
                 {
@@ -1977,7 +1978,10 @@ impl LayoutBox {
         let aligned = Self::align_wrapped_inline_records(&mut self.children, &records, text_align);
         for (r, (start, end, width, (_, band_width))) in lines.into_iter().enumerate() {
             if !aligned[r] {
-                let hanging = Self::line_end_space(&self.children[start..end]);
+                let hanging = match text_align {
+                    TextAlign::Right | TextAlign::Center => Self::line_end_space(&self.children[start..end]),
+                    TextAlign::Left | TextAlign::Justify => 0.0,
+                };
                 Self::apply_text_align_offset(
                     &mut self.children[start..end],
                     width - hanging,

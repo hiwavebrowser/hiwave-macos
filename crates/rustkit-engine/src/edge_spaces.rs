@@ -198,17 +198,19 @@ fn raw_edges(b: &LayoutBox) -> (bool, bool, bool, bool) {
 }
 
 /// Give `fresh`, an element built alone, the edges `kept`, its box in a tree, was given by the
-/// boxes around it. `false`: its own edges are not what they were, so the spaces of its
-/// neighbours may change too and only a full build can tell.
-pub(crate) fn settle_as(fresh: &mut LayoutBox, kept: &LayoutBox) -> bool {
+/// boxes around it. Answers the inline boxes that are dropped, as `settle` does. `None`: its own
+/// edges are not what they were, so the spaces of its neighbours may change too and only a full
+/// build can tell.
+pub(crate) fn settle_as(fresh: &mut LayoutBox, kept: &LayoutBox) -> Option<Vec<LayoutBox>> {
+    let mut dropped = Vec::new();
     match (shares_lines(fresh), shares_lines(kept)) {
-        (false, false) => return true,
+        (false, false) => return Some(dropped),
         (true, true) => {}
-        _ => return false,
+        _ => return None,
     }
     let (f, k) = (raw_edges(fresh), raw_edges(kept));
     if (f.0, f.1) != (k.0, k.1) || (!f.1 && (f.2, f.3) != (k.2, k.3)) {
-        return false;
+        return None;
     }
     let mut went = false;
     if kept.edge_spaces_taken.0 {
@@ -218,13 +220,17 @@ pub(crate) fn settle_as(fresh: &mut LayoutBox, kept: &LayoutBox) -> bool {
         went |= trim(fresh, false).1;
     }
     if went {
-        drop_emptied(&mut fresh.children, &mut Vec::new());
+        drop_emptied(&mut fresh.children, &mut dropped);
     }
-    true
+    Some(dropped)
 }
 
 /// `settle_as` for each of `roots` in builds of a pointer restyle, whose boxes are in `laid`.
-pub(crate) fn settle_builds_as(builds: &mut [HashMap<usize, LayoutBox>], roots: &[usize], laid: &LayoutBox) {
+/// Answers each root of the last build with the inline boxes it dropped.
+pub(crate) fn settle_builds_as(
+    builds: &mut [HashMap<usize, LayoutBox>], roots: &[usize], laid: &LayoutBox,
+) -> Vec<(usize, Vec<LayoutBox>)> {
+    let mut dropped = Vec::new();
     let has_edge_space = |b: &LayoutBox| {
         shares_lines(b)
             && [first_on_the_line(&b.children), last_on_the_line(&b.children)].contains(&Some(Beside::Open))
@@ -235,11 +241,16 @@ pub(crate) fn settle_builds_as(builds: &mut [HashMap<usize, LayoutBox>], roots: 
             continue;
         }
         if let Some(kept) = box_of_node(laid, *root) {
+            let mut gone = Vec::new();
             for fresh in builds.iter_mut().filter_map(|build| build.get_mut(root)) {
-                settle_as(fresh, kept);
+                gone = settle_as(fresh, kept).unwrap_or_default();
+            }
+            if !gone.is_empty() {
+                dropped.push((*root, gone));
             }
         }
     }
+    dropped
 }
 
 /// Whether a box moved onto or off the line of its parent.

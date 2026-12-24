@@ -1123,7 +1123,9 @@ impl Engine {
             if let (Some(fresh), Some(path)) = (found.get_mut(root), baseline_paths.get(root)) {
                 let kept = box_at(baseline, path);
                 // Edges that differ show below, as boxes that are not built alike.
-                edge_spaces::settle_as(fresh, kept);
+                for gone in &edge_spaces::settle_as(fresh, kept).unwrap_or_default() {
+                    view.lay.note_boxless_style(gone, Some(&fresh.style), false, false);
+                }
                 adopt_build_ids(fresh, kept);
             }
         }
@@ -1579,8 +1581,13 @@ impl Engine {
             return Ok(false);
         };
         // The laid-out box was given its edges by the boxes around it.
-        edge_spaces::settle_builds_as(&mut built, &roots, &laid);
+        let dropped = edge_spaces::settle_builds_as(&mut built, &roots, &laid);
         let (was, is) = (&built[0], &built[1]);
+        for (root, gone) in &dropped {
+            for gone in gone {
+                view.lay.note_boxless_style(gone, Some(&is[root].style), false, false);
+            }
+        }
         // A root with no box of its own in either build (`display: none`,
         // a sibling the reach took in) has nothing laid out to patch.
         let boxed: Vec<usize> = roots
