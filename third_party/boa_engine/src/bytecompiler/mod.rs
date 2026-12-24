@@ -2807,7 +2807,16 @@ impl<'ctx> ByteCompiler<'ctx> {
 
                     let value = self.register_allocator.alloc();
                     self.emit_binding_access(BindingAccessOpcode::GetName, &index, &value);
-                    match self.variable_scope.set_mutable_binding_var(name.clone()) {
+                    // HIWAVE PATCH (block-function-hoisting): `set_mutable_binding_var` looks only in function
+                    // scopes, and the body's own scope (see `FunctionCompiler::compile`) is not one.
+                    let in_body = (!self.variable_scope.is_function())
+                        .then(|| self.variable_scope.get_binding_reference(&name))
+                        .flatten();
+                    let target = match in_body {
+                        Some(binding) => Ok(binding),
+                        None => self.variable_scope.set_mutable_binding_var(name.clone()),
+                    };
+                    match target {
                         Ok(binding) => {
                             let index = self.get_binding(&binding);
                             self.emit_binding_access(BindingAccessOpcode::SetName, &index, &value);

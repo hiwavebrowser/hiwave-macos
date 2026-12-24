@@ -37,6 +37,9 @@ pub(crate) fn auto_width_shrinks_to_fit(position: Position, offsets: &PositionOf
 /// apart on a relative unit.
 pub(crate) fn shrink_to_fit_content_width(layout_box: &LayoutBox, available: f32) -> f32 {
     let padding_border = crate::grid::horizontal_padding_border(&layout_box.style);
+    // The two widths are asked one after the other: one pass, so a table measures its columns
+    // once for the two.
+    let _pass = crate::table::MeasuringPass::enter();
     // No `.max(0.0)` on the floor, deliberately: `available` is non-negative
     // at every call site, so `.max(available)` already dominates a negative
     // preferred minimum and a clamp here could never change an answer. It was
@@ -124,11 +127,26 @@ impl LayoutBox {
         let total_margin_border_padding =
             margin_left + margin_right + border_left + border_right + padding_left + padding_right;
 
+        // The room for the content: the containing block, less the insets an out-of-flow box
+        // specifies (CSS 2.1 §10.3.7), less this box's own edges.
+        let out_of_flow = matches!(self.position, Position::Absolute | Position::Fixed);
+        let insets = if out_of_flow {
+            let offsets = self.resolved_offsets(containing_block);
+            match (offsets.left, offsets.right, self.abspos_cb_hint) {
+                // At its static position the room ends at the containing block's far edge
+                // (Chrome 148). `containing_block` is then the stand-in at that position.
+                (None, None, Some(cb)) => (containing_block.content.x - cb.x).max(0.0),
+                (left, right, _) => left.unwrap_or(0.0) + right.unwrap_or(0.0),
+            }
+        } else {
+            0.0
+        };
+        let available =
+            (containing_block.content.width - insets - total_margin_border_padding).max(0.0);
+
         // Calculate content width
         let content_width = match style.width {
             Length::Auto => {
-                let available =
-                    (containing_block.content.width - total_margin_border_padding).max(0.0);
                 if style.width_max_content {
                     // css-sizing-3 §3.1: `width: max-content` is the box's own max-content size, not
                     // the container's and not clamped to it (CB3c). The estimator returns a
@@ -147,6 +165,15 @@ impl LayoutBox {
                     // aspect-ratio:2` is 200 wide in Chrome 148, and a ratio
                     // of 10 is 1000 wide in a 600px parent (not clamped).
                     width
+                } else if out_of_flow
+                    && !style.display.is_table()
+                    && !auto_width_shrinks_to_fit(self.position, &self.resolved_offsets(containing_block))
+                {
+                    // Between two insets any box fills, a `<button>` too (CSS 2.1 §10.3.7).
+                    match self.control_alignment_in_insets() {
+                        (Some(_), _) => shrink_to_fit_content_width(self, available),
+                        _ => available,
+                    }
                 } else if style.display.is_atomic_inline() {
                     // CSS2 §10.3.9: an atomic inline (inline-block/-flex/
                     // -grid) with width:auto shrinks to fit —
@@ -174,11 +201,6 @@ impl LayoutBox {
                     // uses to decide the very same stretch-vs-solve question —
                     // so the two cannot disagree about whether an offset was
                     // specified.
-                    //
-                    // Known limit, stated rather than hidden: for `position:
-                    // fixed` the containing block is the viewport, and this
-                    // function is handed the flow parent. That only matters
-                    // when it clamps, i.e. when max-content exceeds `available`.
                     shrink_to_fit_content_width(self, available)
                 } else if self.float != Float::None || self.style.display.is_table() {
                     // CSS 2.1 §10.3.5: a float with width:auto shrinks to
@@ -206,11 +228,7 @@ impl LayoutBox {
             // max(min-content, available)), the shrink-to-fit width, in
             // every context; unlike `auto` it never fills a block. The
             // `_` arm below read it as 0 (`Length::to_px`).
-            Length::FitContent => {
-                let available =
-                    (containing_block.content.width - total_margin_border_padding).max(0.0);
-                shrink_to_fit_content_width(self, available)
-            }
+            Length::FitContent => shrink_to_fit_content_width(self, available),
             _ => {
                 let specified_width =
                     self.length_to_px(&style.width, containing_block.content.width);
@@ -250,11 +268,11 @@ impl LayoutBox {
         // width or a min/max-width clamp — `margin: 0 auto` centers them.
         // Auto margins resolved to 0.0 above, so free space is computed
         // against the non-auto sides only.
-        // Floats are excluded: their auto margins are used as 0 (§10.3.5).
-        let margin_left_auto =
-            matches!(style.margin_left, Length::Auto) && self.float == Float::None;
-        let margin_right_auto =
-            matches!(style.margin_right, Length::Auto) && self.float == Float::None;
+        // Floats are excluded: their auto margins are used as 0 (§10.3.5). So are out-of-flow
+        // boxes: `apply_position_offsets_absolute` solves theirs between the insets.
+        let centred = self.float == Float::None && !out_of_flow;
+        let margin_left_auto = matches!(style.margin_left, Length::Auto) && centred;
+        let margin_right_auto = matches!(style.margin_right, Length::Auto) && centred;
         let (margin_left, margin_right) = if margin_left_auto || margin_right_auto {
             let free_space = containing_block.content.width
                 - content_width
@@ -383,7 +401,9 @@ impl LayoutBox {
                 || !matches!(self.position, Position::Absolute | Position::Fixed)
                 || (matches!(self.style.height, Length::Auto) && {
                     let offsets = self.resolved_offsets(containing_block);
-                    offsets.top.is_none() || offsets.bottom.is_none()
+                    offsets.top.is_none()
+                        || offsets.bottom.is_none()
+                        || self.control_alignment_in_insets().1.is_some()
                 }));
         for child in &mut self.children {
             child.percent_height_is_auto = content_sized
@@ -398,7 +418,7 @@ impl LayoutBox {
             && match &self.style.height {
                 Length::Percent(_) => true,
                 Length::Calc(sum) => sum.percent != 0.0,
-                l @ (Length::Min(_) | Length::Max(_) | Length::Clamp(_)) => {
+                l @ (Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)) => {
                     crate::flex::has_percentage(l)
                 }
                 _ => false,
@@ -442,7 +462,7 @@ impl LayoutBox {
             Length::Rem(rem) => rem * rustkit_css::root_font_px(),
             // `min()`, `max()` and `clamp()` are definite on the same terms
             // as `calc()`: a base is needed only for a percentage inside.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)
                 if !crate::flex::has_percentage(&self.style.height)
                     || base_is_definite
                     || containing_block_height > 0.0 =>
@@ -511,7 +531,7 @@ impl LayoutBox {
             | Length::Calc(_)
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_)
+            | Length::Clamp(_) | Length::Round(_)
                 if percent_is_auto =>
             {
                 let padding_border_width = self.dimensions.padding.left
@@ -591,7 +611,7 @@ impl LayoutBox {
             // `clamp(10rem, calc(60vh - 10rem), 40vh)` stayed 0 tall). A
             // percentage against a content-sized parent took the
             // `percent_is_auto` arm above already.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_) => {
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => {
                 let reference_height = match percent_base {
                     Some(h) => Some(h),
                     None if !crate::flex::has_percentage(&self.style.height) => Some(0.0),
@@ -747,7 +767,7 @@ impl LayoutBox {
     }
 
     /// Resolve a `min-height` or `max-height` length against the viewport height.
-    fn resolve_viewport_height_bound(&self, length: &Length, fallback: f32) -> f32 {
+    pub(crate) fn resolve_viewport_height_bound(&self, length: &Length, fallback: f32) -> f32 {
         match *length {
             Length::Px(px) => px,
             Length::Vh(vh) => vh / 100.0 * self.viewport.1,
@@ -766,7 +786,7 @@ impl LayoutBox {
             | Length::Vmax(_)
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_) => self.length_to_px(length, self.viewport.1),
+            | Length::Clamp(_) | Length::Round(_) => self.length_to_px(length, self.viewport.1),
             _ => fallback,
         }
     }

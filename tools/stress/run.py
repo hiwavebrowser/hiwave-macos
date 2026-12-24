@@ -1911,6 +1911,8 @@ def main():
     binary = pathlib.Path(args.binary).resolve()
     if not binary.is_file():
         sys.exit("no binary at %s" % binary)
+    if args.suite != "control" or not args.out:
+        suites_dir()   # stops here without $STRESS_SUITES, not after the wait for a quiet machine
     max_load = min(args.max_load, START_LOAD)
     if not wait_for_load(max_load, args.load_wait):
         now = load_avg()[0]

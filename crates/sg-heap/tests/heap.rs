@@ -131,7 +131,7 @@ fn an_object_promoted_before_its_child_keeps_it_alive() {
         heap.scavenge();
         let inner = scope.child();
         let young = inner.load(holder, 0);
-        assert_eq!(inner.peek(young, 0).as_int(), 78);
+        assert_eq!(inner.peek(young, 0), int(78));
     }
 }
 
@@ -247,7 +247,7 @@ fn an_object_with_too_many_slots_is_refused() {
 
 #[test]
 fn allocation_fails_at_the_limit_and_the_heap_still_works() {
-    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 512, max_old_bytes: 1 << 20, stress: 0 });
+    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 512, max_old_bytes: 1 << 20, ..Config::default() });
     let scope = heap.scope();
     let first = scope.alloc(0, 10_000).unwrap();
     scope.store_immediate(first, 9_999, int(3));
@@ -302,5 +302,5 @@ fn a_panic_in_a_scavenge_aborts() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&child.stderr);
-    assert!(!child.status.success() && stderr.contains("panic during a scavenge"), "{child:?}");
+    assert!(!child.status.success() && stderr.contains("panic during a collection"), "{child:?}");
 }

@@ -253,6 +253,7 @@ impl Engine {
         // A drop-down whose select left the document, lost the focus or
         // was disabled closes (Chrome).
         self.close_stale_select_popup(id);
+        self.update_validity_bubble(id, false);
 
         let took_ms = started.elapsed().as_secs_f64() * 1000.0;
         let extract_ms = SheetExtract::totals().extract_us.saturating_sub(extract_before) as f64 / 1000.0;
@@ -932,12 +933,16 @@ impl Engine {
                     continue;
                 }
             }
+            let background = !matches!(cmd, rustkit_layout::DisplayCommand::Image { .. });
             match &mut cmd {
                 rustkit_layout::DisplayCommand::Image { url, .. }
                 | rustkit_layout::DisplayCommand::BackgroundImage { url, .. }
                 | rustkit_layout::DisplayCommand::MaskedColor { url, .. } => {
                     if let Some(abs) = self.resolve_resource_url_in(id, url) {
                         *url = abs.to_string();
+                    }
+                    if !self.may_paint(id, url, background) {
+                        continue;
                     }
                     self.cache_data_svg(url);
                 }

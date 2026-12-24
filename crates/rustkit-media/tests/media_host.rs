@@ -37,6 +37,10 @@ mod macos {
     const RECEIPT: &str =
         include_str!("../../../docs/diagnostics/2026-11-19/media_frame_cft148.json");
 
+    /// How long a test waits for what must happen. Far past what a busy machine needs: it only ends a
+    /// test whose event never comes.
+    const NEVER: Duration = Duration::from_secs(30);
+
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(format!(
             "{}/../../fixtures/media/{name}",
@@ -109,10 +113,21 @@ mod macos {
             self.snapshots.extend(self.host.drain(self.player));
         }
 
-        /// Tick until `done` holds of the newest snapshot, for up to 5 s.
+        /// A snapshot taken now. The host answers every command with one, and a paused player sends none
+        /// by itself; the player is muted already, so this command changes nothing.
+        fn fresh(&mut self) -> Snapshot {
+            let answered = self.snapshots.last().map_or(0, |s| s.answered);
+            self.host.send(Command::Volume {
+                player: self.player,
+                volume: 0.0,
+            });
+            self.until("a fresh snapshot", |s| s.answered > answered)
+        }
+
+        /// Tick until `done` holds of the newest snapshot, for up to [`NEVER`].
         fn until(&mut self, what: &str, done: impl Fn(&Snapshot) -> bool) -> Snapshot {
             let started = Instant::now();
-            while started.elapsed() < Duration::from_secs(5) {
+            while started.elapsed() < NEVER {
                 self.tick();
                 if let Some(last) = self.snapshots.last() {
                     if done(last) {
@@ -124,10 +139,10 @@ mod macos {
             panic!("{what}: never; snapshots {:?}", self.snapshots);
         }
 
-        /// Tick until a frame comes, for up to 5 s.
+        /// Tick until a frame comes, for up to [`NEVER`].
         fn frame(&mut self) -> Option<RgbaFrame> {
             let started = Instant::now();
-            while started.elapsed() < Duration::from_secs(5) {
+            while started.elapsed() < NEVER {
                 self.tick();
                 if let Some(frame) = self.frames.pull() {
                     return Some(frame);
@@ -271,13 +286,27 @@ mod macos {
         let moving = rig.until("playing past 0.3 s", |s| !s.paused && s.current_time > 0.3);
         assert!(!moving.ended);
         host.send(Command::Pause { player: rig.player });
-        let held = rig.until("paused", |s| s.paused).current_time;
-        std::thread::sleep(Duration::from_millis(200));
-        rig.tick();
-        let last = rig.snapshots.last().unwrap().current_time;
-        // AVPlayer's time settles by a fraction of a millisecond just after the pause (seen
-        // 0.32038 then 0.32048); the engine holds its own position while paused.
-        assert!((last - held).abs() < 0.005, "paused at {held}, then {last}");
+        let paused_at = rig.until("paused", |s| s.paused).current_time;
+        // AVPlayer's time settles just after the pause (seen 0.32038 then 0.32048, and 0.3095
+        // then 0.3164 on a busy machine); the engine holds its own position while paused. So
+        // wait until the time has stood still for 200 ms, read afresh all the while. A player
+        // that runs on never does before its end, and there it is not held.
+        let began = Instant::now();
+        let (mut held, mut since, mut same) = (paused_at, Instant::now(), 0);
+        while since.elapsed() < Duration::from_millis(200) || same < 5 {
+            assert!(began.elapsed() < NEVER, "the time never stood still: {:?}", rig.snapshots);
+            std::thread::sleep(Duration::from_millis(20));
+            let now = rig.fresh();
+            assert!(now.paused, "not paused any more: {now:?}");
+            if now.current_time == held {
+                same += 1;
+            } else {
+                (held, since, same) = (now.current_time, Instant::now(), 0);
+            }
+        }
+        println!("paused at {paused_at}, held at {held} after {:?}", since - began);
+        let duration = rig.snapshots.last().unwrap().duration.expect("a duration");
+        assert!(held < duration - 0.05, "the player ran on to its end: {held} of {duration}");
         host.send(Command::Destroy { player: rig.player });
     }
 
@@ -358,7 +387,7 @@ mod macos {
         drop(frames);
         let started = Instant::now();
         while (feed.strong_count() > 0 || Arc::strong_count(&source) > 1)
-            && started.elapsed() < Duration::from_secs(3)
+            && started.elapsed() < NEVER
         {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -435,7 +464,7 @@ mod macos {
                     }
                 }
                 println!(
-                    "\ntest result: {}. {} passed; {failed} failed",
+                    "\ntest result: {}. {} passed; {failed} failed; 0 ignored",
                     if failed == 0 { "ok" } else { "FAILED" },
                     ran - failed
                 );

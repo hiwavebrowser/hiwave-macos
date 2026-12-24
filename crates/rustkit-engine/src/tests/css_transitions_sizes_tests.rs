@@ -217,6 +217,20 @@ fn line_height_interpolates_lengths_and_numbers() {
     );
 }
 
+/// A percentage and an `em` are lengths: they mix with each other and with
+/// pixels, and not with a number. Midpoints read off Chromium 143.
+#[test]
+fn line_height_in_font_units_interpolates_as_a_length() {
+    let lh = ["line-height"];
+    for (css, mid, end) in [
+        ("#h{line-height:1em}#h.on{line-height:2em}", "24px", "32px"),
+        ("#h{line-height:100%}#h.on{line-height:40px}", "28px", "40px"),
+    ] {
+        check(css, "line-height", &lh, mid, end);
+    }
+    check_discrete("#h{line-height:100%}#h.on{line-height:2}", "line-height", "32px");
+}
+
 #[test]
 fn line_height_normal_and_a_number_against_a_length_are_discrete() {
     check_discrete(

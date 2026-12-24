@@ -111,6 +111,61 @@ class AfterAJob(Bed):
         self.sweep()
         self.assertFalse(t.exists())
 
+    def test_a_full_check_for_an_old_head_goes_in_the_next_sweep_unless_something_holds_it(self):
+        old, live, window, closed, kept = (self.target("smk-pr%d-%s-target" % (n, s * 8)) for n, s in ((1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e")))
+        (kept / "KEEP").write_text((datetime.now() + timedelta(hours=1)).isoformat() + " why")
+        stub = self.a / "smk-pr6-ffffffff-target" / "debug" / "deps"   # ended before cargo wrote either of its files
+        stub.mkdir(parents=True)
+        other = self.target("smk-notes-target")
+        self.job("serial", "smoke3-cccccccc-w", "x --remove-after $GATE_ARTIFACT_DIR/smk-pr3-cccccccc-target\n")
+        cleanup.mark_old_heads({1: "9" * 40, 2: "b" * 40, 3: "9" * 40, 5: "9" * 40})
+        self.sweep()
+        self.assertEqual([t.exists() for t in (old, live, window, closed, kept, stub, other)], [False, True, True, False, True, False, True])
+
+    def last(self):
+        return [l for l in (self.d / "cleanup.log").read_text().splitlines() if "] SWEEP " in l][-1].split("] ", 1)[1]
+
+    def test_a_folder_kept_only_for_a_path_nobody_can_resolve_makes_the_sweep_warn_and_names_the_job(self):
+        idle = [self.target("%s-target" % n, age=7200) for n in "abcd"]
+        fresh = self.target("e-target")
+        self.job("queued", "riddle", 'T=$GATE_ARTIFACT_DIR/$1-target\n')
+        with mock.patch.object(cleanup, "free_gb", lambda: 500):
+            self.sweep()
+            self.assertTrue(all(t.exists() for t in idle + [fresh]))
+            self.assertEqual(self.last(), "SWEEP WARNING (riddle.cmd holds 4 folders by a path that cannot be resolved: a-target, b-target, c-target, ..): 0 MB, 500 GB free now")
+            self.assertIn("riddle.cmd holds 4 folders", cleanup.daily_line())
+            self.assertNotIn("NOT WORKING", cleanup.daily_line())
+            for n in "abcd":   # named for sure as well: no doubt about these
+                self.job("queued", "plain-" + n, "ls %s-target\n" % n)
+            self.sweep()
+            self.assertTrue(self.last().startswith("SWEEP OK"), self.last())
+            self.assertNotIn("riddle", cleanup.daily_line())
+
+    def test_a_job_whose_script_has_no_known_name_stops_no_deletion_and_is_said(self):
+        t = self.target("old-target", age=7200)
+        self.job("queued", "odd", "bash $HOME/x/$1.sh\n")
+        self.sweep()
+        self.assertFalse(t.exists())
+        self.assertIn("were not read: %s/x/?.sh" % self.d, self.last())
+
+    def test_a_sweep_that_frees_nothing_with_little_space_left_warns(self):
+        for free, freed, want in ((59, 0, "SWEEP WARNING (under 60 GB free and nothing to delete)"), (60, 0, "SWEEP OK"), (59, 3, "SWEEP OK")):
+            with mock.patch.object(cleanup, "free_gb", lambda: free), mock.patch.object(cleanup, "sweep_targets", lambda *a: freed):
+                self.sweep()
+            self.assertTrue(self.last().startswith(want + ":"), self.last())
+
+    def test_little_free_space_starts_the_sweep_before_its_hour(self):
+        now, said = time.time(), []
+        run = lambda cmd, **k: said.append(cmd) or mock.Mock(returncode=0)
+        log = lambda minutes: (self.d / "cleanup.log").write_text("[%s] SWEEP OK: 0 MB\n[x] later\n" % time.strftime("%F %T", time.localtime(now - minutes * 60)))
+        with mock.patch.object(cleanup.limits, "get", lambda k: {"DISK_SWEEP_EARLY_GB": 170}[k]), mock.patch.object(cleanup.subprocess, "run", run):
+            for free, ago, want in ((170, 50, False), (169, 50, True), (169, 5, False), (169, None, True)):
+                (self.d / "cleanup.log").unlink(missing_ok=True) if ago is None else log(ago)
+                with mock.patch.object(cleanup, "free_gb", lambda: free):
+                    self.assertEqual(cleanup.sweep_early(now), want, (free, ago))
+        self.assertEqual({tuple(c) for c in said}, {("launchctl", "kickstart", "gui/%d/com.hiwave.disk-sweep" % os.getuid())})
+        self.assertEqual(len(said), 2)
+
     def test_never_deletes_or_trims_a_running_jobs_target(self):
         t = self.target("x-target")
         self.job("done", "mine", VAR)
@@ -397,6 +452,67 @@ class Names(unittest.TestCase):
         for body in ("T=$(mktemp -d)$X\nexport CARGO_TARGET_DIR=$UNKNOWN\n", 'cargo t --target-dir "$1/idb-target"', "ls idb-target"):
             self.assertTrue(self.n(body), body)
             self.assertFalse(self.n(body, sure=True), body)
+
+    def test_a_loop_names_only_the_folders_its_words_give(self):
+        """One waiting job with `$d-target` in a loop held every build folder for three days."""
+        loop = 'A=$GATE_ARTIFACT_DIR\n[ -d x ] || for d in memw idb; do seed "$A/$d-target" "$A/new-target" && break; done\n'
+        self.assertTrue(self.n(loop))
+        self.assertTrue(self.n(loop, Path("/s/artifacts/memw-target")))
+        self.assertFalse(self.n(loop, Path("/s/artifacts/sec-target")))
+        self.assertTrue(self.n("for t in /s/artifacts/idb-target /x; do du $t; done"))
+
+    def test_a_loop_over_a_list_held_in_a_variable_names_each_of_its_words(self):
+        for body in ('L="idb memw"\nfor d in $L; do', "L='memw idb'; for d in x ${L}; do", 'for d in "idb" \'memw\'; do'):
+            for n in ("idb", "memw"):
+                self.assertEqual(self.n(body + " rm $GATE_ARTIFACT_DIR/$d-target; done", Path("/s/artifacts/%s-target" % n)), "path", (body, n))
+            self.assertFalse(self.n(body + " rm $GATE_ARTIFACT_DIR/$d-target; done", Path("/s/artifacts/sec-target")), body)
+
+    def test_a_list_that_grows_or_goes_over_several_lines_counts_as_not_known(self):
+        for lines in ('L="idb"\nL+=" memw"', 'L="idb\nmemw"', "L='idb\nmemw'"):
+            for n in ("idb", "memw"):
+                self.assertTrue(self.n(lines + "\nfor d in $L; do rm $GATE_ARTIFACT_DIR/$d-target; done", Path("/s/artifacts/%s-target" % n)), (lines, n))
+        for lines in ("L=$(cat /s/list)", "L=x$(cat /s/list)", 'L="$(cat /s/list)"', "L=`cat /s/list`"):   # what a command prints
+            body = lines + "\nfor d in $L; do rm $GATE_ARTIFACT_DIR/$d-target; done"
+            self.assertEqual(self.n(body, Path("/s/artifacts/xidb-target")), "guess", lines)
+        self.assertFalse(self.n('L=""\nM=\nfor d in $L $M x; do rm $GATE_ARTIFACT_DIR/$d-target; done'))
+
+    def test_a_name_made_from_a_loop_on_the_same_line_is_known(self):
+        body = "A=$GATE_ARTIFACT_DIR; for d in idb memw; do T=$A/$d-target; cargo b --target-dir $T; done"
+        self.assertEqual([self.n(body, Path("/s/artifacts/%s-target" % n)) for n in ("idb", "memw", "sec")], ["path", "path", ""])
+
+    def test_a_path_that_goes_up_again_is_the_same_path(self):
+        for body in ("X=/s/a/b\nrm $X/../../artifacts/idb-target", "X=/s/a\nrm $X/../artifacts/$1-target", "cd $X/../artifacts/$1-target", "rm /s/$1/../artifacts/$1-target"):
+            self.assertTrue(self.n(body), body)
+
+    def test_a_loop_over_what_only_the_shell_knows_names_all_it_could_give(self):
+        for words in ("$(ls /x)", "`ls`", "*", "i*", '"$@"', "{a,idb}", "a \\", " ".join("w%d" % i for i in range(13))):
+            self.assertTrue(self.n("for d in %s; do rm -rf $GATE_ARTIFACT_DIR/$d-target; done" % words), words)
+        self.assertFalse(self.n("for d in *; do rm -rf $GATE_ARTIFACT_DIR/$d-target; done", Path("/s/artifacts/x-wt/target")))
+
+    def test_a_script_the_job_loads_or_runs_is_read_too(self):
+        """viz-dev names its folder only through `ME=..; . viz-lib.sh`, whose function gets the name as an argument."""
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "lib.sh"
+            lib.write_text('A=$GATE_ARTIFACT_DIR\nchain() { C=$1; T=$A/viz-target-$C; export CARGO_TARGET_DIR=$T; }\n. %s/more.sh\n' % d)
+            (Path(d) / "more.sh").write_text(". %s\nB=$A/$WHO-target\n" % lib)   # they load each other: read once
+            for how in ("WHO=idb; . %s\nchain dev" % lib, 'D=%s; WHO=idb; bash "$D/lib.sh" x' % d):
+                self.assertTrue(self.n(how, Path("/s/artifacts/viz-target-dev")), how)
+                self.assertTrue(self.n(how), how)
+                self.assertFalse(self.n(how, Path("/s/artifacts/sec-target")), how)
+            self.assertFalse(self.n("# . %s\n" % lib, Path("/s/artifacts/viz-target-dev")))
+            self.assertFalse(self.n(". %s/none.sh\n" % d))
+            cleanup.UNREAD.clear()
+            self.assertTrue(self.n("bash %s/$1.sh\nls idb-target\n" % d))   # a name only the shell knows: said, and no error
+            with mock.patch.object(cleanup, "MOST_BYTES", 5):
+                self.assertFalse(self.n(". %s\n" % lib))
+            self.assertEqual(cleanup.UNREAD, {"%s/?.sh" % d, str(lib)})
+
+    def test_an_unknown_ending_holds_only_what_begins_as_it_does(self):
+        """`CARGO_TARGET_DIR=$D/tp-$RANDOM` ends in nothing known: every path ends in that."""
+        body = "D=$GATE_ARTIFACT_DIR/scc\nCARGO_TARGET_DIR=$D/tp-$RANDOM cargo test"
+        self.assertFalse(self.n(body))
+        self.assertTrue(self.n(body, Path("/s/artifacts/scc/tp-123")))
+        self.assertTrue(self.n("CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/$1 cargo test"))
 
 
 class InUse(Bed):

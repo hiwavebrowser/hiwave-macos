@@ -912,6 +912,7 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, generation);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         // The page is this URL's from here on (after redirects): the shield's per-site exceptions
@@ -945,6 +946,8 @@ impl Engine {
             url: Some(inspector.url(&url)),
             status: Some(status.as_u16()),
         });
+        // The tab shows the new page's title from here, not once its load ends. Empty: it has none yet.
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title: title.unwrap_or_default() });
         let inspector = view.inspector.clone();
 
         // Initialize JavaScript if enabled
@@ -965,6 +968,9 @@ impl Engine {
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            if let Some(filter) = &self.script_filter {
+                bindings.set_script_filter(filter(&url));
+            }
             if bench_hook {
                 bindings.evaluate(work_counters::BENCH_HOOK_JS).map_err(|e| EngineError::JsError(e.to_string()))?;
             }
@@ -995,7 +1001,11 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                self.lctx.image_manager.clone(),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&id).map(|view| view.lay.clone()),
+            )));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -1008,6 +1018,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings
@@ -1083,8 +1094,10 @@ impl Engine {
                 if let Some(policy) = script_policy.clone() {
                     let loader = self.loader.clone();
                     let inspector = inspector.clone();
+                    let control = self.views.get(&id).map(|view| view.control.clone());
                     bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
-                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                        let left = || control.as_ref().is_some_and(|control| control.stops_all());
+                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone(), left)
                     })));
                 }
             }
@@ -1339,12 +1352,10 @@ impl Engine {
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
         // Emit events
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        // The document's title now: a script may have changed the markup's, or removed it (empty).
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
 
         view.inspector.emit_with(|inspector| InspectorEvent::LoadFinished {
             url: Some(inspector.url(&url)),
@@ -1481,19 +1492,17 @@ impl Engine {
             .map_err(|e| EngineError::RenderError(e.to_string()))?;
         let document = Rc::new(document);
 
-        // Get title
-        let title = document.title();
-
         // Store in view
         let view = self
             .views
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, watch.nav_id);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc("document-replace", "url=about:blank");
-        view.title = title.clone();
+        view.title = document.title();
         view.header_referrer_policy = None;
         view.http_status = None;
         view.reset_for_new_document();
@@ -1551,7 +1560,11 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                self.lctx.image_manager.clone(),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&id).map(|view| view.lay.clone()),
+            )));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -1564,6 +1577,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings
@@ -1631,12 +1645,10 @@ impl Engine {
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
         // Emit events
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        // The document's title now, as its scripts left it. Empty: it has none, and the tab drops the last page's.
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
 
         view.inspector.emit(InspectorEvent::LoadFinished {
             url: None,
@@ -1838,7 +1850,7 @@ impl Engine {
             .views
             .get(&id)
             .and_then(|v| v.document.as_ref().map(|d| (v, d)))
-            .map(|(v, d)| self.discover_external_stylesheets(d.as_ref(), v.base_url().as_ref()))
+            .map(|(v, d)| self.discover_stylesheet_links(d.as_ref(), v.base_url().as_ref()))
             .unwrap_or_default();
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -1846,7 +1858,7 @@ impl Engine {
         if view.nav_id != nav_id || !view.control.nav_cancelled(nav_id) {
             return;
         }
-        view.sheet_urls_seen.extend(held_links);
+        view.sheet_urls_seen.extend(held_links.into_iter().map(|link| link.request));
         // Before the commit the word is the shown page's, whose script
         // keeps running: the cancel is of the load, not of that page.
         let committed = view.control.nav_committed(nav_id);

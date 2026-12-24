@@ -198,6 +198,7 @@
         // focuses with none.
         var pressed = false;
         c.root.addEventListener('mousedown', function () { pressed = true; });
+        c.root.addEventListener('mouseup', function () { pressed = false; });
         [c.play, c.slider, c.mute, c.fullscreen, c.overflow, c.timeline].forEach(function (el) {
             if (!el) return;
             el.addEventListener('focus', function () {
@@ -206,9 +207,11 @@
                     el.style.outlineWidth = '1px';
                     el.style.outlineColor = 'rgb(0,95,204)';
                 }
+                // Only a focus that came by keyboard keeps the bar over a playing video (Chrome 148).
+                focusWithin = !pressed;
                 pressed = false;
                 if (el === c.slider || el === c.mute) { volumeFocused = true; volumeOpen(); }
-                focusWithin = true;
+                visibility();
             });
             el.addEventListener('blur', function () {
                 el.style.outlineStyle = '';
@@ -236,7 +239,7 @@
 
         // While playing, the bar hides when the pointer is not over the element (Chrome 148:
         // the fade starts ~0.25 s in, opacity over 1 s, then display: none) and comes back
-        // when it is, or when play stops.
+        // when it is, or when play stops. Sound without a picture keeps its bar.
         var hovered = false, focusWithin = false, hideTimer = 0, goneTimer = 0, hidden = false;
         media.addEventListener('mouseover', function () { hovered = true; visibility(); });
         media.addEventListener('mouseout', function (e) {
@@ -246,7 +249,7 @@
         });
         function visibility() {
             if (!c.panel) return;
-            var hide = !media.paused && !hovered && !focusWithin;
+            var hide = !media.paused && !hovered && !focusWithin && media.videoWidth > 0;
             if (hide === hidden) return;
             hidden = hide;
             clearTimeout(hideTimer);
@@ -258,7 +261,7 @@
                     goneTimer = setTimeout(function () { c.panel.style.display = 'none'; }, 1000);
                 }, 250);
             } else {
-                c.panel.style.display = '';
+                c.panel.style.display = 'flex';
                 c.panel.style.transition = 'opacity 0.25s';
                 c.panel.style.opacity = '1';
             }

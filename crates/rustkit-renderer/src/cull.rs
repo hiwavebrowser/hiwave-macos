@@ -296,11 +296,13 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
                 2.0 + FRINGE,
             )),
         ),
-        C::MaskedColor { rect, .. }
-        | C::BackdropFilter { rect, .. }
-        | C::LinearGradient { rect, .. }
+        C::MaskedColor { rect, .. } | C::BackdropFilter { rect, .. } => {
+            (Batch::Path, Some(grown(rect, FRINGE)))
+        }
+        // Baked (`gradient_bake`) and drawn in the image batch, in list order.
+        C::LinearGradient { rect, .. }
         | C::RadialGradient { rect, .. }
-        | C::ConicGradient { rect, .. } => (Batch::Path, Some(grown(rect, FRINGE))),
+        | C::ConicGradient { rect, .. } => (Batch::Glyph, Some(grown(rect, FRINGE))),
         C::FillPath { .. } => (Batch::Image, paint_bounds(cmd)),
         // The vector shapes join the path batch when it holds any (`Renderer::process_command_inner`).
         // They keep counting everything batched above them, as

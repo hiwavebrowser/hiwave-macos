@@ -70,7 +70,7 @@
         return h;
     }
 
-    function lazy(key, globals, methods, accessors) {
+    function lazy(key, globals, methods, accessors, props) {
         var src = SOURCES[key], done = false, undo = [];
         if (typeof src !== 'string') return;
         function install() {
@@ -107,6 +107,18 @@
                 writable: true, enumerable: false, configurable: true
             });
         });
+        // Own data properties of an object that exists already (the engine's Intl and the constructors the script is to replace):
+        // reading or writing one runs the install first, so a constructor read before it is the one read after.
+        (props || []).forEach(function (a) {
+            var obj = a[0], name = a[1];
+            if (!obj) return; // a name the engine's object lacks (Intl.RelativeTimeFormat) is trapped too: undo deletes it
+            keep(obj, name);
+            dP(obj, name, {
+                get: function () { install(); return obj[name]; },
+                set: function (v) { install(); obj[name] = v; },
+                enumerable: false, configurable: true
+            });
+        });
         (accessors || []).forEach(function (a) {
             var obj = a[0], name = a[1];
             if (!obj) return;
@@ -125,6 +137,9 @@
     lazy('intl', ['Intl'], [
         [N, 'toLocaleString'], [B, 'toLocaleString'], [D, 'toLocaleString'],
         [D, 'toLocaleDateString'], [D, 'toLocaleTimeString'], [S, 'localeCompare'], [A, 'toLocaleString']
+    ], [], [
+        // With the engine's own Intl present (no `Intl` stand-in then), the four constructors web_intl.js owns (SHIM_OWNS there).
+        [g.Intl, 'NumberFormat'], [g.Intl, 'DateTimeFormat'], [g.Intl, 'Locale'], [g.Intl, 'RelativeTimeFormat']
     ]);
     lazy('streams', ['ReadableStream', 'ReadableStreamDefaultReader', 'ReadableStreamDefaultController',
         'WritableStream', 'WritableStreamDefaultWriter', 'WritableStreamDefaultController',

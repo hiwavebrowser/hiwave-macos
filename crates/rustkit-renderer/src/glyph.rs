@@ -1951,6 +1951,7 @@ mod tests {
         let face = |bytes: &[u8]| WebFontFace {
             family: "GlyphKeyLateFont".to_string(),
             weight: 400,
+            weights: None,
             italic: false,
             data: Arc::new(bytes.to_vec()),
             unicode_range: Vec::new(),

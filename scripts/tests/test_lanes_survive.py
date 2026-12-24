@@ -38,7 +38,7 @@ class Bed(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GATE_", "AFTERMATH_", "DISK_"))}
         self.env = {**env, "HOME": str(self.tmp), "GATE_STATE_DIR": str(self.state), "GATE_LEGACY_QUEUE_LINK": "", "GATE_BUSY_DIR": str(self.tmp / "share"),
                     "AFTERMATH_LANES": self.lanes, "AFTERMATH_LANES_LOAD": "100000", "AFTERMATH_LANES_CLEANUP": "0", "ONE_INSTANCE_SETTLE_S": "0.2", "ORDER": str(self.order)}
-        self.limits(DISK_BUILD_MIN_GB=0, DISK_SHARD_MIN_GB=0)
+        self.limits(LANES_START_GAP_S=0, DISK_BUILD_MIN_GB=0, DISK_SHARD_MIN_GB=0, LANES_BUILDS_MAX=9)
         self.ps = []
 
     def tearDown(self):
@@ -48,13 +48,16 @@ class Bed(unittest.TestCase):
                 p.wait(10)
         for f in self.run_.glob("*.pid"):   # jobs of ours that a killed runner left
             try:
-                os.kill(int(f.read_text().split()[1]), signal.SIGTERM)
+                pid = int(f.read_text().split()[1])
+                if pid != os.getpid():   # two tests write their own as "someone else's", and the runner may be stopped before it removes the file
+                    os.kill(pid, signal.SIGTERM)
             except (OSError, ValueError, IndexError):
                 pass
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def limits(self, **kv):
-        (self.state / "limits.env").write_text("".join("%s=%d\n" % i for i in kv.items()))
+        self.lim = {**getattr(self, "lim", {"LANES_START_GAP_S": 0}), **kv}
+        (self.state / "limits.env").write_text("".join("%s=%d\n" % i for i in self.lim.items()))
 
     def start(self):
         err = open(self.tmp / ("err%d" % len(self.ps)), "w")
@@ -109,6 +112,211 @@ class Order(Bed):
         self.until(lambda: self.exit_of("build") == "0")
 
 
+class Many(Bed):
+    lanes = "8"
+    HOLD = 'until [ -e "$GO" ]; do sleep 0.1; done'
+
+    def setUp(self):
+        super().setUp()
+        self.go = self.tmp / "go"
+        self.env["GO"] = str(self.go)
+
+    def running(self):
+        return sorted(f.stem for f in self.run_.glob("*.pid"))
+
+    def starts(self):
+        """{job: when the runner started it}, from its log"""
+        rows = [l for l in self.log().splitlines() if "] run " in l]
+        return {l.split("] run ")[1].split()[0]: time.mktime(time.strptime(l[1:20], "%Y-%m-%d %H:%M:%S")) for l in rows}
+
+
+class OneAtATime(Many):
+    def test_jobs_start_a_gap_apart_and_a_running_checks_shard_does_not_wait(self):
+        self.limits(LANES_START_GAP_S=12)
+        for i, n in enumerate(("a", "b", "c")):
+            self.job(n, self.HOLD, age=100 - i)
+        self.start()
+        self.until(lambda: self.running() == ["a"])
+        self.job(SHARD, self.HOLD)
+        self.until(lambda: SHARD in self.running(), 11)
+        self.assertEqual(self.running(), sorted(["a", SHARD]))
+        self.until(lambda: len(self.starts()) == 4, 60)   # from the log: a job's pid file comes a moment before its line
+        t = self.starts()
+        self.assertLess(t[SHARD] - t["a"], 12)
+        self.assertGreaterEqual(t["b"] - t["a"], 12)
+        self.assertGreaterEqual(t["c"] - t["b"], 12)
+        self.go.write_text("")
+
+    def test_a_wrong_line_in_the_machines_limits_is_logged_once(self):
+        self.limits(LANES_TYPO=1)
+        self.start()
+        self.until(lambda: "LANES_TYPO" in self.log())
+        time.sleep(11)   # two more looks
+        self.assertEqual(self.log().count("LANES_TYPO"), 1)
+
+    def test_the_gap_holds_across_a_restart_of_the_runner(self):
+        self.limits(LANES_START_GAP_S=600)
+        self.job("a", self.HOLD, age=9)
+        self.job("b", self.HOLD)
+        first = self.start()
+        self.until(lambda: self.running() == ["a"])
+        first.send_signal(signal.SIGTERM)
+        first.wait(20)
+        self.start()
+        self.until(lambda: "adopted a" in self.log() and self.log().rstrip().endswith("the last job started less than 600 s ago"))
+        self.assertEqual(self.running(), ["a"])
+        self.go.write_text("")
+
+    def test_so_many_full_checks_run_at_once_and_other_jobs_go_past_them(self):
+        self.limits(LANES_FULL_CHECKS_MAX=2)
+        full = ["smk-pr%d-aaaaaaaa" % i for i in (1, 2, 3)]
+        for i, n in enumerate(full):
+            self.job(n, 'until [ -e "$GO.%d" ] || [ -e "$GO" ]; do sleep 0.1; done' % i, age=100 - i)
+        self.job("other", self.HOLD)
+        self.job(SHARD, self.HOLD)
+        first = self.start()
+        want = sorted([*full[:2], "other", SHARD])
+        self.until(lambda: self.running() == want)
+        self.until(lambda: "holding: 2 full checks run" in self.log())
+        first.send_signal(signal.SIGTERM)   # adopted ones count too
+        first.wait(20)
+        self.start()
+        self.until(lambda: "adopted other" in self.log())
+        time.sleep(6)
+        self.assertEqual(self.running(), want)
+        (self.tmp / "go.0").write_text("")   # one ends: the next may start
+        self.until(lambda: full[2] in self.running())
+        self.go.write_text("")
+
+
+class OneBuild(Many):
+    """At most one full check and one worker job that builds; a job that says it builds nothing keeps its slot (owner 2026-12-24)."""
+    NO = "# no-build: replays only"
+
+    def held(self, name):
+        return (self.q / "lanes" / (name + ".cmd")).exists()
+
+    def test_one_full_check_and_one_worker_build_and_the_rest_that_builds_nothing(self):
+        self.lim = {}
+        self.limits(LANES_START_GAP_S=0, DISK_BUILD_MIN_GB=0, DISK_SHARD_MIN_GB=0)   # the repository's own two numbers
+        own = 'until [ -e "$GO.%s" ] || [ -e "$GO" ]; do sleep 0.1; done'
+        order = [("smk-g12a-aaaaaaaa", ""), ("through-a-script", "true ./build.sh"), ("smk-pr2-aaaaaaaa", ""), ("second-build", "true cargo test"),
+                 ("claims-too-much", self.NO + "\ntrue cargo test"), ("also", "# no-builder\n# no-rerun"), ("replay", self.NO + "\n# cargo is not used\nPATH=$HOME/.cargo/bin:$PATH")]
+        for i, (n, body) in enumerate(order):
+            self.job(n, "%s\n%s" % (body, own % n), age=900 - i)
+        self.job("smokeg12a-dfd663d5-7b1827b0-rustkit-engine-s1", self.HOLD)
+        first = self.start()
+        want = sorted(["smk-g12a-aaaaaaaa", "smokeg12a-dfd663d5-7b1827b0-rustkit-engine-s1", "through-a-script", "replay"])
+        self.until(lambda: self.running() == want)
+        self.until(lambda: "holding: 1 full checks run, 1 worker builds run" in self.log())
+        first.send_signal(signal.SIGTERM)   # a restarted runner counts the ones it finds
+        first.wait(20)
+        self.start()
+        self.until(lambda: "adopted through-a-script" in self.log())
+        time.sleep(6)
+        self.assertEqual(self.running(), want)
+        for done, now in (("through-a-script", "second-build"), ("second-build", "claims-too-much"), ("claims-too-much", "also")):   # file order
+            Path("%s.%s" % (self.go, done)).write_text("")
+            self.until(lambda: now in self.running())
+            self.assertEqual([n for n in self.running() if n in ("through-a-script", "second-build", "claims-too-much", "also")], [now])
+            self.assertTrue(self.held("smk-pr2-aaaaaaaa"))   # a free build slot is not for a full check
+        Path("%s.smk-g12a-aaaaaaaa" % self.go).write_text("")
+        self.until(lambda: "smk-pr2-aaaaaaaa" in self.running())
+        self.assertIn("also", self.running())
+        self.go.write_text("")
+        self.until(lambda: not self.running() and not list((self.q / "lanes").glob("*.cmd")))
+
+    def test_the_machines_file_changes_the_number_without_a_restart(self):
+        self.limits(LANES_BUILDS_MAX=1)
+        for i, n in enumerate(("a", "b", "c")):
+            self.job(n, self.HOLD, age=100 - i)
+        self.start()
+        self.until(lambda: "holding: 1 worker builds run" in self.log())
+        self.assertEqual(self.running(), ["a"])
+        self.limits(LANES_BUILDS_MAX=2)
+        self.until(lambda: self.running() == ["a", "b"])
+        time.sleep(6)
+        self.assertEqual(self.running(), ["a", "b"])
+        self.go.write_text("")
+
+
+class Quiet(Bed):
+    """quiet.sh in a serial job: the lanes start nothing while it waits for its load and while it runs."""
+    def serial(self, body, load, first="", **env):
+        (self.tmp / "share").mkdir(exist_ok=True)
+        (self.tmp / "bin").mkdir(exist_ok=True)
+        self.load = self.tmp / "load"
+        self.load.write_text(load)
+        fake = self.tmp / "bin/sysctl"
+        fake.write_text('#!/bin/bash\necho "{ $(cat "%s") 1.00 1.00 }"\n' % self.load)
+        fake.chmod(0o755)
+        cmd = self.tmp / "video.cmd"
+        cmd.write_text(first + '. "%s" %s\n' % (GATE / "quiet.sh", body))
+        out = open(self.tmp / "video.log", "w")
+        p = subprocess.Popen(["bash", str(cmd)], stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                             env={**self.env, "PATH": "%s:%s" % (fake.parent, os.environ["PATH"]), "QUIET_POLL_S": "0.3", **env})
+        out.close()
+        self.ps.append(p)
+        self.mark = self.tmp / "share/gate.smoke"
+        return p
+
+    def said(self):
+        return (self.tmp / "video.log").read_text()
+
+    def test_no_lane_job_starts_while_it_waits_or_runs_and_it_waits_for_its_load(self):
+        done = self.tmp / "video-done"
+        p = self.serial('10\necho video-runs\nuntil [ -e "%s" ]; do sleep 0.1; done; exit 7' % done, "55.10")
+        self.until(self.mark.exists)
+        self.job("build")
+        self.job(SHARD)
+        self.start()
+        self.until(lambda: "a job that needs a quiet machine" in self.log())
+        self.assertNotIn("video-runs", self.said())
+        self.load.write_text("9.90")
+        self.until(lambda: "video-runs" in self.said())
+        time.sleep(6)   # more than one look of the runner
+        self.assertFalse(self.order.exists())
+        done.write_text("")
+        self.assertEqual(p.wait(20), 7)   # the job's own exit code
+        self.assertFalse(self.mark.exists())
+        self.until(lambda: self.order.exists() and len(self.order.read_text().split()) == 2)
+
+    def test_a_strict_job_runs_and_prints_the_load_at_both_ends(self):
+        p = self.serial('10\necho video-runs\necho 42.00 > "%s"' % (self.tmp / "load"), "1.00", first="set -euo pipefail\n")
+        self.assertEqual(p.wait(20), 0, self.said())
+        self.assertRegex(self.said(), r"(?s)quiet: load 1\.00, waited.*video-runs.*quiet: load 42\.00 at the end")
+        self.assertFalse(self.mark.exists())
+
+    def test_a_load_that_stays_high_is_not_run_and_lets_the_queue_go_on(self):
+        p = self.serial("10\necho video-runs", "10.00", QUIET_MAX_S="2")
+        self.assertEqual(p.wait(20), 75)
+        self.assertIn("wanted < 10: not run", self.said())
+        self.assertNotIn("video-runs", self.said())
+        self.assertFalse(self.mark.exists())
+
+    def test_it_goes_after_another_exclusive_window_and_takes_over_a_dead_ones_mark(self):
+        other = subprocess.Popen(["sleep", "60"])
+        self.ps.append(other)
+        (self.tmp / "share").mkdir()
+        (self.tmp / "share/gate.smoke").write_text("smoke-rw #1 since now pid %d\n" % other.pid)
+        p = self.serial("10\necho video-runs", "1.00")
+        time.sleep(2)
+        self.assertNotIn("video-runs", self.said())
+        self.assertIn("pid %d" % other.pid, self.mark.read_text())
+        other.kill()
+        other.wait(10)
+        self.assertEqual(p.wait(20), 0)
+        self.assertIn("video-runs", self.said())
+
+    def test_a_stopped_job_takes_its_mark_down_and_a_missing_number_is_refused(self):
+        p = self.serial("10", "55.00")
+        self.until(self.mark.exists)
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(20), 143)
+        self.assertFalse(self.mark.exists())
+        self.assertEqual(self.serial("low", "1.00").wait(20), 2)
+
+
 class Survive(Bed):
     def test_a_second_runner_refuses_and_takes_over_when_the_first_is_gone(self):
         first = self.start()
@@ -146,7 +354,8 @@ class Survive(Bed):
     def test_of_six_started_at_once_on_a_stale_lock_one_runs(self):
         os.symlink("999999", self.q / "lanes.lock")
         ps = [self.start() for _ in range(6)]
-        self.until(lambda: sum(p.poll() == 75 for p in ps) == 5)
+        # the five may be gone while the one that got the lock still settles (ONE_INSTANCE_SETTLE_S): it logs its start after that
+        self.until(lambda: sum(p.poll() == 75 for p in ps) == 5 and "lanes start pid" in self.log())
         self.assertEqual(self.log().count("lanes start pid"), 1)
 
     def test_a_job_that_outlives_its_runner_keeps_its_exit_code(self):
