@@ -1,7 +1,8 @@
 //! Boxes nested in themselves, in every combination of how each one is positioned and what it is
 //! in: the layout work at 12 levels is about twice that at 6. Shapes picked by hand missed the
 //! ones that doubled per level. Sticky boxes still do in some parents, as before the absolute
-//! ones were left to the root: no more than develop's counts (`nested_absolute_work.json`).
+//! ones were left to the root: no more than develop's counts (`nested_absolute_work.json`, the
+//! larger of Linux and macOS, which differ by the font).
 #![cfg(feature = "headless")]
 
 use super::*;
