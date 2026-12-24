@@ -17,6 +17,14 @@ on:
       mac: { description: "the same for macOS", default: "[]" }
       seed: { description: "systems whose build cache to renew: linux, mac", default: "" }
       tag: { description: "label in the run name", default: "manual" }
+  workflow_call:  # pr-suites.yml, which judges the logs itself: only the two suite jobs run then
+    inputs:
+      sha: { type: string, required: true }
+      red: { type: string, default: "" }
+      linux: { type: string, default: "[]" }
+      mac: { type: string, default: "[]" }
+      seed: { type: string, default: "" }
+      tag: { type: string, default: "" }
   push:
     # Fills the build cache; it also registers the workflow while the default branch does not have the file.
     branches: [develop]
@@ -38,7 +46,7 @@ env:
 
 jobs:
   linux:
-    if: github.event_name == 'workflow_dispatch' && inputs.linux != '[]' && github.repository == 'hiwavebrowser/hiwave-macos'
+    if: github.event_name != 'push' && inputs.linux != '[]' && github.repository == 'hiwavebrowser/hiwave-macos'
     name: ${{ matrix.s.id }}
     strategy:
       fail-fast: false
@@ -142,7 +150,7 @@ jobs:
         with: { name: "log-${{ matrix.s.log || matrix.s.id }}", path: "${{ runner.temp }}/out", retention-days: 5 }
 
   mac:
-    if: github.event_name == 'workflow_dispatch' && inputs.mac != '[]' && github.repository == 'hiwavebrowser/hiwave-macos'
+    if: github.event_name != 'push' && inputs.mac != '[]' && github.repository == 'hiwavebrowser/hiwave-macos'
     name: ${{ matrix.s.id }}
     strategy:
       fail-fast: false

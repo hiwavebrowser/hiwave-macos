@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""scripts/ci/pr_suites.py: `pr-suites` is green only when every suite it chose ran and passed at this head.
+
+Pure Python standard library only (script-guards CI lane). Run: python3 scripts/tests/test_pr_suites.py
+"""
+import contextlib
+import io
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "scripts" / "ci"), str(ROOT / "scripts" / "tests")]
+import pr_suites as ps  # noqa: E402
+from test_remote_suites import log  # noqa: E402
+
+HEAD, OLD = "a" * 40, "b" * 40
+ENGINE = ["rustkit-engine", "hiwave-app", "hiwave-mcp", "hiwave-smoke", "parity-capture"]
+
+
+def select(crates, edited, tested=None, engine=("indexeddb_profile",)):
+    p = {"suites": [{"crate": c} for c in crates], "edited": edited}
+    return ps.select(p, set(crates) - {"hiwave-smoke"} if tested is None else tested, list(engine))
+
+
+def crates(jobs):
+    return [s["crate"] for j in jobs for s in j["suites"]]
+
+
+class Choice(unittest.TestCase):
+    def test_an_engine_change(self):
+        s = select(ENGINE, ["rustkit-engine"])
+        self.assertEqual(crates(s["linux"]), ["hiwave-mcp", "parity-capture"] + ["rustkit-engine"] * (1 + ps.rs.PARTS))
+        self.assertEqual((s["mac"], s["later"], s["testless"]), ([], ["hiwave-app"], []))
+        self.assertIn("--test indexeddb_profile", s["linux"][0]["suites"][-1]["args"])
+
+    def test_a_mac_only_crate_runs_when_the_pr_changes_it(self):
+        s = select(ENGINE, ["rustkit-engine", "hiwave-app"])
+        self.assertEqual((crates(s["mac"]), s["later"]), (["hiwave-app"], []))
+
+    def test_an_edited_crate_without_a_test_is_named(self):
+        s = select(["hiwave-smoke"], ["hiwave-smoke"])
+        self.assertEqual((s["linux"], s["mac"], s["testless"]), ([], [], ["hiwave-smoke"]))
+
+    def test_every_crate_is_in_one_job_or_named(self):
+        many = ["c%02d" % i for i in range(45)] + ENGINE + ["rustkit-text"]
+        s = select(many, ["c00"])
+        got = [c for c in crates(s["linux"]) if c != "rustkit-engine"]
+        self.assertEqual(sorted(got + s["later"]), sorted(set(many) - {"rustkit-engine", "hiwave-smoke"}))
+        self.assertLessEqual(max(len(j["suites"]) for j in s["linux"]), ps.JOB_CRATES + 1)
+        for key in "id", "log":
+            names = [j[key] for j in s["linux"]]
+            self.assertEqual(len(names), len(set(names)))
+
+    def test_window_tests_are_not_asked_of_ubuntu(self):
+        names = ps.engine_tests(ROOT / "crates" / "rustkit-engine")
+        self.assertIn("indexeddb_profile", names)
+        self.assertFalse([n for n in names if n.startswith("macos_")])
+
+
+def review(line, who="COLLABORATOR", state="COMMENTED", kind="User"):
+    return {"body": line + "\nmore", "author_association": who, "state": state, "user": {"type": kind}}
+
+
+class Asked(unittest.TestCase):
+    def test_only_a_pass_at_this_head(self):
+        good = review("R2 PASS @ " + HEAD)
+        self.assertTrue(ps.passed_review([good], HEAD))
+        for other in ([], [review("R2 PASS @ " + OLD)], [review("R1 CLEAR @ " + HEAD)], [good, review("R2 FAIL @ " + HEAD)],
+                      [review("R2 PASS @ " + HEAD, who="NONE")], [review("R2 PASS @ " + HEAD, state="DISMISSED")],
+                      [review("R2 PASS @ " + HEAD, kind="Bot")], [review("see below\nR2 PASS @ " + HEAD)]):
+            self.assertFalse(ps.passed_review(other, HEAD), other)
+
+    def choose(self, checks, attempt="1"):
+        out = tempfile.NamedTemporaryFile("r", suffix=".out")
+        env = {"HEAD_SHA": HEAD, "PR": "1", "GITHUB_RUN_ATTEMPT": attempt, "TREE": "/t", "BASE_SHA": OLD, "GITHUB_OUTPUT": out.name}
+        plan = {"linux": [], "mac": [], "edited": [], "later": [], "testless": [], "window": []}
+        with mock.patch.dict(ps.os.environ, env), mock.patch.object(ps, "read_plan", return_value=plan), mock.patch.object(
+                ps, "pages", side_effect=lambda p: checks if "check-runs" in p else [review("R2 PASS @ " + HEAD)]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            ps.choose()
+        return dict(line.split("=", 1) for line in Path(out.name).read_text().splitlines())
+
+    def test_a_judged_head_repeats_its_result_and_a_rerun_does_not(self):
+        def check(conclusion, at, app="github-actions"):
+            return {"app": {"slug": app}, "name": "pr-suites", "conclusion": conclusion, "started_at": at, "html_url": "u"}
+        self.assertIn('"before": "failure"', self.choose([check("success", "1"), check("failure", "2")])["plan"])
+        self.assertNotIn("before", self.choose([check("failure", "2")], attempt="2")["plan"])
+        for none in "cancelled", "skipped", None:
+            self.assertNotIn("before", self.choose([check(none, "1")])["plan"])
+        self.assertNotIn("before", self.choose([check("success", "1", app="other")])["plan"])
+
+
+class Verdict(unittest.TestCase):
+    PLAN = {"edited": ["rustkit-css"], "later": ["hiwave-app"], "testless": [], "window": []}
+
+    def verdict(self, logs, crates_=("rustkit-css",), **plan):
+        jobs = ps.rs.plan([c + "@linux" for c in crates_])["linux"]
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            for i, text in enumerate(logs):
+                (Path(d) / ("log-%d" % i)).mkdir()
+                (Path(d) / ("log-%d" % i) / "x.txt").write_text(text)
+            return ps.verdict(d, dict(self.PLAN, **plan), jobs, [], "777", HEAD)
+
+    def one(self, *failing, crate="rustkit-css", head=HEAD, run="777", ran=("t",)):
+        return log((head, failing), job=crate + "@linux", crate=crate, run=run, ran=ran)
+
+    def test_green_needs_every_suite_of_this_run_at_this_head(self):
+        self.assertTrue(self.verdict([self.one()])[0])
+        both = ("rustkit-css", "rustkit-dom")
+        self.assertTrue(self.verdict([self.one(), self.one(crate="rustkit-dom")], both)[0])
+        for logs in ([], [self.one()], [self.one(), self.one("t", crate="rustkit-dom")],
+                     [self.one(), self.one(crate="rustkit-dom", head=OLD)], [self.one(), self.one(crate="rustkit-dom", run="1")],
+                     [self.one(), self.one(crate="rustkit-dom").split("##RS test")[0]]):
+            self.assertFalse(self.verdict(logs, both)[0], logs)
+
+    def test_no_suite_needed_is_green_and_says_so(self):
+        ok, line, more = self.verdict([], (), later=[], testless=["hiwave-smoke"])
+        self.assertEqual((ok, line, more), (True, "green: no suite needed", ["No test in hiwave-smoke."]))
+
+    def test_an_earlier_result_is_repeated(self):
+        self.assertTrue(ps.verdict("", {"before": "success", "url": "u"}, [], [], "777", HEAD)[0])
+        self.assertFalse(ps.verdict("", {"before": "failure", "url": "u"}, [], [], "777", HEAD)[0])
+
+    def test_what_linux_cannot_judge_is_counted_and_named_for_the_crates_of_the_pr(self):
+        with mock.patch.object(ps.rs, "not_judged", return_value={"rustkit-css": {"font": True}, "rustkit-dom": {"other": True}}):
+            ok, line, more = self.verdict([self.one("font", ran=("t", "font")), self.one("other", crate="rustkit-dom", ran=("t", "other"))],
+                                          ("rustkit-css", "rustkit-dom"))
+        self.assertTrue(ok, line)
+        self.assertIn("2 tests not judged on Linux", line)
+        self.assertIn("- rustkit-css (1): font", more)
+        self.assertFalse([m for m in more if "other" in m])
+
+
+class Workflow(unittest.TestCase):
+    TEXT = (ROOT / ".github" / "workflows" / "pr-suites.yml").read_text()
+
+    def test_it_only_reads(self):
+        self.assertNotIn("write", self.TEXT)
+        self.assertNotIn("secrets", re.sub(r"(?m)^ *#.*", "", self.TEXT))
+        for uses in re.findall(r"uses: (\S+)", self.TEXT):
+            self.assertRegex(uses, r"^\./|@[0-9a-f]{40}$")
+
+
+if __name__ == "__main__":
+    unittest.main()

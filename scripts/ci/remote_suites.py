@@ -301,7 +301,8 @@ def parse(text):
         r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if known.get(n) and n not in r["skipped"])
         r["names"] = [n for n in r["names"] if n not in skip]
         ran = set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. (?:ok|FAILED)", body)) - set(r["skipped"])
-        r["absent"] = sorted(n for n in known if n not in ran and (not filters or any(f in n for f in filters)))
+        # The list is of the library's tests: a run of integration tests alone misses none of them.
+        r["absent"] = sorted(n for n in known if n not in ran and re.search(r"(?m)^ +Running unittests ", body) and (not filters or any(f in n for f in filters)))
         started = len(re.findall(r"(?m)^ +(?:Running (?:unittests |tests/|benches/|examples/)|Doc-tests )", body))
         complete = (r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
                     and started == len(sums))
