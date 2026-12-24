@@ -98,7 +98,7 @@ class Judges(unittest.TestCase):
     def test_a_known_flake_does_not_excuse_the_tests_that_are_missing(self):
         failed = CUT.replace("test b ... ok", "test b ... FAILED").replace(result(1, ignored=1), result(0, 1, 1))
         notes = []
-        ctx = types.SimpleNamespace(dir=self.tmp, logtext=lambda n: failed, note=notes.append,
+        ctx = types.SimpleNamespace(batch=types.SimpleNamespace(members=[]), dir=self.tmp, logtext=lambda n: failed, note=notes.append,
                                     cargo=lambda *a, **k: self.fail("rerun"))
         self.assertFalse(flaky.rerun(ctx, "css", "test -p x", known={"b": "FLK-B"}))
         self.assertEqual(notes, ["css: " + WHY])
