@@ -97,6 +97,8 @@ const SHELF_HTML: &str = include_str!("ui/shelf.html");
 const NEW_TAB_URL: &str = "hiwave://newtab";
 /// The about page (also the new tab page), its version badge filled in.
 mod about_version;
+#[cfg(target_os = "macos")]
+mod log_file;
 use about_version::{about_html, settings_html};
 const ABOUT_URL: &str = "hiwave://about";
 /// The HTML content for the settings window
@@ -3468,6 +3470,22 @@ fn rust_log_filter(rust_log: Option<&str>) -> EnvFilter {
     }
 }
 
+/// Sets up logging, with log compatibility. `RUST_LOG` selects the level when it is set; otherwise
+/// info. The log goes to stdout, or to a file when stdout goes nowhere (log_file.rs).
+fn init_logging() {
+    tracing_log::LogTracer::init().expect("Failed to set log tracer");
+    let subscriber = FmtSubscriber::builder()
+        .with_env_filter(rust_log_filter(std::env::var("RUST_LOG").ok().as_deref()));
+    #[cfg(target_os = "macos")]
+    if let Some(file) = log_file::open_if_unseen(std::env::var_os("RUST_LOG").is_none()) {
+        file.record_panics();
+        let subscriber = subscriber.with_ansi(false).with_writer(move || file.clone()).finish();
+        tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
+        return;
+    }
+    tracing::subscriber::set_global_default(subscriber.finish()).expect("Failed to set subscriber");
+}
+
 /// Stack size of the calling thread, as the OS reports it. Logged at startup
 /// so a hand-test log shows the linker's main-thread stack took effect.
 #[cfg(target_os = "macos")]
@@ -3509,15 +3527,10 @@ fn main() {
     // native-recursion budget (the 1 MiB fallback would throw on pages Chrome renders).
     #[cfg(target_os = "macos")]
     rustkit_engine::set_thread_native_stack_budget(Some(main_thread_stack_size() / 2));
-    // Initialize logging with log compatibility. `RUST_LOG` selects the
-    // level when it is set; otherwise info, as before.
-    tracing_log::LogTracer::init().expect("Failed to set log tracer");
-    let subscriber = FmtSubscriber::builder()
-        .with_env_filter(rust_log_filter(std::env::var("RUST_LOG").ok().as_deref()))
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
+    init_logging();
 
     info!("Starting HiWave...");
+    info!("Build: {}", about_version::label(env!("CARGO_PKG_VERSION"), about_version::build_commit()));
     #[cfg(target_os = "macos")]
     info!(
         "Main thread stack: {} MiB",

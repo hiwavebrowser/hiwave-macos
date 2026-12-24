@@ -1,0 +1,300 @@
+//! The log of an app nobody started from a terminal: `~/Library/Logs/HiWave`, one file per start.
+//!
+//! Finder and the Dock give an app `/dev/null` as its output, so its log was lost. Only then is a
+//! file written: a terminal, a pipe or a file on stdout gets the log there, as before. People attach
+//! these files to reports, so unless `RUST_LOG` is set every line goes through [`scrub`] first.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::fd::AsFd;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Starts whose log is kept, this one included.
+const KEEP: usize = 10;
+/// A log file's size. A longer log keeps its last two files' worth, the older one as `*.older.log`.
+const CAP: u64 = 8 * 1024 * 1024;
+
+/// The file for this start when stdout goes nowhere; `None` leaves the log on stdout.
+pub fn open_if_unseen(scrubbed: bool) -> Option<LogFile> {
+    let out = File::from(io::stdout().as_fd().try_clone_to_owned().ok()?);
+    if !is_null_device(&out) {
+        return None;
+    }
+    let dir = dirs::home_dir()?.join("Library/Logs/HiWave");
+    LogFile::create(&dir, &start_name(), CAP, scrubbed).ok()
+}
+
+fn is_null_device(file: &File) -> bool {
+    let (Ok(ours), Ok(null)) = (file.metadata(), fs::metadata("/dev/null")) else {
+        return false;
+    };
+    ours.file_type().is_char_device() && ours.rdev() == null.rdev()
+}
+
+/// `hiwave-2026-12-23T20-57-24-<pid>` (UTC), so names sort by start.
+fn start_name() -> String {
+    use tracing_subscriber::fmt::{format::Writer, time::FormatTime, time::SystemTime};
+    let mut now = String::new();
+    let _ = SystemTime.format_time(&mut Writer::new(&mut now));
+    let second: String = now.chars().take(19).map(|c| if c == ':' { '-' } else { c }).collect();
+    format!("hiwave-{second}-{}", std::process::id())
+}
+
+/// The start a file of ours belongs to; `None` for any other file in the folder.
+fn start_of(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".log")?;
+    let stem = stem.strip_suffix(".older").unwrap_or(stem);
+    let rest = stem.strip_prefix("hiwave-")?;
+    let ours = rest.len() > 20
+        && rest.char_indices().all(|(i, c)| match i {
+            4 | 7 | 13 | 16 | 19 => c == '-',
+            10 => c == 'T',
+            _ => c.is_ascii_digit(),
+        });
+    ours.then_some(stem)
+}
+
+/// Deletes the logs of all but the `keep` newest starts.
+fn prune(dir: &Path, keep: usize) {
+    let names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    let mut starts: Vec<&str> = names.iter().filter_map(|n| start_of(n)).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    let old = &starts[..starts.len().saturating_sub(keep)];
+    for name in names.iter().filter(|n| start_of(n).is_some_and(|s| old.contains(&s))) {
+        let _ = fs::remove_file(dir.join(name));
+    }
+}
+
+struct Inner {
+    file: File,
+    path: PathBuf,
+    written: u64,
+    cap: u64,
+    scrubbed: bool,
+}
+
+/// A handle on the log; every clone writes to the same file.
+#[derive(Clone)]
+pub struct LogFile(Arc<Mutex<Inner>>);
+
+impl LogFile {
+    fn create(dir: &Path, name: &str, cap: u64, scrubbed: bool) -> io::Result<Self> {
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        let path = dir.join(format!("{name}.log"));
+        let file = new_file(&path)?;
+        prune(dir, KEEP);
+        Ok(Self(Arc::new(Mutex::new(Inner { file, path, written: 0, cap, scrubbed }))))
+    }
+
+    /// Panics go to stderr, which nobody sees here either. The place is ours and stays; the message
+    /// may quote a page's address.
+    pub fn record_panics(&self) {
+        let log = self.clone();
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let said = info.payload().downcast_ref::<&str>().copied();
+            let said = said.or_else(|| info.payload().downcast_ref::<String>().map(String::as_str));
+            let place = info.location().map_or_else(String::new, |l| format!("{}:{}", l.file(), l.line()));
+            let thread = std::thread::current();
+            let line = format!("thread '{}' panicked at {place}: {}\n", thread.name().unwrap_or("?"), scrub(said.unwrap_or("?")));
+            let _ = log.append(line.as_bytes());
+            before(info);
+        }));
+    }
+
+    fn append(&self, line: &[u8]) -> io::Result<()> {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if inner.written > 0 && inner.written + line.len() as u64 > inner.cap {
+            fs::rename(&inner.path, inner.path.with_extension("older.log"))?;
+            inner.file = new_file(&inner.path)?;
+            inner.written = 0;
+        }
+        inner.written += line.len() as u64;
+        inner.file.write_all(line)
+    }
+}
+
+fn new_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+}
+
+impl Write for LogFile {
+    /// One call is one event: the subscriber formats the whole line first.
+    fn write(&mut self, line: &[u8]) -> io::Result<usize> {
+        let scrubbed = self.0.lock().unwrap_or_else(PoisonError::into_inner).scrubbed;
+        if scrubbed {
+            self.append(scrub(&String::from_utf8_lossy(line)).as_bytes())?;
+        } else {
+            self.append(line)?;
+        }
+        Ok(line.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `text` without addresses: a URL keeps its scheme only; a word with a host name, an e-mail or IP
+/// address or a file name in it, and a path, are replaced whole. It errs towards taking too much.
+pub fn scrub(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        if ends_word(first) {
+            out.push(first);
+            rest = &rest[first.len_utf8()..];
+            continue;
+        }
+        let word = &rest[..rest.find(ends_word).unwrap_or(rest.len())];
+        let taken = if let Some((scheme, whole)) = url_start(word) {
+            out.push_str(scheme);
+            out.push_str("[address]");
+            // A data: URL's payload may hold spaces and quotes.
+            let end = if whole { rest.find('\n') } else { rest.find(|c: char| c.is_whitespace() || "\"'`<>".contains(c)) };
+            end.unwrap_or(rest.len())
+        } else if word.len() > 1 && word.starts_with('/') {
+            out.push_str("[path]");
+            // A quoted path may hold spaces.
+            let quoted = text[..text.len() - rest.len()].ends_with('"');
+            quoted.then(|| rest.find('"')).flatten().unwrap_or(word.len())
+        } else {
+            out.push_str(if names_a_host(word) { "[address]" } else { word });
+            word.len()
+        };
+        rest = &rest[taken..];
+    }
+    out
+}
+
+fn ends_word(c: char) -> bool {
+    c.is_whitespace() || "\"'`<>()[]{},;=|".contains(c)
+}
+
+/// The scheme (kept) of the URL `word` starts or holds, and whether the URL runs to the line's end.
+fn url_start(word: &str) -> Option<(&str, bool)> {
+    let lower = word.to_ascii_lowercase();
+    if lower.len() > 5 && (lower.starts_with("data:") || lower.starts_with("javascript:")) {
+        return Some((&word[..=word.find(':')?], true));
+    }
+    let at = word.find("://")?;
+    let known = ["http", "https", "ws", "wss", "file", "blob", "blob:http", "blob:https", "ftp", "about", "hiwave"];
+    Some((if known.contains(&&lower[..at]) { &word[..at + 3] } else { "" }, false))
+}
+
+fn names_a_host(word: &str) -> bool {
+    word.contains('.') && word.split(['/', ':', '@', '%', '?', '&', '#', '\\', '!', '*', '+', '~', '$']).any(|piece| {
+        let labels: Vec<&str> = piece.trim_matches('.').split('.').collect();
+        let plain = labels.len() > 1
+            && labels.iter().all(|l| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'));
+        let last = labels[labels.len() - 1];
+        let named = last.starts_with("xn--") || (last.chars().count() > 1 && last.chars().all(char::is_alphabetic));
+        let ipv4 = labels.len() == 4 && labels.iter().all(|l| l.parse::<u8>().is_ok());
+        plain && (named || ipv4)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(path: &Path) -> String {
+        fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn a_line_keeps_what_happened_and_loses_where() {
+        for (line, want) in [
+            ("Navigating content to: https://user:pw@news.example.com/a/b?q=secret#x", "Navigating content to: https://[address]"),
+            ("Activated tab: TabId(4) (loading https://example.com/a)", "Activated tab: TabId(4) (loading https://[address]"),
+            ("Request blocked url=https://ads.example.net list=easylist", "Request blocked url=https://[address] list=easylist"),
+            ("Saving credential for example.com", "Saving credential for [address]"),
+            ("Blocked domain a-b.example.co.uk and closed tab TabId(1)", "Blocked domain [address] and closed tab TabId(1)"),
+            ("from me@example.com at 192.168.1.20:8080", "from [address] at [address]"),
+            ("url=/account/42/orders bad", "url=[path] bad"),
+            ("Exported data to: \"/Users/someone/My Files/tabs.json\" ok", "Exported data to: \"[path]\" ok"),
+            ("url=data:text/html,<p>my \"secret\" page</p>\nnext", "url=data:[address]\nnext"),
+            ("source=blob:https://example.com/1f-2 bytes=3", "source=blob:https://[address] bytes=3"),
+            ("next=https%3A%2F%2Fexample.com%2Fa", "next=[address]"),
+            ("host=xn--bcher-kva.xn--p1ai bücher.example", "host=[address] [address]"),
+            ("odd=intent://x", "odd=[address]"),
+        ] {
+            assert_eq!(scrub(line), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn what_a_report_needs_stays() {
+        for line in [
+            "2026-12-23T20:57:24.123456Z  INFO relayout{id=EngineViewId(4)}: rustkit_engine::layout_build: Root box built width=1280.0 took=16.5ms",
+            "HiWave 1.7.0 starting; image/svg+xml, 3/4 done, a / b",
+            "canPlayType video/mp4; codecs=\"avc1.64001E, mp4a.40.2\" = probably",
+        ] {
+            assert_eq!(scrub(line), line);
+        }
+    }
+
+    #[test]
+    fn only_an_output_that_goes_nowhere_gets_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_null_device(&OpenOptions::new().write(true).open("/dev/null").unwrap()));
+        assert!(!is_null_device(&File::create(dir.path().join("out")).unwrap()));
+        assert!(!is_null_device(&File::open("/dev/zero").unwrap()));
+    }
+
+    #[test]
+    fn the_newest_starts_are_kept_and_other_files_left() {
+        let dir = tempfile::tempdir().unwrap();
+        for day in 10..25 {
+            fs::write(dir.path().join(format!("hiwave-2026-11-{day}T08-00-00-77.log")), "x").unwrap();
+        }
+        let of = |day: u32, end: &str| dir.path().join(format!("hiwave-2026-11-{day}T08-00-00-77{end}"));
+        fs::write(of(10, ".older.log"), "x").unwrap();
+        fs::write(of(24, ".older.log"), "x").unwrap();
+        for other in ["live-20261209T1309.log", "hiwave-notes.log", "disk-sweep.log"] {
+            fs::write(dir.path().join(other), "x").unwrap();
+        }
+        LogFile::create(dir.path(), &start_name(), CAP, true).unwrap();
+        assert!(!of(10, ".log").exists() && !of(10, ".older.log").exists() && !of(15, ".log").exists());
+        assert!(of(16, ".log").exists() && of(24, ".log").exists() && of(24, ".older.log").exists());
+        for other in ["live-20261209T1309.log", "hiwave-notes.log", "disk-sweep.log"] {
+            assert!(dir.path().join(other).exists(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_long_log_keeps_its_end_within_two_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = LogFile::create(dir.path(), "hiwave-2026-12-23T20-57-24-7", 100, true).unwrap();
+        for n in 0..50 {
+            log.write_all(format!("line number {n:03}\n").as_bytes()).unwrap();
+        }
+        let (now, older) = (dir.path().join("hiwave-2026-12-23T20-57-24-7.log"), dir.path().join("hiwave-2026-12-23T20-57-24-7.older.log"));
+        assert!(read(&now).ends_with("line number 049\n"));
+        assert!(fs::metadata(&now).unwrap().len() <= 100 && fs::metadata(&older).unwrap().len() <= 100);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert_eq!(fs::metadata(&now).unwrap().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn an_event_reaches_the_file_scrubbed_unless_rust_log_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, scrubbed) in [("a", true), ("b", false)] {
+            let log = LogFile::create(dir.path(), name, CAP, scrubbed).unwrap();
+            let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || log.clone()).finish();
+            tracing::subscriber::with_default(subscriber, || tracing::info!(url = "https://example.com/a", "Loading URL"));
+        }
+        let (a, b) = (read(&dir.path().join("a.log")), read(&dir.path().join("b.log")));
+        assert!(a.contains("Loading URL") && a.contains("https://[address]") && !a.contains("example.com"), "{a}");
+        assert!(b.contains("https://example.com/a"), "{b}");
+    }
+}
