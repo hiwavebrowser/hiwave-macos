@@ -5,7 +5,7 @@ mod command;
 mod form;
 mod text;
 
-pub use background::background_tiles;
+pub use background::{background_tiles, MAX_BACKGROUND_TILES};
 pub use clip::{clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains};
 pub(crate) use clip::{parse_length, ShapeClip};
 #[cfg(test)]
@@ -132,8 +132,9 @@ struct ClipTextScope {
     /// The topmost gradient; the colour below it is not drawn under one.
     gradient: Option<rustkit_css::Gradient>,
     color: Color,
-    /// The box the gradient fills (`background-origin: padding-box`).
-    rect: Rect,
+    /// Where the gradient is drawn: each tile, and the clip that keeps it to
+    /// its own part when there is more than one.
+    tiles: Vec<(Rect, Option<Rect>)>,
 }
 
 /// One block container's `text-overflow: ellipsis` state while its subtree
@@ -1143,15 +1144,17 @@ impl DisplayList {
         }
         let d = &layout_box.dimensions;
         let b = d.border_box();
+        // `background-origin: padding-box`.
+        let area = Rect::new(
+            b.x + d.border.left,
+            b.y + d.border.top,
+            b.width - d.border.left - d.border.right,
+            b.height - d.border.top - d.border.bottom,
+        );
         let scope = ClipTextScope {
             gradient: s.background_gradient.clone(),
             color: s.background_color,
-            rect: Rect::new(
-                b.x + d.border.left,
-                b.y + d.border.top,
-                b.width - d.border.left - d.border.right,
-                b.height - d.border.top - d.border.bottom,
-            ),
+            tiles: self.clip_text_tiles(s, area),
         };
         Some(self.clip_text.replace(std::sync::Arc::new(scope)))
     }
