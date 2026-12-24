@@ -127,73 +127,73 @@
   },
   {
    "name": "auto-auto",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:208:18 b:218:10:92:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:202:20 b:212:10:98:20"
   },
   {
    "name": "auto-1fr",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:125:18 b:135:10:175:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:114:20 b:124:10:186:20"
   },
   {
    "name": "1fr-auto",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:1fr auto;}</style></head><body><div id=c><b id=a>b</b><b id=b>some longish text</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:175:18 b:185:10:125:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:1fr auto;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:10px></s></b><b id=b><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:186:20 b:196:10:114:20"
   },
   {
    "name": "auto-1fr-narrow",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;width:100px}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:100:36 a:10:10:91:36 b:101:10:9:36"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;width:100px}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:100:40 a:10:10:90:40 b:100:10:10:40"
   },
   {
    "name": "auto-1fr-both-long",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;width:200px}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>another text that is long</b></div></body></html>",
-   "chrome_boxes": "c:10:10:200:54 a:10:10:125:54 b:135:10:75:54"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;width:200px}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:52px></s> <s style=width:31px></s> <s style=width:31px></s> <s style=width:17px></s> <s style=width:31px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:200:40 a:10:10:114:40 b:124:10:86:40"
   },
   {
    "name": "auto-auto-narrow",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;width:200px}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>another text that is long</b></div></body></html>",
-   "chrome_boxes": "c:10:10:200:36 a:10:10:98:36 b:108:10:102:36"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;width:200px}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:52px></s> <s style=width:31px></s> <s style=width:31px></s> <s style=width:17px></s> <s style=width:31px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:200:40 a:10:10:100:40 b:110:10:100:40"
   },
   {
    "name": "max-min",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:max-content min-content;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b two words</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:36 a:10:10:125:36 b:135:10:43:36"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:max-content min-content;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s> <s style=width:24px></s> <s style=width:38px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:40 a:10:10:114:40 b:124:10:38:40"
   },
   {
    "name": "max-auto",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:max-content auto;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:125:18 b:135:10:175:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:max-content auto;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:114:20 b:124:10:186:20"
   },
   {
    "name": "minmax0auto",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:minmax(0,auto) 1fr;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:125:18 b:135:10:175:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:minmax(0,auto) 1fr;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:114:20 b:124:10:186:20"
   },
   {
    "name": "auto-center",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;justify-content:center}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:93:10:125:18 b:218:10:9:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;justify-content:center}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:98:10:114:20 b:212:10:10:20"
   },
   {
    "name": "auto-start",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;justify-content:start}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:125:18 b:135:10:9:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;justify-content:start}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:114:20 b:124:10:10:20"
   },
   {
    "name": "auto-px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 100px;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:200:18 b:210:10:100:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 100px;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:200:20 b:210:10:100:20"
   },
   {
    "name": "auto-auto-span",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;}</style></head><body><div id=c><b id=h style='grid-column:1/-1'>a header that spans both of them</b><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:36 h:10:10:300:18 a:10:28:208:18 b:218:28:92:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=h style='grid-column:1/-1'><s style=width:10px></s> <s style=width:45px></s> <s style=width:31px></s> <s style=width:38px></s> <s style=width:31px></s> <s style=width:17px></s> <s style=width:31px></s></b><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:40 h:10:10:300:20 a:10:30:202:20 b:212:30:98:20"
   },
   {
    "name": "auto-1fr-span",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><b id=h style='grid-column:1/-1'>a header that spans both of them</b><b id=a>some longish text</b><b id=b>b</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:36 h:10:10:300:18 a:10:28:125:18 b:135:28:175:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=h style='grid-column:1/-1'><s style=width:10px></s> <s style=width:45px></s> <s style=width:31px></s> <s style=width:38px></s> <s style=width:31px></s> <s style=width:17px></s> <s style=width:31px></s></b><b id=a><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:40 h:10:10:300:20 a:10:30:114:20 b:124:30:186:20"
   },
   {
    "name": "auto-1fr-img",
@@ -202,13 +202,13 @@
   },
   {
    "name": "auto-1fr-hidden",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><b id=a style='overflow:hidden'>some longish text</b><b id=b>x</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:125:18 b:135:10:175:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><b id=a style='overflow:hidden'><s style=width:31px></s> <s style=width:52px></s> <s style=width:31px></s></b><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:114:20 b:124:10:186:20"
   },
   {
    "name": "auto-1fr-nested",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><div id=a style='display:flex;gap:5px'><b>one two</b><b>three</b></div><b id=b>x</b></div></body></html>",
-   "chrome_boxes": "c:10:10:300:18 a:10:10:98:18 b:108:10:202:18"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}#c{font-size:0}s{display:inline-block;height:20px;vertical-align:top}</style></head><body><div id=c><div id=a style='display:flex;gap:5px'><b><s style=width:24px></s> <s style=width:24px></s></b><b><s style=width:38px></s></b></div><b id=b><s style=width:10px></s></b></div></body></html>",
+   "chrome_boxes": "c:10:10:300:20 a:10:10:91:20 b:101:10:209:20"
   },
   {
    "name": "auto-columns-calc-walmart",
