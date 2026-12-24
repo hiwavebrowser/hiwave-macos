@@ -122,6 +122,9 @@ pub use text_input::{TextInputCaret, TextInputState};
 #[path = "tests/selection_tests.rs"]
 mod selection_tests;
 #[cfg(test)]
+#[path = "tests/avif_image_tests.rs"]
+mod avif_image_tests;
+#[cfg(test)]
 #[path = "tests/background_longhand_order_tests.rs"]
 mod background_longhand_order_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1951,13 +1954,13 @@ pub enum EngineEvent {
     FrameCommitted(FrameCommit),
 }
 
-/// The `Accept` of an image request: Chrome's image header without
-/// `image/avif`, which rustkit-codecs cannot decode. Without a header of
-/// its own an image request carried the transport's navigation default,
-/// which lists AVIF, and the image CDNs answered with it (44 `<img>`s on
-/// microsoft, shopify and walmart failed as "Unknown image format").
-/// Add `image/avif` back when a decoder lands.
-const IMAGE_ACCEPT: &str = rustkit_net::fetch_metadata::IMAGE_ACCEPT;
+// The `Accept` of an image request: Chrome's image header, with
+// `image/avif` only where rustkit-codecs decodes it (macOS 13 on). Without a
+// header of its own an image request carried the transport's navigation
+// default, which lists AVIF, and before the decoder the image CDNs'
+// answers failed (44 `<img>`s on microsoft, shopify and walmart failed as
+// "Unknown image format").
+use rustkit_net::fetch_metadata::image_accept;
 
 /// Frame spares built in this process and the time spent building them
 /// (`Engine::refill_spare`), logged at INFO on each build for the stress
@@ -1991,7 +1994,7 @@ impl SubresourceReferrer {
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,
-                http::HeaderValue::from_static(IMAGE_ACCEPT),
+                http::HeaderValue::from_static(image_accept()),
             );
         }
         match &self.url {

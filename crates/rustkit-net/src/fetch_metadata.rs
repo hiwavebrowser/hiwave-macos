@@ -14,7 +14,7 @@
 //! | Iframe | iframe | navigate | the transport's navigation Accept |
 //! | Style | style | no-cors | `text/css,*/*;q=0.1` |
 //! | Script | script | no-cors (module: cors) | `*/*` |
-//! | Image | image | no-cors | [`IMAGE_ACCEPT`] |
+//! | Image | image | no-cors | [`image_accept`] |
 //! | Font | font | cors | `*/*` |
 //! | Video / Audio | video / audio | no-cors | `*/*`, with `Accept-Encoding: identity;q=1, *;q=0` |
 //! | Fetch / Xhr / Other | empty | cors (Other: no-cors) | `*/*` |
@@ -39,10 +39,20 @@ use rustkit_http::fetch_site;
 use crate::policy::RequestMode;
 use crate::{Request, RequestDestination};
 
-/// The `Accept` of an image request: Chrome 148's without `image/avif`, which
-/// rustkit-codecs cannot decode (image CDNs answer AVIF to a header that
-/// lists it). Add `image/avif` back when a decoder lands.
-pub const IMAGE_ACCEPT: &str = "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+/// Chrome 148's image `Accept`.
+pub const IMAGE_ACCEPT: &str = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+/// [`IMAGE_ACCEPT`] without `image/avif`.
+pub const IMAGE_ACCEPT_WITHOUT_AVIF: &str = "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+
+/// The `Accept` of an image request: `image/avif` only where rustkit-codecs decodes it
+/// ([`rustkit_codecs::avif_decoded`]), since image CDNs answer AVIF to a header that lists it.
+pub fn image_accept() -> &'static str {
+    if rustkit_codecs::avif_decoded() {
+        IMAGE_ACCEPT
+    } else {
+        IMAGE_ACCEPT_WITHOUT_AVIF
+    }
+}
 /// A stylesheet's `Accept` (Chrome 148).
 pub const STYLE_ACCEPT: &str = "text/css,*/*;q=0.1";
 
@@ -125,7 +135,7 @@ pub fn accept(destination: RequestDestination) -> Option<&'static str> {
     match destination {
         RequestDestination::Document | RequestDestination::Iframe => None,
         RequestDestination::Style => Some(STYLE_ACCEPT),
-        RequestDestination::Image => Some(IMAGE_ACCEPT),
+        RequestDestination::Image => Some(image_accept()),
         _ => Some("*/*"),
     }
 }
@@ -263,7 +273,7 @@ mod tests {
                 RequestDestination::Image
             )),
             pairs(&[
-                ("accept", IMAGE_ACCEPT),
+                ("accept", image_accept()),
                 ("sec-fetch-dest", "image"),
                 ("sec-fetch-mode", "no-cors"),
                 ("sec-fetch-site", "cross-site")
