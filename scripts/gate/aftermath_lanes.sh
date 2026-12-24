@@ -33,6 +33,7 @@
 #     check, sgNNN, so holding it stalled both). The gate's job writes the names of the lane jobs it waits on, one bare
 #     name per line (whitespace around it is ignored), into $GATE_QUEUE_DIR/lanes/gate-waits/<its job name> (e.g. lanes/gate-waits/a-gate258 holding sg258).
 #     Only those jobs start, and only while that gate is the one running; every other lane job still waits;
+#   - none but a running smoke's shards starts while a fixed run of the tip gate (a-gate-tip-*, not -idle) waits in the serial queue;
 #   - a running smoke's shards go before every other job (next_job);
 #   - none starts while less than DISK_BUILD_MIN_GB is free (limits.env; a smoke's shard: DISK_SHARD_MIN_GB): it keeps its
 #     place in the queue instead of starting and giving up;
@@ -264,6 +265,16 @@ mark_full() {   # gate.full names the full check that runs: CI starts one job at
   [ -d "$SHARE" ] && [ "$now" != "$(cat "$f" 2>/dev/null)" ] || return 0
   if [ -n "$now" ]; then echo "$now" > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"; else rm -f "$f"; fi
 }
+tip_due() {   # a fixed run of the tip gate waits in the serial queue: its name (one between the slots, -idle, waits for the lanes instead)
+  local f
+  [ -n "$SERIAL_PID" ] || serial_start_pid
+  serial_runner_alive "$SERIAL_PID" || return 1   # nobody would start it
+  for f in "$GATE_QUEUE_DIR"/a-gate-tip-*.cmd; do
+    case $f in *-idle.cmd) continue ;; esac
+    [ -e "$f" ] && { basename "$f" .cmd; return 0; }
+  done
+  return 1
+}
 just_started() {   # the last job (shards apart) started a moment ago; a file, so a restarted runner knows it too
   local t; t=$(date -r "$Q/last-start" +%s 2>/dev/null) || return 1
   [ $(($(date +%s) - t)) -lt "${LANES_START_GAP_S:-90}" ]
@@ -314,9 +325,11 @@ while :; do
       if wanted=$(gate_wanted); then
         next=$wanted; log "gate job $GATE_JOB waits on lane job $(basename "$next" .cmd): starting it"
       else
-        why="gate job $GATE_JOB is running"
+        # a tip run begins with waiting for the full check that runs, and that one for its shards
+        [[ $GATE_JOB == a-gate-tip-* ]] && is_shard "$(basename "$next" .cmd)" || why="gate job $GATE_JOB is running"
       fi
     fi
+    [ -z "$why" ] && [ -z "$GATE_JOB" ] && ! is_shard "$(basename "$next" .cmd)" && due=$(tip_due) && why="$due is due"
     [ -z "$why" ] && ! is_shard "$(basename "$next" .cmd)" && just_started && why="the last job started less than ${LANES_START_GAP_S:-90} s ago"
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
     [ -z "$why" ] && why=$(disk_low "$(basename "$next" .cmd)")

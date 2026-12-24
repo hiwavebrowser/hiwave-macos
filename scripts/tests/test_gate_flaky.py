@@ -190,6 +190,12 @@ class OnTheTip(unittest.TestCase):
             judged.append(any(n.startswith("NOTE-JUDGE s: m::b") for n in ctx.notes))
         self.assertEqual(judged, [False] * 5 + [True])
 
+    def test_a_suite_that_ran_no_test_is_not_green(self):
+        ok, ctx = self.go((0, cargo_log([])), [])
+        self.assertFalse(ok)
+        self.assertIn("RED s: NO TESTS ran", ctx.notes)
+        self.assertEqual(len(ctx.calls), 1)
+
     def test_a_batch_keeps_its_own_rule(self):
         ctx = Ctx(self.tmp.name, {"s": (101, cargo_log(["m::a"], ["m::b"]))})
         self.assertFalse(stages.suite("s", self.ARGS, 60)(ctx))

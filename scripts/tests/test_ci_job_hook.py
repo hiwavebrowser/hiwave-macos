@@ -307,6 +307,23 @@ class Hook(unittest.TestCase):
         self.assertTrue(self.waits(next(p for p in ps if p.poll() is None)), "both started")
         self.assertEqual(len(self.lock("ci.busy.")), 1)
 
+    def test_the_last_look_after_the_claim_is_made_without_its_own_wait_marker(self):
+        """A ci.busy.K beside its own ci.yield.K counts for nobody: the gate, or a second waiting job, could start in the
+        moment between the last look and the marker coming down. ps, which every look calls, writes down what stood there."""
+        shim, seen = self.dir / "bin", self.dir / "seen"
+        shim.mkdir()
+        (shim / "ps").write_text('#!/bin/bash\n[ -e "%s/ci.busy.7.build" ] && { compgen -G "%s/ci.[wy]*.7.build.*" >/dev/null '
+                                 '&& echo both || echo alone; } >> "%s"\nPATH=${PATH#*:} exec ps "$@"\n' % (self.locks, self.locks, seen))
+        (shim / "ps").chmod(0o755)
+        self.mark("gate.full")
+        other = self.running()
+        p = self.start(PATH="%s:%s" % (shim, os.environ["PATH"]))
+        self.assertTrue(self.waits(p))
+        self.assertEqual(len(self.lock("ci.yield.7.build.")), 1)
+        other.unlink()
+        self.assertTrue(self.finishes(p))
+        self.assertEqual(set(seen.read_text().split()), {"alone"})
+
     # -- job completed ---------------------------------------------------------------------------------------------
     def test_job_completed_takes_ci_busy_down(self):
         self.assertTrue(self.finishes(self.start(), 3))

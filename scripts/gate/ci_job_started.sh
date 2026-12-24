@@ -74,11 +74,13 @@ crowded() {   # a full check runs and so does another CI job
 }
 # Claim, then look again: the gate side takes the machine only when no ci.busy.* is unmatched by a ci.waiting.* (or a
 # ci.yield.*), so claiming before the last check closes the gap between "gate.busy gone" and "CI marked busy". The
-# claim is made only when the way looks clear, so a waiting job does not flash ci.busy.* on every poll.
+# claim is made only when the way looks clear, so a waiting job does not flash ci.busy.* on every poll. Its own
+# ci.waiting.* and ci.yield.* come down before the last check: beside one of them its ci.busy.* counts for nobody.
 t0=$(date +%s); waited=""; yielded=""
 while :; do
   if ! blocked; then
     stamp > "$B" 2>/dev/null
+    rm -f "$W" "$Y"
     blocked || break
     rm -f "$B"
   fi
