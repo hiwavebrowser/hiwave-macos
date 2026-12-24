@@ -7,6 +7,7 @@ Pure Python standard library only (script-guards CI lane). Run: python3 scripts/
 import os
 import re
 import sys
+import tempfile
 import types
 import unittest
 import unittest.mock as mock
@@ -101,8 +102,8 @@ class Smoke(unittest.TestCase):
             stages.rw_pass = orig
             os.environ.pop("HIWAVE_RW_CHECKS", None)
 
-    def tip_stage(self, cargo_text, build_rc=0, rc=0, rw="ok"):
-        """stage_realwindow of a tip run on this checkout, cargo and the driver replaced: (green, notes, commands)."""
+    def tip_stage(self, cargo_text, build_rc=0, rc=0, rw="ok", windows=()):
+        """stage_realwindow of a tip run on this checkout, cargo, the screen and the driver replaced: (green, notes, commands)."""
         notes, ran = [], []
 
         class Ctx:
@@ -129,11 +130,12 @@ class Smoke(unittest.TestCase):
                 return self.logs.get(name, "")
 
         def rw_pass(ctx, k, first=None):
-            if first and not rw.startswith("held"):
-                first()
+            if first and not rw.startswith("held") and (why := first()):
+                return "held: " + why
             ran.append("driver")
             return rw
-        with mock.patch.object(stages, "rw_pass", rw_pass), mock.patch.dict(os.environ):
+        with mock.patch.object(stages, "rw_pass", rw_pass), mock.patch.dict(os.environ), \
+                mock.patch.object(stages.smoke, "screen_windows", lambda: list(windows)):
             return stages.stage_realwindow(Ctx()), "\n".join(notes), ran
 
     def test_a_tip_gate_runs_every_window_test_and_a_skip_there_is_red(self):
@@ -161,6 +163,47 @@ class Smoke(unittest.TestCase):
         self.assertIn("HELD rw1", notes)
         self.assertNotIn("RED window tests", notes)
         self.assertEqual([r for r in ran if r.startswith("windowtests")], [])
+
+    DIALOG = ["UserNotificationCenter", 0, 1, 1075, 203, 410, 400]
+
+    def test_a_system_window_that_comes_up_during_the_window_part_is_no_red_and_no_pass(self):
+        lost = lambda names: ""  # noqa: E731 - none of them started
+        ok, notes, ran = self.tip_stage(lost, windows=[self.DIALOG])
+        self.assertFalse(ok)
+        self.assertRegex(notes, r"HELD rw1: held: window part not judged: a system window covers the test area \(UserNotificationCenter\)"
+                                r"; not touched; seen before that: macos_\w+ did not run")
+        self.assertNotIn("RED", notes)
+        self.assertNotIn("driver", ran)
+        fine = lambda names: "".join("     Running tests/%s.rs (x)\nok\n" % n for n in names)  # noqa: E731
+        ok, notes, _ = self.tip_stage(fine, rw="red: 3 check(s) failed", windows=[self.DIALOG])
+        self.assertFalse(ok)
+        self.assertIn("not touched; seen before that: red: 3 check(s) failed", notes)
+        self.assertNotIn("RED", notes)
+        # with nothing in the way the same two are red
+        self.assertIn("RED window tests", self.tip_stage(lost)[1])
+        self.assertIn("RED rw1: red: 3 check(s) failed", self.tip_stage(fine, rw="red: 3 check(s) failed")[1])
+        # tests that do not build are red with a window in the way too
+        self.assertIn("RED window tests: rustkit-engine's do not build", self.tip_stage(lost, build_rc=101, windows=[self.DIALOG])[1])
+
+    def test_a_pass_does_not_start_under_a_system_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            pre = Path(d) / "pre"
+            pre.write_text("#!/bin/sh\necho '{\"display_asleep\": false, \"screen_locked\": false}'\n")
+            pre.chmod(0o755)
+            quiet = lambda *a: None  # noqa: E731
+            ctx = types.SimpleNamespace(batch=batch('rw_set = "smoke"'), store=types.SimpleNamespace(lock=Path(d) / "lock", hwdrive_pre=pre),
+                                        load_max=1e9, wait_lock=quiet, wait_load=quiet, wait_hid=quiet)
+            began = []
+            with mock.patch.object(stages, "COVER_WAIT_S", 0), mock.patch.object(stages.smoke, "screen_windows", lambda: [self.DIALOG]):
+                r = stages.rw_pass(ctx, 1, lambda: began.append(1) or "")
+            self.assertEqual(r, "held: window part not judged: a system window covers the test area (UserNotificationCenter); not touched")
+            self.assertEqual(began, [])
+            self.assertFalse(ctx.store.lock.exists())
+            # one that comes up while the window tests run: the lock goes back, the driver does not start
+            with mock.patch.object(stages.smoke, "screen_windows", lambda: []):
+                ctx.dir = Path(d)
+                self.assertEqual(stages.rw_pass(ctx, 1, lambda: "window part not judged: x"), "held: window part not judged: x")
+            self.assertFalse(ctx.store.lock.exists())
 
     def test_the_tests_own_words_for_a_skip_are_found_and_other_words_are_not(self):
         for said in ("skipped: no display in this session", "SKIPPED canvas_gpu: no GPU adapter", "Skipping test: no engine (NoAdapter)",
