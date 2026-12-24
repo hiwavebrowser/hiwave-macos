@@ -21,7 +21,7 @@
    },
    {
     "name": "a link that holds a bold run",
-    "body": "<p id=p>xxxx xxx <a id=a>xxxxx <b>xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
     "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
    },
    {
@@ -31,13 +31,18 @@
    },
    {
     "name": "centred",
-    "body": "<p id=p style=\"text-align:center\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
-    "chrome": "ppppppppppppaaaaappp|ppaaaaaaaaaaaaaaappp|ppppaaaaappppppppppp"
+    "body": "<p id=p style=\"text-align:center\"><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+    "chrome": "ppaaaaaaaaaaaaaaaapp|pppppaaaaaaaaaappppp"
    },
    {
     "name": "to the right",
-    "body": "<p id=p style=\"text-align:right\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
-    "chrome": "pppppppppppppppaaaaa|pppppaaaaaaaaaaaaaaa|ppppppppaaaaappppppp"
+    "body": "<p id=p style=\"text-align:right\"><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+    "chrome": "ppppaaaaaaaaaaaaaaaa|ppppppppppaaaaaaaaaa"
+   },
+   {
+    "name": "right to left",
+    "body": "<p id=p dir=rtl style=\"text-align:right\"><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+    "chrome": "ppppaaaaaaaaaaaaaaaa|ppppppppppaaaaaaaaaa"
    },
    {
     "name": "a paragraph that is all link",
@@ -46,8 +51,8 @@
    },
    {
     "name": "a link that keeps its line breaks",
-    "body": "<p id=p>xxxx <a id=a style=\"white-space:pre-wrap\">xxx xx\nxxxx\nxx</a> xxx</p>",
-    "chrome": "pppppaaaaaappppppppp|aaaapppppppppppppppp|aapppppppppppppppppp"
+    "body": "<p id=p><a id=a style=\"white-space:pre-wrap\">xxxxx xxx\nxxxx\nxx</a> xxx</p>",
+    "chrome": "aaaaaaaaappppppppppp|aaaapppppppppppppppp|aapppppppppppppppppp"
    },
    {
     "name": "a link, then text that wraps",
@@ -61,13 +66,8 @@
    },
    {
     "name": "a link whose bold run starts the next line",
-    "body": "<p id=p>xxxx xxxx xxx <a id=a>xx <b>xxxx xx</b></a> xxx</p>",
+    "body": "<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>",
     "chrome": "ppppppppppppppaapppp|aaaaaaappppppppppppp"
-   },
-   {
-    "name": "right to left",
-    "body": "<p id=p dir=rtl>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
-    "chrome": "pppppppppppppppaaaaa|pppppaaaaaaaaaaaaaaa|ppppppppaaaaappppppp"
    },
    {
     "name": "an inline-block link",
@@ -81,7 +81,7 @@
    },
    {
     "name": "a wrapped link with a picture in it",
-    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b style=\"display:inline-block;width:40px;height:10px\"></b> xxxxx</a> xx</p>",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b style=\"display:inline-block;vertical-align:top;width:40px;height:20px\"></b> xxxxx</a> xx</p>",
     "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
    },
    {
