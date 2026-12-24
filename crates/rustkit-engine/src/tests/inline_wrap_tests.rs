@@ -9,6 +9,9 @@ const ASK: &str = "(function () { var p = document.getElementById('p').getBoundi
     t = document.getElementById('t').getBoundingClientRect(); \
     return [p.height, t.x - p.x, t.y - p.y].map(function (v) { return Math.round(v * 10) / 10; }).join(' '); })()";
 
+/// Not as in Chrome yet. Off this list once it is right.
+const GAPS: &[&str] = &[];
+
 fn same_as_chrome(group: &str) {
     use base64::Engine as _;
     let cases: serde_json::Value = serde_json::from_str(CASES).unwrap();
@@ -37,11 +40,12 @@ fn same_as_chrome(group: &str) {
             })
         };
         let parts: Vec<&str> = got.split(' ').collect();
-        if parts.len() != 3 || !near(parts[0], "height") || !near(parts[1], "x") || !near(parts[2], "y") {
+        let right = parts.len() == 3 && near(parts[0], "height") && near(parts[1], "x") && near(parts[2], "y");
+        if right == GAPS.contains(&case["name"].as_str().unwrap()) {
             wrong.push(format!("{}: Chrome {} {} {}, here {got}", case["name"], case["height"], case["x"], case["y"]));
         }
     }
-    assert!(wrong.is_empty(), "{} differ (height, x and y of what follows):\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} not as expected (height, x and y of what follows; `GAPS` differ):\n{}", wrong.len(), wrong.join("\n"));
 }
 
 #[test]
