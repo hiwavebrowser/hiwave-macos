@@ -12,6 +12,7 @@ import argparse
 import ast
 import fnmatch
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -97,6 +98,25 @@ def crate_of(path: str, repo: Path) -> str | None:
         except (OSError, KeyError, tomllib.TOMLDecodeError):
             d = d.parent
     return None
+
+
+A_TEST = r"#\[([A-Za-z0-9_]+::)*[A-Za-z0-9_]*test[A-Za-z0-9_]*[](]|proptest!|harness *= *false"   # git grep -E; not #[cfg(test)]
+
+
+def testless(repo: Path, commit: str, files: list[str]) -> list[str]:
+    """The crates that own these files and hold no test at all in `commit`. A check of a change to one is red whatever it
+    does (smoke.ran_nothing), and a group with it too: said before it runs. Only a warning, so a git that fails says nothing."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    m, manifest, bare = load(), {}, {}
+    for f in files:
+        d = Path(f).parent
+        while d != Path(".") and "[package]" not in manifest.setdefault(d, git("show", "%s:%s/Cargo.toml" % (commit, d.as_posix())).stdout):
+            d = d.parent
+        if d != Path(".") and d not in bare and "suites" in stages_of(f, m)[0]:
+            bare[d] = git("grep", "-qE", A_TEST, commit, "--", d.as_posix()).returncode == 1
+    names = {d: re.search(r'^name\s*=\s*"([^"]+)"', manifest[d], re.M) for d, none in bare.items() if none}
+    return sorted(n[1] if n else d.name for d, n in names.items())
 
 
 def reverse_deps(crates: set, metadata: dict | None) -> set:
