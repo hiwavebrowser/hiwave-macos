@@ -276,6 +276,44 @@ fn every_op_kind_the_gpu_draws_matches_the_cpu_bitmap_inside_and_within_coverage
     }
 }
 
+/// A blend that reads what is under it takes a pass for each fill, and a put
+/// ends the fills before it: thousands of passes in one frame.
+#[test]
+fn a_canvas_frame_of_many_passes_matches_the_cpu_bitmap() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIPPED canvas_gpu: no GPU adapter");
+        return;
+    };
+    let mut r = renderer(&gpu);
+    // 6 px tiles, 40 a row; each pixel is blended once.
+    let tile = |k: usize| ((k % 40) as f32 * 6.0, (k / 40) as f32 * 6.0);
+    let (g, c) = both(&mut r, 240, 450, 1, |c, _| {
+        c.set_fill_style(rgba(200, 180, 90, 1.0));
+        c.fill_rect(0.0, 0.0, 240.0, 450.0);
+        c.set_global_composite_operation(CompositeOperation::Multiply);
+        for k in 0..3000 {
+            let (x, y) = tile(k);
+            c.set_fill_style(rgba((k % 256) as u8, (k / 40 * 3) as u8, 200, 1.0));
+            c.fill_rect(x, y, 6.0, 6.0);
+        }
+    });
+    check("many multiply fills", 240, 450, &g, &c);
+    let (g, c) = both(&mut r, 240, 450, 1, |c, _| {
+        let mut img = ImageData::new(6, 6);
+        img.data.iter_mut().for_each(|v| *v = 255);
+        for k in 0..3000 {
+            let (x, y) = tile(k);
+            if k % 2 == 0 {
+                c.put_image_data_dirty(&img, x as i32, y as i32, [0, 0, 6, 6]);
+            } else {
+                c.set_fill_style(rgba((k % 256) as u8, 90, 200, 1.0));
+                c.fill_rect(x, y, 6.0, 6.0);
+            }
+        }
+    });
+    check("many puts between fills", 240, 450, &g, &c);
+}
+
 /// The same recording handed over across several frames draws what one
 /// replay of it does (each frame starts from the resolved texture).
 #[test]

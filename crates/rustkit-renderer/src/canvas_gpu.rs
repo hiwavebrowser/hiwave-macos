@@ -949,15 +949,16 @@ impl Renderer {
             }
         }
         let t = &self.texture_cache.textures[key];
-        let mut i = 0;
+        let (mut i, mut passes) = (0, 0);
         while i < draws.len() {
             if let GpuDraw::Put { x, y, width, height, rgba } = &draws[i] {
                 encode_put(&device, &mut encoder, &t.texture, (w, h), (*x, *y, *width, *height), rgba);
+                submit_part(&device, &queue, &mut encoder, &mut passes);
                 i += 1;
                 continue;
             }
             let j = draws[i..].iter().position(|d| matches!(d, GpuDraw::Put { .. })).map_or(draws.len(), |k| i + k);
-            encode_fills(cg, &device, &mut encoder, t, (w, h), &draws[i..j]);
+            encode_fills(cg, &device, &queue, &mut encoder, &mut passes, t, (w, h), &draws[i..j]);
             i = j;
         }
         queue.submit(std::iter::once(encoder.finish()));
@@ -1035,6 +1036,17 @@ fn ready<F: std::future::Future>(f: F) -> Option<F::Output> {
     match f.as_mut().poll(&mut cx) {
         std::task::Poll::Ready(v) => Some(v),
         std::task::Poll::Pending => None,
+    }
+}
+
+/// Count a pass recorded into `encoder`; submit it and go on in a new one
+/// after `MAX_PASSES_PER_SUBMIT` of them.
+fn submit_part(device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, passes: &mut u32) {
+    *passes += 1;
+    if *passes >= crate::MAX_PASSES_PER_SUBMIT {
+        *passes = 0;
+        let next = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("canvas_gpu") });
+        queue.submit(std::iter::once(std::mem::replace(encoder, next).finish()));
     }
 }
 
@@ -1193,10 +1205,13 @@ struct AtlasPiece {
 /// The fills `draws` (no puts) painted onto `target`: each coverage pass
 /// draws the coverage of the fills that fit the atlas, then they are
 /// painted in order.
+#[allow(clippy::too_many_arguments)]
 fn encode_fills(
     cg: &mut CanvasGpu,
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     encoder: &mut wgpu::CommandEncoder,
+    passes: &mut u32,
     target: &CachedTexture,
     size: (u32, u32),
     draws: &[GpuDraw],
@@ -1445,6 +1460,8 @@ fn encode_fills(
                 };
                 step(&mut rp, Pipe::Mask { eo: a.eo, clip: a.clip.is_some() }, reference, &a.quad, a.inst);
             }
+            drop(rp);
+            submit_part(device, queue, encoder, passes);
         }
         let begin = |encoder: &mut wgpu::CommandEncoder| {
             let mut rp = encoder
@@ -1487,6 +1504,7 @@ fn encode_fills(
                 rp.draw(p.paint.clone(), 0..1);
                 i += 1;
             }
+            submit_part(device, queue, encoder, passes);
         }
     }
 }

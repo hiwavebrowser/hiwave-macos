@@ -68,6 +68,8 @@ mod gradient_bake_tests;
 #[cfg(test)]
 mod rounded_clip_stretch_tests;
 #[cfg(test)]
+mod many_passes_tests;
+#[cfg(test)]
 mod scroll_cost_tests;
 #[cfg(test)]
 mod image_update_tests;
@@ -563,6 +565,10 @@ impl TextureCache {
 
 // ==================== Renderer ====================
 
+/// A frame, or one canvas's drawing, with more render or compute passes than
+/// this is submitted in parts of this many.
+const MAX_PASSES_PER_SUBMIT: u32 = 256;
+
 /// The main display list renderer.
 pub struct Renderer {
     device: Arc<wgpu::Device>,
@@ -647,12 +653,14 @@ pub struct Renderer {
     /// The frame's command encoder (LAT13): every pass `execute` draws, the
     /// flushes, layer clears, layer composites and backdrop filters, is
     /// recorded into it in paint order and it is submitted once at the end
-    /// of the list (`submit_frame`). A pass that has to be submitted on its
+    /// of the list (`submit_frame`), or in parts (`MAX_PASSES_PER_SUBMIT`). A pass that has to be submitted on its
     /// own (one that writes a shared buffer first, the GPU gradients) goes
     /// through `submit`, which submits what is recorded ahead of it. Each
     /// layer used to cost four submits: 50 opacity groups took 15.3 ms a
     /// frame in a 400x300 view against 0.47 ms with none.
     frame_encoder: std::sync::Mutex<Option<wgpu::CommandEncoder>>,
+    /// Passes in `frame_encoder` (at most `MAX_PASSES_PER_SUBMIT`).
+    frame_passes: std::sync::atomic::AtomicU32,
     /// The vertex and index bytes of the frame's draws (see `DrawArena`).
     arena: std::sync::Mutex<DrawArena>,
     /// Tests: submit each recorded pass at once, as before LAT13, the
@@ -953,6 +961,7 @@ impl Renderer {
             kind_stats: Default::default(),
             kind_nested: false,
             frame_encoder: std::sync::Mutex::new(None),
+            frame_passes: Default::default(),
             arena: std::sync::Mutex::new(DrawArena::default()),
             #[cfg(test)]
             immediate_submits: false,
@@ -1454,28 +1463,41 @@ impl Renderer {
     /// (one `queue.submit`, the two in that order).
     fn submit(&self, encoder: wgpu::CommandEncoder) {
         let pending = lock_slot(&self.frame_encoder).take();
+        self.frame_passes.store(0, std::sync::atomic::Ordering::Relaxed);
         self.submits.bump();
         self.queue
             .submit(pending.map(|e| e.finish()).into_iter().chain(std::iter::once(encoder.finish())));
     }
 
-    /// Submit what the frame encoder holds, if anything.
-    fn submit_frame(&self) {
+    /// Submit what the frame encoder holds, if anything. The frame goes on:
+    /// draws not recorded yet (`execute_deferred_layers`) keep their bytes.
+    fn submit_part(&self) {
+        self.frame_passes.store(0, std::sync::atomic::Ordering::Relaxed);
         if let Some(encoder) = lock_slot(&self.frame_encoder).take() {
             self.submits.bump();
             self.queue.submit(std::iter::once(encoder.finish()));
         }
+    }
+
+    /// Submit what the frame encoder holds, the end of the frame's draws.
+    fn submit_frame(&self) {
+        self.submit_part();
         // Submitted passes hold what they draw from until the GPU is done.
         lock_arena(&self.arena).clear();
     }
 
     /// A pass was recorded into the frame encoder; a frame drawn a pass at
     /// a time (`per_pass`) submits it at once, as tests can have every
-    /// frame do (`immediate_submits`).
+    /// frame do (`immediate_submits`), and any other frame every
+    /// `MAX_PASSES_PER_SUBMIT` passes.
     fn recorded(&self) {
+        let passes = self.frame_passes.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         if self.per_pass {
             self.submit_frame();
             return;
+        }
+        if passes >= MAX_PASSES_PER_SUBMIT {
+            self.submit_part();
         }
         #[cfg(test)]
         if self.immediate_submits {
@@ -1624,6 +1646,7 @@ impl Renderer {
     /// its draw buffers, and what the layer slots were given.
     fn discard_frame(&mut self) {
         drop(lock_slot(&self.frame_encoder).take());
+        self.frame_passes.store(0, std::sync::atomic::Ordering::Relaxed);
         lock_arena(&self.arena).clear();
         self.abandon_deferred_frame();
     }
@@ -2396,8 +2419,6 @@ impl Renderer {
             self.backdrop_scratch[1].1.clone(),
         ];
 
-        let mut slot = frame_slot(&self.frame_encoder, &self.device);
-        let encoder = slot.as_mut().expect("frame encoder");
         // Where the current result is: `None` the source at the region's
         // origin, `Some(i)` scratch `i` at (0, 0).
         let mut current: Option<usize> = None;
@@ -2423,13 +2444,13 @@ impl Renderer {
                     params.radius = ((3.0 * sigma).ceil() as i32).min(w.max(h) as i32 * 2).max(1);
                     // Horizontal into the free scratch, vertical back.
                     let pipes = &self.backdrop_filter_pipelines;
-                    self.backdrop_pass(encoder, &pipes.blur_h_pipeline, &params, input, &scratch[free], w, h);
+                    self.backdrop_pass(&pipes.blur_h_pipeline, &params, input, &scratch[free], w, h);
                     let into = match current {
                         Some(i) => i,
                         None => 1,
                     };
                     params.origin = [0, 0];
-                    self.backdrop_pass(encoder, &pipes.blur_v_pipeline, &params, &scratch[free], &scratch[into], w, h);
+                    self.backdrop_pass(&pipes.blur_v_pipeline, &params, &scratch[free], &scratch[into], w, h);
                     current = Some(into);
                 }
                 FilterStep::ColorMatrix(mx) => {
@@ -2438,13 +2459,11 @@ impl Renderer {
                         params.rows[4][row] = mx[row * 5 + 4];
                     }
                     let pipes = &self.backdrop_filter_pipelines;
-                    self.backdrop_pass(encoder, &pipes.color_matrix_pipeline, &params, input, &scratch[free], w, h);
+                    self.backdrop_pass(&pipes.color_matrix_pipeline, &params, input, &scratch[free], w, h);
                     current = Some(free);
                 }
             }
         }
-        drop(slot);
-        self.recorded();
         let Some(result) = current else {
             return Ok(());
         };
@@ -2485,7 +2504,6 @@ impl Renderer {
     #[allow(clippy::too_many_arguments)]
     fn backdrop_pass(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
         pipeline: &wgpu::ComputePipeline,
         params: &BackdropParams,
         input: &wgpu::TextureView,
@@ -2516,13 +2534,17 @@ impl Renderer {
                 },
             ],
         });
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        let mut slot = frame_slot(&self.frame_encoder, &self.device);
+        let mut pass = slot.as_mut().expect("frame encoder").begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("Backdrop Filter Pass"),
             timestamp_writes: None,
         });
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+        drop(pass);
+        drop(slot);
+        self.recorded();
     }
 
     /// Two scratch textures at least `w` x `h`, kept between frames and
