@@ -38,6 +38,9 @@
 #     place in the queue instead of starting and giving up;
 #   - none starts less than LANES_START_GAP_S after the last one, and no full check (smk-pr*, a group's smk-g*) while LANES_FULL_CHECKS_MAX of
 #     them run: other jobs go past it then. A running smoke's shards are free of both (limits.env);
+#   - no worker job that builds while LANES_BUILDS_MAX of them run (owner 2026-12-24: builds side by side slow the machine down). Every job
+#     that is not a full check or a shard counts as one that builds, unless a line of its script starts with "# no-build" and no line calls cargo,
+#     rustc or xcodebuild: a build inside another script does not show here. "# no-build" jobs go past the ones that wait;
 #   - none starts while a serial job that needs a quiet machine waits or runs (quiet.sh, through gate.smoke);
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
@@ -231,20 +234,43 @@ is_full() { [[ $1 =~ ^smk-(pr[0-9]+|g[0-9]+[a-z]?)- ]]; }   # a full check: its 
 full_high() {   # as many full checks run as may
   local n k=0
   for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do is_full "$n" && k=$((k + 1)); done
-  [ "$k" -ge "${LANES_FULL_CHECKS_MAX:-3}" ]
+  [ "$k" -ge "${LANES_FULL_CHECKS_MAX:-1}" ]
+}
+builds() {   # file: a worker job that builds, or may
+  local n; n=$(basename "$1" .cmd)
+  is_shard "$n" && return 1
+  is_full "$n" && return 1
+  grep -qE '^# no-build([^[:alnum:]_-]|$)' "$1" 2>/dev/null || return 0
+  grep -vE '^[[:space:]]*#' "$1" | grep -qE '(^|[^[:alnum:]_.-])(cargo|rustc|xcodebuild)([[:space:]"'"'"',]|$)'
+}
+builds_high() {   # as many worker jobs that build run as may
+  local n k=0
+  for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do builds "$R/$n.cmd" && k=$((k + 1)); done
+  [ "$k" -ge "${LANES_BUILDS_MAX:-1}" ]
+}
+full_waiting() { local f; for f in "$Q"/*.cmd; do is_full "$(basename "$f" .cmd)" && return 0; done; return 1; }
+worker_waiting() { local f; for f in "$Q"/*.cmd; do [ -e "$f" ] && ! is_full "$(basename "$f" .cmd)" && return 0; done; return 1; }
+all_wait() {   # why no waiting job may start, when none may
+  local why=""
+  full_waiting && full_high && why="${LANES_FULL_CHECKS_MAX:-1} full checks run"
+  worker_waiting && builds_high && why="$why${why:+, }${LANES_BUILDS_MAX:-1} worker builds run"
+  echo "$why"
 }
 just_started() {   # the last job (shards apart) started a moment ago; a file, so a restarted runner knows it too
   local t; t=$(date -r "$Q/last-start" +%s 2>/dev/null) || return 1
   [ $(($(date +%s) - t)) -lt "${LANES_START_GAP_S:-90}" ]
 }
 next_job() {   # the oldest queued shard, else the oldest job that may run beside what runs
-  local f first="" full=""
+  local f first="" full="" build=""
   full_high && full=1
+  builds_high && build=1
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     is_shard "$(basename "$f" .cmd)" && { echo "$f"; return 0; }
+    [ -z "$first" ] || continue
     [ -n "$full" ] && is_full "$(basename "$f" .cmd)" && continue
-    [ -n "$first" ] || first=$f
+    [ -n "$build" ] && builds "$f" && continue
+    first=$f
   done < <(ls -tr "$Q"/*.cmd 2>/dev/null)
   [ -n "$first" ] && echo "$first"
 }
@@ -271,7 +297,7 @@ while :; do
   reap
   export_limits
   next=$(next_job)
-  [ -z "$next" ] && full_high && ls "$Q" | grep -qE "^smk-(pr|g)[0-9].*[.]cmd$" && [ "$said" != full ] && { log "holding: ${LANES_FULL_CHECKS_MAX:-3} full checks run"; said=full; }
+  [ -z "$next" ] && why=$(all_wait) && [ -n "$why" ] && [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run or a job that needs a quiet machine holds or waits for it"
