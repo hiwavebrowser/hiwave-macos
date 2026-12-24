@@ -3434,6 +3434,8 @@ pub struct ComputedStyle {
     pub font_size_absolute: bool,
     pub font_weight: FontWeight,
     pub font_style: FontStyle,
+    /// The family list, then any font options as one more entry (`font_options`): read the list
+    /// alone with `font_families`, set it with `set_font_families`.
     pub font_family: String,
     pub line_height: LineHeight,
     pub text_align: TextAlign,
@@ -3781,7 +3783,7 @@ impl ComputedStyle {
     /// `FontDescription::IsMonospace`): `monospace, monospace` or
     /// `Menlo, monospace` is not.
     pub fn is_generic_monospace(&self) -> bool {
-        self.font_family.trim().eq_ignore_ascii_case("monospace")
+        self.font_families().trim().eq_ignore_ascii_case("monospace")
     }
 
     /// The px size of size keyword `keyword` (1..=8) for a default font of
@@ -4275,7 +4277,8 @@ pub mod registered_property;
 pub use registered_property::{PropertyRegistry, Registration, TypedValue};
 
 pub mod font_face;
-pub use font_face::{parse_font_face, FontDisplayValue, FontFaceRule};
+pub mod font_options;
+pub use font_face::{font_stretch_percent, parse_font_face, FontDisplayValue, FontFaceRule};
 
 pub mod media;
 pub use media::{media_query_list_matches, media_query_list_serialize};

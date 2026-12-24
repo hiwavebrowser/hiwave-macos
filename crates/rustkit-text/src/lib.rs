@@ -96,6 +96,8 @@ pub use win::{
 };
 
 pub mod emoji;
+mod request;
+pub use request::FaceRequest;
 pub use emoji::is_emoji;
 
 /// The face a character is drawn from: ONE decision, made where the text

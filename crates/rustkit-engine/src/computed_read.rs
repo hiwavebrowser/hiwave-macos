@@ -687,7 +687,7 @@ fn font_shorthand(s: &css::ComputedStyle, font_px: f32, line_height: &str) -> St
     } else {
         format!("{} / {line_height}", css_px(font_px))
     });
-    parts.push(s.font_family.clone());
+    parts.push(s.font_families().to_string());
     parts.join(" ")
 }
 
