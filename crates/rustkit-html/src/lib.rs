@@ -11,6 +11,7 @@
 
 pub mod entities;
 pub mod foreign;
+mod open_elements;
 pub mod tokenizer;
 pub mod tree_builder;
 #[cfg(test)]
