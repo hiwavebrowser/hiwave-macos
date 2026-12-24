@@ -248,16 +248,22 @@ fn a_file_that_fails_half_way_is_not_asked_for_again() {
     assert_eq!(window.tabs(), ["/page", "/page2"]);
 }
 
-/// A page whose own address answers with a file the next time (a form sent to it) stays, and so does its tab.
+/// A page whose own address answers with a file the next time (a form sent to it) stays on screen, and
+/// so does its tab.
 #[test]
 fn a_tab_that_shows_a_page_is_left_alone() {
-    let window = Window::at("/page", true);
-    let tab = window.open("/turns");
-    window.load(tab, "/turns");
-    window.go(format!("{}/turns", window.base), NavInitiator::Page);
-    assert_eq!(window.saved(1).0.len(), 1);
-    assert_eq!(window.tabs(), ["/page", "/turns"]);
-    assert_eq!(window.app.active(), Some(tab.0));
+    for own_thread in [true, false] {
+        let window = Window::at("/page", own_thread);
+        let tab = window.open("/turns");
+        window.load(tab, "/turns");
+        window.go(format!("{}/turns", window.base), NavInitiator::Page);
+        assert_eq!(window.saved(1).0.len(), 1);
+        // The page itself: with another one loaded over it, the tab's address can still be right.
+        let shown = window.view.read_for_test("document.title");
+        assert!(shown.contains("turns"), "own_thread={own_thread}: {shown:?} is on screen");
+        assert_eq!(window.tabs(), ["/page", "/turns"], "own_thread={own_thread}");
+        assert_eq!(window.app.active(), Some(tab.0));
+    }
 }
 
 /// A link to a file is no page and no history entry: Reload loads the page, and there is no way back
