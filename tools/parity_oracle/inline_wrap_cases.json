@@ -1,0 +1,132 @@
+{
+ "chrome": "148.0.7778.216",
+ "css": "body{margin:0;font:10px/20px Ahem;width:200px}p{margin:0}.t{display:inline-block;width:10px;height:10px}",
+ "floats": [
+  {
+   "name": "no float: a span",
+   "body": "<p id=p style=\"\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "no float: two spans",
+   "body": "<p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float that ended above: a span",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p style=\"\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float that ended above: two spans",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float that ended above: text, then a span",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p style=\"\">xx <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float that ended above: a span in a span",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p style=\"\"><span>xx <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span></span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a left float that ended above: two spans",
+   "body": "<div style=\"float:left;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a cleared float: two spans",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"clear:both\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float that ended above, in columns: two spans",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><div style=\"column-width:150px\"><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p></div>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float that ended above, in a flow-root: two spans",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><div style=\"display:flow-root\"><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p></div>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float with no height: two spans",
+   "body": "<div style=\"float:right;width:60px;height:0px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float after it: two spans",
+   "body": "<p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p><div style=\"float:right;width:60px;height:20px\"></div>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a float beside every line: a span",
+   "body": "<div style=\"float:right;width:60px;height:200px\"></div><p id=p style=\"\"><span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 80,
+   "x": 30,
+   "y": 63
+  },
+  {
+   "name": "a float beside every line: two spans",
+   "body": "<div style=\"float:right;width:60px;height:200px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 100,
+   "x": 30,
+   "y": 83
+  },
+  {
+   "name": "a left float beside every line: two spans",
+   "body": "<div style=\"float:left;width:60px;height:200px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 100,
+   "x": 90,
+   "y": 83
+  },
+  {
+   "name": "a float beside the first line: two spans",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 170,
+   "y": 43
+  },
+  {
+   "name": "a float that ends where the line starts: two spans",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:20px\"></div><p id=p style=\"\"><span>xx</span> <span>xxxx xxx xxxxx xx xxxxxx xxx xxxx xxxxx xx xxx</span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 120,
+   "y": 43
+  },
+  {
+   "name": "a list of references in columns after an infobox",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><div style=\"column-width:150px\"><ol style=\"margin:0;padding-left:30px\"><li id=p><span><b>x</b></span> <span><cite>xxxx, xxx; <a>xxxxx xx xxxxxx</a>. <i>xxx</i>. <a>xxxx</a> xxxxx<b>. xx</b></cite></span><b class=t id=t></b></li><li id=q><span><b>x</b></span> <span><cite>xxxx, xxx; <a>xxxxx xx xxxxxx</a>. <i>xxx</i>. <a>xxxx</a> xxxxx<b>. xx</b></cite></span></li></ol></div>",
+   "height": 80,
+   "x": 20,
+   "y": 63
+  }
+ ]
+}
