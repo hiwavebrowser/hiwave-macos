@@ -1489,8 +1489,8 @@ impl LayoutBox {
                     );
                 }
 
-                let child_width = child.dimensions.margin_box().width;
-                let child_height = child.dimensions.margin_box().height;
+                let crate::Rect { width: mut child_width, height: mut child_height, .. } =
+                    child.dimensions.margin_box();
                 let splits_across_lines = matches!(child.box_type, BoxType::Inline);
                 // The width that must fit beside the floats before the box
                 // may sit on a line (none for an inline, which splits).
@@ -1556,6 +1556,9 @@ impl LayoutBox {
                                 .or((cb.content.height > 0.0).then_some(cb.content.height)),
                         );
                     }
+                    // Without the space it would start with, it is narrower.
+                    let laid = child.dimensions.margin_box();
+                    (child_width, child_height) = (laid.width, laid.height);
                 }
 
                 // At the start of a line beside floats, a box too wide for
