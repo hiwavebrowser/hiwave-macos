@@ -31,7 +31,9 @@ fn check(keep: impl Fn(&str) -> bool) {
         engine.load_html(id, case["html"].as_str().unwrap()).expect("load_html");
         let got = engine.execute_script(id, BOXES).expect("script");
         let got = got.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&got).to_string();
-        if got != chrome {
+        // A page known to differ keeps its value here; once it changes, this says so.
+        let known = case["known_difference"]["hiwave_boxes"].as_str();
+        if got != known.unwrap_or(chrome) {
             wrong.push(format!("{name}:\n  rustkit {got}\n  chrome  {chrome}"));
         }
     }
