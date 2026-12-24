@@ -463,11 +463,12 @@ const STATES: &str =
 
 /// The media element's state as the page script sets it, `play()` and `pause()` logged.
 const STUB: &str = "<script>\
-    var log = [], st = { paused: true, ns: 1, rs: 4, d: 2, vol: 1 };\
+    var log = [], st = { paused: true, ns: 1, rs: 4, d: 2, vol: 1, w: 480 };\
     var P = HTMLMediaElement.prototype;\
     [['paused', 'paused'], ['networkState', 'ns'], ['readyState', 'rs'], ['duration', 'd']].forEach(function (k) {\
         Object.defineProperty(P, k[0], { get: function () { return st[k[1]]; }, configurable: true });\
     });\
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { get: function () { return st.w; }, configurable: true });\
     Object.defineProperty(P, 'volume', { get: function () { return st.vol; },\
         set: function (v) { st.vol = v; log.push('volume'); }, configurable: true });\
     P.play = function () { log.push('play'); st.paused = false; this.dispatchEvent(new Event('play'));\
@@ -644,6 +645,25 @@ fn the_bar_comes_back_where_it_was() {
     assert_eq!(paused(&mut engine, view), "String(\"true\")");
     engine.click_at_point(view, at[0], at[1]);
     assert_eq!(paused(&mut engine, view), "String(\"false\")");
+}
+
+/// A `<video>` that plays sound without a picture keeps its bar (Chrome, over 5 s with the
+/// mouse away; with a picture it is gone by then).
+#[test]
+fn the_bar_stays_when_there_is_no_picture() {
+    let r: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_sound_only_cft148.json")).unwrap();
+    assert_eq!(r["chrome"], "148.0.7778.216");
+    for (case, width) in [("video", 0), ("picture", 480)] {
+        let last = r["cases"][case].as_array().unwrap().last().unwrap();
+        assert_eq!((last["paused"].as_bool(), last["w"] == 0), (Some(false), width == 0), "{case}");
+        let (mut engine, view) = load(&page(&format!("{STUB}<script>st.w = {width};</script>{VIDEO_480}")));
+        engine.mouse_move_at_point(view, 700.0, 550.0);
+        script(&mut engine, view, "document.getElementById('m').play()");
+        pump_ms(&mut engine, view, 1500);
+        let shown = part_box(&engine, view, "-webkit-media-controls-panel").is_some();
+        assert_eq!(shown, last["panel"]["display"] != "none", "{case}");
+    }
 }
 
 /// The pointer on the mute button opens the volume slider: the container widens to the
