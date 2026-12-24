@@ -117,47 +117,47 @@
   },
   {
    "name": "space-before-and-after",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
    "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | j:52:8:40:20 | page 400x300"
   },
   {
    "name": "space-before-only",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span><span id=j class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span><span id=j class=ib></span></div></body></html>",
    "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | j:52:8:40:20 | page 400x300"
   },
   {
    "name": "space-after-only",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span><span class=r style=''><span id=a class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span><span class=r style=''><span id=a class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
    "chrome_boxes": "i:8:8:40:20 | a:48:8:20:20 | j:52:8:40:20 | page 400x300"
   },
   {
    "name": "space-inside",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span><span class=r style=''> <span id=a class=a style='left:0'></span> </span><span id=j class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span><span class=r style=''> <span id=a class=a style='left:0'></span> </span><span id=j class=ib></span></div></body></html>",
    "chrome_boxes": "i:8:8:40:20 | a:48:8:20:20 | j:52:8:40:20 | page 400x300"
   },
   {
    "name": "space-everywhere",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''> <span id=a class=a style='left:0'></span> </span> <span id=j class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''> <span id=a class=a style='left:0'></span> </span> <span id=j class=ib></span></div></body></html>",
    "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | j:52:8:40:20 | page 400x300"
   },
   {
    "name": "space-control-no-inline",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span id=j class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span id=j class=ib></span></div></body></html>",
    "chrome_boxes": "i:8:8:40:20 | j:52:8:40:20 | page 400x300"
   },
   {
    "name": "space-at-the-line-start",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div>\n <span class=r style=''><span id=a class=a style='left:0'></span></span>\n <span id=i class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div>\n <span class=r style=''><span id=a class=a style='left:0'></span></span>\n <span id=i class=ib></span></div></body></html>",
    "chrome_boxes": "a:8:8:20:20 | i:8:8:40:20 | page 400x300"
   },
   {
    "name": "space-at-the-line-end-shrunk",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div id=f style=\"float:left\"><span id=i class=ib></span>\n <span class=r style=''><span id=a class=a style='left:0'></span></span>\n</div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div id=p></div><div id=f style=\"float:left\"><span id=i class=ib></span>\n <span class=r style=''><span id=a class=a style='left:0'></span></span>\n</div></body></html>",
    "chrome_boxes": "p:8:16:384:10 | f:8:42:40:20 | i:8:42:40:20 | a:48:42:20:20 | page 400x300"
   },
   {
    "name": "space-two-of-them",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span> <span class=r style=''><span id=b class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'></span></span> <span class=r style=''><span id=b class=a style='left:0'></span></span> <span id=j class=ib></span></div></body></html>",
    "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | b:52:8:20:20 | j:52:8:40:20 | page 400x300"
   },
   {
@@ -247,7 +247,7 @@
   },
   {
    "name": "text-in-the-box-spaces",
-   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:0;word-spacing:4px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'>x</span></span> <span id=j class=ib></span></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:8px;line-height:20px;font-size:1px;word-spacing:3.6px}.r{position:relative}.a{position:absolute;width:20px;height:20px}.ib{display:inline-block;width:40px;height:20px;vertical-align:top}#p,#q{height:10px;margin:16px 0}</style></head><body><div><span id=i class=ib></span> <span class=r style=''><span id=a class=a style='left:0'>x</span></span> <span id=j class=ib></span></div></body></html>",
    "chrome_boxes": "i:8:8:40:20 | a:52:8:20:20 | j:52:8:40:20 | page 400x300"
   },
   {

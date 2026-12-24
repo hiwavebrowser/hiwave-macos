@@ -42,7 +42,7 @@ fn check(which: impl Fn(&str) -> bool) {
     assert!(wrong.is_empty(), "{} wrong (or on GAPS and right)\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// The pages about spaces: 4px each by `word-spacing`, with no font in it.
+/// The pages about spaces: 4px each, nearly all of it `word-spacing`, so that no font matters.
 fn has_a_space(name: &str) -> bool {
     name.contains("space")
 }
