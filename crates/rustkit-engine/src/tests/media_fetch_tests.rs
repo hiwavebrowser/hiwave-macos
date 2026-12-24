@@ -8,7 +8,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 use std::sync::{Arc, Mutex};
 
 const COLOR_STEPS: &[u8] = include_bytes!("../../../../fixtures/media/color-steps.mp4");
