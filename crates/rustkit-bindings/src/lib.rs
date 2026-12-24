@@ -2184,35 +2184,37 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     // a page's value can be a megabyte, and `out += c` copies all of `out` each time.
     var MARK = '\uDBFF\uDFFF', uncurry = Function.prototype.bind.bind(Function.prototype.call), P = String.prototype;
     var indexOf = uncurry(P.indexOf), slice = uncurry(P.slice), codeAt = uncurry(P.charCodeAt), wellFormed = uncurry(P.isWellFormed);
-    var join = uncurry(Array.prototype.join), fromCode = String.fromCharCode, parse = parseInt, hex = uncurry(Number.prototype.toString);
+    var create = Object.create, join = uncurry(Array.prototype.join), fromCode = String.fromCharCode, parse = parseInt, hex = uncurry(Number.prototype.toString);
+    // No prototype: a page's setter for `0` on Array.prototype is not run.
+    function pieces() { var list = create(null); list.length = 0; return list; }
     function enc(s) {
         if (typeof s !== 'string' || (indexOf(s, MARK) < 0 && wellFormed(s))) return s;
-        var out = [], from = 0, n = s.length;
+        var out = pieces(), from = 0, n = s.length;
         for (var i = 0; i < n; i++) {
             var c = codeAt(s, i);
             if (c < 0xD800 || c > 0xDFFF) continue;
             var d = c <= 0xDBFF && i + 1 < n ? codeAt(s, i + 1) : 0, pair = d >= 0xDC00 && d <= 0xDFFF;
             if (!pair || (c === 0xDBFF && d === 0xDFFF)) {
-                out[out.length] = slice(s, from, i);
-                out[out.length] = MARK + (pair ? MARK : hex(c, 16));
+                out[out.length++] = slice(s, from, i);
+                out[out.length++] = MARK + (pair ? MARK : hex(c, 16));
                 from = i + (pair ? 2 : 1);
             }
             if (pair) i++;
         }
-        out[out.length] = slice(s, from);
+        out[out.length++] = slice(s, from);
         return join(out, '');
     }
     function dec(s) {
         if (typeof s !== 'string') return s;
-        var out = [], from = 0, i;
+        var out = pieces(), from = 0, i;
         while ((i = indexOf(s, MARK, from)) >= 0) {
             var mark = slice(s, i + 2, i + 4) === MARK;
-            out[out.length] = slice(s, from, i);
-            out[out.length] = mark ? MARK : fromCode(parse(slice(s, i + 2, i + 6), 16));
+            out[out.length++] = slice(s, from, i);
+            out[out.length++] = mark ? MARK : fromCode(parse(slice(s, i + 2, i + 6), 16));
             from = i + (mark ? 4 : 6);
         }
         if (!from) return s;
-        out[out.length] = slice(s, from);
+        out[out.length++] = slice(s, from);
         return join(out, '');
     }
     function host(area, op, key, value) {
@@ -2853,7 +2855,7 @@ impl DomBindings {
         // XPath 1.0: document.evaluate, XPathEvaluator, XPathExpression, XPathResult (web_xpath.js).
         runtime.install_with_host(include_str!("web_xpath.js"))?;
         // FileReader over web_blob.js's Blob (web_file_reader.js); an EventTarget.
-        runtime.install_script(include_str!("web_file_reader.js"))?;
+        runtime.install_with_host(include_str!("web_file_reader.js"))?;
         // A constructible DataTransfer and the drag data store the engine's drag and
         // drop drives (web_dnd.js); replaces web_interfaces.js's interface-only one.
         runtime.install_with_host(include_str!("web_dnd.js"))?;

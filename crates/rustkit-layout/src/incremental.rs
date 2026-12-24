@@ -766,6 +766,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         hit_overflow: _,
         stack_order: _,
         stack_gen: _,
+        // A note width measuring keeps, used only within the measuring pass that wrote it.
+        table_widths: _,
         scrollbar_overflows,
         pseudo_animation_key,
         formatting_root,

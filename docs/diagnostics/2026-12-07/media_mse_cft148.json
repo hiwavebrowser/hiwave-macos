@@ -1915,6 +1915,456 @@
         ],
         "ms_state": "open"
       }
+    },
+    "init_audio_first": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:2",
+        "list:addsourcebuffer:2",
+        "<sb1.append /a/init.mp4>",
+        "sync:updating=1",
+        "sb1:updatestart:u1:[]",
+        "sb1:update:u0:[]",
+        "sb1:updateend:u0:[]",
+        "<sb1.append /a/seg1.m4s>",
+        "sync:updating=1",
+        "sb1:updatestart:u1:[]",
+        "sb1:update:u0:[[0,0.9738]]",
+        "sb1:updateend:u0:[[0,0.9738]]",
+        "<sb0.append /v64/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append /v64/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1]]",
+        "sb0:updateend:u0:[[0,1]]",
+        "v:loadeddata:rs4:ns2:p1:s0:e0",
+        "v:canplay:rs4:ns2:p1:s0:e0",
+        "v:canplaythrough:rs4:ns2:p1:s0:e0",
+        "v:progress:rs4:ns2:p1:s0:e0"
+      ],
+      "steps": {
+        "a_only": {
+          "sb": [
+            [],
+            [
+              [
+                0,
+                0.9738
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              0.9738
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "NaN",
+          "rs": 0,
+          "w": 0,
+          "h": 0,
+          "ms_state": "open"
+        },
+        "both": {
+          "sb": [
+            [],
+            [
+              [
+                0,
+                0.9738
+              ]
+            ]
+          ],
+          "v": [],
+          "ms_duration": "Infinity",
+          "v_duration": "Infinity",
+          "rs": 1,
+          "w": 64,
+          "h": 48,
+          "ms_state": "open"
+        },
+        "end": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ],
+            [
+              [
+                0,
+                0.9738
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              0.9738
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "Infinity",
+          "rs": 4,
+          "w": 64,
+          "h": 48,
+          "ms_state": "open"
+        }
+      }
+    },
+    "init_video_first": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:2",
+        "list:addsourcebuffer:2",
+        "<sb0.append /v64/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "<sb0.append /v64/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1]]",
+        "sb0:updateend:u0:[[0,1]]",
+        "<sb1.append /a/init.mp4>",
+        "sync:updating=1",
+        "sb1:updatestart:u1:[]",
+        "sb1:update:u0:[]",
+        "sb1:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb1.append /a/seg1.m4s>",
+        "sync:updating=1",
+        "sb1:updatestart:u1:[]",
+        "sb1:update:u0:[[0,0.9738]]",
+        "sb1:updateend:u0:[[0,0.9738]]",
+        "v:loadeddata:rs4:ns2:p1:s0:e0",
+        "v:canplay:rs4:ns2:p1:s0:e0",
+        "v:canplaythrough:rs4:ns2:p1:s0:e0",
+        "v:progress:rs4:ns2:p1:s0:e0"
+      ],
+      "steps": {
+        "v_only": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ],
+            []
+          ],
+          "v": [
+            [
+              0,
+              1
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "NaN",
+          "rs": 0,
+          "w": 0,
+          "h": 0,
+          "ms_state": "open"
+        },
+        "both": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ],
+            []
+          ],
+          "v": [],
+          "ms_duration": "Infinity",
+          "v_duration": "Infinity",
+          "rs": 1,
+          "w": 64,
+          "h": 48,
+          "ms_state": "open"
+        },
+        "end": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ],
+            [
+              [
+                0,
+                0.9738
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              0.9738
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "Infinity",
+          "rs": 4,
+          "w": 64,
+          "h": 48,
+          "ms_state": "open"
+        }
+      }
+    },
+    "init_audio_only": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:1",
+        "<sb0.append /a/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append /a/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,0.9738]]",
+        "sb0:updateend:u0:[[0,0.9738]]",
+        "v:loadeddata:rs4:ns2:p1:s0:e0",
+        "v:canplay:rs4:ns2:p1:s0:e0",
+        "v:canplaythrough:rs4:ns2:p1:s0:e0"
+      ],
+      "steps": {
+        "end": {
+          "sb": [
+            [
+              [
+                0,
+                0.9738
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              0.9738
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "Infinity",
+          "rs": 4,
+          "w": 0,
+          "h": 0,
+          "ms_state": "open"
+        }
+      }
+    },
+    "init_added_later": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:1",
+        "<sb0.append /v64/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append /v64/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1]]",
+        "sb0:updateend:u0:[[0,1]]",
+        "v:loadeddata:rs4:ns2:p1:s0:e0",
+        "v:canplay:rs4:ns2:p1:s0:e0",
+        "v:canplaythrough:rs4:ns2:p1:s0:e0"
+      ],
+      "threw": "QuotaExceededError",
+      "steps": {
+        "v": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              1
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "Infinity",
+          "rs": 4,
+          "w": 64,
+          "h": 48,
+          "ms_state": "open"
+        },
+        "added": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              1
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "Infinity",
+          "rs": 4,
+          "w": 64,
+          "h": 48,
+          "ms_state": "open"
+        },
+        "end": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              1
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "Infinity",
+          "rs": 4,
+          "w": 64,
+          "h": 48,
+          "ms_state": "open"
+        }
+      }
+    },
+    "init_other_removed": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:2",
+        "list:addsourcebuffer:2",
+        "<sb0.append /v64/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "<sb0.append /v64/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1]]",
+        "sb0:updateend:u0:[[0,1]]",
+        "list:removesourcebuffer:1",
+        "v:progress:rs0:ns2:p1:s0:e0",
+        "<sb0.append /v64/seg2.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,1]]",
+        "sb0:update:u0:[[0,2]]",
+        "sb0:updateend:u0:[[0,2]]"
+      ],
+      "steps": {
+        "before": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ],
+            []
+          ],
+          "v": [
+            [
+              0,
+              1
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "NaN",
+          "rs": 0,
+          "w": 0,
+          "h": 0,
+          "ms_state": "open"
+        },
+        "removed": {
+          "sb": [
+            [
+              [
+                0,
+                1
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              1
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "NaN",
+          "rs": 0,
+          "w": 0,
+          "h": 0,
+          "ms_state": "open"
+        },
+        "end": {
+          "sb": [
+            [
+              [
+                0,
+                2
+              ]
+            ]
+          ],
+          "v": [
+            [
+              0,
+              2
+            ]
+          ],
+          "ms_duration": "Infinity",
+          "v_duration": "NaN",
+          "rs": 0,
+          "w": 0,
+          "h": 0,
+          "ms_state": "open"
+        }
+      }
     }
   }
 }
