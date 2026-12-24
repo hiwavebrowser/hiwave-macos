@@ -35,6 +35,7 @@ JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only;
 WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w\d*$")   # smoke.py's window phase (serial queue), any smoke's
 IN_GROUP = re.compile(r"^(?:queued on aftermath in group )?(g\d+[a-z]?)[:,] ")   # a pending that a group check (group.py) put there
 LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
+HELD_S = int(os.environ.get("SMOKE_POLL_HELD_S", str(6 * 3600)))   # a job held by hand (.cmd.held) this long is lost too
 
 
 def state_dir() -> Path:
@@ -152,11 +153,21 @@ def ours(q: Path) -> tuple[dict, set]:
     for f in (q / "lanes" / "running").glob(PREFIX + "*.cmd"):
         if JOB.match(f.name[:-4]) and alive(f.with_suffix(".pid")):
             running.add(f.name[:-4])
-    for f in [*q.glob("smoke*-w*.cmd"), *q.glob("smoke*-w*.cmd.held")]:   # the serial runner runs a job in place and moves it to done/ after EXIT;
-        name = f.name.split(".")[0]                                      # one held by hand comes back
-        if WINDOW.match(name):
-            running.add(name)
+    for f in q.glob("smoke*-w*.cmd"):   # the serial runner runs a job in place and moves it to done/ after EXIT
+        if WINDOW.match(f.name[:-4]):
+            running.add(f.name[:-4])
     return waiting, running
+
+
+def holds(q: Path) -> dict:
+    """{job name: seconds} of the queued jobs someone set aside as .cmd.held. By ctime, which the rename sets: the mtime is the place in the queue."""
+    out = {}
+    for f in [*q.glob("*.cmd.held"), *(q / "lanes").glob("*.cmd.held")]:
+        try:
+            out[f.name.removesuffix(".cmd.held")] = time.time() - f.stat().st_ctime
+        except FileNotFoundError:   # back in the queue just now
+            pass
+    return out
 
 
 def window_name(pr: int, sha: str) -> str:
@@ -239,7 +250,8 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
     poller's job did start (done/ has it), and nothing changed for LOST_S. It gets `error`. The job snapshot
     (`running`, `waiting`) is older than `status`, and the status is read again right before the post: a job that
     finished during the poll has posted its result, which must not be overwritten. `grouped`, {pr: group}, are the members
-    of the groups with a live job (of that same snapshot): theirs stands for the PR's own. A member of a group whose job is gone gets its own check back."""
+    of the groups with a live job (of that same snapshot): theirs stands for the PR's own. A member of a group whose job is gone gets its own check back.
+    A job held by hand is not lost before HELD_S; it takes no slot meanwhile."""
     import group
     for p in prs:
         st = status.get(p["sha"])
@@ -251,7 +263,11 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         if p["number"] in (grouped or {}):
             continue
         of = IN_GROUP.match(st.get("description") or "")
-        if not of and not (q / "done" / (name + ".log")).exists():
+        own = re.compile(r"(smk-|smoke)%s-.*" % re.escape(of[1]) if of else r"%s|%s\d*" % (re.escape(name), re.escape(w)))
+        held = [age for n, age in holds(q).items() if own.fullmatch(n)]
+        if any(age < HELD_S for age in held) or any(own.fullmatch(f.name[:-4]) for f in q.glob("smoke*-w*.cmd")):   # or back in the queue since the snapshot
+            continue
+        if not (of or held) and not (q / "done" / (name + ".log")).exists():
             continue   # not this poller's job
         try:
             age = now - calendar.timegm(time.strptime(st.get("updated_at", ""), "%Y-%m-%dT%H:%M:%SZ"))
@@ -262,7 +278,7 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         again = status_of(p["sha"], gh)
         if not again or again.get("state") != "pending" or again.get("description") != st.get("description"):
             continue
-        say("%s: pending %d min with no live job behind it" % (name, age // 60))
+        say("%s: pending %d min with no live job behind it%s" % (name, age // 60, "; it was held by hand for %.1f h (limit %.0f)" % (max(held) / 3600, HELD_S / 3600) if held else ""))
         if of and not dry:
             group.back([{"pr": p["number"], "head": p["sha"]}], "the job of %s is gone" % of[1], post)
         elif not dry:

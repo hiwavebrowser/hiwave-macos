@@ -304,8 +304,10 @@ def drop_parked(m: dict) -> None:
 def live(name: str) -> bool:
     """A job of this group, or of the rest of it (g7b), waits or runs: its check, its search, or its window phase. A job
     in running/ counts even when its process is dead: after a reboot the lane runner queues it again or closes it (adopt), and only then it is gone.
-    So does one held by hand (renamed to .cmd.held): it comes back."""
-    q, job = smoke.qdir_of(), re.compile(r"^(smk-|smoke)%s[a-z]?-.*\.cmd(\.held)?$" % re.escape(re.match(r"g\d+", name)[0]))
+    One held by hand counts too, for HELD_S (smoke_poll.holds)."""
+    q, job = smoke.qdir_of(), re.compile(r"^(smk-|smoke)%s[a-z]?-.*\.cmd$" % re.escape(re.match(r"g\d+", name)[0]))
+    if any(job.match(n + ".cmd") and age < smoke_poll.HELD_S for n, age in smoke_poll.holds(q).items()):
+        return True
     return any(job.match(f.name) for d in (q, q / "lanes", q / "lanes/running") if d.is_dir() for f in d.iterdir())
 
 
