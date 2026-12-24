@@ -978,8 +978,12 @@
         fetch: function (el, url, inOrder) {
             var s = currentSlot(el);
             var co = el.getAttribute ? el.getAttribute('crossorigin') : null;
-            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co));
+            var integrity = el.getAttribute ? el.getAttribute('integrity') : null;
+            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co), integrity === null ? null : String(integrity));
         },
+        // What to `import()` for a module script element: its `src`, which no import map changes, held to its
+        // `integrity` attribute (null when it has none).
+        moduleScript: function (url, integrity) { return N.moduleScript(String(url), integrity === null ? null : String(integrity)); },
         // `document.currentScript` while an inserted inline script runs;
         // answers what it was.
         current: function (el) { var was = currentScript; currentScript = el; return was; }
@@ -1054,7 +1058,9 @@
         TOKENS = objCreate(null);
         tokCount = 0;
         var root = N.root(gen, 'document');
-        Object.defineProperty(doc, SLOT, { value: slotRecord(root, 9), configurable: true });
+        var desc = objCreate(null);
+        desc.value = slotRecord(root, 9); desc.configurable = true;
+        defineOwn(doc, SLOT, desc);
         if (typeof root === 'number') cache[root] = doc;
     };
     __rk.domReset(0);

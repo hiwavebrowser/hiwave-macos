@@ -125,7 +125,7 @@ fn probe_width(engine: &Engine, html: &str) -> f32 {
         .iter()
         .flat_map(|s| s.font_face_rules())
         .collect();
-    engine.load_local_web_fonts_from(None, &rules);
+    engine.load_local_web_fonts_from(&rustkit_layout::TopLevelSite::opaque(), None, &rules);
     engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
     let mut layout = engine.build_layout_from_document(&document, &[]);
     let containing_block = Dimensions {
@@ -180,6 +180,7 @@ fn test_engine() -> Option<LockedEngine> {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -220,7 +221,7 @@ fn line_break_anywhere_fills_the_line_even_under_keep_all() {
         .iter()
         .flat_map(|s| s.font_face_rules())
         .collect();
-    engine.load_local_web_fonts_from(None, &rules);
+    engine.load_local_web_fonts_from(&rustkit_layout::TopLevelSite::opaque(), None, &rules);
     engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
     let mut layout = engine.build_layout_from_document(&document, &[]);
     layout.layout(&Dimensions {
@@ -913,7 +914,7 @@ fn a_variable_web_face_is_as_wide_as_the_weight_asked_for() {
         let document = Rc::new(Document::parse_html(&html).expect("parse"));
         let rules: Vec<rustkit_css::FontFaceRule> =
             engine.extract_stylesheets(&document).iter().flat_map(|s| s.font_face_rules()).collect();
-        engine.load_local_web_fonts_from(None, &rules);
+        engine.load_local_web_fonts_from(&rustkit_layout::TopLevelSite::opaque(), None, &rules);
         engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
         let mut layout = engine.build_layout_from_document(&document, &[]);
         layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 600.0), ..Default::default() });

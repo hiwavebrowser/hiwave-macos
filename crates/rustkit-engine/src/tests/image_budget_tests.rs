@@ -104,7 +104,7 @@ fn a_slow_svg_does_not_spend_the_budget_of_fifty_rasters() {
     engine.execute_script(view, script).unwrap();
     turns(&mut engine, view, std::time::Duration::from_millis(20), std::time::Duration::from_secs(8));
     let missing: Vec<usize> = (0..50)
-        .filter(|i| !engine.image_manager().is_cached(&at(&server, &format!("/r{i}.png"))))
+        .filter(|i| !engine.is_image_cached(&at(&server, &format!("/r{i}.png"))))
         .collect();
     assert!(missing.is_empty(), "rasters dropped behind the slow SVG: {missing:?}");
     let requested = (0..50).filter(|i| !server.served(&format!("/r{i}.png")).is_empty()).count();
@@ -125,7 +125,7 @@ fn images_load_while_turns_hold_the_page_longer_than_the_budget() {
     engine.execute_script(view, script).unwrap();
     turns(&mut engine, view, std::time::Duration::from_millis(900), std::time::Duration::from_secs(8));
     let missing: Vec<usize> = (0..20)
-        .filter(|i| !engine.image_manager().is_cached(&at(&server, &format!("/t{i}.png?delay=150"))))
+        .filter(|i| !engine.is_image_cached(&at(&server, &format!("/t{i}.png?delay=150"))))
         .collect();
     assert!(missing.is_empty(), "images lost to turns longer than the budget: {missing:?}");
 }
@@ -149,11 +149,11 @@ fn an_image_timeout_fires_for_that_image_only() {
     assert!(took < std::time::Duration::from_millis(2_500), "the load waited for the hung images: {took:?}");
     turns(&mut engine, view, std::time::Duration::from_millis(20), std::time::Duration::from_secs(6));
     let missing: Vec<usize> = (0..12)
-        .filter(|i| !engine.image_manager().is_cached(&at(&server, &format!("/f{i}.png"))))
+        .filter(|i| !engine.is_image_cached(&at(&server, &format!("/f{i}.png"))))
         .collect();
     assert!(missing.is_empty(), "quick images failed on the hung ones' clock: {missing:?}");
     let hung = (0..8)
-        .filter(|i| engine.image_manager().is_cached(&at(&server, &format!("/hang{i}.png?delay=3000"))))
+        .filter(|i| engine.is_image_cached(&at(&server, &format!("/hang{i}.png?delay=3000"))))
         .count();
     assert_eq!(hung, 0, "a hung image is dropped at its own budget");
 }
@@ -317,7 +317,7 @@ fn a_src_swap_whose_image_outlives_its_budget_keeps_the_old_image() {
     turns(&mut engine, view, QUICK, std::time::Duration::from_millis(200));
     assert!(!server.served("/hang.png?delay=2500").is_empty(), "precondition: it was requested");
     assert!(
-        !engine.image_manager().is_cached(&at(&server, "/hang.png?delay=2500")),
+        !engine.is_image_cached(&at(&server, "/hang.png?delay=2500")),
         "precondition: the engine gave up on it"
     );
     assert_eq!(painted(&engine, view), [old], "a slow image is not a failed one: the old image stays");

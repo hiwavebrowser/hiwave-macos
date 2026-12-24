@@ -1,0 +1,86 @@
+{
+ "about": "`order` on grid items: each item takes the cell that order-modified document order gives it (css-grid-1 section 8.5).",
+ "boxes": "xywh",
+ "viewport": [
+  800,
+  600
+ ],
+ "cases": [
+  {
+   "name": "last",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"order:2\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:200:0:100:30 b:0:0:100:30 c:100:0:100:30"
+  },
+  {
+   "name": "last-start-aligned",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}#g{align-items:start}</style></head><body><div id=g><div id=a style=\"order:2\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:200:0:100:10 b:0:0:100:20 c:100:0:100:30"
+  },
+  {
+   "name": "first",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"order:-1\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:100:0:100:30 b:200:0:100:30 c:0:0:100:30"
+  },
+  {
+   "name": "reversed",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"order:3\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"order:2\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"order:1\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:200:0:100:30 b:100:0:100:30 c:0:0:100:30"
+  },
+  {
+   "name": "equal-orders-keep-the-page-order",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"order:1\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"order:1\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:100:0:100:30 b:200:0:100:30 c:0:0:100:30"
+  },
+  {
+   "name": "two-rows",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"order:5\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div><div id=d style=\"order:1\"><i style=\"width:50px;height:40px\"></i></div><div id=e style=\"\"><i style=\"width:60px;height:50px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:90 a:100:50:100:40 b:0:0:100:50 c:100:0:100:50 d:0:50:100:40 e:200:0:100:50"
+  },
+  {
+   "name": "auto-columns",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:auto auto auto}</style></head><body><div id=g><div id=a style=\"order:2\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:70:0:20:30 b:0:0:30:30 c:30:0:40:30"
+  },
+  {
+   "name": "fr-columns",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:1fr 2fr 3fr}#g{width:300px}</style></head><body><div id=g><div id=a style=\"order:2\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:300:30 a:150:0:150:30 b:0:0:50:30 c:50:0:100:30"
+  },
+  {
+   "name": "column-flow",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-auto-flow:column;grid-auto-columns:50px}</style></head><body><div id=g><div id=a style=\"order:2\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:100:0:50:30 b:0:0:50:30 c:50:0:50:30"
+  },
+  {
+   "name": "with-a-placed-item",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"order:2\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"grid-column:1\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:200:0:100:30 b:0:0:100:30 c:100:0:100:30"
+  },
+  {
+   "name": "with-a-span",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"order:1;grid-column:span 2\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"order:2\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:50 a:100:0:200:20 b:0:0:100:20 c:0:20:100:30"
+  },
+  {
+   "name": "two-in-one-cell",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"order:2;grid-area:1/1\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"grid-area:1/1\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"grid-area:2/1\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:50 a:0:0:100:20 b:0:0:100:20 c:0:20:100:30"
+  },
+  {
+   "name": "hidden-and-absolute-beside",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}#g{position:relative}</style></head><body><div id=g><div id=a style=\"order:2\"><i style=\"width:20px;height:10px\"></i></div><div id=x style=\"display:none\"><i style=\"width:9px;height:9px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=y style=\"position:absolute;top:0;left:200px\"><i style=\"width:9px;height:9px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:200:0:100:30 x:0:0:0:0 b:0:0:100:30 y:200:0:9:9 c:100:0:100:30"
+  },
+  {
+   "name": "nested-flex-items",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}#a,#b,#c{display:flex;align-items:center}</style></head><body><div id=g><div id=a style=\"order:2\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:200:0:100:30 b:0:0:100:30 c:100:0:100:30"
+  },
+  {
+   "name": "no-order",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}i{display:block}#g{display:grid;width:360px;justify-content:start;grid-template-columns:100px 100px 100px}</style></head><body><div id=g><div id=a style=\"\"><i style=\"width:20px;height:10px\"></i></div><div id=b style=\"\"><i style=\"width:30px;height:20px\"></i></div><div id=c style=\"\"><i style=\"width:40px;height:30px\"></i></div></div></body></html>",
+   "chrome_boxes": "g:0:0:360:30 a:0:0:100:30 b:100:0:100:30 c:200:0:100:30"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

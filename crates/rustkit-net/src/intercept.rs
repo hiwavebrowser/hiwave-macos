@@ -222,6 +222,11 @@ impl RequestInterceptor {
 
     /// Intercept a request.
     pub async fn intercept(&self, request: &Request) -> InterceptAction {
+        self.decide(request)
+    }
+
+    /// [`Self::intercept`], which waits for nothing.
+    pub(crate) fn decide(&self, request: &Request) -> InterceptAction {
         trace!(url = %crate::origin_for_log(&request.url), "Intercepting request");
 
         // Check custom handlers first
@@ -288,6 +293,8 @@ mod tests {
             image_set: false,
             is_replay_proxied: false,
             user_activation: false,
+            cache_site: None,
+            blob: None,
         }
     }
 

@@ -70,6 +70,8 @@ use gradient_bake::{GRADIENT_BAKE_BUDGET_TEXELS, GRADIENT_COARSE_TEXELS};
 #[cfg(test)]
 mod gradient_bake_tests;
 #[cfg(test)]
+mod gradient_stops_tests;
+#[cfg(test)]
 mod rounded_clip_stretch_tests;
 #[cfg(test)]
 mod scroll_cost_tests;
@@ -83,6 +85,8 @@ mod layer_cost_tests;
 mod clip_mask_cache_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod face_cache_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod gradient_text_clip_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod text_input_caret_tests;
 pub use frame_stats::{FrameStats, KindStats};
@@ -1931,6 +1935,19 @@ impl Renderer {
     /// on lavapipe (`scroll_cost_tests`). The answer is the same.
     fn occludes_batched(&mut self, cmd: &DisplayCommand) -> bool {
         match cull::order_probe(cmd) {
+            // The tests' old quads are in the colour batch, under the images.
+            #[cfg(test)]
+            Some((glyph_grid::Batch::Glyph, rect))
+                if self.gradient_quads
+                    && matches!(
+                        cmd,
+                        DisplayCommand::LinearGradient { .. }
+                            | DisplayCommand::RadialGradient { .. }
+                            | DisplayCommand::ConicGradient { .. }
+                    ) =>
+            {
+                self.probe_occludes_batched(glyph_grid::Batch::Image, rect)
+            }
             Some((from, rect)) => self.probe_occludes_batched(from, rect),
             None => false,
         }
@@ -4850,6 +4867,7 @@ impl Renderer {
             normalized_stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering (default)
 
         // Helper to apply repeating logic to t value
@@ -4883,7 +4901,7 @@ impl Renderer {
                     (i as f32 + 0.5) / step_count as f32
                 };
                 let t_final = apply_t(t);
-                let color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                let color = color_at(t_final);
                 let x_pos = rect.x + i as f32 * strip_width;
                 self.draw_solid_rect_f32(Rect::new(x_pos, rect.y, strip_width + 0.5, rect.height), color);
             }
@@ -4902,7 +4920,7 @@ impl Renderer {
                     (i as f32 + 0.5) / step_count as f32
                 };
                 let t_final = apply_t(t);
-                let color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                let color = color_at(t_final);
                 let y_pos = rect.y + i as f32 * strip_height;
                 self.draw_solid_rect_f32(Rect::new(rect.x, y_pos, rect.width, strip_height + 0.5), color);
             }
@@ -4970,7 +4988,7 @@ impl Renderer {
                     };
                     let t_final = apply_t(t);
 
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                    let mut color = color_at(t_final);
 
                     // Apply alpha coverage for antialiased edges at rounded corners
                     if has_radius {
@@ -5115,6 +5133,7 @@ impl Renderer {
             1.0
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering
 
         // Adaptive step sizing to prevent GPU buffer overflow for large gradients
@@ -5164,7 +5183,7 @@ impl Renderer {
                     };
 
                     // Get color at this distance
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                    let mut color = color_at(t_final);
 
                     // Apply border-radius alpha
                     if alpha_coverage < 1.0 {
@@ -5233,6 +5252,7 @@ impl Renderer {
             1.0
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering
 
         // Function to apply repeating logic to t value
@@ -5295,7 +5315,7 @@ impl Renderer {
                     let t = apply_t(raw_t);
 
                     // Get color at this angle
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t);
+                    let mut color = color_at(t);
 
                     // Apply border-radius alpha
                     if alpha_coverage < 1.0 {
@@ -5435,6 +5455,17 @@ impl Renderer {
             }
         }
         stops[stops.len() - 1].1
+    }
+
+    /// [`Self::interpolate_color_f32`] for many `t`. A gradient in another colour
+    /// space has 32 stops or more for each pair the page wrote: skip to the pair at
+    /// once. Only stops in order allow that; `red 0 10%, blue 0 20%` is not.
+    fn color_along(stops: &[(f32, rustkit_css::ColorF32)]) -> impl Fn(f32) -> rustkit_css::ColorF32 + '_ {
+        let in_order = stops.len() > 8 && stops.windows(2).all(|pair| pair[0].0 <= pair[1].0);
+        move |t| {
+            let first = if in_order { stops.partition_point(|(pos, _)| *pos < t).saturating_sub(1) } else { 0 };
+            Self::interpolate_color_f32(&stops[first..], t)
+        }
     }
 
     /// Interpolate between color stops using high-precision floating point.
@@ -5985,45 +6016,24 @@ impl Renderer {
                 let glyph_w = (entry.tex_coords[2] - entry.tex_coords[0]) * atlas_size;
                 let glyph_h = (entry.tex_coords[3] - entry.tex_coords[1]) * atlas_size;
 
-                let (right, bottom) = (glyph_x + glyph_w, glyph_y + glyph_h);
-                let corner = |x: f32, y: f32| sample(along(x, y));
-
-                let (x0, y0) = self.transform_point(glyph_x, glyph_y);
-                let (x1, y1) = self.transform_point(glyph_x + glyph_w, glyph_y);
-                let (x2, y2) = self.transform_point(glyph_x + glyph_w, glyph_y + glyph_h);
-                let (x3, y3) = self.transform_point(glyph_x, glyph_y + glyph_h);
-
-                let base = self.texture_vertices.len() as u32;
-                self.texture_vertices.extend_from_slice(&[
-                    TextureVertex {
-                        position: [x0, y0],
-                        tex_coords: [entry.tex_coords[0], entry.tex_coords[1]],
-                        color: corner(glyph_x, glyph_y),
-                    },
-                    TextureVertex {
-                        position: [x1, y1],
-                        tex_coords: [entry.tex_coords[2], entry.tex_coords[1]],
-                        color: corner(right, glyph_y),
-                    },
-                    TextureVertex {
-                        position: [x2, y2],
-                        tex_coords: [entry.tex_coords[2], entry.tex_coords[3]],
-                        color: corner(right, bottom),
-                    },
-                    TextureVertex {
-                        position: [x3, y3],
-                        tex_coords: [entry.tex_coords[0], entry.tex_coords[3]],
-                        color: corner(glyph_x, bottom),
-                    },
-                ]);
-                self.texture_indices.extend_from_slice(&[
-                    base,
-                    base + 1,
-                    base + 2,
-                    base,
-                    base + 2,
-                    base + 3,
-                ]);
+                // Cut like any other text. A piece's colours are the
+                // gradient's at its own corners, found back from its texels.
+                let cell = entry.tex_coords;
+                let glyph = Rect::new(glyph_x, glyph_y, glyph_w, glyph_h);
+                let part = |v: f32, from: f32, to: f32| if to > from { (v - from) / (to - from) } else { 0.0 };
+                for (corners, tex, coverage) in self.textured_pieces(glyph, cell) {
+                    let base = self.texture_vertices.len() as u32;
+                    let texels = [[tex[0], tex[1]], [tex[2], tex[1]], [tex[2], tex[3]], [tex[0], tex[3]]];
+                    for (position, tex_coords) in corners.into_iter().zip(texels) {
+                        let mut color = sample(along(
+                            glyph_x + part(tex_coords[0], cell[0], cell[2]) * glyph_w,
+                            glyph_y + part(tex_coords[1], cell[1], cell[3]) * glyph_h,
+                        ));
+                        color[3] *= coverage;
+                        self.texture_vertices.push(TextureVertex { position, tex_coords, color });
+                    }
+                    self.texture_indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                }
 
                 cursor_x += layout_advance.unwrap_or(entry.advance);
             }
@@ -6779,10 +6789,10 @@ impl Renderer {
         height: u32,
         rgba_data: &[u8],
     ) -> Result<(), RendererError> {
-        if rgba_data.len() != (width * height * 4) as usize {
+        if rgba_data.len() != (width as usize) * (height as usize) * 4 {
             return Err(RendererError::TextureUpload(format!(
                 "Invalid image data size: expected {} bytes, got {}",
-                width * height * 4,
+                (width as usize) * (height as usize) * 4,
                 rgba_data.len()
             )));
         }

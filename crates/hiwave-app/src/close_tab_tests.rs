@@ -28,6 +28,8 @@ mod history_markup_tests;
 mod address_bar_escape_tests;
 // NEWTAB-URL-NO-LOAD: a new tab's address bar has the keyboard.
 mod new_tab_focus_tests;
+// CRASH-REPORTS: the notice after a crash.
+mod crash_notice_tests;
 // WEB-STORAGE-ORIGIN (#1839 R2): sessionStorage is the tab's, not the content view's.
 mod session_storage_tab_tests;
 // The shield badge: the shown page's blocked requests.
@@ -121,7 +123,7 @@ impl App {
         };
         let state = Arc::new(Mutex::new(AppState::new(config).expect("app state")));
 
-        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let mut engine = Engine::new(EngineConfig::as_the_app()).expect("engine");
         let view = engine
             .create_headless_view(Bounds::new(0, 0, 1280, 120))
             .expect("view");

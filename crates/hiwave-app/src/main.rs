@@ -23,6 +23,7 @@ use tao::{
     window::{Icon, WindowBuilder},
 };
 use tracing::{error, info, trace, warn};
+use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, FmtSubscriber};
 
 /// Default height of the chrome top bar area (workspace + tabs + toolbar)
@@ -73,6 +74,7 @@ mod content_webview_trait;
 #[cfg(target_os = "macos")]
 mod content_webview_enum;
 mod chrome_state;
+mod crash_reports;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
@@ -104,6 +106,8 @@ const SETTINGS_HTML: &str = include_str!("ui/settings.html");
 /// The HTML content for the analytics report page
 const REPORT_HTML: &str = include_str!("ui/report.html");
 const REPORT_URL: &str = "hiwave://report";
+/// The crash reports saved on this computer (CRASH-REPORTS).
+const CRASH_REPORT_URL: &str = "hiwave://crash-report";
 /// The document an `about:blank` navigation shows.
 const BLANK_HTML: &str = "<html><head></head><body></body></html>";
 pub(crate) const FIND_IN_PAGE_HELPER: &str = include_str!("ui/find_in_page.js");
@@ -1666,6 +1670,13 @@ fn handle_chrome_ipc(
                 info!("Clear downloads response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncDownloads);
             }
+            IpcMessage::DeleteCrashReports => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Delete crash reports response: {}", ipc_log_shape(body, &response));
+                if matches!(response, ipc::IpcResponse::Error { .. }) {
+                    let _ = chrome_proxy.send_event(UserEvent::EvaluateScript("hiwaveChrome.showCrashNotice('failed');".into()));
+                }
+            }
             IpcMessage::GetVisitHistory => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Get visit history response: {}", ipc_log_shape(body, &response));
@@ -2350,11 +2361,17 @@ pub(crate) fn show_selected_tab_view(
     }
 }
 
-/// #1839 R2: the app closed tab `tab`: its `sessionStorage` goes with it
-/// (Chrome: a session area ends with its tab).
+/// #1839 R2: the app closed tab `tab`: its `sessionStorage` and its history
+/// go with it (Chrome: a session area ends with its tab).
 pub(crate) fn tab_storage_closed(tab: u64) {
     #[cfg(target_os = "macos")]
-    rustkit_engine::close_storage_tab(tab);
+    {
+        rustkit_engine::close_storage_tab(tab);
+        // A view of its own ends with its history.
+        if !tab_views::view_per_tab_enabled() {
+            webview_rustkit::tab_closed(tab);
+        }
+    }
     #[cfg(not(target_os = "macos"))]
     let _ = tab;
 }
@@ -2732,6 +2749,16 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
     }
 }
 
+/// How long a test waits for something that must happen, before it says that it never did. Generous: it
+/// ends a test that would hang, and a loaded machine must not. Not for a test whose claim is the time.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const EVENT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`EVENT_LIMIT`] where the test holds something that lets go by itself (a server's 25 s silence, the 30 s
+/// live stop, the network's 30 s): shorter than that, or the wait would end in what it is there to rule out.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const HELD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 #[cfg(all(test, target_os = "macos"))]
 mod accessibility_journey_tests;
 
@@ -2813,7 +2840,7 @@ mod panel_tests {
         let chrome = webview_rustkit::RustKitView::headless_content(rustkit_viewhost::Bounds::new(0, 0, 1200, 120));
         load_app_document(&chrome, &chrome_html_with_bridge()).unwrap();
         assert!(chrome.is_app_owned());
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + EVENT_LIMIT;
         let mut got = Vec::new();
         while !got.iter().any(|m: &String| m.contains(r#""cmd":"get_sidebar_width""#)) {
             assert!(Instant::now() < deadline, "the chrome posted {got:?}");
@@ -3091,6 +3118,11 @@ fn navigate_content(
         set_active_tab_url(state, REPORT_URL);
         load_report_page(content);
         chrome_url(chrome, REPORT_URL);
+    } else if url == CRASH_REPORT_URL {
+        set_active_tab_url(state, CRASH_REPORT_URL);
+        let dir = state.lock().map(|s| crash_reports::dir(&s.config.data_dir)).unwrap_or_default();
+        let _ = content.load_html(&crash_reports::page(&hiwave_crash::Reports::open(&dir)));
+        chrome_url(chrome, CRASH_REPORT_URL);
     } else if !url.starts_with("about:") && !url.starts_with("hiwave://") {
         // Skip about: URLs (about:blank, about:srcdoc, etc.)
         // Skip hiwave:// protocol URLs (handled above if recognized, otherwise ignore)
@@ -3521,8 +3553,11 @@ fn main() {
     tracing_log::LogTracer::init().expect("Failed to set log tracer");
     let subscriber = FmtSubscriber::builder()
         .with_env_filter(rust_log_filter(std::env::var("RUST_LOG").ok().as_deref()))
-        .finish();
+        .finish()
+        .with(hiwave_crash::LogTail);
     tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
+
+    let crash_reports = crash_reports::start();
 
     info!("Starting HiWave...");
     #[cfg(target_os = "macos")]
@@ -3910,6 +3945,7 @@ fn main() {
     let inspector_webview = Arc::new(inspector_webview);
 
     let chrome_for_events = Arc::clone(&chrome_webview);
+    crash_reports::announce(&crash_reports, &chrome_for_events);
     #[cfg(not(target_os = "macos"))]
     let content_for_events = Arc::clone(&content_webview);
     // CH3.A3: the RustKit chrome goes over the page, so its popups can
