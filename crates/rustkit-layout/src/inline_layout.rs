@@ -464,6 +464,7 @@ impl LayoutBox {
                 out = Some((own, lh, pitch));
             }
         }
+        // Text in a box out of the flow is on none of these lines.
         for c in b.children.iter_mut().filter(|c| c.is_in_flow_child()) {
             if let Some(found) = Self::set_wrapped_pitch(c, strut) {
                 out = Some(found);
@@ -476,8 +477,7 @@ impl LayoutBox {
     /// `(line count, end x of the last line relative to the container's
     /// content left, that text's line height)`. `None` when every
     /// descendant sits on one line. The last wrapped text descendant wins
-    /// (it is the one the flow continues after). A box out of the flow
-    /// has lines of its own, which are not this inline's.
+    /// (it is the one the flow continues after).
     pub(crate) fn inline_wrapped_tail(inline: &LayoutBox, container_left: f32) -> Option<(usize, f32, f32)> {
         fn walk(b: &LayoutBox, left: f32, out: &mut Option<(usize, f32, f32)>) {
             if let (BoxType::Text(_), Some(lines)) = (&b.box_type, b.text_lines.as_ref()) {
@@ -490,6 +490,8 @@ impl LayoutBox {
                     ));
                 }
             }
+            // A box out of the flow has lines of its own: a menu's hidden
+            // panel must not make the line its menu is written in taller.
             for c in b.children.iter().filter(|c| c.is_in_flow_child()) {
                 walk(c, left, out);
             }

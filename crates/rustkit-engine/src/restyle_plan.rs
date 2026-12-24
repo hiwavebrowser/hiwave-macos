@@ -441,6 +441,16 @@ pub(crate) fn check_animation_frame(
 ) -> Result<(), String> {
     if let Some(change) = animation_key_of(b).and_then(|key| changes.get(&key)) {
         found.insert(change.node);
+        // `color` has its own check below: it inherits by itself.
+        let mut moved = change.settled.map_or(0, |_| animations::prop_mask("opacity"));
+        for (index, _, _) in &change.props {
+            if animations::prop_name(*index) != "color" {
+                moved |= 1u64 << index;
+            }
+        }
+        if moved != 0 && takes_by_inherit(b, change.node, moved) {
+            return Err("an element under it takes the value with `inherit`".into());
+        }
         for (index, was, is) in &change.props {
             if animations::prop_value(&b.style, *index) != *was {
                 return Err(format!("the box does not show the last `{}`", animations::prop_name(*index)));
@@ -474,6 +484,15 @@ pub(crate) fn check_animation_frame(
         }
     }
     b.children.iter().try_for_each(|child| check_animation_frame(child, changes, found))
+}
+
+/// Whether an element right under element box `b` copied one of the `moved`
+/// properties with `inherit` (`ComputedStyle::explicit_inherits`).
+fn takes_by_inherit(b: &LayoutBox, node: usize, moved: u64) -> bool {
+    b.children.iter().any(|child| {
+        child.style.explicit_inherits & moved != 0
+            || (!element_box_of_other(child, node) && takes_by_inherit(child, node, moved))
+    })
 }
 
 /// The first element under `b` (not under another element) that shows

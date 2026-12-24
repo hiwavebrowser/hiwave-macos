@@ -9,6 +9,7 @@
     tip.py accept-window SLOT --by URL   take that night's smaller set of checks as the new floor
     tip.py report RUN_DIR    print a run's report again
 
+A failed test of a suite runs again by itself (flaky.py): passes every time, the suite is green and the status says so.
 Results: GREEN (nothing moved: banked, the next base), NEEDS JUDGING (a finding a person must read: never `success`, never
 banked until `accept`), RED, NOT FINISHED (a stage did not run or the real window was in use: tried again next slot).
 <store>/tip.json: {"good": bank number, "good_sha": the develop commit it banked, "last": {"night": sha, "day": sha}}, the
@@ -32,6 +33,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import config  # noqa: E402
+import flaky  # noqa: E402
 import limits  # noqa: E402
 import parse  # noqa: E402
 import stages  # noqa: E402
@@ -44,20 +46,42 @@ MIN_GAP_H = 8              # a gate holds the lane jobs: no gate this soon after
 KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
 FIRST_TIP = 20000000       # numbers from here up are tip runs, below are batches
 DAY_SKIP = ("campaign", "board")   # they caught nothing in four weeks: once a night is enough
+FRONT = 946702800          # 2000-01-01: the date that puts a job at the front of the serial queue
+# A step runs in a process group of its own, and a stop of the job (its shell's pid) goes to that group: a shell alone would end
+# at once and leave the gate and its builds running, with the lanes open again. The next step does not start then.
+STEP = """stopped=""
+trap 'stopped=143' TERM INT HUP
+step() {   # look once a second, never one long `wait`: a signal that comes just before `wait` sleeps is seen only when it ends
+  local S rc told="" t0=$SECONDS
+  [ -z "$stopped" ] || return 143
+  set -m; "$@" & S=$!; set +m
+  while kill -0 "$S" 2>/dev/null; do
+    # not in its first second: a process that is only being started can lose the signal
+    if [ -n "$stopped" ] && [ -z "$told" ] && [ $((SECONDS - t0)) -ge 2 ]; then kill -TERM -- "-$S" 2>/dev/null; told=1; fi
+    sleep 1 & wait $!
+  done
+  wait "$S"; rc=$?; return "$rc"
+}
+"""
 JOB = """#!/bin/bash
 # develop's tip through the full gate (queued by scripts/gate/tip.py). a-gate*: lane jobs wait while it runs.
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:$PATH
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false CARGO_INCREMENTAL=0
-exec python "%s" run%s
+""" + STEP + """step python "%s" run%s; rc=$?
+[ $rc -ge 128 ] || step bash "%s" after-tip   # the timed jobs that wait: the lanes are still closed here (20 min at most)
+[ $rc -ne 1 ] || step python "%s"   # a red test: which merge (45 min at most)
+exit "${stopped:-$rc}"
 """
 PERIODIC = """#!/bin/bash
 # the 02:00 nightly in clones of its own, then its real-window result to GitHub (queued by scripts/gate/tip.py)
+# It goes before every waiting job. A first measurement not begun by 03:00 is "not measured"; none begins after 06:00.
+export GATE_TIMED_FIRST_BY=%d GATE_TIMED_LAST_BY=%d
 A=${GATE_ARTIFACT_DIR:-$HOME/repos/gate-state/artifacts}
 [ -d "$A/periodic-repo" ] && export PER_REPO="$A/periodic-repo" PER_W="$A/periodic-wt"
-$HOME/periodic.sh nightly %s; rc=$?
+""" + STEP + """step $HOME/periodic.sh nightly %s; rc=$?
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:$PATH
-python "%s" window %s
-exit $rc
+[ $rc -ge 128 ] || step python "%s" window %s
+exit "${stopped:-$rc}"
 """
 
 
@@ -84,14 +108,17 @@ def git(wt, *args) -> str:
     return r.stdout.strip()
 
 
-def queue_job(name: str, body: str) -> bool:
-    """Put a job in the serial queue unless one of that name is there or already ran."""
+def queue_job(name: str, body: str, first: bool = False) -> bool:
+    """Put a job in the serial queue unless one of that name is there or already ran. first: before every waiting job (the
+    runner goes by date, and lets nothing past a routine job that looks older than its age cap)."""
     q = queue_dir()
     if (q / (name + ".cmd")).exists() or (q / "done" / (name + ".log")).exists():
         say("%s is queued or ran already" % name)
         return False
     tmp = q / (name + ".cmd.tmp")
     tmp.write_text(body)
+    if first:
+        os.utime(tmp, (FRONT, FRONT))
     tmp.rename(q / (name + ".cmd"))
     say("queued %s" % name)
     return True
@@ -123,7 +150,8 @@ def poll(slot: str | None) -> int:
         return 0
     if slot == "periodic":   # same job name as the laptop's trigger, which skips when it is queued: never twice
         name = time.strftime("%Y-%m-%d-02")
-        queue_job("periodic-" + name, PERIODIC % (name, Path(__file__).resolve(), name))
+        by = [int(time.mktime(time.strptime(name[:10] + h, "%Y-%m-%d %H:%M"))) for h in (" 03:00", " 06:00")]
+        queue_job("periodic-" + name, PERIODIC % (*by, name, Path(__file__).resolve(), name), first=True)
         return 0
     skip = state_dir() / ("tip-skip-%s-%s" % (time.strftime("%Y%m%d"), slot))   # one slot, by hand; its text says why
     waiting = sorted(p.name for p in queue_dir().glob("a-gate-tip-*.cmd") if slot == "day" or p.name.endswith("-night.cmd"))
@@ -133,7 +161,7 @@ def poll(slot: str | None) -> int:
         say("no %s gate: %s" % (slot, why))
         return 0
     queue_job("a-gate-tip-%s-%s" % (time.strftime("%Y%m%d"), slot),
-              JOB % (Path(__file__).resolve(), " --day" if slot == "day" else ""))
+              JOB % (Path(__file__).resolve(), " --day" if slot == "day" else "", HERE / "timed_queue.sh", HERE / "tip_search.py"))
     return 0
 
 
@@ -174,22 +202,28 @@ def last_run_text(times: str) -> str:
     return times[i:] if i >= 0 else times
 
 
-def alone(wt, run: Path, suite: str, tests: list[str], store) -> dict:
-    """{test: True when it passes alone, once}: a test that fails only in the full suite is a flake or an order bug."""
-    import flaky
-    args = next(a for n, a, _ in stages.SUITES if n == suite)
-    env = {**os.environ, "CARGO_TARGET_DIR": str(wt / "target"), "CARGO_BUILD_JOBS": str(store.cargo_jobs)}
-    out = {}
-    for t in tests[:20]:
-        log = run / "logs" / ("alone-%s-%s.log" % (suite, re.sub(r"\W+", "_", t)[-80:]))
-        with open(log, "w") as f:
-            try:
-                rc = subprocess.run([str(store.cargo), *flaky.flags_only(args).split(), "--", "--exact", t], cwd=str(wt), env=env,
-                                    stdout=f, stderr=subprocess.STDOUT, timeout=600).returncode
-            except subprocess.TimeoutExpired:
-                rc = 1
-        out[t] = rc == 0 and parse.named_ok(log.read_text(errors="replace"), t)
-    return out
+def again(run: Path, suite: str) -> dict:
+    """{failed test: "3 of 5"}: how often it passed when the red suite's failed tests ran again by themselves (flaky.rerun_on_tip)."""
+    try:
+        d = json.loads((run / "logs" / (suite + ".again.json")).read_text())
+    except (OSError, ValueError):
+        return {}
+    return {t: "%d of %d" % (n, d["runs"]) for t, n in d["passed"].items()}
+
+
+RERUN = re.compile(r"\bRERUN (\S+): (\d+) failed, then passed (\d+) of \d+ runs by themselves \(load ([^)]*)\): (.*)")
+
+
+def reruns(times: str) -> list[tuple[str, list[str], str, str]]:
+    """[(suite, tests, runs each, load)] for the suites that are green only because their failed tests passed again."""
+    return [(m[1], m[5].strip().split(", "), m[3], m[4]) for m in RERUN.finditer(times)]
+
+
+def rerun_words(times: str) -> str:
+    """For the status, behind the result; "" when nothing ran again."""
+    got = reruns(times)
+    n = sum(len(t) for _, t, _, _ in got)
+    return "; %d test%s failed, then passed %s reruns (%s)" % (n, "s" * (n > 1), got[0][2], ", ".join(s for s, _, _, _ in got)) if got else ""
 
 
 def judge_lines(times: str) -> list[str]:
@@ -201,13 +235,25 @@ def verdict(rc: int, times: str, red: list[str], not_run: list[str]) -> tuple[st
     """(result, red stages, stages that did not run). A real window nobody could use did not run; it did not fail."""
     if "RED merge" in times and "STOP" in times:   # the tip does not build
         red = ["merge", *red]
-    if re.search(r"HELD rw\d", times) and "realwindow" in red:
+    if re.search(r"HELD rw\d", times) and "realwindow" in red and "RED window tests" not in times:
         red, not_run = [r for r in red if r != "realwindow"], [*not_run, "realwindow"]
     if red:
         return "RED", red, not_run
     if not_run or rc:
         return "NOT FINISHED", red, not_run
     return ("NEEDS JUDGING" if judge_lines(times) else "GREEN"), red, not_run
+
+
+def window_note(times: str, red: list[str]) -> str:
+    """The words for a run whose window part judged nothing because a system window was in the way, or ""."""
+    if not re.search(r"HELD rw\d+: held: window part not judged", times) or "realwindow" in red:
+        return ""
+    return "window part not judged: a system window covers the test area"
+
+
+def log_text(run: Path, name: str) -> str:
+    p = run / "logs" / (name + ".log")
+    return p.read_text(errors="replace") if p.exists() else ""
 
 
 def report(run: Path, wt, info: dict, solo: dict) -> str:
@@ -217,11 +263,16 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
              "develop %s against %s (bank %d), %d landings, %s set, %d min" % (
                  info["head"][:9], info["base"][:9], info["good"], len(info["landings"]), "day" if info["day"] else "night",
                  info["wall_s"] // 60), ""]
-    if not done and not red:
+    note = window_note(times, red)
+    if not done and not red and not_run != ["realwindow"]:
         lines += ["The gate stopped before its stages ran:", ""] + \
                  ["- " + l.strip()[:300] for l in times.splitlines() if re.search(r"STOP|PREFLIGHT:", l)] + [""]
     if not_run:
         lines += ["**Did not run: %s.**" % ", ".join(not_run), ""]
+        lines += ["- " + l.strip()[:300] for l in times.splitlines() if "realwindow" in not_run and re.search(r"HELD rw\d", l)] + [""]
+    if note:
+        lines += ["**%s.** %s" % (note[0].upper() + note[1:], "The reds below are of the other stages." if red else
+                                  "Of the other stages, none is red." if not_run == ["realwindow"] else ""), ""]
     crates = suite_crates()
     for name in red:
         lines.append("## RED %s" % name)
@@ -229,17 +280,26 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
         failed = parse.failed_tests(log.read_text(errors="replace")) if log.exists() else []
         for t in failed:
             lines.append("- %s%s" % (t, "" if t not in solo.get(name, {}) else
-                                     " (passes alone)" if solo[name][t] else " (fails alone too)"))
+                                     " (passed %s runs by itself)" % solo[name][t]))
         lines += ["- " + l.strip()[:300] for l in times.splitlines()
-                  if re.search(r"\bRED %s\b.*mover|\bRED (rw\d|A/B)|BELOW THE FLOOR|HELD" % re.escape(name), l)
+                  if re.search(r"\bRED %s\b.*mover|\bRED (rw\d|A/B|window tests)|BELOW THE FLOOR|NOT COUNTED|HELD" % re.escape(name), l)
                   and (name in l or name in ("ab", "realwindow", "counts"))]
         if name in crates:
             got = landings(wt, info["base"], info["head"], ["crates/" + crates[name]])
             lines.append("- landings that touch crates/%s: %s" % (crates[name], "; ".join(got) or "none"))
         lines.append("")
+    for suite, tests, runs, load in reruns(times):
+        lines += ["## Green by rerun: %s" % suite, "", "Failed in the whole suite (load %s), then passed %s runs by themselves on the same tree. Each is on the repair list:" % (load, runs), ""]
+        lines += ["- %s: %s" % (t, panic) for t, panic in ((t, flaky.panic_of(log_text(run, suite), t)) for t in tests)] + [""]
+    if "search" in info:
+        import tip_search
+        lines += ["## Which merge", ""] + ["- " + w for w in tip_search.words(info["search"]) + ([info["search_broke"]] if info.get("search_broke") else [])]
+        lines += ["  - left: " + s for res in info["search"].values() for r in res.values() if len(r.get("left", ())) <= 12 for s in r.get("left", ())] + [""]
     judge = judge_lines(times)
     if judge:
-        lines += ["## To judge by hand", "", "Then `tip.py accept %d --by <the comment's URL>` makes this run the next base." % info["number"], ""]
+        lines += ["## To judge by hand", ""]
+        if done:   # accept refuses any other run
+            lines += ["Then `tip.py accept %d --by <the comment's URL>` makes this run the next base." % info["number"], ""]
         lines += ["- " + l for l in judge] + [""]
     lines += ["## Landings", ""] + ["- " + l for l in info["landings"]] + ["", "Run dir: %s" % run.name, ""]
     return "\n".join(lines)
@@ -343,6 +403,7 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
     info = {"number": number, "good": good, "base": base, "head": head, "day": day, "landings": landings(wt, base, head),
             "report_only": hold.exists()}
     say("tip %s against %s (bank %d): %d landings" % (head[:9], base[:9], good, len(info["landings"])))
+    flaky.note_run(store.root, number)
     t0 = time.time()
     rc = run_gate([sys.executable, str(HERE / "gate.py"), "run", str(number), "--offline", "--lanes", "--keep-going"])
     info["wall_s"] = int(time.time() - t0)
@@ -351,12 +412,7 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
     red = state.get("red", [])
     not_run = [n for n, _, _ in stages.stages(config.load(cfg)) if n not in state.get("done", []) and n not in red]
     info["result"], info["red"], info["not_run"] = verdict(rc, times, red, not_run)
-    solo = {}
-    for name in info["red"]:
-        log = rd / "logs" / (name + ".log")
-        failed = parse.failed_tests(log.read_text(errors="replace")) if name in suite_crates() and log.exists() else []
-        if failed:
-            solo[name] = alone(wt, rd, name, failed, store)
+    solo = {name: again(rd, name) for name in info["red"]}
     (rd / "tip.json").write_text(json.dumps({**info, "solo": solo}, indent=1))
     text = report(rd, wt, info, solo)
     (rd / "report.md").write_text(text)
@@ -371,6 +427,9 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
         n = len(judge_lines(times))
         desc = {"RED": "RED: " + ", ".join(info["red"]), "GREEN": "GREEN against " + base[:9], "NEEDS JUDGING": "NEEDS JUDGING: %d finding(s) for a person" % n,
                 "NOT FINISHED": "NOT FINISHED: " + ", ".join(info["not_run"] or ["stopped"])}[info["result"]]
+        if note := window_note(times, info["red"]):
+            desc = "%s; %s" % ("RED: " + ", ".join(info["red"]) if info["red"] else "NOT FINISHED, no red", note)
+        desc += rerun_words(times)
         state_ = STATES[info["result"]] if not (info["report_only"] and info["result"] == "GREEN") else "pending"
         post_status(head, state_, ("report-only, " if info["report_only"] else "") + desc)
     prune_runs(store, keep=(number, st["good"]))
@@ -431,7 +490,11 @@ def window(slot: str, by: str | None = None) -> int:
     try:
         sha = json.loads((d / "summary.json").read_text())["develop"]
     except (OSError, ValueError, KeyError):
-        sha = json.loads((d.parent / "last.json").read_text())["sha"]
+        last = json.loads((d.parent / "last.json").read_text())
+        if last.get("slot") != slot:   # an earlier night's commit: its result stands
+            say("nightly %s left no summary: no status" % slot)
+            return 1
+        sha = last["sha"]
     state, desc, names = window_result(d, json.loads(fp.read_text())["names"] if fp.exists() else None)
     if by and state == "pending":
         if not APPROVAL.match(by):

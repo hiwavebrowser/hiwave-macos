@@ -99,57 +99,22 @@ impl layout_ctx::LayoutCtx {
             style.border_v_declared = true;
         }
 
-        // Handle CSS-wide keywords
-        // inherit: use the computed value from the parent (already handled by inherit_from)
-        // initial: use the property's initial value
-        // unset: for inherited properties, acts like inherit; for non-inherited, acts like initial
-        //
-        // A background longhand's keyword here (`inherit` reaches this only with no parent: the
-        // root) is its initial value, written to the layers and recorded, so a later image does
-        // not replay an earlier `cover` (#1813 R1). They used to keep the earlier value.
-        if matches!(value, "inherit" | "initial" | "unset")
-            && rustkit_css::background::BackgroundLonghands::records(property)
-        {
-            style.background_longhands.reset(property);
-            style.background_longhands.apply(&mut style.background_layers);
-            return;
-        }
-        match value {
-            "inherit" | "unset" if property == "font-weight" => {
+        // CSS-wide keywords (`css_wide`). The cascade's own go straight there
+        // with the parent's style; here there is none, so `inherit` keeps the
+        // seeded value.
+        if let Some(keyword) = css_wide::CssWide::parse(value) {
+            use css_wide::CssWide::{Inherit, Unset};
+            let inherits = keyword == Inherit || (keyword == Unset && is_inherited_property(property));
+            if !inherits || rustkit_css::background::BackgroundLonghands::records(property) {
+                self.apply_css_wide(style, None, property, keyword);
+            } else if property == "font-weight" {
                 style.font_weight = inherited_weight;
-                return;
+            } else if property == "line-height" {
+                // Undeclared again: `resolve_computed_values` inherits it.
+                style.line_height = rustkit_css::LineHeight::Normal;
+                style.line_height_declared = false;
             }
-            "inherit" => {
-                // Skip - the property will keep its inherited value
-                return;
-            }
-            "initial" => {
-                // Reset to initial value based on property
-                self.apply_initial_value(style, property);
-                return;
-            }
-            "unset" => {
-                // For inherited properties (color, font-*), skip (keeps inherited value)
-                // For non-inherited properties, apply initial
-                if property == "line-height" {
-                    // Undeclared again: `resolve_computed_values` inherits it.
-                    style.line_height = rustkit_css::LineHeight::Normal;
-                    style.line_height_declared = false;
-                    return;
-                } else if is_inherited_property(property) {
-                    return;
-                } else {
-                    self.apply_initial_value(style, property);
-                    return;
-                }
-            }
-            "revert" | "revert-layer" => {
-                if let Some((sides, parts)) = border_property_parts(property) {
-                    revert_border(style, sides, parts, value == "revert-layer");
-                    return;
-                }
-            }
-            _ => {}
+            return;
         }
 
         match property {
@@ -466,31 +431,39 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "padding" => {
-                // Shorthand: padding can have 1-4 values
-                if let Some((t, r, b, l)) = parse_shorthand_4(value) {
-                    style.padding_top = t;
-                    style.padding_right = r;
-                    style.padding_bottom = b;
-                    style.padding_left = l;
+                // Shorthand: 1-4 values, split outside parentheses, none of them negative.
+                let sides: Option<Vec<rustkit_css::Length>> = split_top_level_whitespace(value).into_iter().map(padding_length).collect();
+                let four = match sides.as_deref() {
+                    Some([a]) => Some((a, a, a, a)),
+                    Some([tb, lr]) => Some((tb, lr, tb, lr)),
+                    Some([t, lr, b]) => Some((t, lr, b, lr)),
+                    Some([t, r, b, l]) => Some((t, r, b, l)),
+                    _ => None,
+                };
+                if let Some((t, r, b, l)) = four {
+                    style.padding_top = t.clone();
+                    style.padding_right = r.clone();
+                    style.padding_bottom = b.clone();
+                    style.padding_left = l.clone();
                 }
             }
             "padding-top" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = padding_length(value) {
                     style.padding_top = length;
                 }
             }
             "padding-right" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = padding_length(value) {
                     style.padding_right = length;
                 }
             }
             "padding-bottom" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = padding_length(value) {
                     style.padding_bottom = length;
                 }
             }
             "padding-left" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = padding_length(value) {
                     style.padding_left = length;
                 }
             }
@@ -1194,8 +1167,8 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "inset" => {
-                // Shorthand: inset: top right bottom left (or 1-4 values)
-                let parts: Vec<&str> = value.split_whitespace().collect();
+                // Shorthand: inset: top right bottom left (or 1-4 values), split outside parentheses.
+                let parts = split_top_level_whitespace(value);
                 match parts.len() {
                     1 => {
                         if let Some(length) = parse_length(parts[0]) {
@@ -1779,159 +1752,23 @@ impl layout_ctx::LayoutCtx {
     }
 
     /// Apply the initial (default) value for a CSS property.
+    #[cfg(test)]
     pub(crate) fn apply_initial_value(&self, style: &mut ComputedStyle, property: &str) {
-        match property {
-            "color" => style.color = rustkit_css::Color::BLACK,
-            "-webkit-text-fill-color" => style.webkit_text_fill_color = None,
-            "background-color" => style.background_color = rustkit_css::Color::TRANSPARENT,
-            "transform" => style.transform = rustkit_css::TransformList::none(),
-            // `initial` / `unset`: no shadow (an earlier declaration's list
-            // stayed until R1 on #1290).
-            "box-shadow" => style.box_shadows.clear(),
-            "transition" | "transition-property" => {
-                style.transitions.clear();
-                animations::sync_transition_scalars(style, false);
-            }
-            "animation" | "animation-name" => {
-                style.animations.clear();
-                animations::sync_animation_scalars(style);
-            }
-            "outline" => {
-                style.outline = rustkit_css::Outline { offset: style.outline.offset.clone(), ..Default::default() };
-            }
-            "outline-style" => style.outline.style = rustkit_css::OutlineStyle::None,
-            "outline-width" => style.outline.width = None,
-            "outline-color" => style.outline.color = None,
-            "outline-offset" => style.outline.offset = rustkit_css::Length::Zero,
-            // `background: initial` / `unset`: no colour, no image.
-            "background" => {
-                style.background_color = rustkit_css::Color::TRANSPARENT;
-                style.background_layers.clear();
-                style.background_gradient = None;
-                style.background_longhands.clear();
-            }
-            _ if rustkit_css::mask::canonical_mask_property(property).is_some() => {
-                style.mask.reset(property)
-            }
-            // `flex: initial` / `unset`: 0 1 auto.
-            "flex" => {
-                style.flex_grow = 0.0;
-                style.flex_shrink = 1.0;
-                style.flex_basis = rustkit_css::FlexBasis::Auto;
-            }
-            "flex-flow" => {
-                style.flex_direction = Default::default();
-                style.flex_wrap = Default::default();
-            }
-            // Not inherited, so `unset` lands here too: the initial value is
-            // `auto`, no ratio.
-            "aspect-ratio" => {
-                style.aspect_ratio = None;
-                style.aspect_ratio_auto = false;
-            }
-            // Not inherited either: `initial` and `unset` undo a reset's
-            // `* { box-sizing: inherit }`.
-            "box-sizing" => style.box_sizing = rustkit_css::BoxSizing::ContentBox,
-            "-webkit-font-smoothing" | "font-smooth" => {
-                style.font_smoothing = rustkit_css::FontSmoothing::Auto
-            }
-            "text-rendering" => style.text_rendering_geometric_precision = false,
-            "appearance" | "-webkit-appearance" => {
-                style.appearance = rustkit_css::Appearance::Auto
-            }
-            "font-size" => style.set_font_size_keyword(4),
-            "font-weight" => style.font_weight = rustkit_css::FontWeight::NORMAL,
-            "font-style" => style.font_style = rustkit_css::FontStyle::Normal,
-            "font-family" => style.font_family = rustkit_css::INITIAL_FONT_FAMILY.to_string(),
-            "line-height" => {
-                style.line_height = rustkit_css::LineHeight::Normal;
-                style.line_height_declared = true;
-            }
-            // A shorthand resets all four sides (it reset only the top, so
-            // `padding: 5px; padding: var(--missing)` kept 5px on three).
-            "margin" | "padding" | "border-width" => {
-                for side in ["top", "right", "bottom", "left"] {
-                    let (prefix, suffix) = match property.split_once('-') {
-                        Some((p, s)) => (p, format!("-{s}")),
-                        None => (property, String::new()),
-                    };
-                    self.apply_initial_value(style, &format!("{prefix}-{side}{suffix}"));
-                }
-            }
-            "margin-top" => style.margin_top = rustkit_css::Length::Zero,
-            "margin-right" => style.margin_right = rustkit_css::Length::Zero,
-            "margin-bottom" => style.margin_bottom = rustkit_css::Length::Zero,
-            "margin-left" => style.margin_left = rustkit_css::Length::Zero,
-            "padding-top" => style.padding_top = rustkit_css::Length::Zero,
-            "padding-right" => style.padding_right = rustkit_css::Length::Zero,
-            "padding-bottom" => style.padding_bottom = rustkit_css::Length::Zero,
-            "padding-left" => style.padding_left = rustkit_css::Length::Zero,
-            // The initial width is `medium` on every side (the `border-width`
-            // shorthand reaches these through the four-side loop above); a side
-            // with no style is zeroed after the cascade (zero_width_of_styleless_sides).
-            "border-top-width" => style.border_top_width = rustkit_css::Length::Px(3.0),
-            "border-right-width" => style.border_right_width = rustkit_css::Length::Px(3.0),
-            "border-bottom-width" => style.border_bottom_width = rustkit_css::Length::Px(3.0),
-            "border-left-width" => style.border_left_width = rustkit_css::Length::Px(3.0),
-            // The initial style is `none`: a zero used width.
-            "border-style" => {
-                style.border_top_style = rustkit_css::BorderStyle::None;
-                style.border_right_style = rustkit_css::BorderStyle::None;
-                style.border_bottom_style = rustkit_css::BorderStyle::None;
-                style.border_left_style = rustkit_css::BorderStyle::None;
-            }
-            "border-top-style" => style.border_top_style = rustkit_css::BorderStyle::None,
-            "border-right-style" => style.border_right_style = rustkit_css::BorderStyle::None,
-            "border-bottom-style" => style.border_bottom_style = rustkit_css::BorderStyle::None,
-            "border-left-style" => style.border_left_style = rustkit_css::BorderStyle::None,
-            "width" => {
-                style.width = rustkit_css::Length::Auto;
-                style.size_declared[0] = true;
-            }
-            "visibility" => style.visibility = rustkit_css::Visibility::Visible,
-            "pointer-events" => style.pointer_events = rustkit_css::PointerEvents::Auto,
-            "cursor" => style.cursor = rustkit_css::Cursor::Auto,
-            "height" => {
-                style.height = rustkit_css::Length::Auto;
-                style.size_declared[1] = true;
-            }
-            // The initial `display` is `inline` (CSS Display 3 §2); it read
-            // `block`, so `div { display: unset }` stayed a block.
-            "display" => {
-                style.display = rustkit_css::Display::Inline;
-                style.display_modifier = rustkit_css::DisplayModifier::None;
-                style.webkit_box = None;
-                style.display_contents_declared = false;
-            }
-            "opacity" => style.opacity = 1.0,
-            "clip-path" | "-webkit-clip-path" => style.clip_path.clear(),
-            "clip" => style.clip = None,
-            "filter" | "-webkit-filter" => style.filter.clear(),
-            "will-change" => {
-                style.will_change_holds_fixed = false;
-                style.stacks &= !rustkit_css::STACKS_WILL_CHANGE;
-            }
-            "isolation" => style.stacks &= !rustkit_css::STACKS_ISOLATION,
-            "mix-blend-mode" => style.stacks &= !rustkit_css::STACKS_BLEND,
-            "perspective" => style.stacks &= !rustkit_css::STACKS_PERSPECTIVE,
-            "transform-style" => style.stacks &= !rustkit_css::STACKS_PRESERVE_3D,
-            "backdrop-filter" => {
-                style.backdrop_filter.clear();
-                style.stacks &= !rustkit_css::STACKS_BACKDROP;
-            }
-            "content-visibility" => style.stacks &= !rustkit_css::STACKS_CONTENT_VISIBILITY,
-            "view-transition-name" => style.stacks &= !rustkit_css::STACKS_VIEW_TRANSITION,
-            "contain" => style.contain_holds_fixed = false,
-            "object-fit" => style.object_fit = "fill".to_string(),
-            "object-position" => {
-                style.object_position = (0.5, 0.5);
-                style.object_position_offset = (0.0, 0.0);
-            }
-            "float" => style.float = rustkit_css::Float::None,
-            "clear" => style.clear = rustkit_css::Clear::None,
-            _ => {
-                // Unknown property, do nothing
-            }
-        }
+        self.apply_css_wide(style, None, property, css_wide::CssWide::Initial);
     }
+}
+
+/// A padding value: a negative length makes the declaration invalid, while a
+/// math function that comes out negative is clamped to 0 (css-box-4 §3,
+/// css-values-4 §10.12; Chrome 148 keeps `5px` for `padding: -12px` and gives
+/// `0px` for `calc(-1 * 12px)`).
+fn padding_length(value: &str) -> Option<rustkit_css::Length> {
+    use rustkit_css::Length::*;
+    let length = parse_length(value)?;
+    let negative = matches!(length, Px(v) | Em(v) | Rem(v) | Percent(v) | Vw(v) | Vh(v) | Vmin(v) | Vmax(v) if v < 0.0);
+    if !negative {
+        return Some(length);
+    }
+    let math = ["calc(", "min(", "max(", "clamp("].iter().any(|f| value.trim_start().to_ascii_lowercase().starts_with(f));
+    math.then_some(Zero)
 }

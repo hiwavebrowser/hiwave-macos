@@ -342,6 +342,7 @@ def run_with_fake_engine(monkeypatch, tmp_path, extra, request_log=True, suite_n
     engine.chmod(0o755)
     monkeypatch.setattr(run, "check_pin", lambda s: (suite, {"version": "t", "sha": "0" * 40}))
     monkeypatch.setattr(run, "wait_for_load", lambda limit, wait: True)
+    monkeypatch.setattr(run, "SUITES_DIR", tmp_path)
     out = tmp_path / "out"
     monkeypatch.setattr(sys, "argv", ["run.py", "--suite", suite_name, "--engine", "hiwave-headless",
                                       "--binary", str(engine), "--label", "fake", "--out", str(out), "--timeout", "20",
@@ -1540,6 +1541,9 @@ def test_without_stress_suites_the_runner_stops_and_never_reads_a_home_folder(tm
     import os
     import subprocess
     here = pathlib.Path(run.__file__).resolve().parent
+    main = (here / "run.py").read_text().split("\ndef main(")[1]
+    # Before the wait for a quiet machine: on a busy one this test ran into its own time limit (2026-12-24).
+    assert main.index("suites_dir()") < main.index("wait_for_load(")
     trap = tmp_path / "zg-measure" / "stress-suites" / "Speedometer" / ".git"
     trap.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if k != "STRESS_SUITES"} | {"HOME": str(tmp_path)}
