@@ -1094,8 +1094,10 @@ impl Engine {
                 if let Some(policy) = script_policy.clone() {
                     let loader = self.loader.clone();
                     let inspector = inspector.clone();
+                    let control = self.views.get(&id).map(|view| view.control.clone());
                     bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
-                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                        let left = || control.as_ref().is_some_and(|control| control.stops_all());
+                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone(), left)
                     })));
                 }
             }
