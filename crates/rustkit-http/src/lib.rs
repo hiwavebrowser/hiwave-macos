@@ -803,18 +803,8 @@ impl Client {
             }
         }
 
-        // Connect with timeout
-        let response = timeout(self.config.timeout, async {
-            match scheme {
-                "https" => self.request_https(host, port, &method, &url, &headers, &body).await,
-                "http" => self.request_http(host, port, &method, &url, &headers, &body).await,
-                _ => Err(HttpError::UnsupportedScheme(scheme.to_string())),
-            }
-        })
-        .await
-        .map_err(|_| HttpError::Timeout)
-        .and_then(|answer| answer);
-        debug!(target: "rustkit_http::answers", "{}", answer_line(&method, &url, response.as_ref().ok().map(|r| r.status)));
+        let (status, response) = self.send_once(host, port, &method, &url, &headers, &body).await;
+        debug!(target: "rustkit_http::answers", "{}", answer_line(&method, &url, status, response.is_ok()));
         let response = response?;
 
         // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
@@ -866,6 +856,29 @@ impl Client {
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
         })
+    }
+
+    /// Connects, sends and reads the answer, all within the timeout. The status is there as soon as
+    /// the headers came, also if the body then failed.
+    async fn send_once(
+        &self,
+        host: &str,
+        port: u16,
+        method: &Method,
+        url: &Url,
+        headers: &HeaderMap,
+        body: &Option<Bytes>,
+    ) -> (Option<StatusCode>, Result<RawResponse, HttpError>) {
+        let status = Arc::new(std::sync::OnceLock::new());
+        let sent = timeout(self.config.timeout, async {
+            match url.scheme() {
+                "https" => self.request_https(host, port, method, url, headers, body).await,
+                "http" => self.request_http(host, port, method, url, headers, body).await,
+                scheme => Err(HttpError::UnsupportedScheme(scheme.to_string())),
+            }
+        });
+        let response = ANSWERED.scope(status.clone(), sent).await.map_err(|_| HttpError::Timeout).and_then(|r| r);
+        (status.get().copied(), response)
     }
 
     /// HTTPS request.
@@ -957,6 +970,7 @@ impl Client {
             .await
             .map_err(|e| HttpError::InvalidResponse(format!("h2 response: {e}")))?;
         let status = response.status();
+        answered(status);
         let mut response_headers = HeaderMap::new();
         for (name, value) in response.headers() {
             response_headers.append(name.clone(), value.clone());
@@ -1177,6 +1191,7 @@ image/avif,image/webp,*/*;q=0.8",
             break (version, status, response_headers);
         };
         let mut response_headers = response_headers;
+        answered(status);
 
         // Read body. A response to HEAD, and any 1xx/204/304, ends at the
         // blank line whatever its Content-Length or Transfer-Encoding says
@@ -1982,11 +1997,24 @@ pub mod blocking {
     }
 }
 
-/// How a request was answered, for a log people may pass on: method, host, path and status, no
-/// query, user name or header. `RUST_LOG=off,rustkit_http::answers=debug` logs these lines alone.
-fn answer_line(method: &Method, url: &Url, status: Option<StatusCode>) -> String {
-    let status = status.map_or("failed".to_string(), |s| s.as_u16().to_string());
-    format!("{status} {method} {}{}", url.host_str().unwrap_or(""), url.path())
+tokio::task_local! {
+    /// Where [`Client::send_once`] learns the status before the body is read.
+    static ANSWERED: Arc<std::sync::OnceLock<StatusCode>>;
+}
+
+/// The final response's headers are there.
+fn answered(status: StatusCode) {
+    let _ = ANSWERED.try_with(|answer| answer.set(status));
+}
+
+/// How a request was answered: status (`failed` if no headers came), method, host and path, and
+/// whether the body did not arrive whole. No query, user name or header. A path can still hold
+/// something private: look before passing such a log on. Downloads ([`Client::get_streaming`]) are
+/// not listed. `RUST_LOG=off,rustkit_http::answers=debug` logs these lines alone.
+fn answer_line(method: &Method, url: &Url, status: Option<StatusCode>, whole: bool) -> String {
+    let answer = status.map_or("failed".to_string(), |s| s.as_u16().to_string());
+    let body = if status.is_some() && !whole { " (body incomplete)" } else { "" };
+    format!("{answer} {method} {}{}{body}", url.host_str().unwrap_or(""), url.path())
 }
 
 #[cfg(test)]
@@ -1996,8 +2024,10 @@ mod tests {
     #[test]
     fn an_answer_line_has_no_query_or_user_name() {
         let url = Url::parse("https://me:secret@www.example.com:8443/a/b?token=1#x").unwrap();
-        assert_eq!(answer_line(&Method::POST, &url, Some(StatusCode::FORBIDDEN)), "403 POST www.example.com/a/b");
-        assert_eq!(answer_line(&Method::GET, &url, None), "failed GET www.example.com/a/b");
+        let forbidden = Some(StatusCode::FORBIDDEN);
+        assert_eq!(answer_line(&Method::POST, &url, forbidden, true), "403 POST www.example.com/a/b");
+        assert_eq!(answer_line(&Method::GET, &url, forbidden, false), "403 GET www.example.com/a/b (body incomplete)");
+        assert_eq!(answer_line(&Method::GET, &url, None, false), "failed GET www.example.com/a/b");
     }
 
     /// The profile's UA travels with its client hints, right after it, and a
@@ -2980,6 +3010,41 @@ mod governed_tests {
 
     fn client() -> Client {
         Client::new().unwrap()
+    }
+
+    /// An answer whose body breaks off, is too large or never ends is still an answer.
+    #[tokio::test]
+    async fn the_status_is_known_even_if_the_body_fails() {
+        let once = |client: Client, port: u16| async move {
+            let url = Url::parse(&format!("http://127.0.0.1:{port}/a")).unwrap();
+            let (status, response) = client.send_once("127.0.0.1", port, &Method::GET, &url, &HeaderMap::new(), &None).await;
+            (status.map(|s| s.as_u16()), response.map(|r| r.status.as_u16()).map_err(|e| e.to_string()))
+        };
+        let answer = |head: &str| format!("HTTP/1.1 {head}\r\n\r\nhi").into_bytes();
+
+        let (port, _) = serve(answer("200 OK\r\nContent-Length: 2")).await;
+        assert_eq!(once(client(), port).await, (Some(200), Ok(200)));
+        let (port, _) = serve(answer("403 Forbidden\r\nContent-Length: 9")).await;
+        let (status, response) = once(client(), port).await;
+        assert!(status == Some(403) && response.is_err(), "broke off: {status:?} {response:?}");
+        let (status, response) = once(client().with_max_body(4), port).await;
+        assert!(status == Some(403) && response.as_ref().is_err_and(|e| e.contains("exceeds")), "too large: {status:?} {response:?}");
+        let (port, _) = serve(Vec::new()).await;
+        let (status, response) = once(client(), port).await;
+        assert!(status.is_none() && response.is_err(), "no answer: {status:?} {response:?}");
+
+        // The headers, then silence.
+        let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = held.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = held.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 2048]).await;
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhi").await;
+            std::future::pending::<()>().await;
+        });
+        let short = ClientBuilder::new().timeout(Duration::from_millis(500)).build().unwrap();
+        let (status, response) = once(short, port).await;
+        assert!(status == Some(200) && response.as_ref().is_err_and(|e| e.contains("timeout")), "timed out: {status:?} {response:?}");
     }
 
     #[tokio::test]
