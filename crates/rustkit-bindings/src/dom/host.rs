@@ -197,6 +197,8 @@ pub(crate) struct DomHost {
     /// HTML §4.12.3 template contents: each `<template>`'s content
     /// fragment, by the template's NodeId (see `adopt_template_contents`).
     pub(super) templates: RefCell<HashMap<usize, Rc<Node>>>,
+    /// The XML documents (DOMParser, responseXML): attribute names in them keep their case.
+    pub(super) xml_documents: RefCell<std::collections::HashSet<usize>>,
     /// The `<img>` elements (by NodeId) whose `src` or `srcset` script has
     /// written since the engine last took them, in or out of the document
     /// and whether or not the value changed: writing either starts the
@@ -330,6 +332,7 @@ impl DomHost {
             }
             pending.extend(node.children());
         }
+        self.xml_documents.get_mut().clear();
         let templates = self.templates.get_mut();
         templates.clear();
         // The page's own document owns itself and every node it has; what

@@ -162,12 +162,30 @@ class Fixture:
                 url = urllib.parse.urlparse(self.path)
                 if url.path == "/beacon":
                     return self.send(200, "text/plain", fixture.reply)
+                if url.path.startswith("/dt1/"):
+                    kind = url.path[5:]
+                    ctype = {"text": "text/plain", "image": "image/png", "zip": "application/zip"}[kind]
+                    return self.send(200, ctype, flat_png((255, 0, 0)) if kind == "image" else b"<b>dt1</b>\n" * 40)
                 if url.path == "/e9_start":
                     # CH2.E9: the tab is restored here and lands on e9_final.
                     self.send_response(302)
                     self.send_header("Location", "/e9_final.html")
                     self.send_header("Content-Length", "0")
                     self.end_headers()
+                    return
+                if url.path == "/cookie_page":
+                    # COOKIE-LOCK: signs the browser in, and records whether it already was.
+                    signed = "rw_signed=in" in (self.headers.get("Cookie") or "")
+                    with fixture.lock:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/cookie_state?" + ("signed" if signed else "none")))
+                    body = b"<title>cookies</title><h1>%s</h1>" % (b"Signed in" if signed else b"Signing in")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Set-Cookie", "rw_signed=in; Max-Age=3600; Path=/")
+                    self.end_headers()
+                    self.wfile.write(body)
                     return
                 if url.path == "/slow":
                     ms = int(urllib.parse.parse_qs(url.query).get("ms", ["1000"])[0])
@@ -184,6 +202,13 @@ class Fixture:
                     code = 403 if page.name == "h8_error.html" else 200
                     return self.send(code, "text/html; charset=utf-8", page.read_bytes())
                 self.send(404, "text/plain", b"not found")
+
+            def do_POST(self):
+                # #2170: a form's POST is recorded as "POST <path> <body>", so a check counts sends.
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
+                with fixture.lock:
+                    fixture.requests.append((round(time.time() - fixture.t0, 3), "POST %s %s" % (self.path, body)))
+                self.send(200, "text/html; charset=utf-8", b"<!doctype html><title>W1 sent</title><p>sent</p>")
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.base = "http://127.0.0.1:%d" % self.httpd.server_address[1]
@@ -1482,6 +1507,50 @@ class Driver:
 
     A6_SECRET = "a6-secret-4Kp"
 
+    def w1_post_new_tab(self):
+        """#2170: a target=_blank POST form sends exactly one POST, from the new tab, with view-per-tab off (the
+        default) and on: a plain click, and a click followed at once by Cmd+1 (back to the form's tab) then Cmd+2."""
+        c = "w1_post_new_tab"
+        for (mode, env) in (("shared view", None), ("view per tab", {"HIWAVE_VIEW_PER_TAB": "1"})):
+            for switch in (False, True):
+                label = "%s, %s" % (mode, "quick tab switch" if switch else "plain")
+                if not self.open_page(c, "w1_post_blank.html", env=env):
+                    self.close_page()
+                    continue
+                if not self.can_input:
+                    self.not_run(c, "%s: one POST" % label, self.why_not("Accessibility"))
+                    self.close_page()
+                    continue
+                self.app.wait_log(r"Navigation finished", 20)
+                time.sleep(1.0)
+                pid = self.app.proc.pid
+                mark = self.fixture.mark()
+                x, y = self.centre()
+                self.hw("move", pid, x, y)
+                self.hw("press", pid, x, y)
+                self.hw("release", pid, x, y)
+                if switch:
+                    self.hw("key", pid, 18, "cmd")  # Cmd+1: the form's tab, before the new one loads
+                    time.sleep(1.5)
+                    # Recorded only: the new tab may have sent its POST before Cmd+1 lands, which is right too.
+                    self.note(c, "%s: sent before Cmd+1 landed" % label, "INFO", str(self.fixture.seen("/w1_sent", mark)))
+                    self.hw("key", pid, 19, "cmd")  # Cmd+2: the new tab
+                self.fixture.wait("/w1_sent", 8, mark)
+                time.sleep(2.0)
+                if switch:
+                    # Away and back again: a POST already sent is never sent again.
+                    self.hw("key", pid, 18, "cmd")
+                    time.sleep(1.0)
+                    self.hw("key", pid, 19, "cmd")
+                    time.sleep(2.0)
+                sent = self.fixture.seen("/w1_sent", mark)
+                posts = [p for p in sent if p.startswith("POST ")]
+                self.expect(c, "%s: exactly one POST" % label, len(posts) == 1, str(sent))
+                self.expect(c, "%s: the first request is the POST, with the form's body" % label,
+                            bool(sent) and sent[0].startswith("POST /w1_sent") and "q=w1-body" in sent[0], str(sent[:2]))
+                (self.out / ("%s.%s.app.log" % (c, label.replace(" ", "_").replace(",", "")))).write_text(self.app.log_text())
+                self.close_page()
+
     def a6_url_log(self):
         """CH3.A6: without HIWAVE_DEBUG/HIWAVE_TEST_HOOKS a page URL's query and fragment never reach the app log; its path does."""
         c = "a6_url_log"
@@ -1560,6 +1629,37 @@ class Driver:
                 urls = []
             time.sleep(0.2)
         self.expect(c, "the saved tab holds the URL the chrome asked for", target in urls, "tab urls %s" % urls)
+
+    def dt1_types(self):
+        """A click on a link to a text file shows its text and one to an image shows it; a link to a zip leaves the page, in this tab or a new one, and the app goes on working."""
+        c = "dt1_types"
+        for kind, target in [("text", ""), ("image", ""), ("zip", ""), ("zip", "_blank")]:
+            what = kind + (" in a new tab" if target else "")
+            self.close_page()
+            if not self.open_page(c, "dt1_link.html?kind=%s&target=%s" % (kind, target)):
+                return
+            self.fixture.wait("beacon?dt1-ready", 10, self.since)
+            if not self.can_input:
+                return self.not_run(c, "a click opens a link", self.why_not("Accessibility"))
+            time.sleep(1.5)
+            pid = self.app.proc.pid
+            w, h = self.centre()
+            self.hw("click", pid, w, h * 0.6)
+            self.expect(c, "%s: asked for" % what, self.fixture.wait("/dt1/" + kind, 10, self.since))
+            time.sleep(2)
+            shot = self.capture(c, kind + target)
+            if shot is None:
+                self.not_run(c, "%s: what the window shows" % what, self.why_not("Screen Recording"))
+            elif kind == "zip":
+                self.expect(c, "%s: the page with the link is still shown" % what, self.green_at(shot, w, h * 1.6))
+            else:
+                self.expect(c, "%s: the page is replaced" % what, not self.green_at(shot, w, h * 1.6))
+            urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
+            self.expect(c, "%s: tabs" % what, len(urls) == (2 if target else 1), str(urls))
+            if kind == "zip" and not target:
+                self.hw("click", pid, w, h * 1.6)
+                self.expect(c, "zip: the page still works", self.fixture.wait("beacon?dt1-other", 5, self.since))
+            self.expect(c, "%s: the app is running" % what, self.app.alive())
 
     def a2_chrome_typed_url(self):
         """CH3.A2 granted gate: RustKit chrome (the default), the tab strip and toolbar are painted, and a URL typed in the address bar navigates."""
@@ -1654,10 +1754,12 @@ class Driver:
             time.sleep(0.1)
         return self.e3_value(field, mark)
 
-    def e3_focus(self, c, pid, w, h, field="a"):
+    def e3_focus(self, c, pid, w, h, field="a", since=None):
+        """Click the field; it took the focus if it heard `focus` since the click, or since `since` (a tab
+        shown again live: its field kept the focus and heard `focus` then, so the click hears none)."""
         mark = self.fixture.mark()
         self.hw("click", pid, w * 0.7, h * (0.35 if field == "a" else 0.75))
-        ok = self.fixture.wait("beacon?e3-%s-focus" % field, 4, mark)
+        ok = self.fixture.wait("beacon?e3-%s-focus" % field, 4, mark if since is None else since)
         self.expect(c, "#%s took the focus" % field, ok)
         time.sleep(0.4)
         return ok
@@ -2192,9 +2294,11 @@ class Driver:
         self.hw("key", pid, 13, "cmd")  # Cmd+W
         closed = self.app.wait_log(r"Closed tab", 5, log_from)
         self.expect(c, "Cmd+W closed the new tab", bool(closed))
-        back = self.app.wait_log(r"Loading URL .*a3_page\.html", 10, log_from)
+        # One view for all tabs loads the page again; a view per tab (HIWAVE_VIEW_PER_TAB) shows it live.
+        back = self.app.wait_log(r"Loading URL .*a3_page\.html|Activated tab: TabId\(\d+\) \(live\)", 10, log_from)
         self.expect(c, "the page came back", bool(back))
-        self.fixture.wait("beacon?a3-ready-", 10, mark)
+        if back and back.group(0).startswith("Loading"):
+            self.fixture.wait("beacon?a3-ready-", 10, mark)
         time.sleep(1.5)
         mark, log_from = self.fixture.mark(), len(self.app.log_text())
         self.hw("type", pid, "k")
@@ -3474,9 +3578,10 @@ class Driver:
         self.expect(c, "the click that gives the page the keyboard opened no tab", not made_by_click,
                     made_by_click.group(0) if made_by_click else "")
         time.sleep(0.4)
+        switched = self.fixture.mark()
         self.m1d_press(c, "Cmd+9 with the page focused", 25, ["cmd"], made[3], "select_last_tab")
         time.sleep(1.0)
-        self.e3_focus(c, pid, w, h)
+        self.e3_focus(c, pid, w, h, since=switched)
         # Ctrl let go before Tab: the release carries no Ctrl (R1 nit 1).
         mark = self.fixture.mark()
         first = self.m1d_press(c, "Ctrl+Tab in a page text field, Ctrl released first (from the last: wraps to the first)",
@@ -3736,9 +3841,203 @@ class Driver:
             (self.out / ("%s.%d.app.log" % (c, ms_listen))).write_text(self.app.log_text())
             self.close_page()
 
+    # ── VIEW-PER-TAB (docs/plans/VIEW-PER-TAB.md, RW-VT in docs/design/RW_SCENARIOS_2026-12.md) ──
+    # The app runs with HIWAVE_VIEW_PER_TAB=1 whatever the driver's environment says.
+
+    VT_ENV = {"HIWAVE_VIEW_PER_TAB": "1"}
+    VT_COLOURS = [RED, GREEN, BLUE]
+
+    def vt_loads(self, i, since):
+        return self.fixture.seen("beacon?vt-%d-load=" % i, since)
+
+    def vt_value(self, i, since):
+        seen = [urllib.parse.unquote(p) for p in self.fixture.seen("beacon?vt-%d-v=" % i, since)]
+        return seen[-1].split("-v=", 1)[1] if seen else None
+
+    def vt_new_tab(self, c, pid, i):
+        """Cmd+T, then vt_tab.html?i=<i> typed in its address bar."""
+        mark, log_from = self.fixture.mark(), len(self.app.log_text())
+        self.hw("key", pid, 17, "cmd")  # Cmd+T
+        self.app.wait_log(r"Created tab: TabId", 5, log_from)
+        time.sleep(0.8)
+        self.hw("key", pid, 37, "cmd")  # Cmd+L
+        time.sleep(0.4)
+        self.hw("type", pid, "%s/vt_tab.html?i=%d" % (self.fixture.base, i))
+        self.hw("key", pid, 36)
+        ok = self.fixture.wait("beacon?vt-%d-load=" % i, 15, mark)
+        self.expect(c, "tab %d loaded" % i, ok)
+        time.sleep(1.0)
+        return ok
+
+    def vt_switch(self, c, pid, keys, what):
+        """Ctrl+Tab (with `keys`): whether the chrome sent activate_tab."""
+        log_from = len(self.app.log_text())
+        self.hw("key", pid, 48, *keys)
+        return bool(self.app.wait_log(self.ACTIVATE_IPC, 3, log_from))
+
+    def vt_shows(self, c, name, i):
+        """Whether a capture now shows tab i's colour over at least a fifth of the window (None: no capture,
+        which the caller counts as a failure). screencapture takes ~100 ms itself, so 0/16 ms frames are not
+        measurable this way: the checks capture ~50 ms (two tabs) or 250 ms (twelve) after activate_tab."""
+        f = self.frame(c, name, self.VT_COLOURS)
+        if f is None:
+            return None
+        w, h = f["size"]
+        return f[self.VT_COLOURS[i % 3]] / float(w * h) > 0.2
+
+    def vt_open(self, c):
+        if not self.open_page(c, "vt_tab.html?i=0", env=self.VT_ENV):
+            return None
+        if not self.can_input:
+            self.not_run(c, "switch tabs", self.why_not("Accessibility"))
+            return None
+        pid = self.app.proc.pid
+        self.app.wait_log(r'RustKit chrome IPC body=\{"cmd":"get_workspaces"', 20)
+        time.sleep(1.0)
+        self.hw("activate", pid)
+        return pid
+
+    def vt_switch_keeps_page(self):
+        """RW-VT-1: two live tabs, type in A, Ctrl+Tab between them 21 times: each switch shows the tab's own colour, neither page is fetched or loaded again, every activation logs (live), A's field hears focus when shown and typing goes on in it."""
+        c = "vt_switch_keeps_page"
+        pid = self.vt_open(c)
+        if pid is None:
+            return
+        code, win = self.hw("window", pid)
+        mark = self.fixture.mark()
+        self.hw("click", pid, win["w"] * 0.7, win["h"] * 0.3)
+        self.fixture.wait("beacon?vt-0-focus", 4, mark)
+        self.hw("type", pid, "a")
+        time.sleep(0.6)
+        self.expect(c, "A's field took 'a'", self.vt_value(0, mark) == "a", str(self.vt_value(0, mark)))
+        if not self.vt_new_tab(c, pid, 1):
+            return
+        mark, log_from = self.fixture.mark(), len(self.app.log_text())
+        missed, wrong = [], []
+        for k in range(21):  # from B; Ctrl+Tab wraps to A, so odd counts end on A
+            i = 0 if k % 2 == 0 else 1
+            # Marked before the press: the shown field's focus can beat the activate_tab log line.
+            focus_mark = self.fixture.mark()
+            if not self.vt_switch(c, pid, ["ctrl"], "switch %d" % k):
+                missed.append(k)
+                continue
+            time.sleep(0.05)
+            shown = self.vt_shows(c, "s%02d" % k, i)
+            if not shown:
+                wrong.append((k, i, "no capture" if shown is None else "other colour"))
+            time.sleep(0.3)
+        self.expect(c, "every Ctrl+Tab sent activate_tab", not missed, str(missed))
+        self.expect(c, "every switch showed the tab's own colour in a capture ~50 ms after activate_tab", not wrong,
+                    str(wrong))
+        fetched = self.fixture.seen("/vt_tab.html", mark)
+        self.expect(c, "neither page was fetched again", not fetched, str(fetched[:3]))
+        loads = self.vt_loads(0, mark) + self.vt_loads(1, mark)
+        self.expect(c, "neither page loaded again", not loads, str(loads[:3]))
+        log = self.app.log_text()[log_from:]
+        live = re.findall(r"Activated tab: TabId\(\d+\) \(live\)", log)
+        loading = re.findall(r"Activated tab: TabId\(\d+\) \(loading[^\n]*", log)
+        self.expect(c, "every switch logged a live activation and none a load", len(live) == 21 - len(missed) and not loading,
+                    "%d live, loading %s" % (len(live), loading[:2]))
+        if 20 not in missed:
+            self.expect(c, "A's field heard focus when its tab was shown", self.fixture.wait("beacon?vt-0-focus", 3, focus_mark))
+        mark = self.fixture.mark()
+        self.hw("type", pid, "b")
+        time.sleep(0.8)
+        self.expect(c, "typing after the last switch goes on in A's field ('ab')", self.vt_value(0, mark) == "ab",
+                    "A %s, B %s" % (self.vt_value(0, mark), self.vt_value(1, mark)))
+        self.expect(c, "the app is still running", self.app.alive())
+
+    def vt_many_tabs(self):
+        """RW-VT-2 (switching part): twelve live tabs, Ctrl+Tab through all of them twice: each shows its own colour and none reloads; no panic or GPU error; resident memory and threads reported after opening, switching and closing eleven."""
+        c = "vt_many_tabs"
+        n = 12
+        pid = self.vt_open(c)
+        if pid is None:
+            return
+        t0 = time.time()
+        for i in range(1, n):
+            if not self.vt_new_tab(c, pid, i):
+                return
+        self.note(c, "opening %d tabs" % n, "INFO", "%.1f s" % (time.time() - t0))
+
+        def usage():
+            rss = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            threads = subprocess.run(["ps", "-M", "-p", str(pid)], capture_output=True, text=True).stdout.splitlines()
+            return "RSS %d MB, threads %d" % (int(rss or 0) // 1024, max(len(threads) - 1, 0))
+
+        self.note(c, "after opening", "INFO", usage())
+        mark = self.fixture.mark()
+        missed, wrong = [], []
+        for rnd in range(2):
+            for i in range(n):  # from the last tab, Ctrl+Tab wraps to the first
+                if not self.vt_switch(c, pid, ["ctrl"], "round %d to tab %d" % (rnd, i)):
+                    missed.append((rnd, i))
+                    continue
+                time.sleep(0.25)
+                shown = self.vt_shows(c, "r%d_t%02d" % (rnd, i), i)
+                if not shown:
+                    wrong.append((rnd, i, "no capture" if shown is None else "other colour"))
+        self.expect(c, "every Ctrl+Tab sent activate_tab", not missed, str(missed[:6]))
+        self.expect(c, "every switch showed the tab's own colour within 250 ms", not wrong, str(wrong[:6]))
+        reloads = [i for i in range(n) if self.vt_loads(i, mark)]
+        self.expect(c, "no tab loaded again while switching", not reloads, str(reloads))
+        self.note(c, "after switching", "INFO", usage())
+        bad = re.findall(r"[^\n]*(?:panicked|[Dd]evice lost|[Oo]ut of memory|wgpu error|Validation Error)[^\n]*",
+                         self.app.log_text())
+        self.expect(c, "no panic or GPU error in the log", not bad, str([b[:160] for b in bad[:3]]))
+        log_from = len(self.app.log_text())
+        for _ in range(n - 1):
+            self.hw("key", pid, 13, "cmd")  # Cmd+W
+            time.sleep(0.5)
+        time.sleep(2.0)
+        closed = len(re.findall(r"Closed tab", self.app.log_text()[log_from:]))
+        self.expect(c, "Cmd+W closed all %d" % (n - 1), closed == n - 1, "%d closed" % closed)
+        self.note(c, "after closing %d" % (n - 1), "INFO", usage())
+        self.expect(c, "the app is still running after the closes", self.app.alive())
+
+    def cookie_relaunch(self):
+        """COOKIE-LOCK: quit and open again at once and the restored page is still signed in; a second copy beside a
+        running one says that its cookies are not the saved ones, and takes them over when the first quits."""
+        c = "cookie_relaunch"
+        # The checks' own cookie key: a throwaway profile has no login Keychain (debug and test-hooks builds only).
+        env = {"HIWAVE_TEST_COOKIE_KEY": "1"}
+        if not self.can_input:
+            return self.not_run(c, "quit and open again", self.why_not("Accessibility"))
+        if not self.open_page(c, "cookie_page", env=env):
+            return
+        self.expect(c, "the first run is not signed in yet", self.fixture.seen("/cookie_state?none", self.since))
+        time.sleep(1)
+        first, profile, since = self.app, self.app.profile, self.fixture.mark()
+        self.hw("key", first.proc.pid, 12, "cmd")  # Cmd+Q
+        self.app = App(self.binary, profile, self.out / (c + ".second.log"), env).start()
+        try:
+            first.proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            pass
+        self.expect(c, "the first copy quit", not first.alive())
+        first.stop()
+        self.fixture.wait("/cookie_state?", 30, since)
+        states = self.fixture.seen("/cookie_state?", since)
+        self.expect(c, "opened again at once, its first page is signed in", states[:1] == ["/cookie_state?signed"], str(states))
+        self.expect(c, "nothing told the person about cookies", "Saved cookies: telling the person" not in self.app.log_text())
+
+        beside = App(self.binary, profile, self.out / (c + ".beside.log"), env).start()
+        try:
+            held = beside.wait_log(r'Saved cookies: telling the person what="held"', 30)
+            self.expect(c, "a copy beside a running one says whose the cookies are", bool(held))
+            # The bar is painted over the page column, which starts right of the sidebar (x > 0).
+            bar = beside.wait_log(r"RustKit chrome overlays count=[1-9]\d* rects=\[RegionRect \{ x: [1-9]", 10)
+            self.expect(c, "its bar is on the screen", bool(bar))
+            self.hw("activate", self.app.proc.pid)
+            self.hw("key", self.app.proc.pid, 12, "cmd")
+            free = beside.wait_log(r'Saved cookies: telling the person what="free"', 30)
+            self.expect(c, "it takes them over when the first quits", bool(free))
+        finally:
+            beside.stop()
+
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
-              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
-              "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
+              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
+              "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "a3_passthrough_click", "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
@@ -3750,7 +4049,7 @@ class Driver:
               "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",
-              "m1g_cmd_l_slow_listener"]
+              "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs", "cookie_relaunch"]
 
     # ── T26: --record, one screen recording of the whole run ───────────────
 
@@ -3837,6 +4136,7 @@ class Driver:
         return {"path": str(path), "run_s": round(ran, 1), "movie": movie, "stopped_by": rec["why"]}
 
     def run(self, names):
+        self.asked = list(names)
         sha = hashlib.sha256(self.binary.read_bytes()).hexdigest()
         print("app      %s\nsha256   %s\nseat     %s" % (self.binary, sha, json.dumps(self.pre, sort_keys=True)))
         rec = self.start_recording(names) if getattr(self, "record_dir", None) is not None else None
@@ -3878,6 +4178,7 @@ class Driver:
         tally["blocked"] = blocked
         summary = {
             "app": str(self.binary), "sha256": sha, "seat": self.pre, "tally": tally,
+            "asked": getattr(self, "asked", None),
             "assertions": [dict(check=r[0], name=r[1], status=r[2], detail=r[3],
                                 blocked_by=r[4] if len(r) > 4 else None, kind=r[5] if len(r) > 5 else None)
                            for r in self.results],

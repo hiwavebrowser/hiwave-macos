@@ -266,7 +266,7 @@
     function show(els, messageOf) {
         for (var i = 0; i < els.length; i++) {
             var el = els[i];
-            if (!el.isConnected || !__rk.isShown(el)) continue;
+            if (!el.isConnected || !__rk.isFocusable(el)) continue;
             if (!focused(el)) focusOf.call(el);
             if (!focused(el)) continue;
             var box = el.getBoundingClientRect();
