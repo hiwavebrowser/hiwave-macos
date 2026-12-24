@@ -47,3 +47,15 @@ fn the_first_of_two_elements_with_one_id_has_it() {
     assert_eq!(doc.get_element_by_id("a").unwrap().tag_name(), Some("p"));
     assert!(doc.get_element_by_id("").is_none());
 }
+
+/// Text that keeps joining one node (here moved out of a table a piece at a
+/// time) does not make a new node, with all the text so far, for each piece.
+#[test]
+fn joined_text_is_not_copied_for_every_piece() {
+    let doc = Document::parse_html(&format!("<table>{}", "x<tr>".repeat(20_000))).unwrap();
+    let body = doc.body().unwrap();
+    assert_eq!(body.children()[0].text_content(), "x".repeat(20_000));
+    assert!(doc.take_nursery().len() < 10, "one copy at most");
+    let nodes = doc.parse_fragment(&format!("a<table>{}</table>", "b<tr>".repeat(3)), "div").unwrap();
+    assert_eq!(nodes.iter().map(dump).collect::<Vec<_>>()[0], "\"abbb\"");
+}
