@@ -272,27 +272,77 @@ class OfflineApp(driver.App):
         return self
 
 
+STAY_OFFLINE = HERE.parent / "parity_oracle/stay_offline.mjs"
+
+
+def stay_offline(do: str, *args: str, text: str = ""):
+    """What the oracle's own launcher answers, so there is one place that knows how a page is kept off the network."""
+    node = shutil.which("node") or "/opt/homebrew/bin/node"
+    js = ("import{readFileSync}from'fs';const m=await import(process.argv[1]);const a=JSON.parse(process.argv[2]);"
+          "const out=(%s);process.stdout.write(JSON.stringify(out))" % do)
+    r = subprocess.run([node, "--input-type=module", "-e", js, STAY_OFFLINE.as_uri(), json.dumps(args)], input=text,
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode:
+        raise RuntimeError(next((ln for ln in r.stderr.splitlines() if re.match(r"\w*Error: ", ln)), r.stderr[-300:]))
+    return json.loads(r.stdout)
+
+
+def chrome_args(args: list, net_log: pathlib.Path | None) -> list:
+    """The launcher's finished list: its replay one, logging to `net_log`, or its quiet one for a page of our own."""
+    if net_log is None:
+        return stay_offline("m.quietLaunch({args:a}).args", *args)
+    # The launcher's own folder goes when node ends, which is before Chrome starts: the log goes into ours.
+    out = [a for a in stay_offline("m.replayLaunch({args:a}).launch.args", *args) if not a.startswith("--log-net-log=")]
+    return out + ["--log-net-log=%s" % net_log]
+
+
+def left_the_machine(net_log: pathlib.Path) -> str:
+    """Why this replay does not count: what it sent elsewhere, or that nobody can tell. "" when it stayed here."""
+    if not net_log.exists():
+        return "Chrome wrote no network log, so the replay cannot be checked"
+    try:
+        stray = stay_offline("m.strayTraffic(readFileSync(0,'utf8'))", text=net_log.read_text(errors="replace"))
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    return "the replay reached for the network: " + "; ".join(stray[:8]) if stray else ""
+
+
 class Chrome(driver.App):
     """The pinned Chrome in a real window, on a profile of its own; no keychain, no first-run or sign-in window."""
 
+    QUIT_S = 30     # it writes the end of its network log while it quits; killed, the log is cut short
+
     def start(self):
         self.dir = tempfile.mkdtemp(prefix="agree-chrome-")
+        self.net_log = pathlib.Path(self.dir) / "net.json" if self.env.get("PROXY") else None
         self.log = open(self.log_path, "wb")
-        argv = [str(self.binary), "--user-data-dir=" + self.dir, "--no-first-run", "--no-default-browser-check",
+        args = ["--user-data-dir=" + self.dir, "--no-first-run", "--no-default-browser-check",
                 "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps",
                 "--disable-extensions", "--password-store=basic", "--use-mock-keychain", "--disable-breakpad", "--no-pings",
-                "--disable-features=Translate,OptimizationHints,MediaRouter,AutofillServerCommunication" + self.env.get("OFF", ""),
+                "--disable-features=Translate,OptimizationHints,AutofillServerCommunication" + self.env.get("OFF", ""),
                 # Light, whatever the machine's setting: HiWave answers prefers-color-scheme with light.
                 "--blink-settings=preferredColorScheme=1", "--window-size=1280,832", "--window-position=200,80"]
-        argv += ["--proxy-server=" + self.env["PROXY"], "--ignore-certificate-errors",
-                 "--proxy-bypass-list=<-loopback>", "--disable-quic",
-                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"] if self.env.get("PROXY") else []
-        self.proc = subprocess.Popen(argv + [self.env["URL"]], stdout=self.log, stderr=subprocess.STDOUT)
+        if self.net_log:
+            args += ["--proxy-server=" + self.env["PROXY"], "--ignore-certificate-errors", "--proxy-bypass-list=<-loopback>"]
+        self.proc = subprocess.Popen([str(self.binary), *chrome_args(args, self.net_log), self.env["URL"]],
+                                     stdout=self.log, stderr=subprocess.STDOUT)
         return self
 
     def stop(self):
+        """Quit it, and end the whole run when a recorded page reached past this machine or nobody can tell."""
+        if self.proc is None:
+            return
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=self.QUIT_S)
+            except subprocess.TimeoutExpired:
+                pass            # super() kills it; a log cut short says so itself
         super().stop()
+        why = left_the_machine(self.net_log) if self.net_log else ""
         shutil.rmtree(self.dir, ignore_errors=True)
+        if why:
+            raise SystemExit("STOP " + why)
 
 
 def hang_check(kind, how):
