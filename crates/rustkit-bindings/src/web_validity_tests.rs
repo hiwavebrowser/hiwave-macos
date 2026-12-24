@@ -191,7 +191,7 @@ fn an_invalid_listener_can_change_the_controls_after_it() {
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
 
-/// The time to read a control grows with its text, not with the square of it (which takes most of a minute here).
+/// A control's text and bounds are read in one pass.
 #[test]
 fn a_very_long_text_is_read_once() {
     let n = 100_000;

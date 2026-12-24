@@ -44,7 +44,14 @@
     }
 
     // ---- Headers (Fetch §5.2)
-    function normalizeValue(v) { return String(v).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, ''); }
+    // `s` without the characters of `set` at its ends.
+    function trimOf(s, set) {
+        var from = 0, to = s.length;
+        while (from < to && set.indexOf(s[from]) >= 0) from++;
+        while (to > from && set.indexOf(s[to - 1]) >= 0) to--;
+        return s.slice(from, to);
+    }
+    function normalizeValue(v) { return trimOf(String(v), '\t\n\r '); }
     function checkName(name, who) {
         name = String(name);
         if (!TOKEN.test(name)) throw typeError("Failed to execute '" + who + "' on 'Headers': Invalid name");
@@ -85,7 +92,7 @@
         if (!SAFELISTED[name]) return false;
         if (value.length > 128) return false;
         if (name === 'content-type') {
-            var essence = value.split(';')[0].replace(/^[	 ]+|[	 ]+$/g, '').toLowerCase();
+            var essence = trimOf(value.split(';')[0], '\t ').toLowerCase();
             return essence === 'application/x-www-form-urlencoded' || essence === 'multipart/form-data' || essence === 'text/plain';
         }
         return true;

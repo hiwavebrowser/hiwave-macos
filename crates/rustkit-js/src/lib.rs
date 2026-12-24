@@ -440,6 +440,21 @@ pub fn regexp_exec_result_counts() -> (u64, u64) {
     (0, 0)
 }
 
+/// How many times a regular expression match has read the interrupt word in this process: once for every few
+/// thousand steps of the matcher. Tests.
+#[cfg(feature = "boa")]
+#[doc(hidden)]
+pub fn regexp_polls() -> u64 {
+    boa_engine::vm_stats::regexp_polls()
+}
+
+/// Without the Boa engine nothing is matched here.
+#[cfg(not(feature = "boa"))]
+#[doc(hidden)]
+pub fn regexp_polls() -> u64 {
+    0
+}
+
 /// How many times a regular expression pattern has been compiled to a matcher in this process (a
 /// regex literal evaluated again, `new RegExp(...)`, `RegExp.prototype.compile`). Diagnostic and tests.
 #[cfg(feature = "boa")]
