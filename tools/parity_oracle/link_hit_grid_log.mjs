@@ -148,7 +148,7 @@ const rule = `(function () {
     return list;
   }
   function pieces(e) {
-    var c = css(e), size = px(c.fontSize), lines = [], line;
+    var c = css(e), size = px(c.fontSize), lines = [], line, end;
     if (c.display !== 'inline') return [box(e)];
     held(e, []).forEach(function (h) {
       // Something high beside two lines is on the one that it goes on from.
@@ -159,12 +159,14 @@ const rule = `(function () {
       else {
         line.l = Math.min(line.l, h.l); line.r = Math.max(line.r, h.r);
         if (h.text && !line.text) { line.base = h.base; line.text = true; }
-        line = last || line;
+        end = line; line = last || line;
+        return;
       }
+      end = line;
     });
     if (!lines.length) return [box(e)];
     var before = edge(c, 'Left') - px(c.marginLeft), after = edge(c, 'Right') - px(c.marginRight);
-    lines[0].l -= before; lines[lines.length - 1].r += after;
+    lines[0].l -= before; end.r += after;
     if (rtl) lines.forEach(function (l) { unsure.push([l.l, l.r, before + after + 20, l.base]); });
     return lines.map(function (l) {
       var t = l.base - size * 0.8;

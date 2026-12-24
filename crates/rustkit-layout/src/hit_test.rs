@@ -737,6 +737,8 @@ impl LayoutBox {
             _ => u8::from(b.aligns_own_baseline()),
         };
         let mut lines: Vec<(Rect, Held)> = Vec::new();
+        // The line that the last thing is on: the right edge is after it.
+        let mut last = 0;
         for item in held {
             // Something high can be beside more than one line; it is on the one that it goes on from.
             let goes_on = |(line, by): &(Rect, Held)| {
@@ -744,22 +746,25 @@ impl LayoutBox {
                     && (line.right() - item.0.x).abs() < 1.0
                     && on_one_line(&by.0, &item.0)
             };
-            let at = lines.iter().rposition(goes_on).unwrap_or(lines.len().saturating_sub(1));
-            match lines.get_mut(at) {
+            last = lines.iter().rposition(goes_on).unwrap_or(lines.len().saturating_sub(1));
+            match lines.get_mut(last) {
                 Some((line, by)) if on_one_line(&by.0, &item.0) => {
                     *line = union_reach(Some(*line), Some(item.0)).unwrap_or(*line);
                     if says(item.1) > says(by.1) {
                         *by = item;
                     }
                 }
-                _ => lines.push((item.0, item)),
+                _ => {
+                    last = lines.len();
+                    lines.push((item.0, item));
+                }
             }
         }
         if lines.is_empty() || (lines.len() == 1 && !one(&lines[0].1 .0)) {
             return None;
         }
         let height = self.inline_content_area().0;
-        let (padding, border, last) = (&self.dimensions.padding, &self.dimensions.border, lines.len() - 1);
+        let (padding, border) = (&self.dimensions.padding, &self.dimensions.border);
         let (left, right) = (padding.left + border.left, padding.right + border.right);
         let piece = |(i, (line, by)): (usize, &(Rect, Held))| {
             let (before, after) = (if i == 0 { left } else { 0.0 }, if i == last { right } else { 0.0 });
