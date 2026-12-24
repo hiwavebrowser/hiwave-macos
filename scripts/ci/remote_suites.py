@@ -133,7 +133,8 @@ def suite_of(part):
 
 def join(parts):
     """One log of a suite whose parts ran in jobs of their own, or "" if a part is missing or is of another run or
-    commit. `lists` keeps how many tests each part's test program says it has, for parse() to compare."""
+    commit. `lists` keeps how many tests each part's test program says it has and a checksum of their names, for
+    parse() to compare."""
     heads = [re.match(r"##RS run (\S+) job (\S+)\.(\d)of(\d)\n(##RS os .*\n##RS filter .*\n)", t) for t in parts]
     if not all(heads) or len({h.group(1, 2, 4, 5) for h in heads}) > 1 or (
             sorted(int(h.group(3)) for h in heads) != list(range(1, int(heads[0].group(4)) + 1))):
@@ -145,17 +146,18 @@ def join(parts):
     for bodies in zip(*commits):
         out += "##RS commit " + bodies[0].partition("\n")[0] + "\n"
         # A part that crashed goes last: the end of the log is what is shown of a crash. Cargo then prints the whole
-        # command, every test's name in it.
+        # command, every test's name in it, and the signal after that.
         for b in sorted(bodies, key=lambda b: "process didn't exit successfully" in b):
-            out += "".join(line[:1000].rstrip("\n") + "\n" for line in b.splitlines()[1:]
-                           if not line.startswith(("##RS build ", "##RS test ", "##RS lists ")))
+            out += "".join((line if len(line) <= 1000 else line[:600] + " ... " + line[-400:]) + "\n" for line in b.splitlines()[1:]
+                           if not line.startswith(("##RS build ", "##RS test ", "##RS lists ", "##RS names ")))
         for step in "build", "test":
             ends = [re.search(r"(?m)^##RS %s rc=(\d+) s=(\d+)" % step, b) for b in bodies]
             if all(ends):
                 codes = [int(e.group(1)) for e in ends]
                 out += "##RS %s rc=%d s=%d\n" % (step, max(codes, key=lambda c: (c not in (0, 101), c)),
                                                 max(int(e.group(2)) for e in ends))
-        out += "##RS lists %s\n" % " ".join((re.findall(r"(?m)^##RS lists (\d+)$", b) or ["none"])[0] for b in bodies)
+        for word in "lists", "names":  # a line each: a script from before the checksum knows only the first
+            out += "##RS %s %s\n" % (word, " ".join((re.findall(r"(?m)^##RS %s (\d+)$" % word, b) or ["none"])[0] for b in bodies))
     return out
 
 
@@ -295,9 +297,13 @@ def parse(text):
         # A suite in parts: every test its program lists ran in one of them, or was ignored there.
         lists, r["short"] = re.findall(r"(?m)^##RS lists (.*)$", body), ""
         ran = r["passed"] + r["failed"] + r["ignored"]
-        if lists and r["test_rc"] is not None and set(lists[-1].split()) != {str(ran)}:
-            r["short"] = "the parts ran %d tests, the list has %s" % (ran, " and ".join(sorted(set(lists[-1].split()))))
-            r["test_rc"] = r["test_rc"] or 1
+        if lists and r["test_rc"] is not None:
+            numbers, sums = sorted(set(lists[-1].split())), re.findall(r"(?m)^##RS names (.*)$", body)[-1].split()
+            if numbers != [str(ran)]:
+                r["short"] = "the parts ran %d tests, the list has %s" % (ran, " and ".join(numbers))
+            elif len(set(sums)) > 1:
+                r["short"] = "the parts had different lists of %d tests" % ran
+            r["test_rc"] = r["test_rc"] or int(bool(r["short"]))
         blocks = re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
         blocks = [b for b in blocks if b.split()[1] not in skip]
         if r["build_rc"]:

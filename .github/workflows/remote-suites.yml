@@ -99,6 +99,7 @@ jobs:
             if [ -n "$PART" ]; then  # "1/2": every second name of the program's own list, from the first (a name can be there twice)
               cargo test -p "$CRATE" ${args[@]+"${args[@]}"} -- --list > "$RUNNER_TEMP/list" 2>/dev/null
               echo "##RS lists $(awk '/^[0-9]+ tests?, /{n+=$1} END{print n+0}' "$RUNNER_TEMP/list")" | tee -a "$log"
+              echo "##RS names $(grep ': test$' "$RUNNER_TEMP/list" | LC_ALL=C sort | cksum | cut -d' ' -f1)" | tee -a "$log"
               read -ra filter <<< "$(sed -n 's/: test$//p' "$RUNNER_TEMP/list" | awk -v k="${PART%/*}" -v n="${PART#*/}" '!seen[$0]++ && ++i % n == k % n' | tr '\n' ' ')"
               filter=(--exact "${filter[@]}")
             fi

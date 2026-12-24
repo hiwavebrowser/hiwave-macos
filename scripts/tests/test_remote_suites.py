@@ -382,12 +382,12 @@ class RemoteSuites(unittest.TestCase):
     def test_a_suite_in_parts_is_one_suite_and_every_listed_test_ran_in_one_of_them(self):
         engine = "rustkit-engine"
 
-        def part(k, lists=6, bad=(), commit=HEAD, run=RUN):  # each part passes 3 tests
+        def part(k, lists=6, names=11, bad=(), commit=HEAD, run=RUN):  # each part passes 3 tests
             text = log((commit, list(bad)), job="%s.%dof2" % (engine, k), crate=engine, ran=("p%d" % k,), run=run)
-            return text.replace("     Running", "##RS lists %d\n     Running" % lists)
+            return text.replace("     Running", "##RS lists %s\n##RS names %s\n     Running" % (lists, names))
 
         crash = part(1)
-        crash = crash[:crash.index("test result")] + "process didn't exit successfully: x %s\n##RS test rc=101 s=1\n" % ("t " * 9999)
+        crash = crash[:crash.index("test result")] + "process didn't exit successfully: x %s(signal: 11, SIGSEGV)\n##RS test rc=101 s=1\n" % ("t " * 9999)
         jobs, status = rs.plan([engine])["linux"], ("hosted " + engine, HEAD)
         for what, one, two, code, word in (
                 ("all ran", part(1), part(2), 0, "green"),
@@ -395,7 +395,8 @@ class RemoteSuites(unittest.TestCase):
                 ("one in both parts", part(1, 5), part(2, 5), 1, "the parts ran 6 tests, the list has 5"),
                 ("two lists", part(1, 6), part(2, 7), 1, "the parts ran 6 tests, the list has 6 and 7"),
                 ("no list", part(1), part(2).replace("##RS lists 6\n", ""), 1, "the parts ran 6 tests, the list has 6 and none"),
-                ("one failed", part(1), part(2, 7, ["a"]), 1, "1 failed"),
+                ("two lists of one length", part(1), part(2, names=12), 1, "the parts had different lists of 6 tests"),
+                ("one failed", part(1), part(2, 7, bad=["a"]), 1, "1 failed"),
                 ("one crashed", crash, part(2), 1, "the parts ran 3 tests, the list has 6"),
                 ("one does not end", part(1)[:part(1).index("test result")], part(2), 2, "timed out"),
                 ("a part is lost", part(1), None, 2, None),
@@ -411,19 +412,23 @@ class RemoteSuites(unittest.TestCase):
             self.assertLess(len(text), 9000, what)
             if what == "one crashed":
                 self.assertIn("process didn't exit successfully", text)
+                self.assertIn("SIGSEGV", text)
         self.assertEqual(self.run_main(["--attach", RUN], {engine + ".1of2": part(1)}, jobs=("linux-1", "linux-2"))[0], 2)
 
     def test_the_workflow_gives_each_listed_name_to_one_part(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8")
         (names,) = [l for l in workflow.splitlines() if l.strip().startswith("read -ra filter <<<") and "/list" in l]
-        (count,) = [l.partition(" | tee")[0] for l in workflow.splitlines() if 'echo "##RS lists' in l]
+        count = "\n".join(l.partition(" | tee")[0] for l in workflow.splitlines() if 'echo "##RS lists' in l or 'echo "##RS names' in l)
         with tempfile.TemporaryDirectory() as d:
             # web_storage.rs has a test with two #[test] lines: the program lists it twice, and runs it twice when asked once.
             (Path(d) / "list").write_text("a: test\nb::c: test\nb::c: test\nd: test\ne: test\n\n5 tests, 0 benchmarks\n")
+            sums = set()
             for part, want in (("1/2", "a d"), ("2/2", "b::c e"), ("2/3", "b::c")):
                 got = subprocess.run(["bash", "-c", '%s\n%s\necho "${filter[*]}"' % (count, names)], capture_output=True, text=True,
                                      env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": d, "PART": part})
-                self.assertEqual(got.stdout, "##RS lists 5\n%s\n" % want, got.stderr)
+                self.assertRegex(got.stdout, r"\A##RS lists 5\n##RS names \d+\n%s\n\Z" % want, got.stderr)
+                sums.add(got.stdout.splitlines()[1])
+            self.assertEqual(len(sums), 1)
 
     def test_the_last_job_knows_the_list_the_filters_and_the_red_proof(self):
         crate = "rustkit-layout"
