@@ -369,6 +369,9 @@ class Agree(driver.Driver):
     def back(self):
         self.hw("key", self.app.proc.pid, 33, "cmd")    # Cmd+[
 
+    # HiWave's toolbar buttons, by place (the Accessibility lookup does not find them), with the sidebar open, as the app starts.
+    BUTTONS = {"Back": (288, 99), "Forward": (324, 99), "Reload": (360, 99)}
+
     def back_button(self):
         """The toolbar's Back button, with the mouse (Cmd+[ goes to the page first in Chrome)."""
         at = None if self.is_chrome else self.back_at
@@ -376,9 +379,8 @@ class Agree(driver.Driver):
 
     def find_back(self):
         """Where HiWave's Back button is, looked up before the page is stuck."""
-        x, y, w, h = (self.find("Back") or {}).get("box") or (0, 0, 0, 0)
-        self.back_at = (int(x + w / 2), int(y + h / 2)) if w and h else None
-        return self.is_chrome or self.back_at is not None
+        self.back_at = self.BUTTONS["Back"]
+        return True
 
     def forward(self):
         self.hw("key", self.app.proc.pid, 30, "cmd")    # Cmd+]

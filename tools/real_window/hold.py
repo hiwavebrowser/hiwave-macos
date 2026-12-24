@@ -4,7 +4,7 @@
 
 The next page's stylesheet takes 9 s, so it has nothing to draw. Each way of getting there is a row, each to the same
 origin, to another port of the host (same site) and to another site (localhost). Input is real mouse and keys. The next
-page reports its own start from the first script in its head: that is the commit, to a few ms. The old page reports
+page reports its own start from the first script in its head: that is Chrome's commit, to a few ms (HiWave's: `started`). The old page reports
 navigator.userActivation as it leaves, so a row says whether the user had touched it. A row whose page was not left, or
 which left with another activation than it is about, is "not set up".
 """
@@ -148,13 +148,20 @@ class Hold(agree.Agree):
         if self.is_chrome:
             at = {"Back": (24, 63), "Forward": (58, 63), "Reload": (92, 63)}[which]
         else:
-            x, y, w, h = (self.find(which) or {}).get("box") or (0, 0, 0, 0)
-            at = (int(x + w / 2), int(y + h / 2))
+            at = self.BUTTONS[which]
         self.hw("click", self.app.proc.pid, *at)
 
     def started(self, k, since, secs):
+        """When the next page committed: its first script in Chrome. HiWave runs no script before the page's stylesheets
+        are in, so there it is the request for the stylesheet, which it sends as it commits (within 1 ms in its log)."""
         end = time.time() + secs
         while time.time() < end:
+            if not self.is_chrome:
+                got = self.site.seen("slow.css", None, since)
+                if got:
+                    return got[0][0]
+                time.sleep(0.02)
+                continue
             got = self.site.seen("start", k, since)
             if got:
                 return int(got[0][1]["t"]) / 1000.0
@@ -282,11 +289,16 @@ class Hold(agree.Agree):
                "loads": {k: self.site.served.get(k, 0) for k in ("alpha", "bravo")},
                "prefetched": any(q["purpose"] for _, w, q in self.site.log if w in agree.PAGES), "says": ""}
         want = ROWS[row][1]
-        if want is not None:
+        if want is not None and not self.is_chrome:
+            out["note"] = "the page cannot report its activation here (no navigator.userActivation): the row is as driven"
+        elif want is not None:
             said = left[-1] if left else {}
             if any(x is not None and said.get(k) != str(x).lower() for k, x in zip(("active", "been"), want)):
                 out["says"] = "not set up: the old page's activation was %s" % out["old_page_said"]
-        if row == "frame_click" and not (self.site.seen("frame_pressed") and out["old_page_said"] and out["old_page_said"]["since"] == "-1"):
+        if row == "frame_click" and not self.is_chrome:
+            if not self.site.seen("frame_pressed"):
+                out["says"] = "not set up: the press was not in the frame"
+        elif row == "frame_click" and not (self.site.seen("frame_pressed") and out["old_page_said"] and out["old_page_said"]["since"] == "-1"):
             out["says"] = "not set up: the press was not in the frame alone"
         keep = {r["file"] for i, r in enumerate(rows) if i == 0 or r["page"] != rows[i - 1]["page"] or r["addr"] != rows[i - 1]["addr"]}
         for _, p in shots:
