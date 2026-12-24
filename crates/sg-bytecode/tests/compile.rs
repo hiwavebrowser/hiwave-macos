@@ -24,6 +24,22 @@ fn a_parse_may_use_the_stack_it_is_given_and_no_more() {
     assert_eq!(run(100, 1), Some(CompileError::TooDeep));
 }
 
+/// A long sum nests to the left without the parser recursing, so its depth is counted, and the count is held against
+/// the same budget: about 450 links fit in 1 MiB, and never more than 8,192. (A sum that fits may still be more than
+/// one function's registers hold, which is another answer.)
+#[test]
+fn a_long_expression_is_held_to_the_stack_it_is_given() {
+    let too_deep = |links: usize, stack: usize| {
+        let source = format!("1{}", "+1".repeat(links));
+        let thread = std::thread::Builder::new().stack_size(64 << 20).spawn(move || compile(&source, stack).err());
+        thread.unwrap().join().unwrap() == Some(CompileError::TooDeep)
+    };
+    assert!(!too_deep(300, 1 << 20));
+    assert!(too_deep(1_000, 1 << 20));
+    assert!(!too_deep(5_000, 16 << 20));
+    assert!(too_deep(9_000, 32 << 20));
+}
+
 #[test]
 fn a_counted_loop_is_five_instructions_with_no_check_or_copy() {
     let f = main("function f(n) { let s = 0; for (let i = 0; i < n; i++) s = s + i; return s; }");

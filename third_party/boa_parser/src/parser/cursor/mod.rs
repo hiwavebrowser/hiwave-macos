@@ -94,6 +94,8 @@ where
     /// HIWAVE PATCH (parse-stack-budget): see `Parser::set_stack_budget`.
     pub(super) const fn set_stack_budget(&mut self, bytes: usize) {
         self.stack_budget = Some(bytes);
+        // The bound on an expression's depth follows the same budget (expression-depth).
+        self.max_height = if bytes < MAX_HEIGHT { bytes } else { MAX_HEIGHT };
     }
 
     /// HIWAVE PATCH (native recursion): fails once the parse has recursed too deep for the native
