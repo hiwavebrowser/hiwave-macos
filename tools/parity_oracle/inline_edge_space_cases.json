@@ -1,0 +1,150 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "expr": "(function(){function w(i){return document.getElementById(i).getBoundingClientRect().width}return String(Math.round((w('a')-w('b'))/(w('c')-w('d'))*10)/10+0)+' '+Math.round(document.getElementById('a').getBoundingClientRect().height/20)})()",
+ "cases": [
+  {
+   "name": "end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span>name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by</span><span> name</span></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "end-link",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><a>by </a><a>name</a></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "nested",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><i><u>by </u></i>name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "nested-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a>by<i><u> name</u></i></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "both",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span> by </span></p></div><div><p id=b>by</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "two-to-one",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a>by <span> name</span></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "two-to-one-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span> name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "only-space",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a>by<span> </span>name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "only-space-nested",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a>by<i><u> </u></i>name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "three",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a>by <span> </span> name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "comment",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><!-- c --><span>name</span></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "hidden",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><s style=\"display:none\">z</s><span>name</span></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "abs",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><s style=\"position:absolute\">z</s><span>name</span></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "inline-block",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><s style=\"display:inline-block\">name</s></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "in-inline-block",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a>by<s style=\"display:inline-block\"> name</s></p></div><div><p id=b>byname</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "br",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><br></p></div><div><p id=b>by</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "br-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a>by<br><span> by</span></p></div><div><p id=b>by</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 2"
+  },
+  {
+   "name": "block",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><div>by</div></p></div><div><p id=b>by</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "nowrap-next",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><span style=\"white-space:nowrap\">name</span></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "dot",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span> &middot; </span><time style=\"white-space:nowrap\"><span>last week</span></time></p></div><div><p id=b>&middot; last week</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "empty-span",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><span></span>name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "last-empty",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by </span><span></span></p></div><div><p id=b>by</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "nbsp",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span>by&nbsp;</span>name</p></div><div><p id=b>by&nbsp;name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "pre-wrap",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span style=\"white-space:pre-wrap\">by </span>name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "first-space-pad",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><span style=\"padding-left:0\"> by</span></p></div><div><p id=b>by</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "contents",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><s style=\"display:contents\">by </s>name</p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  },
+  {
+   "name": "contents-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><p id=a><s style=\"display:contents\"><span>by </span></s><span>name</span></p></div><div><p id=b>by name</p></div><div><p id=c>x x</p></div><div><p id=d>xx</p></div></body></html>",
+   "chrome_boxes": "0 1"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

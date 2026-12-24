@@ -4,7 +4,7 @@
     python3 tools/stress/report.py [RUNS_DIR ...]
     python3 tools/stress/report.py --compare develop candidate [RUNS_DIR ...]
 
-Reads the run records run.py writes (default ~/zg-measure/stress-runs). Runs
+Reads the run records run.py writes (default stress-runs beside $STRESS_SUITES). Runs
 are grouped by suite, engine and label (run.py --label; by default the first
 8 of the binary's sha1). Partial runs (--only, --iterations) are left out
 unless --partial is given, and are never mixed with full ones. Runs with the
@@ -38,6 +38,7 @@ parity campaign.
 """
 import argparse
 import json
+import os
 import pathlib
 import statistics
 import sys
@@ -53,7 +54,7 @@ SCORE_LOAD = 3.0
 TARGET_FPS = 58.0
 # The label suffix of a HiWave run (headless or the app) from before TOPLEVEL-CLOCK-REAL (no `timer_horizon_ms`).
 PRE_FIX = " (pre-fix clock)"
-DEFAULT_DIR = pathlib.Path.home() / "zg-measure" / "stress-runs"
+DEFAULT_DIR = pathlib.Path(os.environ["STRESS_SUITES"]).parent / "stress-runs" if os.environ.get("STRESS_SUITES") else None
 
 
 def load(dirs, partial, raised=False):
@@ -440,7 +441,7 @@ def paired_main(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("dirs", nargs="*", default=[str(DEFAULT_DIR)])
+    ap.add_argument("dirs", nargs="*" if DEFAULT_DIR else "+", default=[str(DEFAULT_DIR)] if DEFAULT_DIR else None)
     ap.add_argument("--compare", nargs=2, metavar=("BASE", "CAND"), help="two run.py labels")
     ap.add_argument("--floor", type=float, help="regression floor, percent (default 3 with --compare, %.0f with --paired)"
                     % PAIRED_FLOOR)

@@ -25,13 +25,14 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import limits  # noqa: E402
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
 CONTEXT = "aftermath-smoke"
 CAP = int(os.environ.get("SMOKE_POLL_CAP", "2"))              # smoke lane jobs queued or running at once
-DISK_FLOOR_GB = int(os.environ.get("SMOKE_POLL_DISK_GB", "170"))   # a smoke grows its target by ~7 GB; floor 150
 PREFIX = "smk-pr"
 JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only; other smk-* jobs are not ours
-WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
+WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w\d*$")   # smoke.py's window phase (serial queue), any smoke's
 LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
 
 
@@ -150,7 +151,7 @@ def ours(q: Path) -> tuple[dict, set]:
     for f in (q / "lanes" / "running").glob(PREFIX + "*.cmd"):
         if JOB.match(f.name[:-4]) and alive(f.with_suffix(".pid")):
             running.add(f.name[:-4])
-    for f in q.glob("smoke*-w.cmd"):   # the serial runner runs a job in place and moves it to done/ after EXIT
+    for f in q.glob("smoke*-w*.cmd"):   # the serial runner runs a job in place and moves it to done/ after EXIT
         if WINDOW.match(f.name[:-4]):
             running.add(f.name[:-4])
     return waiting, running
@@ -186,11 +187,17 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
 
 
 def job_body(pr: int, sha: str, develop: str, post: bool, source: str | None = None) -> str:
+    """One PR's lane job."""
+    return lane_body(job_name(pr, sha), "pre-merge smoke for #%d at %s (queued by scripts/gate/smoke_poll.py)" % (pr, sha[:8]),
+                     "--pr %d --sha %s" % (pr, shlex.quote(sha)), "smoke%d-%s" % (pr, sha[:8]), [sha], develop, post, source)
+
+
+def lane_body(name: str, what: str, args: str, out: str, heads: list[str], develop: str, post: bool, source: str | None = None,
+              undo: str = "") -> str:
     """A lane job: its own tool copy (develop at queue time), checkout and target, removed after its last phase."""
-    name = job_name(pr, sha)
     q = shlex.quote
     return """#!/bin/bash
-# {name}: pre-merge smoke for #{pr} at {sha8} (queued by scripts/gate/smoke_poll.py)
+# {name}: {what}
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:$PATH GIT_TERMINAL_PROMPT=0
 A=$GATE_ARTIFACT_DIR; J="$A/{name}"; URL=https://github.com/{slug}.git
 fail() {{   # the poller posted pending: a job that cannot start says so, or the head stays pending for good
@@ -199,7 +206,7 @@ fail() {{   # the poller posted pending: a job that cannot start says so, or the
   rm -rf "$J-tool" "$J-wt" "$J-target"
   exit 4
 }}
-rm -rf "$J-tool" "$J-wt"
+rm -rf "$J-tool" "$J-wt" "$J-target"   # a run a restart ended may have left them
 # local clones (hard links) of the poller's own checkout, pointed at the https remote (ssh has no key here)
 for d in "$J-tool" "$J-wt"; do
   git clone -q --no-checkout {source} "$d" && git -C "$d" remote set-url origin "$URL" || fail clone
@@ -207,21 +214,21 @@ done
 git -C "$J-tool" fetch -q origin develop && git -C "$J-tool" checkout -q --detach {develop} || fail "tool checkout"
 cp -cR "$A/lane-target-$LANE_SLOT" "$J-target" 2>/dev/null || mkdir -p "$J-target" || fail target
 cd "$J-wt" || fail cd
-exec python "$J-tool/scripts/gate/smoke.py" lane --pr {pr} --sha {sha} --wt "$J-wt" --out "$A/smoke{pr}-{sha8}" \\
+exec python "$J-tool/scripts/gate/smoke.py" lane {args} --wt "$J-wt" --out "$A/{out}" \\
   --target "$J-target"{post} --remove-after "$J-wt" --remove-after "$J-target" --remove-after "$J-tool" \\
-  --remove-after "$A/smoke{pr}-{sha8}/bins"
-""".format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG, source=q(source or clone_source()),
+  --remove-after "$A/{out}/bins"
+""".format(name=name, what=what, args=args, out=out, develop=q(develop), slug=REPO_SLUG, source=q(source or clone_source()),
            post=" --post" if post else "",
-           fail_post=('gh api -X POST repos/%s/statuses/%s -f state=error -f context=%s '
-                      '-f "description=smoke job could not start: $1" >/dev/null || true' % (REPO_SLUG, q(sha), CONTEXT))
-           if post else ":")
+           fail_post="\n  ".join('gh api -X POST repos/%s/statuses/%s -f state=error -f context=%s '
+                      '-f "description=smoke job could not start: $1" >/dev/null || true' % (REPO_SLUG, q(sha), CONTEXT) for sha in heads)
+           + undo if post else ":" + undo)
 
 
-def post_status(sha: str, state: str, desc: str, enabled: bool) -> None:
+def post_status(sha: str, state: str, desc: str, enabled: bool) -> bool:
+    """False when GitHub did not take it."""
     say("STATUS %s %s %s: %s" % (sha[:8], CONTEXT, state, desc))
-    if enabled:
-        subprocess.run(["gh", "api", "-X", "POST", "repos/%s/statuses/%s" % (REPO_SLUG, sha), "-f", "state=" + state,
-                        "-f", "context=" + CONTEXT, "-f", "description=" + desc[:140]], capture_output=True, timeout=60)
+    return not enabled or subprocess.run(["gh", "api", "-X", "POST", "repos/%s/statuses/%s" % (REPO_SLUG, sha), "-f", "state=" + state,
+                                          "-f", "context=" + CONTEXT, "-f", "description=" + desc[:140]], capture_output=True, timeout=60).returncode == 0
 
 
 def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, post: bool, dry: bool, now: float,
@@ -235,7 +242,7 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         if not st or st.get("state") != "pending":
             continue
         name, w = job_name(p["number"], p["sha"]), window_name(p["number"], p["sha"])
-        if name in running or w in running or any(f.name == name + ".cmd" for f in waiting.get(p["number"], [])):
+        if name in running or any(re.fullmatch(re.escape(w) + r"\d*", r) for r in running) or any(f.name == name + ".cmd" for f in waiting.get(p["number"], [])):
             continue
         if not (q / "done" / (name + ".log")).exists():
             continue   # not this poller's job
@@ -266,8 +273,9 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
     sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh)
     prs = [p for p in mine if not (p["draft"] or "no-check" in p["labels"])]
     free = shutil.disk_usage(q).free // (1 << 30)
-    if free < DISK_FLOOR_GB:
-        say("disk %d GB free < %d: nothing queued" % (free, DISK_FLOOR_GB))
+    floor = limits.get("DISK_SMOKE_MIN_GB")   # above the build floor: a smoke grows its target by ~7 GB
+    if free < floor:
+        say("disk %d GB free < %d: nothing queued" % (free, floor))
         return 0
     develop = develop or gh("repos/%s/commits/develop" % REPO_SLUG)["sha"]
     last = last_smokes(q)

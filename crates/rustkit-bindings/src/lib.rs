@@ -89,6 +89,8 @@ mod web_dialogs_tests;
 #[cfg(test)]
 mod inline_style_cost_tests;
 #[cfg(test)]
+mod storage_value_cost_tests;
+#[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
 mod proto_name_registry_tests;
@@ -586,16 +588,14 @@ pub struct HiddenStyles {
 /// The Web API members the bindings report as unimplemented when page
 /// script reaches them (`__rk.unsupported` in the bindings' scripts, a
 /// native page script cannot reach). Nothing else is ever reported.
-pub const UNSUPPORTED_MEMBERS: [(&str, &str); 11] = [
+pub const UNSUPPORTED_MEMBERS: [(&str, &str); 9] = [
     ("Element", "animate(pseudoElement)"),
     ("CSSAnimation", "currentTime"),
     ("CSSAnimation", "playbackRate"),
     ("CSSTransition", "pause"),
     ("XMLHttpRequest", "send(sync, Blob or FormData body)"),
-    ("XMLHttpRequest", "responseXML"),
     ("CustomElementRegistry", "define(extends)"),
     ("ReadableStream", "getReader(byob)"),
-    ("DOMParser", "parseFromString(XML)"),
     ("Window", "named access (iframe name)"),
     ("URL", "createObjectURL (blob store full)"),
 ];
@@ -636,7 +636,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pageFocus", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "now", "observersTick", "pageFocus", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
@@ -646,6 +646,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "frames",
     // The frame tree's shared state, which the runtime puts there itself.
     "shared",
+    "flatParent", "isFocusable",
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
 ];
@@ -2175,35 +2176,40 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     var raw = g.__rustkit_storage;
     delete g.__rustkit_storage;
     // Rust strings cannot hold a lone surrogate, so one crosses as MARK + 4 hex digits (and MARK
-    // itself, U+10FFFF, as MARK MARK); answers are decoded on the way back.
-    var MARK = '\uDBFF\uDFFF', SURROGATE = /[\uD800-\uDFFF]/;
+    // itself, U+10FFFF, as MARK MARK); answers are decoded on the way back. Both copy whole pieces:
+    // a page's value can be a megabyte, and `out += c` copies all of `out` each time.
+    var MARK = '\uDBFF\uDFFF', uncurry = Function.prototype.bind.bind(Function.prototype.call), P = String.prototype;
+    var indexOf = uncurry(P.indexOf), slice = uncurry(P.slice), codeAt = uncurry(P.charCodeAt), wellFormed = uncurry(P.isWellFormed);
+    var join = uncurry(Array.prototype.join), fromCode = String.fromCharCode, parse = parseInt, hex = uncurry(Number.prototype.toString);
     function enc(s) {
-        if (typeof s !== 'string' || !SURROGATE.test(s)) return s;
-        var out = '';
-        for (var i = 0; i < s.length; i++) {
-            var c = s.charCodeAt(i), d = s.charCodeAt(i + 1);
-            if (c >= 0xD800 && c <= 0xDBFF && d >= 0xDC00 && d <= 0xDFFF) {
-                var pair = s.charAt(i) + s.charAt(i + 1);
-                out += pair === MARK ? MARK + MARK : pair;
-                i++;
-            } else if (c >= 0xD800 && c <= 0xDFFF) {
-                out += MARK + c.toString(16);
-            } else {
-                out += s.charAt(i);
+        if (typeof s !== 'string' || (indexOf(s, MARK) < 0 && wellFormed(s))) return s;
+        var out = [], from = 0, n = s.length;
+        for (var i = 0; i < n; i++) {
+            var c = codeAt(s, i);
+            if (c < 0xD800 || c > 0xDFFF) continue;
+            var d = c <= 0xDBFF && i + 1 < n ? codeAt(s, i + 1) : 0, pair = d >= 0xDC00 && d <= 0xDFFF;
+            if (!pair || (c === 0xDBFF && d === 0xDFFF)) {
+                out[out.length] = slice(s, from, i);
+                out[out.length] = MARK + (pair ? MARK : hex(c, 16));
+                from = i + (pair ? 2 : 1);
             }
+            if (pair) i++;
         }
-        return out;
+        out[out.length] = slice(s, from);
+        return join(out, '');
     }
     function dec(s) {
-        if (typeof s !== 'string' || s.indexOf(MARK) < 0) return s;
-        var out = '';
-        for (var i = 0; i < s.length; i++) {
-            if (s.substr(i, 2) !== MARK) { out += s.charAt(i); continue; }
-            if (s.substr(i + 2, 2) === MARK) { out += MARK; i += 3; continue; }
-            out += String.fromCharCode(parseInt(s.substr(i + 2, 4), 16));
-            i += 5;
+        if (typeof s !== 'string') return s;
+        var out = [], from = 0, i;
+        while ((i = indexOf(s, MARK, from)) >= 0) {
+            var mark = slice(s, i + 2, i + 4) === MARK;
+            out[out.length] = slice(s, from, i);
+            out[out.length] = mark ? MARK : fromCode(parse(slice(s, i + 2, i + 6), 16));
+            from = i + (mark ? 4 : 6);
         }
-        return out;
+        if (!from) return s;
+        out[out.length] = slice(s, from);
+        return join(out, '');
     }
     function host(area, op, key, value) {
         var answer = raw(area, op, enc(key), enc(value));
@@ -6190,11 +6196,11 @@ mod tests {
             .unwrap();
         assert!(matches!(seen, JsValue::String(ref s) if s == "undefined,undefined,undefined"), "{seen:?}");
         bindings
-            .evaluate("try { new DOMParser().parseFromString('<a/>', 'text/xml'); } catch (e) {}")
+            .evaluate("try { new ReadableStream().getReader({ mode: 'byob' }); } catch (e) {}")
             .unwrap();
         let apis = bindings.take_unsupported_apis();
         assert_eq!(apis.len(), 1);
-        assert_eq!((apis[0].0.as_str(), apis[0].1.as_str(), apis[0].2), ("DOMParser", "parseFromString(XML)", 1));
+        assert_eq!((apis[0].0.as_str(), apis[0].1.as_str(), apis[0].2), ("ReadableStream", "getReader(byob)", 1));
     }
 
     #[test]

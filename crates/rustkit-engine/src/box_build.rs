@@ -1655,16 +1655,7 @@ impl layout_ctx::LayoutCtx {
                         s.visibility = parent.visibility;
                         s.pointer_events = parent.pointer_events;
                         s.cursor = parent.cursor;
-                        // NOT CSS inheritance — feature plumbing: gradient
-                        // text (background-clip:text + transparent fill) is
-                        // detected on the TEXT box at paint time
-                        // (render_text's is_gradient_text), but the
-                        // properties live on the ELEMENT. Without this copy
-                        // the whole path was dead: about's hero painted the
-                        // gradient as a full-width slab with white glyphs.
-                        s.background_clip = parent.background_clip;
                         s.webkit_text_fill_color = parent.webkit_text_fill_color;
-                        s.background_gradient = parent.background_gradient.clone();
                         s
                     } else {
                         let mut s = ComputedStyle::new();
@@ -2071,6 +2062,7 @@ impl layout_ctx::LayoutCtx {
             pseudo_style.font_style = parent.font_style;
             pseudo_style.font_stretch = parent.font_stretch;
             pseudo_style.color = parent.color;
+            pseudo_style.webkit_text_fill_color = parent.webkit_text_fill_color;
             pseudo_style.line_height = parent.line_height;
             pseudo_style.letter_spacing = parent.letter_spacing.clone();
             pseudo_style.word_spacing = parent.word_spacing.clone();
