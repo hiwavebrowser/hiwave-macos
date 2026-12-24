@@ -152,8 +152,8 @@ impl Write for LogFile {
 }
 
 /// `text` without addresses: a URL keeps its scheme only; a word with a host name, an e-mail or IP
-/// address or a file name in it, a path, and names a page gives (a web font, a `--property`) are
-/// replaced whole. It errs towards taking too much.
+/// address or a file name in it, a path and a web font's name are replaced whole. It errs towards
+/// taking too much.
 pub fn scrub(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -167,9 +167,6 @@ pub fn scrub(text: &str) -> String {
         let taken = if let Some(end) = font_name_end(rest) {
             out.push_str("family=[name]");
             end
-        } else if word.len() > 2 && word.starts_with("--") {
-            out.push_str("[name]");
-            word.len()
         } else if let Some((scheme, whole)) = url_start(word) {
             // A data: URL's payload may hold spaces and quotes.
             let end = if whole { rest.find('\n').unwrap_or(rest.len()) } else { address_end(&out, rest) };
@@ -306,7 +303,6 @@ mod tests {
             ("Error at lib.rs:12:5", "Error at [address]"),
             ("Loading web font family=Example Sans, Bold url=https://example.com/a", "Loading web font family=[name] url=https://[address]"),
             ("source not loadable family=Example's src=\"x\"\nfamily=Example Two", "source not loadable family=[name] src=\"x\"\nfamily=[name]"),
-            ("animated_props=opacity,--example-tint animated_elements=1 -- a", "animated_props=opacity,[name] animated_elements=1 -- a"),
         ];
         let wrong: Vec<_> = lines.iter().map(|(line, want)| (scrub(line), want)).filter(|(got, want)| got != *want).collect();
         assert!(wrong.is_empty(), "{wrong:#?}");

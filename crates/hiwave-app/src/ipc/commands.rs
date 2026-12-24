@@ -583,7 +583,7 @@ fn handle_rename_workspace(state: &Arc<Mutex<AppState>>, id: &str, new_name: &st
         .rename_workspace(workspace_id, new_name.to_string())
     {
         Ok(_) => {
-            info!("Renamed workspace {:?} to '{}'", workspace_id, new_name);
+            info!("Renamed workspace {:?}", workspace_id);
 
             // Migrate shelf items to new workspace name
             if let Some(old) = old_name {
@@ -1047,7 +1047,7 @@ fn handle_block_and_close(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
     // Close the tab
     match state.close_tab(tab_id) {
         Ok(_) => {
-            info!("Blocked domain {} and closed tab {:?}", domain, tab_id);
+            info!("Blocked a domain and closed tab {:?}", tab_id);
             if let Err(e) = state.save_workspace_state() {
                 warn!("Failed to persist workspace state: {}", e);
             }
@@ -1075,7 +1075,7 @@ fn handle_unblock_domain(state: &Arc<Mutex<AppState>>, domain: &str) -> IpcRespo
     match state.unblock_domain(domain) {
         Ok(removed) => {
             if removed {
-                info!("Unblocked domain: {}", domain);
+                info!("Unblocked a domain");
                 IpcResponse::success(serde_json::json!({ "unblocked": true, "domain": domain }))
             } else {
                 IpcResponse::success(

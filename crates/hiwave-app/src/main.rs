@@ -86,7 +86,7 @@ use content_webview_trait::{ContentWebViewOps, Rect};
 #[cfg(target_os = "macos")]
 use content_webview_enum::ContentWebView as UnifiedContentWebView;
 
-use ipc::{IpcMessage, JS_BRIDGE};
+use ipc::{json_fault, IpcMessage, JS_BRIDGE};
 use state::AppState;
 
 /// The HTML content for the browser chrome
@@ -1739,7 +1739,7 @@ fn handle_chrome_ipc(
             }
         },
         Err(e) => {
-            error!("Failed to parse IPC: {}", e);
+            error!("Failed to parse IPC: {}", json_fault(&e));
         }
     }
 }
@@ -1789,7 +1789,7 @@ fn handle_shelf_ipc(
             }
         }
         Err(e) => {
-            error!("Failed to parse Shelf IPC: {}", e);
+            error!("Failed to parse Shelf IPC: {}", json_fault(&e));
         }
     }
 }
@@ -1867,7 +1867,7 @@ fn handle_inspector_ipc(body: &str, inspector_proxy: &tao::event_loop::EventLoop
             }
         }
         Err(e) => {
-            error!("Failed to parse Inspector IPC: {}", e);
+            error!("Failed to parse Inspector IPC: {}", json_fault(&e));
         }
     }
 }
@@ -1968,7 +1968,7 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
                 let _ = settings_proxy.send_event(UserEvent::ExportAnalyticsData { format });
             }
             _ => {
-                info!("Settings window received unhandled IPC: {:?}", ipc_msg);
+                info!(cmd = %ipc_cmd(body), len = body.len(), "Settings window: message not handled");
             }
         }
     }
@@ -5459,7 +5459,7 @@ fn main() {
                         }
                     }
                     UserEvent::ImportBookmarks { browser, profile_path } => {
-                        info!("Importing bookmarks from {} at {}", browser, profile_path);
+                        info!("Importing bookmarks from {}", browser);
                         let browser_type = match browser.to_lowercase().as_str() {
                             "chrome" => import::Browser::Chrome,
                             "firefox" => import::Browser::Firefox,

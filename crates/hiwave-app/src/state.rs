@@ -17,6 +17,7 @@ use hiwave_shield::AdBlocker;
 use hiwave_vault::Vault;
 use hiwave_analytics::Analytics;
 use crate::import::ImportResult;
+use crate::ipc::json_fault;
 
 /// Write `data` to `path` so that a crash or a full disk leaves the OLD file, never a truncated
 /// one: write `<name>.<pid>.tmp` next to it, sync it, rename it over the real file. The temp file
@@ -59,7 +60,7 @@ fn load_json_keep_aside<T: serde::de::DeserializeOwned>(path: &Path, what: &str)
     };
     let parsed = std::str::from_utf8(&bytes)
         .map_err(|err| err.to_string())
-        .and_then(|text| serde_json::from_str::<T>(text).map_err(|err| err.to_string()));
+        .and_then(|text| serde_json::from_str::<T>(text).map_err(|err| json_fault(&err)));
     match parsed {
         Ok(value) => {
             sweep_stale_temps(path);
@@ -879,7 +880,7 @@ impl AppState {
         self.refuse_if_blocked("user-blocklist.json")?;
         let added = self.user_blocklist.add_domain(domain.clone());
         if added {
-            tracing::info!("Added domain to user blocklist: {}", domain);
+            tracing::info!("Added a domain to the user blocklist");
             self.user_blocklist.save(&self.blocklist_path())?;
         }
         Ok(added)
@@ -890,7 +891,7 @@ impl AppState {
         self.refuse_if_blocked("user-blocklist.json")?;
         let removed = self.user_blocklist.remove_domain(domain);
         if removed {
-            tracing::info!("Removed domain from user blocklist: {}", domain);
+            tracing::info!("Removed a domain from the user blocklist");
             self.user_blocklist.save(&self.blocklist_path())?;
         }
         Ok(removed)
@@ -1388,7 +1389,7 @@ impl AppState {
             self.sync_shelf_keys();
         } else {
             let snapshot: ShellSnapshot = serde_json::from_str(contents).map_err(|err| {
-                hiwave_core::HiWaveError::Config(format!("Invalid workspace state: {}", err))
+                hiwave_core::HiWaveError::Config(format!("Invalid workspace state: {}", json_fault(&err)))
             })?;
             self.shell.load_snapshot(snapshot)?;
             self.shelves.clear();
@@ -1558,7 +1559,7 @@ impl AppState {
         };
         let parsed = std::str::from_utf8(&bytes)
             .map_err(|err| err.to_string())
-            .and_then(|text| serde_json::from_str::<VisitHistorySnapshot>(text).map_err(|err| err.to_string()));
+            .and_then(|text| serde_json::from_str::<VisitHistorySnapshot>(text).map_err(|err| json_fault(&err)));
         match parsed {
             Ok(snapshot) => {
                 self.visit_history = snapshot.records;
