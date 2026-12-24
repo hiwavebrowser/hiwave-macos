@@ -1,5 +1,5 @@
 use crate::inline_layout::SeamEdge;
-use crate::positioned::AbsposWidth;
+use crate::positioned::ContainingBlockWalk;
 use crate::{
     count_layout_visit, count_margin_walk, establishes_bfc, flex, grid, incremental,
     is_inline_level_oof, is_margin_collapsible_through, layout_memo, line_advance, multicol,
@@ -65,10 +65,11 @@ impl LayoutBox {
         layout_memo::bump_epoch();
         let fixed_before = FIXED_BOXES_PLACED.with(std::cell::Cell::get);
         {
-            let _width = AbsposWidth::set((self.viewport.1 > 0.0).then_some(containing_block.content.width));
+            let _walk = ContainingBlockWalk::set(self.viewport.1 > 0.0);
             self.layout_flow_box(containing_block, margin_context, float_context, None, false);
         }
         self.reanchor_to_initial_containing_block(containing_block);
+        debug_assert!(!Self::any_awaits_containing_block(self), "an absolute box was not laid out by its containing block");
         self.apply_relative_offsets(containing_block);
         // Only a tree that placed a fixed box has one to place again.
         if FIXED_BOXES_PLACED.with(std::cell::Cell::get) != fixed_before {
@@ -105,6 +106,9 @@ impl LayoutBox {
         percent_height_base: Option<f32>,
         may_remeasure: bool,
     ) {
+        if self.await_containing_block(containing_block) {
+            return;
+        }
         let fixed_cb = self.fixed_containing_block();
         let percent_height_base = fixed_cb.as_ref().map_or(percent_height_base, |cb| Some(cb.content.height));
         let stand_in = fixed_cb.map(|cb| self.stand_in_for(&cb, containing_block));
@@ -195,6 +199,18 @@ impl LayoutBox {
                 );
             }
         }
+    }
+
+    /// Lay out the items of an out-of-flow flex box whose height two insets in `held_by` give it,
+    /// at that height. `false` for any other box.
+    pub(crate) fn layout_flex_in_insets(&mut self, held_by: Option<&Dimensions>) -> bool {
+        let Some((cb, height)) = held_by.and_then(|cb| Some((cb, self.inset_definite_content_height(cb)?))) else {
+            return false;
+        };
+        self.dimensions.content.height = height;
+        flex::layout_flex_container_in(self, &self.dimensions.clone(), Some(cb));
+        self.children_laid_at = Some((self.dimensions.content.width, height));
+        true
     }
 
     /// The top margin of a block-level box laid out in one piece (a replaced box or a
@@ -353,13 +369,9 @@ impl LayoutBox {
             );
         // As in `layout_block_with_definite_height`: an abspos box handed
         // its real containing block knows its used height now.
-        if let Some(cb) = self.abspos_cb_hint.take() {
-            if definite_for_children.is_none() {
-                definite_for_children = self.abspos_used_content_height(&Dimensions {
-                    content: cb,
-                    ..Default::default()
-                });
-            }
+        let held_by = self.abspos_cb_hint.take().map(|content| Dimensions { content, ..Default::default() });
+        if let Some(cb) = held_by.as_ref().filter(|_| definite_for_children.is_none()) {
+            definite_for_children = self.abspos_used_content_height(cb);
         }
         self.mark_percent_height_bases(definite_for_children, containing_block);
 
@@ -388,6 +400,7 @@ impl LayoutBox {
             // over from here. A percentage height resolved above is the
             // column's definite main size; style alone cannot say so.
             match definite_for_children {
+                Some(_) if self.layout_flex_in_insets(held_by.as_ref()) => {}
                 Some(h) if flex::has_percentage(&self.style.height) => {
                     flex::layout_flex_container_at_resolved_percent_height(self, h)
                 }
@@ -1107,7 +1120,7 @@ impl LayoutBox {
         definite_height: Option<f32>,
         mut collapse: Option<(&mut MarginCollapseContext, &mut FloatContext, bool)>,
     ) {
-        let _width = AbsposWidth::inside(self);
+        let _walk = ContainingBlockWalk::inside(self);
         if self.style.display.is_table() {
             return table::layout_table_contents(self);
         }
@@ -1255,9 +1268,6 @@ impl LayoutBox {
                 // below the line), past the floats that narrow the line. The
                 // line's `text-align` moves it with the line (CH2.B25b).
                 let mut cb = self.dimensions.clone();
-                if child.position == Position::Absolute {
-                    cb.content.width = AbsposWidth::get().unwrap_or(cb.content.width);
-                }
                 cb.content.height = cursor_y
                     + collapse
                         .as_ref()
@@ -1282,7 +1292,10 @@ impl LayoutBox {
                 // This box is the child's containing block and knows its own
                 // height: hand the child its real padding box, so it lays its
                 // children out once, at the height its re-anchor will keep.
-                if child.position == Position::Absolute && self.position != Position::Static {
+                if child.position == Position::Absolute
+                    && self.position != Position::Static
+                    && !ContainingBlockWalk::comes()
+                {
                     if let Some(h) = definite_height {
                         let pb = self.dimensions.padding_box();
                         child.abspos_cb_hint = Some(Rect::new(

@@ -171,6 +171,8 @@ struct BoxOutputs {
     /// set or reset by every layout of the box, so a skipped layout must leave what it would have.
     children_laid_at: Option<(f32, f32)>,
     abspos_cb_hint: Option<Rect>,
+    /// The containing block outside lays this box out later: nothing below it is recorded.
+    awaits_containing_block: bool,
     /// SET2: the pitch `set_wrapped_pitch` gave a wrapped text run, which the next visit reads back
     /// to take it out of the run's height again.
     text_line_pitch: Option<f32>,
@@ -270,25 +272,24 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
     // grows the box to contain them), so it is part of the key only for a subtree that holds a
     // float. A flex item is not a formatting root in the block pre-pass and is one in the flex
     // pass: keyed on it unconditionally, the two passes never shared a result.
-    // `escapes`: an absolute box whose containing block is outside takes that block's width.
-    fn walk(b: &LayoutBox, h: &mut impl Hasher, roots: &mut Vec<bool>, floats: &mut bool, escapes: &mut bool, held: bool) {
-        let held = held || b.is_abspos_containing_block();
+    // An absolute box left to a containing block outside `b` is not laid out here: no input.
+    fn walk(b: &LayoutBox, h: &mut impl Hasher, roots: &mut Vec<bool>, floats: &mut bool, left_out: bool) {
+        let left_out = left_out && !b.is_abspos_containing_block();
         b.children.len().hash(h);
         for c in &b.children {
+            if left_out && c.position == Position::Absolute {
+                continue;
+            }
             c.percent_height_is_auto.hash(h);
             c.context_floats.is_some().hash(h);
             roots.push(c.formatting_root);
             *floats |= c.float != Float::None;
-            *escapes |= c.position == Position::Absolute && !held;
-            walk(c, h, roots, floats, escapes, held);
+            walk(c, h, roots, floats, left_out);
         }
     }
     let mut h = crate::hashers::fingerprint_hasher();
-    let (mut roots, mut floats, mut escapes) = (Vec::new(), false, false);
-    walk(b, &mut h, &mut roots, &mut floats, &mut escapes, false);
-    if escapes {
-        crate::positioned::AbsposWidth::get().map(f32::to_bits).hash(&mut h);
-    }
+    let (mut roots, mut floats) = (Vec::new(), false);
+    walk(b, &mut h, &mut roots, &mut floats, crate::positioned::ContainingBlockWalk::comes());
     floats.hash(&mut h);
     if floats {
         b.formatting_root.hash(&mut h);
@@ -357,6 +358,7 @@ fn classify_every_field(b: &LayoutBox) {
         context_floats: _,
         children_laid_at: _,
         abspos_cb_hint: _,
+        awaits_containing_block: _,
         text_line_pitch: _,
         inline_flow_end: _,
         // INLINE-MID-LINE: set by the block's inline loop on an inline just before laying it out and
@@ -414,10 +416,11 @@ fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
                 context_floats,
                 children_laid_at: c.children_laid_at,
                 abspos_cb_hint: c.abspos_cb_hint.map(|r| Rect { x: r.x - ox, y: r.y - oy, ..r }),
+                awaits_containing_block: c.awaits_containing_block,
                 text_line_pitch: c.text_line_pitch,
                 inline_flow_end: c.inline_flow_end.map(|(n, x, lh)| (n, x - ox, lh)),
             });
-            if !walk(c, ox, oy, out) {
+            if !c.awaits_containing_block && !walk(c, ox, oy, out) {
                 return false;
             }
         }
@@ -431,10 +434,11 @@ fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
 /// Write `outputs` onto the descendants of `b`, translated to `b`'s content origin. `false`, with
 /// nothing written, when the tree below `b` has a different shape from the one recorded.
 fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
-    fn count(b: &LayoutBox) -> usize {
-        b.children.iter().map(|c| 1 + count(c)).sum()
+    fn fits(b: &LayoutBox, it: &mut std::slice::Iter<'_, BoxOutputs>) -> bool {
+        b.children.iter().all(|c| it.next().is_some_and(|o| o.awaits_containing_block || fits(c, it)))
     }
-    if count(b) != outputs.len() {
+    let mut left = outputs.iter();
+    if !fits(b, &mut left) || left.next().is_some() {
         return false;
     }
     fn walk(b: &mut LayoutBox, ox: f32, oy: f32, it: &mut std::slice::Iter<'_, BoxOutputs>) {
@@ -450,9 +454,12 @@ fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
             c.context_floats = o.context_floats.as_ref().map(|f| f.translated(ox, oy));
             c.children_laid_at = o.children_laid_at;
             c.abspos_cb_hint = o.abspos_cb_hint.map(|r| Rect { x: r.x + ox, y: r.y + oy, ..r });
+            c.awaits_containing_block = o.awaits_containing_block;
             c.text_line_pitch = o.text_line_pitch;
             c.inline_flow_end = o.inline_flow_end.map(|(n, x, lh)| (n, x + ox, lh));
-            walk(c, ox, oy, it);
+            if !o.awaits_containing_block {
+                walk(c, ox, oy, it);
+            }
         }
     }
     let (ox, oy) = (b.dimensions.content.x, b.dimensions.content.y);
@@ -543,6 +550,7 @@ impl BoxOutputs {
                 _ => false,
             }
             && self.percent_height_is_auto == other.percent_height_is_auto
+            && self.awaits_containing_block == other.awaits_containing_block
             && close_floats(&self.context_floats, &other.context_floats)
             && match (self.children_laid_at, other.children_laid_at) {
                 (None, None) => true,

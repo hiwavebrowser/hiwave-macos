@@ -1,9 +1,8 @@
-use crate::positioned::AbsposWidth;
 use crate::{
     effective_word_break, incremental, is_inline_level_oof, is_zero_length,
     measure_text_with_spacing, run_line_height, style_spacing_px, BoxType, Dimensions,
-    FloatContext, FontFamilyChain, InlineFlow, LayoutBox, Position, Rect, TextLine,
-    TextMetrics, TextShaper,
+    FloatContext, FontFamilyChain, InlineFlow, LayoutBox, Position, TextLine, TextMetrics,
+    TextShaper,
 };
 use rustkit_css::{ComputedStyle, Float, Length, TextAlign};
 
@@ -143,13 +142,7 @@ impl LayoutBox {
         let mut last_lh = 0.0f32;
         let mut first_line_end: Option<f32> = None;
 
-        // Out-of-flow children, with the pen each stands at: laid out once this box's own width,
-        // which may be their containing block's, is known. They take no room on the line: the
-        // inline stays as wide as its in-flow content and what follows starts where it would have
-        // (Chromium 148: `<a><ib 40px><abspos>` gives the link width 40; CH2.B25b).
-        let mut out_of_flow: Vec<(usize, f32, f32)> = Vec::new();
-        let _expected = AbsposWidth::expected_in_inline(self);
-        for (i, child) in self.children.iter_mut().enumerate() {
+        for child in &mut self.children {
             // Cross-node shaping inside the inline (`seam_kern`).
             let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
             cursor_x += kern;
@@ -186,11 +179,10 @@ impl LayoutBox {
                 {
                     child.inline_flow = Some(InlineFlow { left: f.left, width: f.width, line_top, pen });
                 }
+                child.layout_with_definite_height(&cb, 0.0);
                 if matches!(child.position, Position::Absolute | Position::Fixed) {
-                    out_of_flow.push((i, cb.content.x, cb.content.y));
                     continue;
                 }
-                child.layout_with_definite_height(&cb, 0.0);
                 match child.inline_flow_end {
                     Some((n, end, lh)) => {
                         let d = &child.dimensions;
@@ -210,11 +202,15 @@ impl LayoutBox {
             cb.content.width = available_width; // Pass parent's available width
             cb.content.height = 0.0;
 
+            child.layout_with_definite_height(&cb, cb.content.height);
+
+            // An out-of-flow child takes no room on the line: the inline
+            // stays as wide as its in-flow content and what follows starts
+            // where it would have (Chromium 148: `<a><ib 40px><abspos>`
+            // gives the link width 40; CH2.B25b).
             if matches!(child.position, Position::Absolute | Position::Fixed) {
-                out_of_flow.push((i, cb.content.x, cb.content.y));
                 continue;
             }
-            child.layout_with_definite_height(&cb, cb.content.height);
             cursor_x += child.dimensions.margin_box().width;
             max_height = max_height.max(child.dimensions.margin_box().height);
         }
@@ -267,24 +263,6 @@ impl LayoutBox {
             line_height.max(min_height)
         };
         self.dimensions.content.height = computed_height;
-        self.layout_out_of_flow_in_inline(&out_of_flow, available_width);
-    }
-
-    /// Lay out an inline's out-of-flow children, each `(child, x, y)` of its place on the line.
-    /// An absolute one gets the width of its containing block, so that block's own walk finds it
-    /// laid out: another width here, and each level nested inside doubled the work.
-    fn layout_out_of_flow_in_inline(&mut self, places: &[(usize, f32, f32)], available_width: f32) {
-        if places.is_empty() {
-            return;
-        }
-        let _width = AbsposWidth::inside(self);
-        for &(i, x, y) in places {
-            let child = &mut self.children[i];
-            let width = AbsposWidth::get().filter(|_| child.position == Position::Absolute).unwrap_or(available_width);
-            let mut cb = self.dimensions.clone();
-            cb.content = Rect::new(x, y, width, 0.0);
-            child.layout_with_definite_height(&cb, 0.0);
-        }
     }
 
     /// Single-line measured width of a text box (no wrapping), used by the

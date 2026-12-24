@@ -737,6 +737,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         // (`abspos_cb_hint`); never an input from the tree.
         children_laid_at: _,
         abspos_cb_hint: _,
+        // Set and taken again within one root layout.
+        awaits_containing_block: _,
         // INLINE-MID-LINE: the line a parent hands an inline just before
         // laying it out (taken by that layout), and what the layout left.
         inline_flow: _,
