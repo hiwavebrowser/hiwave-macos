@@ -1500,6 +1500,10 @@ impl Drop for FetchTrace {
 }
 
 #[cfg(test)]
+#[path = "cookie_rules_tests.rs"]
+mod cookie_rules_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
