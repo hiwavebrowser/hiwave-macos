@@ -306,6 +306,11 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
                     .fold(0.0, f64::max),
             )
         }
+        "mseNear" => {
+            let list = num(args, 3).and_then(|id| store.sources.get(&(id as u32)));
+            let all: Vec<&mse::SourceBuffer> = list.into_iter().flatten().flatten().collect();
+            JsValue::Number(mse::near(&all))
+        }
         "mseBuffered" => {
             let ended = matches!(args.get(5), Some(JsValue::Boolean(true)));
             let Some(id) = num(args, 3) else {
