@@ -5381,7 +5381,7 @@ mod stop_navigation_tests;
 #[path = "tests/remote_font_tests.rs"]
 mod remote_font_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/web_font_use_tests.rs"]
 mod web_font_use_tests;
 
