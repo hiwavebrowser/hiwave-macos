@@ -5575,6 +5575,9 @@ mod script_selector_tests;
 #[cfg(test)]
 #[path = "tests/light_dark_tests.rs"]
 mod light_dark_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/css_round_tests.rs"]
+mod css_round_tests;
 
 #[cfg(test)]
 #[path = "tests/pseudo_inheritance_tests.rs"]

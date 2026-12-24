@@ -1228,7 +1228,7 @@ pub(crate) fn is_flex_basis_value(token: &str) -> bool {
         lower.as_str(),
         "auto" | "content" | "min-content" | "max-content" | "fit-content"
     ) || (lower.ends_with(')')
-        && ["calc(", "min(", "max(", "clamp(", "fit-content("]
+        && ["calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem(", "fit-content("]
             .iter()
             .any(|f| lower.starts_with(f)))
         || parse_length(token).is_some()

@@ -125,7 +125,7 @@ fn size_px(token: &str, env: &Env) -> Option<f32> {
             length @ (rustkit_css::Length::Calc(_)
             | rustkit_css::Length::Min(..)
             | rustkit_css::Length::Max(..)
-            | rustkit_css::Length::Clamp(..)) => {
+            | rustkit_css::Length::Clamp(..) | rustkit_css::Length::Round(..)) => {
                 let px = length.to_px_with_viewport(16.0, 16.0, 0.0, env.viewport_w, env.viewport_h);
                 px.is_finite().then_some(px.max(0.0))
             }
