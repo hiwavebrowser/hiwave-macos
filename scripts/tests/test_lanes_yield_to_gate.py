@@ -43,7 +43,7 @@ class LanesYieldToGate(unittest.TestCase):
         self.queue = self.tmp / "state" / "queue"
         (self.queue / "lanes").mkdir(parents=True)
         (self.queue / "done").mkdir()
-        (self.tmp / "state/limits.env").write_text("LANES_START_GAP_S=0\n")   # test_lanes_survive.py has the gap's tests
+        (self.tmp / "state/limits.env").write_text("LANES_START_GAP_S=0\nLANES_BUILDS_MAX=9\n")   # test_lanes_survive.py has the gap's tests
         env = {k: v for k, v in os.environ.items() if not k.startswith("GATE_")}
         env.update(HOME=str(self.tmp), GATE_STATE_DIR=str(self.tmp / "state"), GATE_LEGACY_QUEUE_LINK="",
                    GATE_LEGACY_LINK_UNTIL="2000-01-01", AFTERMATH_LANES_LOAD="100000",

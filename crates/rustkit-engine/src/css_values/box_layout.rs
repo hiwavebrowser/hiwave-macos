@@ -696,7 +696,7 @@ pub(crate) fn parse_border_shorthand(
     }
     // A token that is neither width, style nor colour makes the whole
     // declaration invalid: it is dropped, not applied as `medium none`.
-    // A colour RustKit cannot resolve yet (`currentcolor`, `oklch()`) is
+    // A colour RustKit cannot resolve yet (`currentcolor`, `light-dark()`) is
     // valid: width and style apply and the colour is left as it was.
     let color = match color_parts.as_slice() {
         [] => None,
@@ -715,16 +715,16 @@ pub(crate) fn is_rgb_or_hsl(token: &str) -> bool {
 }
 
 /// A colour CSS accepts that `parse_color` cannot resolve yet: the
-/// `currentcolor` keyword, a colour function other than `rgb()`/`hsl()`
-/// (`oklch()`, `color()`, `light-dark()`, ...), or an `rgb()`/`hsl()` that
-/// is valid but not read yet (relative colour). A shorthand naming one
+/// `currentcolor` keyword (also inside `color-mix()` or a relative colour),
+/// `light-dark()`, or a function with a channel that is not read yet
+/// (`mod()`). A shorthand naming one
 /// is valid, so it must be kept with the colour left unpainted, not dropped
 /// whole as if the token were junk.
 pub(crate) fn is_unresolved_color(token: &str) -> bool {
     // `rgb()` / `hsl()` are not here: parse_color reads both syntaxes, so
     // one it refuses is invalid and must drop the declaration, unless it
-    // is valid CSS the parser does not read yet (`rgb(from red r g b)`,
-    // `mod()` in a channel): is_unreadable_color_function.
+    // is valid CSS the parser does not read yet (`rgb(from currentcolor
+    // r g b)`, `mod()` in a channel): is_unreadable_color_function.
     const COLOR_FUNCTIONS: [&str; 9] = [
         "hwb(",
         "lab(",
@@ -750,7 +750,8 @@ pub(crate) fn parse_shorthand_4(
     rustkit_css::Length,
     rustkit_css::Length,
 )> {
-    let parts: Vec<&str> = value.split_whitespace().collect();
+    // Split outside parentheses: `calc(-1 * var(--x))` is one value.
+    let parts = split_top_level_whitespace(value);
 
     match parts.len() {
         1 => {
@@ -1228,7 +1229,7 @@ pub(crate) fn is_flex_basis_value(token: &str) -> bool {
         lower.as_str(),
         "auto" | "content" | "min-content" | "max-content" | "fit-content"
     ) || (lower.ends_with(')')
-        && ["calc(", "min(", "max(", "clamp(", "fit-content("]
+        && ["calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem(", "fit-content("]
             .iter()
             .any(|f| lower.starts_with(f)))
         || parse_length(token).is_some()

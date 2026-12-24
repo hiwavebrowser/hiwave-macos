@@ -3,6 +3,11 @@ everything here is unit-tested in scripts/tests/test_gate_tool.py."""
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from test_programs import cut_short  # noqa: E402,F401  (one reader for the gate, the hosted suites and parity.yml)
 
 # cargo's libtest prints `N passed; M failed; K ignored; ...`; a custom harness (`harness = false`) may stop
 # after `M failed` (GATE-PARSER-SHORT-SUMMARY): its ignored count is then 0.

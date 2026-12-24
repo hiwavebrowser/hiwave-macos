@@ -25,6 +25,8 @@ import time
 import uuid
 from pathlib import Path
 
+from test_programs import cut_short
+
 REPO = "hiwavebrowser/hiwave-macos"
 WORKFLOW = "remote-suites.yml"
 # The gate's arguments for crates whose plain `cargo test -p` is not the suite (scripts/gate/stages.py).
@@ -50,7 +52,7 @@ def not_judged():
     return out
 
 
-PARTS = 2  # a full engine suite on ubuntu took 49 of the 60 minutes a job has: this many jobs share it
+PARTS = 3  # a full engine suite needs more than one machine: this many jobs share it
 PART = re.compile(r"\.(\d)of(\d)$")  # the end of a part's id
 DRAWS = {"rustkit-engine", "parity-capture", "rustkit-renderer", "rustkit-compositor"}  # need a (software) GPU on ubuntu
 MAX_QUEUED, MAX_BRANCH_QUEUED, AUDIT_WAIT_MIN = 10, 2, 3
@@ -283,6 +285,11 @@ def parse(text):
         sums = re.findall(r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", body)
         r["passed"], r["failed"], r["ignored"] = (sum(int(x[i]) for x in sums) for i in range(3))
         r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
+        # The workflow stopped the tests itself. Of those that ran then, the ones cargo had already called slow come first.
+        r["stopped"] = (re.findall(r"(?m)^##RS stopped after \d+ s: (.*)$", body) or [""])[0]
+        then = [n for names in re.findall(r"(?m)^##RS running (.*)$", body) for n in names.split()]
+        slow = set(re.findall(r"(?m)^test (\S+) has been running for over ", body))
+        r["running"] = [n for n in then if n in slow] or then
         r["undecoded"] = sorted(undecoded(body) & set(r["names"])) if linux else []
         skip = {**known, **dict.fromkeys(r["undecoded"], True)}
         # A test that skipped itself passed nothing. For want of a GPU it is a fault of the machine on Linux, where the
@@ -309,6 +316,8 @@ def parse(text):
                 r["short"] = "the parts ran %d tests, the list has %s" % (ran, " and ".join(numbers))
             elif len(set(sums)) > 1:
                 r["short"] = "the parts had different lists of %d tests" % ran
+        # A program that ended with exit code 0 before its result: cargo reports success, with tests missing.
+        r["short"] = "; ".join([r["short"]] * bool(r["short"]) + cut_short(body) * (r["test_rc"] is not None))
         r["passed"] -= len(r["skipped"])
         no_gpu = [n for n, why in r["skipped"].items() if re.search(r"(?i)gpu|adapter|no engine", why)]
         if linux and no_gpu and not r["short"]:
@@ -332,7 +341,7 @@ def verdict(r):
     if r["build_rc"]:
         return "COMPILE ERROR"
     if r["test_rc"] is None:
-        return "TIMED OUT"
+        return r["stopped"].upper() or "TIMED OUT"
     if r["test_rc"]:
         return "RED"
     return "green" if r["passed"] else "DID NOT RUN (no test matched)"
@@ -375,6 +384,8 @@ def report(name, text, run, want, show):
             "" if r["seed"] != "none" else ", cold"))
         for n in r["names"]:
             print("    FAILED " + n)
+        if r["stopped"]:
+            print("    STOPPED, %s; running then: %s" % (r["stopped"], " ".join(r["running"]) or "not known"))
         if r["unjudged"]:
             print("    NOT JUDGED: %d tests ubuntu cannot run (%d for want of a media decoder, %d on the list); use @mac"
                   " for them" % (len(r["unjudged"]), len(r["undecoded"]), len(r["unjudged"]) - len(r["undecoded"])))
@@ -390,9 +401,9 @@ def report(name, text, run, want, show):
             print("    | " + d.replace("\n", "\n    | "))
         if len(r["detail"]) > show:
             print("    ... %d more in the log" % (len(r["detail"]) - show))
-    if len(runs) < len(want) or verdict(runs[-1]).startswith(("DID", "TIMED")):
-        print("%-34s NO RESULT: %d of %d commits ran to the end" % (
-            name, sum(verdict(r)[:3] not in ("DID", "TIM") for r in runs), len(want)))
+    ended = [r["build_rc"] or (r["build_rc"] == 0 and r["test_rc"] is not None and not verdict(r).startswith("DID")) for r in runs]
+    if len(runs) < len(want) or not ended[-1]:
+        print("%-34s NO RESULT: %d of %d commits ran to the end" % (name, sum(map(bool, ended)), len(want)))
         return 2
     if not runs[-1]["build_rc"] and unmatched(text, want[-1]):
         print("%-34s NO RESULT: no test ran, or none ubuntu can judge, for %s" % (name, ", ".join(unmatched(text, want[-1]))))
@@ -417,6 +428,8 @@ def in_words(name, text, run, want):
         return False, "no result"
     last, what = runs[-1], verdict(runs[-1])
     also = "; " + aside(last) if aside(last) else ""
+    if last["stopped"]:
+        return False, last["stopped"] + ("; running then: " + " ".join(last["running"]) if last["running"] else "")
     if what == "RED":
         return False, ("%d failed" % len(last["names"]) if last["names"] else last["short"] or "failed") + also
     if what == "green" and unmatched(text, want[-1]):
@@ -448,7 +461,7 @@ def judge(folder, linux, mac, run, want):
         return "NO RESULT nothing ran"
     line = word + " " + between.join(suite + (" (%s)" % also if also else "") for suite, also in said)
     if len(line) > 200:  # the suites come first: one number for all of them instead of each one's words
-        left_out = sum(int(n) for _, also in said for n in re.findall(r"\d+", also))
+        left_out = sum(int(n) for _, also in said for n in re.findall(r"(\d+) (?:known|listed) ", also))
         line = word + (" (%d listed tests not judged) " % left_out if left_out else " ") + between.join(suite for suite, _ in said)
     return line if len(line) <= 200 else line[:197] + "..."
 

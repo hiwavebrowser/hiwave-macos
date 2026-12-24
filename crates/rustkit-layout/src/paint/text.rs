@@ -215,7 +215,7 @@ impl DisplayList {
                 // edge and paint `…` in the run's own font. Without per-char
                 // advances there is nothing to cut against — the run paints
                 // as laid out and the clip alone applies.
-                let (mut text, mut advances, mut faces, text_width, line_run) = match (self.ellipsis.as_mut(), &advances) {
+                let (text, advances, faces, text_width, line_run) = match (self.ellipsis.as_mut(), &advances) {
                     (Some(scope), Some(adv)) => {
                         let ellipsis_advance = shape_line_advances("\u{2026}", style, font_size)
                             .and_then(|a| a.first().copied())
@@ -294,24 +294,32 @@ impl DisplayList {
                 let mut under_gradient = false;
                 if let Some(scope) = &clip_text {
                     if let Some(gradient) = &scope.gradient {
-                        self.commands.push(DisplayCommand::GradientText {
-                            text: if fill.a == 0.0 { std::mem::take(&mut text) } else { text.clone() },
-                            x,
-                            y,
-                            font_size,
-                            font_family: style.font_family.clone(),
-                            font_weight: style.font_weight.0,
-                            font_style: match style.font_style {
-                                rustkit_css::FontStyle::Normal => 0,
-                                rustkit_css::FontStyle::Italic => 1,
-                                rustkit_css::FontStyle::Oblique => 2,
-                            },
-                            gradient: gradient.clone(),
-                            rect: scope.rect,
-                            advances: if fill.a == 0.0 { advances.take() } else { advances.clone() },
-                            ascent: Some(seat_ascent),
-                            faces: if fill.a == 0.0 { faces.take() } else { faces.clone() },
-                        });
+                        for (tile, part) in &scope.tiles {
+                            if let Some(part) = part {
+                                self.commands.push(DisplayCommand::PushClip(*part));
+                            }
+                            self.commands.push(DisplayCommand::GradientText {
+                                text: text.clone(),
+                                x,
+                                y,
+                                font_size,
+                                font_family: style.font_family.clone(),
+                                font_weight: style.font_weight.0,
+                                font_style: match style.font_style {
+                                    rustkit_css::FontStyle::Normal => 0,
+                                    rustkit_css::FontStyle::Italic => 1,
+                                    rustkit_css::FontStyle::Oblique => 2,
+                                },
+                                gradient: gradient.clone(),
+                                rect: *tile,
+                                advances: advances.clone(),
+                                ascent: Some(seat_ascent),
+                                faces: faces.clone(),
+                            });
+                            if part.is_some() {
+                                self.commands.push(DisplayCommand::PopClip);
+                            }
+                        }
                         under_gradient = true;
                     } else if fill.a == 0.0 && scope.color.a > 0.0 {
                         color = scope.color;
@@ -451,8 +459,9 @@ impl DisplayList {
                         for line in lines {
                             if let DisplayCommand::TextDecoration { x, y, width, thickness, .. } = &line {
                                 self.commands.push(DisplayCommand::PushClip(Rect::new(*x, *y, *width, *thickness)));
-                                let rect = clip_text.as_ref().map_or(Rect::default(), |s| s.rect);
-                                self.render_gradient(gradient, rect, Default::default());
+                                for (tile, _) in clip_text.iter().flat_map(|s| &s.tiles) {
+                                    self.render_gradient(gradient, *tile, Default::default());
+                                }
                                 self.commands.push(DisplayCommand::PopClip);
                             }
                             self.commands.push(line);

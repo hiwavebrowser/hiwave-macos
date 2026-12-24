@@ -1733,6 +1733,7 @@ impl RegExp {
     ) -> JsResult<Option<regress::Match>> {
         let stop = std::cell::RefCell::new(None);
         let poll = || {
+            crate::vm::stats::count_regexp_poll();
             *stop.borrow_mut() = context.check_interrupt_uncounted().err();
             stop.borrow().is_some()
         };

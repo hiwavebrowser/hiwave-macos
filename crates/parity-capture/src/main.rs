@@ -887,7 +887,8 @@ fn start_memory_cap(cap_mb: u64) {
             let mut out = std::io::stdout().lock();
             let _ = writeln!(out, "{line}");
             let _ = out.flush();
-            std::process::exit(0);
+            // 0: the callers read the line. In a unit test it would pass for the end of a green suite.
+            std::process::exit(i32::from(cfg!(test)));
         }
     });
 }
@@ -1483,6 +1484,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         builder = builder.request_interceptor(interceptor);
     } else if let Some(interceptor) = shield_interceptor(args) {
         builder = builder.request_interceptor(interceptor);
+        builder = builder.script_filter(hiwave_shield_intercept::script_filter(None, None));
     }
     let engine_result = builder.build();
 

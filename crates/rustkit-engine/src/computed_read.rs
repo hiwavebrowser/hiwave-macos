@@ -729,7 +729,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
                     | Length::Calc(_)
                     | Length::Min(_)
                     | Length::Max(_)
-                    | Length::Clamp(_)
+                    | Length::Clamp(_) | Length::Round(_)
             )
         };
         let unknown = s.transform.ops.iter().any(|op| match op {

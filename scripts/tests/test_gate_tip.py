@@ -165,8 +165,9 @@ class Report(unittest.TestCase):
             info = {"number": 1, "good": 2, "base": base, "head": git(wt, "rev-parse", "HEAD"), "day": False,
                     "landings": tip.landings(wt, base, "HEAD"), "wall_s": 60,
                     "result": "RED", "red": ["net"], "not_run": ["wpt"]}
-            text = tip.report(run, wt, info, {"net": {"a::b": False}})
-            self.assertIn("a::b (fails alone too)", text)
+            (run / "logs/net.again.json").write_text(json.dumps({"runs": 5, "passed": {"a::b": 3}}))
+            text = tip.report(run, wt, info, {"net": tip.again(run, "net"), "gone": tip.again(run, "gone")})
+            self.assertIn("a::b (passed 3 of 5 runs by itself)", text)
             self.assertIn("touch crates/rustkit-net: #11 title 11\n", text)
             self.assertNotIn("RED js", text)
             self.assertIn("Did not run: wpt", text)
@@ -262,7 +263,7 @@ class Queue(unittest.TestCase):
                 log.write_text("")
                 stubs = 'python() { echo gate >> "%s"; return %d; }; bash() { echo "$2" >> "%s"; }\n' % (log, rc, log)
                 p = subprocess.run(["bash", "-c", stubs + job], env={**os.environ, "HOME": d})
-                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"]))
+                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"] + ["gate"] * (rc == 1)))   # red: then the search
 
 
 class Verdict(unittest.TestCase):
@@ -360,6 +361,19 @@ class Run(unittest.TestCase):
             posts, banked, st = self.go(d, "NOTE-JUDGE A/B google: MOVER")
             self.assertEqual((posts[0][0], banked, st["good_sha"]), ("pending", [], A))
             self.assertIn("NEEDS JUDGING: 1", posts[0][1])
+
+    def test_a_run_that_is_green_by_rerun_is_banked_and_its_status_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            line = "[9] RERUN headless: 2 failed, then passed 5 of 5 runs by themselves (load 12 at the start, 48 at the end): a::b, c::d"
+            posts, banked, st = self.go(d, line)
+            self.assertEqual((posts[0][0], len(banked)), ("success", 1))
+            self.assertIn("; 2 tests failed, then passed 5 reruns (headless)", posts[0][1])
+            self.assertLessEqual(len(posts[0][1]), 140)
+            text = (Path(d) / "tip-latest.md").read_text()
+            self.assertIn("## Green by rerun: headless", text)
+            self.assertIn("load 12 at the start, 48 at the end", text)
+            self.assertIn("- c::d: no panic text", text)
+            self.assertEqual([json.loads(l)["ran"] for l in (Path(d) / "store/repair-list.jsonl").read_text().splitlines()], [True])
 
     def test_a_report_only_day_sets_no_base_and_posts_no_success(self):
         with tempfile.TemporaryDirectory() as d:
@@ -461,7 +475,7 @@ class Stopped(unittest.TestCase):
         """The runner knows the job by its shell's pid. The shell waits for what it stopped: until then the lanes stay closed."""
         import signal
         by = (1, 2)
-        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE"), "gate"), (tip.JOB % ("TIP", "", "QUEUE"), "after"),
+        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE", "SEARCH"), "gate"), (tip.JOB % ("TIP", "", "QUEUE", "SEARCH"), "after"),
                           (tip.PERIODIC % (*by, "n", "TIP", "n"), "gate")):
             for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                 with tempfile.TemporaryDirectory() as d, self.subTest(slow=slow, sig=sig, job=job[12:60]):

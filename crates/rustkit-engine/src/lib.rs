@@ -112,6 +112,7 @@ mod inspector_glue;
 mod svg_computed;
 mod media;
 mod console_log;
+mod blob_images;
 pub mod console_file;
 mod relayout_cause;
 mod selection;
@@ -308,6 +309,9 @@ mod dialogs_tests;
 #[path = "tests/nav_initiator_metadata_tests.rs"]
 mod nav_initiator_metadata_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/negative_calc_tests.rs"]
+mod negative_calc_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_body_tests.rs"]
 mod nested_body_tests;
 mod inspector_page;
@@ -418,6 +422,12 @@ mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/inspector_network_tests.rs"]
 mod inspector_network_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_loader_tests.rs"]
+mod blob_loader_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_image_tests.rs"]
+mod blob_image_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
@@ -915,6 +925,9 @@ pub(crate) mod image_source;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/image_source_engine_tests.rs"]
 mod image_source_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/picture_dimensions_tests.rs"]
+mod picture_dimensions_tests;
 #[cfg(test)]
 #[path = "tests/computed_read_tests.rs"]
 mod computed_read_tests;
@@ -1143,6 +1156,9 @@ mod css_transitions_svg_paint_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_box_tests.rs"]
 mod media_box_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_video_tests.rs"]
+mod flex_video_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_controls_tests.rs"]
 mod media_controls_tests;
@@ -1400,6 +1416,9 @@ mod clock_chain_live_tests;
 #[path = "tests/inserted_script_live_tests.rs"]
 mod inserted_script_live_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_filter_tests.rs"]
+mod script_filter_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/vm_interrupt_tests.rs"]
 mod vm_interrupt_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1523,6 +1542,9 @@ mod form_setter_calls_tests;
 #[path = "tests/document_title_tests.rs"]
 mod document_title_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/intl_default_locale_tests.rs"]
+mod intl_default_locale_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/template_in_head_tests.rs"]
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1635,6 +1657,18 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/absolute_last_pass_tests.rs"]
+mod absolute_last_pass_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/nested_absolute_work_tests.rs"]
+mod nested_absolute_work_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_containing_width_tests.rs"]
+mod abspos_containing_width_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_controls_tests.rs"]
+mod abspos_controls_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
@@ -1978,6 +2012,8 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// What is behind the `blob:` URL this load is of ([`Engine::blob_of`]).
+    blob: Option<(bytes::Bytes, String)>,
     /// The document whose security the requests are held to: this one, or the https one above it.
     document: Option<Url>,
     /// The images asked for were picked from a `srcset` or a `<picture>`.
@@ -1992,6 +2028,7 @@ impl SubresourceReferrer {
             .referrer_policy(self.policy)
             .container(rustkit_net::Container::Document(self.document.clone()))
             .destination(destination);
+        request.blob = self.blob.clone();
         request.image_set = self.image_set;
         if destination == RequestDestination::Image {
             request = request.header(
@@ -2169,6 +2206,8 @@ struct DocState {
     /// display list reads what they drew while the page's own scripts have
     /// the bindings out of the view (`run_page_scripts`).
     canvases: Option<rustkit_bindings::CanvasSource>,
+    /// The `blob:` URLs the document may read, held apart from the bindings for the same reason.
+    blob_urls: Option<rustkit_js::BlobUrls>,
     /// Each canvas's paint from the last display list, by node
     /// (`canvas_paint::CanvasPaint`): a canvas whose recording and box did
     /// not change is not painted again.
@@ -2697,6 +2736,17 @@ impl ViewState {
         }
     }
 
+    /// Before navigation `nav_id` commits `next`: whether the window may keep the page's picture
+    /// until `next` draws. As Chrome 148 (`Navigator::DidNavigate`): for a page of the same origin,
+    /// and for any page once the person has pressed or typed in this one.
+    fn clear_picture_for(&self, next: &Url, nav_id: u64) {
+        let same_origin = self.url.as_ref().is_some_and(|url| url.origin() == next.origin());
+        let used = self.bindings.as_ref().is_some_and(|b| b.media_activated());
+        if !same_origin && !used {
+            self.control.clear_picture(nav_id);
+        }
+    }
+
     /// Drops what belonged to the last document. Both load paths call
     /// this where they store the new one, before anything is laid out.
     fn reset_for_new_document(&mut self) {
@@ -2716,6 +2766,7 @@ impl ViewState {
         self.lay.shown_images.borrow_mut().clear();
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
+        *self.lay.blob_images.borrow_mut() = blob_images::BlobImages::default();
         self.lay.select_popup.borrow_mut().take();
         self.lay.validity_bubble.take();
         self.lay.select_popup_release.set(false);
@@ -2773,6 +2824,7 @@ impl ViewState {
         // (Prometheus, #905 R1: a failed bindings creation must not leave
         // the old page's canvases painting into same-id nodes).
         self.canvases = None;
+        self.blob_urls = None;
         self.canvas_paints.clear();
         // The last document's requests are nobody's now.
         self.live_requests.clear();
@@ -2807,6 +2859,10 @@ impl ViewState {
         self.lay.sheet_cache.borrow_mut().clear();
         self.lay.prepared_sheets.borrow_mut().take();
         self.initial_layout_deferred = false;
+        // Its boxes and picture too: until the new document is laid out
+        // there is nothing of it to draw or to hit.
+        self.layout = None;
+        self.display_list = None;
         self.images_attempted.clear();
         self.stopped_images.clear();
     }
@@ -3782,6 +3838,8 @@ pub struct Engine {
     /// (`docs/design/MEDIA_AVF.md` §3.2). `None` (the default until step 6): media
     /// elements load their metadata and nothing more.
     media_backend: Option<Arc<dyn rustkit_media::host::MediaBackend>>,
+    /// The shield's script filters for a document's URL ([`ScriptFilter`]); `None`: none.
+    script_filter: Option<ScriptFilter>,
     /// DIALOGS: what shows the pages' alerts, confirms and prompts
     /// ([`Engine::set_dialog_handler`]); every page's bindings ask it.
     dialogs: Rc<std::cell::RefCell<Option<EngineDialogHandler>>>,
@@ -4255,6 +4313,8 @@ impl Engine {
         nav_seq: Arc<AtomicU64>,
     ) -> Result<Self, EngineError> {
         info!("Initializing RustKit Engine");
+        // Before the first page or worker realm: the engine's Intl answers with the host's locale, as the shim and navigator do.
+        rustkit_bindings::set_host_intl_default_locale();
 
         // Initialize ResourceLoader
         let loader_config = LoaderConfig {
@@ -4281,6 +4341,7 @@ impl Engine {
             presenter,
             page_commits: HashMap::new(),
             media_backend: None,
+            script_filter: None,
             dialogs: Rc::default(),
             nav_seq,
             host_reentry_override: None,
@@ -4351,6 +4412,7 @@ impl Engine {
                 display_list: None,
                 bindings: None,
                 canvases: None,
+                blob_urls: None,
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
@@ -5056,11 +5118,23 @@ impl Engine {
 }
 
 
+/// For a document's URL, the texts that keep its page scripts from running: the shield's
+/// curated script filters for that site (see `rustkit_js::JsRuntime::set_script_filter`).
+pub type ScriptFilter = Arc<dyn Fn(&Url) -> Vec<String> + Send + Sync>;
+
+impl Engine {
+    /// Filter the page scripts of each document loaded from now on (see [`ScriptFilter`]).
+    pub fn set_script_filter(&mut self, filter: Option<ScriptFilter>) {
+        self.script_filter = filter;
+    }
+}
+
 /// Builder for Engine.
 #[derive(Clone)]
 pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,
+    script_filter: Option<ScriptFilter>,
     /// MEDIA-AVF step 3 (`avfoundation_media`).
     #[cfg(target_os = "macos")]
     avf_media: bool,
@@ -5072,6 +5146,7 @@ impl EngineBuilder {
         Self {
             config: EngineConfig::default(),
             interceptor: None,
+            script_filter: None,
             #[cfg(target_os = "macos")]
             avf_media: false,
         }
@@ -5080,6 +5155,12 @@ impl EngineBuilder {
     /// Set a request interceptor for filtering network requests.
     pub fn request_interceptor(mut self, interceptor: rustkit_net::RequestInterceptor) -> Self {
         self.interceptor = Some(interceptor);
+        self
+    }
+
+    /// Filter page scripts by the shield's curated script filters (see [`ScriptFilter`]).
+    pub fn script_filter(mut self, filter: ScriptFilter) -> Self {
+        self.script_filter = Some(filter);
         self
     }
 
@@ -5219,6 +5300,7 @@ impl EngineBuilder {
         let media = self.media_backend();
         let mut engine = Engine::with_interceptor(self.config, self.interceptor)?;
         engine.media_backend = media;
+        engine.script_filter = self.script_filter;
         Ok(engine)
     }
 
@@ -5228,6 +5310,7 @@ impl EngineBuilder {
         let media = self.media_backend();
         let mut engine = Engine::new_page(self.config, self.interceptor, nav_seq)?;
         engine.media_backend = media;
+        engine.script_filter = self.script_filter;
         Ok(engine)
     }
 
@@ -5419,6 +5502,10 @@ mod css_wide_tests;
 mod css_value_pages_tests;
 
 #[cfg(test)]
+#[path = "tests/color_space_tests.rs"]
+mod color_space_tests;
+
+#[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
 mod style_share_tests;
 
@@ -5551,6 +5638,9 @@ mod script_selector_tests;
 #[cfg(test)]
 #[path = "tests/light_dark_tests.rs"]
 mod light_dark_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/css_round_tests.rs"]
+mod css_round_tests;
 
 #[cfg(test)]
 #[path = "tests/pseudo_inheritance_tests.rs"]
