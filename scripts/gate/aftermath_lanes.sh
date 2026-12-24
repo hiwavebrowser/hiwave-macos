@@ -37,6 +37,10 @@
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
 #
+# When a job ends the runner trims the target it used (*.o files, old test binaries). The hourly sweep (cleanup.py sweep)
+# deletes a target idle for DISK_TARGET_IDLE_MIN that no queued, running or parked job names. To keep one longer:
+# echo "2026-12-22T09:00 why" > <target>/KEEP (12 h at most). AFTERMATH_LANES_CLEANUP=0 turns the trim off.
+#
 # Start it on Aftermath with: nohup bash scripts/gate/aftermath_lanes.sh >/dev/null 2>&1 &
 # Stop it with: kill <pid> (from lanes.log); running jobs finish on their own. Each running job has
 # running/<name>.pid ("<slot> <pid>"): a restarted runner keeps that slot busy while the job lives, then
@@ -61,6 +65,12 @@ ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $
 # lane jobs rebuild from a cloned warm target rather than edit in place. A job may set its own; AFTERMATH_LANES_INCREMENTAL
 # overrides the default.
 export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export_limits() {   # the shared limits (limits.env) into every job's environment, read again for each job
+  local kv
+  for kv in $(python3 "$HERE/limits.py" 2>>"$L"); do export "${kv?}"; done
+}
 
 timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)
   local m p
@@ -132,9 +142,12 @@ ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit 
 
 finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
   local s=$1 rc=$2 n=${NAME_OF[$1]}
+  local began; began=$(date -r "$R/$n.pid" +%s 2>/dev/null || date +%s)
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
   mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
   log "done $n slot $s rc=$rc"
+  # Whatever its result: trim the build folder it used (cleanup.py; its log is $GATE_STATE_DIR/cleanup.log). In the background: the slot is free for the next job at once.
+  [ "${AFTERMATH_LANES_CLEANUP:-1}" = 1 ] && nice -n 10 python3 "$HERE/cleanup.py" job "$n" "$began" >/dev/null 2>>"$L" &
   unset "PID_OF[$s]" "NAME_OF[$s]" "ADOPTED[$s]"
 }
 
@@ -195,6 +208,7 @@ while :; do
       name=$(basename "$next" .cmd)
       mv "$next" "$R/$name.cmd" || { sleep 5; continue; }
       echo "[$(date '+%F %T')] START $name (lane slot $slot)" > "$D/$name.log"
+      export_limits
       LANE_SLOT=$slot nice -n 10 bash "$R/$name.cmd" >> "$D/$name.log" 2>&1 &
       PID_OF[$slot]=$!; NAME_OF[$slot]=$name
       echo "$slot $!" > "$R/$name.pid"

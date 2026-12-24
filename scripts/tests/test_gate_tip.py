@@ -288,7 +288,7 @@ class Run(unittest.TestCase):
             return mock.Mock(returncode=0)
         env = {"GATE_STATE_DIR": d, "GATE_ARTIFACT_DIR": d + "/artifacts", "HIWAVE_GATE_STORE": str(root)}
         with mock.patch.dict(os.environ, env), mock.patch.object(tip, "git", lambda wt, *a: C if a[0] == "rev-parse" else ""), \
-                mock.patch.object(tip.subprocess, "run", fake_run), mock.patch.object(tip, "DISK_FLOOR_GB", 0), \
+                mock.patch.object(tip.subprocess, "run", fake_run), mock.patch.object(tip, "run_gate", lambda cmd: fake_run(cmd).returncode), mock.patch.object(tip.limits, "get", lambda k: 0), \
                 mock.patch.object(tip, "post_status", lambda sha, state, desc, context="tip-gate": posts.append((state, desc))):
             tip.run(False, True)
         return posts, banked, json.loads((root / "tip.json").read_text())
@@ -342,6 +342,49 @@ class Window(unittest.TestCase):
             self.assertIn("1 checks gone: b: x", desc)
             self.assertEqual(w(["a"], seat=(True, False))[0], "error")
             self.assertEqual(w(["a"], not_run=3)[0], "error")
+
+
+class NewWarnings(unittest.TestCase):
+    def gate0(self, tip_member, rc=0):
+        logs = []
+        ctx = types.SimpleNamespace(cargo=lambda *a: rc, log=logs.append, note=logs.append,
+                                    batch=types.SimpleNamespace(gate0_warnings=36, members=[types.SimpleNamespace(tip=tip_member)]))
+        with mock.patch.object(stages, "warn_check", lambda *a: False):
+            return stages.gate0(ctx, "0"), logs
+
+    def test_on_the_tip_they_are_a_finding_and_the_tests_still_run(self):
+        ok, logs = self.gate0(True)
+        self.assertTrue(ok)
+        self.assertEqual(tip.verdict(0, "\n".join(logs), [], [])[0], "NEEDS JUDGING")
+
+    def test_in_a_batch_they_stop_the_merge_as_before_and_a_tip_that_does_not_compile_stops_too(self):
+        self.assertFalse(self.gate0(False)[0])
+        self.assertFalse(self.gate0(True, rc=101)[0])
+
+
+class Stopped(unittest.TestCase):
+    def test_a_stopped_job_takes_its_gate_and_the_gates_commands_with_it(self):
+        import signal
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            pids = Path(d) / "pids"
+            child = "import os,subprocess,time;p=subprocess.Popen(['sleep','60']);open(%r,'w').write('%%d %%d'%%(os.getpid(),p.pid));time.sleep(60)" % str(pids)
+            job = subprocess.Popen([sys.executable, "-c", "import sys;sys.path.insert(0,%r);import tip;tip.run_gate([sys.executable,'-c',%r])" % (str(GATE), child)])
+            end = time.time() + 20
+            while not (pids.exists() and pids.read_text()) and time.time() < end:
+                time.sleep(0.1)
+            job.send_signal(signal.SIGTERM)
+            self.assertEqual(job.wait(20), 143)
+            for pid in map(int, pids.read_text().split()):
+                for _ in range(50):
+                    try:
+                        os.kill(pid, 0)
+                        time.sleep(0.1)
+                    except ProcessLookupError:
+                        break
+                else:
+                    os.kill(pid, signal.SIGKILL)
+                    self.fail("process %d outlived its job" % pid)
 
 
 if __name__ == "__main__":
