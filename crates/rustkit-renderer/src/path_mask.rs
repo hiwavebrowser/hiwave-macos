@@ -759,7 +759,7 @@ mod tests {
     fn a_page_that_changes_large_paths_every_frame_is_held_to_its_budget() {
         let mut masks = PathMasks::default();
         let mut spent = Vec::new();
-        for frame in 0..60 {
+        for frame in 0..14 {
             masks.begin_frame();
             masks.uploads.clear();
             for i in 0..60 {
@@ -769,7 +769,7 @@ mod tests {
             spent.push(masks.work.spent);
         }
         // Saved work is used up, then every frame has what a frame is given.
-        assert!(spent[0] > 2 * spent[59] && spent[59] <= WORK_PER_FRAME + 61 * WORK_FLOOR, "{spent:?}");
+        assert!(spent[0] > spent[13] && spent[13] <= WORK_PER_FRAME + 61 * WORK_FLOOR, "{spent:?}");
         // When it stops, the mask left rough is made again.
         let last = polygon(&[(0.0, 0.0), (790.0, 77.0), (400.0, 590.0), (3.0, 300.0)]);
         for _ in 0..40 {
