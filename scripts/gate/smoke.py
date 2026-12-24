@@ -96,7 +96,12 @@ def run(cmd: list, log: Path, cwd: Path, env: dict, timeout_s: int) -> tuple[int
             if isinstance(e, subprocess.TimeoutExpired):
                 raise Deadline("%s passed its %ds limit" % (" ".join(cmd[:4]), timeout_s)) from None
             raise
-    return rc, time.time() - t0
+    cut = parse.cut_short(log.read_text(errors="replace")) if rc == 0 else []
+    if cut:   # cargo calls a test program that ended with exit code 0 in the middle of its suite a success
+        say("RED %s: %s" % (log.stem, "; ".join(cut)))
+        with open(log, "a") as f:
+            f.write("error: test failed: %s\n" % "; ".join(cut))
+    return rc or 101 * bool(cut), time.time() - t0
 
 
 def mins(s: float) -> str:
@@ -133,7 +138,7 @@ def failed_tests(text: str, cargo: bool) -> list[str]:
               for n in OWN_RESULT.findall(part)]
     results, red = len(RESULT.findall(text)), len(re.findall(r"^test result: FAILED", text, re.M))
     ended = FAILED_TARGETS.findall(text) == [str(red)] if cargo else results == 1
-    if not lists or len(lists) != red or not ended or any(len(names) != n for names, n in lists):
+    if not lists or len(lists) != red or not ended or parse.cut_short(text) or any(len(names) != n for names, n in lists):
         return []
     return sorted({t for names, _ in lists for t in names})
 

@@ -111,6 +111,9 @@ def rerun(ctx, name: str, args: str, known: dict | None = None, timeout_s: int =
     failed = parse.failed_tests(ctx.logtext(name))
     if not failed:
         return False  # a build error or a crash: nothing to rerun
+    if cut := parse.cut_short(ctx.logtext(name)):  # the listed failures are not all that is missing
+        ctx.note("%s: %s" % (name, "; ".join(cut)))
+        return False
     unknown = [t for t in failed if t not in known]
     if unknown:
         ctx.note("%s: failures not on the known-flaky list: %s" % (name, unknown[:10]))
