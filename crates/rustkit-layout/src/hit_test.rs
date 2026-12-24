@@ -622,8 +622,8 @@ impl LayoutBox {
     }
 
     /// The pieces of an inline whose text is on more than one line: on each line as wide as the text
-    /// and as high as the inline's content area, padding and border, with its start edge before the
-    /// first and its end edge after the last. `None` on one line, where its box is the piece.
+    /// and as high as the inline's content area, padding and border, with its left edge before the
+    /// first and its right edge after the last (the layout puts them there in either direction). `None` on one line, where its box is the piece.
     fn wrapped_inline_pieces(&self) -> Option<Vec<Rect>> {
         fn collect(b: &LayoutBox, lines: &mut Vec<Rect>) {
             for c in &b.children {
@@ -652,11 +652,12 @@ impl LayoutBox {
             piece.height += padding.vertical() + border.vertical();
         }
         let (left, right) = (padding.left + border.left, padding.right + border.right);
-        let end = pieces.len() - 1;
-        let (left_piece, right_piece) = if self.style.direction == rustkit_css::Direction::Rtl { (end, 0) } else { (0, end) };
-        pieces[left_piece].x -= left;
-        pieces[left_piece].width += left;
-        pieces[right_piece].width += right;
+        if let [start, ..] = pieces.as_mut_slice() {
+            (start.x, start.width) = (start.x - left, start.width + left);
+        }
+        if let [.., end] = pieces.as_mut_slice() {
+            end.width += right;
+        }
         Some(pieces)
     }
 
