@@ -29,6 +29,8 @@ pub struct Env {
 pub struct Pick {
     pub url: String,
     pub density: f32,
+    /// The `<picture>` source it came from, by its place in `sources`. `None`: the `<img>`'s own.
+    pub source: Option<usize>,
 }
 
 /// A parsed `srcset` candidate: a URL and either a pixel density (`x`) or a width (`w`).
@@ -222,7 +224,7 @@ fn pick_candidate(candidates: &[Candidate], slot: f32, dpr: f32) -> Option<Pick>
         .iter()
         .find(|(d, _)| *d >= dpr)
         .or_else(|| with_density.last())?;
-    Some(Pick { url: chosen.1.url.clone(), density: chosen.0 })
+    Some(Pick { url: chosen.1.url.clone(), density: chosen.0, source: None })
 }
 
 /// The candidates and size slot of one source of images.
@@ -246,7 +248,7 @@ fn pick_from(set: &SourceAttrs<'_>, env: &Env, with_src: bool) -> Option<Pick> {
 /// the first `<source>` whose `media` matches, whose `type` is supported and that offers a
 /// usable `srcset` decides; otherwise the `<img>`'s own `srcset`, else its `src`.
 pub fn select_source(img: &SourceAttrs<'_>, sources: &[SourceAttrs<'_>], env: &Env) -> Option<Pick> {
-    for source in sources {
+    for (place, source) in sources.iter().enumerate() {
         if let Some(mime) = source.mime {
             if !type_supported(mime) {
                 continue;
@@ -263,13 +265,13 @@ pub fn select_source(img: &SourceAttrs<'_>, sources: &[SourceAttrs<'_>], env: &E
             continue;
         }
         if let Some(pick) = pick_from(source, env, false) {
-            return Some(pick);
+            return Some(Pick { source: Some(place), ..pick });
         }
     }
     if let Some(pick) = pick_from(img, env, true) {
         return Some(pick);
     }
-    img.src.map(str::trim).filter(|s| !s.is_empty()).map(|s| Pick { url: s.to_string(), density: 1.0 })
+    img.src.map(str::trim).filter(|s| !s.is_empty()).map(|s| Pick { url: s.to_string(), density: 1.0, source: None })
 }
 
 #[cfg(test)]

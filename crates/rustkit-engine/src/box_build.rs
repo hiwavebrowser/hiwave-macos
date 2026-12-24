@@ -226,19 +226,14 @@ impl layout_ctx::LayoutCtx {
                     let env = image_source::Env { viewport_w: vw, viewport_h: vh, dpr: self.building_dpr().max(0.1) };
                     let pick = Engine::pick_image_source(node, attributes, &env);
                     let density = pick.as_ref().map_or(1.0, |p| p.density);
-                    let src = pick.map(|p| p.url).unwrap_or_default();
 
                     // Parse explicit dimensions from attributes: HTML
                     // dimension values, so `245px` is 245, `7xyz` 7, `50%` a
                     // percentage and `+20` nothing (IMG-ATTR-UNITS). Only a
                     // plain number was read, as `f32::parse` reads it.
-                    let hint = |name: &str| {
-                        attributes
-                            .get(name)
-                            .and_then(|v| html_dimension(v, false))
-                            .and_then(|v| rustkit_css::parse_length(&v))
-                    };
+                    let hint = |name: &str| Engine::image_dimension(node, attributes, pick.as_ref(), name);
                     let (width_hint, height_hint) = (hint("width"), hint("height"));
+                    let src = pick.map(|p| p.url).unwrap_or_default();
                     // The px ones also stand in for a natural size the
                     // image does not have yet; a percentage cannot.
                     let px = |l: &Option<rustkit_css::Length>| match l {
