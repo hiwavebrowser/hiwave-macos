@@ -306,6 +306,14 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// A new error whose prototype is `proto`: an object of the class of errors, with the `stack` every error has
+    /// in V8 as its first own name.
+    pub fn error_object(&self, proto: Local) -> R<Local<'_>> {
+        let error = self.object_with(proto, Class::Error, 2)?;
+        self.define_accessor(error, crate::names::STACK, self.at(intrinsic::STACK_GETTER), self.at(intrinsic::STACK_SETTER), Attrs::CONFIGURABLE)?;
+        Ok(error)
+    }
+
     pub fn array(&self) -> R<Local<'_>> {
         self.object_with(self.at(intrinsic::ARRAY_PROTO), Class::Array, 0)
     }
@@ -392,6 +400,17 @@ impl<'v, S: Store> Scope<'v, S> {
     /// builds: nothing is checked.
     pub fn define(&self, object: Local, key: Key, value: Local, attrs: Attrs) -> R<()> {
         self.store().define_data(self.cell(object)?, key, attrs, self.cell(value)?).map_err(OutOfMemory::halt)
+    }
+
+    /// Moves an own data property behind the object's other names, as if it had been defined last; its value and
+    /// attributes stay. For setting a realm up, where some names are made before the ones a program lists first.
+    pub fn move_last(&self, object: Local, key: Key) -> R<()> {
+        let o = self.cell(object)?;
+        let Some(own) = self.store().own(o.get(), key) else { return Ok(()) };
+        assert!(!own.attrs.accessor(), "a data property");
+        let value = self.root(own.value)?;
+        self.store().remove(o.get(), key);
+        self.store().define_data(o, key, own.attrs, self.cell(value)?).map_err(OutOfMemory::halt)
     }
 
     /// As `define`, for a getter and a setter; either may be `undefined`.

@@ -12,51 +12,51 @@ const MAX_LENGTH: u64 = 9_007_199_254_740_991;
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::ARRAY_PROTO);
-    let statics = [lacking("from"), built("isArray", 1, is_array::<S>), built("of", 0, of::<S>), lacking("fromAsync")];
+    let statics = [built("isArray", 1, is_array::<S>), lacking("from"), lacking("fromAsync"), built("of", 0, of::<S>)];
     let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
+    link(&cx, proto, array)?;
     let on_prototype = [
         built("at", 1, at::<S>),
         built("concat", 1, concat::<S>),
         lacking("copyWithin"),
-        lacking("entries"),
-        built("every", 1, every::<S>),
         built("fill", 1, fill::<S>),
-        built("filter", 1, filter::<S>),
         built("find", 1, find::<S>),
         built("findIndex", 1, find_index::<S>),
         built("findLast", 1, find_last::<S>),
         built("findLastIndex", 1, find_last_index::<S>),
-        lacking("flat"),
-        lacking("flatMap"),
-        built("forEach", 1, for_each::<S>),
+        built("lastIndexOf", 1, last_index_of::<S>),
+        built("pop", 0, pop::<S>),
+        built("push", 1, push::<S>),
+        built("reverse", 0, reverse::<S>),
+        built("shift", 0, shift::<S>),
+        built("unshift", 1, unshift::<S>),
+        built("slice", 2, slice::<S>),
+        built("sort", 1, sort::<S>),
+        built("splice", 2, splice::<S>),
         built("includes", 1, includes::<S>),
         built("indexOf", 1, index_of::<S>),
         built("join", 1, join::<S>),
         lacking("keys"),
-        built("lastIndexOf", 1, last_index_of::<S>),
+        lacking("entries"),
+        lacking("values"),
+        built("forEach", 1, for_each::<S>),
+        built("filter", 1, filter::<S>),
+        lacking("flat"),
+        lacking("flatMap"),
         built("map", 1, map::<S>),
-        built("pop", 0, pop::<S>),
-        built("push", 1, push::<S>),
+        built("every", 1, every::<S>),
+        built("some", 1, some::<S>),
         built("reduce", 1, reduce::<S>),
         built("reduceRight", 1, reduce_right::<S>),
-        built("reverse", 0, reverse::<S>),
-        built("shift", 0, shift::<S>),
-        built("slice", 2, slice::<S>),
-        built("some", 1, some::<S>),
-        built("sort", 1, sort::<S>),
-        built("splice", 2, splice::<S>),
-        lacking("toLocaleString"),
         lacking("toReversed"),
         lacking("toSorted"),
         lacking("toSpliced"),
-        built("unshift", 1, unshift::<S>),
         lacking("with"),
+        lacking("toLocaleString"),
         built("toString", 0, to_string::<S>),
-        lacking("values"),
     ];
-    members(&cx, proto, &on_prototype)?;
-    link(&cx, proto, array)
+    members(&cx, proto, &on_prototype)
 }
 
 // ---- the pieces every method is made of ----
