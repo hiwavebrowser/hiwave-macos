@@ -302,6 +302,30 @@ class RemoteSuites(unittest.TestCase):
         code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, known))})
         self.assertEqual(code, 1, text)
 
+    def test_a_media_test_that_found_no_decoder_is_set_aside_on_ubuntu_only(self):
+        job, crate = "rustkit-engine-new_media", "rustkit-engine"
+        said = ("\nthread 'new_media::plays' (7) panicked at crates/x/src/tests/new_media.rs:9:5:\n"
+                "%s: canPlayType refuses video/mp4\n")
+        for words, system, extra, want in (
+                (rs.NO_DECODER, "Linux", [], 2), (rs.NO_DECODER, "macOS", [], 1),       # nothing judged; a real failure
+                (rs.NO_DECODER, "Linux", ["new_media::other"], 1), ("the page said NO", "Linux", [], 1)):
+            text = log((HEAD, ["new_media::plays", *extra]), job=job, crate=crate, system=system, filters="new_media")
+            text = text.replace("---- new_media::plays stdout ----\nboom\n", "---- new_media::plays stdout ----\n" + said % words)
+            code, out = self.run_main(["b", "rustkit-engine:new_media"], {job: text})
+            self.assertEqual(code, want, (words, system, extra, out))
+            aside = words == rs.NO_DECODER and system == "Linux"
+            self.assertEqual("1 for want of a media decoder" in out, aside, out)
+            self.assertEqual("FAILED new_media::plays" in out, not aside, out)
+        # The words elsewhere in a test's output (a page that logs them), or from another thread, excuse nothing.
+        for boom in (rs.NO_DECODER + ": x", (said % rs.NO_DECODER).replace("'new_media::plays'", "'helper'"),
+                     (said % rs.NO_DECODER).replace("'new_media::plays'", "'<unnamed>'")):
+            text = log((HEAD, ["new_media::plays"]), job=job, crate=crate, filters="new_media").replace("boom", boom)
+            self.assertEqual(self.run_main(["b", "rustkit-engine:new_media"], {job: text})[0], 1, boom)
+
+    def test_the_media_tests_and_the_script_use_the_same_words(self):
+        rust = Path(__file__).resolve().parents[2] / "crates/rustkit-engine/src/tests/media_fetch_tests.rs"
+        self.assertIn('const NO_DECODER: &str = "%s";' % rs.NO_DECODER, rust.read_text(encoding="utf-8"))
+
     def test_a_crash_beside_listed_failures_is_never_green(self):
         # R2 on #2252. A listed failure excuses only a run where every test program reported its result.
         job = "rustkit-layout"

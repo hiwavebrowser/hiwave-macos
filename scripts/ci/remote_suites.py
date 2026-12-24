@@ -35,6 +35,9 @@ MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustki
 # Tests ubuntu cannot judge; the file says why. Reported apart and not counted. Tests under cfg(macos) do not exist
 # there at all. Use <crate>@mac.
 NOT_JUDGED = Path(__file__).with_name("ubuntu_not_judged.txt")
+# A media test that finds no decoder in its build fails with these words (`needs_decoder` in
+# crates/rustkit-engine/src/tests/media_fetch_tests.rs). On ubuntu that is no judgement either, and needs no list.
+NO_DECODER = "NO MEDIA DECODER IN THIS BUILD"
 
 
 def not_judged():
@@ -258,10 +261,16 @@ def listed(text):
     return not_judged().get(crate.group(1), {}) if crate else {}
 
 
+def undecoded(body):
+    """The failed tests of this output whose own panic is NO_DECODER: said by the test's thread, not by another."""
+    return {b.split()[1] for b in re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
+            if re.search(r"(?m)^thread '%s' .*panicked at .*:\n%s: " % (re.escape(b.split()[1]), NO_DECODER), b)}
+
+
 def parse(text):
     """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
     out = []
-    skip = listed(text)
+    known, linux = listed(text), re.search(r"(?m)^##RS os Linux ", text)
     for part in re.split(r"(?m)^##RS commit ", text)[1:]:
         head, _, body = part.partition("\n")
         r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
@@ -271,10 +280,12 @@ def parse(text):
         sums = re.findall(r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", body)
         r["passed"], r["failed"], r["ignored"] = (sum(int(x[i]) for x in sums) for i in range(3))
         r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
+        r["undecoded"] = sorted(undecoded(body) & set(r["names"])) if linux else []
+        skip = {**known, **dict.fromkeys(r["undecoded"], True)}
         # Only when every failure is a named test (101 is cargo's code for that) and every test program that started
         # reported its result: a crash, an abort, a kill or a doctest that does not build beside them is still RED.
         r["unjudged"] = [n for n in r["names"] if n in skip]
-        r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if skip.get(n))
+        r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if known.get(n))
         r["names"] = [n for n in r["names"] if n not in skip]
         started = len(re.findall(r"(?m)^ +(?:Running (?:unittests |tests/|benches/|examples/)|Doc-tests )", body))
         complete = (r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
@@ -315,7 +326,7 @@ def unmatched(text, commit):
     not stand in for another's."""
     filters = re.search(r"(?m)^##RS filter (.*)$", text)
     body = text.partition("##RS commit " + commit)[2].partition("##RS commit ")[0]
-    skip = listed(text)
+    skip = set(listed(text)) | (undecoded(body) if "\n##RS os Linux " in text else set())
     ran = [n for n, rest in re.findall(r"(?m)^test (?!result:)(\S+)(.*)$", body)
            if not rest.endswith("ignored") and "... ignored," not in rest and not (n in skip and rest.endswith("FAILED"))]
     return [f for f in (filters.group(1).split() if filters else []) if not any(f in n for n in ran)]
@@ -340,8 +351,8 @@ def report(name, text, run, want, show):
         for n in r["names"]:
             print("    FAILED " + n)
         if r["unjudged"]:
-            print("    NOT JUDGED: %d tests that also fail on ubuntu on a green develop; use @mac for them" %
-                  len(r["unjudged"]))
+            print("    NOT JUDGED: %d tests ubuntu cannot run (%d for want of a media decoder, %d on the list); use @mac"
+                  " for them" % (len(r["unjudged"]), len(r["undecoded"]), len(r["unjudged"]) - len(r["undecoded"])))
         if r["listed_passes"]:
             print("    LISTED BUT PASSED, take off scripts/ci/%s: %s" % (NOT_JUDGED.name, " ".join(r["listed_passes"])))
         for d in r["detail"][:show]:

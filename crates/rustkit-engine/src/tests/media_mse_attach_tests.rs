@@ -17,7 +17,7 @@
 //! headless media_mse_attach_tests`).
 
 use super::*;
-use crate::media_fetch_tests::serve_media;
+use crate::media_fetch_tests::{needs_decoder, serve_media};
 
 const RECEIPT: &str = include_str!("../../../../docs/diagnostics/2026-12-07/media_mse_cft148.json");
 const RIG: &str = include_str!("../../../../tools/parity_oracle/media_mse_rig.js");
@@ -118,6 +118,16 @@ impl Page {
     /// time with them. `performance.now()` is real time and says nothing about the media here;
     /// `window.__clock_ms` is the page time given so far.
     pub(crate) fn case_within(&mut self, body: &str, secs: u64) -> serde_json::Value {
+        needs_decoder();
+        self.run_case(body, secs)
+    }
+
+    /// [`Page::case`] for a body that adds no media (no `addSourceBuffer`): every build runs it.
+    pub(crate) fn case_without_decoder(&mut self, body: &str) -> serde_json::Value {
+        self.run_case(body, 60)
+    }
+
+    fn run_case(&mut self, body: &str, secs: u64) -> serde_json::Value {
         let script = format!(
             "window.__out = undefined; window.__clock_ms = 0; (async (AV) => {{ {body} }})({AV:?}).then(\
              (r) => {{ window.__out = JSON.stringify(r); }}, \
@@ -314,7 +324,7 @@ fn a_new_load_detaches_and_closes_it() {
 #[test]
 fn src_object_takes_no_media_source() {
     let mut page = Page::open();
-    let ours = page.case(
+    let ours = page.case_without_decoder(
         "const wait = (t, type, ms) => new Promise((r) => { t.addEventListener(type, () => r(true), { once: true }); setTimeout(() => r(false), ms); });
          const v = document.createElement('video'); v.muted = true; document.body.appendChild(v);
          const ms = new MediaSource();
@@ -332,7 +342,7 @@ fn src_object_takes_no_media_source() {
 #[test]
 fn a_revoked_url_fails_the_load() {
     let mut page = Page::open();
-    let ours = page.case(
+    let ours = page.case_without_decoder(
         "const wait = (t, type, ms) => new Promise((r) => { t.addEventListener(type, () => r(true), { once: true }); setTimeout(() => r(false), ms); });
          const v = document.createElement('video'); v.muted = true; document.body.appendChild(v);
          const ms = new MediaSource();
@@ -352,7 +362,7 @@ fn a_revoked_url_fails_the_load() {
 #[test]
 fn an_attached_media_source_refuses_a_second_element() {
     let mut page = Page::open();
-    let ours = page.case(
+    let ours = page.case_without_decoder(
         "const wait = (t, type, ms) => new Promise((r) => { t.addEventListener(type, () => r(true), { once: true }); setTimeout(() => r(false), ms); });
          const a = document.createElement('video'); a.muted = true; document.body.appendChild(a);
          const b = document.createElement('video'); b.muted = true; document.body.appendChild(b);
