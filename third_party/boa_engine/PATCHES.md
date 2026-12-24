@@ -75,7 +75,6 @@ on a stale index or a `## Patch` section here.
 - [parse-count](patches/parse-count.md): a read of how many parses a context has begun (`parse-count`)
 - [parseint-precision](patches/parseint-precision.md): `parseInt` of a long digit string is rounded once (`parseint-precision`)
 - [parser-binding-list-newline](patches/parser-binding-list-newline.md): `boa_parser` binding list across a newline (STR-5)
-- [private-symbols](patches/private-symbols.md): symbols no script can see (`private-symbols`)
 - [promise-mark-handled](patches/promise-mark-handled.md): a promise can be marked handled without running page code (`promise-mark-handled`)
 - [proto-transition-weak](patches/proto-transition-weak.md): a shape's prototype transitions do not keep the prototype (`proto-transition-weak`)
 - [regex-exec-result](patches/regex-exec-result.md): an exec result is built from a cached shape (`regex-exec-result`)

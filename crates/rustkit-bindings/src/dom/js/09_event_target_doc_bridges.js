@@ -1058,9 +1058,7 @@
         TOKENS = objCreate(null);
         tokCount = 0;
         var root = N.root(gen, 'document');
-        var desc = objCreate(null);
-        desc.value = slotRecord(root, 9); desc.configurable = true;
-        defineOwn(doc, SLOT, desc);
+        Object.defineProperty(doc, SLOT, { value: slotRecord(root, 9), configurable: true });
         if (typeof root === 'number') cache[root] = doc;
     };
     __rk.domReset(0);

@@ -470,11 +470,6 @@ pub(crate) fn proxy_exotic_get_own_property(
 ) -> JsResult<Option<PropertyDescriptor>> {
     context.set_not_cacheable(); // HIWAVE PATCH (ic-proto-chain)
 
-    // HIWAVE PATCH (private-symbols): a proxy has no private property and no trap hears of one.
-    if key.is_private() {
-        return Ok(None);
-    }
-
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -600,11 +595,6 @@ pub(crate) fn proxy_exotic_define_own_property(
 ) -> JsResult<bool> {
     context.set_not_cacheable(); // HIWAVE PATCH (ic-proto-chain)
 
-    // HIWAVE PATCH (private-symbols): a proxy has no private property and no trap hears of one.
-    if key.is_private() {
-        return Ok(false);
-    }
-
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -717,11 +707,6 @@ pub(crate) fn proxy_exotic_has_property(
 ) -> JsResult<bool> {
     context.set_not_cacheable(); // HIWAVE PATCH (ic-proto-chain)
 
-    // HIWAVE PATCH (private-symbols): a proxy has no private property and no trap hears of one.
-    if key.is_private() {
-        return Ok(false);
-    }
-
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -814,11 +799,6 @@ pub(crate) fn proxy_exotic_get(
     // Proxy object can't be cached.
     context.set_not_cacheable(); // HIWAVE PATCH (ic-proto-chain)
 
-    // HIWAVE PATCH (private-symbols): a proxy has no private property and no trap hears of one.
-    if key.is_private() {
-        return Ok(JsValue::undefined());
-    }
-
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -888,11 +868,6 @@ pub(crate) fn proxy_exotic_set(
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     context.set_not_cacheable(); // HIWAVE PATCH (ic-proto-chain)
-
-    // HIWAVE PATCH (private-symbols): a proxy has no private property and no trap hears of one.
-    if key.is_private() {
-        return Ok(false);
-    }
 
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
@@ -974,11 +949,6 @@ pub(crate) fn proxy_exotic_delete(
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
-    // HIWAVE PATCH (private-symbols): a proxy has no private property and no trap hears of one.
-    if key.is_private() {
-        return Ok(true);
-    }
-
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.

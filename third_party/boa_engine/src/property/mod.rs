@@ -808,12 +808,6 @@ impl From<i32> for PropertyKey {
 }
 
 impl PropertyKey {
-    /// Whether this is a private symbol (HIWAVE PATCH private-symbols).
-    #[inline]
-    pub(crate) fn is_private(&self) -> bool {
-        matches!(self, Self::Symbol(symbol) if symbol.is_private())
-    }
-
     /// `ToPropertyKey` of a Number (HIWAVE PATCH js-perf1): a whole number from 0 to 2^32 - 2
     /// (`-0` included, whose string is "0") is that array index, and any other Number keeps its
     /// canonical string (`NaN`, `1.5`, `-1`, `4294967295`, `1e+21`, ...), exactly as converting
