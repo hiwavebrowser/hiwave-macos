@@ -4902,6 +4902,13 @@ window.go = function () {\
         let url = format!("{}panic", slow_server(Duration::ZERO, "<p>fine</p>"));
         view.wry_load_url(&url).unwrap();
         assert!(wake_while(&view, Duration::from_secs(15), |v| v.content.as_ref().unwrap().failure().is_some()).is_some());
+        wake(&view);
+        // The load is over: the spinner stops and the bar keeps the address, said once.
+        assert!(!view.page_loading(), "the spinner stops");
+        let shown = view.take_chrome_updates();
+        assert_eq!((shown.loading, shown.settled, shown.url.as_deref()), (Some(false), true, Some(url.as_str())));
+        wake(&view);
+        assert_eq!(view.take_chrome_updates().loading, None, "said once");
         *view.current_url.borrow_mut() = Some("https://before.example/".into());
         wake(&view);
         assert_eq!(view.recovery.restarts.borrow().len(), RESTARTS_MAX);
