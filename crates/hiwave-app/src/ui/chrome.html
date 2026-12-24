@@ -6715,8 +6715,8 @@
         // After Back or Forward: an address bar with the focus keeps it, with
         // the page's URL selected in it (Chrome 148); otherwise the page has
         // the keyboard.
-        function keepAddressBarOrFocusPage() {
-            if (document.activeElement !== urlInput) return sendIpc('focus_page');
+        function keepAddressBarOrFocusPage(moves) {
+            if (document.activeElement !== urlInput) return sendIpc('focus_page', { moves });
             urlInputEdited = false;
             urlInput.value = urlBarPageUrl;
             urlInput.select();

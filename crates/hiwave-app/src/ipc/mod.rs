@@ -22,7 +22,9 @@ pub enum IpcMessage {
     GoBack,
     GoForward,
     Reload,
-    FocusPage,
+    FocusPage {
+        moves: u64,
+    },
     Stop,
 
     // Tab management

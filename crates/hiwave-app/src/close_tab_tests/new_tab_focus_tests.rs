@@ -13,7 +13,7 @@
 //! chrome posted.
 
 use super::App;
-use crate::address_bar::{keyboard_after_step, HistoryStep};
+use crate::address_bar::{keyboard_after_step, on_focus_page, HistoryStep};
 use crate::internal_nav_tests::RecordingContent;
 use crate::ipc::{self, IpcMessage};
 use crate::tab_shortcuts::{select_tab, TabShortcut};
@@ -272,21 +272,24 @@ fn going_to_the_start_page_leaves_the_keyboard_with_the_bar() {
     assert!(bar_focused(&app));
 }
 
-/// The messages the chrome posted since the last read, by name.
-fn posted_commands(app: &App) -> Vec<String> {
-    let json = app.chrome.read("window.__posted.splice(0).map(function (m) { return JSON.parse(m).cmd; }).join()");
-    json.split(',').filter(|c| !c.is_empty()).map(str::to_string).collect()
+/// What the `focus_page` messages say that the chrome posted since the last read.
+fn posted_focus_page(app: &App) -> Vec<u64> {
+    let js = "window.__posted.splice(0).map(function (m) { return JSON.parse(m); })\
+        .filter(function (m) { return m.cmd === 'focus_page'; }).map(function (m) { return m.moves; }).join()";
+    app.chrome.read(js).split(',').filter(|n| !n.is_empty()).map(|n| n.parse().expect("a number")).collect()
 }
 
 /// A Back, Forward or Reload of the person's own that started, as the event loop ends it (`on_step_event`): how often
 /// the page got the keyboard, the chrome's `focus_page` answered as the event loop answers it.
 fn after_step(app: &App, step: HistoryStep) -> usize {
     let content = RecordingContent::default();
-    posted_commands(app);
+    posted_focus_page(app);
     keyboard_after_step(&app.state, &content, &app.chrome, step);
     app.end_turn();
-    let asked = posted_commands(app).iter().filter(|c| *c == "focus_page").count();
-    content.keyboard_taken.get() + asked
+    for moves in posted_focus_page(app) {
+        on_focus_page(&content, moves);
+    }
+    content.keyboard_taken.get()
 }
 
 fn focus_bar_and_type(app: &App, text: &str) {
@@ -365,6 +368,21 @@ fn a_press_on_the_step_buttons_moves_no_focus() {
 
 #[test]
 fn the_app_knows_focus_page() {
-    let message = serde_json::from_str::<IpcMessage>(r#"{"cmd":"focus_page"}"#);
-    assert!(matches!(message, Ok(IpcMessage::FocusPage)), "{message:?}");
+    let message = serde_json::from_str::<IpcMessage>(r#"{"cmd":"focus_page","moves":3}"#);
+    assert!(matches!(message, Ok(IpcMessage::FocusPage { moves: 3 })), "{message:?}");
+}
+
+/// The chrome's answer can come late: a click, Cmd+L or Cmd+T in the meantime has the last word.
+#[test]
+fn a_step_answered_late_moves_nothing() {
+    let app = app_with_the_page_focused();
+    let content = RecordingContent::default();
+    posted_focus_page(&app);
+    keyboard_after_step(&app.state, &content, &app.chrome, HistoryStep::Back);
+    app.end_turn();
+    let asked = posted_focus_page(&app);
+    crate::webview_rustkit::RustKitView::headless_content(rustkit_viewhost::Bounds::new(0, 0, 80, 60)).grab_keyboard();
+    assert_eq!(asked.len(), 1);
+    on_focus_page(&content, asked[0]);
+    assert_eq!(content.keyboard_taken.get(), 0);
 }

@@ -106,7 +106,7 @@ pub(crate) fn page_takes_keyboard(content: &impl ContentWebViewOps, chrome: &imp
 
 /// The keyboard after the person's own `step`, as in Chrome 148: an open find bar closes, and the page has it. The
 /// address bar loses it to a Reload, but keeps it for Back and Forward; only the chrome's page knows whether it has
-/// it, and answers `focus_page` when not (`UserEvent::FocusPage`). The start page's address bar keeps it.
+/// it, and answers `focus_page` when not ([`on_focus_page`]). The start page's address bar keeps it.
 #[cfg(target_os = "macos")]
 pub(crate) fn keyboard_after_step(
     state: &Arc<Mutex<AppState>>,
@@ -120,8 +120,17 @@ pub(crate) fn keyboard_after_step(
         HistoryStep::Reload if on_start_page() => {}
         HistoryStep::Reload => page_takes_keyboard(content, chrome),
         HistoryStep::Back | HistoryStep::Forward => {
-            let _ = chrome.eval("keepAddressBarOrFocusPage();");
+            let _ = chrome.eval(&format!("keepAddressBarOrFocusPage({});", webview_rustkit::keyboard_moves()));
         }
+    }
+}
+
+/// `UserEvent::FocusPage`: the address bar did not have the keyboard, so the page takes it, unless the person has moved
+/// it since (`moves`, [`webview_rustkit::keyboard_moves`] when the chrome was asked).
+#[cfg(target_os = "macos")]
+pub(crate) fn on_focus_page(content: &impl ContentWebViewOps, moves: u64) {
+    if moves == webview_rustkit::keyboard_moves() {
+        content.take_keyboard();
     }
 }
 

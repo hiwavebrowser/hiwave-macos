@@ -222,7 +222,7 @@ enum UserEvent {
     GoForward,
     Reload,
     /// The chrome's page: the address bar does not have the keyboard, so the page takes it.
-    FocusPage,
+    FocusPage(u64),
     Stop,
     NewTab,
     UpdateTitle(String),
@@ -1355,8 +1355,8 @@ fn handle_chrome_ipc(
             IpcMessage::Reload => {
                 let _ = chrome_proxy.send_event(UserEvent::Reload);
             }
-            IpcMessage::FocusPage => {
-                let _ = chrome_proxy.send_event(UserEvent::FocusPage);
+            IpcMessage::FocusPage { moves } => {
+                let _ = chrome_proxy.send_event(UserEvent::FocusPage(*moves));
             }
             IpcMessage::Stop => {
                 let _ = chrome_proxy.send_event(UserEvent::Stop);
@@ -4821,7 +4821,10 @@ fn main() {
                             let _ = content_for_events.evaluate_script("location.reload();");
                         }
                     }
-                    UserEvent::FocusPage => content_for_events.take_keyboard(),
+                    #[cfg(target_os = "macos")]
+                    UserEvent::FocusPage(moves) => address_bar::on_focus_page(&*content_for_events, moves),
+                    #[cfg(not(target_os = "macos"))]
+                    UserEvent::FocusPage(_) => {}
                     UserEvent::Stop => {
                         info!("Stopping load");
                         #[cfg(target_os = "macos")]
