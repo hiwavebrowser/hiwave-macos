@@ -127,7 +127,7 @@ fn a_cross_origin_link_sheets_rules_throw_a_security_error() {
     headers.insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("text/css"));
     let now = std::time::Instant::now();
     engine.loader.cache().put(
-        rustkit_net::CacheKey::new(&far, "http://127.0.0.1", false),
+        rustkit_net::CacheKey::new(&far, "http://127.0.0.1", None),
         rustkit_net::CachedResponse {
             status: http::StatusCode::OK,
             headers,

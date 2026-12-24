@@ -1286,7 +1286,10 @@ impl ResourceLoader {
         let cors = request.headers.contains_key(http::header::ORIGIN);
         let site = request.cache_site.as_deref().filter(|_| use_cache && !cors && request.method == Method::GET);
         let cache_key = if let Some(site) = site.filter(|_| self.cache.enabled()) {
-            let key = CacheKey::new(&request.url, site, sends_cookies(&request) && client.cookie_jar().is_some());
+            // Which cookies go out is part of the key: the same URL can answer otherwise to a page that sends more.
+            let cookies = (sends_cookies(&request) && client.cookie_jar().is_some())
+                .then(|| request.cookie_site.access(&request.url, &request.method));
+            let key = CacheKey::new(&request.url, site, cookies);
             // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
             // gets the redirect, and one that vets addresses connects.
             let hit = self.cache.get(&key).filter(|hit| {
@@ -2648,6 +2651,25 @@ mod cache_partition_tests {
         for _ in 0..2 {
             assert!(!hit(&loader, Request::unprompted(url.clone())).await);
         }
+    }
+
+    /// A link from another site sends fewer cookies than an address the user types, so its answer is not the one
+    /// for the address; typed again, it is.
+    #[tokio::test]
+    async fn each_set_of_same_site_cookies_loads_for_itself() {
+        let (server, loader, url) = server().await;
+        let site = rustkit_http::fetch_site::site(&url).unwrap();
+        let load = |who: CookieSite| {
+            let mut request = Request::get(url.clone()).destination(RequestDestination::Document).cookie_site(who);
+            request.cache_site = Some(site.clone());
+            request
+        };
+        let link = || CookieSite::Navigation { from: Some(Url::parse("https://other.test/").unwrap()) };
+        assert!(!hit(&loader, load(link())).await);
+        assert!(!hit(&loader, load(CookieSite::User)).await, "the address typed after the link");
+        assert!(hit(&loader, load(CookieSite::User)).await, "typed again");
+        assert!(hit(&loader, load(link())).await, "the link again");
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
     #[tokio::test]
