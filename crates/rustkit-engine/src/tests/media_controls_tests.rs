@@ -621,6 +621,31 @@ fn the_bar_hides_while_playing_with_the_pointer_away() {
     assert!(shown(&engine, view), "paused: shown");
 }
 
+/// A bar that hid and came back is where it was (Chrome: at the bottom, as while paused), so
+/// two clicks at one place pause and play again.
+#[test]
+fn the_bar_comes_back_where_it_was() {
+    let play = "-webkit-media-controls-play-button";
+    let want = chrome_box(&states(), "paused", play);
+    let at = want.map(|b| [(b[0] + b[2] / 2.0) as f32, (b[1] + b[3] / 2.0) as f32]).unwrap();
+    let paused = |e: &mut Engine, v| script(e, v, "String(document.getElementById('m').paused)");
+    let (mut engine, view) = load(&page(&format!("{STUB}{VIDEO_480}")));
+    let got = part_box(&engine, view, play);
+    assert!(near(got, want), "at first: {got:?}, Chrome {want:?}");
+    engine.mouse_move_at_point(view, 700.0, 550.0);
+    script(&mut engine, view, "document.getElementById('m').play()");
+    pump_ms(&mut engine, view, 1500);
+    assert_eq!(part_box(&engine, view, play), None, "gone while playing");
+    engine.mouse_move_at_point(view, at[0], at[1]);
+    pump_ms(&mut engine, view, 400);
+    let got = part_box(&engine, view, play);
+    assert!(near(got, want), "back: {got:?}, Chrome {want:?}");
+    engine.click_at_point(view, at[0], at[1]);
+    assert_eq!(paused(&mut engine, view), "String(\"true\")");
+    engine.click_at_point(view, at[0], at[1]);
+    assert_eq!(paused(&mut engine, view), "String(\"false\")");
+}
+
 /// The pointer on the mute button opens the volume slider: the container widens to the
 /// left (Chrome: 116 wide), the slider 52 wide, a dark hover background behind both.
 #[test]
