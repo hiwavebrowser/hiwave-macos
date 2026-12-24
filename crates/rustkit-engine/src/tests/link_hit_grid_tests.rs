@@ -12,10 +12,18 @@ fn a_click_on_and_around_a_link_lands_as_in_chrome() {
     let pages = data["pages"].as_array().unwrap();
     for page in pages {
         engine.execute_script(view, &format!("document.body.innerHTML = {}; 0", page["body"])).expect("body");
-        let got = engine.execute_script(view, data["ask"].as_str().unwrap()).expect("ask");
-        let got = got.trim_start_matches("String(").trim_end_matches(')').trim_matches('"');
-        match (page["chrome"] == got, page["gap"].as_str()) {
-            (false, None) => wrong.push(format!("{}\n  chrome {}\n  here   {got}", page["name"], page["chrome"].as_str().unwrap())),
+        let mut say = |script: &str| {
+            let got = engine.execute_script(view, data[script].as_str().unwrap()).expect(script);
+            got.trim_start_matches("String(").trim_end_matches(')').trim_matches('"').to_string()
+        };
+        let got = say("ask");
+        match (page["chrome"] == got.as_str(), page["gap"].as_str()) {
+            (false, None) => wrong.push(format!(
+                "{}\n  chrome {}\n  here   {got}\n  {}",
+                page["name"],
+                page["chrome"].as_str().unwrap(),
+                say("rule")
+            )),
             (true, Some(why)) => right_now.push(format!("{} ({why})", page["name"])),
             _ => {}
         }

@@ -622,12 +622,18 @@ impl LayoutBox {
             && self.style.pointer_events == rustkit_css::PointerEvents::Auto
     }
 
-    /// Whether the point is on wrapped text held by this box: its own box is as wide as the block, so
-    /// it also covers what is beside its first and last lines (a link's text, the words before the
-    /// link). In an inline the space between the lines is not on the text either.
-    fn on_a_line_of(&self, text: &LayoutBox, x: f32, y: f32) -> bool {
-        let Some(lines) = text.text_line_fragments() else { return true };
-        let height = matches!(self.box_type, BoxType::Inline).then(|| self.inline_content_area().0);
+    /// Whether the point is on a line of the text held by this box. A wrapped text's own box is as wide
+    /// as the block, so it also covers what is beside its first and last lines (a link's text, the words
+    /// before the link). In a wrapped inline, or one inside it (`in_wrapped`), the space above and below
+    /// the letters is not on the text either.
+    fn on_a_line_of(&self, text: &LayoutBox, x: f32, y: f32, in_wrapped: bool) -> bool {
+        let inline = matches!(self.box_type, BoxType::Inline);
+        let lines = match text.text_line_fragments() {
+            Some(lines) => lines,
+            None if inline && (in_wrapped || self.wrapped_inline_pieces().is_some()) => vec![text.dimensions.content],
+            None => return true,
+        };
+        let height = inline.then(|| self.inline_content_area().0);
         lines.iter().any(|line| height.map_or(*line, |h| centred_in(line, h)).contains(x, y))
     }
 
@@ -704,7 +710,7 @@ impl LayoutBox {
         let mut lines: Vec<(Rect, Held)> = Vec::new();
         for item in held {
             match lines.last_mut() {
-                Some((line, by)) if on_one_line(line, &item.0) => {
+                Some((line, by)) if on_one_line(&by.0, &item.0) => {
                     *line = union_reach(Some(*line), Some(item.0)).unwrap_or(*line);
                     if says(item.1) > says(by.1) {
                         *by = item;
@@ -713,20 +719,17 @@ impl LayoutBox {
                 _ => lines.push((item.0, item)),
             }
         }
-        let own = self.dimensions.content;
-        let own_is_first = on_one_line(&own, &lines.first()?.0);
-        if lines.len() == 1 && own_is_first {
+        if lines.is_empty() || (lines.len() == 1 && on_one_line(&self.dimensions.content, &lines[0].1 .0)) {
             return None;
         }
         let height = self.inline_content_area().0;
         let (padding, border, last) = (&self.dimensions.padding, &self.dimensions.border, lines.len() - 1);
         let (left, right) = (padding.left + border.left, padding.right + border.right);
         let piece = |(i, (line, by)): (usize, &(Rect, Held))| {
-            let top = if i == 0 && own_is_first { own.y } else { self.content_area_top_beside(by) };
             let (before, after) = (if i == 0 { left } else { 0.0 }, if i == last { right } else { 0.0 });
             Rect {
                 x: line.x - before,
-                y: top - padding.top - border.top,
+                y: self.content_area_top_beside(by) - padding.top - border.top,
                 width: line.width + before + after,
                 height: height + padding.vertical() + border.vertical(),
             }
@@ -973,11 +976,12 @@ impl LayoutBox {
         skip_held_fixed: bool,
         clipped: (bool, bool, bool),
     ) -> Option<HitTestResult> {
-        self.hit_test_in(x, y, escaped, depth, skip_held_fixed, clipped, (true, false))
+        self.hit_test_in(x, y, escaped, depth, skip_held_fixed, clipped, (true, false), false)
     }
 
     /// `hit_test_internal` with this box's place in the stacking order (`stack_entries`'s `lifts` and
-    /// `reached`): children are tested in the painter's order, topmost first.
+    /// `reached`): children are tested in the painter's order, topmost first. `in_wrapped`: it is in an
+    /// inline that is on more than one line.
     #[allow(clippy::too_many_arguments)]
     fn hit_test_in(
         &self,
@@ -988,6 +992,7 @@ impl LayoutBox {
         skip_held_fixed: bool,
         clipped: (bool, bool, bool),
         stacking: (bool, bool),
+        in_wrapped: bool,
     ) -> Option<HitTestResult> {
         // A transformed box and its descendants are drawn moved
         // (`PushTransform`): the point is taken back to where they are
@@ -1088,7 +1093,7 @@ impl LayoutBox {
             {
                 continue;
             }
-            if matches!(child.box_type, BoxType::Text(_)) && !self.on_a_line_of(child, child_x, child_y) {
+            if matches!(child.box_type, BoxType::Text(_)) && !self.on_a_line_of(child, child_x, child_y, in_wrapped) {
                 continue;
             }
             let child_clipped = match child.position {
@@ -1099,9 +1104,11 @@ impl LayoutBox {
             };
             let child_depth = depth + 1 + entry.via_len;
             let stacking = entry.child_flags(passes_lift);
-            if let Some(mut result) =
-                child.hit_test_in(child_x, child_y, child_escaped, child_depth, skip_held_fixed, child_clipped, stacking)
-            {
+            let in_wrapped = matches!((&self.box_type, &child.box_type), (BoxType::Inline, BoxType::Inline))
+                && (in_wrapped || self.wrapped_inline_pieces().is_some());
+            if let Some(mut result) = child.hit_test_in(
+                child_x, child_y, child_escaped, child_depth, skip_held_fixed, child_clipped, stacking, in_wrapped,
+            ) {
                 // A box taken in from inside a child: the boxes between are its ancestors too.
                 let mut below = child;
                 let mut up = order.nodes[e.node as usize].0;

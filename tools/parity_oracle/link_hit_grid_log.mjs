@@ -74,6 +74,78 @@ const ask = `(function () {
   return rows.map(function (r) { return (r[0] > 1 ? r[0] + '*' : '') + r[1]; }).join(' ');
 })()`;
 
+// The same points by where the letters and boxes are drawn, wherever that is: an inline is hit on one piece per
+// line, from the first to the last thing it holds there with their margins, as high as its font, with its
+// padding and border; one on a single line on its own rect. Answers `chrome` differs from: none in Chrome.
+const rule = `(function () {
+  var rects = [], unsure = [], p = document.getElementById('p'), rtl = p.dir === 'rtl' && document.querySelector('#a[style],#s');
+  var css = function (e) { return getComputedStyle(e); }, px = function (v) { return parseFloat(v) || 0; };
+  var box = function (e) { var r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
+  var edge = function (c, side) { return px(c['margin' + side]) + px(c['border' + side + 'Width']) + px(c['padding' + side]); };
+  var out = function (e, c) { return c.cssFloat !== 'none' || c.position === 'absolute'; };
+  function held(e, list) {
+    for (var n = e.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 3) {
+        for (var k = 0, size = px(css(e).fontSize); k < n.data.length; k++) {
+          if (n.data[k] !== 'x') continue;
+          var range = document.createRange(); range.setStart(n, k); range.setEnd(n, k + 1);
+          var q = range.getClientRects()[0];
+          if (q && q.width > 0) list.push({ l: q.left, r: q.right, base: (q.top + q.bottom) / 2 + size * 0.3, text: true });
+        }
+      } else if (n.nodeType === 1 && n.tagName !== 'BR') {
+        var c = css(n), from = list.length;
+        if (out(n, c)) continue;
+        if (c.display === 'inline' && n.tagName !== 'IMG') held(n, list);
+        if (list.length > from) {
+          list[from].l -= edge(c, 'Left'); list[list.length - 1].r += edge(c, 'Right');
+        } else {
+          var b = box(n);
+          if (b.r > b.l) list.push({ l: b.l - px(c.marginLeft) - px(c.left), r: b.r + px(c.marginRight) - px(c.left), base: b.b + px(c.marginBottom) - px(c.top) });
+        }
+      }
+    }
+    return list;
+  }
+  function pieces(e) {
+    var c = css(e), size = px(c.fontSize), lines = [], line;
+    if (c.display !== 'inline') return [box(e)];
+    held(e, []).forEach(function (h) {
+      var beside = line && (Math.abs(h.l - line.r) < 10.6 || Math.abs(line.l - h.r) < 10.6);
+      if (!beside || (h.text && line.text && Math.abs(h.base - line.base) > 1)) lines.push(line = { l: h.l, r: h.r, base: h.base, text: h.text });
+      else {
+        line.l = Math.min(line.l, h.l); line.r = Math.max(line.r, h.r);
+        if (h.text && !line.text) { line.base = h.base; line.text = true; }
+      }
+    });
+    if (!lines.length) return [box(e)];
+    var before = edge(c, 'Left') - px(c.marginLeft), after = edge(c, 'Right') - px(c.marginRight);
+    lines[0].l -= before; lines[lines.length - 1].r += after;
+    if (rtl) lines.forEach(function (l) { unsure.push([l.l, l.r, before + after + 20, l.base]); });
+    return lines.map(function (l) {
+      var t = l.base - size * 0.8;
+      return { l: l.l, r: l.r, t: t - px(c.paddingTop) - px(c.borderTopWidth), b: t + size + px(c.paddingBottom) + px(c.borderBottomWidth) };
+    });
+  }
+  ['i', 's', 'a', 'p'].forEach(function (id) {
+    var e = document.getElementById(id);
+    if (e) (id === 'i' || id === 'p' ? [box(e)] : pieces(e)).forEach(function (r) { r.id = id; rects.push(r); });
+  });
+  var q = box(p), wrong = [], x, y;
+  for (y = q.t - 13.75; y < q.b + 15; y += 2.5) for (x = q.l - 7.5; x <= q.l + 210; x += 5) {
+    var e = document.elementFromPoint(x, y); e = e && e.closest('[id]'); e = e ? e.id : '.';
+    if (unsure.some(function (u) { return Math.abs(y - u[3]) < 25 && (Math.abs(x - u[0]) < u[2] || Math.abs(x - u[1]) < u[2]); })) continue;
+    // Within a pixel of an edge either side will do: Chrome snaps edges to whole pixels.
+    var at = function (dx, dy) {
+      var r = rects.filter(function (r) { return r.l <= x + dx && x + dx < r.r && r.t <= y + dy && y + dy < r.b; })[0];
+      return r ? r.id : '.';
+    };
+    var by = at(0, 0);
+    if ([[0, 1], [0, -1], [1, 0], [-1, 0]].some(function (d) { return at(d[0], d[1]) === e; })) by = e;
+    if (by !== e) wrong.push((x - q.l) + ',' + (y - q.t) + ' ' + by + '>' + e);
+  }
+  return wrong.length + ' not where it is drawn' + (wrong.length ? ': ' + wrong.slice(0, 12).join('; ') : '');
+})()`;
+
 const browser = await chromium.launch({ ...getDeterministicLaunchOptions(), executablePath: getPinnedExecutablePath() });
 if (browser.version() !== '148.0.7778.216') throw new Error(browser.version());
 const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
@@ -86,8 +158,10 @@ for (const p of pages) {
     await Promise.all([...document.images].map((i) => i.decode()));
   }, p.body);
   p.chrome = await page.evaluate(ask);
+  const drawn = await page.evaluate(rule);
+  if (!drawn.startsWith('0 ')) console.log(p.name, '|', drawn);
 }
 await browser.close();
 const out = here('link_hit_grid.json');
-writeFileSync(out, JSON.stringify({ chrome: '148.0.7778.216', css, ask, pages }, null, 1) + '\n');
+writeFileSync(out, JSON.stringify({ chrome: '148.0.7778.216', css, ask, rule, pages }, null, 1) + '\n');
 console.log(pages.length, 'pages');
