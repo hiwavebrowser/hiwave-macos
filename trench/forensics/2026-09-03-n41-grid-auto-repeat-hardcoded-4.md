@@ -80,6 +80,8 @@ probe on the running binary is cheaper than a second reading.
 
 ## Receipts
 
+The `scratch_n41/` files named in this note are no longer in the tree: `git show 0e9494943:scratch_n41/<file>`.
+
 - `parity-tests/repro/grid-auto-fit-minmax.html` (five grids, 622px, with
   gap / with column-gap+row-gap / auto-fill / no gap / two items):
   after fix 1+2, three 199.33px columns at x = 20 / 231.3 / 442.7 in every

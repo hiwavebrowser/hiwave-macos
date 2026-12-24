@@ -1,0 +1,33 @@
+{
+ "chrome": "148.0.7778.216",
+ "log": [
+  "ran plain",
+  "captured plain",
+  "load plain current=null bubbles=false",
+  "ran throws",
+  "window Uncaught Error: thrown",
+  "load throws current=null bubbles=false",
+  "window Uncaught SyntaxError: Unexpected token '='",
+  "load syntax current=null bubbles=false",
+  "error missing current=null bubbles=false",
+  "ran inline",
+  "ran listener",
+  "error empty current=null bubbles=false",
+  "error unparseable current=null bubbles=false",
+  "interactive",
+  "ran defer",
+  "load defer current=null bubbles=false",
+  "ran module",
+  "load module current=null bubbles=false",
+  "error missingdefer current=null bubbles=false",
+  "ran defer2",
+  "load deferred2 current=null bubbles=false",
+  "DOMContentLoaded",
+  "complete",
+  "window load"
+ ],
+ "asyncLog": [
+  "ran async",
+  "load async current=null bubbles=false"
+ ]
+}

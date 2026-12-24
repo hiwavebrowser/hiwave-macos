@@ -185,10 +185,14 @@ impl ContentThread {
                 "stack of {stack_bytes} bytes is below the 16 KiB minimum"
             )));
         }
+        #[cfg(test)]
+        let idle_wait = crate::page_protocol::IDLE_WAIT.get();
         let join = std::thread::Builder::new()
             .name("page".into())
             .stack_size(stack_bytes)
             .spawn(move || {
+                #[cfg(test)]
+                crate::page_protocol::IDLE_WAIT.set(idle_wait);
                 // Half the stack is the native-recursion budget (JSON, parser, proxy chains).
                 rustkit_js::set_thread_native_stack_budget(Some(stack_bytes / 2));
                 let built = (|| -> Result<(), String> {
@@ -577,6 +581,27 @@ mod tests {
         let owner = page.page_thread().expect("boot");
         assert_ne!(owner, caller, "the page ran on the caller");
         let _ = page.poll();
+    }
+
+    /// CH3.A9: a command ends the page thread's idle wait; it does not lie there until the page's next
+    /// timer. The wait is an hour here, so an answer says that the command ended it, however slow the
+    /// machine is. Each is sent as the last is answered, when the thread goes idle.
+    #[test]
+    fn a_command_ends_the_threads_idle_wait() {
+        crate::page_protocol::IDLE_WAIT.set(Some(Duration::from_secs(3_600)));
+        let page = page();
+        crate::page_protocol::IDLE_WAIT.set(None);
+        let mut loaded = page.load_html("<p>x</p>");
+        let loaded = wait_recv(&mut loaded, Duration::from_secs(60));
+        assert!(loaded.expect("the load waited for the idle wait to end").is_ok());
+        for n in 0..10 {
+            let mut answer = page.eval(&format!("'answer {n}'"));
+            let answer = wait_recv(&mut answer, Duration::from_secs(60));
+            let answer = answer.unwrap_or_else(|| panic!("command {n} waited for the idle wait to end")).expect("eval");
+            assert!(answer.contains(&format!("answer {n}")), "{answer}");
+            // Past the turn after the answer: the thread waits now.
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
@@ -1100,6 +1125,26 @@ mod tests {
             Some(shown_url.as_str()),
             "the window was left showing the failed URL: {events:?}"
         );
+    }
+
+    #[test]
+    fn a_failed_navigation_names_no_url_but_the_shown_documents() {
+        let page = page();
+        let shown = Url::parse("data:text/html,<p id=t>shown</p>").unwrap();
+        let first = page.navigate(shown.clone());
+        wait_complete(&page, first);
+        let port = serve_empty("HTTP/1.1 500 Internal Server Error");
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        let events = events_until_failed(&page, nav_id, Duration::from_secs(20));
+        let named: Vec<&Url> = events
+            .iter()
+            .filter_map(|e| match e {
+                PageEvent::Url { url, nav_id: n } if *n == nav_id => Some(url),
+                _ => None,
+            })
+            .collect();
+        assert!(!named.is_empty() && named.iter().all(|url| **url == shown), "{named:?}");
+        assert_eq!(failed_count(&events), 1, "{events:?}");
     }
 
     /// A local server answering every request with `head` and an empty body.
@@ -1682,6 +1727,102 @@ mod tests {
         newer_doc.scroll_offset.1 = 0.0;
         window.reconcile(&mut newer_doc);
         assert_eq!(newer_doc.scroll_offset.1, 0.0);
+    }
+
+    /// Marks 16 ms apart, whatever this machine takes between them: a real gap over
+    /// `WHEEL_GESTURE_HOLD` would end the gesture.
+    fn wheel_clock() -> impl FnMut() -> Option<crate::InputMark> {
+        let origin = Instant::now();
+        let mut seq = 0;
+        move || {
+            seq += 1;
+            let at = origin + Duration::from_millis(16 * seq);
+            Some(crate::InputMark { at, seq, kind: crate::InputClass::Wheel })
+        }
+    }
+
+    /// A page whose handlers take as long as the steps are apart (github.com) always has a newer
+    /// step to answer. The window takes the gesture over once the page has let one step of it
+    /// scroll, from where the steps still queued will leave the page.
+    #[test]
+    fn the_window_takes_over_from_a_page_that_is_steps_behind() {
+        let (page, mut frame) = window_page(
+            "<script>var heard=0; addEventListener('wheel',e=>heard+=e.deltaY,{passive:false})</script>"
+        );
+        let mut window = crate::WindowScroll::default();
+        let mut at = wheel_clock();
+        let first = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), true, at());
+        let second = window.step(&mut frame, (10.0, 10.0), (0.0, -30.0), false, at());
+        let third = window.step(&mut frame, (10.0, 10.0), (0.0, -40.0), false, at());
+        assert!(!first.moved() && !second.moved() && !third.moved(), "nothing answered yet");
+        send_step(&page, first, -20.0, true);
+        let mut answered = next_scroll_frame(&page, 20.0);
+        window.reconcile(&mut answered);
+        // The second and third are still on their way to the page.
+        let fourth = window.step(&mut answered, (10.0, 10.0), (0.0, -50.0), false, at());
+        assert!(fourth.moved(), "the page let the gesture scroll");
+        assert_eq!(answered.scroll_offset.1, 140.0);
+        send_step(&page, second, -30.0, false);
+        let mut late = next_scroll_frame(&page, 50.0);
+        window.reconcile(&mut late);
+        assert_eq!(late.scroll_offset.1, 140.0, "an older answer does not pull the window back");
+        send_step(&page, third, -40.0, false);
+        send_step(&page, fourth, -50.0, false);
+        next_scroll_frame(&page, 140.0);
+        let mut probe = page.eval("[scrollY, heard].join(',')");
+        let seen = wait_recv(&mut probe, Duration::from_secs(5)).unwrap().unwrap();
+        assert!(seen.contains("140,140"), "{seen}");
+    }
+
+    /// A swipe goes on past the end of the page and the page grows under it, as a feed that loads
+    /// more does: the next step moves by its own delta, not by all that was swiped at the end.
+    #[test]
+    fn steps_past_the_end_are_not_made_up_for_when_the_page_grows() {
+        let (page, mut frame) = window_page("");
+        let mut window = crate::WindowScroll::default();
+        let mut at = wheel_clock();
+        let end = frame.max_scroll_offset.1;
+        let first = window.step(&mut frame, (10.0, 10.0), (0.0, -end), true, at());
+        send_step(&page, first, -end, true);
+        let mut frame = next_scroll_frame(&page, end);
+        window.reconcile(&mut frame);
+        for i in 0..5 {
+            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), false, at());
+            assert!(!step.moved(), "step {i} is at the end");
+            send_step(&page, step, -50.0, false);
+        }
+        let mut grown = page.eval("document.body.style.height = '8000px'");
+        assert!(wait_recv(&mut grown, Duration::from_secs(5)).unwrap().is_ok());
+        while frame.max_scroll_offset.1 <= end {
+            frame = next_scroll_frame(&page, end);
+        }
+        window.reconcile(&mut frame);
+        window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), false, at());
+        assert_eq!(frame.scroll_offset.1, end + 50.0);
+    }
+
+    /// A page that cancels the gesture's first step keeps the gesture: nothing scrolled, so there is
+    /// no answer to take over from, however many steps follow.
+    #[test]
+    fn the_window_does_not_take_a_gesture_the_page_cancelled() {
+        let (page, mut frame) = window_page(
+            "<script>addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>"
+        );
+        let mut window = crate::WindowScroll::default();
+        let mut at = wheel_clock();
+        for i in 0..4 {
+            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), i == 0, at());
+            assert!(!step.moved(), "step {i}");
+            send_step(&page, step, -20.0, i == 0);
+            let mut probe = page.eval("String(scrollY)");
+            assert_eq!(wait_recv(&mut probe, Duration::from_secs(5)).unwrap().unwrap(), "String(\"0\")");
+            for event in page.poll() {
+                if let PageEvent::Commit(commit) = event {
+                    frame = commit;
+                    window.reconcile(&mut frame);
+                }
+            }
+        }
     }
 
     #[test]
@@ -2693,6 +2834,32 @@ mod tests {
         assert!((canvas[1] - 34.0 / 255.0).abs() < 0.02, "{canvas:?}");
         assert!((canvas[2] - 51.0 / 255.0).abs() < 0.02, "{canvas:?}");
         assert!((canvas[3] - 1.0).abs() < 0.02, "{canvas:?}");
+    }
+
+    /// No frame between two dark pages is white: the window clears to the
+    /// commit's canvas colour before the page's list is drawn over it.
+    #[test]
+    fn no_frame_from_one_dark_page_to_the_next_has_a_white_canvas() {
+        let page = page();
+        let dark = "<!doctype html><style>html{background:#112233}body{color:#eee}</style><body><p>x</p>";
+        let mut frames = Vec::new();
+        for _ in 0..2 {
+            let mut loaded = page.load_html(dark);
+            assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+            let events = poll_until(&page, Duration::from_secs(5), |events| {
+                events.iter().any(|event| matches!(event, PageEvent::Commit(_)))
+            });
+            frames.extend(events.iter().filter_map(|event| match event {
+                PageEvent::Commit(commit) => Some((commit.list.is_some(), commit.canvas)),
+                _ => None,
+            }));
+        }
+        assert!(frames.len() >= 2, "{frames:?}");
+        // The blank view before any page is the only white one.
+        let first = frames.iter().position(|(list, _)| *list).expect("a painted frame");
+        for (_, canvas) in &frames[first..] {
+            assert!(canvas[0] < 0.1 && canvas[1] < 0.2 && canvas[2] < 0.3, "{frames:?}");
+        }
     }
 
     /// The panel's network read, through the routing the window uses.

@@ -1,5 +1,22 @@
 use super::*;
 
+/// `line-height`, `letter-spacing` and `word-spacing` in `em` or a percentage
+/// compute to pixels in the element's own font, and are inherited as those.
+/// Run once the font size is in pixels.
+pub(crate) fn absolutize_text_lengths(style: &mut ComputedStyle) {
+    let rustkit_css::Length::Px(font) = style.font_size else {
+        return;
+    };
+    if let rustkit_css::LineHeight::Relative { em, px } = style.line_height {
+        style.line_height = rustkit_css::LineHeight::Px((em * font + px).max(0.0));
+    }
+    for spacing in [&mut style.letter_spacing, &mut style.word_spacing] {
+        if let rustkit_css::Length::Em(em) = *spacing {
+            *spacing = rustkit_css::Length::Px(em * font);
+        }
+    }
+}
+
 impl layout_ctx::LayoutCtx {
     /// The computed-value step after the cascade, shared by the build and
     /// `note_hidden_subtree_styles`: font sizes absolutize against the
@@ -71,18 +88,16 @@ impl layout_ctx::LayoutCtx {
         // multiplier while Chrome inherits the 1.5 factor. The vertical drift shifted every
         // block below the first heading.
         //
-        // The UA defaults in `compute_style_for_element` never set `line_height`, so a value
-        // of `Normal` here reliably means "not specified by UA or author": inherit the
-        // parent's computed value. `Number` inherits as a factor (re-resolved against this
-        // element's own font-size); `Px` inherits as the absolute length — both match CSS
-        // 2.1 §10.8 computed-value inheritance.
+        // The UA defaults never set `line_height`, so `Normal` that nothing
+        // declared inherits the parent's computed value: a `Number` as the
+        // factor, a `Px` as the length (CSS 2.1 §10.8.1). A declared
+        // `line-height: normal` (also `font: 12px Arial`) stays normal.
         if let Some(parent) = parent_style {
-            if matches!(style.line_height, rustkit_css::LineHeight::Normal)
-                && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
-            {
+            if matches!(style.line_height, rustkit_css::LineHeight::Normal) && !style.line_height_declared {
                 style.line_height = parent.line_height;
             }
         }
+        absolutize_text_lengths(style);
     }
 
     /// Compute a basic style for an element based on its tag and attributes.
@@ -151,6 +166,7 @@ impl layout_ctx::LayoutCtx {
             style.font_style = parent.font_style;
             style.font_stretch = parent.font_stretch;
             style.color = parent.color;
+            style.webkit_text_fill_color = parent.webkit_text_fill_color;
             style.letter_spacing = parent.letter_spacing.clone();
             style.word_spacing = parent.word_spacing.clone();
             style.text_align = parent.text_align;
@@ -186,7 +202,8 @@ impl layout_ctx::LayoutCtx {
             }
             "body" => {
                 style.display = rustkit_css::Display::Block;
-                style.background_color = rustkit_css::Color::WHITE;
+                // No background: the canvas is what is white (`FrameCommit::canvas`),
+                // and a body that paints white hides the one `html` gives it.
                 style.margin_top = rustkit_css::Length::Px(8.0);
                 style.margin_right = rustkit_css::Length::Px(8.0);
                 style.margin_bottom = rustkit_css::Length::Px(8.0);
@@ -269,10 +286,11 @@ impl layout_ctx::LayoutCtx {
             // Links
             "a" => {
                 style.display = rustkit_css::Display::Inline;
-                style.color = rustkit_css::Color::new(0, 0, 238, 1.0); // #0000EE
-                style.text_decoration_line = rustkit_css::TextDecorationLine::UNDERLINE;
-                // Chromium's UA sheet: `a:-webkit-any-link { cursor: pointer }`.
+                // Chromium's UA sheet styles `a:-webkit-any-link`, not `a`: an
+                // `<a>` with no `href` is no link and looks like a `<span>`.
                 if attributes.contains_key("href") {
+                    style.color = rustkit_css::Color::new(0, 0, 238, 1.0); // #0000EE
+                    style.text_decoration_line = rustkit_css::TextDecorationLine::UNDERLINE;
                     style.cursor = rustkit_css::Cursor::Pointer;
                 }
             }
@@ -1545,6 +1563,7 @@ impl Engine {
                 style.background_longhands.apply(&mut style.background_layers);
             }
             "color" => style.color = parent.color,
+            "-webkit-text-fill-color" => style.webkit_text_fill_color = parent.webkit_text_fill_color,
             "opacity" => style.opacity = parent.opacity,
             "font-family" => style.font_family = parent.font_family.clone(),
             "font-size" => {
@@ -1644,6 +1663,10 @@ impl Engine {
                 style.outline.style = parent.outline.style;
                 style.outline.width = parent.outline.width.clone();
                 style.outline.color = parent.outline.color;
+            }
+            "flex-flow" => {
+                style.flex_direction = parent.flex_direction;
+                style.flex_wrap = parent.flex_wrap;
             }
             "outline-style" => style.outline.style = parent.outline.style,
             "outline-width" => style.outline.width = parent.outline.width.clone(),

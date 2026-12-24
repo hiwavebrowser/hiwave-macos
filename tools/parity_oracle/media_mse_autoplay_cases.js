@@ -1,0 +1,106 @@
+// `autoplay` on a <video> attached to a MediaSource. media_mse_autoplay_log.mjs runs these in the pinned
+// Chrome and rustkit-engine's media_mse_autoplay_tests in the engine, after media_mse_rig.js.
+window.AUTOPLAY_CASES = (() => {
+  const AV = 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"';
+  const fill = async (r) => {
+    await r.append(0, '/av/init.mp4');
+    for (const s of ['seg1', 'seg2', 'seg3']) await r.append(0, `/av/${s}.m4s`);
+  };
+  const end = async (r) => {
+    await sleep(700);
+    const v = r.v, t = v.currentTime;
+    await sleep(300);
+    const kinds = r.log.filter((l) => /^v:(play|playing|pause|canplay|canplaythrough|loadeddata):/.test(l)).map((l) => l.split(':')[1]);
+    return { kinds, paused: v.paused, rs: v.readyState, moved: v.currentTime > t && t > 0, gesture: navigator.userActivation ? navigator.userActivation.hasBeenActive : null };
+  };
+  const run = async (muted, when) => {
+    const r = new Rig();
+    window.__rig = r;
+    r.v.muted = muted;
+    if (when === 'before') r.v.autoplay = true;
+    await r.open();
+    r.add(AV);
+    if (when === 'attached') r.v.autoplay = true;
+    await fill(r);
+    if (when === 'ready') {
+      await sleep(400);
+      r.v.autoplay = true;
+      await sleep(200);
+    }
+    if (when === 'ready_play') {
+      await sleep(400);
+      const played = await r.v.play().then(() => 'ok', (e) => e.name);
+      return { played, ...(await end(r)) };
+    }
+    return end(r);
+  };
+  return {
+    muted: () => run(true, 'before'),
+    muted_set_when_attached: () => run(true, 'attached'),
+    muted_set_when_ready: () => run(true, 'ready'),
+    sound: () => run(false, 'before'),
+    sound_play: () => run(false, 'ready_play'),
+    paused_by_script: async () => {
+      const r = new Rig();
+      r.v.muted = true;
+      r.v.autoplay = true;
+      await r.open();
+      r.add(AV);
+      await r.append(0, '/av/init.mp4');
+      r.v.pause();
+      for (const s of ['seg1', 'seg2', 'seg3']) await r.append(0, `/av/${s}.m4s`);
+      return end(r);
+    },
+    // A new element's pause() before it has a source.
+    paused_before_the_source: async () => {
+      const r = new Rig();
+      r.v.muted = true;
+      r.v.autoplay = true;
+      r.v.pause();
+      await r.open();
+      r.add(AV);
+      await fill(r);
+      return end(r);
+    },
+    // As a live stream starts: the data is not at 0, and a seek reaches it.
+    seek_to_the_data: async () => {
+      const r = new Rig();
+      r.v.muted = true;
+      r.v.autoplay = true;
+      await r.open();
+      r.add(AV);
+      await r.append(0, '/av/init.mp4');
+      for (const s of ['seg2', 'seg3']) await r.append(0, `/av/${s}.m4s`);
+      await sleep(100);
+      r.v.currentTime = 1.2;
+      return end(r);
+    },
+    // Started by play() before its data, played to its end, then a seek back: it stays paused.
+    ended_then_seek: async () => {
+      const r = new Rig();
+      r.v.muted = true;
+      r.v.autoplay = true;
+      await r.open();
+      r.add(AV);
+      r.v.play().catch(() => {});
+      await fill(r);
+      r.ms.endOfStream();
+      const ended = await r.until('ended', 6000);
+      r.v.currentTime = 0.3;
+      return { ended, ...(await end(r)) };
+    },
+    // Run from a click.
+    sound_after_a_gesture: () => run(false, 'before'),
+    // The same with a file: `file` is its address.
+    file_paused_before_the_source: async (file) => {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.autoplay = true;
+      v.pause();
+      v.src = file;
+      document.body.append(v);
+      await sleep(1000);
+      return { paused: v.paused, rs: v.readyState, moved: v.currentTime > 0, gesture: navigator.userActivation.hasBeenActive };
+    },
+  };
+})();

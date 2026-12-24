@@ -156,3 +156,11 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("ok")
+
+
+def test_a_chrome_replay_that_reached_for_the_network_says_so_in_its_row():
+    leak = "stay_offline: the replay reached for the network: UDP to 192.0.2.1:3478"
+    assert run.chrome_why({"pass": None, "error": leak}) == leak
+    assert run.chrome_why({"pass": None, "error": "TimeoutError: page.goto"}) == "error"
+    assert run.chrome_why({"pass": None}) == "check did not run"
+    assert run.chrome_why({"pass": False}) is None

@@ -1,10 +1,10 @@
 use super::controls::{control_checked, control_indeterminate, control_record, control_value, form_submit};
 use super::dirty_reach::{layer_reads, log_tree, mutate_reach, node_label, trace_dirty};
 use super::host::{DomHost, SharedDomHost};
-use super::mutate::{dom_write, mutate, mutate_records, note_mutation};
+use super::mutate::{attr_name, dom_write, mutate, mutate_records, note_mutation};
 use super::node_info::{box_hit, id_list, node_id, node_info, number_arg, string_arg, text_offsets, NodeHandle};
 use super::query::{first_with_id, has_id_like, is_connected, named_lookup, query_id_anchor, query_walk};
-use super::serialize::{is_descendant, is_html_element};
+use super::serialize::is_descendant;
 use super::types::{scrolling_chain_ids, CssAnimationControl, StyleScope};
 use super::{node_apis, shadow, wrappers_js};
 use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
@@ -828,13 +828,7 @@ pub(crate) fn install(
         let (Some(node), Some(name)) = (host.node(args), string_arg(args, 2)) else {
             return JsValue::Null;
         };
-        // HTML attribute names are matched ASCII-lowercased.
-        let name = if is_html_element(&node) {
-            name.to_ascii_lowercase()
-        } else {
-            name.to_string()
-        };
-        node.get_attribute(&name)
+        node.get_attribute(&attr_name(&host, &node, name))
             .map_or(JsValue::Null, |v| JsValue::String(v.to_string()))
     })?;
 
@@ -990,6 +984,23 @@ pub(crate) fn install(
         }),
     )?;
 
+    // `user_edited(gen, id)`: whether the user, not script or the markup, last changed the control's value.
+    reg.with_host("__rustkit_dom_user_edited", 2, |h, args| {
+        let host = h.borrow();
+        JsValue::Boolean(host.node(args).is_some_and(|node| host.user_edited.contains(&node.id.raw())))
+    })?;
+
+    // `report_validity(gen, id, message, hint)`: the control shows its validation message.
+    reg.with_host("__rustkit_dom_report_validity", 4, |h, args| {
+        let mut host = h.borrow_mut();
+        let node = host.node(args).map(|node| node.id.raw());
+        if let (Some(node), Some(message)) = (node, string_arg(args, 2)) {
+            let hint = string_arg(args, 3).unwrap_or_default().to_string();
+            host.validity_report = Some(crate::ValidityReport { node, message: message.to_string(), hint });
+        }
+        JsValue::Null
+    })?;
+
     // `stop()`: window.stop(). Nothing is loading here; the engine takes the flag.
     reg.with_host("__rustkit_dom_stop", 0, |h, _| {
         h.borrow_mut().stop_script_navigations();
@@ -1026,14 +1037,14 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `inserted_script(id, url, in_order, crossorigin)`: script inserted this element
+    // `inserted_script(id, url, in_order, crossorigin, integrity)`: script inserted this element
     // with this absolute `src`; `in_order` when it is not async (it runs
-    // after the in-order scripts inserted before it); its `crossorigin` attribute or null.
+    // after the in-order scripts inserted before it); its `crossorigin` and `integrity` attributes or null.
     // Nothing is fetched here; the engine takes the queue, with where the page inserted it.
     let h = reg.host.clone();
     reg.runtime.register_host_function_with_caller(
         "__rustkit_dom_inserted_script",
-        4,
+        5,
         Box::new(move |args, caller| {
             if let (Some(JsValue::Number(id)), Some(JsValue::String(url))) = (args.first(), args.get(1)) {
                 let in_order = matches!(args.get(2), Some(JsValue::Boolean(true)));
@@ -1046,16 +1057,17 @@ pub(crate) fn install(
                         in_order,
                         inserted_by: caller,
                         inserted_at: std::time::Instant::now(),
-                        crossorigin: match args.get(3) {
-                            Some(JsValue::String(value)) => Some(value.clone()),
-                            _ => None,
-                        },
+                        crossorigin: string_arg(args, 3).map(str::to_string),
+                        integrity: string_arg(args, 4).map(str::to_string),
                     });
                 }
             }
             JsValue::Null
         }),
     )?;
+
+    // `module_script(url, integrity)`: what to `import()` for an inserted module script's `src`.
+    reg.runtime.register_module_script_function("__rustkit_dom_module_script")?;
 
     // `set_adopted(gen, id, json)`: CSS text of `node`'s adoptedStyleSheets,
     // a JSON array of strings in array order. An empty string is a disabled

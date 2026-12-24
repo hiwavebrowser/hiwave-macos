@@ -17,7 +17,7 @@ Full shas, licences and build notes are in `pins.json`.
 
 - `pins.json`: repository, ref, sha and licence note per suite.
 - `fetch.sh`: checks the suites out at those shas into `$STRESS_SUITES`
-  (default `~/zg-measure/stress-suites`). The only network use here. The
+  (no default: every tool here stops without it). The only network use here. The
   suites are never committed to this repository. None needs a build step:
   Speedometer commits every workload's `dist/`.
 - `run.py`: one run of one suite on one binary; writes one JSON record.
@@ -183,7 +183,7 @@ until the setting is fixed. Each such run is logged, and the gate job prints
 
 ## The run record
 
-One JSON file per run in `--out` (default `~/zg-measure/stress-runs`):
+One JSON file per run in `--out` (default `stress-runs` beside `$STRESS_SUITES`):
 `suite`, `suite_sha`, `engine`, `binary`, `binary_sha1`, `label`, `status`,
 `score`, `sub_scores`, `wall_s`, `load_avg_before`/`after`, `errors` (what
 the page threw or logged with `console.error`), `last_progress`,

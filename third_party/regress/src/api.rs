@@ -133,6 +133,10 @@ impl fmt::Display for Flags {
 /// string.
 pub type Range = core::ops::Range<usize>;
 
+/// HIWAVE PATCH (regex-steps): `Regex::find_polled` was told to end before it knew the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Interrupted;
+
 /// An iterator type which yields `Match`es found in a string.
 pub type Matches<'r, 't> = exec::Matches<backends::DefaultExecutor<'r, 't>>;
 
@@ -556,6 +560,28 @@ impl Regex {
             MatchAttempter::new(&self.cr, input.left_end()),
         )
         .match_at(start)
+    }
+
+    /// HIWAVE PATCH (regex-steps): the first match in `text` from index `start` on, or the one that starts exactly
+    /// there when `sticky`. `code_points` decodes surrogate pairs (`find_from_utf16`); without it every code unit is a
+    /// character (`find_from_ucs2`). `poll` is called every few thousand steps, and the match ends with
+    /// `Err(Interrupted)` once it returns true.
+    #[cfg(feature = "utf16")]
+    pub fn find_polled(
+        &self,
+        text: &[u16],
+        start: usize,
+        sticky: bool,
+        code_points: bool,
+        poll: &dyn Fn() -> bool,
+    ) -> Result<Option<Match>, Interrupted> {
+        use super::classicalbacktrack::BacktrackExecutor;
+        let unicode = self.cr.flags.unicode;
+        if code_points {
+            BacktrackExecutor::find_polled(Utf16Input::new(text, unicode), &self.cr, start, sticky, poll)
+        } else {
+            BacktrackExecutor::find_polled(Ucs2Input::new(text, unicode), &self.cr, start, sticky, poll)
+        }
     }
 
     /// Replaces the first match of the regex in `text` with the replacement string.

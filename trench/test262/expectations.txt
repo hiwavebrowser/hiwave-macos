@@ -3230,7 +3230,6 @@ FAIL	test/staging/sm/AsyncGenerators/create-function-parse-before-getprototype.j
 FAIL	test/staging/sm/AsyncGenerators/for-await-bad-syntax.js	sloppy
 FAIL	test/staging/sm/Date/non-iso.js	sloppy
 FAIL	test/staging/sm/Date/non-iso.js	strict
-FAIL	test/staging/sm/Function/arguments-parameter-shadowing.js	sloppy
 FAIL	test/staging/sm/Function/create-function-parse-before-getprototype.js	sloppy
 FAIL	test/staging/sm/Function/create-function-parse-before-getprototype.js	strict
 FAIL	test/staging/sm/Function/function-bind.js	sloppy
