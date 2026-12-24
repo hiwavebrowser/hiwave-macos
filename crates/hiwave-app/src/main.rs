@@ -3355,7 +3355,6 @@ mod rust_log_tests {
         assert_eq!(rust_log_filter(Some("info,rustkit_engine=debug")).max_level_hint(), Some(LevelFilter::DEBUG));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn the_log_file_is_scrubbed_unless_rust_log_really_asks() {
         for (rust_log, scrubbed) in [
@@ -3365,19 +3364,20 @@ mod rust_log_tests {
             (Some("===bad==="), true),
             (Some("debug"), false),
         ] {
-            assert_eq!(super::file_filter(rust_log).1, scrubbed, "{rust_log:?}");
+            assert_eq!(super::asked_filter(rust_log).is_none(), scrubbed, "{rust_log:?}");
         }
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn the_log_file_never_lists_requests() {
-        for rust_log in [None, Some("trace"), Some("off,rustkit_http::answers=debug")] {
+        use tracing_subscriber::fmt::writer::MakeWriterExt;
+        for rust_log in [None, Some("trace"), Some("off,rustkit_http::answers=debug"), Some("off,rustkit_http::answers[{message}]=debug")] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("log");
             let file = std::sync::Mutex::new(std::fs::File::create(&path).unwrap());
-            let filter = super::file_filter(rust_log).0;
-            let subscriber = tracing_subscriber::fmt().with_env_filter(filter).with_writer(file).finish();
+            let file = file.with_filter(crate::log_file::may_go_to_the_file);
+            let subscriber = tracing_subscriber::fmt().with_env_filter(super::rust_log_filter(rust_log)).with_writer(file).finish();
             tracing::subscriber::with_default(subscriber, || {
                 tracing::error!(target: "rustkit_http::answers", "200 GET www.example.com/a");
                 tracing::error!(target: "rustkit_http", "something else");
@@ -3506,30 +3506,23 @@ fn asked_filter(rust_log: Option<&str>) -> Option<EnvFilter> {
     EnvFilter::try_new(value).ok()
 }
 
-/// The log file's filter, and whether its lines are scrubbed: always, unless `RUST_LOG` really asks
-/// for something. The list of requests (rustkit-http) never goes to the file.
-#[cfg(target_os = "macos")]
-fn file_filter(rust_log: Option<&str>) -> (EnvFilter, bool) {
-    let no_requests = "rustkit_http::answers=off".parse().expect("a directive");
-    (rust_log_filter(rust_log).add_directive(no_requests), asked_filter(rust_log).is_none())
-}
-
 /// Sets up logging, with log compatibility. `RUST_LOG` selects the level when it is set; otherwise
 /// info. The log goes to stdout, or to a file when stdout goes nowhere (log_file.rs).
 fn init_logging() {
     tracing_log::LogTracer::init().expect("Failed to set log tracer");
     let rust_log = std::env::var("RUST_LOG").ok();
+    let subscriber = FmtSubscriber::builder().with_env_filter(rust_log_filter(rust_log.as_deref()));
+    // The file's lines are scrubbed unless `RUST_LOG` really asks for something.
     #[cfg(target_os = "macos")]
-    let (filter, scrubbed) = file_filter(rust_log.as_deref());
-    #[cfg(target_os = "macos")]
-    if let Some(file) = log_file::open_if_unseen(scrubbed) {
+    if let Some(file) = log_file::open_if_unseen(asked_filter(rust_log.as_deref()).is_none()) {
+        use tracing_subscriber::fmt::writer::MakeWriterExt;
         file.record_panics();
-        let subscriber = FmtSubscriber::builder().with_env_filter(filter).with_ansi(false).with_writer(move || file.clone()).finish();
+        let writer = (move || file.clone()).with_filter(log_file::may_go_to_the_file);
+        let subscriber = subscriber.with_ansi(false).with_writer(writer).finish();
         tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
         return;
     }
-    let subscriber = FmtSubscriber::builder().with_env_filter(rust_log_filter(rust_log.as_deref())).finish();
-    tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
+    tracing::subscriber::set_global_default(subscriber.finish()).expect("Failed to set subscriber");
 }
 
 /// Stack size of the calling thread, as the OS reports it. Logged at startup

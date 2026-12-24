@@ -128,6 +128,12 @@ fn new_file(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
 }
 
+/// The list of requests with host and path (rustkit-http) never goes to the file. `RUST_LOG` cannot
+/// change that: this is asked for each event, after its filter.
+pub fn may_go_to_the_file(event: &tracing::Metadata<'_>) -> bool {
+    event.target() != "rustkit_http::answers"
+}
+
 impl Write for LogFile {
     /// One call is one event: the subscriber formats the whole line first.
     fn write(&mut self, line: &[u8]) -> io::Result<usize> {
@@ -158,23 +164,51 @@ pub fn scrub(text: &str) -> String {
         }
         let word = &rest[..rest.find(ends_word).unwrap_or(rest.len())];
         let taken = if let Some((scheme, whole)) = url_start(word) {
+            // A data: URL's payload may hold spaces and quotes.
+            let end = if whole { rest.find('\n').unwrap_or(rest.len()) } else { address_end(&out, rest) };
             out.push_str(scheme);
             out.push_str("[address]");
-            // A data: URL's payload may hold spaces and quotes.
-            let end = if whole { rest.find('\n') } else { rest.find(|c: char| c.is_whitespace() || "\"'`<>".contains(c)) };
-            end.unwrap_or(rest.len())
-        } else if word.len() > 1 && word.starts_with('/') {
+            end
+        } else if first == '/' && address_end(&out, rest) > 1 {
+            let end = address_end(&out, rest);
             out.push_str("[path]");
-            // A quoted path may hold spaces.
-            let quote = text[..text.len() - rest.len()].chars().next_back().filter(|c| "\"'`".contains(*c));
-            quote.and_then(|q| rest.find(q)).unwrap_or(word.len())
+            end
+        } else if names_a_host(word) || holds_ipv6(word) {
+            let end = address_end(&out, rest);
+            if word.contains('@') {
+                drop_name_before(&mut out);
+            }
+            out.push_str("[address]");
+            end
         } else {
-            out.push_str(if names_a_host(word) || holds_ipv6(word) { "[address]" } else { word });
+            out.push_str(word);
             word.len()
         };
         rest = &rest[taken..];
     }
     out
+}
+
+/// Where the address or path at the start of `rest` ends: at white space or `"`, since any other
+/// sign can be part of it (`/wiki/Hobson's_choice`, `/s?q=a,b`). In quotes it may hold spaces, and
+/// goes on to the closing one. `before` is what was written so far.
+fn address_end(before: &str, rest: &str) -> usize {
+    let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
+    let end = line.find(|c: char| c.is_whitespace() || c == '"').unwrap_or(line.len());
+    // Not an apostrophe within a word.
+    let closes = |(at, q): &(usize, &str)| !line[at + q.len()..].starts_with(char::is_alphanumeric);
+    let quote = ["\"", "'", "`"].into_iter().find(|q| before.ends_with(q));
+    end.max(quote.and_then(|q| line.match_indices(q).find(closes)).map_or(0, |(at, _)| at))
+}
+
+/// The start of an e-mail address like `o'neil@example.com`, which was taken for a word of its own.
+fn drop_name_before(out: &mut String) {
+    if let Some(name) = out.strip_suffix('\'') {
+        let start = name.trim_end_matches(|c: char| c.is_alphanumeric() || "._-+".contains(c)).len();
+        if start < name.len() {
+            out.truncate(start);
+        }
+    }
 }
 
 fn ends_word(c: char) -> bool {
@@ -242,10 +276,17 @@ mod tests {
             ("next=https%3A%2F%2Fexample.com%2Fa", "next=[address]"),
             ("host=xn--bcher-kva.xn--p1ai bücher.example", "host=[address] [address]"),
             ("odd=intent://x", "odd=[address]"),
-            ("from 2001:db8::1 and [::1]:8080, fe80::1%en0: refused", "from [address] and [[address]]:8080, [address] refused"),
+            ("from 2001:db8::1 and [::1]:8080, fe80::1%en0: refused", "from [address] and [[address] [address] refused"),
             ("peer:2001:db8:0:1:2:3:4:5 ::ffff:192.168.1.20 2001:db8::/32", "[address] [address] [address]"),
             ("can't open '/Users/someone/My Files/tabs.json' now", "can't open '[path]' now"),
             ("href=tel:+15550100 or mailto:me@localhost", "href=tel:[address] or mailto:[address]"),
+            ("Loading URL https://example.com/wiki/Hobson's_choice now", "Loading URL https://[address] now"),
+            ("open '/wiki/Hobson's_choice' or /wiki/Hobson's_choice", "open '[path] or [path]"),
+            ("can't open '/Users/someone/Bob's Files/a b.json' now", "can't open '[path]' now"),
+            ("url=\"https://example.com/a b\" x=1", "url=\"https://[address]\" x=1"),
+            ("at /search?q=word,two;c|(d) and example.com/s?q=word", "at [path] and [address]"),
+            ("[2001:db8::1]:8080/private?q=word", "[[address]"),
+            ("from o'neil@example.com", "from [address]"),
             // `.rs` is also a country's domain: a file name goes too.
             ("Error at lib.rs:12:5", "Error at [address]"),
         ] {
