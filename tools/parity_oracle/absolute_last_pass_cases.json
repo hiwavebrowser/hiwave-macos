@@ -622,6 +622,36 @@
    "name": "order-in-an-inline-box",
    "html": "<!doctype html><html><head><style>body{margin:0}#c{background:#f00}#w{background:#0f0}#a{background:#00f}i{display:inline-block;width:30px;height:20px}#w{position:relative}</style></head><body data-at='5,40 60,30 100,10'><div id=c style='width:200px;height:80px;line-height:0;font-size:0'><i></i><span id=w><i></i><b id=a style='position:absolute;left:10px;top:5px;width:40px;height:40px'></b></span></div></body></html>",
    "chrome_boxes": "c:0:0:200:80 | c scrolls 200x80 in 200x80 | w:30:20:30:0 | a:40:25:40:40 | page 400x300 | at 5,40 c | at 60,30 a | at 100,10 c"
+  },
+  {
+   "name": "page-body-absolute",
+   "html": "<!doctype html><html><head><style>body{margin:0}#p{background:#f00}#a{background:#0f0}body{position:absolute;left:10px;top:20px;width:200px;height:100px}</style></head><body data-at=''><div id=p style='height:30px'></div><div id=a style='position:absolute;right:0;bottom:0;width:50%;height:20px'></div></body></html>",
+   "chrome_boxes": "p:10:20:200:30 | a:110:100:100:20 | page 400x300"
+  },
+  {
+   "name": "page-body-absolute-shrinks",
+   "html": "<!doctype html><html><head><style>body{margin:0}#p{background:#f00}#a{background:#0f0}body{position:absolute}</style></head><body data-at=''><div id=p style='width:70px;height:30px'></div><div id=a style='position:absolute;width:100%;top:100%;height:9px'></div></body></html>",
+   "chrome_boxes": "p:0:0:70:30 | a:0:30:70:9 | page 400x300"
+  },
+  {
+   "name": "page-body-fixed",
+   "html": "<!doctype html><html><head><style>body{margin:0}#p{background:#f00}#a{background:#0f0}body{position:fixed;inset:10px}</style></head><body data-at=''><div id=p style='height:30px'></div><div id=a style='position:absolute;right:0;bottom:0;width:50%;height:20px'></div></body></html>",
+   "chrome_boxes": "p:10:10:380:30 | a:200:270:190:20 | page 400x300"
+  },
+  {
+   "name": "page-body-flex",
+   "html": "<!doctype html><html><head><style>body{margin:0}#p{background:#f00}#a{background:#0f0}body{display:flex;height:100px;align-items:center;justify-content:center}</style></head><body data-at=''><div id=p style='width:20px;height:30px'></div><div id=a style='position:absolute;width:40px;height:20px'></div></body></html>",
+   "chrome_boxes": "p:190:35:20:30 | a:180:40:40:20 | page 400x300"
+  },
+  {
+   "name": "page-body-relative",
+   "html": "<!doctype html><html><head><style>body{margin:0}#p{background:#f00}#a{background:#0f0}body{position:relative;margin:7px}</style></head><body data-at=''><div id=p style='height:30px'></div><div id=a style='position:absolute;right:0;bottom:0;width:50%;height:20px'></div></body></html>",
+   "chrome_boxes": "p:7:7:386:30 | a:200:17:193:20 | page 400x300"
+  },
+  {
+   "name": "page-html-relative",
+   "html": "<!doctype html><html><head><style>body{margin:0}#p{background:#f00}#a{background:#0f0}html{position:relative}body{margin:7px}</style></head><body data-at=''><div id=p style='height:30px'></div><div id=a style='position:absolute;right:0;bottom:0;width:50%;height:20px'></div></body></html>",
+   "chrome_boxes": "p:7:7:386:30 | a:200:24:200:20 | page 400x300"
   }
  ],
  "chrome": "148.0.7778.216"
