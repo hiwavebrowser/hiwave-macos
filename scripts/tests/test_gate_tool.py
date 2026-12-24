@@ -221,6 +221,28 @@ class Readers(unittest.TestCase):
         self.assertTrue(stages.stage_counts(Ctx(logs, {"scripts": 678, "net": 113})))
         self.assertFalse(stages.stage_counts(Ctx(logs, {"scripts": 679})))
 
+    def test_a_suite_that_failed_is_not_counted_and_not_called_below_its_floor(self):
+        # tip run 26122402: one of 3918 engine tests failed and the line read "count engine: 5 (floor 3801)"
+        with tempfile.TemporaryDirectory() as d:
+            class Ctx:
+                batch, dir, notes = cfg(), Path(d), []
+                logs = {"headless": "test result: FAILED. 3917 passed; 1 failed; 68 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `--lib`",
+                        "r1": "test result: ok. 5 passed; 0 failed; 0 ignored", "net": "error: could not compile `rustkit-net` (lib test)"}
+                def logtext(self, name):
+                    return self.logs.get(name, "")
+                def note(self, msg):
+                    self.notes.append(msg)
+            ctx = Ctx()
+            ctx.batch.floors = {"engine": 3801, "net": 100, "css": 1}
+            self.assertFalse(stages.stage_counts(ctx))
+            self.assertEqual(ctx.notes, ["count engine: NOT COUNTED, headless failed (floor 3801)", "count net: NOT COUNTED, net failed (floor 100)",
+                                         "count css: 0 (floor 1)  <-- BELOW THE FLOOR"])
+            (ctx.dir / "logs").mkdir()
+            (ctx.dir / "logs/headless.flaky.json").write_text('{"recovered": ["a::b"]}')   # its one failure passed on the rerun
+            ctx.batch.floors, ctx.notes = {"engine": 3801}, []
+            self.assertTrue(stages.stage_counts(ctx))
+            self.assertEqual(ctx.notes, ["count engine: 3923 (floor 3801)"])
+
     def test_an_ab_mover_needs_both_arms_stable_and_all_four_pairs_apart(self):
         t = ("netflix      within A 0.00%  within B 0.00%  across 0.31% 0.31% 0.31% 0.31%  failed: 0\n"
              "walmart      within A 98.37%  within B 0.00%  across 88.72% 88.72% 32.84% 32.84%  failed: 0\n"

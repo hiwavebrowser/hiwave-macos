@@ -72,11 +72,11 @@ class Split(unittest.TestCase):
         self.assertEqual([n for n, _, _ in before], ["merge", "members"])
         self.assertEqual([n for n, _, _ in after], ["engine", "counts", "realwindow"])
         self.assertEqual(list(side), ["crates", "captures", "test262"])
-        self.assertEqual([n for n, _, _ in side["captures"]], ["campaign", "board", "ab", "anim", "wpt"])
+        self.assertEqual([n for n, _, _ in side["captures"]], ["campaign", "board", "ab", "anim", "wpt", "scripts"])   # after wpt, which syncs the files they read
         self.assertEqual([n for n, _, _ in side["test262"]], ["test262"])
         crates = [n for n, _, _ in side["crates"]]
-        self.assertEqual(crates[-2:], ["scripts", "builds"])
-        self.assertEqual(crates[:-2], [n for n, _, _ in stages.SUITES if n not in ("headless", "r1")])   # suite order kept
+        self.assertEqual(crates[-1:], ["builds"])
+        self.assertEqual(crates[:-1], [n for n, _, _ in stages.SUITES if n not in ("headless", "r1")])   # suite order kept
         # nothing lost, nothing twice
         self.assertEqual(sorted(n for n, _, _ in todo), sorted([n for n, _, _ in before + after] + [n for v in side.values() for n, _, _ in v]))
 
@@ -90,7 +90,7 @@ class Split(unittest.TestCase):
 
     def test_a_light_batch_has_two_lanes_and_a_skipped_stage_stays_out(self):
         _, side, _ = lanes.split(stages.stages(cfg(member_tier="light")))
-        self.assertEqual({l: [n for n, _, _ in v][-1] for l, v in side.items()}, {"crates": "builds", "captures": "campaign"})
+        self.assertEqual({l: [n for n, _, _ in v][-1] for l, v in side.items()}, {"crates": "builds", "captures": "scripts"})
         _, side, _ = lanes.split(stages.stages(cfg('stages_skip = ["test262", "app1"]')))
         self.assertNotIn("test262", side)
         self.assertNotIn("app1", [n for n, _, _ in side["crates"]])

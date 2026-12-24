@@ -231,7 +231,7 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
             lines.append("- %s%s" % (t, "" if t not in solo.get(name, {}) else
                                      " (passes alone)" if solo[name][t] else " (fails alone too)"))
         lines += ["- " + l.strip()[:300] for l in times.splitlines()
-                  if re.search(r"\bRED %s\b.*mover|\bRED (rw\d|A/B)|BELOW THE FLOOR|HELD" % re.escape(name), l)
+                  if re.search(r"\bRED %s\b.*mover|\bRED (rw\d|A/B)|BELOW THE FLOOR|NOT COUNTED|HELD" % re.escape(name), l)
                   and (name in l or name in ("ab", "realwindow", "counts"))]
         if name in crates:
             got = landings(wt, info["base"], info["head"], ["crates/" + crates[name]])
