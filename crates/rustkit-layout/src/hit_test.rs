@@ -5,7 +5,36 @@ use rustkit_css::Float;
 /// not part of it: two trees that lay out the same are the same tree
 /// whether or not a point was ever asked of them, so it prints as nothing.
 #[derive(Default)]
-pub struct HitOverflowMark(std::cell::Cell<u8>);
+pub struct HitOverflowMark(std::cell::Cell<u8>, std::cell::RefCell<Option<Box<InlineMark>>>);
+
+/// What the hit test asks of an inline on more than one line, found once for a layout with its mark: a
+/// pointer move enters every span of a long code block.
+#[derive(Default)]
+struct InlineMark {
+    /// Its parent holds another part of the same element, split by a line break or a block.
+    part: bool,
+    /// Hit on `pieces` as it stands, and (`moved`) as part of an inline on more than one line.
+    wrapped: bool,
+    moved: bool,
+    pieces: Vec<Rect>,
+}
+
+/// An inline with more inlines than this inside each other in it is hit on its box: each level looks at
+/// everything in it.
+const INLINE_MARK_LEVELS: u32 = 64;
+
+std::thread_local! {
+    static INLINE_HIT_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn count_inline_hit_walk() {
+    INLINE_HIT_WALKS.with(|n| n.set(n.get() + 1));
+}
+
+/// Boxes and lines looked at on this thread so far to find where inlines are hit.
+pub fn inline_hit_walks() -> u64 {
+    INLINE_HIT_WALKS.with(|n| n.get())
+}
 
 /// A box's kept paint order (`LayoutBox::stack_order`), with the generation of its layout's root it was
 /// made in (`StackGen`). A copy starts empty, as `HitOverflowMark` does. Printed as `_`, as
@@ -99,6 +128,8 @@ struct HitReach {
     flow: Option<Rect>,
     absolute: Option<Rect>,
     fixed: Option<Rect>,
+    /// How many inlines are inside each other here, this one counted.
+    inlines: u32,
     /// Something here moves without a layout (a transform, a sticky box):
     /// where it reaches is not known from the layout alone.
     moves: bool,
@@ -630,24 +661,18 @@ impl LayoutBox {
         let inline = matches!(self.box_type, BoxType::Inline);
         let lines = match text.text_line_fragments() {
             Some(lines) => lines,
-            None if inline && (in_wrapped || self.wrapped_inline_pieces().is_some()) => vec![text.dimensions.content],
+            None if inline && (in_wrapped || self.is_wrapped_inline()) => vec![text.dimensions.content],
             None => return true,
         };
         let height = inline.then(|| self.inline_content_area().0);
         lines.iter().any(|line| height.map_or(*line, |h| centred_in(line, h)).contains(x, y))
     }
 
-    /// Whether the inline `child` is one part of an element that a `<br>` or a block in it split
-    /// (`push_child_hoisting_line_breaks`): each part has the element's node, on lines of its own.
-    fn holds_other_parts_of(&self, child: &LayoutBox) -> bool {
-        let part = |c: &&LayoutBox| matches!(c.box_type, BoxType::Inline) && c.node_id == child.node_id;
-        child.node_id.is_some() && self.children.iter().filter(part).nth(1).is_some()
-    }
-
     /// What this inline holds in the flow, in order, a text once for each of its lines. An inline in it
     /// is what it holds, with its margins, borders and padding on the first and the last.
     fn held_on_lines<'a>(&'a self, held: &mut Vec<Held<'a>>) {
         for c in &self.children {
+            count_inline_hit_walk();
             let display = c.style.display;
             if matches!(c.position, Position::Absolute | Position::Fixed)
                 || c.float != Float::None
@@ -708,23 +733,41 @@ impl LayoutBox {
         }
     }
 
-    /// The pieces of an inline that is on more than one line, one for each: from the first to the last
-    /// thing it holds there, as high as its content area, padding and border, with its left edge before
-    /// the first piece and its right edge after the last (the layout puts them there in either
-    /// direction). `None` where its own box is the one piece.
-    fn wrapped_inline_pieces(&self) -> Option<Vec<Rect>> {
-        self.inline_pieces(|line| !on_one_line(&self.dimensions.content, line))
+    /// Whether this is an inline that is on more than one line (`InlineMark`).
+    fn is_wrapped_inline(&self) -> bool {
+        self.hit_overflow.1.borrow().as_ref().is_some_and(|mark| mark.wrapped)
     }
 
-    /// The same for an inline on one line in a wrapped one: a word of another size there has its own box
-    /// beside its letters. `None` where that box is where they are (it can have round corners).
-    fn moved_inline_pieces(&self) -> Option<Vec<Rect>> {
-        let own = self.dimensions.border_box();
-        self.inline_pieces(|_| true).filter(|pieces| pieces.len() > 1 || (own.y - pieces[0].y).abs() >= 1.0)
+    /// Find where this inline is hit. In a wrapped inline (`moved`) one on a single line is hit on its piece
+    /// too if its own box is beside its letters, as that of a word of another size is.
+    fn mark_inline(&self, inlines: u32) {
+        let found = (1..=INLINE_MARK_LEVELS).contains(&inlines).then(|| self.inline_pieces()).flatten();
+        let mark = found.map(|(pieces, first)| InlineMark {
+            part: false,
+            wrapped: pieces.len() > 1 || !on_one_line(&self.dimensions.content, &first),
+            moved: pieces.len() > 1 || (self.dimensions.border_box().y - pieces[0].y).abs() >= 1.0,
+            pieces,
+        });
+        *self.hit_overflow.1.borrow_mut() = mark.filter(|mark| mark.wrapped || mark.moved).map(Box::new);
     }
 
-    /// The pieces of an inline on any number of lines, a single line only if `one` takes what is on it.
-    fn inline_pieces(&self, one: impl Fn(&Rect) -> bool) -> Option<Vec<Rect>> {
+    /// Mark the inlines here that are parts of one element. They follow each other, with what split them between.
+    fn mark_split_inlines(&self) {
+        let mut before: Option<&LayoutBox> = None;
+        for child in self.children.iter().filter(|c| matches!(c.box_type, BoxType::Inline) && c.node_id.is_some()) {
+            if let Some(other) = before.filter(|other| other.node_id == child.node_id) {
+                for part in [other, child] {
+                    part.hit_overflow.1.borrow_mut().get_or_insert_default().part = true;
+                }
+            }
+            before = Some(child);
+        }
+    }
+
+    /// The pieces of an inline, one for each line: from the first to the last thing it holds there, as high as
+    /// its content area, padding and border, with its left edge before the first thing and its right edge after
+    /// the last (the layout puts them there in either direction). Also where what says the first line's baseline is.
+    fn inline_pieces(&self) -> Option<(Vec<Rect>, Rect)> {
         if !matches!(self.box_type, BoxType::Inline) || self.style.display != rustkit_css::Display::Inline {
             return None;
         }
@@ -742,11 +785,16 @@ impl LayoutBox {
         for item in held {
             // Something high can be beside more than one line; it is on the one that it goes on from.
             let goes_on = |(line, by): &(Rect, Held)| {
-                !matches!(item.1.box_type, BoxType::Text(_))
-                    && (line.right() - item.0.x).abs() < 1.0
-                    && on_one_line(&by.0, &item.0)
+                count_inline_hit_walk();
+                (line.right() - item.0.x).abs() < 1.0 && on_one_line(&by.0, &item.0)
             };
-            last = lines.iter().rposition(goes_on).unwrap_or(lines.len().saturating_sub(1));
+            count_inline_hit_walk();
+            let newest = lines.len().saturating_sub(1);
+            last = match item.1.box_type {
+                BoxType::Text(_) => newest,
+                _ if lines.get(last).is_some_and(goes_on) => last,
+                _ => lines.iter().rposition(goes_on).unwrap_or(newest),
+            };
             match lines.get_mut(last) {
                 Some((line, by)) if on_one_line(&by.0, &item.0) => {
                     *line = union_reach(Some(*line), Some(item.0)).unwrap_or(*line);
@@ -760,9 +808,7 @@ impl LayoutBox {
                 }
             }
         }
-        if lines.is_empty() || (lines.len() == 1 && !one(&lines[0].1 .0)) {
-            return None;
-        }
+        let first = lines.first()?.1 .0;
         let height = self.inline_content_area().0;
         let (padding, border) = (&self.dimensions.padding, &self.dimensions.border);
         let (left, right) = (padding.left + border.left, padding.right + border.right);
@@ -775,15 +821,16 @@ impl LayoutBox {
                 height: height + padding.vertical() + border.vertical(),
             }
         };
-        Some(lines.iter().enumerate().map(piece).collect())
+        Some((lines.iter().enumerate().map(piece).collect(), first))
     }
 
     /// Whether the point is on this box itself.
     fn holds_point(&self, x: f32, y: f32, inside: bool, in_wrapped: bool) -> bool {
-        let pieces = if in_wrapped { self.moved_inline_pieces() } else { self.wrapped_inline_pieces() };
-        match pieces {
-            Some(pieces) => pieces.iter().any(|piece| piece.contains(x, y)),
-            None => inside && self.border_edge_contains(x, y),
+        match &*self.hit_overflow.1.borrow() {
+            Some(mark) if (if in_wrapped { mark.moved } else { mark.wrapped }) => {
+                mark.pieces.iter().any(|piece| piece.contains(x, y))
+            }
+            _ => inside && self.border_edge_contains(x, y),
         }
     }
 
@@ -957,10 +1004,11 @@ impl LayoutBox {
 
     fn hit_reach(&self) -> HitReach {
         let own = self.dimensions.border_box();
-        let (mut flow, mut absolute, mut fixed, mut below_moves) = (None, None, None, false);
+        let (mut flow, mut absolute, mut fixed, mut below_moves, mut inlines) = (None, None, None, false, 0);
         for child in &self.children {
             let reach = child.hit_reach();
             below_moves |= reach.moves;
+            inlines = reach.inlines.max(inlines);
             match child.position {
                 Position::Absolute => absolute = union_reach(absolute, reach.flow),
                 Position::Fixed => fixed = union_reach(fixed, reach.flow),
@@ -969,10 +1017,13 @@ impl LayoutBox {
             absolute = union_reach(absolute, reach.absolute);
             fixed = union_reach(fixed, reach.fixed);
         }
+        let inlines = if matches!(self.box_type, BoxType::Inline) { inlines + 1 } else { 0 };
+        self.mark_inline(inlines);
+        self.mark_split_inlines();
         let clips = self.clips_hit_overflow();
         let mut reach = Some(own);
-        for piece in self.moved_inline_pieces().into_iter().flatten() {
-            reach = union_reach(reach, Some(piece));
+        if let Some(mark) = self.hit_overflow.1.borrow().as_ref().filter(|mark| mark.moved) {
+            reach = mark.pieces.iter().fold(reach, |reach, piece| union_reach(reach, Some(*piece)));
         }
         if !clips {
             reach = union_reach(reach, flow);
@@ -997,7 +1048,7 @@ impl LayoutBox {
         let reaches_out = below_moves || outside(reach) || outside(absolute) || outside(fixed);
         self.hit_overflow.set(if reaches_out { 2 } else { 1 });
         let moves = self.own_transform().is_some() || self.sticky_rule.get().is_some();
-        HitReach { flow: reach, absolute, fixed, moves: below_moves || moves }
+        HitReach { flow: reach, absolute, fixed, inlines, moves: below_moves || moves }
     }
 
     /// Internal hit test that tracks depth. `skip_held_fixed` leaves out
@@ -1148,8 +1199,8 @@ impl LayoutBox {
             let stacking = entry.child_flags(passes_lift);
             let in_wrapped = matches!(child.box_type, BoxType::Inline)
                 && (in_wrapped
-                    || self.holds_other_parts_of(child)
-                    || (matches!(self.box_type, BoxType::Inline) && self.wrapped_inline_pieces().is_some()));
+                    || self.is_wrapped_inline()
+                    || child.hit_overflow.1.borrow().as_ref().is_some_and(|mark| mark.part));
             if let Some(mut result) = child.hit_test_in(
                 child_x, child_y, child_escaped, child_depth, skip_held_fixed, child_clipped, stacking, in_wrapped,
             ) {

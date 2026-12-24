@@ -566,6 +566,9 @@ mod wrapped_link_click_tests;
 #[path = "tests/link_hit_grid_tests.rs"]
 mod link_hit_grid_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_hit_cost_tests.rs"]
+mod inline_hit_cost_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
