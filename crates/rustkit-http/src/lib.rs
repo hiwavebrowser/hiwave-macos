@@ -722,7 +722,7 @@ impl Client {
     /// then limits the time without a byte written, not the whole exchange: a download of any
     /// length may take as long as it keeps arriving.
     pub fn with_body_sink(mut self, sink: Arc<dyn BodySink>) -> Self {
-        self.sink = Some(Arc::new(SinkSlot { sink, wrote: AtomicU64::new(0) }));
+        self.sink = Some(Arc::new(SinkSlot { sink, wrote: AtomicU64::new(0), jar: std::sync::Mutex::default() }));
         self
     }
 
@@ -817,6 +817,9 @@ impl Client {
             }
         }
 
+        if let Some(slot) = &self.sink {
+            *slot.jar() = jar.cloned();
+        }
         // Connect with timeout
         let exchange = async {
             match scheme {
@@ -841,12 +844,13 @@ impl Client {
         };
 
         // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
+        // With a sink they may be kept already ([`SinkSlot::takes`]).
+        let jar = match &self.sink {
+            Some(slot) => slot.jar().take(),
+            None => jar.cloned(),
+        };
         if let Some(jar) = jar {
-            for value in response.headers.get_all(http::header::SET_COOKIE) {
-                if let Ok(value) = value.to_str() {
-                    jar.set(&url, value, CookieSource::Http);
-                }
-            }
+            keep_cookies(&jar, &url, &response.headers);
         }
 
         // Handle redirects
@@ -1761,11 +1765,37 @@ struct SinkSlot {
     sink: Arc<dyn BodySink>,
     /// How often the sink was written to: a changed count is a transfer that has not stalled.
     wrote: AtomicU64,
+    /// Where this hop's cookies go, until they are kept.
+    jar: std::sync::Mutex<Option<Arc<CookieJar>>>,
+}
+
+fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap) {
+    for value in headers.get_all(http::header::SET_COOKIE) {
+        if let Ok(value) = value.to_str() {
+            jar.set(url, value, CookieSource::Http);
+        }
+    }
 }
 
 impl SinkSlot {
     fn takes(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
-        !headers.contains_key(http::header::CONTENT_ENCODING) && self.sink.begin(url, status, headers)
+        if headers.contains_key(http::header::CONTENT_ENCODING) {
+            return false;
+        }
+        // Kept now and not after the body, which may be long, or never read to its end.
+        if let Some(jar) = self.jar().take() {
+            keep_cookies(&jar, url, headers);
+        }
+        let takes = self.sink.begin(url, status, headers);
+        if takes {
+            // The sink may have waited for the user: that is no stall.
+            self.wrote.fetch_add(1, Ordering::Relaxed);
+        }
+        takes
+    }
+
+    fn jar(&self) -> std::sync::MutexGuard<'_, Option<Arc<CookieJar>>> {
+        self.jar.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn write(&self, chunk: &[u8]) -> Result<(), HttpError> {

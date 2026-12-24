@@ -155,6 +155,52 @@ fn a_file_is_asked_for_once() {
     assert_eq!(asked, 1);
 }
 
+/// A file whose address the person typed is not one the page saves: the next one is saved too.
+#[test]
+fn every_file_the_person_asks_for_by_address_is_saved() {
+    let mut page = Page::open();
+    for path in ["/attached", "/pack.zip", "/attached"] {
+        let url = page.server.url(path);
+        page.engine.load_asked_by(page.id, &url, AskedBy::User);
+        page.go(path);
+        assert_eq!(page.files(), 1, "{path}");
+    }
+    // Said for one URL's next load only.
+    page.engine.load_asked_by(page.id, &page.server.url("/page"), AskedBy::User);
+    page.go("/attached");
+    page.go("/pack.zip");
+    assert_eq!(page.files(), 1, "the page's one");
+}
+
+/// A page that starts two navigations at once loses the first one's initiator. Neither is the person's.
+#[test]
+fn a_page_that_navigates_twice_at_once_saves_one_file() {
+    let mut page = Page::open();
+    let mut urls = Vec::new();
+    for _ in 0..3 {
+        for path in ["/attached", "/pack.zip"] {
+            page.engine.execute_script(page.id, &format!("location.href = '{path}'")).unwrap();
+            urls.extend(page.engine.take_script_navigation(page.id));
+        }
+    }
+    assert_eq!(urls.len(), 6);
+    for url in urls {
+        let _ = page.rt.block_on(page.engine.load_url(page.id, Url::parse(&url).unwrap()));
+    }
+    assert_eq!(page.files(), 1);
+}
+
+/// A `download` link that leads to another origin counted when it was clicked, not again when followed.
+#[test]
+fn a_link_followed_instead_of_saved_counts_once() {
+    let mut page = Page::open();
+    page.go("/attached");
+    assert_eq!(page.files(), 1);
+    page.engine.load_asked_by(page.id, &page.server.url("/pack.zip"), AskedBy::Link { by_user: false });
+    page.go("/pack.zip");
+    assert_eq!(page.files(), 1);
+}
+
 impl Page {
     /// What the page's script asks for, followed as the app does.
     fn follow(&mut self) {

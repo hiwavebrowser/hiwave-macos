@@ -659,8 +659,9 @@ const PIXEL: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68,
 fn a_direct_link_shows_what_it_names() {
     let host = FakeHost::new(OnLoad::Ready);
     let mut page = Page::open(Some(host.clone()), "<p>start");
-    let mut go = |path: &str, expr: &str| {
+    let mut go = |by: AskedBy, path: &str, expr: &str| {
         let url = Url::parse(&format!("http://127.0.0.1:{}{path}", page._server.port)).unwrap();
+        page.engine.load_asked_by(page.view, &url, by);
         page.rt.block_on(page.engine.load_url(page.view, url)).expect("load");
         for _ in 0..8 {
             page.pump();
@@ -669,12 +670,14 @@ fn a_direct_link_shows_what_it_names() {
         read(&mut page.engine, page.view, expr)
     };
     let video = "(function () { var v = document.querySelector('video'); return [v.controls, v.autoplay, v.paused, v.muted, v.videoWidth].join(); })()";
-    // No page started it, as for a typed address: it may play with its sound.
-    assert_eq!(go("/again.mp4", video), "true,true,false,false,64");
-    assert_eq!(host.players().len(), 1);
-    assert_eq!(go("/a%20pic.png", "document.title + '|' + document.querySelector('img').naturalWidth"), "a pic.png|1");
-    assert_eq!(go("/note.txt", "document.querySelector('pre').textContent === 'a <b>b</b>\\n  c'"), "true");
-    assert_eq!(go("/data.json", "document.querySelector('pre').textContent.length + '|' + document.querySelectorAll('i').length"), "12|0");
+    // A page led here without the person: no sound, so it waits.
+    assert_eq!(go(AskedBy::Link { by_user: false }, "/again.mp4", video), "true,true,true,false,64");
+    // They typed the address: it may play with its sound.
+    assert_eq!(go(AskedBy::User, "/again.mp4", video), "true,true,false,false,64");
+    assert_eq!(host.players().len(), 2);
+    assert_eq!(go(AskedBy::User, "/a%20pic.png", "document.title + '|' + document.querySelector('img').naturalWidth"), "a pic.png|1");
+    assert_eq!(go(AskedBy::User, "/note.txt", "document.querySelector('pre').textContent === 'a <b>b</b>\\n  c'"), "true");
+    assert_eq!(go(AskedBy::User, "/data.json", "document.querySelector('pre').textContent.length + '|' + document.querySelectorAll('i').length"), "12|0");
 }
 
 /// With no player for it, a video is a file to save.

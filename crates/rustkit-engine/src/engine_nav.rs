@@ -669,8 +669,16 @@ impl Engine {
                     i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
                 })
             });
-        // The person asked for this page: typed its address, or clicked.
-        let by_user = initiator.as_ref().is_none_or(|i| i.user);
+        // A page can lose the initiator held for it (by starting a second navigation), so none held does
+        // not mean the person asked: the embedder says so.
+        let asked_by = self.views.get(&id).and_then(|view| view.asked_by.borrow_mut().take());
+        let asked_by = asked_by.filter(|(asked, _)| *asked == url && initiator.is_none()).map(|(_, by)| by);
+        let by_user = match (&initiator, asked_by) {
+            (Some(i), _) => i.user,
+            (None, Some(AskedBy::User)) => true,
+            (None, Some(AskedBy::Link { by_user })) => by_user,
+            (None, None) => false,
+        };
         let request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
@@ -720,7 +728,7 @@ impl Engine {
                     guard.dropped_as(FailureStage::Cancelled, "saved as a file");
                 }
                 if !self.nav_superseded(id, generation) {
-                    self.save_navigation(id, asked, job);
+                    self.save_navigation(id, asked, job, asked_by);
                 }
                 return Ok(());
             }
@@ -848,7 +856,8 @@ impl Engine {
             };
             if !self.nav_superseded(id, generation) {
                 let source = rustkit_net::DownloadSource::Bytes(body);
-                self.save_navigation(id, asked, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source });
+                let job = rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source };
+                self.save_navigation(id, asked, job, asked_by);
             }
             return Ok(());
         }

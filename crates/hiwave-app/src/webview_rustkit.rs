@@ -1246,6 +1246,13 @@ impl RustKitView {
         }
     }
 
+    /// Who asked for `url`, queued ahead of its load as [`Self::set_storage_tab`] is.
+    pub fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        if let Ok(url) = Url::parse(url) {
+            self.submit_queued(PageCmd::LoadAskedBy { url, by });
+        }
+    }
+
     /// #1839 R2: the next page loaded here is the app's tab `tab`'s
     /// (`PageCmd::SetStorageTab`), so its `sessionStorage` is that tab's.
     /// Queued ahead of the load that shows the tab.

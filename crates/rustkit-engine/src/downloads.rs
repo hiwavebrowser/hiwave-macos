@@ -17,6 +17,16 @@ pub struct PageDownload {
     loader: Arc<ResourceLoader>,
     /// The URL whose navigation this answered; `None` for a `download` link.
     navigation: Option<Url>,
+    by_user: bool,
+}
+
+/// Who asked for the next load of a URL, as the embedder knows it ([`Engine::load_asked_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskedBy {
+    /// The person: a typed address, the shelf, the tab they opened a link in.
+    User,
+    /// A `download` link that led to another origin and is followed instead. It counted as a file already.
+    Link { by_user: bool },
 }
 
 impl std::fmt::Debug for PageDownload {
@@ -32,6 +42,11 @@ impl PageDownload {
         self.navigation.as_ref()
     }
 
+    /// Whether the person's click or key press asked for it, not the page alone.
+    pub fn by_user(&self) -> bool {
+        self.by_user
+    }
+
     /// Save it into `dir`, on a thread of its own that calls `on_event`.
     pub fn start(self, dir: std::path::PathBuf, on_event: OnDownloadEvent) -> DownloadId {
         download::start(self.loader, self.job, dir, on_event)
@@ -43,6 +58,13 @@ const PER_ACTIVATION: u32 = 10;
 const UNASKED: u32 = 1;
 
 impl Engine {
+    /// Say who asked for `url`, right before it is loaded. A load nobody spoke for is the page's.
+    pub fn load_asked_by(&self, id: EngineViewId, url: &Url, by: AskedBy) {
+        if let Some(view) = self.views.get(&id) {
+            view.asked_by.replace(Some((url.clone(), by)));
+        }
+    }
+
     /// Whether the tab may save one more file. Without the person a page gets one, as in Chrome, which then
     /// asks; there is no such question here, so the next is refused. Counted for the tab, whether a
     /// link or a navigation leads to the file, and across the documents it loads.
@@ -66,18 +88,21 @@ impl Engine {
             return Vec::new();
         };
         let mut jobs: Vec<_> = view.downloads.take().into_iter().map(|(asked, job)| (Some(asked), job)).collect();
+        let mut by_user = false;
         let asked = view.live_bindings().map(|b| b.take_download_requests()).unwrap_or_default();
         if !asked.is_empty() {
             let from = self.subresource_referrer(id);
+            by_user = self.views[&id].live_bindings().is_some_and(|b| b.has_transient_activation());
             let allowed: Vec<_> = asked.into_iter().filter(|_| self.may_save(id)).collect();
             jobs.extend(allowed.into_iter().filter_map(|request| Some((None, link_job(request, &from)?))));
         }
-        jobs.into_iter().map(|(navigation, job)| PageDownload { job, loader: Arc::clone(&self.loader), navigation }).collect()
+        jobs.into_iter().map(|(navigation, job)| PageDownload { job, loader: Arc::clone(&self.loader), navigation, by_user }).collect()
     }
 
-    /// Save what a navigation was answered with. The page stays (as for a 204).
-    pub(crate) fn save_navigation(&mut self, id: EngineViewId, asked: Url, job: DownloadJob) {
-        if !self.may_save(id) {
+    /// Save what a navigation was answered with. The page stays (as for a 204). `by`: who asked, when
+    /// it was not the page: such a file is not one of those the page may save.
+    pub(crate) fn save_navigation(&mut self, id: EngineViewId, asked: Url, job: DownloadJob, by: Option<AskedBy>) {
+        if by.is_none() && !self.may_save(id) {
             if let Some(view) = self.views.get_mut(&id) {
                 let _ = view.navigation.fail_navigation("a download the user did not ask for".into());
             }

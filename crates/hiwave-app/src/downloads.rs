@@ -25,11 +25,12 @@ pub(crate) fn save(file: PageDownload, state: &Arc<Mutex<AppState>>, proxy: &Eve
         let state = state.lock().unwrap_or_else(|e| e.into_inner());
         (state.config.download_dir.clone(), state.shell.get_active_tab().map(|tab| tab.id))
     };
+    let by_user = file.by_user();
     let proxy = Mutex::new(proxy.clone());
     file.start(
         dir,
         Arc::new(move |event| {
-            let _ = proxy.lock().unwrap_or_else(|e| e.into_inner()).send_event(UserEvent::Download { event, tab });
+            let _ = proxy.lock().unwrap_or_else(|e| e.into_inner()).send_event(UserEvent::Download { event, tab, by_user });
         }),
     );
 }

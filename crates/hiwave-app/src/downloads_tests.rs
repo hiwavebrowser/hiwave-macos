@@ -105,6 +105,25 @@ fn a_download_cut_off_by_the_last_exit_failed() {
     assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 0, "its partial file is gone");
 }
 
+/// One that ended as the app did, too late for the list, is whole.
+#[test]
+fn a_download_that_ended_with_the_app_is_listed_as_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = state_in(dir.path());
+    let path = dir.path().join("files/a.zip");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "all of it").unwrap();
+    state.download_started(71, "https://site.test/a", &path);
+    state.save_workspace_state().unwrap();
+
+    let mut next = state_in(dir.path());
+    next.load_workspace_state().unwrap();
+    let list = next.downloads_snapshot();
+    assert_eq!((list[0].status.clone(), list[0].error.as_deref()), (DownloadStatus::Completed, None));
+    assert_eq!(next.saved_download(list[0].id), Some(path.clone()));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "all of it");
+}
+
 /// Open and Show in Finder take a listed download, never a path, and only one that is whole.
 #[test]
 fn only_a_file_the_app_saved_can_be_opened() {

@@ -116,6 +116,11 @@ pub enum PageCmd {
     SetStorageTab {
         tab: u64,
     },
+    /// Who asked for `url`, queued ahead of its [`Self::Navigate`] ([`crate::Engine::load_asked_by`]).
+    LoadAskedBy {
+        url: Url,
+        by: crate::AskedBy,
+    },
     /// Destroy the view.
     Close,
     /// One live-loop turn.
@@ -792,6 +797,7 @@ impl EndpointSide {
             PageCmd::ClearCookies => {
                 engine.clear_cookies();
             }
+            PageCmd::LoadAskedBy { url, by } => engine.load_asked_by(self.view, &url, by),
             PageCmd::SetStorageTab { tab } => {
                 if engine.set_storage_tab(self.view, tab) {
                     engine.empty_view(self.view);
@@ -2186,6 +2192,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
         | PageCmd::SetStorageTab { .. }
+        | PageCmd::LoadAskedBy { .. }
         | PageCmd::LoadHtml { .. }
         | PageCmd::Stop { .. }
         | PageCmd::Reload { .. }

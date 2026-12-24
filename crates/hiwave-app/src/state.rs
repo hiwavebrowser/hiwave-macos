@@ -1559,16 +1559,18 @@ impl AppState {
     }
 
     /// The downloads the last run did not finish: they failed when it ended, and what they had
-    /// written is removed.
+    /// written is removed. One whose end came too late to be noted is whole.
     fn end_interrupted_downloads(&mut self) {
         for item in self.downloads.iter_mut().filter(|item| item.status == DownloadStatus::InProgress) {
-            item.status = DownloadStatus::Failed;
-            item.error = Some("HiWave closed before it finished".to_string());
             item.progress = None;
             #[cfg(target_os = "macos")]
-            if let Some(path) = item.path.take() {
-                rustkit_engine::download::remove_partial(path.as_ref());
+            if item.path.as_ref().is_some_and(|path| rustkit_engine::download::remove_partial(path.as_ref())) {
+                item.status = DownloadStatus::Completed;
+                continue;
             }
+            item.path = None;
+            item.status = DownloadStatus::Failed;
+            item.error = Some("HiWave closed before it finished".to_string());
         }
     }
 

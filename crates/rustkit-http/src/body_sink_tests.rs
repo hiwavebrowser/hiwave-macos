@@ -119,3 +119,50 @@ async fn the_timeout_is_for_a_stall_not_for_the_whole_transfer() {
     let (answer, _) = get(&base, true, Duration::from_millis(300)).await;
     assert!(matches!(answer, Err(HttpError::Timeout)), "{answer:?}");
 }
+
+/// Runs `act` at the headers, then takes the body or refuses its first byte.
+struct Acts<F> {
+    act: F,
+    keeps: bool,
+}
+
+impl<F: Fn() + Send + Sync> BodySink for Acts<F> {
+    fn begin(&self, _: &Url, _: StatusCode, _: &HeaderMap) -> bool {
+        (self.act)();
+        true
+    }
+    fn write(&self, _: &[u8]) -> std::io::Result<()> {
+        if self.keeps { Ok(()) } else { Err(std::io::Error::other("not wanted")) }
+    }
+}
+
+/// A download's cookies are kept at its headers: also when it ends early, and never over a newer one.
+#[tokio::test]
+async fn cookies_are_kept_at_the_headers() {
+    let answer = b"HTTP/1.1 200 OK\r\nSet-Cookie: a=sent\r\nContent-Length: 3\r\n\r\nabc".to_vec();
+    for keeps in [true, false] {
+        let base = serve(vec![vec![answer.clone()]], Duration::ZERO).await;
+        let url = Url::parse(&base).unwrap();
+        let jar = Arc::new(CookieJar::new());
+        let (seen, at_headers) = (Arc::new(Mutex::new(None)), jar.clone());
+        let (note, asked) = (seen.clone(), url.clone());
+        let act = move || {
+            *note.lock().unwrap() = at_headers.header_for(&asked, true);
+            at_headers.set(&asked, "a=newer", CookieSource::Script);
+        };
+        let client = Client::builder().timeout(LONG).build().unwrap().with_cookies(Some(jar.clone())).with_body_sink(Arc::new(Acts { act, keeps }));
+        assert_eq!(client.get(&base).await.is_ok(), keeps);
+        assert_eq!(seen.lock().unwrap().as_deref(), Some("a=sent"), "whole: {keeps}");
+        assert_eq!(jar.header_for(&url, true).as_deref(), Some("a=newer"), "whole: {keeps}");
+    }
+}
+
+/// The time a sink takes to accept the body (the system asking for access to a folder) is not a stall.
+#[tokio::test]
+async fn a_sink_that_waits_before_it_takes_the_body_does_not_time_out() {
+    let pieces = vec![b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n".to_vec(), b"x".to_vec()];
+    let base = serve(vec![pieces], Duration::from_millis(100)).await;
+    let act = || std::thread::sleep(Duration::from_millis(700));
+    let client = Client::builder().timeout(Duration::from_millis(500)).build().unwrap().with_body_sink(Arc::new(Acts { act, keeps: true }));
+    client.get(&base).await.expect("the body arrives");
+}

@@ -198,14 +198,15 @@ fn conclude(id: DownloadId, job: DownloadJob, on_event: &OnDownloadEvent, outcom
 pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, plays: Plays) -> Fetched {
     let failed = |e: std::io::Error| Fetched::Response(Box::new(Err(e.into())));
     let (answer, answered) = oneshot::channel();
-    let left = Leaving(Arc::new(Notify::new()));
-    let page_left = Arc::clone(&left.0);
+    let mut left = Leaving { page: Arc::new(Notify::new()), answered: false };
+    let page_left = Arc::clone(&left.page);
+    let replayed = loader.replay_proxy_address_policy().is_some();
     let spawned = std::thread::Builder::new().name("document".into()).spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(runtime) => runtime,
             Err(e) => return drop(answer.send(failed(e))),
         };
-        let gate = Arc::new(Gate { request: request.id, plays, hops: Mutex::default(), asked: request.url.clone(), answer: Mutex::new(Some(answer)), file: OnceLock::new(), adopted: Notify::new() });
+        let gate = Arc::new(Gate { request: request.id, plays, hops: Mutex::default(), asked: request.url.clone(), replayed, answer: Mutex::new(Some(answer)), file: OnceLock::new(), adopted: Notify::new() });
         let stopped = async {
             gate.adopted.notified().await;
             match gate.file.get() {
@@ -241,16 +242,21 @@ pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, plays
     }
     let fetched = answered.await.unwrap_or_else(|_| failed(std::io::Error::other("the document's request ended")));
     // Answered: from here a file is stopped by its own signal.
-    std::mem::forget(left);
+    left.answered = true;
     fetched
 }
 
 /// Tells a document's thread that the page no longer waits for it.
-struct Leaving(Arc<Notify>);
+struct Leaving {
+    page: Arc<Notify>,
+    answered: bool,
+}
 
 impl Drop for Leaving {
     fn drop(&mut self) {
-        self.0.notify_one();
+        if !self.answered {
+            self.page.notify_one();
+        }
     }
 }
 
@@ -261,6 +267,7 @@ struct Gate {
     /// The redirects so far, for a response that is handed over at its headers.
     hops: Mutex<Vec<(Url, StatusCode, HeaderMap)>>,
     asked: Url,
+    replayed: bool,
     answer: Mutex<Option<oneshot::Sender<Fetched>>>,
     file: OnceLock<(FileSink, Arc<Notify>)>,
     adopted: Notify,
@@ -309,7 +316,7 @@ impl BodySink for Gate {
         let Some(answer) = self.answer().take() else { return false };
         let (adopt, adopted) = mpsc::channel();
         // Under replay the request went to the loopback proxy: the file is the asked URL's.
-        let url = if self.asked.path() == url.path() { &self.asked } else { url };
+        let url = if self.replayed && self.asked.path() == url.path() { &self.asked } else { url };
         let job = DownloadJob {
             url: url.clone(),
             attribute: None,
@@ -581,13 +588,17 @@ impl Partial {
 }
 
 /// Remove what an interrupted download to `path` left: its partial file, and the empty file that held
-/// its name.
-pub fn remove_partial(path: &Path) {
+/// its name. True when nothing was left because the file is whole: it ended as the app did.
+pub fn remove_partial(path: &Path) -> bool {
     let mut partial = path.as_os_str().to_owned();
     partial.push(PARTIAL_SUFFIX);
+    if std::fs::symlink_metadata(&partial).is_err() {
+        return path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0);
+    }
     if std::fs::remove_file(PathBuf::from(partial)).is_ok() && path.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
         let _ = std::fs::remove_file(path);
     }
+    false
 }
 
 impl Drop for Partial {

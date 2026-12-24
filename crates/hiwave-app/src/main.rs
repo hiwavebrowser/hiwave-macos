@@ -243,7 +243,7 @@ enum UserEvent {
     #[cfg(target_os = "macos")]
     SaveFile(rustkit_engine::PageDownload),
     #[cfg(target_os = "macos")]
-    Download { event: rustkit_engine::download::DownloadEvent, tab: Option<hiwave_core::types::TabId> },
+    Download { event: rustkit_engine::download::DownloadEvent, tab: Option<hiwave_core::types::TabId>, by_user: bool },
     SyncShieldStats,
     FindInPage {
         query: String,
@@ -2256,6 +2256,8 @@ fn on_navigate_tab(
         info!(url = %crate::page_url_for_log(&url), "New tab not shown: it loads when selected");
         return None;
     }
+    // A page opens a tab only on the person's click ([`rustkit_engine::Engine::take_open_requests`]).
+    content.load_asked_by(&url, rustkit_engine::AskedBy::User);
     Some(on_navigate(views, url, initiator, state, content, chrome))
 }
 
@@ -3122,6 +3124,9 @@ fn navigate_content(
         // the browser's UI the bar alone shows where to, meanwhile.
         if claimed {
             set_active_tab_url(state, &full_url);
+        }
+        if initiator == NavInitiator::Browser {
+            content.load_asked_by(&full_url, rustkit_engine::AskedBy::User);
         }
         let loaded = content.load_url(&full_url);
         match &loaded {
@@ -4983,9 +4988,10 @@ fn main() {
                     #[cfg(target_os = "macos")]
                     UserEvent::SaveFile(file) => downloads::save(file, &state_for_events, &click_proxy),
                     #[cfg(target_os = "macos")]
-                    UserEvent::Download { event, tab } => {
+                    UserEvent::Download { event, tab, by_user } => {
                         if let Some(url) = downloads::note(&state_for_events, event, tab) {
-                            let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                            content_for_events.load_asked_by(&url, rustkit_engine::AskedBy::Link { by_user });
+                            on_navigate(&tab_views, url, NavInitiator::Page, &state_for_events, &*content_for_events, &*chrome_for_events);
                         }
                         sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
                     }

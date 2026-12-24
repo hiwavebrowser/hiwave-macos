@@ -34,6 +34,8 @@ pub trait ContentWebViewOps {
     fn set_storage_tab(&self, _tab: u64) -> bool {
         false
     }
+    /// Who asked for `url`, right before it is loaded here ([`rustkit_engine::AskedBy`]).
+    fn load_asked_by(&self, _url: &str, _by: rustkit_engine::AskedBy) {}
 }
 
 // Implement for RustKitView
@@ -69,6 +71,10 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
 
     fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
+
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        super::webview_rustkit::RustKitView::load_asked_by(self, url, by)
     }
 }
 
@@ -106,6 +112,10 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
     fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
     }
+
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        super::webview_rustkit::RustKitView::load_asked_by(self, url, by)
+    }
 }
 
 // Implement for Arc<ContentWebView>
@@ -141,5 +151,9 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn set_storage_tab(&self, tab: u64) -> bool {
         (**self).set_storage_tab(tab)
+    }
+
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        (**self).load_asked_by(url, by)
     }
 }
