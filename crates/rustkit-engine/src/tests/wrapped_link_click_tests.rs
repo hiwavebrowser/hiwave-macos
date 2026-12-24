@@ -93,3 +93,27 @@ fn the_cursor_and_the_link_to_follow_go_by_the_lines_of_a_wrapped_link() {
         assert_eq!(engine.hover_feedback(view).unwrap().cursor == "pointer", on, "cursor at {x},{y}");
     }
 }
+
+/// We paint this picture at the top of its line, Chrome on the baseline (`ELSEWHERE`); either way
+/// it is hit where it is painted.
+#[test]
+fn a_low_picture_in_a_wrapped_link_is_hit_where_it_is_painted() {
+    let css = "body{margin:0;font:10px/20px Ahem;width:200px}p{margin:0}b{display:inline-block;width:40px;height:10px;background:rgb(1,2,3)}";
+    let (mut engine, view) = page(css, "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b></b> xxxxx</a> xx</p>");
+    let list = engine.views[&view].display_list.as_ref().expect("display list");
+    let painted: Vec<_> = (list.commands.iter())
+        .filter_map(|c| match c {
+            rustkit_layout::DisplayCommand::SolidColor(color, r) if (color.r, color.g, color.b) == (1, 2, 3) => Some((r.x, r.y, r.width, r.height)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(painted, [(110.0, 20.0, 40.0, 10.0)]);
+    let (x, y, w, h) = painted[0];
+    for (at_x, at_y, on) in [
+        (x + 1.0, y + 1.0, true), (x + w - 1.0, y + h - 1.0, true), (x + w / 2.0, y + h / 2.0, true),
+        (x - 1.0, y + 1.0, false), (x + w + 1.0, y + 1.0, false), (x + w / 2.0, y - 1.0, false), (x + w / 2.0, y + h + 1.0, false),
+    ] {
+        let got = engine.execute_script(view, &format!("document.elementFromPoint({at_x}, {at_y}).id === 'b'")).expect("ask");
+        assert!(got.contains(if on { "true" } else { "false" }), "{at_x},{at_y}: on the picture {got}, painted {painted:?}");
+    }
+}
