@@ -945,6 +945,8 @@ impl Engine {
             url: Some(inspector.url(&url)),
             status: Some(status.as_u16()),
         });
+        // The tab shows the new page's title from here, not once its load ends. Empty: it has none yet.
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title: title.unwrap_or_default() });
         let inspector = view.inspector.clone();
 
         // Initialize JavaScript if enabled
@@ -1339,12 +1341,10 @@ impl Engine {
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
         // Emit events
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        // The document's title now: a script may have changed the markup's, or removed it (empty).
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
 
         view.inspector.emit_with(|inspector| InspectorEvent::LoadFinished {
             url: Some(inspector.url(&url)),
@@ -1481,9 +1481,6 @@ impl Engine {
             .map_err(|e| EngineError::RenderError(e.to_string()))?;
         let document = Rc::new(document);
 
-        // Get title
-        let title = document.title();
-
         // Store in view
         let view = self
             .views
@@ -1493,7 +1490,7 @@ impl Engine {
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc("document-replace", "url=about:blank");
-        view.title = title.clone();
+        view.title = document.title();
         view.header_referrer_policy = None;
         view.http_status = None;
         view.reset_for_new_document();
@@ -1631,12 +1628,10 @@ impl Engine {
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
         // Emit events
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        // The document's title now, as its scripts left it. Empty: it has none, and the tab drops the last page's.
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
 
         view.inspector.emit(InspectorEvent::LoadFinished {
             url: None,

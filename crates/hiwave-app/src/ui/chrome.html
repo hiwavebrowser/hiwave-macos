@@ -4963,7 +4963,7 @@
                     return `
                         <div class="workspace-tab ${tab.is_active ? 'active' : ''}${lockedClass}" data-tab-id="${tab.id}" data-workspace-id="${ws.id}" data-decay="${decayLevel}">
                             <span class="workspace-tab-decay-indicator"></span>
-                            <span class="workspace-tab-title">${escapeHtml(tab.title)}</span>
+                            <span class="workspace-tab-title">${escapeHtml(getDisplayName(tab))}</span>
                             <button type="button" class="workspace-tab-lock-btn ${tab.locked ? 'locked' : ''}" data-locked="${tab.locked ? '1' : '0'}" title="${tab.locked ? 'Unlock tab' : 'Lock tab'}">
                                 ${tabIcon}
                             </button>
@@ -5994,7 +5994,8 @@
             }
             try {
                 const url = new URL(tab.url);
-                return url.hostname.replace(/^www\./, '');
+                if (url.protocol === 'file:' || url.protocol === 'about:') return tab.url;
+                return /^https?:$/.test(url.protocol) ? url.hostname.replace(/^www\./, '') : 'New Tab';
             } catch {
                 return tab.url || 'New Tab';
             }

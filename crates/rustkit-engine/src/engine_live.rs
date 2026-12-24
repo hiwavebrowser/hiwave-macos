@@ -498,13 +498,9 @@ impl Engine {
             .url
             .clone()
             .unwrap_or_else(|| Url::parse("about:blank").expect("about:blank parses"));
-        let title = view.title.clone();
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
         view.inspector
             .emit_with(|inspector| InspectorEvent::LoadFinished {
                 url: Some(inspector.url(&url)),

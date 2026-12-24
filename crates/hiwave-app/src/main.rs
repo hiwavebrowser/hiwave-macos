@@ -4808,26 +4808,21 @@ fn main() {
                         open_new_tab_page(&state_for_events, &*content_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateTitle(title) => {
-                        let trimmed = title.trim();
-                        // Only update title if non-empty to prevent reverting to "New Tab"
-                        // during navigation when the document title temporarily becomes empty
-                        if !trimmed.is_empty() {
-                            if let Ok(mut s) = state_for_events.lock() {
-                                let active_tab_id = s.shell.get_active_tab().map(|tab| tab.id);
-                                if let Some(tab) = active_tab_id.and_then(|id| s.shell.get_tab_mut(id)) {
-                                    if tab.title.as_deref() != Some(trimmed) {
-                                        tab.title = Some(trimmed.to_string());
-                                        if let Err(e) = s.save_workspace_state() {
-                                            error!("Failed to persist workspace state: {}", e);
-                                        }
-                                    }
+                        if let Ok(mut s) = state_for_events.lock() {
+                            let active = s.shell.get_active_tab().map(|tab| tab.id);
+                            if active.is_some_and(|id| s.set_tab_title(id, &title)) {
+                                if let Err(e) = s.save_workspace_state() {
+                                    error!("Failed to persist workspace state: {}", e);
                                 }
                             }
-                            chrome_title(&*chrome_for_events, &title);
-                            sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
-                            // Also sync workspaces so sidebar tab info updates
-                            sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                         }
+                        // With no title the strip names the host itself (`getDisplayName`).
+                        if !title.trim().is_empty() {
+                            chrome_title(&*chrome_for_events, &title);
+                        }
+                        sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
+                        // Also sync workspaces so sidebar tab info updates
+                        sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateUrl(url) => {
                         chrome_url(&*chrome_for_events, &url);

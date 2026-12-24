@@ -304,6 +304,10 @@ impl Engine {
             return;
         }
         view.title = title.clone();
+        // A frame's document has a view of its own; only the page's names the tab.
+        if self.is_frame_view(id) {
+            return;
+        }
         let _ = self.event_tx.send(EngineEvent::TitleChanged {
             view_id: id,
             title: title.unwrap_or_default(),
