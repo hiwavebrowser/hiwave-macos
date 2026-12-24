@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DL1 links</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #00ff00; }
+  a { display: block; height: 50vh; font-size: 24px; }
+</style>
+<!-- Two halves of the page, each a link that saves a file: the upper by its `download` attribute, the
+     lower because the server answers with an attachment. -->
+<a href="/dl1_file?plain" download="../dl1 by attribute.txt">download attribute</a>
+<a href="/dl1_file?attached">attachment</a>
+<script>fetch('/beacon?dl1-ready');</script>
