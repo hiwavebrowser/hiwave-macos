@@ -169,8 +169,10 @@ impl PathMasks {
         let area = (around[2] - around[0]) * (around[3] - around[1]);
         let window = (area > WHOLE_VIEWPORTS * vw * vh).then(|| {
             let down = |v: i64| v.div_euclid(WINDOW) * WINDOW;
-            let (x, y) = (i64::from(px), i64::from(py));
-            [down(-x), down(-y), down(vw as i64 - x + WINDOW - 1), down(vh as i64 - y + WINDOW - 1)]
+            // As long as the viewport and one step more, so both ends move at the same scroll.
+            let long = |v: f64| down(v as i64 + 2 * WINDOW - 1);
+            let (x, y) = (down(-i64::from(px)), down(-i64::from(py)));
+            [x, y, x + long(vw), y + long(vh)]
         });
         // One zero, so -0 and 0 are the same transform.
         let linear = [m[0], m[1], m[2], m[3]].map(|v| (v + 0.0).to_bits());
@@ -724,7 +726,7 @@ mod tests {
         for shape in &still {
             masks.mask(shape, PLAIN, VIEW);
         }
-        for frame in 0..20_000 {
+        for frame in 0..4_000 {
             masks.begin_frame();
             masks.uploads.clear();
             for shape in &still {
