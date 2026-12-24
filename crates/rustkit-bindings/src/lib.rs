@@ -646,6 +646,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "frames",
     // The frame tree's shared state, which the runtime puts there itself.
     "shared",
+    "flatParent", "isFocusable",
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
 ];
