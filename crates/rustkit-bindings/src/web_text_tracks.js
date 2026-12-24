@@ -6,9 +6,13 @@
     'use strict';
     var ET = g.EventTarget, KEY = {}, STATE = new WeakMap(), LISTS = new WeakMap();
     var post = g.setTimeout, unpost = g.clearTimeout;
-    var media = g.HTMLMediaElement.prototype;
+    var media = g.HTMLMediaElement.prototype, listen = ET.prototype.addEventListener, unlisten = ET.prototype.removeEventListener;
+    var dispatch = ET.prototype.dispatchEvent, readyState = Object.getOwnPropertyDescriptor(media, 'readyState').get;
     function hide(o, name, v) { Object.defineProperty(o, name, { value: v, writable: true, configurable: true }); }
     function expose(C, name) {
+        Object.getOwnPropertyNames(C.prototype).forEach(function (k) {
+            if (k !== 'constructor') Object.defineProperty(C.prototype, k, { enumerable: true });
+        });
         Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
         hide(g, name, C);
     }
@@ -17,18 +21,30 @@
         if (!s) throw new TypeError('Illegal invocation');
         return s;
     }
-    function init(o, s, types) {
-        s.on = {};
-        STATE.set(o, s);
-        types.forEach(function (t) {
-            o.addEventListener(t, function (e) { var h = s.on[t]; if (h) h.call(o, e); });
-        });
+    // The engine's own event: trusted, like every event here.
+    function fire(o, type, track) {
+        var e = __rk.make('Event', type);
+        if (track) { Object.setPrototypeOf(e, TrackEvent.prototype); STATE.set(e, { track: track }); }
+        dispatch.call(o, __rk.trust(e));
     }
+    function init(o, s) { s.on = {}; STATE.set(o, s); }
+    // `on…` takes its place among the listeners when it is first set (HTML §8.1.8.1).
     function handlers(C, types) {
         types.forEach(function (t) {
             Object.defineProperty(C.prototype, 'on' + t, {
-                get: function () { return state(this).on[t] || null; },
-                set: function (h) { state(this).on[t] = typeof h === 'function' ? h : null; },
+                get: function () { var h = state(this).on[t]; return h ? h.fn : null; },
+                set: function (fn) {
+                    var o = this, on = state(o).on, h = on[t];
+                    if (typeof fn !== 'function') {
+                        if (h) unlisten.call(o, t, h.run);
+                        on[t] = null;
+                    } else if (h) {
+                        h.fn = fn;
+                    } else {
+                        h = on[t] = { fn: fn, run: function (e) { h.fn.call(o, e); } };
+                        listen.call(o, t, h.run);
+                    }
+                },
                 enumerable: true, configurable: true
             });
         });
@@ -38,12 +54,16 @@
             Object.defineProperty(C.prototype, k, { get: function () { return state(this)[k]; }, enumerable: true, configurable: true });
         });
     }
-    // The list's [0], [1], … as own properties.
-    function index(list, items) {
-        for (var i = 0; i < items.length; i++) {
-            Object.defineProperty(list, i, { value: items[i], enumerable: true, configurable: true });
-        }
-        for (; Object.prototype.hasOwnProperty.call(list, i); i++) delete list[i];
+    // The list's [0], [1], … as own properties. Each reads its place in `items`, so a cue put in or
+    // taken out anywhere adds or removes only the last one.
+    var AT = [];
+    function at(i) {
+        return AT[i] || (AT[i] = { get: function () { return state(this).items[i]; }, enumerable: true, configurable: true });
+    }
+    function resize(list) {
+        var s = state(list), n = s.items.length;
+        for (; s.shown < n; s.shown++) Object.defineProperty(list, s.shown, at(s.shown));
+        while (s.shown > n) delete list[--s.shown];
     }
     function illegal(name) { throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); }
     function args(n, want, iface, method) {
@@ -74,7 +94,7 @@
         constructor(key, start, end, text) {
             if (key !== KEY) illegal('TextTrackCue');
             super();
-            init(this, { track: null, id: '', start: start, end: end, pause: false, text: text, active: false }, CUE_EVENTS);
+            init(this, { track: null, id: '', start: start, end: end, pause: false, text: text, active: false });
         }
         get id() { return state(this).id; }
         set id(v) { state(this).id = String(v); }
@@ -92,7 +112,11 @@
         var s = state(cue);
         if (s[k] === v) return;
         s[k] = v;
-        if (s.track) { arrange(state(s.track)); march(state(s.track).media, false); }
+        if (!s.track) return;
+        // As if taken out and put back (Chrome 148): one that is active now enters again.
+        var ts = state(s.track);
+        take(ts, cue);
+        place(ts, cue);
     }
 
     var SETTINGS = {
@@ -179,7 +203,7 @@
     class TextTrackCueList {
         constructor(key) {
             if (key !== KEY) illegal('TextTrackCueList');
-            STATE.set(this, { items: [] });
+            STATE.set(this, { items: [], shown: 0 });
         }
         get length() { return state(this).items.length; }
         getCueById(id) {
@@ -190,7 +214,7 @@
     }
     iterable(TextTrackCueList);
     expose(TextTrackCueList, 'TextTrackCueList');
-    function fill(list, items) { state(list).items = items; index(list, items); }
+    function fill(list, items) { state(list).items = items; resize(list); }
 
     // ---- tracks
     var KINDS = ['subtitles', 'captions', 'descriptions', 'chapters', 'metadata'], MODES = ['disabled', 'hidden', 'showing'];
@@ -201,7 +225,7 @@
             init(this, {
                 media: el, kind: kind, label: label, language: language, id: '',
                 mode: 'hidden', all: new TextTrackCueList(KEY), now: new TextTrackCueList(KEY), added: 0
-            }, ['cuechange']);
+            });
         }
         get mode() { return state(this).mode; }
         set mode(v) {
@@ -209,15 +233,16 @@
             v = String(v);
             if (MODES.indexOf(v) < 0 || v === s.mode) return;
             s.mode = v;
-            if (v === 'disabled') {
-                state(s.all).items.forEach(function (c) { state(c).active = false; });
-                fill(s.now, []);
-            }
+            if (v === 'disabled') rest(s);
             changed(s.media);
-            march(s.media, false);
+            march(s.media);
         }
         get cues() { var s = state(this); return s.mode === 'disabled' ? null : s.all; }
-        get activeCues() { var s = state(this); return s.mode === 'disabled' ? null : s.now; }
+        get activeCues() {
+            var s = state(this);
+            if (s.media.readyState < 1) march(s.media);
+            return s.mode === 'disabled' ? null : s.now;
+        }
         addCue(cue) {
             args(arguments.length, 1, 'TextTrack', 'addCue');
             if (!(cue instanceof TextTrackCue)) throw new TypeError("Failed to execute 'addCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'.");
@@ -225,9 +250,7 @@
             if (c.track) c.track.removeCue(cue);
             c.track = this;
             c.order = s.added++;
-            state(s.all).items.push(cue);
-            arrange(s);
-            march(s.media, false);
+            place(s, cue);
         }
         removeCue(cue) {
             args(arguments.length, 1, 'TextTrack', 'removeCue');
@@ -235,20 +258,40 @@
             var s = state(this), c = state(cue);
             if (c.track !== this) throw new g.DOMException("Failed to execute 'removeCue' on 'TextTrack': The specified cue is not listed in the TextTrack's list of cues.", 'NotFoundError');
             c.track = null;
-            c.active = false;
-            function others(x) { return x !== cue; }
-            fill(s.all, state(s.all).items.filter(others));
-            fill(s.now, state(s.now).items.filter(others));
+            take(s, cue);
         }
     }
     reads(TextTrack, ['kind', 'label', 'language', 'id']);
     handlers(TextTrack, ['cuechange']);
     expose(TextTrack, 'TextTrack');
-    function arrange(s) {
-        fill(s.all, state(s.all).items.sort(function (a, b) {
-            a = state(a); b = state(b);
-            return a.start - b.start || (b.end === a.end ? 0 : b.end - a.end) || a.order - b.order;
-        }));
+    function take(s, cue) {
+        state(cue).active = false;
+        [s.all, s.now].forEach(function (list) {
+            var items = state(list).items, i = items.indexOf(cue);
+            if (i >= 0) { items.splice(i, 1); resize(list); }
+        });
+    }
+    function rest(s) {
+        state(s.now).items.forEach(function (c) { state(c).active = false; });
+        fill(s.now, []);
+    }
+    function before(a, b) {
+        a = state(a); b = state(b);
+        return (a.start - b.start || b.end - a.end || a.order - b.order) < 0;
+    }
+    // Puts a cue at its place in the track's list; the clock looks at it only if it is active, or is
+    // the next to start.
+    function place(s, cue) {
+        var items = state(s.all).items, lo = 0, hi = items.length, c = state(cue);
+        while (lo < hi) {
+            var mid = lo + hi >> 1;
+            if (before(items[mid], cue)) lo = mid + 1; else hi = mid;
+        }
+        items.splice(lo, 0, cue);
+        resize(s.all);
+        var el = s.media, t = el.currentTime, list = state(listOf(el));
+        if (c.start <= t && t < c.end) march(el);
+        else if (c.start > t && c.start < list.next && s.mode !== 'disabled') wake(el, list, t, c.start);
     }
 
     var LIST_EVENTS = ['change', 'addtrack', 'removetrack'];
@@ -256,7 +299,9 @@
         constructor(key) {
             if (key !== KEY) illegal('TextTrackList');
             super();
-            init(this, { items: [], begun: false, last: NaN, timer: 0 }, LIST_EVENTS);
+            // `begun`: the element has left its poster. `jumped`: a seek or a new source since the last
+            // step. `next`: when the clock looks again (-Infinity: not by itself). `gone`: load() was called.
+            init(this, { items: [], shown: 0, begun: false, jumped: true, gone: false, last: NaN, next: -Infinity, timer: 0 });
         }
         get length() { return state(this).items.length; }
         getTrackById(id) {
@@ -274,25 +319,43 @@
         return list;
     }
     function changed(el) {
-        post(function () { listOf(el).dispatchEvent(new g.Event('change')); }, 0);
+        post(function () { fire(listOf(el), 'change'); }, 0);
+    }
+    function wake(el, s, t, next) {
+        unpost(s.timer);
+        s.next = el.paused || !(el.playbackRate > 0) ? -Infinity : next;
+        if (isFinite(s.next)) {
+            s.timer = post(function () { march(el); }, Math.min(1000, Math.max(4, (next - t) * 1000 / el.playbackRate)));
+        }
     }
 
     // HTML §4.8.11.8 "time marches on", for the element's cues: which are active now, and their events.
-    // `playing`: time passed by playback since the last call, so a cue it jumped over still counts.
-    function march(el, playing) {
+    // A cue that playback ran over between two steps still counts; one that a seek jumped over does not.
+    // Without a source no cue is active, and none gets an event for that.
+    function march(el) {
         var list = LISTS.get(el);
         if (!list) return;
-        var s = state(list), t = el.currentTime, from = s.last, next = Infinity, out = [];
-        s.last = t;
+        var s = state(list), t = el.currentTime, from = s.last, played = !s.jumped, next = Infinity, out = [];
+        var live = el.readyState > 0 && !s.gone;
         // No cue is active while the element still shows its poster: until the first play or seek.
-        s.begun = s.begun || !el.paused || t > 0;
-        if (el.readyState < 1 || !s.begun) return;
+        if (live) s.begun = s.begun || !el.paused || t > 0;
+        // A seek counts when it ends.
+        if (!s.begun || (live && el.seeking)) { s.next = -Infinity; return; }
+        if (!live) {
+            s.items.forEach(function (track) { rest(state(track)); });
+            s.begun = false;
+            s.jumped = true;
+            return;
+        }
+        s.last = t;
+        s.jumped = false;
         var order = 0;
         s.items.forEach(function (track) {
             var ts = state(track), now = [], moved = false;
             if (ts.mode === 'disabled') return;
             state(ts.all).items.forEach(function (cue) {
-                var c = state(cue), on = c.start <= t && t < c.end, missed = playing && !on && !c.active && c.start >= from && c.end <= t;
+                var c = state(cue), on = c.start <= t && t < c.end;
+                var missed = played && !on && !c.active && c.start > from && c.start <= t && c.end <= t;
                 order++;
                 if (on) now.push(cue);
                 if (c.start > t) next = Math.min(next, c.start);
@@ -301,7 +364,7 @@
                     moved = true;
                     if (on || missed) out.push([c.start, order, cue, 'enter']);
                     if (!on) out.push([Math.max(c.start, c.end), order, cue, 'exit']);
-                    if (!on && c.pause && playing) el.pause();
+                    if (!on && c.pause && played) el.pause();
                 }
                 c.active = on;
             });
@@ -309,16 +372,14 @@
             if (moved) out.push([Infinity, order, track, 'cuechange']);
         });
         out.sort(function (a, b) { return (a[0] === b[0] ? 0 : a[0] - b[0]) || a[1] - b[1]; });
-        if (out.length) post(function () { out.forEach(function (e) { e[2].dispatchEvent(new g.Event(e[3])); }); }, 0);
-        unpost(s.timer);
-        if (!el.paused && next < Infinity && el.playbackRate > 0) {
-            s.timer = post(function () { march(el, true); }, Math.min(1000, Math.max(4, (next - t) * 1000 / el.playbackRate)));
-        }
+        if (out.length) post(function () { out.forEach(function (e) { fire(e[2], e[3]); }); }, 0);
+        wake(el, s, t, next);
     }
 
-    Object.defineProperty(media, 'textTracks', { get: function () { return listOf(this); }, enumerable: true, configurable: true });
+    Object.defineProperty(media, 'textTracks', { get: function () { readyState.call(this); return listOf(this); }, enumerable: true, configurable: true });
     media.addTextTrack = function addTextTrack(kind, label, language) {
         args(arguments.length, 1, 'HTMLMediaElement', 'addTextTrack');
+        readyState.call(this);
         kind = String(kind);
         if (KINDS.indexOf(kind) < 0) {
             throw new TypeError("Failed to execute 'addTextTrack' on 'HTMLMediaElement': The provided value '" + kind + "' is not a valid enum value of type TextTrackKind.");
@@ -326,18 +387,26 @@
         var list = listOf(this), s = state(list), el = this;
         var track = new TextTrack(KEY, this, kind, label === undefined ? '' : String(label), language === undefined ? '' : String(language));
         if (!s.items.length) {
-            ['timeupdate', 'playing', 'seeked', 'pause', 'ended', 'emptied', 'ratechange'].forEach(function (type) {
-                el.addEventListener(type, function () {
+            ['timeupdate', 'playing', 'seeking', 'seeked', 'pause', 'ended', 'emptied', 'ratechange'].forEach(function (type) {
+                listen.call(el, type, function () {
+                    if (type === 'seeking') s.jumped = true;
                     if (type === 'seeked') s.begun = true;
-                    if (type === 'emptied') s.begun = false;
-                    march(el, type === 'timeupdate' && !el.seeking && !el.paused);
+                    if (type === 'emptied') s.gone = false;
+                    march(el);
                 });
             });
         }
         s.items.push(track);
-        index(list, s.items);
-        post(function () { list.dispatchEvent(new TrackEvent('addtrack', { track: track })); }, 0);
+        resize(list);
+        post(function () { fire(list, 'addtrack', track); }, 0);
         changed(this);
         return track;
     };
+    // load() drops the old source at once; the element's own state follows at the engine's next turn.
+    var load = media.load;
+    media.load = ({ load() {
+        load.call(this);
+        var list = LISTS.get(this), s = list && state(list);
+        if (s && s.begun && this.readyState > 0) { s.gone = true; march(this); }
+    } }).load;
 })(globalThis);
