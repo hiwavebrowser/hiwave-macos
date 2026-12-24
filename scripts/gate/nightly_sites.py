@@ -16,8 +16,9 @@ no HTTP error, no challenge page, a frame that is not blank. HiWave loads it on 
 error is "blocked", not loaded, whatever the status says. A miss is tried again once. WORSE is measured, not remembered:
 what HiWave misses twice is run with last night's binary too. A site or task that breaks the harness costs only itself.
 HiWave runs with the app's settings (app_flags). A site whose scripts the app's own limit refused is a loss, named
-with their number: users get the same page. It is scored like every other site and stays in every count. The first full pass (each of the ten parts once, both browsers on the same night)
-with these settings is the baseline, <state dir>/nightly/baseline-app.json; nights before them do not count for it. The 12-04 run used another harness and site set: its rates are history, never set beside these.
+with their number: users get the same page. It is scored like every other site and stays in every count. The first full
+pass (each of the ten parts once, both browsers on the same night) with these settings is the baseline, <state dir>/nightly/baseline-app.json; nights before them do not count for it. The
+12-04 run used another harness and site set: its rates are history, never set beside these.
 Results: <state dir>/nightly/<date>/, nightly-latest.md.
 """
 from __future__ import annotations
