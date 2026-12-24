@@ -1497,6 +1497,9 @@ mod polygon_transform_tests;
 #[path = "tests/fixed_under_scroll_tests.rs"]
 mod fixed_under_scroll_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/field_scroll_tests.rs"]
+mod field_scroll_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/render_no_clone_tests.rs"]
 mod render_no_clone_tests;
 #[cfg(all(test, feature = "headless"))]
