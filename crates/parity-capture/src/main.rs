@@ -3097,6 +3097,14 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    /// A leading byte-order mark is no text of the page; one further on is.
+    #[test]
+    fn a_leading_byte_order_mark_is_not_part_of_the_page() {
+        let page = "<!doctype html><title>t</title><p>a\u{feff}b</p>";
+        assert_eq!(preprocess_html(&format!("\u{feff}{page}"), Path::new("page.html")), page);
+        assert_eq!(preprocess_html(page, Path::new("page.html")), page);
+    }
+
     /// #799 review (3): `--run-inline-scripts` fails a capture only on a
     /// script that threw, failed the engine or ran out of budget. An external
     /// `<script src>` or a module the HTML load skips is not one.
