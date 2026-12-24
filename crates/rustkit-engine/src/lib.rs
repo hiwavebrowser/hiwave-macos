@@ -1151,6 +1151,9 @@ mod media_mse_attach_tests;
 #[path = "tests/media_mse_audio_tests.rs"]
 mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_autoplay_tests.rs"]
+mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_decode_error_tests.rs"]
 mod media_mse_decode_error_tests;
 #[cfg(all(test, feature = "headless"))]

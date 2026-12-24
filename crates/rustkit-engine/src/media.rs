@@ -682,6 +682,9 @@ struct Playback {
     default_start: Option<f64>,
     /// The seek out is the one to the start position, at metadata.
     start_seek: bool,
+    /// The seek under way brings a MediaSource's first data: `loadeddata` comes after `seeked`
+    /// (Chrome 148, media_mse_autoplay_cft148 seek_to_the_data).
+    first_data: bool,
     volume: Option<f64>,
     /// Script set `muted` (else the `muted` attribute counts).
     muted: Option<bool>,
@@ -967,6 +970,7 @@ impl MediaElements {
             kinds.push(("durationchange", e.state.clone()));
         }
         let mut seek_done = false;
+        let mut ready = false;
         if *metadata {
             e.state.buffered = buffered.clone();
             let t = e.state.current_time;
@@ -981,7 +985,7 @@ impl MediaElements {
                 // seek: seg4 alone does not complete a seek to 2.0201, seg3 does).
                 if covered {
                     seek_done = true;
-                    *data = true;
+                    e.play.first_data = !std::mem::replace(data, true);
                 }
             } else if covered && e.state.ready_state < 4 {
                 e.state.ready_state = 4;
@@ -995,6 +999,7 @@ impl MediaElements {
                 }
                 kinds.push(("canplaythrough", e.state.clone()));
                 e.play.stalled = false;
+                ready = true;
             } else if !covered && e.state.ready_state > 1 && !e.play.stalled {
                 e.state.ready_state = 1;
             }
@@ -1017,6 +1022,10 @@ impl MediaElements {
                 e.play.stalled = false;
             }
             self.seeked(node);
+            ready = true;
+        }
+        if ready {
+            self.autoplay(node);
         }
         resized
     }
@@ -1395,6 +1404,8 @@ impl MediaElements {
                     }
                     e.state.paused = true;
                     e.state.ended = true;
+                    // Paused by its end: a seek back does not start it (Chrome 148, ended_then_seek).
+                    e.play.autoplay_tried = true;
                     self.queue(node, "timeupdate");
                     self.queue(node, "pause");
                     self.queue(node, "ended");
@@ -2108,10 +2119,18 @@ impl MediaElements {
             self.queue(node, "playing");
         }
         self.queue(node, "canplaythrough");
-        let e = self.elements.get_mut(&node).expect("there");
+        self.autoplay(node);
+    }
+
+    /// Start a ready element with `autoplay`, once a resource, if the autoplay policy
+    /// (web_media.rs) lets it: muted, or after a user activation. For a file and for a
+    /// MediaSource.
+    fn autoplay(&mut self, node: usize) {
+        let Some(e) = self.elements.get_mut(&node) else {
+            return;
+        };
         if e.play.autoplay && e.state.paused && !e.play.autoplay_tried {
             e.play.autoplay_tried = true;
-            // The autoplay policy (web_media.rs): muted, or after a user activation.
             if e.muted() || self.activated {
                 self.play(node);
             }
@@ -2285,6 +2304,11 @@ impl MediaElements {
             return;
         };
         e.play.wants_data = true;
+        // pause() ends the autoplay of this resource, on a paused element too. Before the first
+        // resource there is none to end (Chrome 148, paused_before_the_source).
+        if e.serial != 0 {
+            e.play.autoplay_tried = true;
+        }
         if e.state.paused {
             return;
         }
@@ -2365,6 +2389,7 @@ impl MediaElements {
         // it (Chrome 148, time_before_metadata: `timeupdate` and `seeked` at
         // HAVE_ENOUGH_DATA, then `loadeddata`).
         let start = std::mem::take(&mut e.play.start_seek);
+        let first_data = std::mem::take(&mut e.play.first_data);
         let ready =
             matches!(&e.stage, Stage::Playing { player, .. } if player.status == ItemStatus::Ready);
         let back = if start && ready {
@@ -2383,7 +2408,7 @@ impl MediaElements {
             .last_update = now;
         self.queue(node, "timeupdate");
         self.queue(node, "seeked");
-        if start && ready {
+        if first_data || (start && ready) {
             self.queue(node, "loadeddata");
         }
         if back >= 3 {
@@ -2430,6 +2455,7 @@ impl MediaElements {
             }
             e.state.paused = true;
             e.state.ended = true;
+            e.play.autoplay_tried = true;
             self.queue(node, "timeupdate");
             self.queue(node, "pause");
             self.queue(node, "ended");
