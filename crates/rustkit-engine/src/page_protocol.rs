@@ -186,6 +186,9 @@ pub enum PageCmd {
     /// Inspector lock (T6 R1 condition 2).
     #[cfg(test)]
     PanicHoldingInspector,
+    /// Test hook: panic the page thread.
+    #[cfg(test)]
+    Panic,
 }
 
 /// What the Inspector asks the page. Node ids are the document's raw
@@ -502,6 +505,7 @@ fn waiting_dialog_handler(
     events: Sender<PageEvent>,
     control: Arc<rustkit_js::ViewControl>,
     wake_window: bool,
+    progress: Option<Arc<crate::page_health::Progress>>,
 ) -> crate::EngineDialogHandler {
     std::rc::Rc::new(move |_view, request: &crate::DialogRequest| {
         let (tx, rx) = mpsc::channel();
@@ -514,6 +518,8 @@ fn waiting_dialog_handler(
         if wake_window {
             crate::script_net::poke_live_turn();
         }
+        // A page waiting for the person is not a hung page.
+        let _waiting = progress.as_ref().map(|p| p.wait());
         let answer = loop {
             if control.stops_all() {
                 tracing::info!("Dialog given up: the page was stopped");
@@ -559,6 +565,8 @@ pub struct PageEndpoint {
 /// at its safe points (LAT15): the commands are read and applied here,
 /// with the engine the load passes in.
 pub(crate) struct EndpointSide {
+    /// Content thread: told on every turn that the page still moves.
+    progress: Option<Arc<crate::page_health::Progress>>,
     rx: Receiver<PageCmd>,
     events: Sender<PageEvent>,
     engine_events: Option<tokio::sync::mpsc::UnboundedReceiver<EngineEvent>>,
@@ -626,6 +634,7 @@ pub(crate) fn adopt(
     PageEndpoint {
         engine,
         side: EndpointSide {
+            progress: None,
             rx,
             events,
             engine_events,
@@ -892,6 +901,8 @@ impl EndpointSide {
             }
             #[cfg(test)]
             PageCmd::Block(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+            #[cfg(test)]
+            PageCmd::Panic => panic!("a page thread panic (test)"),
             #[cfg(test)]
             PageCmd::PanicHoldingInspector => {
                 if let Some(inspector) = engine.inspector(self.view) {
@@ -1584,6 +1595,9 @@ impl EndpointSide {
     /// with adjacent resizes, renders, live turns, moves and wheel steps
     /// collapsed. Clicks and keys keep their order.
     pub(crate) fn drain_coalesced(&mut self) -> Vec<PageCmd> {
+        if let Some(progress) = &self.progress {
+            progress.moved();
+        }
         let mut batch: Vec<PageCmd> = self.deferred.drain(..).collect();
         for _ in 0..64 {
             match self.rx.try_recv() {
@@ -2096,9 +2110,14 @@ impl PageEndpoint {
     /// has a thread of its own (the content thread): on the window's thread
     /// the wait would hold the window, so there the engine keeps no handler
     /// and no dialog is shown.
+    /// Call before [`Self::enable_dialogs`]: a dialog's wait is marked in it.
+    pub(crate) fn set_progress(&mut self, progress: Arc<crate::page_health::Progress>) {
+        self.side.progress = Some(progress);
+    }
+
     pub(crate) fn enable_dialogs(&mut self) {
         let Some(control) = self.engine.view_control(self.side.view) else { return };
-        let handler = waiting_dialog_handler(self.side.events.clone(), control, self.side.wake_window);
+        let handler = waiting_dialog_handler(self.side.events.clone(), control, self.side.wake_window, self.side.progress.clone());
         self.engine.set_dialog_handler(Some(handler));
     }
 
@@ -2196,7 +2215,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,
         #[cfg(test)]
-        PageCmd::Block(_) | PageCmd::PanicHoldingInspector => false,
+        PageCmd::Block(_) | PageCmd::PanicHoldingInspector | PageCmd::Panic => false,
     }
 }
 
