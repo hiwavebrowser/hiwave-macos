@@ -2764,7 +2764,6 @@ impl TextShaper {
             let chain = font_chain.clone();
             let set = (!system).then(rustkit_text::webfonts::current);
             let spawned = std::thread::Builder::new().name("word-shape-probe".into()).spawn(move || {
-                rustkit_text::webfonts::Wanted::mute_thread();
                 if let Some(set) = &set {
                     rustkit_text::webfonts::install_set(set);
                 }
@@ -2806,7 +2805,23 @@ impl TextShaper {
         system: bool,
         warmed: usize,
     ) -> Result<bool, TextError> {
-        let probe = word_probe();
+        rustkit_text::webfonts::Wanted::muted(|| {
+            self.probe_words(word_probe(), font_chain, weight, style, stretch, size, system, warmed)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn probe_words(
+        &self,
+        probe: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        system: bool,
+        warmed: usize,
+    ) -> Result<bool, TextError> {
         let started = std::time::Instant::now();
         let whole = self.shape_uncached(probe, font_chain, weight, style, stretch, size)?;
         // Glyph by glyph (a character this font lacks takes a fallback face in both alike; what
@@ -2888,6 +2903,37 @@ impl TextShaper {
             .unwrap_or(false)
     }
 
+    /// The first family of the chain that resolves, and its place; Helvetica when none does.
+    #[cfg(target_os = "macos")]
+    fn first_available(
+        chain: &FontFamilyChain,
+        size: f32,
+        request: &rustkit_text::FaceRequest,
+    ) -> (core_text::font::CTFont, Option<usize>) {
+        let found = chain
+            .all_families()
+            .enumerate()
+            .find_map(|(place, family)| Some((Self::create_ct_font_with_traits(family, size, request).ok()?, Some(place))));
+        found.unwrap_or_else(|| {
+            let font = ct_font::new_from_name("Helvetica", size as f64)
+                .unwrap_or_else(|_| ct_font::new_from_name(".AppleSystemUIFont", size as f64).unwrap());
+            (font, None)
+        })
+    }
+
+    /// Ascent, descent and leading of the first available font. No text is shaped, so no web font
+    /// is asked for.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn first_available_extents(
+        chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        size: f32,
+    ) -> (f32, f32, f32) {
+        let (font, _) = Self::first_available(chain, size, &chain.request(weight.0, style == FontStyle::Italic));
+        (rustkit_text::macos::blink_ascent(&font), font.descent() as f32, font.leading() as f32)
+    }
+
     /// Shape text using Core Text on macOS (uncached; see `shape`).
     #[cfg(target_os = "macos")]
     fn shape_uncached(
@@ -2919,37 +2965,16 @@ impl TextShaper {
             });
         }
 
-        // Try to find a font from the chain
-        let mut ct_font_opt: Option<core_text::font::CTFont> = None;
-        let mut used_family = font_chain.primary.clone();
-        let mut primary_place = None;
         let request = font_chain.request(weight.0, style == FontStyle::Italic);
-
-        for (place, family) in font_chain.all_families().enumerate() {
-            // Try to create font with traits
-            if let Ok(font) =
-                Self::create_ct_font_with_traits(family, size, &request)
-            {
-                ct_font_opt = Some(font);
-                used_family = family.to_string();
-                primary_place = Some(place);
-                break;
-            }
-        }
-
-        // Fallback to system font if nothing found
-        let resolved_from_chain = ct_font_opt.is_some();
-        let ct_font = ct_font_opt.unwrap_or_else(|| {
-            ct_font::new_from_name("Helvetica", size as f64).unwrap_or_else(|_| {
-                ct_font::new_from_name(".AppleSystemUIFont", size as f64).unwrap()
-            })
-        });
+        let (ct_font, primary_place) = Self::first_available(font_chain, size, &request);
+        let used_family =
+            primary_place.and_then(|place| font_chain.all_families().nth(place)).unwrap_or(&font_chain.primary).to_string();
 
         // Name the face the glyph ids below belong to, and keep the font, so
         // paint can draw this run with it instead of resolving the family
         // list a second time (see `FaceIdentity`).
         let italic = style == FontStyle::Italic;
-        let web_face = if resolved_from_chain {
+        let web_face = if primary_place.is_some() {
             rustkit_text::webfonts::face_id(&used_family, weight.0, italic)
         } else {
             0
@@ -3441,7 +3466,7 @@ impl TextShaper {
         // A face the document registered via @font-face outranks every
         // platform lookup — the family may exist nowhere else. The engine
         // installs the current view's faces before each layout.
-        if let Some(font) = rustkit_text::webfonts::lookup(family, request, size) {
+        if let Some(font) = rustkit_text::webfonts::first_available(family, request, size) {
             #[cfg(test)]
             font_resolve_tests::RESOLUTIONS.with(|n| n.set(n.get() + 1));
             return Ok(font);

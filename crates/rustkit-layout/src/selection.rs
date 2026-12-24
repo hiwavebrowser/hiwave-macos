@@ -297,7 +297,7 @@ fn run_range_rects(
         Length::Px(px) => px,
         _ => 16.0,
     };
-    let metrics = measure_text_advanced("x", &style.font_family, font_size, style.font_weight, style.font_style);
+    let metrics = crate::baseline::first_font_extents(style, font_size);
     let (ascent, descent) = if metrics.ascent > 0.0 {
         (metrics.ascent.round(), metrics.descent.round())
     } else {

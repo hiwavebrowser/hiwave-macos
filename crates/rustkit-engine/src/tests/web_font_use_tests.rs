@@ -45,7 +45,17 @@ fn width(engine: &mut Engine, view: EngineViewId) -> String {
 }
 
 /// Where HiWave asks for other files than Chrome, and which.
-const KNOWN: &[(&str, &[&str])] = &[];
+const KNOWN: &[(&str, &[&str])] = &[
+    // An inline box with no text asks for its font in Chrome, and so does a bullet.
+    ("emptyInline", &[]),
+    ("marker", &[]),
+    // `srcdoc` is not loaded; SVG text takes no family from CSS.
+    ("frame", &[]),
+    ("svgText", &[]),
+    // `local()` is passed over, and only one source is tried.
+    ("localFirst", &["/second.ttf"]),
+    ("twoSrc", &["/missing.ttf"]),
+];
 
 /// Which font files each page fetches: Chrome 148's answers for 67 pages
 /// (`web_font_use_chrome148.json`: the page, the files, and the late sheet some pages link).

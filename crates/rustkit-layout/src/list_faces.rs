@@ -189,11 +189,15 @@ impl ListFaces {
     /// the first face in the list that has all of it: as it stands, or composed into one letter.
     /// None: no listed face does, or it is one character and the primary's.
     pub(crate) fn find(&self, cluster: &[char], primary: &CTFont) -> Option<Vec<ListedGlyph>> {
-        let &[ch] = cluster else { return self.search(cluster, primary) };
+        let &[ch] = cluster else { return self.search(cluster, primary, &mut false) };
         if let Some(known) = self.known.borrow().get(&ch) {
             return known.map(|glyph| vec![glyph]);
         }
-        let found = self.search(cluster, primary);
+        let mut waits = false;
+        let found = self.search(cluster, primary, &mut waits);
+        if waits {
+            return found;
+        }
         let mut known = self.known.borrow_mut();
         if known.len() >= KNOWN {
             known.clear();
@@ -214,15 +218,23 @@ impl ListFaces {
         })
     }
 
-    fn search(&self, cluster: &[char], primary: &CTFont) -> Option<Vec<ListedGlyph>> {
-        let of_web = |face: &ListedFace| {
+    /// The first face that covers the cluster but whose file is not here is asked for, and `waits`
+    /// set; the ones after it are not (Chrome 148).
+    fn search(&self, cluster: &[char], primary: &CTFont, waits: &mut bool) -> Option<Vec<ListedGlyph>> {
+        let mut of_web = |face: &ListedFace| {
             // The range first: it turns most faces away before they need a font.
             if !webfonts::covers(&face.ranges, cluster[0]) {
                 return None;
             }
+            if !face.is_here() {
+                if !std::mem::replace(waits, true) {
+                    face.ask();
+                }
+                return None;
+            }
             self.glyphs(self.web(face), cluster, |c| webfonts::covers(&face.ranges, c))
         };
-        if let Some(found) = self.before.iter().find_map(of_web) {
+        if let Some(found) = self.before.iter().find_map(&mut of_web) {
             return Some(found);
         }
         if let Some(glyphs) = glyphs_in(primary, cluster, |c| self.primary_covers(c)) {
@@ -230,13 +242,13 @@ impl ListFaces {
                 glyphs.into_iter().map(|(glyph, folded)| ListedGlyph { face: None, glyph, folded, index: 0 }).collect()
             });
         }
-        if let Some(found) = self.beside.iter().find_map(of_web) {
+        if let Some(found) = self.beside.iter().find_map(&mut of_web) {
             return Some(found);
         }
         for (i, web) in self.later() {
             match web {
                 Some(web) => {
-                    if let Some(found) = web.iter().find_map(of_web) {
+                    if let Some(found) = web.iter().find_map(&mut of_web) {
                         return Some(found);
                     }
                 }
@@ -281,7 +293,13 @@ impl ListFaces {
         let c = cluster[0];
         // Spaces are the run's own face's whatever its range says (Chrome 148 keeps a NBSP outside
         // it there), as long as it has the glyph.
-        if c.is_control() || (c.is_whitespace() && has_glyph) || rustkit_text::is_default_ignorable(c) {
+        if c.is_whitespace() && has_glyph {
+            if let Some(face) = self.before.iter().find(|f| webfonts::covers(&f.ranges, c)) {
+                face.ask();
+            }
+            return None;
+        }
+        if c.is_control() || rustkit_text::is_default_ignorable(c) {
             return None;
         }
         // U+FE0F asks for the emoji face, before any listed family that has the character.

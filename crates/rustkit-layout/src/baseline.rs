@@ -1,18 +1,17 @@
 use crate::{
-    button_box_sides, measure_text_advanced, BoxType, FormControlType, LayoutBox, Position,
+    button_box_sides, BoxType, FormControlType, LayoutBox, Position,
     TextMetrics,
 };
 use rustkit_css::{BorderStyle, ComputedStyle, Float, Length};
 
 thread_local! {
-    /// Memo for [`normal_line_height`]: shaping a probe glyph per box per layout
-    /// pass showed up as real time, and the answer only depends on the font.
-    /// HASHER-SWAP: keyed by a font family string, so seeded.
-    /// With the web-font generation it was filled at: a family name is another font once its
-    /// `@font-face` arrives, or in another document.
-    static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<(
+    /// Memo for [`first_font_extents`]: boxes ask for them every layout pass, and the answer only
+    /// depends on the font. HASHER-SWAP: keyed by a font family string, so seeded. With the web-font
+    /// generation it was filled at: a family name is another font once its `@font-face` arrives, or
+    /// in another document.
+    static FIRST_FONT_EXTENTS: std::cell::RefCell<(
         u64,
-        crate::hashers::SeededMap<(String, u32, u16, u8), f32>,
+        crate::hashers::SeededMap<(String, u32, u16, u8), FontExtents>,
     )> = std::cell::RefCell::new((0, crate::hashers::SeededMap::default()));
 }
 
@@ -47,41 +46,58 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
     if font_size <= 0.0 {
         return 0.0;
     }
+    let m = first_font_extents(style, font_size);
+    if m.ascent > 0.0 {
+        m.ascent.round() + m.descent.round() + m.leading.round()
+    } else {
+        font_size * rustkit_css::NORMAL_LINE_HEIGHT_FALLBACK_RATIO
+    }
+}
+
+/// A font's extents, as the platform gives them.
+#[derive(Clone, Copy)]
+pub(crate) struct FontExtents {
+    pub(crate) ascent: f32,
+    pub(crate) descent: f32,
+    pub(crate) leading: f32,
+}
+
+/// The extents of the first available font (CSS Fonts 4 §5.4): the first family with a face for
+/// U+0020. This is no text, so it asks for no web font's file.
+pub(crate) fn first_font_extents(style: &ComputedStyle, size: f32) -> FontExtents {
     let key = (
         style.font_family.clone(),
-        font_size.to_bits(),
+        size.to_bits(),
         style.font_weight.0,
         style.font_style as u8,
     );
     let generation = rustkit_text::webfonts::generation();
-    let known = NORMAL_LINE_HEIGHT_CACHE.with(|c| {
+    let known = FIRST_FONT_EXTENTS.with(|c| {
         let mut c = c.borrow_mut();
         if c.0 != generation {
             *c = (generation, Default::default());
         }
         c.1.get(&key).copied()
     });
-    if let Some(px) = known {
-        return px;
+    if let Some(extents) = known {
+        return extents;
     }
 
-    // U+0020 picks the run's own face (the first available font, CSS Fonts 4 §5.4), and that face
-    // always draws it: another character may be another family's, or be missing from this one.
-    let m = measure_text_advanced(
-        " ",
-        &style.font_family,
-        font_size,
+    #[cfg(target_os = "macos")]
+    let (ascent, descent, leading) = crate::text::TextShaper::first_available_extents(
+        &crate::FontFamilyChain::from_css_value(&style.font_family),
         style.font_weight,
         style.font_style,
+        size,
     );
-    let px = if m.ascent > 0.0 {
-        used_font_line_height(&m)
-    } else {
-        font_size * rustkit_css::NORMAL_LINE_HEIGHT_FALLBACK_RATIO
-    };
-
-    NORMAL_LINE_HEIGHT_CACHE.with(|c| c.borrow_mut().1.insert(key, px));
-    px
+    #[cfg(not(target_os = "macos"))]
+    let (ascent, descent, leading) = rustkit_text::webfonts::Wanted::muted(|| {
+        let m = crate::measure_text_advanced("x", &style.font_family, size, style.font_weight, style.font_style);
+        (m.ascent, m.descent, m.leading)
+    });
+    let extents = FontExtents { ascent, descent, leading };
+    FIRST_FONT_EXTENTS.with(|c| c.borrow_mut().1.insert(key, extents));
+    extents
 }
 
 /// Blink's `normal` line height for one face's extents:
@@ -199,13 +215,7 @@ pub(crate) fn seat_metrics(style: &ComputedStyle, font_size: f32, text: &str, un
     if matches!(style.line_height, rustkit_css::LineHeight::Normal) || text.is_ascii() {
         return (united.ascent, united.descent);
     }
-    let primary = measure_text_advanced(
-        "x",
-        &style.font_family,
-        font_size,
-        style.font_weight,
-        style.font_style,
-    );
+    let primary = first_font_extents(style, font_size);
     if primary.ascent > 0.0 {
         (primary.ascent, primary.descent)
     } else {
@@ -348,13 +358,7 @@ impl LayoutBox {
                         Length::Px(px) => px,
                         _ => 16.0,
                     };
-                    let m = measure_text_advanced(
-                        "x",
-                        &c.style.font_family,
-                        fs,
-                        c.style.font_weight,
-                        c.style.font_style,
-                    );
+                    let m = first_font_extents(&c.style, fs);
                     let (ascent, descent) = if m.ascent > 0.0 {
                         (m.ascent, m.descent)
                     } else {
@@ -532,13 +536,7 @@ impl LayoutBox {
             _ => 16.0,
         };
         let line_height = self.style.line_height.to_px(font_size);
-        let metrics = measure_text_advanced(
-            "x",
-            &self.style.font_family,
-            font_size,
-            self.style.font_weight,
-            self.style.font_style,
-        );
+        let metrics = first_font_extents(&self.style, font_size);
         let (ascent, descent) = if metrics.ascent > 0.0 {
             (metrics.ascent, metrics.descent)
         } else {
@@ -624,13 +622,7 @@ impl LayoutBox {
             _ => 16.0,
         };
         let line_height = resolve_line_height(&self.style, font_size);
-        let metrics = measure_text_advanced(
-            "x",
-            &self.style.font_family,
-            font_size,
-            self.style.font_weight,
-            self.style.font_style,
-        );
+        let metrics = first_font_extents(&self.style, font_size);
         let (ascent, descent) = if metrics.ascent > 0.0 {
             (metrics.ascent, metrics.descent)
         } else {
@@ -717,7 +709,7 @@ impl LayoutBox {
             Length::Px(px) => px,
             _ => 16.0,
         };
-        let m = measure_text_advanced("x", &s.font_family, fs, s.font_weight, s.font_style);
+        let m = first_font_extents(s, fs);
         if m.ascent > 0.0 {
             (m.ascent.round(), m.descent.round())
         } else {
@@ -931,13 +923,7 @@ impl LayoutBox {
             _ => 16.0,
         };
         let line_height = resolve_line_height(&self.style, font_size);
-        let metrics = measure_text_advanced(
-            "x",
-            &self.style.font_family,
-            font_size,
-            self.style.font_weight,
-            self.style.font_style,
-        );
+        let metrics = first_font_extents(&self.style, font_size);
         let (ascent, descent) = if metrics.ascent > 0.0 {
             (metrics.ascent, metrics.descent)
         } else {

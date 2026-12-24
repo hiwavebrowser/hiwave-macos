@@ -22,6 +22,8 @@
 pub mod bidi;
 pub mod line_break;
 pub mod segmentation;
+mod fvar;
+mod wanted;
 pub mod webfonts;
 
 use thiserror::Error;
