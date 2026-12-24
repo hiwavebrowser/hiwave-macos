@@ -1,0 +1,16 @@
+{
+ "sticky in a flex": 69,
+ "sticky in a flex, filled, over a fixed box": 130,
+ "sticky in a flex-item": 133,
+ "sticky in a flex-item, filled, over a fixed box": 256,
+ "sticky in a grid-item": 236,
+ "sticky in a grid-item, filled, over a fixed box": 279,
+ "sticky in a inline-block, filled, over a fixed box": 286,
+ "sticky in a relative flex": 69,
+ "sticky in a relative flex, filled, over a fixed box": 130,
+ "sticky in a relative flex-item": 133,
+ "sticky in a relative flex-item, filled, over a fixed box": 256,
+ "sticky in a relative grid-item": 236,
+ "sticky in a relative grid-item, filled, over a fixed box": 279,
+ "sticky in a relative inline-block, filled, over a fixed box": 286
+}
