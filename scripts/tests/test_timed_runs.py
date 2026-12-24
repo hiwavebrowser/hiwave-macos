@@ -2,6 +2,7 @@
 """When a timed run may close the lanes, and what it does when it cannot measure: scripts/gate/gate_busy.sh (gate_timed_begin),
 lane_time.py, timed_queue.sh. No cargo, no browser. Run: python3 scripts/tests/test_timed_runs.py"""
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -66,7 +67,8 @@ class Begin(unittest.TestCase):
         self.share, self.q = self.d / "share", self.d / "queue"
         (self.share / "locks").mkdir(parents=True)
         self.q.mkdir()
-        (self.q / "own.cmd").write_text("")
+        (self.q / "own.cmd").write_text("")   # the serial runner leaves the .cmd of the job it runs in place
+        (self.q / "runner.log").write_text("[2026-12-24 01:00:00] run own\n")
         self.lanes("print(0)")
 
     def lanes(self, body):
@@ -108,6 +110,34 @@ class Begin(unittest.TestCase):
         p = self.sh("gate_timed_begin a", GATE_TIMED_OPEN_MAX_S=30)
         self.assertEqual(p.returncode, 76, p.stdout)
         self.assertIn("makes way", p.stdout)
+
+    def test_it_does_not_make_way_for_another_timed_job(self):
+        """Two of them would send each other to the end for as long as the lanes are busy; its own .cmd does not count either."""
+        self.lanes("print(900)")
+        (self.q / "c2x-ab-7.cmd").write_text('bash c2x_job.sh ab\nbash timed_queue.sh again "$0" $?\n')
+        p = self.sh("gate_timed_begin a")
+        self.assertEqual(p.returncode, 75, p.stdout)
+        self.assertNotIn("makes way", p.stdout)
+
+    def test_a_live_lane_job_is_not_quiet_whatever_it_runs(self):
+        run = self.q / "lanes" / "running"
+        run.mkdir(parents=True)
+        (run / "idb-6.pid").write_text("1 %d\n" % os.getpid())   # alive, and no build by its process name
+        for nightly in (False, True):
+            p = self.sh("gate_timed_begin a; echo MEASURED", **({"GATE_TIMED_FIRST_BY": int(time.time()) + 3} if nightly else {}))
+            self.assertEqual(p.returncode, 75, p.stdout)
+            self.assertNotIn("MEASURED", p.stdout)
+            self.assertIn("lane job idb-6", p.stdout)
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        (run / "idb-6.pid").write_text("1 %d\n" % gone.pid)   # left over from a job that ended
+        self.assertIn("MEASURED", self.sh("gate_timed_begin a; echo MEASURED").stdout)
+
+    def test_the_quiet_time_is_not_part_of_the_time_to_get_quiet(self):
+        """Quiet at the very end of the give-up time is still in time."""
+        p = self.sh('T=$(date +%s); _gt_why() { [ $(( $(date +%s) - T )) -ge 3 ] || echo "a build / app: x"; }; gate_timed_begin a; echo MEASURED',
+                    GATE_BUSY_QUIET=3)
+        self.assertIn("MEASURED", p.stdout)
 
     def test_a_ci_job_keeps_the_lanes_open(self):
         self.ci()
@@ -159,10 +189,14 @@ class Begin(unittest.TestCase):
         self.assertNotIn("C\n", p.stdout)
         self.assertEqual(p.returncode, 75)
 
-    def test_after_a_tip_gate_the_lanes_are_not_asked(self):
-        self.lanes("print(9000)")
+    def test_after_a_tip_gate_it_measures_at_once_unless_the_gate_had_nothing_to_do_and_lane_jobs_go_on(self):
         p = self.sh('gate_timed_begin a; echo A', GATE_TIMED_AFTER_TIP=int(time.time()) + 30)
         self.assertIn("A\n", p.stdout)
+        self.lanes("print(9000)")
+        p = self.sh('gate_timed_begin a; echo A', GATE_TIMED_AFTER_TIP=int(time.time()) + 30)
+        self.assertEqual((p.returncode, "A\n" in p.stdout), (75, False))
+        self.assertIn("about 9000 s left", p.stdout)
+        self.lanes("print(0)")
         p = self.sh('gate_timed_begin a; echo A', GATE_TIMED_AFTER_TIP=int(time.time()) - 1)
         self.assertEqual((p.returncode, "A\n" in p.stdout), (75, False))
 
@@ -226,6 +260,21 @@ class Queue(unittest.TestCase):
         self.cmd("c2x-dev-a", 'bash "%s" again "$0" 75\n' % (GATE / "timed_queue.sh"), "after-tip")
         self.run_("after-tip")
         self.assertEqual((self.names(), self.names("after-tip")), ([], ["c2x-dev-a.cmd"]))
+
+    def test_a_job_that_is_stopped_after_the_tip_gate_is_not_lost(self):
+        """TERM to the step's whole group, as tip.py's job sends it: the job that runs ends, no other starts, both stay."""
+        log = self.q / "ran"
+        self.cmd("c2x-dev-a", "echo a >> %s; sleep 30\n" % log, "after-tip", age=2000)
+        self.cmd("c2x-dev-b", "echo b >> %s\n" % log, "after-tip")
+        env = {**os.environ, "GATE_QUEUE_DIR": str(self.q)}
+        p = subprocess.Popen(["bash", str(GATE / "timed_queue.sh"), "after-tip"], env=env, start_new_session=True, stdout=subprocess.DEVNULL)
+        end = time.time() + 10
+        while not log.exists() and time.time() < end:
+            time.sleep(0.05)
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(10)
+        self.assertEqual(log.read_text(), "a\n")
+        self.assertEqual(self.names("after-tip"), ["c2x-dev-a.cmd", "c2x-dev-b.cmd"])
 
     def test_no_job_starts_once_the_time_after_the_tip_gate_is_up(self):
         self.cmd("c2x-dev-a", "echo ran\n", "after-tip")

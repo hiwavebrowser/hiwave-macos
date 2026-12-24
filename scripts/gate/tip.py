@@ -45,13 +45,25 @@ KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
 FIRST_TIP = 20000000       # numbers from here up are tip runs, below are batches
 DAY_SKIP = ("campaign", "board")   # they caught nothing in four weeks: once a night is enough
 FRONT = 946702800          # 2000-01-01: the date that puts a job at the front of the serial queue
+# A step runs in a process group of its own, and a stop of the job (its shell's pid) goes to that group: a shell alone would end
+# at once and leave the gate and its builds running, with the lanes open again. The next step does not start then.
+STEP = """S=""; stopped=""
+trap 'stopped=143; [ -z "$S" ] || kill -TERM -- "-$S" 2>/dev/null' TERM INT HUP
+step() {
+  local rc; [ -z "$stopped" ] || return 143
+  set -m; "$@" & S=$!; set +m
+  [ -z "$stopped" ] || kill -TERM -- "-$S" 2>/dev/null   # told to stop just before S was known
+  while wait "$S"; rc=$?; kill -0 "$S" 2>/dev/null; do :; done   # a signal ends the wait, not the step
+  S=""; return "$rc"
+}
+"""
 JOB = """#!/bin/bash
 # develop's tip through the full gate (queued by scripts/gate/tip.py). a-gate*: lane jobs wait while it runs.
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:$PATH
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false CARGO_INCREMENTAL=0
-python "%s" run%s; rc=$?
-[ $rc = 143 ] || bash "%s" after-tip   # the timed jobs that wait: the lanes are still closed here (20 min at most)
-exit $rc
+""" + STEP + """step python "%s" run%s; rc=$?
+[ $rc -ge 128 ] || step bash "%s" after-tip   # the timed jobs that wait: the lanes are still closed here (20 min at most)
+exit "${stopped:-$rc}"
 """
 PERIODIC = """#!/bin/bash
 # the 02:00 nightly in clones of its own, then its real-window result to GitHub (queued by scripts/gate/tip.py)
@@ -59,10 +71,10 @@ PERIODIC = """#!/bin/bash
 export GATE_TIMED_FIRST_BY=%d GATE_TIMED_LAST_BY=%d
 A=${GATE_ARTIFACT_DIR:-$HOME/repos/gate-state/artifacts}
 [ -d "$A/periodic-repo" ] && export PER_REPO="$A/periodic-repo" PER_W="$A/periodic-wt"
-$HOME/periodic.sh nightly %s; rc=$?
+""" + STEP + """step $HOME/periodic.sh nightly %s; rc=$?
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:$PATH
-python "%s" window %s
-exit $rc
+[ $rc -ge 128 ] || step python "%s" window %s
+exit "${stopped:-$rc}"
 """
 
 

@@ -246,12 +246,12 @@ class Queue(unittest.TestCase):
             (Path(d) / "done").mkdir()
             tip.poll("day")
             job = next(Path(d).glob("*.cmd")).read_text()
-            for rc in (0, 1, 143):   # 143: someone stopped the gate; nothing more starts then
+            for rc in (0, 1, 130, 137, 143):   # 128 and up: a signal ended it: someone stopped the gate; nothing more starts then
                 log = Path(d) / "log"
                 log.write_text("")
                 stubs = 'python() { echo gate >> "%s"; return %d; }; bash() { echo "$2" >> "%s"; }\n' % (log, rc, log)
                 p = subprocess.run(["bash", "-c", stubs + job], env={**os.environ, "HOME": d})
-                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc == 143 else ["gate", "after-tip"]))
+                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"]))
 
 
 class Verdict(unittest.TestCase):
@@ -418,6 +418,34 @@ class Stopped(unittest.TestCase):
                 else:
                     os.kill(pid, signal.SIGKILL)
                     self.fail("process %d outlived its job" % pid)
+
+    def test_a_signal_to_the_jobs_shell_stops_the_step_it_is_in_and_starts_no_other(self):
+        """The runner knows the job by its shell's pid. The shell waits for what it stopped: until then the lanes stay closed."""
+        import signal
+        by = (1, 2)
+        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE"), "gate"), (tip.JOB % ("TIP", "", "QUEUE"), "after"),
+                          (tip.PERIODIC % (*by, "n", "TIP", "n"), "gate")):
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                with tempfile.TemporaryDirectory() as d, self.subTest(slow=slow, sig=sig, job=job[12:60]):
+                    log, pid = Path(d) / "log", Path(d) / "pid"
+                    work = ('#!/bin/bash\necho %s >> "' + str(log) + '"\n[ %s = ' + slow + ' ] || exit 0\n'
+                            'trap \'kill $C; sleep 0.5; echo stopped >> "' + str(log) + '"; exit 143\' TERM\n'
+                            'sleep 60 & C=$!; echo $C > "' + str(pid) + '.new"; mv "' + str(pid) + '.new" "' + str(pid) + '"; wait\n')
+                    bins = Path(d) / ".venvs/gate/bin"
+                    bins.mkdir(parents=True)
+                    for f, n in ((bins / "python", "gate"), (Path(d) / "periodic.sh", "gate"), (Path(d) / "QUEUE", "after")):
+                        f.write_text(work % (n, n))
+                        f.chmod(0o755)
+                    p = subprocess.Popen(["bash", "-c", job], env={**os.environ, "HOME": d}, cwd=d, start_new_session=True)
+                    end = time.time() + 10
+                    while not pid.exists() and time.time() < end:
+                        time.sleep(0.05)
+                    child = int(pid.read_text())
+                    p.send_signal(sig)   # to the shell alone
+                    self.assertEqual(p.wait(10), 143)
+                    self.assertEqual(log.read_text().split(), (["gate"] if slow == "gate" else ["gate", "after"]) + ["stopped"])
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child, 0)
 
 
 if __name__ == "__main__":

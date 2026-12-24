@@ -2,7 +2,7 @@
 # timed_queue.sh: where a timed job goes when it could not measure (gate_busy.sh gate_timed_begin, docs/GATES.md "Timed runs").
 #     timed_queue.sh again <its .cmd> <its exit code>   last line of a timed job's .cmd: exit 75 (not quiet in time) goes to the
 #                                           end of the serial queue, the third time to queue/after-tip; 76 (made way for
-#                                           a waiting window job) goes to the end and is not counted; anything else: nothing
+#                                           a waiting job that is not timed) goes to the end and is not counted; anything else: nothing
 #     timed_queue.sh after-tip              the tip gate's last step, while it still holds the lanes: the waiting timed jobs
 #                                           (queue/after-tip, then c2x-* in the queue), one by one, 20 min at most in all
 set -u
@@ -22,19 +22,21 @@ again() {   # cmd rc
     put "$1" "$Q/$n.t$t-$(date +%s).cmd" && say "$n: back to the end of the queue ($t of ${TIMED_TRIES:-3} tries used)"
   fi
 }
-after_tip() {
-  local f n rc tmp end=$(( $(date +%s) + ${TIMED_AFTER_TIP_S:-1200} ))
+after_tip() {   # a job stays in after-tip/ until it has ended by itself: one that is stopped, or whose machine is, is still there
+  local f n rc stop="" end=$(( $(date +%s) + ${TIMED_AFTER_TIP_S:-1200} ))
+  trap 'stop=1' TERM INT HUP   # the signal goes to the whole group (tip.py STEP): the job that runs gets it too
   export GATE_TIMED_AFTER_TIP=$end
-  for f in "$Q"/after-tip/*.cmd "$Q"/c2x-*.cmd; do
-    [ -e "$f" ] || continue
-    n=$(base "$f")
-    [ "$(date +%s)" -lt "$end" ] || { say "$n: the time after the tip gate is up, it keeps its place"; continue; }
-    tmp="$Q/done/$n.after-tip.cmd"
-    mv "$f" "$tmp" || continue   # out of the queue first: the serial runner never sees it twice
+  mkdir -p "$Q/after-tip"
+  for f in "$Q"/c2x-*.cmd; do   # out of the serial runner's sight first
+    [ -e "$f" ] && mv -f "$f" "$Q/after-tip/$(base "$f").cmd"
+  done
+  for f in $(ls -tr "$Q/after-tip" | grep '\.cmd$'); do
+    n=${f%.cmd}; f="$Q/after-tip/$f"
+    [ -z "$stop" ] && [ "$(date +%s)" -lt "$end" ] || { say "$n: no time left, it keeps its place"; continue; }
     say "$n: runs now"
-    TIMED_NO_REQUEUE=1 bash "$tmp" > "$Q/done/$n.after-tip.log" 2>&1; rc=$?
-    say "$n: rc=$rc"
-    case $rc in 75|76) mkdir -p "$Q/after-tip"; put "$tmp" "$Q/after-tip/$n.cmd"; say "$n: not run, waits for the next tip gate" ;; esac
+    TIMED_NO_REQUEUE=1 bash "$f" > "$Q/done/$n.after-tip.log" 2>&1; rc=$?
+    if [ -n "$stop" ] || [ "$rc" = 75 ] || [ "$rc" = 76 ] || [ "$rc" -ge 128 ]; then say "$n: rc=$rc, not run: waits for the next tip gate"
+    else mv -f "$f" "$Q/done/$n.cmd"; say "$n: rc=$rc"; fi
   done
 }
 case ${1:-} in
