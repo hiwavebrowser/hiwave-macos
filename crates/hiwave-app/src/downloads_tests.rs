@@ -8,7 +8,7 @@ use rustkit_engine::download::DownloadEvent;
 use rustkit_engine::PageDownload;
 use rustkit_viewhost::Bounds;
 
-use crate::state::{AppConfig, AppState, DownloadStatus};
+use crate::state::{AppConfig, AppState, DownloadStatus, EmptiedTab};
 use crate::webview_rustkit::RustKitView;
 
 fn state_in(dir: &std::path::Path) -> AppState {
@@ -139,17 +139,27 @@ fn only_a_file_the_app_saved_can_be_opened() {
     assert!(serde_json::from_str::<crate::ipc::IpcMessage>(r#"{"cmd":"open_download","path":"/etc/passwd"}"#).is_err());
 }
 
-/// A `target=_blank` link to a file leaves no empty tab: the page's tab is shown again.
+/// What becomes of a tab that has no page because its address is a file.
 #[test]
-fn a_tab_opened_for_a_file_is_the_one_to_close() {
+fn a_tab_at_a_files_address_closes_or_goes_blank() {
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(Mutex::new(state_in(dir.path())));
     let url = url::Url::parse("https://site.test/a.zip").unwrap();
     let page = crate::open_page_tab(&state, "https://site.test/").unwrap();
     let opened = crate::open_page_tab(&state, url.as_str()).unwrap();
     let mut state = state.lock().unwrap();
-    state.tab_opened_by_page = Some((page, opened, url.to_string()));
-    assert_eq!(state.take_emptied_tab(&url.join("/other").unwrap()), None, "another file, in a tab with a page");
-    assert_eq!(state.take_emptied_tab(&url), Some((page, opened)));
-    assert_eq!(state.take_emptied_tab(&url), None, "once");
+    let new_tab = url::Url::parse(crate::NEW_TAB_URL).unwrap();
+    assert_eq!(state.empty_tab(opened, &url.join("/other").unwrap()), None, "not the tab's address");
+    assert_eq!(state.empty_tab(opened, &url), Some(EmptiedTab::Close { back_to: Some(page) }));
+    assert_eq!(state.shell.get_tab(opened).unwrap().url, new_tab, "nothing asks for the file again");
+    assert_eq!(state.empty_tab(opened, &url), None, "once");
+    // One that showed a page before is not closed.
+    state.shell.update_tab_url(opened, url.clone()).unwrap();
+    state.set_tab_title(opened, "a page");
+    assert_eq!(state.empty_tab(opened, &url), Some(EmptiedTab::Blank { shown: true }));
+    // Nor is the only one.
+    state.close_tab(page).unwrap();
+    state.shell.update_tab_url(opened, url.clone()).unwrap();
+    state.set_tab_title(opened, "");
+    assert_eq!(state.empty_tab(opened, &url), Some(EmptiedTab::Blank { shown: true }));
 }

@@ -8,18 +8,31 @@ use rustkit_engine::PageDownload;
 use tao::event_loop::EventLoopProxy;
 use tracing::warn;
 
-use crate::state::{AppState, DownloadEnd};
-use crate::UserEvent;
+use crate::state::{AppState, DownloadEnd, EmptiedTab};
+use crate::{NavInitiator, UserEvent};
 
-/// Save `file` in the download directory. What becomes of it comes back as [`UserEvent::Download`].
-pub(crate) fn save(file: PageDownload, state: &Arc<Mutex<AppState>>, proxy: &EventLoopProxy<UserEvent>) {
-    if let Some(asked) = file.navigation() {
-        let emptied = state.lock().unwrap_or_else(|e| e.into_inner()).take_emptied_tab(asked);
-        if let Some((opener, tab)) = emptied {
-            // As Chrome does: back to the page with the link, and the tab opened for the file goes.
-            let script = format!("sendIpc('activate_tab', {{ id: '{}' }}); sendIpc('close_tab', {{ id: '{}' }});", opener.0, tab.0);
-            let _ = proxy.send_event(UserEvent::EvaluateScript(script));
+/// `file` came for `tab`. If the tab has no page now, what is to be done about it.
+pub(crate) fn leave_emptied_tab(file: &PageDownload, tab: Option<u64>, state: &Arc<Mutex<AppState>>) -> Option<UserEvent> {
+    let (asked, tab) = (file.navigation().filter(|_| file.leaves_no_page())?, TabId(tab?));
+    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+    let emptied = state.empty_tab(tab, asked)?;
+    if let Err(error) = state.save_workspace_state() {
+        warn!(%error, "The tab's new address was not saved");
+    }
+    match emptied {
+        EmptiedTab::Close { back_to } => {
+            let back = back_to.map(|tab| format!("sendIpc('activate_tab', {{ id: '{}' }}); ", tab.0)).unwrap_or_default();
+            Some(UserEvent::EvaluateScript(format!("{back}sendIpc('close_tab', {{ id: '{}' }});", tab.0)))
         }
+        EmptiedTab::Blank { shown } => shown.then(|| UserEvent::Navigate(crate::NEW_TAB_URL.into(), NavInitiator::Browser)),
+    }
+}
+
+/// Save `file`, asked for by `tab`'s page, in the download directory. What becomes of it comes back as
+/// [`UserEvent::Download`].
+pub(crate) fn save(file: PageDownload, tab: Option<u64>, state: &Arc<Mutex<AppState>>, proxy: &EventLoopProxy<UserEvent>) {
+    if let Some(event) = leave_emptied_tab(&file, tab, state) {
+        let _ = proxy.send_event(event);
     }
     let (dir, tab) = {
         let state = state.lock().unwrap_or_else(|e| e.into_inner());

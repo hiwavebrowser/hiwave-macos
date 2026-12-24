@@ -65,6 +65,12 @@ pub struct ChromeUpdates {
     pub settled: bool,
 }
 
+/// A view's address and history before a load.
+struct BeforeLoad {
+    url: Option<String>,
+    history: (Vec<Url>, usize),
+}
+
 pub struct RustKitView {
     /// Commands in, events out. Applied by [`Self::submit`] on this thread.
     /// `None` when the page runs on the content thread.
@@ -158,6 +164,10 @@ pub struct RustKitView {
     history: RefCell<Vec<Url>>,
     /// Current position in navigation history.
     history_index: RefCell<usize>,
+    /// Where the view was before the load now on its way ([`Self::undo_load`]).
+    before_load: RefCell<Option<BeforeLoad>>,
+    /// Whether this view was ever sent to a URL.
+    navigated: Cell<bool>,
     /// The next `wry_load_url` replaces the current history entry instead
     /// of adding one: the page's script asked for a replace navigation
     /// (`take_script_navigation`).
@@ -987,6 +997,8 @@ impl RustKitView {
             blocked_counter: counter_clone,
             history: RefCell::new(Vec::new()),
             history_index: RefCell::new(0),
+            before_load: RefCell::default(),
+            navigated: Cell::new(false),
             replace_next: Cell::new(false),
             live_clock: Cell::new(Instant::now()),
             next_turn_at: Cell::new(None),
@@ -1186,11 +1198,12 @@ impl RustKitView {
     /// the fleet pin — the full #81-style port is the named follow-up; this
     /// makes the button work tonight without inventing a third stack.
     pub fn nav_back(&self) -> bool {
+        if *self.history_index.borrow() == 0 {
+            return false;
+        }
+        self.note_before_load();
         let target = {
             let mut index = self.history_index.borrow_mut();
-            if *index == 0 {
-                return false;
-            }
             *index -= 1;
             self.history.borrow()[*index].clone()
         };
@@ -1201,12 +1214,12 @@ impl RustKitView {
 
     /// Go forward in this view's navigation history.
     pub fn nav_forward(&self) -> bool {
+        if *self.history_index.borrow() + 1 >= self.history.borrow().len() {
+            return false;
+        }
+        self.note_before_load();
         let target = {
             let mut index = self.history_index.borrow_mut();
-            let len = self.history.borrow().len();
-            if *index + 1 >= len {
-                return false;
-            }
             *index += 1;
             self.history.borrow()[*index].clone()
         };
@@ -1217,7 +1230,23 @@ impl RustKitView {
 
     /// Whether this view was sent to any URL yet.
     pub fn has_navigated(&self) -> bool {
-        !self.history.borrow().is_empty()
+        self.navigated.get()
+    }
+
+    /// Before Back, Forward and [`Self::wry_load_url`] move the address and the history.
+    fn note_before_load(&self) {
+        let history = (self.history.borrow().clone(), *self.history_index.borrow());
+        self.before_load.replace(Some(BeforeLoad { url: self.current_url.borrow().clone(), history }));
+    }
+
+    /// The load of `asked` was answered with a file to save: as in Chrome it is no page and no history entry.
+    /// Reload, Back and Forward would ask for the file again.
+    fn undo_load(&self, asked: &Url) {
+        let is_last = self.current_url.borrow().as_deref().is_some_and(|url| Url::parse(url).is_ok_and(|url| url == *asked));
+        let Some(before) = self.before_load.take().filter(|_| is_last) else { return };
+        self.current_url.replace(before.url);
+        self.history.replace(before.history.0);
+        self.history_index.replace(before.history.1);
     }
 
     /// Reload the current page.
@@ -1566,7 +1595,11 @@ impl RustKitView {
         if self.content.is_some() {
             self.harvest();
         }
-        self.downloads.take()
+        let files = self.downloads.take();
+        for asked in files.iter().filter_map(|file| file.navigation()) {
+            self.undo_load(asked);
+        }
+        files
     }
 
     pub fn take_open_requests(&self) -> Vec<rustkit_engine::OpenRequest> {
@@ -1914,6 +1947,8 @@ impl RustKitView {
     /// Load URL (WRY compatibility method).
     pub fn wry_load_url(&self, url: &str) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("Invalid URL: {}", e))?;
+        self.note_before_load();
+        self.navigated.set(true);
 
         // Update cached URL
         *self.current_url.borrow_mut() = Some(url.to_string());

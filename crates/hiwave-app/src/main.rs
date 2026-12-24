@@ -241,7 +241,7 @@ enum UserEvent {
     SyncDownloads,
     /// A page's file to save (`downloads.rs`), and what became of one.
     #[cfg(target_os = "macos")]
-    SaveFile(rustkit_engine::PageDownload),
+    SaveFile(rustkit_engine::PageDownload, Option<u64>),
     #[cfg(target_os = "macos")]
     Download { event: rustkit_engine::download::DownloadEvent, tab: Option<hiwave_core::types::TabId>, by_user: bool },
     SyncShieldStats,
@@ -1182,7 +1182,7 @@ fn pump_rustkit_panel(
     }
     // Settings saves its analytics export with `<a download>`.
     for file in view.take_downloads() {
-        let _ = click_proxy.send_event(UserEvent::SaveFile(file));
+        let _ = click_proxy.send_event(UserEvent::SaveFile(file, None));
     }
     // A link or `location` in a panel would replace its own document.
     if let Some((url, _)) = view.take_script_navigation() {
@@ -2239,11 +2239,7 @@ fn on_open_request(
     opener: &webview_rustkit::RustKitView,
     open: &rustkit_engine::OpenRequest,
 ) -> Option<hiwave_core::types::TabId> {
-    let shown = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
     let tab = open_page_tab(state, &open.url);
-    if let Ok(mut s) = state.lock() {
-        s.tab_opened_by_page = shown.zip(tab).map(|(shown, tab)| (shown, tab, open.url.clone()));
-    }
     views.borrow_mut().note_open_request(opener, open, tab);
     tab
 }
@@ -3028,13 +3024,18 @@ fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core:
     if !allowed {
         return None;
     }
-    match ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }) {
+    let before = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
+    let tab = match ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }) {
         ipc::IpcResponse::Success { data } => data["tab_id"]
             .as_str()
             .and_then(|id| id.parse().ok())
             .map(hiwave_core::types::TabId),
         _ => None,
+    }?;
+    if let (Some(before), Ok(mut s)) = (before, state.lock()) {
+        s.opened_from.insert(tab, before);
     }
+    Some(tab)
 }
 
 /// OPEN-URL: a link from another app as a new, active tab, the way `open_page_tab` opens a page's
@@ -4611,7 +4612,7 @@ fn main() {
                         let sleep = view.process_events();
                         live_wake.set(sleep.map(|d| std::time::Instant::now() + d));
                         for file in view.take_downloads() {
-                            let _ = click_proxy.send_event(UserEvent::SaveFile(file));
+                            let _ = click_proxy.send_event(UserEvent::SaveFile(file, view.page_tab()));
                         }
                         // A navigation the page started itself: `location.href
                         // = url`, a script's `link.click()` or `form.submit()`,
@@ -5000,7 +5001,7 @@ fn main() {
                         sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     #[cfg(target_os = "macos")]
-                    UserEvent::SaveFile(file) => downloads::save(file, &state_for_events, &click_proxy),
+                    UserEvent::SaveFile(file, tab) => downloads::save(file, tab, &state_for_events, &click_proxy),
                     #[cfg(target_os = "macos")]
                     UserEvent::Download { event, tab, by_user } => {
                         if let Some(url) = downloads::note(&state_for_events, event, tab) {

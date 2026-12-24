@@ -649,6 +649,15 @@ pub struct DownloadItem {
     pub error: Option<String>,
 }
 
+/// A tab whose address was answered with a file ([`AppState::empty_tab`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EmptiedTab {
+    /// It never showed a page: it closes, as in Chrome.
+    Close { back_to: Option<TabId> },
+    /// It stays, on the new tab page.
+    Blank { shown: bool },
+}
+
 /// How a download ended.
 pub enum DownloadEnd {
     Completed(PathBuf),
@@ -725,9 +734,9 @@ pub struct AppState {
     /// This run's unfinished downloads: their number in this process, and their `id` in the list.
     running_downloads: HashMap<u64, u64>,
 
-    /// The last tab a page opened: the tab the page is in, the new one, and its URL. If the URL turns
-    /// out to be a file, the new tab has nothing to show and closes.
-    pub tab_opened_by_page: Option<(TabId, TabId, String)>,
+    /// For each tab a page or another app opened: the tab shown before it, to go back to if its URL turns
+    /// out to be a file.
+    pub(crate) opened_from: HashMap<TabId, TabId>,
 
     /// Monotonic visit identifier generator
     pub next_visit_id: u64,
@@ -854,7 +863,7 @@ impl AppState {
             visit_history: Vec::new(),
             next_download_id: 1,
             running_downloads: HashMap::new(),
-            tab_opened_by_page: None,
+            opened_from: HashMap::new(),
             next_visit_id: 1,
             user_blocklist,
             recent_popups: Vec::new(),
@@ -1453,6 +1462,7 @@ impl AppState {
     pub fn close_tab(&mut self, id: TabId) -> HiWaveResult<()> {
         self.shell.close_tab(id)?;
         self.pending_urls.remove(&id);
+        self.opened_from.remove(&id);
         crate::tab_storage_closed(id.0);
         Ok(())
     }
@@ -1552,14 +1562,18 @@ impl AppState {
         item.path.as_ref().map(|path| path.as_ref().to_path_buf())
     }
 
-    /// `asked` was answered with a file: if the shown tab was opened by a page for it, that page's tab
-    /// and the empty one to close.
-    pub fn take_emptied_tab(&mut self, asked: &Url) -> Option<(TabId, TabId)> {
-        let shown = self.shell.get_active_tab()?.id;
-        let (opener, tab, _) = self
-            .tab_opened_by_page
-            .take_if(|(_, tab, url)| *tab == shown && Url::parse(url).is_ok_and(|url| url == *asked))?;
-        Some((opener, tab))
+    /// `tab` has no page, because `asked` was answered with a file. A tab at that address gives it up at once
+    /// (each time it is selected, and at the next start, it would save the file again), and what is to become of it.
+    pub(crate) fn empty_tab(&mut self, tab: TabId, asked: &Url) -> Option<EmptiedTab> {
+        let shown = self.shell.get_active_tab().is_some_and(|active| active.id == tab);
+        let info = self.shell.get_tab(tab).filter(|info| info.url == *asked)?;
+        let alone = self.shell.list_tabs(Some(info.workspace_id)).len() == 1;
+        // A tab that showed a page before is the person's to close.
+        let had_page = info.title.is_some() || info.locked;
+        let from = self.opened_from.remove(&tab).filter(|from| self.shell.get_tab(*from).is_some());
+        let _ = self.shell.update_tab_url(tab, Url::parse(crate::NEW_TAB_URL).ok()?);
+        self.pending_urls.remove(&tab);
+        Some(if had_page || alone { EmptiedTab::Blank { shown } } else { EmptiedTab::Close { back_to: from.filter(|_| shown) } })
     }
 
     fn running_download_item(&mut self, run: u64) -> Option<&mut DownloadItem> {

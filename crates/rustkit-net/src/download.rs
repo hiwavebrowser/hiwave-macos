@@ -64,8 +64,8 @@ pub struct DownloadJob {
     pub url: Url,
     /// The link's `download` attribute.
     pub attribute: Option<String>,
-    /// The attribute counts for this origin only: a redirect to another one is followed as the plain
-    /// link would be ([`DownloadEvent::Elsewhere`]), and names no file (Chrome 148).
+    /// The attribute counts for this origin only: a redirect to another one is not asked here. The page
+    /// follows it as it would the plain link ([`DownloadEvent::Elsewhere`]), so it is asked once (Chrome 148).
     pub only_from: Option<url::Origin>,
     /// The response's headers when its body is already here; a fetch uses its own.
     pub headers: HeaderMap,
@@ -489,6 +489,14 @@ impl FileSink {
 }
 
 impl BodySink for FileSink {
+    fn follows(&self, to: &Url) -> bool {
+        let elsewhere = self.leads_elsewhere(to);
+        if elsewhere {
+            *self.slot() = Slot::Elsewhere(to.clone());
+        }
+        !elsewhere
+    }
+
     fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
         if !status.is_success() || status == StatusCode::NO_CONTENT {
             return false;

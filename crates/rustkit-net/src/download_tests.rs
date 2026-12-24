@@ -85,17 +85,24 @@ async fn a_failed_download_says_why_and_leaves_nothing() {
     assert!(error.contains("404"), "{error}");
     assert!(listing(dir.path()).is_empty());
 
-    // The connection ends in the middle.
+    // The connection ends in the middle. The file is not asked for again.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/f", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicU64::new(0));
+    let count = Arc::clone(&asked);
     std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let _ = std::io::Read::read(&mut socket, &mut [0u8; 4096]);
-        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nonly this");
+        while let Ok((mut socket, _)) = listener.accept() {
+            if std::io::Read::read(&mut socket, &mut [0u8; 4096]).is_ok_and(|n| n > 0) {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nonly this");
+        }
     });
     let events = run_job(job(&url, Some("a.txt")), dir.path());
     assert!(matches!(events.last(), Some(DownloadEvent::Failed { .. })), "{events:?}");
     assert!(listing(dir.path()).is_empty(), "{:?}", listing(dir.path()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -133,18 +140,42 @@ fn a_cancelled_download_stops_and_leaves_nothing() {
     drop(close);
 }
 
-/// A same-origin link whose URL redirects to another origin saves nothing: the page goes there.
+/// A same-origin link whose URL redirects to another origin saves nothing, and does not ask there: the page
+/// goes there, and an address that works once is still good. The same after a hop on the link's own origin.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_redirect_to_another_origin_is_not_saved() {
     let other = serve("/end", ResponseTemplate::new(200).set_body_string("theirs")).await;
     let end = format!("{}/end", other.uri());
     let server = serve("/go", ResponseTemplate::new(302).insert_header("Location", end.as_str())).await;
+    Mock::given(path("/first")).respond_with(ResponseTemplate::new(302).insert_header("Location", "/go")).mount(&server).await;
+    for (from, hops) in [("/go", 1), ("/first", 2)] {
+        let before = server.received_requests().await.unwrap().len();
+        let dir = tempfile::tempdir().unwrap();
+        let mut asked = job(&format!("{}{from}", server.uri()), Some("mine.txt"));
+        asked.only_from = Some(asked.url.origin());
+        let events = run_job(asked, dir.path());
+        assert!(matches!(events.as_slice(), [DownloadEvent::Elsewhere { url, .. }] if url.as_str() == end), "{from}: {events:?}");
+        assert!(listing(dir.path()).is_empty(), "{from}");
+        assert_eq!(server.received_requests().await.unwrap().len() - before, hops, "{from}");
+        assert_eq!(other.received_requests().await.unwrap().len(), 0, "{from}: the other origin is left to the page");
+    }
+}
+
+/// Two hops on the link's own origin are followed, each asked once.
+#[tokio::test(flavor = "multi_thread")]
+async fn redirects_on_the_same_origin_are_saved() {
+    let server = serve("/end", ResponseTemplate::new(200).set_body_string("mine")).await;
+    for (from, to) in [("/first", "/second"), ("/second", "/end")] {
+        Mock::given(path(from)).respond_with(ResponseTemplate::new(302).insert_header("Location", to)).mount(&server).await;
+    }
     let dir = tempfile::tempdir().unwrap();
-    let mut asked = job(&format!("{}/go", server.uri()), Some("mine.txt"));
+    let mut asked = job(&format!("{}/first", server.uri()), Some("mine.txt"));
     asked.only_from = Some(asked.url.origin());
     let events = run_job(asked, dir.path());
-    assert!(matches!(events.as_slice(), [DownloadEvent::Elsewhere { url, .. }] if url.as_str() == end), "{events:?}");
-    assert!(listing(dir.path()).is_empty());
+    assert!(matches!(events.last(), Some(DownloadEvent::Completed { .. })), "{events:?}");
+    assert_eq!(std::fs::read_to_string(dir.path().join("mine.txt")).unwrap(), "mine");
+    let asked: Vec<_> = server.received_requests().await.unwrap().iter().map(|r| r.url.path().to_string()).collect();
+    assert_eq!(asked, ["/first", "/second", "/end"]);
 }
 
 #[test]

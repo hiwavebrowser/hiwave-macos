@@ -866,6 +866,9 @@ impl Client {
                 if let Some(check) = &hooks.check {
                     check(&url, &headers, &response.headers).map_err(HttpError::RedirectRefused)?;
                 }
+                if self.sink.as_ref().is_some_and(|slot| !slot.sink.follows(&redirect_url)) {
+                    return Err(HttpError::RedirectRefused("the body is not wanted from there".into()));
+                }
                 debug!(from = %url, to = %redirect_url, "Following redirect");
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
@@ -1814,6 +1817,10 @@ pub trait BodySink: Send + Sync {
     fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool;
     /// The next bytes. An error ends the request with it.
     fn write(&self, chunk: &[u8]) -> std::io::Result<()>;
+    /// A redirect to `to`, before it is asked. False ends the request with [`HttpError::RedirectRefused`].
+    fn follows(&self, _to: &Url) -> bool {
+        true
+    }
 }
 
 struct SinkSlot {

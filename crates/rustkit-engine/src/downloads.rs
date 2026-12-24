@@ -17,6 +17,8 @@ pub struct PageDownload {
     loader: Arc<ResourceLoader>,
     /// The URL whose navigation this answered; `None` for a `download` link.
     navigation: Option<Url>,
+    /// The view had no page when it was answered.
+    no_page: bool,
     by_user: bool,
 }
 
@@ -36,10 +38,14 @@ impl std::fmt::Debug for PageDownload {
 }
 
 impl PageDownload {
-    /// The URL the page was asked to go to when it was answered with this file. A tab opened for it has
-    /// nothing to show.
+    /// The URL the page was asked to go to when it was answered with this file.
     pub fn navigation(&self) -> Option<&Url> {
         self.navigation.as_ref()
+    }
+
+    /// Whether it came where a tab's page should have: the tab has nothing to show.
+    pub fn leaves_no_page(&self) -> bool {
+        self.no_page
     }
 
     /// Whether the person's click or key press asked for it, not the page alone.
@@ -88,6 +94,7 @@ impl Engine {
             return Vec::new();
         };
         let mut jobs: Vec<_> = view.downloads.take().into_iter().map(|(asked, job)| (Some(asked), job)).collect();
+        let no_page = view.document.is_none();
         let mut by_user = false;
         let asked = view.live_bindings().map(|b| b.take_download_requests()).unwrap_or_default();
         if !asked.is_empty() {
@@ -96,7 +103,13 @@ impl Engine {
             let allowed: Vec<_> = asked.into_iter().filter(|_| self.may_save(id)).collect();
             jobs.extend(allowed.into_iter().filter_map(|request| Some((None, link_job(request, &from)?))));
         }
-        jobs.into_iter().map(|(navigation, job)| PageDownload { job, loader: Arc::clone(&self.loader), navigation, by_user }).collect()
+        jobs.into_iter().map(|(navigation, job)| PageDownload {
+            no_page: no_page && navigation.is_some(),
+            job,
+            loader: Arc::clone(&self.loader),
+            navigation,
+            by_user,
+        }).collect()
     }
 
     /// Save what a navigation was answered with. The page stays (as for a 204). `by`: who asked, when

@@ -38,6 +38,8 @@ mod shield_panel_tests;
 mod toolbar_panel_tests;
 // COOKIE-LOCK: the bar about the saved cookies.
 mod cookie_notice_tests;
+// A tab whose address is a file saves it once.
+mod file_tab_tests;
 
 /// chrome.html on a headless engine view, as the app's chrome view.
 struct HeadlessChrome {
