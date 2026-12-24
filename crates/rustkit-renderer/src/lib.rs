@@ -4852,6 +4852,7 @@ impl Renderer {
             normalized_stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering (default)
 
         // Helper to apply repeating logic to t value
@@ -4885,7 +4886,7 @@ impl Renderer {
                     (i as f32 + 0.5) / step_count as f32
                 };
                 let t_final = apply_t(t);
-                let color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                let color = color_at(t_final);
                 let x_pos = rect.x + i as f32 * strip_width;
                 self.draw_solid_rect_f32(Rect::new(x_pos, rect.y, strip_width + 0.5, rect.height), color);
             }
@@ -4904,7 +4905,7 @@ impl Renderer {
                     (i as f32 + 0.5) / step_count as f32
                 };
                 let t_final = apply_t(t);
-                let color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                let color = color_at(t_final);
                 let y_pos = rect.y + i as f32 * strip_height;
                 self.draw_solid_rect_f32(Rect::new(rect.x, y_pos, rect.width, strip_height + 0.5), color);
             }
@@ -4972,7 +4973,7 @@ impl Renderer {
                     };
                     let t_final = apply_t(t);
 
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                    let mut color = color_at(t_final);
 
                     // Apply alpha coverage for antialiased edges at rounded corners
                     if has_radius {
@@ -5117,6 +5118,7 @@ impl Renderer {
             1.0
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering
 
         // Adaptive step sizing to prevent GPU buffer overflow for large gradients
@@ -5166,7 +5168,7 @@ impl Renderer {
                     };
 
                     // Get color at this distance
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                    let mut color = color_at(t_final);
 
                     // Apply border-radius alpha
                     if alpha_coverage < 1.0 {
@@ -5235,6 +5237,7 @@ impl Renderer {
             1.0
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering
 
         // Function to apply repeating logic to t value
@@ -5297,7 +5300,7 @@ impl Renderer {
                     let t = apply_t(raw_t);
 
                     // Get color at this angle
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t);
+                    let mut color = color_at(t);
 
                     // Apply border-radius alpha
                     if alpha_coverage < 1.0 {
@@ -5439,6 +5442,17 @@ impl Renderer {
         stops[stops.len() - 1].1
     }
 
+    /// [`Self::interpolate_color_f32`] for many `t`. A gradient in another colour
+    /// space has 32 stops or more for each pair the page wrote: skip to the pair at
+    /// once. Only stops in order allow that; `red 0 10%, blue 0 20%` is not.
+    fn color_along(stops: &[(f32, rustkit_css::ColorF32)]) -> impl Fn(f32) -> rustkit_css::ColorF32 + '_ {
+        let in_order = stops.len() > 8 && stops.windows(2).all(|pair| pair[0].0 <= pair[1].0);
+        move |t| {
+            let first = if in_order { stops.partition_point(|(pos, _)| *pos < t).saturating_sub(1) } else { 0 };
+            Self::interpolate_color_f32(&stops[first..], t)
+        }
+    }
+
     /// Interpolate between color stops using high-precision floating point.
     /// Returns ColorF32 to preserve precision through the pipeline.
     /// This function keeps all color math in f32 and only quantizes at final render.
@@ -5453,14 +5467,8 @@ impl Renderer {
             return stops[stops.len() - 1].1;
         }
 
-        // Find the two stops surrounding t. This runs for every texel, and a
-        // gradient in another colour space has 32 stops or more for each pair
-        // the page wrote: those are in order, so skip to the pair at once.
-        let first = match stops.len() {
-            0..=8 => 0,
-            _ => stops.partition_point(|(pos, _)| *pos < t).saturating_sub(1),
-        };
-        for i in first..stops.len() - 1 {
+        // Find the two stops surrounding t
+        for i in 0..stops.len() - 1 {
             let (pos0, color0) = &stops[i];
             let (pos1, color1) = &stops[i + 1];
             if t >= *pos0 && t <= *pos1 {
