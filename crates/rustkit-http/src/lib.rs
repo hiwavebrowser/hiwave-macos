@@ -3242,6 +3242,72 @@ mod h2_window_tests {
         .unwrap()
     }
 
+    /// A DATA frame on stream 1, as bytes.
+    fn data_frame(payload: &[u8], end: bool) -> Vec<u8> {
+        let len = (payload.len() as u32).to_be_bytes();
+        [&len[1..], &[0, u8::from(end), 0, 0, 0, 1], payload].concat()
+    }
+
+    /// Answers the one request with status 200 and `frames`, in one write: the h2 crate's own server
+    /// would pace them. Then waits for the client to hang up.
+    async fn serve_raw_h2_once(frames: Vec<u8>) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let (mut read, mut write) = sock.into_split();
+            // The preface, then frames until the request's HEADERS (type 1).
+            read.read_exact(&mut [0u8; 24]).await.unwrap();
+            loop {
+                let mut head = [0u8; 9];
+                read.read_exact(&mut head).await.unwrap();
+                let len = u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize;
+                read.read_exact(&mut vec![0u8; len]).await.unwrap();
+                if head[3] == 1 {
+                    break;
+                }
+            }
+            // SETTINGS, SETTINGS ack, and HEADERS (END_HEADERS) with `:status: 200`.
+            let mut out = vec![0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0, 0, 0, 1, 1, 4, 0, 0, 0, 1, 0x88];
+            out.extend(frames);
+            let _ = write.write_all(&out).await;
+            let _ = read.read_to_end(&mut Vec::new()).await;
+        });
+        port
+    }
+
+    async fn try_fetch(port: u16) -> Result<RawResponse, HttpError> {
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None),
+        )
+        .await
+        .expect("h2 fetch hung")
+    }
+
+    /// A server that flushes often sends many small DATA frames, and they can arrive all at once.
+    #[tokio::test]
+    async fn a_burst_of_tiny_data_frames_loads() {
+        let count = 800;
+        let mut frames: Vec<u8> = (0..count).flat_map(|_| data_frame(b"0123456789", false)).collect();
+        frames.extend(data_frame(b"", true));
+        let port = serve_raw_h2_once(frames).await;
+        let raw = try_fetch(port).await.expect("a legitimate response loads");
+        assert_eq!(raw.body.len(), count * 10);
+    }
+
+    /// Frames that carry nothing and never end the response are a flood: the connection is closed.
+    #[tokio::test]
+    async fn a_flood_of_empty_data_frames_is_cut_off() {
+        let port = serve_raw_h2_once(data_frame(b"", false).repeat(200_000)).await;
+        let got = try_fetch(port).await;
+        assert!(matches!(got, Err(HttpError::InvalidResponse(_))), "{:?}", got.map(|r| r.body.len()));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_client_grants_a_2mb_body_in_one_window() {
         // Default h2 windows are 65,535 bytes per stream and per connection:
