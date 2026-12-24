@@ -231,7 +231,7 @@
   },
   {
    "name": "images in a blank frame made by script",
-   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};var f=document.createElement('iframe');f.id='f';document.body.appendChild(f);put(f.contentDocument,'/i.png?d','ok');put(f.contentDocument,'/none.png','none')</script>",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe></iframe><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};</script>",
    "read": "log.slice().sort().join(', ')",
    "routes": {
     "/i.png": [
@@ -245,11 +245,12 @@
     ]
    },
    "wait": 500,
-   "expect": "none error, ok load 1"
+   "expect": "none error, ok load 1",
+   "run": "var f=document.createElement('iframe');f.id='f';document.body.appendChild(f);put(f.contentDocument,'/i.png?d','ok');put(f.contentDocument,'/none.png','none')"
   },
   {
    "name": "images in a hidden blank frame",
-   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f style='display:none'></iframe><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};put(f.contentDocument,'/i.png?e','ok');put(f.contentDocument,'/none.png','none')</script>",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe></iframe><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};</script>",
    "read": "log.slice().sort().join(', ')",
    "routes": {
     "/i.png": [
@@ -263,7 +264,8 @@
     ]
    },
    "wait": 500,
-   "expect": "none error, ok load 1"
+   "expect": "none error, ok load 1",
+   "run": "var f=document.createElement('iframe');f.id='f';f.style.display='none';document.body.appendChild(f);put(f.contentDocument,'/i.png?e','ok');put(f.contentDocument,'/none.png','none')"
   }
  ],
  "chrome": "148.0.7778.216"

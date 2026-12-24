@@ -80,6 +80,8 @@ const DIFFERENT: &[(&str, &str)] = &[
     ("the page's load waits for its frames", "P:dcl|C:run|C:dcl|C:load|f:load"),
     // `window[i]` comes with the frames' names, in a change of its own.
     ("cross-realm identity", "false true true true false true [object Window] true"),
+    // Until the page's `load`, a frame has no document while the script that finds it runs.
+    ("images a page adds to a blank frame", ""),
     // A node of another document of the tree is refused, where Chrome adopts it.
     ("a node adopted by the page", "threw"),
 ];
