@@ -28,19 +28,59 @@ pub fn is_avif(bytes: &[u8]) -> bool {
 
 /// The width and height an AVIF declares (after its rotation), read before any pixel is decoded.
 pub fn avif_dimensions(bytes: &[u8]) -> Result<(u32, u32), CodecError> {
-    if !is_avif(bytes) {
-        return Err(CodecError::Invalid("not an AVIF file".into()));
-    }
+    checked(bytes)?;
     imp::dimensions(bytes)
 }
 
 /// Decode an AVIF still (or a sequence's first frame) to RGBA8, refusing more than `max_pixels`
 /// before anything is decoded. Unsupported where [`AVIF_DECODED`] is false.
 pub fn decode_avif(bytes: &[u8], max_pixels: u64) -> Result<RgbaImage, CodecError> {
+    checked(bytes)?;
+    imp::decode(bytes, max_pixels)
+}
+
+/// What is checked before ImageIO sees the bytes: the brand, boxes that fill the file exactly (a
+/// truncated file is refused here), and no premultiplied alpha (`prem`), which ImageIO does not
+/// decode (no image, or a wrong one, by macOS version).
+fn checked(bytes: &[u8]) -> Result<(), CodecError> {
     if !is_avif(bytes) {
         return Err(CodecError::Invalid("not an AVIF file".into()));
     }
-    imp::decode(bytes, max_pixels)
+    let top = boxes(bytes).ok_or_else(|| CodecError::Invalid("a truncated or malformed AVIF".into()))?;
+    let premultiplied = top
+        .iter()
+        .filter(|(t, _)| t == b"meta")
+        .filter_map(|(_, meta)| boxes(meta.get(4..)?)) // FullBox: version and flags first
+        .flatten()
+        .filter(|(t, _)| t == b"iref")
+        .filter_map(|(_, iref)| boxes(iref.get(4..)?))
+        .flatten()
+        .any(|(t, _)| t == *b"prem");
+    if premultiplied {
+        return Err(CodecError::Decode("AVIF with premultiplied alpha is not decoded here".into()));
+    }
+    Ok(())
+}
+
+/// The ISO-BMFF boxes that fill `data` exactly, as (type, payload); `None` when one runs past the end.
+fn boxes(mut data: &[u8]) -> Option<Vec<([u8; 4], &[u8])>> {
+    let mut out = Vec::new();
+    while !data.is_empty() {
+        let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as u64;
+        let kind: [u8; 4] = data.get(4..8)?.try_into().ok()?;
+        let (header, size) = match size {
+            0 => (8, data.len() as u64), // to the end
+            1 => (16, u64::from_be_bytes(data.get(8..16)?.try_into().ok()?)),
+            n => (8, n),
+        };
+        let size = usize::try_from(size).ok()?;
+        if size < header || size > data.len() {
+            return None;
+        }
+        out.push((kind, &data[header..size]));
+        data = &data[size..];
+    }
+    Some(out)
 }
 
 /// Where the pixel at `(x, y)` of an oriented image comes from in the stored `w` x `h` image, for an
@@ -115,7 +155,7 @@ mod imp {
     use core_foundation::string::{CFString, CFStringRef};
     use core_graphics::base::{kCGBitmapByteOrder32Big, kCGImageAlphaPremultipliedLast, CGFloat};
     use core_graphics::color_space::{kCGColorSpaceSRGB, CGColorSpace};
-    use core_graphics::context::CGContext;
+    use core_graphics::context::{CGBlendMode, CGContext};
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
     use core_graphics::image::CGImage;
     use foreign_types_shared::ForeignType;
@@ -265,7 +305,10 @@ mod imp {
         }
         let (w, h) = (s.width, s.height);
         let stride = w * 4;
-        let mut rgba = vec![0u8; stride * h];
+        // Premultiplied output can never hold this pixel (colour above alpha): any left after the
+        // draw means ImageIO decoded nothing there (a draw that fails is silent).
+        const UNDRAWN: [u8; 4] = [255, 255, 255, 0];
+        let mut rgba = UNDRAWN.repeat(w * h);
         let space = CGColorSpace::create_with_name(
             // SAFETY: reading a linked CoreGraphics constant.
             unsafe { kCGColorSpaceSRGB },
@@ -291,8 +334,12 @@ mod imp {
             // SAFETY: non-null and owned (create rule); released when `ctx` drops in this block.
             let ctx = unsafe { CGContext::from_ptr(ctx.cast()) };
             let rect = CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(w as CGFloat, h as CGFloat));
-            // Draws colour-managed into sRGB, rows top first in memory.
+            // Draws colour-managed into sRGB, rows top first in memory; `Copy` replaces every pixel.
+            ctx.set_blend_mode(CGBlendMode::Copy);
             ctx.draw_image(rect, &image);
+        }
+        if rgba.chunks_exact(4).any(|px| px == UNDRAWN) {
+            return Err(decode_err("ImageIO could not decode it"));
         }
         unpremultiply(&mut rgba);
         let (rgba, ow, oh) = orient(rgba, w, h, s.orientation);
@@ -315,6 +362,33 @@ mod tests {
         }
         out.extend([0; 16]);
         out
+    }
+
+    fn bx(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut out = ((8 + payload.len()) as u32).to_be_bytes().to_vec();
+        out.extend(kind);
+        out.extend(payload);
+        out
+    }
+
+    #[test]
+    fn boxes_must_fill_the_file() {
+        let file = [bx(b"ftyp", b"avif\0\0\0\0avif"), bx(b"mdat", &[1, 2, 3])].concat();
+        assert_eq!(boxes(&file).map(|b| b.len()), Some(2));
+        assert!(boxes(&file[..file.len() - 1]).is_none(), "the last box runs past the end");
+        assert!(boxes(&[file.clone(), vec![0, 0]].concat()).is_none(), "a partial header after it");
+        let mut to_end = bx(b"mdat", &[1, 2, 3]);
+        to_end[..4].copy_from_slice(&[0; 4]);
+        assert_eq!(boxes(&to_end).map(|b| b[0].1.len()), Some(3), "size 0 runs to the end");
+        assert!(boxes(&[0, 0, 0, 4, b'x', b'x', b'x', b'x']).is_none(), "smaller than its header");
+    }
+
+    #[test]
+    fn a_prem_reference_is_found_in_meta() {
+        let iref = |kind: &[u8; 4]| bx(b"iref", &[[0u8; 4].as_slice(), &bx(kind, &[0, 1, 0, 1, 0, 2])].concat());
+        let file = |kind: &[u8; 4]| [bx(b"ftyp", b"avif\0\0\0\0avif"), bx(b"meta", &[[0u8; 4].as_slice(), &iref(kind)].concat())].concat();
+        assert!(checked(&file(b"auxl")).is_ok());
+        assert!(checked(&file(b"prem")).is_err());
     }
 
     #[test]

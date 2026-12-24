@@ -35,16 +35,19 @@ fn every_fixture_is_sniffed_as_avif() {
     }
 }
 
+/// Decoded here; `alpha_premul` is not (below).
+const DECODED: [&str; 7] = ["basic", "alpha", "orient6", "orient2", "anim", "icc_p3", "tall"];
+
 /// The red test: each file decodes to Chrome's size and, at every sample, to Chrome's pixel within
 /// 3 per channel (straight alpha; a transparent pixel's colour is not compared). Orientation
-/// (`irot`, `imir`), alpha stored either way and an ICC profile all show in these numbers; a
-/// sequence gives its first frame, as Chrome shows at load.
+/// (`irot`, `imir`), alpha and an ICC profile all show in these numbers; a sequence gives its
+/// first frame, as Chrome shows at load.
 #[cfg(target_os = "macos")]
 #[test]
 fn avif_files_decode_to_chromes_pixels() {
     let chrome = chrome();
     assert_eq!(chrome["chrome"], "148.0.7778.216");
-    for name in FILES {
+    for name in DECODED {
         let want = &chrome[name];
         let img = match decode_any(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {e}")) {
             Decoded::Static(img) => img,
@@ -61,6 +64,16 @@ fn avif_files_decode_to_chromes_pixels() {
             }
         }
     }
+}
+
+/// A difference from Chrome, stated: Chrome 148 shows `alpha_premul.avif` (colour stored
+/// premultiplied, a `prem` reference) as `alpha.avif`; ImageIO gives no image for it, or a white
+/// one, by macOS version. It is refused, so the page shows a broken picture as before.
+#[test]
+fn premultiplied_alpha_is_refused() {
+    assert!(decode_avif(&fixture("alpha_premul"), 1 << 28).is_err());
+    assert!(avif_dimensions(&fixture("alpha_premul")).is_err());
+    assert_eq!(chrome()["alpha_premul"]["px"][1][3], 128, "Chrome shows it");
 }
 
 #[cfg(target_os = "macos")]
