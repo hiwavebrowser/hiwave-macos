@@ -725,6 +725,21 @@ impl<S: Store> Vm<S> {
                 let n = store.length(get!(o));
                 ok!(store.define_data(&r[usize::from(o)], Key::Index(n), Attrs::DATA, &r[usize::from(a)]));
             }
+            Op::IteratorNext { d, i, n, done } => {
+                let flag = &r[usize::from(done)];
+                let mut value = S::V::undefined();
+                if !truthy(store, flag.get()) {
+                    // What `next` throws leaves the iterator finished.
+                    flag.set(S::V::bool(true));
+                    if let Some(given) = ok!(self.iterator_step(&r[usize::from(i)], &r[usize::from(n)])) {
+                        value = given;
+                        flag.set(S::V::bool(false));
+                    }
+                }
+                set!(d, value);
+            }
+            Op::IteratorRest { d, i, n, done } => set!(d, ok!(self.iterator_rest(&r[usize::from(i)], &r[usize::from(n)], &r[usize::from(done)]))),
+            Op::CopyRest { d, a, keys } => set!(d, ok!(self.copy_rest(&r[usize::from(a)], &r[usize::from(keys)]))),
             Op::Spread { o, a } => ok!(self.spread(&r[usize::from(o)], &r[usize::from(a)])),
             Op::CopyProps { o, a } => ok!(self.copy_properties(&r[usize::from(o)], &r[usize::from(a)])),
             Op::CallList { d, f, this, list } => set!(d, ok!(self.call_list(&r[usize::from(f)], &r[usize::from(this)], &r[usize::from(list)]))),
@@ -1209,7 +1224,8 @@ impl<S: Store> Vm<S> {
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
-                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
+                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
+                    | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}

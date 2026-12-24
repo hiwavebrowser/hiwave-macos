@@ -362,15 +362,61 @@ impl<S: Store> Vm<S> {
         }
     }
 
+    /// The rest element of an array pattern: what is left of the iterator, as an array. `done` is the pattern's
+    /// record of whether the iterator has finished ([`sg_bytecode::Op::IteratorNext`]).
+    #[inline(never)]
+    pub(crate) fn iterator_rest(&self, iterator: &Cell<S::V>, next: &Cell<S::V>, done: &Cell<S::V>) -> R<S::V> {
+        let cx = Scope::open(self);
+        let array = cx.array()?;
+        let cell = cx.cell(array)?;
+        while !crate::interp::truthy(&self.store, done.get()) {
+            let each = cx.child();
+            each.charge(1)?;
+            done.set(S::V::bool(true));
+            let Some(value) = self.iterator_step(iterator, next)? else { break };
+            done.set(S::V::bool(false));
+            let value = each.cell(each.root(value)?)?;
+            let n = self.store.length(cell.get());
+            if n == u32::MAX {
+                return Err(self.error(ErrorKind::Range, "Invalid array length"));
+            }
+            self.store.define_data(cell, Key::Index(n), Attrs::DATA, value).map_err(OutOfMemory::halt)?;
+        }
+        Ok(cx.peek(array))
+    }
+
+    /// The rest property of an object pattern: a new object with what `source` has, but for the keys in the array
+    /// `keys`, which the compiler made.
+    #[inline(never)]
+    pub(crate) fn copy_rest(&self, source: &Cell<S::V>, keys: &Cell<S::V>) -> R<S::V> {
+        let cx = Scope::open(self);
+        let mut excluded = Vec::new();
+        for i in 0..self.store.length(keys.get()) {
+            let each = cx.child();
+            let key = self.store.own(keys.get(), Key::Index(i)).map_or(S::V::undefined(), |p| p.value);
+            excluded.push(self.to_key(each.cell(each.root(key)?)?)?);
+        }
+        let object = cx.object()?;
+        self.copy_properties_but(cx.cell(object)?, source, &excluded)?;
+        Ok(cx.peek(object))
+    }
+
     /// `...source` in an object literal (`CopyDataProperties`).
     #[inline(never)]
     pub(crate) fn copy_properties(&self, object: &Cell<S::V>, source: &Cell<S::V>) -> R<()> {
+        self.copy_properties_but(object, source, &[])
+    }
+
+    fn copy_properties_but(&self, object: &Cell<S::V>, source: &Cell<S::V>, excluded: &[Key]) -> R<()> {
         if source.get().is_nullish() {
             return Ok(());
         }
         let cx = Scope::open(self);
         let from = cx.cell(cx.root(self.to_object(source)?)?)?;
         for key in self.own_keys(from)? {
+            if excluded.contains(&key) {
+                continue;
+            }
             let each = cx.child();
             each.charge(1)?;
             let Some(own) = self.own_property(from, key)? else { continue };

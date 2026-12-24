@@ -19,6 +19,7 @@ use boa_ast::function::{
     ClassDeclaration, ClassElement, ClassElementName, ClassExpression, ClassFieldDefinition, FormalParameterList, FunctionBody,
     FunctionDeclaration, FunctionExpression,
 };
+use boa_ast::pattern::{ArrayPattern, ArrayPatternElement, ObjectPattern, ObjectPatternElement, Pattern};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{
     bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
@@ -320,6 +321,13 @@ struct Body<'a, 'b> {
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
+}
+
+/// How the names of a pattern take their values: as an assignment does, or as their declaration.
+#[derive(Clone, Copy, PartialEq)]
+enum Bind {
+    Assign,
+    Init,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -1439,11 +1447,19 @@ impl<'a> Body<'a, '_> {
             .collect();
         let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
         let mut param_names = Vec::new();
+        let mut from_patterns: Vec<Sym> = Vec::new();
         for (i, p) in params.as_ref().iter().enumerate() {
-            let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
             // The frame starts with the rest of the arguments, as an array, in this parameter's register.
             self.flags.rest |= p.is_rest_param();
-            param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) });
+            match p.variable().binding() {
+                Binding::Identifier(id) => param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) }),
+                // The names of a pattern are variables of their own, with nothing in them until the pattern runs.
+                Binding::Pattern(_) => {
+                    let names = bound_names(p.variable());
+                    param_names.extend(names.iter().map(|&name| Decl { name, kind: Kind::Let, value: None }));
+                    from_patterns.extend(names);
+                }
+            }
         }
         let locals = |f: &mut Self, s: &mut Vec<Decl>| {
             s.extend(vars.iter().map(|&name| Decl { name, kind: Kind::Var, value: None }));
@@ -1479,9 +1495,27 @@ impl<'a> Body<'a, '_> {
             let Some(env) = self.chain[scope].env else { return unsupported("arguments") };
             self.asm.emit(Op::MapArgument { a, env, index: i as u8, slot });
         }
+        for (i, p) in params.as_ref().iter().enumerate().filter(|_| !split) {
+            if let Binding::Pattern(pattern) = p.variable().binding() {
+                self.pattern(pattern, 2 + i as u8, Bind::Init)?;
+            }
+        }
         if split {
             for (i, p) in params.as_ref().iter().enumerate() {
                 let r = 2 + i as u8;
+                if let Binding::Pattern(pattern) = p.variable().binding() {
+                    if let Some(init) = p.init() {
+                        let given = self.asm.label();
+                        self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
+                        self.expr_to(init, r)?;
+                        self.asm.bind(given);
+                    }
+                    self.pattern(pattern, r, Bind::Init)?;
+                    for name in bound_names(p.variable()) {
+                        self.pending.remove(&name);
+                    }
+                    continue;
+                }
                 let name = bound_names(p.variable())[0];
                 if let Some(init) = p.init() {
                     let given = self.asm.label();
@@ -1497,7 +1531,7 @@ impl<'a> Body<'a, '_> {
             // The body's `var`s are new bindings; one named as a parameter starts with its value.
             let copies: Vec<(Sym, usize, Bound)> = vars.iter().filter_map(|&n| self.find(n).filter(|(i, _)| self.chain[*i].function == self.depth).map(|(i, b)| (n, i, b))).collect();
             self.enter(&analysed, locals)?;
-            for (name, i, b) in copies.into_iter().filter(|(_, _, b)| b.kind == Kind::Var) {
+            for (name, i, b) in copies.into_iter().filter(|(n, _, b)| b.kind == Kind::Var || from_patterns.contains(n)) {
                 let t = self.temp()?;
                 self.get(i, b.place, t)?;
                 self.initialise(name, t)?;
@@ -1544,8 +1578,17 @@ impl<'a> Body<'a, '_> {
 
     fn variables(&mut self, list: &[Variable], lexical: bool) -> R {
         for v in list {
-            let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
-            let name = id.sym();
+            let name = match v.binding() {
+                Binding::Identifier(id) => id.sym(),
+                Binding::Pattern(p) => {
+                    let Some(e) = v.init() else { return unsupported("destructuring") };
+                    let t = self.temp()?;
+                    self.expr_to(e, t)?;
+                    self.pattern(p, t, if lexical { Bind::Init } else { Bind::Assign })?;
+                    self.free(t);
+                    continue;
+                }
+            };
             match v.init() {
                 None if !lexical => {}
                 None => {
@@ -1774,13 +1817,12 @@ impl<'a> Body<'a, '_> {
         use IterableLoopInitializer as Head;
         // A `let` or `const` in the head is a new variable every turn.
         let lexical = match s.initializer() {
-            Head::Let(Binding::Identifier(id)) => Some((id.sym(), Kind::Let)),
-            Head::Const(Binding::Identifier(id)) => Some((id.sym(), Kind::Const)),
-            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_)) => None,
+            Head::Let(b) => Some((bound_names(b), Kind::Let)),
+            Head::Const(b) => Some((bound_names(b), Kind::Const)),
+            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_)) | Head::Pattern(_) => None,
             Head::Var(v) => {
-                let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
                 // `for (var k = v in o)`, which sloppy code may still write.
-                if let Some(init) = v.init() {
+                if let (Binding::Identifier(id), Some(init)) = (v.binding(), v.init()) {
                     let t = self.temp()?;
                     self.expr_to(init, t)?;
                     self.initialise(id.sym(), t)?;
@@ -1789,14 +1831,13 @@ impl<'a> Body<'a, '_> {
                 None
             }
             Head::Access(_) => return unsupported("class"),
-            Head::Let(_) | Head::Const(_) | Head::Pattern(_) => return unsupported("destructuring"),
             Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
         };
         // The object is read where the head's name exists and holds nothing yet.
         let state = self.temp()?;
         let before: Vec<&Scope> = s.target_scope().into_iter().collect();
-        if let Some((name, _)) = lexical {
-            self.enter(&before, |_, d| d.push(Decl { name, kind: Kind::Let, value: None }))?;
+        if let Some((names, _)) = &lexical {
+            self.enter(&before, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: Kind::Let, value: None })))?;
         }
         let object = self.temp()?;
         self.expr_to(s.target(), object)?;
@@ -1811,17 +1852,15 @@ impl<'a> Body<'a, '_> {
             f.asm.jump(Op::ForInNext { d: key, a: state, to: 0 }, end);
             let turn: Vec<&Scope> = s.scope().into_iter().collect();
             match s.initializer() {
-                Head::Identifier(id) => f.write(id.sym(), key)?,
-                Head::Var(v) => f.write(bound_names(v)[0], key)?,
                 Head::Access(PropertyAccess::Simple(p)) => {
                     let r = f.reference(p, false, false)?;
                     f.store(r, key)?;
                 }
-                _ => {}
+                head => f.head(head, key, false)?,
             }
-            if let Some((name, kind)) = lexical {
-                f.enter(&turn, |_, d| d.push(Decl { name, kind, value: None }))?;
-                f.initialise(name, key)?;
+            if let Some((names, kind)) = &lexical {
+                f.enter(&turn, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: *kind, value: None })))?;
+                f.head(s.initializer(), key, true)?;
             }
             f.statement(s.body())?;
             if lexical.is_some() {
@@ -1842,22 +1881,17 @@ impl<'a> Body<'a, '_> {
             return unsupported("async function");
         }
         let lexical = match s.initializer() {
-            Head::Let(Binding::Identifier(id)) => Some((id.sym(), Kind::Let)),
-            Head::Const(Binding::Identifier(id)) => Some((id.sym(), Kind::Const)),
-            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_) | PropertyAccess::Private(_)) => None,
-            Head::Var(v) => {
-                let Binding::Identifier(_) = v.binding() else { return unsupported("destructuring") };
-                None
-            }
+            Head::Let(b) => Some((bound_names(b), Kind::Let)),
+            Head::Const(b) => Some((bound_names(b), Kind::Const)),
+            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_) | PropertyAccess::Private(_)) | Head::Var(_) | Head::Pattern(_) => None,
             Head::Access(PropertyAccess::Super(_)) => return unsupported("super"),
-            Head::Let(_) | Head::Const(_) | Head::Pattern(_) => return unsupported("destructuring"),
             Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
         };
         let (iterator, method, why, value) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
         // The iterable is read where the head's name exists and holds nothing yet.
         let before: Vec<&Scope> = s.iterable_scope().into_iter().collect();
-        if let Some((name, _)) = lexical {
-            self.enter(&before, |_, d| d.push(Decl { name, kind: Kind::Let, value: None }))?;
+        if let Some((names, _)) = &lexical {
+            self.enter(&before, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: Kind::Let, value: None })))?;
         }
         let iterable = self.temp()?;
         self.expr_to(s.iterable(), iterable)?;
@@ -1882,17 +1916,15 @@ impl<'a> Body<'a, '_> {
         self.asm.bind(start);
         let turn: Vec<&Scope> = s.scope().into_iter().collect();
         match s.initializer() {
-            Head::Identifier(id) => self.write(id.sym(), item)?,
-            Head::Var(v) => self.write(bound_names(v)[0], item)?,
             Head::Access(p) => {
                 let r = self.reference_of(p, false, false)?;
                 self.store(r, item)?;
             }
-            _ => {}
+            head => self.head(head, item, false)?,
         }
-        if let Some((name, kind)) = lexical {
-            self.enter(&turn, |_, d| d.push(Decl { name, kind, value: None }))?;
-            self.initialise(name, item)?;
+        if let Some((names, kind)) = &lexical {
+            self.enter(&turn, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: *kind, value: None })))?;
+            self.head(s.initializer(), item, true)?;
         }
         self.statement(s.body())?;
         if lexical.is_some() {
@@ -2042,12 +2074,20 @@ impl<'a> Body<'a, '_> {
         self.asm.bind(handler);
         // Inner `try` statements were added while the block was compiled, so they come first.
         self.asm.handler(start, stop, handler, value);
-        let parameter = match catch.parameter() {
-            None => None,
-            Some(Binding::Identifier(id)) => Some(id.sym()),
-            Some(Binding::Pattern(_)) => return unsupported("destructuring"),
-        };
-        self.enter(&[catch.scope()], |_, s| s.extend(parameter.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+        match catch.parameter() {
+            Some(Binding::Pattern(p)) => {
+                let names = bound_names(p);
+                self.enter(&[catch.scope()], |_, s| s.extend(names.iter().map(|&name| Decl { name, kind: Kind::Let, value: None })))?;
+                self.pattern(p, value, Bind::Init)?;
+            }
+            parameter => {
+                let name = match parameter {
+                    Some(Binding::Identifier(id)) => Some(id.sym()),
+                    _ => None,
+                };
+                self.enter(&[catch.scope()], |_, s| s.extend(name.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+            }
+        }
         self.block(catch.block())?;
         self.leave();
         self.asm.bind(end);
@@ -2450,7 +2490,18 @@ impl<'a> Body<'a, '_> {
                 return Ok(());
             }
             AssignTarget::Access(_) => return unsupported("super"),
-            AssignTarget::Pattern(_) => return unsupported("destructuring"),
+            AssignTarget::Pattern(p) => {
+                // The value is the whole right-hand side, whatever the pattern takes from it.
+                let top = self.top;
+                let t = self.temp()?;
+                self.expr_to(a.rhs(), t)?;
+                self.pattern(p, t, Bind::Assign)?;
+                if let Some(d) = d {
+                    self.asm.emit(Op::Move { d, a: t });
+                }
+                self.top = top;
+                return Ok(());
+            }
         };
         let op = match a.op() {
             AssignOp::Assign => {
@@ -2598,6 +2649,197 @@ impl<'a> Body<'a, '_> {
             }
         }
         self.top = top;
+        Ok(())
+    }
+
+    // ---- patterns ----
+
+    /// Gives the value in `item` to the head of a `for-in` or `for-of`. `declared`: the `let` or `const` names of
+    /// this turn exist, and this is their declaration; before that, it is every other kind of head.
+    fn head(&mut self, head: &IterableLoopInitializer, item: u8, declared: bool) -> R {
+        use IterableLoopInitializer as Head;
+        match (head, declared) {
+            (Head::Identifier(id), false) => self.write(id.sym(), item),
+            (Head::Var(v), false) => match v.binding() {
+                Binding::Identifier(id) => self.write(id.sym(), item),
+                Binding::Pattern(p) => self.pattern(p, item, Bind::Assign),
+            },
+            (Head::Pattern(p), false) => self.pattern(p, item, Bind::Assign),
+            (Head::Let(b) | Head::Const(b), true) => match b {
+                Binding::Identifier(id) => self.initialise(id.sym(), item),
+                Binding::Pattern(p) => self.pattern(p, item, Bind::Init),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    fn bind(&mut self, name: Sym, a: u8, how: Bind) -> R {
+        match how {
+            Bind::Assign => self.write(name, a),
+            Bind::Init => self.initialise(name, a),
+        }
+    }
+
+    /// `v = init` when `v` is `undefined`.
+    fn default(&mut self, init: Option<&Expression>, v: u8) -> R {
+        let Some(init) = init else { return Ok(()) };
+        let given = self.asm.label();
+        self.asm.jump(Op::JumpNotUndefined { a: v, to: 0 }, given);
+        self.expr_to(init, v)?;
+        self.asm.bind(given);
+        Ok(())
+    }
+
+    /// Takes the value in `value` apart. `value` is a register nothing in the pattern is a name for.
+    fn pattern(&mut self, p: &Pattern, value: u8, how: Bind) -> R {
+        let top = self.top;
+        match p {
+            Pattern::Object(o) => self.object_pattern(o, value, how)?,
+            Pattern::Array(a) => self.array_pattern(a, value, how)?,
+        }
+        self.top = top;
+        Ok(())
+    }
+
+    /// The property of `value` an element of an object pattern reads. Its key is noted for a rest property.
+    fn pattern_key(&mut self, name: &PropertyName, value: u8, keys: Option<u8>) -> R<Ref> {
+        match name {
+            PropertyName::Literal(id) => {
+                let k = self.name(id.sym())?;
+                if let Some(keys) = keys {
+                    let t = self.temp()?;
+                    self.asm.emit(Op::LoadConst { d: t, k });
+                    self.asm.emit(Op::Push { o: keys, a: t });
+                    self.free(t);
+                }
+                Ok(Ref::Named(value, k))
+            }
+            PropertyName::Computed(e) => {
+                let k = self.temp()?;
+                self.expr_to(e, k)?;
+                self.asm.emit(Op::ToKey { d: k, a: k });
+                if let Some(keys) = keys {
+                    self.asm.emit(Op::Push { o: keys, a: k });
+                }
+                Ok(Ref::Keyed(value, k))
+            }
+        }
+    }
+
+    /// An element's order is: its key, the property it assigns to, the value, the default.
+    fn object_pattern(&mut self, o: &ObjectPattern, value: u8, how: Bind) -> R {
+        use ObjectPatternElement as E;
+        self.asm.emit(Op::CheckObject { a: value });
+        let keys = if o.has_rest() {
+            let r = self.temp()?;
+            self.asm.emit(Op::NewArray { d: r });
+            r
+        } else {
+            0
+        };
+        let noted = o.has_rest().then_some(keys);
+        for element in o.bindings() {
+            let top = self.top;
+            match element {
+                E::SingleName { name, ident, default_init } => {
+                    let from = self.pattern_key(name, value, noted)?;
+                    let v = self.temp()?;
+                    self.load(from, v)?;
+                    self.default(default_init.as_ref(), v)?;
+                    self.bind(ident.sym(), v, how)?;
+                }
+                E::AssignmentPropertyAccess { name, access, default_init } => {
+                    let from = self.pattern_key(name, value, noted)?;
+                    let to = self.reference_of(access, true, false)?;
+                    let v = self.temp()?;
+                    self.load(from, v)?;
+                    self.default(default_init.as_ref(), v)?;
+                    self.store(to, v)?;
+                }
+                E::Pattern { name, pattern, default_init } => {
+                    let from = self.pattern_key(name, value, noted)?;
+                    let v = self.temp()?;
+                    self.load(from, v)?;
+                    self.default(default_init.as_ref(), v)?;
+                    self.pattern(pattern, v, how)?;
+                }
+                E::RestProperty { ident } => {
+                    let v = self.temp()?;
+                    self.asm.emit(Op::CopyRest { d: v, a: value, keys });
+                    self.bind(ident.sym(), v, how)?;
+                }
+                E::AssignmentRestPropertyAccess { access } => {
+                    let to = self.reference_of(access, true, false)?;
+                    let v = self.temp()?;
+                    self.asm.emit(Op::CopyRest { d: v, a: value, keys });
+                    self.store(to, v)?;
+                }
+            }
+            self.top = top;
+        }
+        Ok(())
+    }
+
+    /// The iterator is closed when the pattern is done with it before it has finished: at the end, or when a
+    /// default, a nested pattern or an assignment throws. What the iterator itself throws finishes it.
+    fn array_pattern(&mut self, a: &ArrayPattern, value: u8, how: Bind) -> R {
+        use ArrayPatternElement as E;
+        let (iterator, next, done, thrown) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
+        self.asm.emit(Op::GetIterator { d: iterator, n: next, a: value });
+        self.asm.emit(Op::LoadImm { d: done, v: Imm::False });
+        let (start, stop, handler, rethrow, end) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        self.asm.bind(start);
+        for element in a.bindings() {
+            let top = self.top;
+            // The property an element assigns to is worked out before the iterator is asked.
+            let to = match element {
+                E::PropertyAccess { access, .. } | E::PropertyAccessRest { access } => Some(self.reference_of(access, true, false)?),
+                _ => None,
+            };
+            let v = self.temp()?;
+            self.asm.emit(match element {
+                E::SingleNameRest { .. } | E::PropertyAccessRest { .. } | E::PatternRest { .. } => Op::IteratorRest { d: v, i: iterator, n: next, done },
+                _ => Op::IteratorNext { d: v, i: iterator, n: next, done },
+            });
+            match element {
+                E::Elision => {}
+                E::SingleName { ident, default_init } => {
+                    self.default(default_init.as_ref(), v)?;
+                    self.bind(ident.sym(), v, how)?;
+                }
+                E::PropertyAccess { default_init, .. } => {
+                    self.default(default_init.as_ref(), v)?;
+                    if let Some(to) = to {
+                        self.store(to, v)?;
+                    }
+                }
+                E::Pattern { pattern, default_init } => {
+                    self.default(default_init.as_ref(), v)?;
+                    self.pattern(pattern, v, how)?;
+                }
+                E::SingleNameRest { ident } => self.bind(ident.sym(), v, how)?,
+                E::PropertyAccessRest { .. } => {
+                    if let Some(to) = to {
+                        self.store(to, v)?;
+                    }
+                }
+                E::PatternRest { pattern } => self.pattern(pattern, v, how)?,
+            }
+            self.top = top;
+        }
+        self.asm.bind(stop);
+        self.asm.jump(Op::JumpTrue { a: done, to: 0 }, end);
+        self.asm.emit(Op::IteratorClose { i: iterator, quiet: 0 });
+        if !a.bindings().is_empty() {
+            self.asm.jump(Op::Jump { to: 0 }, end);
+            self.asm.bind(handler);
+            self.asm.handler(start, stop, handler, thrown);
+            self.asm.jump(Op::JumpTrue { a: done, to: 0 }, rethrow);
+            self.asm.emit(Op::IteratorClose { i: iterator, quiet: 1 });
+            self.asm.bind(rethrow);
+            self.asm.emit(Op::Throw { a: thrown });
+        }
+        self.asm.bind(end);
         Ok(())
     }
 

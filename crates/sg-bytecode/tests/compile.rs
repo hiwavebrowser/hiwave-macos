@@ -86,7 +86,10 @@ fn errors_say_which_kind_they_are() {
     // A class is strict code, and the key is run by a function that is not.
     assert_eq!(error("class A { [o.k = 1]() {} }"), CompileError::Unsupported("a class's computed key in sloppy code"));
     assert!(compile("'use strict'; class A { [o.k = 1]() {} }", 1 << 20).is_ok());
-    assert_eq!(error("function f(...[a]) { return a; }"), CompileError::Unsupported("destructuring"));
+    // An array pattern asks its iterator through one instruction for each element, and closes it on both ways out.
+    let pattern = compile("var [a, , ...b] = c; var { d, ...e } = f;", 1 << 20).expect("compiles").to_string();
+    let count = |op: &str| pattern.matches(op).count();
+    assert_eq!((count("IteratorNext"), count("IteratorRest"), count("IteratorClose"), count("CopyRest")), (2, 1, 2, 1), "{pattern}");
     // A rest parameter is the frame's business: the function says it has one, and its text says so too.
     let rest = compile("function f(a, ...b) { return b; }", 1 << 20).expect("compiles");
     assert!(rest.functions[0].flags.rest && !rest.flags.rest);
