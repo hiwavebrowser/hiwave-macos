@@ -1963,6 +1963,29 @@ impl SubresourceReferrer {
 /// gradient lane caps at 50 per axis; this is the same total.
 const MAX_SVG_BACKGROUND_TILES: usize = 2500;
 
+/// The nearest whole pixel, a half going up.
+fn whole_px(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
+/// `rect` with its sides at whole pixels: where Chrome paints an image, a background or a mask.
+fn whole_px_rect(rect: rustkit_layout::Rect) -> rustkit_layout::Rect {
+    let (x, y) = (whole_px(rect.x), whole_px(rect.y));
+    let (width, height) = (whole_px(rect.x + rect.width) - x, whole_px(rect.y + rect.height) - y);
+    rustkit_layout::Rect { x, y, width, height }
+}
+
+/// Where the SVG that an `Image` command names is drawn. Chrome moves an inline `<svg>`'s box to a whole
+/// pixel and keeps its size, and the drawing moves along; an SVG file is an image ([`whole_px_rect`]).
+fn svg_image_rect(url: &str, dest: rustkit_layout::Rect, content_box: rustkit_layout::Rect) -> rustkit_layout::Rect {
+    if !url.starts_with("inline-svg:") {
+        return whole_px_rect(dest);
+    }
+    let x = dest.x + whole_px(content_box.x) - content_box.x;
+    let y = dest.y + whole_px(content_box.y) - content_box.y;
+    rustkit_layout::Rect { x, y, ..dest }
+}
+
 /// The vector commands that paint `svg` as a CSS background of the box
 /// `rect`: the document rendered once per tile the raster lane would draw
 /// ([`rustkit_layout::background_tiles`]), clipped to the box. The
@@ -1980,6 +2003,7 @@ fn svg_background_commands(
     offset: (f32, f32),
     repeat: rustkit_layout::BackgroundRepeat,
 ) -> Vec<rustkit_layout::DisplayCommand> {
+    let rect = whole_px_rect(rect);
     let (width, height) = match (&svg.width, &svg.height, &svg.view_box) {
         (Some(_), Some(_), _) => svg.get_size(rect.width, rect.height),
         (_, _, Some(vb)) if vb.width > 0.0 && vb.height > 0.0 => {
@@ -1998,6 +2022,8 @@ fn svg_background_commands(
     }
     let mut commands = vec![rustkit_layout::DisplayCommand::PushClip(rect)];
     for tile in tiles {
+        // A tile under a pixel would round away.
+        let tile = if tile.width < 1.0 || tile.height < 1.0 { tile } else { whole_px_rect(tile) };
         // A standalone SVG document: `currentColor` is the initial black.
         for command in svg.render(tile.x, tile.y, tile.width, tile.height) {
             rustkit_layout::clip_vector_command(command, rect, &mut commands);

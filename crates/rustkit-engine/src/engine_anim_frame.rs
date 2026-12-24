@@ -947,19 +947,21 @@ impl Engine {
                 rustkit_layout::DisplayCommand::Image {
                     url,
                     dest_rect,
+                    content_box,
                     current_color,
                     ..
                 } => {
                     if let Some(svg) = self.lctx.svg_cache.borrow().get(url) {
+                        let rect = svg_image_rect(url, *dest_rect, *content_box);
                         // The box's CSS color is what `currentColor`
                         // resolves to inside an inline <svg>; an <img>'s
                         // color is the initial black either way, so the
                         // raster lane is unaffected by passing it through.
                         expanded.extend(svg.render_with_color(
-                            dest_rect.x,
-                            dest_rect.y,
-                            dest_rect.width,
-                            dest_rect.height,
+                            rect.x,
+                            rect.y,
+                            rect.width,
+                            rect.height,
                             *current_color,
                         ));
                         continue;
