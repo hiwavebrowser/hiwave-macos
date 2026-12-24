@@ -92,8 +92,8 @@ collection.
 **What.** `src/lib.rs`: `ExternalBytes(n)`, a charge a value holds (empty `Trace`): made, it adds
 `n` to a thread-local count; dropped (with the value, in a sweep), it takes it back; cloned, it
 charges again. `external_bytes()` reads the count. `Allocator::manage_state` collects when the
-boxes' bytes plus the external bytes pass the threshold, and the scaled policy sets the next
-threshold from both. The count is a `Cell` apart from the collector's `RefCell`, so a charge can be
+boxes' bytes plus the external bytes pass the threshold, and both policies set the next
+threshold from that sum. The count is a `Cell` apart from the collector's `RefCell`, so a charge can be
 dropped during a sweep. `heap_threshold()` still reports the boxes' bytes alone. Marked
 `HIWAVE PATCH (gc-external-bytes)`. Charged by boa_engine's code blocks and source text (see
 `third_party/boa_engine/patches/gc-external-bytes.md`).

@@ -928,6 +928,7 @@ pub struct JsRuntime {
     #[cfg(feature = "boa")]
     host_fn_uses: u64,
     /// How many host scripts `host_function` has compiled (a test's count).
+    #[cfg(feature = "boa")]
     host_compiles: u64,
     /// Bytes left for the embedder's scripts to take by key (`__rk.takeBytes`):
     /// a response body crosses into script as one buffer, not as text.
@@ -1141,6 +1142,7 @@ impl JsRuntime {
             host_fns: std::collections::HashMap::new(),
             #[cfg(feature = "boa")]
             host_fn_uses: 0,
+            #[cfg(feature = "boa")]
             host_compiles: 0,
             #[cfg(feature = "boa")]
             byte_stash,
@@ -1913,7 +1915,14 @@ impl JsRuntime {
     /// stays in the cache. For tests.
     #[doc(hidden)]
     pub fn host_script_compiles(&self) -> u64 {
-        self.host_compiles
+        #[cfg(feature = "boa")]
+        {
+            self.host_compiles
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            0
+        }
     }
 
     /// The function `wrapped` (a function expression of one of the

@@ -308,11 +308,11 @@ impl Allocator {
                 ThresholdPolicy::Upstream => {
                     // Post collection check
                     // If the allocated bytes are still above the threshold, increase the threshold.
-                    if gc.runtime.bytes_allocated
-                        > gc.config.threshold / 100 * gc.config.used_space_percentage
-                    {
-                        gc.config.threshold =
-                            gc.runtime.bytes_allocated / gc.config.used_space_percentage * 100;
+                    // HIWAVE PATCH (gc-external-bytes): with the external bytes, as the trigger
+                    // counts them, or every allocation past it would collect.
+                    let live = gc.runtime.bytes_allocated + external_bytes();
+                    if live > gc.config.threshold / 100 * gc.config.used_space_percentage {
+                        gc.config.threshold = live / gc.config.used_space_percentage * 100;
                     }
                 }
                 ThresholdPolicy::Scaled { k, floor } => {
@@ -326,14 +326,14 @@ impl Allocator {
     }
 }
 
-thread_local!(static EXTERNAL_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+thread_local!(static EXTERNAL_BYTES: Cell<usize> = const { Cell::new(0) });
 
 /// HIWAVE PATCH (gc-external-bytes): the bytes this thread's live values own outside their boxes,
 /// as charged by [`ExternalBytes`]. A collection runs when these and the boxes' bytes together pass
 /// the threshold. Kept apart from the collector's state so a charge can be dropped during a sweep.
 #[must_use]
 pub fn external_bytes() -> usize {
-    EXTERNAL_BYTES.with(std::cell::Cell::get)
+    EXTERNAL_BYTES.with(Cell::get)
 }
 
 /// HIWAVE PATCH (gc-external-bytes): a charge of memory a garbage-collected value owns outside its

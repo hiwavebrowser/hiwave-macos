@@ -75,7 +75,7 @@ impl SourceText {
     /// HIWAVE PATCH (gc-external-bytes): the heap bytes the text holds (its capacity).
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        self.source_text.capacity() * std::mem::size_of::<u16>()
+        self.source_text.capacity() * size_of::<u16>()
     }
 
     /// Collect code point.
