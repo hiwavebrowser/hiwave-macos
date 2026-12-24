@@ -335,7 +335,8 @@ def nothing_happened(ours: tuple, chrome: tuple) -> bool:
 def measure(ours: pathlib.Path, chrome: pathlib.Path, pages=PAGES) -> dict:
     """{step: compare()'s result, or None where ours could not do a step Chrome did}; writes the marked pictures."""
     from PIL import Image
-    mine, theirs = (json.loads((d / "tour.json").read_text()) for d in (ours, chrome))
+    theirs = json.loads((chrome / "tour.json").read_text())
+    mine = json.loads((ours / "tour.json").read_text()) if (ours / "tour.json").exists() else {}     # no page ever came: no step was done
     out, last = {}, None
     for k, c in theirs.items():
         m, prev, last = mine.get(k), last, k

@@ -165,6 +165,15 @@ class Known(unittest.TestCase):
         self.assertTrue(tour.verdict("a/rest", self.run_of(missing=45.0), known))
         self.assertTrue(tour.verdict("a/rest", self.run_of(missing=26.0, empty=20.0), known))
 
+    def test_an_app_that_never_showed_a_page_fails_every_step(self):
+        with tempfile.TemporaryDirectory() as d:
+            ours, chrome = Path(d) / "ours", Path(d) / "chrome"
+            ours.mkdir()
+            chrome.mkdir()
+            (chrome / "tour.json").write_text('{"mail/rest": {"done": true, "picture": "x.png", "words": []}}')
+            self.assertEqual(tour.measure(ours, chrome, ["mail"]), {"mail/rest": None})
+            self.assertTrue(tour.verdict("mail/rest", None, None))
+
     def test_a_step_ours_cannot_do_fails_until_it_is_known(self):
         self.assertTrue(tour.verdict("a/menu", None, None))
         self.assertEqual(tour.verdict("a/menu", None, {"done": False, "why": "no zoom", "owner": "zoom"}), [])
