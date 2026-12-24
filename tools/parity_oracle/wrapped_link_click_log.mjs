@@ -14,7 +14,7 @@ const PAGES = [
   ['a link over three lines', `<p id=p>xxxx xxx ${LINK} xx xxx</p>`],
   ['two links', `<p id=p>xxxx <a id=b>xxx xxx</a> ${LINK} xx xxx</p>`],
   ['a link in a span', `<p id=p>xxxx <span id=s>xxx ${LINK} xx</span> xxx</p>`],
-  ['a link that holds a bold run', `<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>`],
+  ['a link that holds a bold run', `<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx <b>xxx</b> xxxx xxxxx</a> xx xxx</p>`],
   ['a link that starts the next line', '<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>'],
   ['centred', `<p id=p style="text-align:center">${LINK}</p>`],
   ['to the right', `<p id=p style="text-align:right">${LINK}</p>`],
@@ -23,7 +23,6 @@ const PAGES = [
   ['a link that keeps its line breaks', '<p id=p><a id=a style="white-space:pre-wrap">xxxxx xxx\nxxxx\nxx</a> xxx</p>'],
   ['a link, then text that wraps', '<p id=p>xxxx <a id=a>xxx</a> xxxxx xxxxxx xxx xxxx xxxxx</p>'],
   ['a wrapped link, then text that wraps', `<p id=p>xxxx xxx ${LINK} xx xxxxxx xxxxxxx xx xxx</p>`],
-  ['a link whose bold run starts the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>'],
   ['an inline-block link', '<p id=p>xxxx <a id=a style="display:inline-block;width:100px;padding:0 10px">xxxxx xxx xxxx</a> xx</p>'],
   ['a wrapped link with padding', `<p id=p>xxxx xx <a id=a style="padding:0 10px">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>`],
   ['a wrapped link with a picture in it', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b style="display:inline-block;vertical-align:top;width:40px;height:20px"></b> xxxxx</a> xx</p>'],
@@ -33,6 +32,7 @@ const PAGES = [
 // What holds in both is MATCH.
 const MOVES = 'only a left-aligned, left-to-right line splits an inline that starts mid-line';
 const SPACE = 'a space at the end of a line keeps its width when an inline ends after it';
+const LEAD = 'a word after the space an inline begins with stays on a line too short for it';
 const ELSEWHERE = [
   ['centred, words before the link', `<p id=p style="text-align:center">xxxx xxx ${LINK} xx xxx</p>`, MOVES],
   ['to the right, words before the link', `<p id=p style="text-align:right">xxxx xxx ${LINK} xx xxx</p>`, MOVES],
@@ -40,6 +40,8 @@ const ELSEWHERE = [
   ['a link that keeps its line breaks, words before it', '<p id=p>xxxx <a id=a style="white-space:pre-wrap">xxx xx\nxxxx\nxx</a> xxx</p>', 'lines after a kept line break start where the link does'],
   ['a link with a space before its bold run', `<p id=p>xxxx xxx <a id=a>xxxxx <b>xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>`, SPACE],
   ['a link with a space before a bold run on the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx <b>xxxx xx</b></a> xxx</p>', SPACE],
+  ['a link whose bold run begins with a space', `<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>`, LEAD],
+  ['a link whose bold run begins with a space and starts the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>', LEAD],
   ['a low picture in a wrapped link', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style="display:inline-block;width:40px;height:10px"></b> xxxxx</a> xx</p>', 'a picture in a wrapped inline is not on the baseline'],
 ];
 // Also between the lines: a point every 2.5px down. Only where Ahem's real height is known (macOS).

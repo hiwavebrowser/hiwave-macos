@@ -61,7 +61,9 @@ fn a_click_lands_where_the_letters_are() {
     let mut wrong = Vec::new();
     for group in ["lines", "elsewhere", "between"] {
         for (case, got) in answers(&data, group, data["match"].as_str().unwrap()) {
-            if case["match"] != got.as_str() {
+            // With letters twice Ahem's height (`page`) these lines overlap.
+            let overlap = !cfg!(target_os = "macos") && case["name"] == "lines as high as the text";
+            if case["match"] != got.as_str() && !overlap {
                 wrong.push(format!("{}: chrome {}, here {got}", case["name"], case["match"]));
             }
         }
