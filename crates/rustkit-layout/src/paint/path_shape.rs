@@ -87,20 +87,24 @@ impl PathShape {
     }
 }
 
+/// A convex polygon and the colour at each of its points.
+pub type Band = (Vec<(f32, f32)>, Vec<Color>);
+
 /// What a `FillPath` is filled with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PathPaint {
     Color(Color),
     /// A gradient: convex polygons that cover the shape's box between them, a colour at each point (as
     /// `DisplayCommand::GradientPolygon`). They have hard edges, so where two meet each pixel is in one.
-    Bands(Vec<(Vec<(f32, f32)>, Vec<Color>)>),
+    /// They follow one another in the direction `along`, or are rows of such ones side by side.
+    Bands { along: (f32, f32), bands: Vec<Band> },
 }
 
 impl PathPaint {
     pub fn for_each_color(&mut self, mut change: impl FnMut(&mut Color)) {
         match self {
             PathPaint::Color(color) => change(color),
-            PathPaint::Bands(bands) => bands.iter_mut().flat_map(|(_, colors)| colors).for_each(change),
+            PathPaint::Bands { bands, .. } => bands.iter_mut().flat_map(|(_, colors)| colors).for_each(change),
         }
     }
 
@@ -108,7 +112,7 @@ impl PathPaint {
     pub fn visible(&self) -> bool {
         match self {
             PathPaint::Color(color) => color.a > 0.0,
-            PathPaint::Bands(bands) => bands.iter().flat_map(|(_, colors)| colors).any(|c| c.a > 0.0),
+            PathPaint::Bands { bands, .. } => bands.iter().flat_map(|(_, colors)| colors).any(|c| c.a > 0.0),
         }
     }
 }

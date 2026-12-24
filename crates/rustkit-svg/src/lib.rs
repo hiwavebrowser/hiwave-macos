@@ -1169,7 +1169,8 @@ fn fill_gradient(
     gradient_over(&pieces, gradient, bbox, transform, opacity, commands);
 }
 
-/// Convex device-space `pieces` painted with a gradient; the rest as [`fill_gradient`].
+/// Convex device-space `pieces` painted with a gradient; the rest as [`fill_gradient`]. The direction in which a
+/// piece's polygons follow one another is returned.
 fn gradient_over(
     pieces: &[Vec<(f32, f32)>],
     gradient: &Gradient,
@@ -1177,9 +1178,11 @@ fn gradient_over(
     transform: &Transform2D,
     opacity: f32,
     commands: &mut Vec<DisplayCommand>,
-) {
+) -> (f32, f32) {
+    // The grid's columns, each from the top.
+    let down = (0.0, 1.0);
     if pieces.is_empty() || gradient.stops.is_empty() {
-        return;
+        return down;
     }
 
     // Gradient space -> device space, then its inverse. The bounding-box
@@ -1188,7 +1191,7 @@ fn gradient_over(
     let mut to_device = *transform;
     if !gradient.user_space {
         if !(bbox.2 > 0.0 && bbox.3 > 0.0) {
-            return;
+            return down;
         }
         to_device = to_device.translate(bbox.0, bbox.1).scale(bbox.2, bbox.3);
     }
@@ -1198,15 +1201,15 @@ fn gradient_over(
     let (a, b, c, d, e, f) = (m.a as f64, m.b as f64, m.c as f64, m.d as f64, m.e as f64, m.f as f64);
     let det = a * d - b * c;
     if det == 0.0 || !det.is_finite() {
-        return;
+        return down;
     }
     // A linear gradient's colour is linear between two stops, so each piece
     // is cut where the colour's slope changes and painted with a colour per
     // point (SVG-GRADIENT-SHADED). The grid below stays for radial ones.
     if let GradientGeometry::Linear { x1, y1, x2, y2 } = gradient.geometry {
-        if let Some(bands) = linear_gradient_bands(pieces, gradient, (a, b, c, d, e, f), det, (x1, y1, x2, y2), opacity) {
+        if let Some((along, bands)) = linear_gradient_bands(pieces, gradient, (a, b, c, d, e, f), det, (x1, y1, x2, y2), opacity) {
             commands.extend(bands);
-            return;
+            return along;
         }
     }
     let position = |x: f32, y: f32| -> f32 {
@@ -1259,6 +1262,7 @@ fn gradient_over(
             }
         }
     }
+    down
 }
 
 /// How far past a shape its gradient is painted: a pixel its edge crosses can have its centre outside it.
@@ -1299,7 +1303,7 @@ fn fill_outlines(
         let (x1, y1) = (b.x + b.width + GRADIENT_REACH_PX, b.y + b.height + GRADIENT_REACH_PX);
         let around = [vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]];
         let mut painted = Vec::new();
-        gradient_over(&around, gradient, bbox, transform, opacity, &mut painted);
+        let along = gradient_over(&around, gradient, bbox, transform, opacity, &mut painted);
         let bands: Vec<_> = painted
             .into_iter()
             .filter_map(|command| match command {
@@ -1317,7 +1321,7 @@ fn fill_outlines(
         if colors.all(|c| *c == first) {
             PathPaint::Color(first)
         } else {
-            PathPaint::Bands(bands)
+            PathPaint::Bands { along, bands }
         }
     } else {
         return;
@@ -1373,7 +1377,8 @@ const MAX_GRADIENT_BANDS: usize = 512;
 ///
 /// `m` is gradient space -> device space (`a b c d e f`, `det` its
 /// determinant, non-zero), `line` the gradient vector in gradient space.
-/// `None` when the fill would need more than `MAX_GRADIENT_BANDS` bands.
+/// `None` when the fill would need more than `MAX_GRADIENT_BANDS` bands. Before them, the direction in which `t`
+/// grows and a piece's bands follow one another.
 fn linear_gradient_bands(
     pieces: &[Vec<(f32, f32)>],
     gradient: &Gradient,
@@ -1381,7 +1386,7 @@ fn linear_gradient_bands(
     det: f64,
     line: (f32, f32, f32, f32),
     opacity: f32,
-) -> Option<Vec<DisplayCommand>> {
+) -> Option<((f32, f32), Vec<DisplayCommand>)> {
     let (a, b, c, d, e, f) = m;
     let (x1, y1) = (line.0 as f64, line.1 as f64);
     let (vx, vy) = (line.2 as f64 - x1, line.3 as f64 - y1);
@@ -1455,7 +1460,8 @@ fn linear_gradient_bands(
             from = to;
         }
     }
-    Some(out)
+    let long = tx.hypot(ty).max(f64::MIN_POSITIVE);
+    Some((((tx / long) as f32, (ty / long) as f32), out))
 }
 
 /// A convex polygon split along the line `t_at(p) == at`: the part below,
@@ -3361,7 +3367,7 @@ mod tests {
             .filter(|c| fan_coverage(std::slice::from_ref(*c), p) == 1)
             .filter_map(|c| match c {
                 DisplayCommand::FillPath { paint: PathPaint::Color(color), .. } => Some(*color),
-                DisplayCommand::FillPath { paint: PathPaint::Bands(bands), .. } => {
+                DisplayCommand::FillPath { paint: PathPaint::Bands { bands, .. }, .. } => {
                     let bands: Vec<DisplayCommand> = bands
                         .iter()
                         .map(|(points, colors)| DisplayCommand::GradientPolygon { points: points.clone(), colors: colors.clone() })

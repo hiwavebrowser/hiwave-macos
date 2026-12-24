@@ -285,6 +285,19 @@ enum Curve {
     Arc { from: (f32, f32), radii: (f32, f32), angle: f32, large_arc: bool, sweep: bool, to: (f32, f32) },
 }
 
+/// Where a move or a straight line from `from` ends; `from` for any other command.
+fn straight_to(command: &PathCommand, from: (f32, f32)) -> (f32, f32) {
+    match *command {
+        PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => (x, y),
+        PathCommand::MoveToRel(dx, dy) | PathCommand::LineToRel(dx, dy) => (from.0 + dx, from.1 + dy),
+        PathCommand::HorizontalTo(x) => (x, from.1),
+        PathCommand::HorizontalToRel(dx) => (from.0 + dx, from.1),
+        PathCommand::VerticalTo(y) => (from.0, y),
+        PathCommand::VerticalToRel(dy) => (from.0, from.1 + dy),
+        _ => from,
+    }
+}
+
 /// The subpaths of `commands` with every coordinate absolute: `line` makes the item for a straight line to a
 /// point (and for a subpath's first point), `curve` the items for a curve.
 fn trace<T>(
@@ -308,58 +321,23 @@ fn trace<T>(
             current_segment.push(line(current_pos));
         }
         match cmd {
-            PathCommand::MoveTo(x, y) => {
+            PathCommand::MoveTo(..) | PathCommand::MoveToRel(..) => {
                 if !current_segment.is_empty() {
                     segments.push(std::mem::take(&mut current_segment));
                 }
-                current_pos = (*x, *y);
+                current_pos = straight_to(cmd, current_pos);
                 start_pos = current_pos;
                 current_segment.push(line(current_pos));
                 last_cubic = None;
                 last_quad = None;
             }
-            PathCommand::MoveToRel(dx, dy) => {
-                if !current_segment.is_empty() {
-                    segments.push(std::mem::take(&mut current_segment));
-                }
-                current_pos = (current_pos.0 + dx, current_pos.1 + dy);
-                start_pos = current_pos;
-                current_segment.push(line(current_pos));
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::LineTo(x, y) => {
-                current_pos = (*x, *y);
-                current_segment.push(line(current_pos));
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::LineToRel(dx, dy) => {
-                current_pos = (current_pos.0 + dx, current_pos.1 + dy);
-                current_segment.push(line(current_pos));
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::HorizontalTo(x) => {
-                current_pos = (*x, current_pos.1);
-                current_segment.push(line(current_pos));
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::HorizontalToRel(dx) => {
-                current_pos = (current_pos.0 + dx, current_pos.1);
-                current_segment.push(line(current_pos));
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::VerticalTo(y) => {
-                current_pos = (current_pos.0, *y);
-                current_segment.push(line(current_pos));
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::VerticalToRel(dy) => {
-                current_pos = (current_pos.0, current_pos.1 + dy);
+            PathCommand::LineTo(..)
+            | PathCommand::LineToRel(..)
+            | PathCommand::HorizontalTo(..)
+            | PathCommand::HorizontalToRel(..)
+            | PathCommand::VerticalTo(..)
+            | PathCommand::VerticalToRel(..) => {
+                current_pos = straight_to(cmd, current_pos);
                 current_segment.push(line(current_pos));
                 last_cubic = None;
                 last_quad = None;
