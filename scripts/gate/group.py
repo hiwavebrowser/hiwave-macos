@@ -51,7 +51,7 @@ TESTS = re.compile(r"(^|/)tests?/|_tests?\.(rs|py)$|(^|/)test_[^/]*\.py$|^docs/"
 NEED = ["script-guards (%d)" % i for i in range(4)] + ["f1-test-compile"]
 HOSTED = "hosted "   # how the names of remote_suites.py's statuses begin
 FIELDS = """state isDraft isCrossRepository baseRefName headRefOid labels(first:50){nodes{name}} reviews(last:100){nodes{author{login} state body}} commits(last:1){nodes{commit{statusCheckRollup{
- contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}"""
+ contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name conclusion status startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}"""
 
 
 def folder() -> Path:
@@ -83,6 +83,22 @@ def hosted_red(p: dict) -> list[str]:
                   if (c.get("context") or "").startswith(HOSTED) and c.get("state") in ("FAILURE", "ERROR"))
 
 
+def of_pr_suites(c: dict) -> bool:
+    return (((c.get("checkSuite") or {}).get("workflowRun") or {}).get("workflow") or {}).get("name") == "PR suites"
+
+
+def pr_suites(checks: list) -> str:
+    """The word of the newest `pr-suites` check at this head, "" when there is none: an older one, red or green, counts no more.
+    A run nobody asked anything of leaves skipped jobs only. As pr_suites() in the merge tool."""
+    mine = [c for c in checks if of_pr_suites(c) and (c["name"] == "pr-suites" or c.get("conclusion") != "SKIPPED")]
+    if any(c.get("status") != "COMPLETED" or not c.get("startedAt") for c in mine):
+        return "PENDING"
+    last = max(mine, key=lambda c: (c["startedAt"], c["name"] != "pr-suites"), default=None)
+    if last and last["name"] != "pr-suites":   # its verdict is still to come, or never comes
+        return "CANCELLED" if last["conclusion"] == "CANCELLED" else "PENDING"
+    return (last["conclusion"] or "PENDING") if last else ""
+
+
 def unfinished(p: dict, kind: str, taken: list = ()) -> str:
     """Why this PR may not be in a group ("" when it may): the merge tool's own conditions, less the check itself. taken: the
     red hosted suites that somebody gave a reason for (--hosted-red-ok); the group's own run judges the same suites."""
@@ -101,12 +117,15 @@ def unfinished(p: dict, kind: str, taken: list = ()) -> str:
     for c in roll["contexts"]["nodes"]:
         name = c.get("name") or c.get("context")
         # not "draft:", a draft's placeholder (the real checks have their own names); "hosted" ones are looked at below
-        if not name.startswith(("draft:", HOSTED)):
+        if not name.startswith(("draft:", HOSTED)) and not of_pr_suites(c):
             by.setdefault(name, set()).add(c.get("conclusion") or c.get("state") or "PENDING")
     if "SUCCESS" in by.pop(smoke.CONTEXT, set()):
         return "has a green check already"
     by = {n: (v - {"SKIPPED", "CANCELLED"} or v) for n, v in by.items()}
     open_ = sorted(n for n, v in by.items() if v - {"SUCCESS", "NEUTRAL", "SKIPPED"}) + [n for n in NEED if "SUCCESS" not in by.get(n, set())]
+    suites = pr_suites(roll["contexts"]["nodes"])
+    if suites not in ("", "SUCCESS"):
+        open_.append("pr-suites (%s)" % suites)
     if open_:
         return "CI not green: %s" % ", ".join(dict.fromkeys(open_))
     red_ = [s for s in hosted_red(p) if s not in taken]
