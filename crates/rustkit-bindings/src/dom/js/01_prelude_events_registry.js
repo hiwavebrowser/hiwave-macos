@@ -7,7 +7,7 @@
         write: __rustkit_dom_write, matches: __rustkit_dom_matches,
         value: __rustkit_dom_value, resolve: __rustkit_dom_resolve,
         checked: __rustkit_dom_checked, indeterminate: __rustkit_dom_indeterminate, submit: __rustkit_dom_submit,
-        navigate: __rustkit_dom_navigate, history: __rustkit_dom_history, historyStep: __rustkit_dom_history_step, stop: __rustkit_dom_stop, insertedScript: __rustkit_dom_inserted_script,
+        navigate: __rustkit_dom_navigate, history: __rustkit_dom_history, historyStep: __rustkit_dom_history_step, navigateWithdraw: __rustkit_dom_navigate_withdraw, stop: __rustkit_dom_stop, insertedScript: __rustkit_dom_inserted_script,
         hit: __rustkit_dom_hit, svgHit: __rustkit_dom_svg_hit, noteWheel: __rustkit_dom_note_wheel,
         wheelAttribute: __rustkit_dom_wheel_attribute,
         rangeTextRects: __rustkit_dom_range_text_rects, setAdopted: __rustkit_dom_set_adopted,

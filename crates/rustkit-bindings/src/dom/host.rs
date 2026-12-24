@@ -381,12 +381,16 @@ impl DomHost {
         std::mem::take(&mut self.submit_requests)
     }
 
-    /// `window.stop()`: every navigation script asked for and the embedder has not taken (a
-    /// `location` write, a submitted form) is dropped, and the engine is told to stop the load.
-    pub(crate) fn stop_script_navigations(&mut self) {
+    pub(super) fn withdraw_navigations(&mut self) {
         self.navigation_requests.clear();
         self.navigation_initiators.clear();
         self.navigation_policies.clear();
+    }
+
+    /// `window.stop()`: every navigation script asked for and the embedder has not taken (a
+    /// `location` write, a submitted form) is dropped, and the engine is told to stop the load.
+    pub(crate) fn stop_script_navigations(&mut self) {
+        self.withdraw_navigations();
         self.submit_requests.clear();
         self.submit_frames.clear();
         self.stop_requested = true;

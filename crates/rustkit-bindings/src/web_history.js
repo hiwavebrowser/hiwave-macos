@@ -15,6 +15,9 @@
     var entries, index, before = 0, after = 0, placed = false;
     // Chrome 148 keeps this many entries in a tab and drops the oldest.
     var MOST_ENTRIES = 50;
+    // Entries added so far; steps to another document not taken yet, and how
+    // often such steps were dropped.
+    var added = 0, leaving = 0, drops = 0;
 
     function domError(message, name) {
         return new DOMException(message, name);
@@ -45,6 +48,10 @@
     // `policy`: a link's own referrer policy ('' for none, the page's then).
     function requestNavigation(target, replace, kind, policy) {
         if (!nav.navigate || (target.protocol !== 'http:' && target.protocol !== 'https:')) return;
+        // After a step to another document in the same turn: in Chrome the step
+        // wins, unless the user has just used the page.
+        if (leaving && !OPEN.active()) return;
+        __rk.historyStay();
         nav.navigate(target.href, !!(replace || replacing || target.href === hrefValue),
             kind || (replacing ? 'replace' : 'assign'), policy || '');
     }
@@ -175,7 +182,8 @@
     var listening = false;
     __rk.historyReset = function () {
         entries = [{ url: loc.href, state: null }];
-        index = before = after = 0;
+        index = before = after = leaving = 0;
+        drops++;
         placed = false;
         // Listened for once the document is bound: window's listeners
         // are not all in place when this file runs.
@@ -208,6 +216,7 @@
         entries.length = index + 1;
         entries.push(entry);
         index++;
+        added++;
         after = 0;
         if (before + entries.length > MOST_ENTRIES) {
             if (before) before--;
@@ -325,22 +334,37 @@
         }
         setLocation(url);
     }
-    // Traversal is queued, so the delta is applied when the task runs.
+    function inTab(at) { return before + at >= 0 && at < entries.length + after; }
+    function isOwn(at) { return at >= 0 && at < entries.length; }
+    // The page goes elsewhere after all (another address, a clicked link).
+    __rk.historyStay = function () { drops++; leaving = 0; };
+    // Traversal is queued. It counts from the entry the page is on now: one
+    // added before it is taken (`<a href="#" onclick="history.back()">`) does
+    // not move where it goes.
     function traverse(delta) {
         // WebIDL's `long`: `go()`, `go('x')` and `go(0.9)` are all 0, a reload.
         delta = delta | 0;
         if (delta === 0) return reload();
+        var out = placed && inTab(index + delta) && !isOwn(index + delta);
+        // An address asked for before it in this turn.
+        if (out || (placed && isOwn(index + delta) && OPEN.active())) nav.withdraw();
+        var addedThen = added, dropsThen = drops;
+        if (out) leaving++;
         setTimeout(function () {
-            var to = index + delta;
-            if (before + to < 0 || to >= entries.length + after) return;
+            if (out) {
+                if (drops !== dropsThen) return;
+                leaving--;
+            }
+            var by = delta - (added - addedThen), to = index + by;
+            if (!by || !inTab(to)) return;
             // Another document's entry: the embedder loads it.
-            if (to < 0 || to >= entries.length) {
-                if (placed && nav.step) nav.step(delta);
+            if (!isOwn(to)) {
+                if (placed) nav.step(by);
                 return;
             }
             var oldURL = loc.href;
             index = to;
-            tell(delta);
+            tell(by);
             setLocation(entries[to].url);
             g.dispatchEvent(new PopStateEvent('popstate', { state: entries[to].state }));
             if (new URL(oldURL).hash !== loc.hash) {
@@ -414,11 +438,11 @@
     // none from a page's own script with no click behind it (Chrome 148,
     // tools/parity_oracle/window_open_cases.json).
     var OPEN = {
-        activation: g.__rustkit_open_activation, request: g.__rustkit_open_request,
+        activation: g.__rustkit_open_activation, active: g.__rustkit_open_active, request: g.__rustkit_open_request,
         retarget: g.__rustkit_open_retarget, withdraw: g.__rustkit_open_withdraw,
         blocked: g.__rustkit_open_blocked
     };
-    ['__rustkit_open_activation', '__rustkit_open_request', '__rustkit_open_retarget',
+    ['__rustkit_open_activation', '__rustkit_open_active', '__rustkit_open_request', '__rustkit_open_retarget',
      '__rustkit_open_withdraw', '__rustkit_open_blocked'].forEach(function (k) { delete g[k]; });
     // The document base URL: `<base href>`, else the document's URL.
     function openBase() {

@@ -76,7 +76,8 @@ fn id(args: &[JsValue]) -> Option<u32> {
 }
 
 /// `__rustkit_open_activation()`: whether the page has transient user activation, which
-/// it then no longer has (a popup consumes it). `__rustkit_open_request(url, opener,
+/// it then no longer has (a popup consumes it). `__rustkit_open_active()`: the same, and it
+/// keeps it. `__rustkit_open_request(url, opener,
 /// kind)`: queue a tab, its id back. `__rustkit_open_retarget(id, url)` and
 /// `__rustkit_open_withdraw(id)`: change or drop a request not yet taken (the handle's
 /// `location` and `close()`). `__rustkit_open_blocked(url)`: a popup without activation.
@@ -91,6 +92,8 @@ pub(crate) fn install(runtime: &mut JsRuntime, store: &SharedOpen, edit: &Rc<Edi
             JsValue::Boolean(had)
         }),
     )?;
+    let e = edit.clone();
+    runtime.register_host_function("__rustkit_open_active", 0, Box::new(move |_| JsValue::Boolean(e.has_activation())))?;
     let s = store.clone();
     runtime.register_host_function_with_stack(
         "__rustkit_open_request",

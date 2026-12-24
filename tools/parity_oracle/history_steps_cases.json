@@ -1636,6 +1636,96 @@
     "eval:history.back()"
    ],
    "chrome": "at=/d len=5 state=null events=z:pageshow a:pageshow b:pageshow d:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/moved,strict=1; lax=1] /moved[same-origin,ref=/z,strict=1; lax=1] /d[same-origin,ref=/z,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: a clicked link whose handler calls history.back()",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:document.getElementById('d').onclick=function(){history.back()}",
+    "click:d"
+   ],
+   "chrome": "at=/d len=4 state=null events=a:pageshow b:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,user,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: a clicked link whose handler calls history.back(), link to #h",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:document.getElementById('hash').onclick=function(){history.back()}",
+    "click:hash"
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow b:popstate=null@b#h b:hashchange a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: a clicked link whose handler adds an entry",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:document.getElementById('d').onclick=function(){history.pushState(1,'','/b1')}",
+    "click:d"
+   ],
+   "chrome": "at=/d len=5 state=null events=a:pageshow b:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,user,ref=/b1,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: one turn: a step past the end, then location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.forward();location.href='/d'"
+   ],
+   "chrome": "at=/d len=4 state=null events=a:pageshow b:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: one turn: location.href='/d', then a step past the end",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:location.href='/d';history.forward()"
+   ],
+   "chrome": "at=/d len=4 state=null events=a:pageshow b:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,ref=/b,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: one turn: back to a pushed entry, then location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.pushState({n:1},'','/b1')",
+    "eval:history.back();location.href='/d'"
+   ],
+   "chrome": "at=/d len=4 state=null events=a:pageshow b:pageshow b:popstate=null@b d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,ref=/b1,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: one turn: location.href='/d', then back to a pushed entry",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.pushState({n:1},'','/b1')",
+    "eval:location.href='/d';history.back()"
+   ],
+   "chrome": "at=/d len=4 state=null events=a:pageshow b:pageshow b:popstate=null@b d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,ref=/b1,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: in a click, one turn: back to a pushed entry, then location.href='/d'",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.pushState({n:1},'','/b1')",
+    "eval:document.getElementById('use').onclick=function(){history.back();location.href='/d'}",
+    "click:use"
+   ],
+   "chrome": "at=/d len=4 state=null events=a:pageshow b:pageshow b:popstate=null@b d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,user,ref=/b1,strict=1; lax=1]"
+  },
+  {
+   "name": "step or address: in a click, one turn: location.href='/d', then back to a pushed entry",
+   "steps": [
+    "goto:/a",
+    "click:b",
+    "eval:history.pushState({n:1},'','/b1')",
+    "eval:document.getElementById('use').onclick=function(){location.href='/d';history.back()}",
+    "click:use"
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow b:popstate=null@b requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /d[same-origin,user,ref=/b1,strict=1; lax=1]"
   }
  ],
  "chrome_version": "Chrome for Testing 148.0.7778.216"

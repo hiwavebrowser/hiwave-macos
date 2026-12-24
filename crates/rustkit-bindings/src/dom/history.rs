@@ -39,5 +39,15 @@ pub(super) fn install(runtime: &mut JsRuntime, host: &SharedDomHost) -> Result<(
             }
             JsValue::Null
         }),
+    )?;
+    // `navigate_withdraw()`: the addresses script asked for and the engine has not taken.
+    let h = host.clone();
+    runtime.register_host_function(
+        "__rustkit_dom_navigate_withdraw",
+        0,
+        Box::new(move |_| {
+            h.borrow_mut().withdraw_navigations();
+            JsValue::Null
+        }),
     )
 }

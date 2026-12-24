@@ -958,7 +958,8 @@
     }, writable: true, configurable: true, enumerable: true });
     // For web_history.js, which deletes it: script asks for a navigation.
     g.__rkNavInternals = { navigate: function (url, replace, kind, policy) { N.navigate(String(url), !!replace, String(kind || 'assign'), String(policy || '')); },
-        history: function (what, url, state) { N.history(what, url, state); }, step: function (delta) { N.historyStep(delta); } };
+        history: function (what, url, state) { N.history(what, url, state); }, step: function (delta) { N.historyStep(delta); },
+        withdraw: function () { N.navigateWithdraw(); } };
     // For web_scripts.js, which deletes it: a script element to fetch and run.
     g.__rkScriptInternals = {
         fetch: function (el, url, inOrder) {

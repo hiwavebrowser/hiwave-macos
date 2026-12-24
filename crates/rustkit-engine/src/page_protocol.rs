@@ -944,14 +944,7 @@ impl EndpointSide {
                     None
                 };
                 if let Some(url) = submitted {
-                    let nav_id = engine.nav_id(view).unwrap_or(0);
-                    self.emit(PageEvent::NavigateRequested {
-                        url,
-                        replace: false,
-                        nav_id,
-                        from_user: true,
-                        initiator: String::new(),
-                    });
+                    self.user_navigates(engine, url);
                     let _ = reply.send(true);
                 } else {
                     let focused_before = engine.focused_node(view);
@@ -1020,14 +1013,7 @@ impl EndpointSide {
             PageInput::Click { x, y, reply } => {
                 let outcome = engine.click_at_point(view, x, y);
                 if let Some(url) = outcome.navigate.clone() {
-                    let nav_id = engine.nav_id(view).unwrap_or(0);
-                    self.emit(PageEvent::NavigateRequested {
-                        url,
-                        replace: false,
-                        nav_id,
-                        from_user: true,
-                        initiator: String::new(),
-                    });
+                    self.user_navigates(engine, url);
                 }
                 let _ = reply.send(outcome);
             }
@@ -1067,14 +1053,7 @@ impl EndpointSide {
             PageInput::FormSubmit { reply } => {
                 let url = engine.submit_focused_form(view);
                 if let Some(url) = url.clone() {
-                    let nav_id = engine.nav_id(view).unwrap_or(0);
-                    self.emit(PageEvent::NavigateRequested {
-                        url,
-                        replace: false,
-                        nav_id,
-                        from_user: true,
-                        initiator: String::new(),
-                    });
+                    self.user_navigates(engine, url);
                 }
                 let _ = reply.send(url);
             }
@@ -1105,14 +1084,7 @@ impl EndpointSide {
             PageInput::Accessibility(action) => {
                 let outcome = engine.accessibility_action(view, action);
                 if let Some(url) = outcome.navigate {
-                    let nav_id = engine.nav_id(view).unwrap_or(0);
-                    self.emit(PageEvent::NavigateRequested {
-                        url,
-                        replace: false,
-                        nav_id,
-                        from_user: true,
-                        initiator: String::new(),
-                    });
+                    self.user_navigates(engine, url);
                 }
             }
             PageInput::HasTextFocus { reply } => {
@@ -1431,6 +1403,25 @@ impl EndpointSide {
         state
     }
 
+    /// What the page did to the tab's history: before a navigation that leaves the page.
+    fn report_history(&mut self, engine: &mut Engine) {
+        if !self.wake_window {
+            return;
+        }
+        if let Some((changes, nav_id, user)) = engine.take_history_changes(self.view) {
+            // The window hears of the page itself first.
+            self.translate_engine_events(engine);
+            self.emit(PageEvent::History { changes, nav_id, user });
+        }
+    }
+
+    /// The user's click, key or form in the page goes to `url`.
+    fn user_navigates(&mut self, engine: &mut Engine, url: String) {
+        self.report_history(engine);
+        let nav_id = engine.nav_id(self.view).unwrap_or(0);
+        self.emit(PageEvent::NavigateRequested { url, replace: false, nav_id, from_user: true, initiator: String::new() });
+    }
+
     /// A navigation the page's script asked for (`location.href`,
     /// `location.replace`, `link.click()`, `form.submit()`), tagged with
     /// the document that asked. Only the content thread reports it here.
@@ -1440,11 +1431,7 @@ impl EndpointSide {
         if !self.wake_window {
             return;
         }
-        if let Some((changes, nav_id, user)) = engine.take_history_changes(self.view) {
-            // The window hears of the page itself first.
-            self.translate_engine_events(engine);
-            self.emit(PageEvent::History { changes, nav_id, user });
-        }
+        self.report_history(engine);
         // The tabs the page asked for come first: a page may open one and then
         // navigate itself.
         let opened = engine.take_open_requests(self.view);

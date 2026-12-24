@@ -1616,6 +1616,8 @@ impl Engine {
                 bindings.take_navigation_requests();
                 // The dropped request's link policy goes with it.
                 bindings.take_navigation_referrer_policy();
+                // `<a href="/next" onclick="history.back()">`: Chrome 148 goes to `/next`.
+                let _ = bindings.drop_history_steps();
             }
         }
         // The embedder loads what the click asked for: it carries this page as its initiator, with the

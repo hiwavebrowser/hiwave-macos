@@ -549,6 +549,64 @@ fn a_step_to_another_document_is_asked_of_the_embedder() {
     assert_eq!(b.take_navigation_requests(), Vec::<String>::new());
 }
 
+/// An entry added before the step is taken does not move where it goes: a
+/// "Back" link is often `<a href="#" onclick="history.back()">`.
+#[test]
+fn a_step_counts_from_the_entry_it_was_asked_on() {
+    let b = placed(2, 0);
+    b.evaluate(
+        "var a = document.getElementById('rel'); a.setAttribute('href', '#here'); \
+         a.onclick = function () { history.back(); }; a.click()",
+    )
+    .unwrap();
+    settle(&b);
+    let here = entry("/dir/index.html?a=1#here", None);
+    assert_eq!(b.take_history_changes(), [HistoryChange::Push(here), HistoryChange::Step(-2)]);
+    // Within the document.
+    b.evaluate("history.back(); history.pushState(null, '', '/one')").unwrap();
+    settle(&b);
+    assert_eq!(b.take_history_changes(), [HistoryChange::Push(entry("/one", None)), HistoryChange::Moved(-2)]);
+    // What it was to go forward to is gone.
+    let b = placed(0, 1);
+    b.evaluate("history.forward(); history.pushState(null, '', '/one')").unwrap();
+    settle(&b);
+    assert_eq!(b.take_history_changes(), [HistoryChange::Push(entry("/one", None))]);
+}
+
+/// A step and an address in one turn: `(before, after the user used the page)`.
+#[test]
+fn a_step_wins_over_an_address_unless_the_user_has_used_the_page() {
+    let (step, next) = (vec![HistoryChange::Step(-1)], vec!["https://site.test/d".to_string()]);
+    let (goes_back, goes_there) = ((step, vec![]), (vec![], next));
+    for (script, unused, used) in [
+        ("history.back(); location.href = '/d'", &goes_back, &goes_there),
+        ("location.href = '/d'; history.back()", &goes_back, &goes_back),
+        ("history.back(); location.replace('/d')", &goes_back, &goes_there),
+        // Past the end it is no step.
+        ("history.forward(); location.href = '/d'", &goes_there, &goes_there),
+        ("location.href = '/d'; history.forward()", &goes_there, &goes_there),
+    ] {
+        for (user, want) in [(false, unused), (true, used)] {
+            let b = placed(2, 0);
+            if user {
+                b.notify_user_activation();
+            }
+            b.evaluate(script).unwrap();
+            settle(&b);
+            assert_eq!(&(b.take_history_changes(), b.take_navigation_requests()), want, "{script}, user {user}");
+        }
+    }
+    // A clicked link comes after its handlers; the engine says it is followed.
+    let b = placed(2, 0);
+    b.evaluate("history.back()").unwrap();
+    b.drop_history_steps().unwrap();
+    settle(&b);
+    assert_eq!(b.take_history_changes(), []);
+    b.evaluate("history.back()").unwrap();
+    settle(&b);
+    assert_eq!(b.take_history_changes(), [HistoryChange::Step(-1)]);
+}
+
 #[test]
 fn a_step_of_nothing_loads_the_page_again() {
     let b = placed(2, 1);

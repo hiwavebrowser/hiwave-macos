@@ -636,7 +636,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset", "historyRestore",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset", "historyRestore", "historyStay",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
@@ -3338,6 +3338,12 @@ impl DomBindings {
     pub fn set_history_place(&self, place: &HistoryPlace) -> Result<(), BindingError> {
         let place = serde_json::to_string(place).map_err(|e| JsError::ExecutionError(e.to_string()))?;
         self.runtime.borrow_mut().evaluate_host_turn(&format!("__rk.historyRestore({place});"), &[])?;
+        Ok(())
+    }
+
+    /// The user's click went to another document: steps the page asked for before it are dropped.
+    pub fn drop_history_steps(&self) -> Result<(), BindingError> {
+        self.runtime.borrow_mut().evaluate_host_turn("__rk.historyStay();", &[])?;
         Ok(())
     }
 

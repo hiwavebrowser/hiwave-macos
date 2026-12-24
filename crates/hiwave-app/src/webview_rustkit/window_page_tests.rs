@@ -568,7 +568,9 @@ fn page_goes(w: &mut Window, script: &str, path: &str) {
 }
 
 fn read(w: &Window, script: &str) -> String {
-    w.view.read_for_test(script).trim_matches('"').to_string()
+    let raw = w.view.read_for_test(&format!("String({script})"));
+    let raw = raw.strip_prefix("String(").and_then(|raw| raw.strip_suffix(')')).unwrap_or(&raw);
+    raw.trim_matches('"').to_string()
 }
 
 /// Chrome 148: `tools/parity_oracle/history_steps_cases.json`.
@@ -595,7 +597,7 @@ fn a_page_goes_along_the_tabs_history() {
     assert_eq!(read(&w, "window.here"), "1");
     // `go(0)` is this page again.
     let _ = w.view.read_for_test("history.go(0)");
-    assert!(w.until(|w| { follow(w); !w.loading && read(w, "String(window.here)") == "undefined" }));
+    assert!(w.until(|w| { follow(w); !w.loading && read(w, "window.here") == "undefined" }));
     w.shows("/b", "go(0)");
     assert_eq!(read(&w, "history.length"), "3");
 }
@@ -606,6 +608,7 @@ fn a_page_shown_again_is_where_it_was() {
     w.go("/run", NavInitiator::Page);
     arrives(&mut w, "/run", "the page");
     let _ = w.view.read_for_test("history.pushState({n: 1}, '', '/run?1'); history.pushState({n: 2}, '', '/run?2')");
+    assert!(w.until(|w| w.view.history.borrow().shown.paths().0.len() == 4), "its own entries");
     w.go("/b", NavInitiator::Page);
     arrives(&mut w, "/b", "the next page");
     assert_eq!(read(&w, "history.length"), "5");
@@ -613,27 +616,47 @@ fn a_page_shown_again_is_where_it_was() {
     assert_eq!(read(&w, "history.state.n + '/' + history.length"), "1/5");
     // Its other entries are in the same document.
     let _ = w.view.read_for_test("window.here = 1; addEventListener('popstate', function (e) { window.heard = e.state.n; }); history.go(1)");
-    assert!(w.until(|w| { follow(w); read(w, "String(window.heard)") == "2" }));
+    assert!(w.until(|w| { follow(w); read(w, "window.heard") == "2" }));
     assert_eq!(read(&w, "window.here + location.search"), "1?2");
     page_goes(&mut w, "history.go(-3)", "/a");
 }
 
-/// An address the user gave is not the page's to call off.
+/// An address the user gave is not the page's to call off. The window hears of
+/// the step after it: the page itself stops running once a load starts.
 #[test]
 fn an_unused_page_does_not_step_away_from_an_address_the_user_gave() {
     let mut w = Window::on_a();
     w.go("/run", NavInitiator::Page);
     arrives(&mut w, "/run", "the page");
-    let _ = w.view.read_for_test("setInterval(function () { history.back(); }, 50)");
+    let _ = w.view.read_for_test("history.back()");
+    std::thread::sleep(Duration::from_millis(300));
     w.go("/no-answer", NavInitiator::Browser);
-    w.holds(Duration::from_millis(1000), |w| {
+    w.holds(Duration::from_millis(500), |w| {
         follow(w);
         assert!(w.bar.ends_with("/no-answer"), "{}", w.bar);
     });
-    // Its own load it may.
+    // Its own address it may.
     let mut w = Window::on_a();
     w.go("/run", NavInitiator::Page);
     arrives(&mut w, "/run", "the page");
-    let _ = w.view.read_for_test("location.href = '/no-answer'; setTimeout(function () { history.back(); }, 300)");
-    assert!(w.until(|w| { follow(w); w.picture() == "green" && w.bar.ends_with("/a") && !w.loading }), "{}", w.bar);
+    let _ = w.view.read_for_test("location.href = '/no-answer'; setTimeout(function () { history.back(); }, 1)");
+    std::thread::sleep(Duration::from_millis(300));
+    page_goes(&mut w, "0", "/a");
+}
+
+/// The page's own handler steps back; then the link is followed.
+#[test]
+fn a_clicked_link_whose_handler_steps_back() {
+    for (href, goes_to) in [("#", "/a"), ("/b", "/b")] {
+        let mut w = Window::on_a();
+        w.go("/run", NavInitiator::Page);
+        arrives(&mut w, "/run", "the page");
+        let link = format!("<a href='{href}' onclick='history.back()' style='display:block;height:200px'>x</a>");
+        let _ = w.view.read_for_test(&format!("document.body.innerHTML = {link:?}"));
+        let at = "document.elementFromPoint(50, 50).localName";
+        assert!(w.until(|w| read(w, at) == "a"), "{href}: no link");
+        w.view.click_at_point(50.0, 50.0);
+        page_goes(&mut w, "0", goes_to);
+        assert_eq!(read(&w, "history.length"), "3", "{href}");
+    }
 }
