@@ -294,6 +294,9 @@ enum UserEvent {
     // An inserted script's fetch finished. The event only wakes the loop;
     // MainEventsCleared runs the script on the live turn.
     LiveTurn,
+    /// The app was hidden or shown again (Cmd+H, "Hide Others", "Show All"): the main window's
+    /// pages hear whether they show. A show from another app's menu moves no focus.
+    AppHiddenOrShown,
     /// MULTI-VIEW-TABS: what a tab's page reported (its title, its committed
     /// URL), for that tab whether or not it is shown.
     TabPageUpdate {
@@ -662,6 +665,27 @@ fn sync_page_visibility(window: &tao::window::Window, chrome: &ChromeView, conte
     changed |= content.set_page_visible(shown);
     if changed {
         info!(shown, "Main window pages visibility");
+    }
+}
+
+/// Call `changed` on the main thread whenever the app is hidden or shown again. The observers
+/// live as long as the app.
+#[cfg(target_os = "macos")]
+fn observe_app_hiding(changed: impl Fn() + 'static) {
+    use cocoa::base::{id, nil};
+    use cocoa::foundation::NSString;
+    use objc::{class, msg_send, sel, sel_impl};
+    let changed = std::rc::Rc::new(changed);
+    for name in ["NSApplicationDidHideNotification", "NSApplicationDidUnhideNotification"] {
+        let changed = changed.clone();
+        let block = block::ConcreteBlock::new(move |_note: id| changed()).copy();
+        // SAFETY: plain Foundation calls on the main thread; the centre copies the block and keeps
+        // it with the observer token, which is never removed.
+        unsafe {
+            let name = NSString::alloc(nil).init_str(name);
+            let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _token: id = msg_send![center, addObserverForName: name object: nil queue: nil usingBlock: &*block];
+        }
     }
 }
 
@@ -3647,6 +3671,16 @@ fn main() {
         .expect("Failed to create window");
 
     let main_window_id = window.id();
+    // Cmd+H and "Show All": the main window's pages hear when the app is hidden or shown again.
+    #[cfg(target_os = "macos")]
+    {
+        let proxy = Mutex::new(proxy.clone());
+        observe_app_hiding(move || {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(UserEvent::AppHiddenOrShown);
+            }
+        });
+    }
 
     // Initialize platform manager and menu
     let platform = get_platform_manager();
@@ -6322,6 +6356,10 @@ fn main() {
                     }
                     UserEvent::LiveTurn => {
                         // MainEventsCleared follows and runs the live turn.
+                    }
+                    UserEvent::AppHiddenOrShown => {
+                        #[cfg(target_os = "macos")]
+                        sync_page_visibility(&window, &chrome_for_events, &content_for_events);
                     }
                     UserEvent::DecayTick => {
                         // Get decay settings and calculate decay levels for all tabs
