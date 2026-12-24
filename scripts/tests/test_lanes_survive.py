@@ -185,9 +185,9 @@ class Survive(Bed):
         (self.run_ / "twice.requeued").write_text("")
         self.start()
         self.until(lambda: self.exit_of("lost") and self.exit_of("twice") and self.exit_of(SHARD) and self.exit_of("posts"))
+        self.until(lambda: not list(self.run_.iterdir()))   # the runner writes the EXIT line first, then moves the files
         self.assertEqual([self.exit_of(n) for n in ("lost", "twice", SHARD, "posts")], ["0", "unknown", "unknown", "unknown"])
         self.assertEqual(self.order.read_text().split(), ["lost"])
-        self.assertEqual(list(self.run_.iterdir()), [])
 
     def test_a_job_alive_as_itself_is_adopted_even_when_the_clock_says_it_is_older_than_the_boot(self):
         go = self.tmp / "go"
@@ -233,6 +233,38 @@ class Install(Bed):
         self.assertEqual([p[k] for k in ("KeepAlive", "RunAtLoad", "AbandonProcessGroup", "LimitLoadToSessionType")], [True, True, True, "Aqua"])
         self.assertEqual(p["EnvironmentVariables"]["AFTERMATH_LANES"], "12")
         self.assertEqual(subprocess.run(["bash", str(GATE / "install_lanes.sh"), "--lanes", "x"], env=self.env, capture_output=True, timeout=30).returncode, 2)
+
+    def install_again(self, **env):
+        """install_lanes.sh over a loaded entry. This launchctl keeps an entry for three looks after bootout and, as the
+        real one, refuses to load over it."""
+        entry, calls = self.tmp / "entry", self.tmp / "calls"
+        entry.write_text("loaded")
+        fake = self.tmp / "bin/launchctl"
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text("""#!/bin/bash
+echo "$1" >> '%(c)s'
+case $1 in
+  bootout) echo 3 > '%(e)s' ;;
+  print) [ -e '%(e)s' ] || exit 113
+         n=$(cat '%(e)s'); case $n in 1) rm '%(e)s' ;; [0-9]*) echo $((n - 1)) > '%(e)s' ;; esac ;;
+  bootstrap) [ -e '%(e)s' ] && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }; echo loaded > '%(e)s' ;;
+esac
+""" % {"c": calls, "e": entry})
+        fake.chmod(0o755)
+        r = subprocess.run(["bash", str(GATE / "install_lanes.sh"), "--lanes", "12", "--load", "30"], capture_output=True, text=True, timeout=60,
+                           env={**self.env, "PATH": "%s:%s" % (fake.parent, os.environ["PATH"]), **env})
+        return r, entry, calls.read_text().split()
+
+    def test_a_second_install_waits_for_the_old_entry_to_go(self):
+        r, entry, calls = self.install_again()
+        self.assertEqual((r.returncode, entry.read_text().strip()), (0, "loaded"), r.stderr)
+        self.assertEqual((calls[0], calls[-1], calls.count("bootstrap")), ("bootout", "bootstrap", 1))
+
+    def test_an_old_entry_that_stays_is_said_and_not_loaded_over(self):
+        r, _, calls = self.install_again(INSTALL_LANES_WAIT_S="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("run this again", r.stderr)
+        self.assertNotIn("bootstrap", calls)
 
 
 if __name__ == "__main__":
