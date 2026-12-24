@@ -18,11 +18,11 @@ import group  # noqa: E402
 import smoke  # noqa: E402
 
 
-def review(who, line, head="", login="someone"):
-    return {"author": {"login": login}, "authorAssociation": who, "body": (line % head if "%s" in line else line) + "\n\nmore"}
+def review(writes, line, head="", login="someone", state="COMMENTED"):
+    return {"author": {"login": login}, "writes": writes, "state": state, "body": (line % head if "%s" in line else line) + "\n\nmore"}
 
 
-def on_github(head, labels=("r1-clear",), checks=None, r2=("COLLABORATOR", "R2 PASS @ %s"), **kv):
+def on_github(head, labels=("r1-clear",), checks=None, r2=(True, "R2 PASS @ %s"), **kv):
     checks = {**{n: "SUCCESS" for n in group.NEED}, **(checks or {})}
     nodes = [{"name": n, "conclusion": v} for n, v in checks.items() if v != "no"]
     return {"state": "OPEN", "isDraft": False, "baseRefName": "develop", "isCrossRepository": False, "headRefOid": head, "labels": {"nodes": [{"name": l} for l in labels]},
@@ -50,18 +50,36 @@ class Finished(unittest.TestCase):
     def test_the_r2_that_counts_is_ours_and_names_this_head(self):
         head = "82cd7f8715b7879024043b0c701d401c090a998b"
         look = lambda *said: group.unfinished({**on_github(head), "reviews": {"nodes": list(said)}}, "full")
-        ours, passed = "COLLABORATOR", review("COLLABORATOR", "R2 PASS @ " + head)
+        ours, passed = True, review(True, "R2 PASS @ " + head)
         self.assertEqual(look(passed), "")
-        self.assertEqual(look(review("OWNER", "R2 PASS @ 82cd7f871")), "")
+        self.assertEqual(look(review(ours, "R2 PASS @ 82cd7f871")), "")
         self.assertEqual(look(review(ours, "R2 FAIL @ 0123456789"), passed), "")   # an older head's
         for said in ((), (review(ours, "R2 PASS @ 0123456789"),), (review(ours, "R1 CLEAR @ " + head),), (review(ours, "See below\nR2 PASS @ " + head),),
-                     (review("NONE", "R2 PASS @ " + head),), (review("CONTRIBUTOR", "R2 PASS @ " + head),), (review("MEMBER", "R2 PASS @ " + head, login="cursor[bot]"),),
+                     (review(False, "R2 PASS @ " + head),), (review(ours, "R2 PASS @ " + head, state="DISMISSED"),), (review(ours, "R2 PASS @ " + head, login="cursor[bot]"),),
                      (review(ours, "R2-STAMP: PASS @ " + head),)):
             self.assertIn("no R2 PASS at this head", look(*said), said)
         for said in ((passed, review(ours, "R2 FAIL @ " + head)), (review(ours, "R2 FAIL @ " + head), passed)):
             self.assertIn("R2 FAIL at this head", look(*said))
-        self.assertIn("no R2 PASS", look({"author": None, "authorAssociation": "MEMBER", "body": "R2 PASS @ " + head}))
+        self.assertIn("no R2 PASS", look({"author": None, "writes": False, "state": "COMMENTED", "body": "R2 PASS @ " + head}))
         self.assertIn("reviews(last:100)", group.FIELDS)
+
+    def test_who_can_write_is_asked_once_per_reviewer_and_no_answer_stops_the_cut(self):
+        nodes = [{"author": {"login": l}, "state": "COMMENTED", "body": b} for l, b in (
+            ("ann", "R2 PASS @ a"), ("ann", "R2 PASS @ b"), ("bob", "R2 PASS @ a"), ("cat", "nice"), ("ghost", "R2 PASS @ a"))] + [{"author": None, "state": "COMMENTED", "body": None}]
+        asked = []
+
+        def gh(cmd, **kw):
+            done = lambda rc, out="", err="": types.SimpleNamespace(returncode=rc, stdout=out, stderr=err)
+            if "graphql" in cmd:
+                return done(0, json.dumps({"data": {"repository": {"p1": {"reviews": {"nodes": [dict(n) for n in nodes]}}}}}))
+            asked.append(cmd[2].split("/")[-2])
+            return {"ann": done(0, "write\n"), "bob": done(0, "read\n"), "ghost": self.ghost}[asked[-1]]
+        self.ghost = types.SimpleNamespace(returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)")
+        with mock.patch.object(group.subprocess, "run", gh):
+            self.assertEqual([r["writes"] for r in group.ask([1])[1]["reviews"]["nodes"]], [True, True, False, False, False, False])
+            self.assertEqual(asked, ["ann", "bob", "ghost"])
+            self.ghost.stderr = "HTTP 502"
+            self.assertRaises(RuntimeError, group.ask, [1])
 
 
 class Search(unittest.TestCase):
@@ -247,7 +265,7 @@ class Start(Bed):
         self.spec([1, 2, 3, 4])
         self.pr(2, "2.rs", "newer")
         self.github[2] = on_github(self.g(self.src, "rev-parse", "refs/pull/2/head"))
-        self.github[3] = on_github(self.heads[3], r2=("COLLABORATOR", "R2 FAIL @ %s"))
+        self.github[3] = on_github(self.heads[3], r2=(True, "R2 FAIL @ %s"))
         self.commit("4.rs", "develop has it now")
         self.assertEqual(self.lane([1, 2, 3, 4]), 0)
         self.assertEqual([m["pr"] for m in smoke.GROUP["members"]], [1])

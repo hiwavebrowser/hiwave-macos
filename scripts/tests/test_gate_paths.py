@@ -270,6 +270,49 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(self.run_window_with([ok], stop=stop), 0)
         self.assertEqual((self.posts[-1][0], self.requeued()), ("pending", ["out-w2.cmd"]))
 
+    def stopped(self, wait_for):
+        """The window phase, stopped by SIGTERM's SystemExit at a moment `wait_for` or the run picks"""
+        import os
+        a, out = self.window_args()
+        q = self.tmp / "q"
+        q.mkdir(exist_ok=True)
+        (self.tmp / "share").mkdir(exist_ok=True)
+        self.fake_machine(self.tmp / "share", q)
+        real, self.smoke.wait_for = self.smoke.wait_for, wait_for
+        self.addCleanup(setattr, self.smoke, "wait_for", real)
+        (q / "out-w.cmd").write_text("this job")
+        os.utime(q / "out-w.cmd", (1000, 1000))
+        build = self.tmp / "build"
+        build.mkdir(exist_ok=True)
+        a.remove_after, self.last_args = [str(build)], a
+        return self.smoke.guarded(self.smoke.window, a), out, build
+
+    def test_a_stop_while_the_window_phase_only_waits_queues_it_again_in_its_place(self):
+        import json
+        def wait_for(cond, what, until, every=30):
+            raise SystemExit("SIGTERM")
+        rc, out, build = self.stopped(wait_for)
+        self.assertEqual((rc, sorted(self.requeued())), (0, ["out-w.cmd", "out-w2.cmd"]))
+        self.assertEqual((self.tmp / "q/out-w2.cmd").stat().st_mtime, 1000)
+        self.assertEqual([s for s, _ in self.posts], ["pending"])
+        self.assertIn("stopped while it waited", self.posts[0][1])
+        self.assertTrue(build.exists())
+        self.assertFalse((self.tmp / "rw.lock").exists())
+        self.assertEqual(json.loads((out / "smoke.json").read_text())["stopped"], 1)
+        (out / "smoke.json").write_text(json.dumps({**json.loads((out / "smoke.json").read_text()), "covered": 1}))   # a dialog after it, then a second stop
+        (self.tmp / "q/out-w2.cmd").rename(self.tmp / "q/out-w3.cmd")
+        self.assertEqual(self.smoke.guarded(self.smoke.window, self.last_args), 0)
+        self.assertEqual(sorted(self.requeued()), ["out-w.cmd", "out-w3.cmd", "out-w4.cmd"])
+        self.assertEqual((self.tmp / "q/out-w4.cmd").stat().st_mtime, 1000)
+
+    def test_a_stop_after_the_checks_began_is_a_failure_as_before(self):
+        real, self.smoke.run_window = self.smoke.run_window, lambda *a: (_ for _ in ()).throw(SystemExit("SIGTERM"))
+        self.addCleanup(setattr, self.smoke, "run_window", real)
+        rc, out, build = self.stopped(lambda *a, **k: None)
+        self.assertEqual((rc, self.posts[-1][0], self.requeued()), (2, "failure", ["out-w.cmd"]))
+        self.assertFalse(build.exists())
+        self.assertFalse((self.tmp / "rw.lock").exists())
+
     def test_a_panic_before_that_dialog_is_a_failure_not_a_wait(self):
         ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
         got = self.run_window_with([ok], stop="another process's window is over the point", app_log="thread 'main' panicked at src/main.rs:1:1")

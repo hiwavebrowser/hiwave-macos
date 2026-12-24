@@ -42,7 +42,7 @@ KINDS = ("full", "squash", "test")   # for the merge tool: squash lands as one c
 AGAIN_S = 10   # before a green status that GitHub did not take is sent again
 TESTS = re.compile(r"(^|/)tests?/|_tests?\.(rs|py)$|(^|/)test_[^/]*\.py$|^docs/")   # all that a PR:test may change
 NEED = ["script-guards (%d)" % i for i in range(4)] + ["f1-test-compile"]
-FIELDS = """state isDraft isCrossRepository baseRefName headRefOid labels(first:50){nodes{name}} reviews(last:100){nodes{author{login} authorAssociation body}} commits(last:1){nodes{commit{statusCheckRollup{
+FIELDS = """state isDraft isCrossRepository baseRefName headRefOid labels(first:50){nodes{name}} reviews(last:100){nodes{author{login} state body}} commits(last:1){nodes{commit{statusCheckRollup{
  contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}"""
 
 
@@ -61,9 +61,9 @@ def write(path: Path, d: dict) -> None:
 
 def our_r2(p: dict) -> str:
     """What our own reviewers' R2 says of this very head: "" (passed, and none failed it) or why not. The label is not asked: the
-    stamp bot takes it off for reasons of its own. A review counts when its author can write here and its first line names the head."""
+    stamp bot takes it off for reasons of its own. A review counts when its author can write here (`ask` looks), nobody dismissed it, and its first line names the head."""
     said = [(r["body"] or "").split("\n", 1)[0] for r in p["reviews"]["nodes"]
-            if r["authorAssociation"] in ("OWNER", "MEMBER", "COLLABORATOR") and not (r["author"] or {"login": "cursor"})["login"].startswith("cursor")]
+            if r["writes"] and r["state"] != "DISMISSED" and not (r["author"] or {"login": "cursor"})["login"].startswith("cursor")]
     said = [l for l in said if re.search(r"\bR2 (PASS|FAIL)\b", l) and p["headRefOid"][:7] in l]
     return "R2 FAIL at this head" if any("FAIL" in l for l in said) else "" if said else "no R2 PASS at this head"
 
@@ -101,7 +101,21 @@ def ask(prs: list[int]) -> dict:
     if r.returncode:
         raise RuntimeError("GitHub did not answer: %s" % r.stderr.strip()[:100])
     d = json.loads(r.stdout)["data"]["repository"]
+    said, may = [r for n in prs for r in d["p%d" % n]["reviews"]["nodes"]], {}
+    for r in said:
+        who = (r["author"] or {}).get("login")
+        if who and "R2 " in (r["body"] or "").split("\n", 1)[0] and who not in may:
+            may[who] = can_write(who)
+        r["writes"] = may.get(who, False)
     return {n: d["p%d" % n] for n in prs}
+
+
+def can_write(login: str) -> bool:
+    """This person may push to the repository: anyone can review a public one, and COLLABORATOR may mean read only."""
+    r = subprocess.run(["gh", "api", "repos/%s/collaborators/%s/permission" % (smoke.REPO_SLUG, login), "--jq", ".permission"], capture_output=True, text=True, timeout=60)
+    if r.returncode and "404" not in r.stderr:   # 404: no such user, as for an app's name
+        raise RuntimeError("GitHub did not answer: %s" % r.stderr.strip()[:100])
+    return not r.returncode and r.stdout.strip() in ("admin", "maintain", "write")
 
 
 def merge(wt: Path, onto: str, head: str) -> str | None:
