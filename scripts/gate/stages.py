@@ -62,7 +62,7 @@ SUITES = [  # name, cargo args, timeout s
     # (docs/diagnostics/2026-12-17/TEST-HARNESS-REVIEW.md).
     ("app1", "test -p hiwave-app --features rustkit", 1800),
     # The integration tests of the crates that run `--lib` above; their macos_* ones open a window: the real-window stage.
-    ("engineit", "test -p rustkit-engine --test indexeddb_profile --test site_storage_restart", 1800),
+    ("engineit", "test -p rustkit-engine --features headless --test indexeddb_profile --test site_storage_restart", 1800),
     ("imageit", "test -p rustkit-image --test webp_reaches_the_engine", 1800),
 ]
 # Every other crate of the workspace, a new one too (36 crates ran in no gate until 2026-12-24).
@@ -336,7 +336,12 @@ def suite(name, args, secs):
         if rc == 0 and flaky.on_tip(ctx) and not flaky.count_passed(ctx, name):
             ctx.log("RED %s: NO TESTS ran" % name)
             return False
-        return rc == 0 or flaky.rerun(ctx, name, args, at_load=load)
+        ok = rc == 0 or flaky.rerun(ctx, name, args, at_load=load)
+        empty = parse.empty_files(text) if flaky.on_tip(ctx) else []
+        if ok and empty:   # its neighbours' tests would make the suite green
+            ctx.log("RED %s: no test in %s (a feature or platform it needs is off?)" % (name, ", ".join(empty)))
+            return False
+        return ok
     return run
 
 

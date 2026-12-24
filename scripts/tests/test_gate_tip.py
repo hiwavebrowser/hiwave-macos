@@ -576,6 +576,12 @@ class Run(unittest.TestCase):
             _, _, st = self.go(d, "[9] RED css: NO TESTS ran\n[9] RED css (keep going)")
             self.assertEqual((st.get("last"), st["tried"]), (None, C))
 
+    def test_a_test_file_without_a_test_is_a_red_with_its_name_and_not_owed_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            posts, _, st = self.go(d, "[9] RED css: no test in tests/gone.rs (off?)\n[9] RED css (keep going)")
+            self.assertEqual((posts[0][0], st["last"]), ("failure", C))
+            self.assertIn("- [9] RED css: no test in tests/gone.rs", (Path(d) / "tip-latest.md").read_text())
+
     def test_a_crash_in_the_tool_and_missing_floors_say_so(self):
         for kw in ({"boom": True}, {"floors": "nothing\n"}):
             with tempfile.TemporaryDirectory() as d:
