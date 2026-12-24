@@ -102,6 +102,14 @@ pub enum IpcMessage {
     ToggleShield {
         enabled: bool,
     },
+    /// Allow everything on a site (`allowed`), or block on it again. `site` is a URL or a host;
+    /// the app keys the exception on its registrable domain.
+    SetShieldSiteException {
+        site: String,
+        allowed: bool,
+    },
+    /// The sites the shield lets everything through on.
+    GetShieldExceptions,
     /// Block the domain of a tab and close it
     BlockAndClose {
         id: String,
@@ -259,6 +267,9 @@ pub enum IpcMessage {
         history: bool,
         downloads: bool,
         shelf: bool,
+        /// Cookies (CLEAR-DATA-COOKIES). Absent: kept.
+        #[serde(default)]
+        cookies: bool,
     },
 
     // Print
@@ -452,8 +463,8 @@ pub struct CommandItem {
 #[derive(Debug, Clone, Serialize)]
 pub struct ShieldStats {
     pub enabled: bool,
+    /// On the shown page.
     pub requests_blocked: u64,
-    pub trackers_blocked: u64,
 }
 
 /// Focus mode status for IPC responses

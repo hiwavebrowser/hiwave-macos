@@ -619,6 +619,8 @@ pub(crate) struct ViewLayout {
     /// The `<select>` drop-down open in this view, if one is
     /// (`select_popup`). Its commands follow the page's in the display list.
     pub(crate) select_popup: RefCell<Option<crate::select_popup::SelectPopup>>,
+    /// The message at an invalid form control, while it shows (`validity_bubble`).
+    pub(crate) validity_bubble: RefCell<Option<crate::validity_bubble::ValidityBubble>>,
     /// The press that closed a drop-down: its release is the popup's too,
     /// and goes nowhere on the page.
     pub(crate) select_popup_release: Cell<bool>,
@@ -627,7 +629,7 @@ pub(crate) struct ViewLayout {
     /// page's and the popup stays open.
     pub(crate) select_popup_opening_press: Cell<bool>,
     /// How many commands at the end of the view's display list are the
-    /// popup's (0 when none).
+    /// popup's and the validation message's (0 when none).
     pub(crate) select_popup_painted: Cell<usize>,
     /// Type-to-select on a focused, closed drop-down: the select (raw
     /// NodeId) and what has been typed at it.
@@ -842,6 +844,17 @@ pub(crate) struct ViewLayout {
     /// that build read (`forced_reuse::Stamp`). The next relayout takes it, and paints it instead
     /// of building when nothing it read has changed (`Engine::relayout_uncounted`).
     pub(crate) forced_tree: RefCell<Option<crate::forced_reuse::ForcedTree>>,
+    /// FORCED-EMPTY-SET: counts every tree kept in `script_unlaid`, so a laid-out tree can name
+    /// the kept tree it was laid out from.
+    pub(crate) script_unlaid_serial: Cell<u64>,
+    /// FORCED-EMPTY-SET: in `boxes` mode, the last forced layout's laid-out tree, what that build
+    /// read (its stamp), and the `script_unlaid_serial` of the tree it kept. A forced read whose
+    /// writes since the set places nowhere answers from it while the kept tree is still that one
+    /// and the stamp but for the DOM's write count is the same.
+    pub(crate) forced_laid: RefCell<Option<(crate::forced_reuse::ForcedTree, u64)>>,
+    /// FORCED-EMPTY-SET under boxes-verify: the last forced layout a read would have been answered
+    /// from, held while the read is laid out fresh to compare with.
+    pub(crate) answered_unverified: RefCell<Option<Rc<rustkit_layout::LayoutBox>>>,
     /// Relayouts that painted a forced layout's tree (tests read it).
     pub(crate) forced_reuses: Cell<u32>,
     /// After a script write that changed more than paint, the relayouts the short path sits out
@@ -902,6 +915,8 @@ impl ViewLayout {
         self.last_measured_style.set(None);
         self.script_unlaid_animated.set(false);
         self.forced_tree.borrow_mut().take();
+        self.forced_laid.borrow_mut().take();
+        self.answered_unverified.borrow_mut().take();
         self.forced_splice_stamp.borrow_mut().take();
         self.script_unlaid_unpublished.set(false);
         self.want_script_unlaid.set(false);

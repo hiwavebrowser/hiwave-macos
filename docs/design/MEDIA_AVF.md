@@ -390,7 +390,9 @@ AVPlayer would play `.m3u8` natively; whether to allow it is a later decision.
 
 ### 3.8 PR order (Milestone 1)
 
-Each step is its own PR, red first, behind the `media-avf` feature until step 6:
+Each step is its own PR, red first, behind the `media-avf` feature until step 6
+*(status: step 6 landed — `media-avf` has been retired and AVFoundation playback is
+always compiled and enabled in `hiwave-app` on macOS)*:
 
 1. **Dependency and notices** (§2), plus the `<video>` replaced box: the 300x150
    default, the attribute sizes and the UA style pins. No playback yet.

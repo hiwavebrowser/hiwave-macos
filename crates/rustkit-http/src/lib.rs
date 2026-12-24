@@ -6,8 +6,6 @@
 //! reqwest and its transitive dependencies. TLS is rustls with a
 //! browser-typical client profile (ALPN h2+http/1.1 advertised, negotiated
 //! http/1.1 fallback) — the network-lane change measured in exchange #276.
-//! The previous native-tls stack remains available for one release behind
-//! the `native-tls` feature as a rollback path (Atlas #535).
 
 use std::io::{self, Write};
 use std::time::Duration;
@@ -340,6 +338,9 @@ pub enum HttpError {
 
     #[error("Response body exceeds {0} bytes")]
     BodyTooLarge(usize),
+
+    #[error("Response headers exceed {0} bytes")]
+    HeadersTooLarge(usize),
 }
 
 /// HTTP response.
@@ -425,7 +426,6 @@ pub fn default_user_agent() -> String {
 /// NET-LAZY-TLS: asked for on a client's first https connection, never when it is built. The
 /// platform read runs on tokio's blocking pool, so the connecting runtime (the content thread's
 /// current-thread one) keeps running; see [`RootsCell`] for the retries and the failure hold.
-#[cfg(not(feature = "native-tls"))]
 async fn platform_roots() -> Result<Arc<RootStore>, HttpError> {
     static ROOTS: std::sync::LazyLock<RootsCell> = std::sync::LazyLock::new(RootsCell::default);
     #[cfg(any(test, feature = "test-hooks"))]
@@ -436,7 +436,6 @@ async fn platform_roots() -> Result<Arc<RootStore>, HttpError> {
 }
 
 /// One read of the platform's roots (blocking: the macOS keychain).
-#[cfg(not(feature = "native-tls"))]
 fn load_platform_roots() -> (RootStore, String) {
     let mut roots = RootStore::empty();
     let loaded = rustls_native_certs::load_native_certs();
@@ -463,22 +462,17 @@ fn load_platform_roots() -> (RootStore, String) {
     (roots, diagnostics)
 }
 
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 type RootStore = tokio_rustls::rustls::RootCertStore;
 /// One blocking read of a root store and why it is empty, if it is.
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 type RootsLoad = Arc<dyn Fn() -> (RootStore, String) + Send + Sync>;
 
 /// NET-LAZY-TLS: how many times one load asks the platform before it fails, and the pauses
 /// between: the macOS keychain read behind the roots fails now and then under load
 /// ("failed to load user trust settings: I/O error") and answers on a second try.
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 const ROOT_LOAD_ATTEMPTS: usize = 3;
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 const ROOT_LOAD_RETRY_PAUSE: Duration = Duration::from_millis(50);
 /// NET-LAZY-TLS (R1 on #1413): how long a failed load is the answer before the platform is asked
 /// again, so K connections after a failure do not each pay the retries.
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 const ROOT_LOAD_FAILURE_HOLD: Duration = Duration::from_secs(1);
 
 /// A root store: loaded once and kept for the process, or a failed load kept for a moment.
@@ -489,20 +483,17 @@ const ROOT_LOAD_FAILURE_HOLD: Duration = Duration::from_secs(1);
 /// Only a usable store is kept: a transient platform failure (keychain busy under load) must not
 /// turn every later handshake into an error, so a failure is the answer only for `hold`.
 #[derive(Default)]
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 struct RootsCell {
     state: std::sync::Mutex<RootsState>,
     loading: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 struct RootsState {
     roots: Option<Arc<RootStore>>,
     failed: Option<(std::time::Instant, String)>,
 }
 
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 impl RootsCell {
     fn known(&self, hold: Duration) -> Option<Result<Arc<RootStore>, HttpError>> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -648,10 +639,7 @@ pub struct Client {
     /// NET-LAZY-TLS: built on the first https connection (`tls_connector`), shared by the
     /// client's clones: a client that never speaks TLS (data:, blob:, file:, about:, plain http)
     /// never reads the platform roots.
-    #[cfg(not(feature = "native-tls"))]
     tls_connector: Arc<std::sync::Mutex<Option<TlsConnector>>>,
-    #[cfg(feature = "native-tls")]
-    tls_connector: tokio_native_tls::TlsConnector,
 }
 
 impl Client {
@@ -661,41 +649,6 @@ impl Client {
     }
 
     /// Create a new HTTP client with custom configuration.
-    /// Rollback constructor (Atlas #535): the pre-network-lane native-tls
-    /// handshake, byte-for-byte the old behaviour. One release only.
-    #[cfg(feature = "native-tls")]
-    pub fn with_config(config: ClientConfig2) -> Result<Self, HttpError> {
-        let native_connector = native_tls::TlsConnector::new()
-            .map_err(|e| HttpError::TlsError(e.to_string()))?;
-        let tls_connector = tokio_native_tls::TlsConnector::from(native_connector);
-        Ok(Self {
-            config,
-            address_policy: AddressPolicy::default(),
-            resolver: Arc::new(SystemResolver),
-            max_body: None,
-            cookies: None,
-            tls_connector,
-        })
-    }
-
-    #[cfg(feature = "native-tls")]
-    async fn connect_tls(
-        &self,
-        host: &str,
-        _addr: &str,
-        stream: tokio::net::TcpStream,
-    ) -> Result<(tokio_native_tls::TlsStream<tokio::net::TcpStream>, NegotiatedProtocol), HttpError>
-    {
-        // Rollback stack: no ALPN configured, identical to pre-lane behavior.
-        let tls = self
-            .tls_connector
-            .connect(host, stream)
-            .await
-            .map_err(|e| HttpError::TlsError(e.to_string()))?;
-        Ok((tls, NegotiatedProtocol::Http1))
-    }
-
-    #[cfg(not(feature = "native-tls"))]
     pub fn with_config(config: ClientConfig2) -> Result<Self, HttpError> {
         // rustls with a browser-typical client profile (network lane).
         //
@@ -727,7 +680,6 @@ impl Client {
     /// NET-LAZY-TLS: the client's TLS connector, built on first use from the platform roots
     /// (loaded once per process, `platform_roots`). A failed load is this connection's error and
     /// is not kept: the next https connection tries again.
-    #[cfg(not(feature = "native-tls"))]
     async fn tls_connector(&self) -> Result<TlsConnector, HttpError> {
         // The slot is locked for a look or a store only, never across the load.
         if let Some(connector) = self.tls_connector.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -762,7 +714,6 @@ impl Client {
     /// when the peer selected it — disclosed as an odd, costly pattern.
     /// PR 2 removes it: the caller now SPEAKS whichever protocol was
     /// negotiated, h2 included, over this single handshake.
-    #[cfg(not(feature = "native-tls"))]
     async fn connect_tls(
         &self,
         host: &str,
@@ -796,6 +747,11 @@ impl Client {
     pub fn with_address_policy(mut self, policy: AddressPolicy) -> Self {
         self.address_policy = policy;
         self
+    }
+
+    /// Whether this client connects to any address ([`AddressPolicy::Any`]).
+    pub fn reaches_any_address(&self) -> bool {
+        matches!(self.address_policy, AddressPolicy::Any)
     }
 
     /// The same client with a different name resolver (tests, DoH later).
@@ -1079,11 +1035,11 @@ impl Client {
 
         let response = response_fut
             .await
-            .map_err(|e| HttpError::InvalidResponse(format!("h2 response: {e}")))?;
+            .map_err(h2_response_error)?;
         let status = response.status();
         let mut response_headers = HeaderMap::new();
         for (name, value) in response.headers() {
-            response_headers.insert(name.clone(), value.clone());
+            add_header(&mut response_headers, name.clone(), value.clone())?;
         }
 
         let mut recv = response.into_body();
@@ -1270,15 +1226,16 @@ image/avif,image/webp,*/*;q=0.8",
         // Continue, 103 Early Hints) come ahead of the final one on the same
         // connection and are discarded with their headers (RFC 9110 §15.2);
         // 101 Switching Protocols is final.
+        let mut room = HEAD_MAX;
         let (version, status, response_headers) = loop {
             let mut status_line = String::new();
-            reader.read_line(&mut status_line).await?;
+            read_head_line(&mut reader, &mut status_line, &mut room).await?;
             let (version, status) = parse_status_line(&status_line)?;
 
             let mut response_headers = HeaderMap::new();
             loop {
                 let mut line = String::new();
-                reader.read_line(&mut line).await?;
+                read_head_line(&mut reader, &mut line, &mut room).await?;
                 let line = line.trim();
                 if line.is_empty() {
                     break;
@@ -1289,7 +1246,7 @@ image/avif,image/webp,*/*;q=0.8",
                         HeaderName::try_from(name.trim()),
                         HeaderValue::try_from(value.trim()),
                     ) {
-                        response_headers.insert(n, v);
+                        add_header(&mut response_headers, n, v)?;
                     }
                 }
             }
@@ -1470,10 +1427,11 @@ const H2_INITIAL_STREAM_WINDOW: u32 = 6 * 1024 * 1024;
 /// Chrome uses 15 MiB (15,728,640); we match it.
 const H2_INITIAL_CONNECTION_WINDOW: u32 = 15 * 1024 * 1024;
 
-/// The one h2 client configuration every h2 connection uses. Only the flow
-/// control windows differ from h2's defaults. Max frame size stays at the
+/// The one h2 client configuration every h2 connection uses. The flow
+/// control windows and the header list limit differ from h2's defaults: a response's headers keep to
+/// the limit HTTP/1.1 has, [`HEAD_MAX`], which servers see as Chrome's own value. Max frame size stays at the
 /// 16,384 default, which is also what Chrome advertises. Chrome's header table
-/// size (65,536) and max header list size (262,144) are not mirrored: each h2
+/// size (65,536) is not mirrored: each h2
 /// connection carries one request today, so a larger HPACK table buys nothing.
 /// Capacity is released per received chunk in `send_request_h2`, so the window
 /// refills as the body is read.
@@ -1481,8 +1439,24 @@ fn h2_client_builder() -> h2::client::Builder {
     let mut builder = h2::client::Builder::new();
     builder
         .initial_window_size(H2_INITIAL_STREAM_WINDOW)
-        .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW);
+        .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW)
+        .max_header_list_size(HEAD_MAX as u32);
     builder
+}
+
+/// Why no h2 response came. The h2 crate names a header list far over the limit; one a little over it
+/// ends the stream with the same PROTOCOL_ERROR as malformed headers, so that case names both.
+fn h2_response_error(error: h2::Error) -> HttpError {
+    let text = error.to_string();
+    if error.is_library() && ["header_list_way_too_large", "too_many_continuations"].iter().any(|t| text.contains(t)) {
+        return HttpError::HeadersTooLarge(HEAD_MAX);
+    }
+    if error.is_library() && error.is_reset() && error.reason() == Some(h2::Reason::PROTOCOL_ERROR) {
+        return HttpError::InvalidResponse(format!(
+            "h2 response: its headers are malformed or exceed {HEAD_MAX} bytes: {error}"
+        ));
+    }
+    HttpError::InvalidResponse(format!("h2 response: {error}"))
 }
 
 /// Headers the client's identity owns (`User-Agent` and the UA client
@@ -1788,6 +1762,40 @@ fn response_has_no_body(method: &Method, status: StatusCode) -> bool {
         || status == StatusCode::NOT_MODIFIED
 }
 
+/// The most a response's status line and headers may take, interim 1xx responses included: Chrome's
+/// limit (256 KiB, net::ERR_RESPONSE_HEADERS_TOO_BIG).
+const HEAD_MAX: usize = 256 * 1024;
+/// The most one chunk-size line, with its extensions, may take.
+const CHUNK_LINE_MAX: usize = 16 * 1024;
+
+/// Adds one of a response's headers. A map holds a limited number of names; more is too large a head.
+fn add_header(headers: &mut HeaderMap, name: HeaderName, value: HeaderValue) -> Result<(), HttpError> {
+    headers.try_append(name, value).map(|_| ()).map_err(|_| HttpError::HeadersTooLarge(HEAD_MAX))
+}
+
+/// A chunk-size line that is too long is a broken body, not a large head.
+fn chunk_line_error(error: HttpError) -> HttpError {
+    match error {
+        HttpError::HeadersTooLarge(_) => HttpError::InvalidResponse("a chunk-size line is too long".into()),
+        other => other,
+    }
+}
+
+/// `read_line`, taking its bytes from `room`: a server that never ends a line, or never ends its
+/// headers, gets an error and not all of memory.
+async fn read_head_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    line: &mut String,
+    room: &mut usize,
+) -> Result<usize, HttpError> {
+    let read = (&mut *reader).take(*room as u64).read_line(line).await?;
+    *room -= read;
+    if *room == 0 && !line.ends_with('\n') {
+        return Err(HttpError::HeadersTooLarge(HEAD_MAX));
+    }
+    Ok(read)
+}
+
 /// Read response body based on headers.
 async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -1840,7 +1848,8 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
 
     loop {
         let mut size_line = String::new();
-        if reader.read_line(&mut size_line).await? == 0 {
+        let mut room = CHUNK_LINE_MAX;
+        if read_head_line(reader, &mut size_line, &mut room).await.map_err(chunk_line_error)? == 0 {
             // The peer closed before the terminating 0-size chunk. Keep what
             // arrived, as Chrome does for a document: netflix.com's edge
             // intermittently closes at exactly 512 KiB of a ~660 KiB page,
@@ -1857,7 +1866,8 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
         if size == 0 {
             // Read trailing CRLF
             let mut _trailer = String::new();
-            let _ = reader.read_line(&mut _trailer).await;
+            let mut room = CHUNK_LINE_MAX;
+            let _ = read_head_line(reader, &mut _trailer, &mut room).await;
             break;
         }
 
@@ -2014,14 +2024,15 @@ impl Client {
         // Read status and headers
         let mut reader = BufReader::new(stream);
 
+        let mut room = HEAD_MAX;
         let mut status_line = String::new();
-        reader.read_line(&mut status_line).await?;
+        read_head_line(&mut reader, &mut status_line, &mut room).await?;
         let (_, status) = parse_status_line(&status_line)?;
 
         let mut headers = HeaderMap::new();
         loop {
             let mut line = String::new();
-            reader.read_line(&mut line).await?;
+            read_head_line(&mut reader, &mut line, &mut room).await?;
             let line = line.trim();
             if line.is_empty() {
                 break;
@@ -2032,7 +2043,7 @@ impl Client {
                     HeaderName::try_from(name.trim()),
                     HeaderValue::try_from(value.trim()),
                 ) {
-                    headers.insert(n, v);
+                    add_header(&mut headers, n, v)?;
                 }
             }
         }
@@ -2109,6 +2120,71 @@ pub mod blocking {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::io::Read as _;
+
+    /// A server that never ends its headers, or one header, fails at the limit.
+    #[test]
+    fn a_response_head_without_an_end_is_refused_at_the_limit() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for unit in ["X-A: b\r\n", "b"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nX-Long: ");
+                // 8 MiB, or until the client hangs up.
+                let block = unit.repeat(65_536 / unit.len());
+                (0..128).take_while(|_| stream.write_all(block.as_bytes()).is_ok()).count()
+            });
+            let client = Client::new().unwrap();
+            let got = rt.block_on(client.get(&format!("http://127.0.0.1:{port}/")));
+            assert!(matches!(got, Err(HttpError::HeadersTooLarge(HEAD_MAX))), "{:?}", got.map(|r| r.status));
+            assert!(server.join().unwrap() < 128, "the client stopped reading");
+        }
+    }
+
+    /// What the client makes of one response with this head and the body `ok`.
+    fn answer_to(head: String) -> Result<Response, HttpError> {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 2048]);
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(b"ok");
+        });
+        let got = rt.block_on(Client::new().unwrap().get(&format!("http://127.0.0.1:{port}/")));
+        server.join().unwrap();
+        got
+    }
+
+    /// The limit is on all of the head, its last blank line included, as in Chrome 148.
+    #[test]
+    fn a_response_head_is_read_up_to_the_limit_and_no_further() {
+        let head = |size: usize| {
+            let start = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-Long: ";
+            format!("{start}{}\r\n\r\n", "b".repeat(size - start.len() - 4))
+        };
+        assert_eq!(head(HEAD_MAX).len(), HEAD_MAX);
+        let read = answer_to(head(HEAD_MAX)).unwrap();
+        assert_eq!((read.status.as_u16(), &read.body[..]), (200, &b"ok"[..]));
+        let over = answer_to(head(HEAD_MAX + 1));
+        assert!(matches!(over, Err(HttpError::HeadersTooLarge(_))), "{:?}", over.map(|r| r.status));
+    }
+
+    /// A head under the size limit with more header names than are kept is too large as well.
+    #[test]
+    fn a_response_head_with_too_many_header_names_is_refused() {
+        let digit = |n: usize| char::from(b"abcdefghijklmnopqrstuvwxyz0123456789"[n % 36]);
+        let names: String = (0..25_000).map(|n| format!("{}{}{}:\r\n", digit(n), digit(n / 36), digit(n / 1296))).collect();
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n{names}\r\n");
+        assert!(head.len() < HEAD_MAX);
+        let got = answer_to(head);
+        assert!(matches!(got, Err(HttpError::HeadersTooLarge(_))), "{:?}", got.map(|r| r.status));
+    }
 
     /// The profile's UA travels with its client hints, right after it, and a
     /// caller's own copies of either never reach the wire: the header and
@@ -2202,6 +2278,62 @@ mod tests {
     }
 
     #[test]
+    fn multiple_set_cookie_response_headers_are_all_preserved_and_stored() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\n\
+                     Set-Cookie: first=1; Max-Age=3600; Path=/\r\n\
+                     Set-Cookie: second=2; Path=/\r\n\
+                     Set-Cookie: third=3; HttpOnly; Path=/\r\n\
+                     Content-Length: 2\r\n\
+                     Connection: close\r\n\r\nok"
+                );
+            }
+        });
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/login")).unwrap();
+        let client = ClientBuilder::new().cookie_store(true).build().expect("client");
+
+        // Regular HTTP/1.1 response: all three Set-Cookie headers preserved and stored in jar.
+        let resp = rt.block_on(client.get(url.as_str())).expect("get");
+        let set_cookies: Vec<&str> = resp
+            .headers
+            .get_all(http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(set_cookies.len(), 3, "all Set-Cookie headers must be preserved: {set_cookies:?}");
+        let jar = client.cookie_jar().expect("jar");
+        assert_eq!(
+            jar.header_for(&url, false).as_deref(),
+            Some("first=1; second=2; third=3")
+        );
+
+        // Streaming HTTP/1.1 response: all three Set-Cookie headers preserved.
+        let stream_resp = rt.block_on(client.get_streaming(url.as_str())).expect("streaming");
+        let stream_cookies: Vec<&str> = stream_resp
+            .headers
+            .get_all(http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(stream_cookies.len(), 3, "streaming must preserve all Set-Cookie headers: {stream_cookies:?}");
+    }
+
+    #[test]
     fn test_parse_status_line() {
         let (version, status) = parse_status_line("HTTP/1.1 200 OK\r\n").unwrap();
         assert_eq!(version, Version::HTTP_11);
@@ -2261,7 +2393,6 @@ mod tests {
     /// or `about:` load (and plain http) never needs them, and on macOS the keychain read they
     /// take fails now and then (batch 119: 2 of 7 rustkit-net runs, "no usable platform root
     /// certificates (... failed to load user trust settings: I/O error)").
-    #[cfg(not(feature = "native-tls"))]
     #[test]
     fn a_client_is_built_without_loading_the_platform_roots() {
         let probe = fail_platform_roots_on_this_thread("failed to load user trust settings: I/O error");
@@ -2289,7 +2420,6 @@ mod tests {
     /// error and says why. It is remembered for a moment (R1: K connections must not each pay
     /// the retries), so a request right after fails at once without loading, and one after
     /// that moment loads again.
-    #[cfg(not(feature = "native-tls"))]
     #[test]
     fn the_first_https_request_loads_the_roots_and_a_failure_is_not_kept() {
         let probe = fail_platform_roots_on_this_thread("keychain busy");
@@ -2313,7 +2443,6 @@ mod tests {
     /// NET-LAZY-TLS (R1 on #1413): K concurrent https requests on one current-thread runtime (the
     /// content thread's) with the platform roots failing neither stop the runtime nor each pay
     /// the retries: the load runs off the thread, once, and the others share its answer.
-    #[cfg(not(feature = "native-tls"))]
     #[test]
     fn concurrent_https_requests_with_failing_roots_do_not_stall_the_runtime() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2349,11 +2478,9 @@ mod tests {
             (started.elapsed(), failed)
         });
         assert_eq!(failed, K, "no roots, no handshake");
-        assert!(
-            elapsed < Duration::from_millis(600),
-            "{K} requests took {elapsed:?}; each paying the retries in turn is {K} x 150 ms"
-        );
+        println!("{K} requests took {elapsed:?}");
         assert!(ticks.load(Ordering::SeqCst) >= 5, "the runtime kept running other tasks ({} ticks)", ticks.load(Ordering::SeqCst));
+        // Counted, not timed: each request paying the retries in turn is K times the loads.
         assert_eq!(probe.loads(), ROOT_LOAD_ATTEMPTS, "one load, its tries, for all {K} requests");
     }
 
@@ -3303,6 +3430,48 @@ mod h2_window_tests {
         assert!(matches!(page, Err(HttpError::BodyTooLarge(_))), "a page fetch keeps the cap: {:?}", page.map(|r| r.body.len()));
     }
 
+    /// One h2 response whose header list is `size` bytes, counted as RFC 9113 6.5.2 does (name, value
+    /// and 32 for each field, `:status` included).
+    async fn fetch_head(size: usize) -> Result<RawResponse, HttpError> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut conn = h2::server::handshake(sock).await.unwrap();
+            while let Some(Ok((_req, mut respond))) = conn.accept().await {
+                let value = "a".repeat(size - (7 + 3 + 32) - (3 + 32));
+                let response = http::Response::builder().status(200).header("x-b", value).body(()).unwrap();
+                let _ = respond.send_response(response, true);
+            }
+        });
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None),
+        )
+        .await
+        .expect("h2 fetch hung")
+    }
+
+    /// The h2 crate takes a list below the limit and refuses one that reaches it.
+    #[tokio::test]
+    async fn an_h2_response_head_at_the_limit_is_refused() {
+        assert_eq!(fetch_head(HEAD_MAX - 1).await.unwrap().status, 200);
+        for size in [HEAD_MAX, HEAD_MAX + 1] {
+            assert!(fetch_head(size).await.is_err(), "{size}");
+        }
+    }
+
+    /// `h2_response_error` knows a list far over the limit by the h2 crate's own text for it. This
+    /// fails if an update of the crate changes that text.
+    #[tokio::test]
+    async fn an_h2_response_head_far_over_the_limit_has_its_own_error() {
+        let got = fetch_head(HEAD_MAX * 5).await;
+        assert!(matches!(got, Err(HttpError::HeadersTooLarge(HEAD_MAX))), "{:?}", got.map(|r| r.status));
+    }
+
     async fn fetch(port: u16) -> RawResponse {
         let client = Client::new().unwrap();
         let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
@@ -3314,6 +3483,72 @@ mod h2_window_tests {
         .await
         .expect("h2 fetch hung (capacity never released?)")
         .unwrap()
+    }
+
+    /// A DATA frame on stream 1, as bytes.
+    fn data_frame(payload: &[u8], end: bool) -> Vec<u8> {
+        let len = (payload.len() as u32).to_be_bytes();
+        [&len[1..], &[0, u8::from(end), 0, 0, 0, 1], payload].concat()
+    }
+
+    /// Answers the one request with status 200 and `frames`, in one write: the h2 crate's own server
+    /// would pace them. Then waits for the client to hang up.
+    async fn serve_raw_h2_once(frames: Vec<u8>) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let (mut read, mut write) = sock.into_split();
+            // The preface, then frames until the request's HEADERS (type 1).
+            read.read_exact(&mut [0u8; 24]).await.unwrap();
+            loop {
+                let mut head = [0u8; 9];
+                read.read_exact(&mut head).await.unwrap();
+                let len = u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize;
+                read.read_exact(&mut vec![0u8; len]).await.unwrap();
+                if head[3] == 1 {
+                    break;
+                }
+            }
+            // SETTINGS, SETTINGS ack, and HEADERS (END_HEADERS) with `:status: 200`.
+            let mut out = vec![0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0, 0, 0, 1, 1, 4, 0, 0, 0, 1, 0x88];
+            out.extend(frames);
+            let _ = write.write_all(&out).await;
+            let _ = read.read_to_end(&mut Vec::new()).await;
+        });
+        port
+    }
+
+    async fn try_fetch(port: u16) -> Result<RawResponse, HttpError> {
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None),
+        )
+        .await
+        .expect("h2 fetch hung")
+    }
+
+    /// A server that flushes often sends many small DATA frames, and they can arrive all at once.
+    #[tokio::test]
+    async fn a_burst_of_tiny_data_frames_loads() {
+        let count = 800;
+        let mut frames: Vec<u8> = (0..count).flat_map(|_| data_frame(b"0123456789", false)).collect();
+        frames.extend(data_frame(b"", true));
+        let port = serve_raw_h2_once(frames).await;
+        let raw = try_fetch(port).await.expect("a legitimate response loads");
+        assert_eq!(raw.body.len(), count * 10);
+    }
+
+    /// Frames that carry nothing and never end the response are a flood: the connection is closed.
+    #[tokio::test]
+    async fn a_flood_of_empty_data_frames_is_cut_off() {
+        let port = serve_raw_h2_once(data_frame(b"", false).repeat(200_000)).await;
+        let got = try_fetch(port).await;
+        assert!(matches!(got, Err(HttpError::InvalidResponse(_))), "{:?}", got.map(|r| r.body.len()));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

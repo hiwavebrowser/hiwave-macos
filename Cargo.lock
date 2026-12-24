@@ -736,8 +736,6 @@ dependencies = [
 [[package]]
 name = "boa_string"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30bf86c2bcff5bf2547acbfc516c5d3108ca527cb131511d749bf6fbef762c0e"
 dependencies = [
  "fast-float2",
  "itoa 1.0.18",
@@ -797,9 +795,9 @@ checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
 name = "bytes"
-version = "1.11.0"
+version = "1.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b35204fbdc0b3f4446b89fc1ac2cf84a8a68971995d0bf2e925ec7cd960f9cb3"
+checksum = "1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33"
 
 [[package]]
 name = "cairo-rs"
@@ -1019,7 +1017,7 @@ dependencies = [
  "cocoa-foundation 0.1.2",
  "core-foundation 0.9.4",
  "core-graphics 0.23.2",
- "foreign-types 0.5.0",
+ "foreign-types",
  "libc",
  "objc",
 ]
@@ -1035,7 +1033,7 @@ dependencies = [
  "cocoa-foundation 0.2.1",
  "core-foundation 0.10.1",
  "core-graphics 0.24.0",
- "foreign-types 0.5.0",
+ "foreign-types",
  "libc",
  "objc",
 ]
@@ -1159,7 +1157,7 @@ dependencies = [
  "bitflags 1.3.2",
  "core-foundation 0.9.4",
  "core-graphics-types 0.1.3",
- "foreign-types 0.5.0",
+ "foreign-types",
  "libc",
 ]
 
@@ -1172,7 +1170,7 @@ dependencies = [
  "bitflags 2.13.2",
  "core-foundation 0.10.1",
  "core-graphics-types 0.2.0",
- "foreign-types 0.5.0",
+ "foreign-types",
  "libc",
 ]
 
@@ -1206,7 +1204,7 @@ checksum = "c9d2790b5c08465d49f8dc05c8bcae9fea467855947db39b0f8145c091aaced5"
 dependencies = [
  "core-foundation 0.9.4",
  "core-graphics 0.23.2",
- "foreign-types 0.5.0",
+ "foreign-types",
  "libc",
 ]
 
@@ -1805,21 +1803,12 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "foreign-types"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1"
-dependencies = [
- "foreign-types-shared 0.1.1",
-]
-
-[[package]]
-name = "foreign-types"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d737d9aa519fb7b749cbc3b962edcf310a8dd1f4b67c91c4f83975dbdd17d965"
 dependencies = [
  "foreign-types-macros",
- "foreign-types-shared 0.3.1",
+ "foreign-types-shared",
 ]
 
 [[package]]
@@ -1835,21 +1824,15 @@ dependencies = [
 
 [[package]]
 name = "foreign-types-shared"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
-
-[[package]]
-name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -2461,9 +2444,9 @@ dependencies = [
 
 [[package]]
 name = "h2"
-version = "0.4.12"
+version = "0.4.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3c0b69cfcb4e1b9f1bf2f53f95f766e4661169728ec61cd3fe5a0166f2d1386"
+checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -2583,13 +2566,14 @@ dependencies = [
 
 [[package]]
 name = "hiwave-app"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "block",
  "cocoa 0.25.0",
  "dirs",
  "hiwave-analytics",
  "hiwave-core",
+ "hiwave-profile",
  "hiwave-shell",
  "hiwave-shield",
  "hiwave-shield-intercept",
@@ -2616,12 +2600,11 @@ dependencies = [
  "url",
  "urlencoding",
  "wgpu 24.0.5",
- "wry",
 ]
 
 [[package]]
 name = "hiwave-core"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "log",
@@ -2646,7 +2629,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-profile"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "aes-gcm",
  "rand 0.8.5",
@@ -2660,7 +2643,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-shell"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "fuzzy-matcher",
  "hiwave-core",
@@ -2672,19 +2655,20 @@ dependencies = [
 
 [[package]]
 name = "hiwave-shield"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "adblock",
  "dirs",
  "hiwave-core",
  "log",
+ "psl",
  "reqwest",
  "url",
 ]
 
 [[package]]
 name = "hiwave-shield-intercept"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "dirs",
  "hiwave-shield",
@@ -2697,7 +2681,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-smoke"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "raw-window-handle",
  "rustkit-compositor",
@@ -2714,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-vault"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -3457,7 +3441,7 @@ dependencies = [
  "bitflags 2.13.2",
  "block",
  "core-graphics-types 0.1.3",
- "foreign-types 0.5.0",
+ "foreign-types",
  "log",
  "objc",
  "paste",
@@ -3472,7 +3456,7 @@ dependencies = [
  "bitflags 2.13.2",
  "block",
  "core-graphics-types 0.1.3",
- "foreign-types 0.5.0",
+ "foreign-types",
  "log",
  "objc",
  "paste",
@@ -3582,23 +3566,6 @@ dependencies = [
  "termcolor",
  "thiserror 2.0.21",
  "unicode-xid",
-]
-
-[[package]]
-name = "native-tls"
-version = "0.2.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "465500e14ea162429d264d44189adc38b199b62b1c21eea9f69e4b73cb03bbf2"
-dependencies = [
- "libc",
- "log",
- "openssl",
- "openssl-probe",
- "openssl-sys",
- "schannel",
- "security-framework",
- "security-framework-sys",
- "tempfile",
 ]
 
 [[package]]
@@ -4153,47 +4120,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
-name = "openssl"
-version = "0.10.81"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77823a27f0babb03091cb9ed9ef80af3b39dbc82f97e8fa530374b7dafd87a45"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "foreign-types 0.3.2",
- "libc",
- "openssl-macros",
- "openssl-sys",
-]
-
-[[package]]
-name = "openssl-macros"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.113",
-]
-
-[[package]]
 name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
-
-[[package]]
-name = "openssl-sys"
-version = "0.9.117"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b47e7e6bb2c38cd930d25a23b40fa52e068c10e85f3e03a7f5ba5aaca5713695"
-dependencies = [
- "cc",
- "libc",
- "pkg-config",
- "vcpkg",
-]
 
 [[package]]
 name = "option-ext"
@@ -5404,9 +5334,11 @@ dependencies = [
 
 [[package]]
 name = "rustkit-common"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "backtrace",
+ "base64",
+ "sha2",
  "sys-locale",
  "thiserror 1.0.69",
  "tokio",
@@ -5469,6 +5401,7 @@ dependencies = [
  "rand 0.8.5",
  "rustkit-html",
  "rustkit-image",
+ "serde_json",
  "string_cache",
  "thiserror 1.0.69",
  "tracing",
@@ -5497,12 +5430,14 @@ dependencies = [
  "rustkit-dom",
  "rustkit-flight",
  "rustkit-http",
+ "rustkit-idb",
  "rustkit-image",
  "rustkit-js",
  "rustkit-layout",
  "rustkit-media",
  "rustkit-net",
  "rustkit-renderer",
+ "rustkit-storage",
  "rustkit-svg",
  "rustkit-viewhost",
  "serde",
@@ -5542,7 +5477,6 @@ dependencies = [
  "h2",
  "http",
  "httpdate",
- "native-tls",
  "psl",
  "rustkit-common",
  "rustls",
@@ -5550,7 +5484,6 @@ dependencies = [
  "ruzstd",
  "thiserror 1.0.69",
  "tokio",
- "tokio-native-tls",
  "tokio-rustls",
  "tracing",
  "url",
@@ -5561,9 +5494,12 @@ name = "rustkit-idb"
 version = "0.1.0"
 dependencies = [
  "hashbrown 0.14.5",
+ "rusqlite",
  "rustkit-common",
+ "rustkit-storage",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -5614,7 +5550,7 @@ dependencies = [
  "core-graphics 0.23.2",
  "core-text",
  "foldhash 0.2.0",
- "foreign-types-shared 0.3.1",
+ "foreign-types-shared",
  "rustc-hash 2.1.3",
  "rustkit-css",
  "rustkit-dom",
@@ -5701,6 +5637,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustkit-storage"
+version = "0.1.0"
+dependencies = [
+ "psl",
+ "rusqlite",
+ "tempfile",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "rustkit-svg"
 version = "0.1.0"
 dependencies = [
@@ -5755,7 +5702,7 @@ dependencies = [
  "core-foundation 0.9.4",
  "core-graphics 0.23.2",
  "core-text",
- "foreign-types-shared 0.3.1",
+ "foreign-types-shared",
  "freetype-rs",
  "thiserror 1.0.69",
  "tracing-subscriber",
@@ -5818,9 +5765,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.35"
+version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "533f54bc6a7d4f647e46ad909549eda97bf5afc1585190ef692b4286b198bd8f"
+checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -5856,9 +5803,9 @@ dependencies = [
 
 [[package]]
 name = "rustls-webpki"
-version = "0.103.8"
+version = "0.103.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ffdfa2f5286e2247234e03f680868ac2815974dc39e00ea15adc445d0aafe52"
+checksum = "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281"
 dependencies = [
  "aws-lc-rs",
  "ring",
@@ -6010,9 +5957,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa 1.0.18",
  "memchr",
@@ -6080,11 +6027,21 @@ name = "sg-engine"
 version = "0.1.0"
 dependencies = [
  "rustkit-js",
+ "serde_json",
+ "sg-engine-api",
 ]
+
+[[package]]
+name = "sg-engine-api"
+version = "0.1.0"
 
 [[package]]
 name = "sg-heap"
 version = "0.1.0"
+dependencies = [
+ "sg-bench",
+ "sg-value",
+]
 
 [[package]]
 name = "sg-object"
@@ -6759,16 +6716,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tokio-native-tls"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbae76ab933c85776efabc971569dd6119c580d8f5d448769dec1764bf796ef2"
-dependencies = [
- "native-tls",
- "tokio",
-]
-
-[[package]]
 name = "tokio-rustls"
 version = "0.26.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7075,14 +7022,15 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "url"
-version = "2.5.7"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08bc136a29a3d1758e07a9cca267be308aeebf5cfd5a10f3f67ab2097683ef5b"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]
@@ -7424,9 +7372,9 @@ dependencies = [
 
 [[package]]
 name = "webpki-roots"
-version = "1.0.5"
+version = "1.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12bed680863276c63889429bfd6cab3b99943659923822de1c8a39c49e4d722c"
+checksum = "1c1c8e20c8a38fc7d65abfe74eb7280e4aa667e8eec8bc84996d2874810748d9"
 dependencies = [
  "rustls-pki-types",
 ]

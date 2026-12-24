@@ -37,35 +37,21 @@ pub(crate) fn current() -> Option<Arc<PropertyRegistry>> {
 }
 
 /// Installs a build's registry until dropped (and puts back what was).
-pub(crate) struct RegistryScope(Option<Arc<PropertyRegistry>>);
+pub(crate) struct RegistryScope(#[allow(dead_code)] crate::tls_guard::TlsRefCellGuard<Option<Arc<PropertyRegistry>>>);
 
 impl RegistryScope {
     pub(crate) fn install(registry: Option<Arc<PropertyRegistry>>) -> Self {
-        RegistryScope(REGISTRY.with(|r| r.replace(registry)))
-    }
-}
-
-impl Drop for RegistryScope {
-    fn drop(&mut self) {
-        let prev = self.0.take();
-        REGISTRY.with(|r| *r.borrow_mut() = prev);
+        Self(crate::tls_guard::TlsRefCellGuard::replace(&REGISTRY, registry))
     }
 }
 
 /// An element's animated registered values, over its cascade, until
 /// dropped.
-pub(crate) struct OverrideScope(Option<HashMap<String, String>>);
+pub(crate) struct OverrideScope(#[allow(dead_code)] crate::tls_guard::TlsRefCellGuard<Option<HashMap<String, String>>>);
 
 impl OverrideScope {
     pub(crate) fn install(values: HashMap<String, String>) -> Self {
-        OverrideScope(OVERRIDE.with(|o| o.replace(Some(values))))
-    }
-}
-
-impl Drop for OverrideScope {
-    fn drop(&mut self) {
-        let prev = self.0.take();
-        OVERRIDE.with(|o| *o.borrow_mut() = prev);
+        Self(crate::tls_guard::TlsRefCellGuard::replace(&OVERRIDE, Some(values)))
     }
 }
 

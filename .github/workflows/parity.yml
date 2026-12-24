@@ -2,14 +2,12 @@ name: Parity Gate
 
 on:
   pull_request:
+    # DRAFT-CI: ready_for_review starts the full run a draft did not get; the other three are the defaults.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [master, main]
-  # Batch-level CI (owner 2026-11-13): the heavy macOS suites run once per
-  # batch PR (head branch batch/NN -> develop), not on every PR push; merging
-  # the batch PR lands every member PR at once (GitHub marks each merged).
-  # workflow_dispatch on a batch branch still works as a manual fallback. PRs keep the cheap checks (selector-key, script-guards,
-  # f1-test-compile) plus baseline-audit. Since TEST-CADENCE (2026-12-17) a batch PR runs only js-suites and
-  # vendored-suites (Linux) on top of those; the macOS suites and the swarm run in the batch gate and the nightly.
+    # TIP-REPORT (2026-12-21): PRs take only the cheap checks plus the Aftermath smoke (`aftermath-smoke`);
+    # the heavy jobs below report on develop's tip after each landing (docs/GATES.md, Tip report).
+    branches: [master, main, develop]
   workflow_dispatch:
   schedule:
     # 11:00 UTC (06:00 EST), not 09:00: the scheduled jobs run on the
@@ -18,14 +16,11 @@ on:
     # gate job). CI must not share the machine with a timed run.
     - cron: "0 11 * * *"
 
-# A new push to a PR supersedes the run for its previous head, so cancel it
-# instead of finishing the macOS jobs for a commit nobody will merge.
-# Only pull_request runs share a group (parity-pr-<number>); push to
-# master/main and the daily schedule get parity-<run_id>, a group of one,
-# and cancel-in-progress is false for them, so they are never cancelled.
-# (T42; syntax per GitHub's workflow-syntax docs, `concurrency` section.)
+# A new push to a PR cancels the run for its previous head (T42). Develop tips share one group with
+# cancel-in-progress false: a running tip report finishes, and GitHub keeps only the newest pending one,
+# so every period gets a report and superseded queued tips are skipped. Everything else is a group of one.
 concurrency:
-  group: parity-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: parity-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/develop') && 'develop-tip' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -39,6 +34,22 @@ env:
   # (2026-12-04; scripts/tests/test_batch_macos_runner_routing.py checks it).
 
 jobs:
+
+  # DRAFT-CI (2026-12-21): a draft PR skips f1-test-compile, script-guards, selector-key and Baseline Audit: a ready PR
+  # needs those hosted runners.
+  # GitHub counts a skipped job as passed, so this job fails the draft's run: it can never stand for a checked PR.
+  # Marking the PR ready starts a new run, where this job is skipped and the real ones run.
+  draft-not-checked:
+    name: "draft: checks not run"
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Expected on a draft. Mark the PR ready to run the compile and the script guards
+        run: |
+          echo "::error::Draft PR: the compile, the guards and the audits did not run. They start when it is marked ready."
+          exit 1
+
 
   # ---------------------------------------------------------------------------
   # Runner routing (the AFTERMATH_RUNNER switch), added 2026-12-02; since
@@ -59,6 +70,8 @@ jobs:
   #      without a PR: this is the rollback);
   #   2. the run is not a pull request, or it is one whose head repository is
   #      this repository (never a fork).
+  # f1-test-compile has a switch of its own, AFTERMATH_COMPILE (2026-12-21), with the same condition 2: it can move
+  # to the self-hosted runner without the heavy suites. AFTERMATH_RUNNER does not move it.
   # Which of the routed jobs run on a given event is still decided by each
   # job's own `if` (four run on batch PRs only, batch-level CI).
   #
@@ -96,7 +109,9 @@ jobs:
   # whole before the build when it holds more than 80 GB, when all the
   # $HOME/ci-target-* directories together hold more than 200 GB, or when the
   # volume has under 150 GB free. It never deletes another runner's directory.
-  # A wipe costs the next job on that runner one cold build.
+  # A wipe costs the next job on that runner one cold build. The same script
+  # sets CARGO_BUILD_JOBS=4 for the job: the runners share the machine with the
+  # gate's lanes. GitHub's runners keep cargo's default.
   #
   # The self-hosted runner's rustup is Homebrew's. dtolnay/rust-toolchain sees
   # rustup on PATH, skips its own install and the PATH line that goes with it,
@@ -119,7 +134,10 @@ jobs:
   # conflict markers, and the lib build alone is blind to it. --no-run
   # compiles every test target without executing the suite.
   f1-test-compile:
-    runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
+    # TIP-REPORT: not on develop pushes, where develop-compile.yml already compiles every landing.
+    # DRAFT-CI: nor on drafts (see draft-not-checked).
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/develop') && !github.event.pull_request.draft
+    runs-on: ${{ (vars.AFTERMATH_COMPILE == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     # 45, not 25: successful runs took 9-22 min over the last 30 (cold caches,
     # loaded runners) and #1554's head was killed at 25 while compiling (2026-12-01).
     timeout-minutes: 45
@@ -170,7 +188,7 @@ jobs:
   # summary, including did-not-run.
   unit-suites:
     # TEST-CADENCE (2026-12-17): off batch PRs; the batch gate runs these crates' suites on the same tree.
-    if: github.event_name != 'pull_request'  # push to master/main, schedule, dispatch
+    if: github.event_name != 'pull_request'  # develop tip, master/main, schedule, dispatch
     runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
@@ -238,7 +256,7 @@ jobs:
   # On ubuntu-latest: these are pure-Rust crates with no platform code, and Linux
   # minutes cost a fraction of macOS ones.
   vendored-suites:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
+    if: github.event_name != 'pull_request'  # TIP-REPORT: develop tip, master/main, schedule, dispatch
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -302,7 +320,7 @@ jobs:
   # was compiled on PRs but never executed. Same did-not-run guard as F2.
   render-suites:
     # TEST-CADENCE (2026-12-17): off batch PRs; the batch gate runs these crates' suites on the same tree.
-    if: github.event_name != 'pull_request'  # push to master/main, schedule, dispatch
+    if: github.event_name != 'pull_request'  # develop tip, master/main, schedule, dispatch
     runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
@@ -365,7 +383,7 @@ jobs:
   # Binary crate: `cargo test -p parity-capture` (no --lib).
   capture-suites:
     # TEST-CADENCE (2026-12-17): off batch PRs; the batch gate runs these crates' suites on the same tree.
-    if: github.event_name != 'pull_request'  # push to master/main, schedule, dispatch
+    if: github.event_name != 'pull_request'  # develop tip, master/main, schedule, dispatch
     runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
@@ -432,7 +450,7 @@ jobs:
   # macOS code; the one host-dependent test (navigator.platform) expects each
   # OS's own value.
   js-suites:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
+    if: github.event_name != 'pull_request'  # TIP-REPORT: develop tip, master/main, schedule, dispatch
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -490,7 +508,8 @@ jobs:
     # and its output is DOM structure — tag, class, id, nth-of-type — with no
     # dependence on font stack or rasterizer, so it cannot red-lock on a
     # platform difference. If it does go red on macOS that is a real finding.
-    if: github.event_name != 'push'
+    # DRAFT-CI: not on drafts (see draft-not-checked).
+    if: github.event_name != 'push' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -528,7 +547,7 @@ jobs:
         run: node tools/parity_oracle/verify_selector_key.mjs
 
   # ===========================================================================
-  # Instrument guards (~1m). No Rust, no swarm, no captures.
+  # Instrument guards, in 4 shards of about 2-3 min each. No Rust, no swarm, no captures.
   # ===========================================================================
   script-guards:
     # Every gate in this campaign is held up by a mutation-checked guard in
@@ -537,11 +556,23 @@ jobs:
     # that no longer runs is worse than the decoration this campaign keeps
     # warning about: it reads as protection on a file nobody is checking.
     #
-    # Blocking, and cheap enough to be: the whole suite is pure Python over
-    # committed fixtures and finishes in about a minute.
-    if: github.event_name != 'push'
+    # Blocking. The suite is pure Python over committed fixtures. It once
+    # finished in about a minute; by December 2026 one runner took 9.6 min at
+    # p90 (each file runs twice: `python3 <file>`, ~300 s, then pytest,
+    # ~230 s) and runs died at the old 10-minute timeout with no test failing
+    # (#1986 run 50501611748, #2051 run 50499043321). SCRIPT-GUARDS-SHARDS:
+    # the files are dealt to 4 shards by scripts/maint/guard_shards.py
+    # (measured weights, slowest first), so each shard runs about a quarter.
+    # timeout-minutes 20 is 2x the unsharded p90, so even a shard that grew to
+    # the whole suite's time would finish (scripts/tests/test_script_guard_shards.py).
+    # DRAFT-CI: not on drafts (see draft-not-checked).
+    if: github.event_name != 'push' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -583,11 +614,18 @@ jobs:
           # Globbed rather than listed: a new guard file joins CI by existing,
           # so a night that adds one cannot forget to register it here.
           shopt -s nullglob
-          files=(scripts/tests/test_*.py)
-          if [ ${#files[@]} -eq 0 ]; then
+          all=(scripts/tests/test_*.py)
+          if [ ${#all[@]} -eq 0 ]; then
             echo "No guard files matched. This is not a pass — the suite moved."
             exit 1
           fi
+          # This shard's files (every file is in exactly one shard).
+          mapfile -t files < <(python3 scripts/maint/guard_shards.py ${{ matrix.shard }} 4 "${all[@]}")
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "Shard ${{ matrix.shard }} got no files. This is not a pass."
+            exit 1
+          fi
+          echo "shard ${{ matrix.shard }}: ${#files[@]} of ${#all[@]} files"
           failed=0
           for t in "${files[@]}"; do
             echo "::group::$t"
@@ -602,9 +640,31 @@ jobs:
         # helper named tests_gz, which pytest collects as a test and python3 never calls. Both runners
         # here, so CI sees what the gate will (rule 13: tools match). The python3 loop stays for the
         # files whose script mode does more than their test functions (test_stress_tool.py).
-        run: python3 -m pytest -q -p no:cacheprovider scripts/tests
+        # The same shard's files as the loop above.
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mapfile -t files < <(python3 scripts/maint/guard_shards.py ${{ matrix.shard }} 4 scripts/tests/test_*.py)
+          python3 -m pytest -q -p no:cacheprovider "${files[@]}"
+
+      - name: Big files and functions may grow only a little
+        # FILE-SIZES (docs/GATES.md). Only PRs opened after the check landed; a batch/ PR's members were checked on
+        # their own. The body is read now, not from the event, so an exception added later counts on a re-run.
+        if: >-
+          matrix.shard == 0 && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.event.pull_request.number >= 2210 && !startsWith(github.head_ref, 'batch/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          export PR_BODY
+          python3 scripts/maint/file_sizes.py check "$GITHUB_SHA^1" "$GITHUB_SHA"
 
       - name: Background fraction against its numpy reference
+        if: matrix.shard == 0
         # numpy only as a reference, in its own venv: the guard loop above runs
         # without it, so the scripts' numpy-free paths (realsite_board's and
         # scorer_v2's fallbacks) stay the ones CI exercises. This step compares
@@ -617,6 +677,7 @@ jobs:
           REALSITE_NUMPY_REFERENCE=1 "$RUNNER_TEMP/numpy-ref/bin/python" scripts/tests/test_realsite_background_fraction.py
 
       - name: Site A/B tool tests (need numpy)
+        if: matrix.shard == 0
         # tools/site_ab/ab.py imports numpy, so the guard loop above skips scripts/tests/test_site_ab_tool.py;
         # here it runs in the numpy venv, and SITE_AB_REQUIRE_NUMPY=1 makes a missing numpy a failure (rule 13).
         run: |
@@ -1015,7 +1076,7 @@ jobs:
   # Commit Gate: Quick sanity check on push to main
   # ===========================================================================
   commit-gate:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref != 'refs/heads/develop'  # master/main only (it holds the umbrella token)
     # Stays on GitHub's runners: this job holds the umbrella token (see the
     # routing note above).
     runs-on: macos-15

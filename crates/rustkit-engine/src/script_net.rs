@@ -331,38 +331,14 @@ pub(crate) type LiveFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 /// A script request that is out: its id and, in the end, its outcome.
 pub(crate) type LiveRequest = LiveFuture<(u64, NetDelivery)>;
 
-/// Whether live script requests run on the network runtime (T7). On
-/// unless `HIWAVE_NET_RUNTIME=0`, which selects the page-polled path of
-/// before, for bisects and the A/B.
-fn net_runtime_wanted() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| net_runtime_switch(std::env::var("HIWAVE_NET_RUNTIME").ok().as_deref()))
-}
+/// Number of `rustkit-net` worker threads for live script requests (T8).
+const NET_WORKERS: usize = 2;
 
-/// `HIWAVE_NET_RUNTIME`'s value read as the switch: off only for `0`,
-/// `off` or `false`; unset, empty and anything else are on.
-pub(crate) fn net_runtime_switch(value: Option<&str>) -> bool {
-    !matches!(value, Some("0" | "off" | "false"))
-}
-
-/// How many `rustkit-net` workers: `HIWAVE_NET_WORKERS`, 1 to 8, default 2.
-/// `1` is T7a's one current-thread runtime (D1), kept for the A/B.
-fn net_workers() -> usize {
-    static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| net_workers_switch(std::env::var("HIWAVE_NET_WORKERS").ok().as_deref()))
-}
-
-/// `HIWAVE_NET_WORKERS`'s value read as a worker count: a number from 1 to
-/// 8; unset, empty or anything else is 2.
-pub(crate) fn net_workers_switch(value: Option<&str>) -> usize {
-    value.and_then(|v| v.trim().parse().ok()).filter(|n| (1..=8).contains(n)).unwrap_or(2)
-}
-
-/// The process's network runtime (T7): `rustkit-net` workers (two by
-/// default, [`net_workers`]) that run live script requests, so their bytes
-/// are read and their response and failure records written while the page
-/// thread is busy. Built on first use. `None` when it is switched off or
-/// could not be built; the page then polls its requests itself, as before.
+/// The process's network runtime (T7): `NET_WORKERS` `rustkit-net` workers
+/// that run live script requests, so their bytes are read and their response
+/// and failure records written while the page thread is busy. Built on first
+/// use. `None` only when it could not be built (or forced off in unit tests);
+/// the page then polls its requests itself.
 /// It is never shut down: requests still out at process exit end
 /// unrecorded, with the ring that would have held their records.
 ///
@@ -381,18 +357,9 @@ fn net_runtime() -> Option<&'static tokio::runtime::Handle> {
     if PAGE_POLLED.with(std::cell::Cell::get) {
         return None;
     }
-    if !net_runtime_wanted() {
-        return None;
-    }
     NET.get_or_init(|| {
-        let workers = net_workers();
-        let mut builder = if workers == 1 {
-            tokio::runtime::Builder::new_current_thread()
-        } else {
-            let mut b = tokio::runtime::Builder::new_multi_thread();
-            b.worker_threads(workers).thread_name("rustkit-net");
-            b
-        };
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        builder.worker_threads(NET_WORKERS).thread_name("rustkit-net");
         let runtime = builder
             .enable_all()
             .build()
@@ -919,7 +886,7 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
     for (name, value) in &request.headers {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| "bad header name".to_string())?;
         let value = HeaderValue::from_str(value).map_err(|_| "bad header value".to_string())?;
-        headers.append(name, value);
+        headers.try_append(name, value).map_err(|_| "too many headers".to_string())?;
     }
 
     let body = match &request.body_b64 {
@@ -981,6 +948,7 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         destination,
         referrer,
         referrer_policy,
+        integrity: request.integrity.clone(),
     })
 }
 
@@ -1047,7 +1015,7 @@ pub(crate) async fn pump_modules(
         // Within the page's module cap, fetch the level concurrently.
         let room = MAX_MODULES_PER_PAGE.saturating_sub(*fetched);
         *fetched += urls.len().min(room);
-        let outcomes = futures::future::join_all(urls.iter().enumerate().map(|(i, url)| async move {
+        let outcomes = futures::future::join_all(urls.iter().enumerate().map(|(i, wanted)| async move {
             if i >= room {
                 return Err(format!("too many modules (limit {MAX_MODULES_PER_PAGE})"));
             }
@@ -1056,13 +1024,13 @@ pub(crate) async fn pump_modules(
             // Still out, it is awaited here: the one request, not a second.
             // A prefetch that ran out of its own (earlier) deadline is
             // fetched again under this one.
-            if let Some(module) = prefetched.and_then(|p| p.take(url)) {
+            if let Some(module) = prefetched.and_then(|p| p.take(wanted)) {
                 let answer = module.await;
                 if !crate::module_prefetch::is_deadline_error(&answer) {
                     return answer;
                 }
             }
-            fetch_module(policy, loader, url, document, deadline, inspector).await
+            fetch_module(policy, loader, &wanted.url, wanted.integrity.as_deref(), document, deadline, inspector).await
         }))
         .await;
 
@@ -1080,11 +1048,13 @@ pub(crate) async fn pump_modules(
 }
 
 /// One module through the policy's module entry point, as the page gets
-/// it: its source, or why there is none.
+/// it: its source, or why there is none. `integrity` is what the body must match, if anything.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn fetch_module(
     policy: &FetchPolicy,
     loader: &ResourceLoader,
     url: &str,
+    integrity: Option<&str>,
     document: &Url,
     deadline: tokio::time::Instant,
     inspector: &Arc<Inspector>,
@@ -1094,8 +1064,8 @@ pub(crate) async fn fetch_module(
         .begin_request(&parsed, "GET", ResourceType::Module, Some("script"))
         .map(|g| g.waits_on(&rustkit_net::policy::SlotWait::new()).deadline(deadline));
     let wait = guard.as_ref().and_then(|g| g.slot()).cloned();
-    let fetched =
-        tokio::time::timeout_at(deadline, policy.fetch_module_waited(loader, &parsed, document, wait.as_ref())).await;
+    let fetch = policy.fetch_module_waited(loader, &parsed, document, wait.as_ref(), integrity);
+    let fetched = tokio::time::timeout_at(deadline, fetch).await;
     inspector::answer_module(guard, &fetched);
     match fetched {
         Ok(Ok(module)) => Ok(rustkit_bindings::FetchedModule {
@@ -1113,35 +1083,36 @@ pub(crate) async fn fetch_module(
 /// Why a module fetch failed when its deadline passed.
 pub(crate) const MODULE_FETCH_TIMED_OUT: &str = "timed out";
 
-/// A module a dynamic `import()` asked for that is out: the URL as asked
+/// A module a dynamic `import()` asked for that is out: what was asked
 /// for and, in the end, its source or why there is none.
-pub(crate) type LiveModule = LiveFuture<(String, Result<rustkit_bindings::FetchedModule, String>)>;
+pub(crate) type LiveModule = LiveFuture<(rustkit_js::WantedModule, Result<rustkit_bindings::FetchedModule, String>)>;
 
-/// Start the modules `urls` for the live loop, as [`start_live`] starts a
+/// Start the modules `wanted` for the live loop, as [`start_live`] starts a
 /// script request: nothing runs until [`settle_live`] polls them, and no
 /// turn waits for one. Past the page's module cap (`fetched` counts what
 /// this document has started), a module fails at once.
 pub(crate) fn start_live_modules(
     policy: &Arc<FetchPolicy>,
     loader: &Arc<ResourceLoader>,
-    urls: Vec<String>,
+    wanted: Vec<rustkit_js::WantedModule>,
     document: &Url,
     deadline: tokio::time::Instant,
     fetched: &mut usize,
     inspector: &Arc<Inspector>,
 ) -> Vec<LiveModule> {
-    urls.into_iter()
-        .map(|url| -> LiveModule {
+    wanted.into_iter()
+        .map(|wanted| -> LiveModule {
             if *fetched >= MAX_MODULES_PER_PAGE {
                 let refused = Err(format!("too many modules (limit {MAX_MODULES_PER_PAGE})"));
-                return Box::pin(std::future::ready((url, refused)));
+                return Box::pin(std::future::ready((wanted, refused)));
             }
             *fetched += 1;
             let (policy, loader, document, inspector) =
                 (policy.clone(), loader.clone(), document.clone(), inspector.clone());
             Box::pin(async move {
-                let outcome = fetch_module(&policy, &loader, &url, &document, deadline, &inspector).await;
-                (url, outcome)
+                let integrity = wanted.integrity.as_deref();
+                let outcome = fetch_module(&policy, &loader, &wanted.url, integrity, &document, deadline, &inspector).await;
+                (wanted, outcome)
             })
         })
         .collect()
@@ -1340,6 +1311,16 @@ impl FetchCancel {
     }
 }
 
+/// The body is not what the element's `integrity` allows: a network error to the page.
+fn integrity_refused() -> FetchedInserted {
+    FetchedInserted::Transport {
+        stage: FailureStage::Policy,
+        inspector_reason: inspector::INTEGRITY_REFUSED,
+        detail: inspector::INTEGRITY_REFUSED.into(),
+        blocked_by: None,
+    }
+}
+
 fn cancelled_fetch() -> FetchedInserted {
     FetchedInserted::Transport {
         stage: FailureStage::Cancelled,
@@ -1408,6 +1389,8 @@ struct FetchJob {
     wait: Option<rustkit_net::policy::SlotWait>,
     /// `crossorigin`: the response must pass the CORS check (SCRIPT-CROSSORIGIN-MODE).
     cors: Option<rustkit_net::CredentialsMode>,
+    /// The element's `integrity`: what the body must match.
+    integrity: Option<String>,
 }
 
 impl InsertedScripts {
@@ -1689,7 +1672,7 @@ fn enqueue_inserted(
     {
         let mut board = lock_board(&scripts.board);
         let mut blob_texts = blob_texts.into_iter();
-        for rustkit_bindings::InsertedScript { node, url, in_order, inserted_by, inserted_at, crossorigin } in queued {
+        for rustkit_bindings::InsertedScript { node, url, in_order, inserted_by, inserted_at, crossorigin, integrity } in queued {
             let blob = blob_texts.next().flatten();
             let queued = taken_at.saturating_duration_since(inserted_at);
             if let Some(at) = inserted_by {
@@ -1737,7 +1720,7 @@ fn enqueue_inserted(
                 inspector: Arc::clone(inspector),
             });
             if let Some(text) = blob {
-                blobs.push((id, nav_id, text));
+                blobs.push((id, nav_id, text, integrity));
                 continue;
             }
             started.push(FetchJob {
@@ -1749,11 +1732,14 @@ fn enqueue_inserted(
                 cancel,
                 wait,
                 cors,
+                integrity,
             });
         }
     }
-    for (id, nav_id, text) in blobs {
+    for (id, nav_id, text, integrity) in blobs {
+        let allowed = |text: &String| rustkit_net::integrity::check(integrity.as_deref(), text.as_bytes(), true).is_ok();
         let fetched = match text {
+            Some(text) if !allowed(&text) => integrity_refused(),
             Some(text) => FetchedInserted::Source(InsertedSource {
                 text,
                 served: None,
@@ -1849,7 +1835,7 @@ async fn run_fetch_job(job: FetchJob) {
         log_request(job.request.method.as_str(), job.request.url.as_str(), "-", "cancelled");
         return;
     }
-    let fetched = fetch_inserted(&job.loader, job.request, &job.cancel, job.cors).await;
+    let fetched = fetch_inserted(&job.loader, job.request, &job.cancel, job.cors, job.integrity.as_deref()).await;
     if store_inserted_result(&job.board, job.job_id, job.nav_id, fetched) {
         poke_live_turn();
     }
@@ -1890,6 +1876,7 @@ async fn fetch_inserted(
     request: Request,
     cancel: &FetchCancel,
     cors: Option<rustkit_net::CredentialsMode>,
+    integrity: Option<&str>,
 ) -> FetchedInserted {
     if cancel.is_cancelled() {
         return cancelled_fetch();
@@ -1942,11 +1929,12 @@ async fn fetch_inserted(
         encoded_size: response.encoded_body_size,
         from_cache: response.from_cache,
     };
+    let eligible = crate::script_cors::integrity_eligible(document.as_ref(), &response, cors.is_some());
     let served = (response.redirect_chain.iter().map(|(url, _)| url.clone()).collect::<Vec<_>>(), response.url.clone());
     let text = tokio::select! {
         biased;
         _ = cancel.cancelled() => return cancelled_fetch(),
-        text = tokio::time::timeout_at(deadline, response.text()) => text,
+        text = tokio::time::timeout_at(deadline, response.text_with_integrity(integrity, eligible)) => text,
     };
     match text {
         Ok(Ok(text)) => FetchedInserted::Source(InsertedSource {
@@ -1958,6 +1946,7 @@ async fn fetch_inserted(
             encoded_size: http.encoded_size,
             from_cache: http.from_cache,
         }),
+        Ok(Err(rustkit_net::NetError::Integrity(_))) => integrity_refused(),
         Ok(Err(e)) => FetchedInserted::Transport {
             stage: FailureStage::Decode,
             inspector_reason: "body is not UTF-8",
@@ -2179,5 +2168,27 @@ fn finish_inserted_guard(guard: Option<crate::inspector::RequestGuard>, fetched:
         FetchedInserted::Transport { stage, inspector_reason, blocked_by, .. } => {
             guard.blocked_by(blocked_by.as_ref()).fail(*stage, inspector_reason)
         }
+    }
+}
+
+#[cfg(test)]
+mod request_header_tests {
+    use super::*;
+
+    fn with_headers(count: usize) -> Result<ScriptRequest, String> {
+        let request: NetRequest = serde_json::from_value(serde_json::json!({
+            "id": 1, "method": "GET", "url": "https://a.test/", "body_b64": null, "mode": "cors",
+            "credentials": "omit", "redirect": "follow", "destination": "fetch",
+            "headers": (0..count).map(|n| (format!("x-{n}"), "1")).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        script_request(&request)
+    }
+
+    /// The policy has a limit of its own on what a request may carry; this is the one of the map.
+    #[test]
+    fn a_script_request_with_too_many_headers_is_refused() {
+        assert_eq!(with_headers(100).ok().map(|r| r.headers.len()), Some(100));
+        assert_eq!(with_headers(30_000).err().as_deref(), Some("too many headers"));
     }
 }

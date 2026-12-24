@@ -20,7 +20,7 @@
 # Rules, checked every 5 s before a job starts (a running job is never stopped):
 #   - at most AFTERMATH_LANES jobs at once (default 3);
 #   - none starts while a timed run holds or waits for the machine (gate.busy / gate.handed in the sharing dir,
-#     see gate_busy.sh): the lanes drain so the timed run gets its quiet window;
+#     see gate_busy.sh), or while an exclusive real window holds gate.smoke (smoke.py, SMOKE_WINDOW_EXCLUSIVE=1): the lanes drain;
 #   - none starts while the serial runner runs a batch gate (a job named AFTERMATH_LANES_GATE_JOBS, default a-gate*;
 #     LANE-YIELDS-TO-GATE 2026-12-18: lane job orc-1 overlapped gate 256's headless step, the load went to 8 and a
 #     byte-cap test failed). gate.busy does not cover it: a gate holds it only for its timed stages, not its crate
@@ -33,18 +33,30 @@
 #     check, sgNNN, so holding it stalled both). The gate's job writes the names of the lane jobs it waits on, one bare
 #     name per line (whitespace around it is ignored), into $GATE_QUEUE_DIR/lanes/gate-waits/<its job name> (e.g. lanes/gate-waits/a-gate258 holding sg258).
 #     Only those jobs start, and only while that gate is the one running; every other lane job still waits;
+#   - a running smoke's shards go before every other job (next_job);
+#   - none starts while less than DISK_BUILD_MIN_GB is free (limits.env; a smoke's shard: DISK_SHARD_MIN_GB): it keeps its
+#     place in the queue instead of starting and giving up;
+#   - none starts less than LANES_START_GAP_S after the last one, and no full check (smk-pr*, a group's smk-g*) while LANES_FULL_CHECKS_MAX of
+#     them run: other jobs go past it then. A running smoke's shards are free of both (limits.env);
+#   - none starts while a serial job that needs a quiet machine waits or runs (quiet.sh, through gate.smoke);
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
 #
-# Start it on Aftermath with: nohup bash scripts/gate/aftermath_lanes.sh >/dev/null 2>&1 &
+# When a job ends the runner trims the target it used (*.o files, old test binaries). The hourly sweep (cleanup.py sweep)
+# deletes a target idle for DISK_TARGET_IDLE_MIN that no queued, running or parked job names. To keep one longer:
+# echo "2026-12-22T09:00 why" > <target>/KEEP (12 h at most). AFTERMATH_LANES_CLEANUP=0 turns the trim off.
+#
+# Started by launchd at login and again whenever it ends (install_lanes.sh); a second one refuses to start.
 # Stop it with: kill <pid> (from lanes.log); running jobs finish on their own. Each running job has
-# running/<name>.pid ("<slot> <pid>"): a restarted runner keeps that slot busy while the job lives, then
-# writes "EXIT unknown" (it cannot collect the exit code of a job it did not start) and moves the .cmd to done/.
+# running/<name>.pid ("<slot> <pid>"): a restarted runner keeps that slot busy while the job lives, then takes its exit
+# code from running/<name>.rc (lane_job.sh). A job the machine's restart ended, a crash or an ordinary one, is queued again, once,
+# unless its script has a line "# no-rerun".
 set -u
 export GATE_STATE_DIR="${GATE_STATE_DIR:-$HOME/repos/gate-state}"
 export GATE_QUEUE_DIR="${GATE_QUEUE_DIR:-$GATE_STATE_DIR/queue}"
 export GATE_ARTIFACT_DIR="${GATE_ARTIFACT_DIR:-$GATE_STATE_DIR/artifacts}"
+export STRESS_SUITES="${STRESS_SUITES:-$GATE_STATE_DIR/stress-suites}"   # tools/stress: no default of its own
 Q="$GATE_QUEUE_DIR/lanes"; R="$Q/running"; D="$GATE_QUEUE_DIR/done"; L="$Q/lanes.log"
 N=${AFTERMATH_LANES:-3}; LOAD_MAX=${AFTERMATH_LANES_LOAD:-12}
 SHARE=${GATE_BUSY_DIR:-/Users/Shared/hiwave-ci}
@@ -62,9 +74,17 @@ ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $
 # overrides the default.
 export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
 
-timed_holds() {   # 0 if a live timed run holds or waits for the machine
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export_limits() {   # the shared limits (limits.env) into every job's environment, read again at every look; a complaint is logged once
+  local kv err
+  for kv in $(python3 "$HERE/limits.py" 2>"$Q/limits.err"); do export "${kv?}"; done
+  err=$(cat "$Q/limits.err" 2>/dev/null)
+  [ "$err" = "${LIMITS_SAID:-}" ] || { [ -z "$err" ] || log "$err"; LIMITS_SAID=$err; }
+}
+
+timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)
   local m p
-  for m in busy handed; do
+  for m in busy handed smoke; do
     p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$SHARE/gate.$m" 2>/dev/null)
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
   done
@@ -132,9 +152,13 @@ ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit 
 
 finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
   local s=$1 rc=$2 n=${NAME_OF[$1]}
+  rm -f "$R/$n.rc" "$R/$n.cut" "$R/$n.requeued"
+  local began; began=$(date -r "$R/$n.pid" +%s 2>/dev/null || date +%s)
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
   mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
   log "done $n slot $s rc=$rc"
+  # Whatever its result: trim the build folder it used (cleanup.py; its log is $GATE_STATE_DIR/cleanup.log). In the background: the slot is free for the next job at once.
+  [ "${AFTERMATH_LANES_CLEANUP:-1}" = 1 ] && nice -n 10 python3 "$HERE/cleanup.py" job "$n" "$began" >/dev/null 2>>"$L" &
   unset "PID_OF[$s]" "NAME_OF[$s]" "ADOPTED[$s]"
 }
 
@@ -142,21 +166,55 @@ reap() {
   local s p rc
   for s in "${!PID_OF[@]}"; do
     p=${PID_OF[$s]}
-    if ! kill -0 "$p" 2>/dev/null; then
-      if [ -n "${ADOPTED[$s]:-}" ]; then rc=unknown; else wait "$p"; rc=$?; fi
+    # An adopted job is over when its exit code is there: its pid may be another process's by now.
+    if ! kill -0 "$p" 2>/dev/null || { [ -n "${ADOPTED[$s]:-}" ] && [ -e "$R/${NAME_OF[$s]}.rc" ]; }; then
+      # Told to stop just now: if that is a shutdown, this runner is next, and the job stays here for the one after the restart.
+      cut_short "${NAME_OF[$s]}" && ! is_shard "${NAME_OF[$s]}" &&
+        [ $(($(date +%s) - $(date -r "$R/${NAME_OF[$s]}.rc" +%s))) -lt "${AFTERMATH_LANES_CUT_WAIT_S:-20}" ] && continue
+      if [ -n "${ADOPTED[$s]:-}" ]; then rc=$(left_rc "${NAME_OF[$s]}"); else wait "$p"; rc=$?; fi
       finish "$s" "$rc"
     fi
   done
 }
 
+left_rc() {   # name: the exit code lane_job.sh left, or "unknown"
+  local rc; rc=$(cat "$R/$1.rc" 2>/dev/null)
+  case $rc in ''|*[!0-9]*) echo unknown ;; *) echo "$rc" ;; esac
+}
+
+cut_short() { [ -e "$R/$1.cut" ] && [ -e "$R/$1.rc" ] && [ "$(left_rc "$1")" != 0 ]; }   # name: it got a SIGTERM and did not end well
+
+boot_s() { sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p'; }
+
+runs_job() { ps -ww -o command= -p "$1" 2>/dev/null | grep -qF "/$2.cmd"; }   # pid name: that pid is that job, whatever the clock says
+
+# May this job run twice? Not a shard (its smoke is gone), not one that was requeued before, not one that says no: a job
+# that posts, pushes, tags or deletes outside its own folder puts "# no-rerun" on a line of its own.
+may_requeue() { ! is_shard "$1" && [ -e "$R/$1.cmd" ] && [ ! -e "$R/$1.requeued" ] && ! grep -qE '^# no-rerun' "$R/$1.cmd"; }
+
+requeue() {   # name: a job the machine's restart ended runs again from the start, once, in its old place in the queue
+  log "requeued $1: the machine restarted while it ran"
+  mv -f "$D/$1.log" "$D/$1.before-restart.log" 2>/dev/null
+  : > "$R/$1.requeued"
+  rm -f "$R/$1.pid" "$R/$1.rc" "$R/$1.cut"; mv -f "$R/$1.cmd" "$Q/$1.cmd"
+}
+
 adopt() {   # after a restart: keep the slot of a job an earlier runner started, or close it out if it is gone
-  local f n s p
+  local f n s p boot; boot=$(boot_s)
   for f in "$R"/*.pid; do
     [ -e "$f" ] || continue
     n=$(basename "$f" .pid); read -r s p < "$f"
     case "$s$p" in ''|*[!0-9]*) log "bad pid file $f"; continue ;; esac
+    if [ -n "$boot" ] && [ "$(date -r "$f" +%s)" -lt "$boot" ] && { [ ! -e "$R/$n.rc" ] || cut_short "$n"; } && ! runs_job "$p" "$n"; then
+      # Started before this boot and not alive as itself (kern.boottime moves when the clock is set): the pid means nothing.
+      if may_requeue "$n"; then requeue "$n"; continue; fi
+      PID_OF[$s]=$p; NAME_OF[$s]=$n; ADOPTED[$s]=1
+      if [ -e "$R/$n.rc" ]; then finish "$s" "$(left_rc "$n")"; else finish "$s" "unknown (the machine restarted while it ran)"; fi
+      continue
+    fi
     PID_OF[$s]=$p; NAME_OF[$s]=$n
-    if kill -0 "$p" 2>/dev/null; then ADOPTED[$s]=1; log "adopted $n slot $s pid $p (started by an earlier runner)"
+    if [ ! -e "$R/$n.rc" ] && kill -0 "$p" 2>/dev/null; then ADOPTED[$s]=1; log "adopted $n slot $s pid $p (started by an earlier runner)"
+    elif [ -e "$R/$n.rc" ]; then ADOPTED[$s]=1; finish "$s" "$(left_rc "$n")"
     else ADOPTED[$s]=1; finish "$s" "unknown (the runner stopped while it ran)"; fi
   done
   for f in "$R"/*.cmd; do   # a .cmd with no pid file: started by a runner older than pid files; say so, leave it
@@ -165,21 +223,57 @@ adopt() {   # after a restart: keep the slot of a job an earlier runner started,
   done
 }
 
+# A running smoke waits for its shards and holds a lane meanwhile: they go before every other job (they are always the
+# newest, and waited behind 50 others on 2026-12-22). smoke.py shard_name.
+SHARD_RE='^smoke(g[0-9]+[a-z]?|[0-9]+)-[0-9a-f]+-[0-9a-f]+-.+-s[0-9]+$'
+is_shard() { [[ $1 =~ $SHARD_RE ]]; }
+is_full() { [[ $1 =~ ^smk-(pr[0-9]+|g[0-9]+[a-z]?)- ]]; }   # a full check: its build and suites (smoke_poll.py job_name, group.py); its window is a serial job
+full_high() {   # as many full checks run as may
+  local n k=0
+  for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do is_full "$n" && k=$((k + 1)); done
+  [ "$k" -ge "${LANES_FULL_CHECKS_MAX:-3}" ]
+}
+just_started() {   # the last job (shards apart) started a moment ago; a file, so a restarted runner knows it too
+  local t; t=$(date -r "$Q/last-start" +%s 2>/dev/null) || return 1
+  [ $(($(date +%s) - t)) -lt "${LANES_START_GAP_S:-90}" ]
+}
+next_job() {   # the oldest queued shard, else the oldest job that may run beside what runs
+  local f first="" full=""
+  full_high && full=1
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    is_shard "$(basename "$f" .cmd)" && { echo "$f"; return 0; }
+    [ -n "$full" ] && is_full "$(basename "$f" .cmd)" && continue
+    [ -n "$first" ] || first=$f
+  done < <(ls -tr "$Q"/*.cmd 2>/dev/null)
+  [ -n "$first" ] && echo "$first"
+}
+disk_low() {   # name: says why when less is free than the job needs. A shard only runs what its smoke has built.
+  local need=${DISK_BUILD_MIN_GB:-150} free
+  is_shard "$1" && need=${DISK_SHARD_MIN_GB:-130}
+  free=$(df -k "$GATE_STATE_DIR" 2>/dev/null | awk 'END { print int($4 / 1048576) }')
+  [ -n "$free" ] && [ "$free" -lt "$need" ] && echo "disk $free GB free < $need"
+}
+
 free_slot() { local s; for s in $(seq 1 "$N"); do [ -z "${PID_OF[$s]:-}" ] && { echo "$s"; return 0; }; done; return 1; }
 
+. "$HERE/one_instance.sh" || { log "missing one_instance.sh"; exit 1; }
+one_instance lanes "$L"
 log "lanes start pid $$ slots $N load_max $LOAD_MAX nofile $(ulimit -n)"
 . "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
 legacy_queue_link
 adopt
-trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; exit 0' INT TERM
+trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; one_instance_end lanes; exit 0' INT TERM
 said=""
 while :; do
   legacy_queue_check
   reap
-  next=$(ls -tr "$Q"/*.cmd 2>/dev/null | head -1)
+  export_limits
+  next=$(next_job)
+  [ -z "$next" ] && full_high && ls "$Q" | grep -qE "^smk-(pr|g)[0-9].*[.]cmd$" && [ "$said" != full ] && { log "holding: ${LANES_FULL_CHECKS_MAX:-3} full checks run"; said=full; }
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
-    timed_holds && why="a timed run holds or waits for the machine"
+    timed_holds && why="a timed run or a job that needs a quiet machine holds or waits for it"
     if [ -z "$why" ] && gate_job_running; then
       if wanted=$(gate_wanted); then
         next=$wanted; log "gate job $GATE_JOB waits on lane job $(basename "$next" .cmd): starting it"
@@ -187,7 +281,9 @@ while :; do
         why="gate job $GATE_JOB is running"
       fi
     fi
+    [ -z "$why" ] && ! is_shard "$(basename "$next" .cmd)" && just_started && why="the last job started less than ${LANES_START_GAP_S:-90} s ago"
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
+    [ -z "$why" ] && why=$(disk_low "$(basename "$next" .cmd)")
     if [ -n "$why" ]; then
       [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
     else
@@ -195,9 +291,11 @@ while :; do
       name=$(basename "$next" .cmd)
       mv "$next" "$R/$name.cmd" || { sleep 5; continue; }
       echo "[$(date '+%F %T')] START $name (lane slot $slot)" > "$D/$name.log"
-      LANE_SLOT=$slot nice -n 10 bash "$R/$name.cmd" >> "$D/$name.log" 2>&1 &
+      rm -f "$R/$name.rc" "$R/$name.cut"
+      LANE_SLOT=$slot nice -n 10 bash "$HERE/lane_job.sh" "$R/$name.cmd" >> "$D/$name.log" 2>&1 &
       PID_OF[$slot]=$!; NAME_OF[$slot]=$name
       echo "$slot $!" > "$R/$name.pid"
+      is_shard "$name" || : > "$Q/last-start"
       log "run $name slot $slot pid $!"
       continue
     fi

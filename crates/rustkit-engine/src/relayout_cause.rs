@@ -560,6 +560,7 @@ thread_local! {
 }
 
 /// The snapshot stage's time on this thread so far, in ms.
+#[cfg(test)]
 pub(crate) fn snapshot_total_ms() -> f64 {
     SNAPSHOT_TOTAL_MS.with(|t| t.get())
 }
