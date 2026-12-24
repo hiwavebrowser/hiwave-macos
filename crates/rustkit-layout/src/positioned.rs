@@ -771,6 +771,9 @@ impl LayoutBox {
         if !matches!(self.style.height, Length::Auto) || self.style.aspect_ratio.is_some_and(|r| r > 0.0 && r.is_finite()) {
             return None;
         }
+        if self.control_alignment_in_insets().1.is_some() {
+            return None;
+        }
         let offsets = self.resolved_offsets(containing_block);
         let (top, bottom) = (offsets.top?, offsets.bottom?);
         // An auto margin takes no part; `dimensions` may hold what it was last solved to.
@@ -1161,6 +1164,7 @@ impl LayoutBox {
         // offsets set is over-constrained and the end-side one is ignored.
         // Only a non-replaced box stretches between its two offsets.
         let replaced_image = matches!(self.box_type, BoxType::Image { .. });
+        let (across, down) = self.control_alignment_in_insets();
 
         // An auto margin is 0 unless both insets and the size are given (below).
         let auto = |l: &Length| matches!(l, Length::Auto);
@@ -1193,20 +1197,24 @@ impl LayoutBox {
                     BoxType::Block | BoxType::AnonymousBlock => {
                         self.calculate_block_width_based(containing_block, Some(containing_block.content.height));
                     }
+                    _ if across.is_some() => {}
                     _ => {
                         let edges = self.dimensions.margin_box().width - self.dimensions.content.width;
+                        let room = (containing_block.content.width - left - right - edges).max(0.0);
                         self.dimensions.content.width =
-                            (containing_block.content.width - left - right - edges).max(0.0);
+                            self.control_width_in_limits(room, containing_block.content.width);
                     }
                 }
             }
             let free = containing_block.content.width - left - right - self.dimensions.margin_box().width;
             (self.dimensions.margin.left, self.dimensions.margin.right) =
                 solve_auto_margins(self.dimensions.margin.left, self.dimensions.margin.right, auto_left, auto_right, free, true);
+            let shift = across.filter(|_| !auto_left && !auto_right).map_or(0.0, |share| share * free.max(0.0));
 
             // Position from left
             self.dimensions.content.x = containing_block.content.x
                 + left
+                + shift
                 + self.dimensions.margin.left
                 + self.dimensions.border.left
                 + self.dimensions.padding.left;
@@ -1244,10 +1252,12 @@ impl LayoutBox {
             let free = containing_block.content.height - top - bottom - self.dimensions.margin_box().height;
             (self.dimensions.margin.top, self.dimensions.margin.bottom) =
                 solve_auto_margins(self.dimensions.margin.top, self.dimensions.margin.bottom, auto_top, auto_bottom, free, false);
+            let shift = down.filter(|_| !auto_top && !auto_bottom).map_or(0.0, |share| share * free.max(0.0));
 
             // Position from top
             self.dimensions.content.y = containing_block.content.y
                 + top
+                + shift
                 + self.dimensions.margin.top
                 + self.dimensions.border.top
                 + self.dimensions.padding.top;

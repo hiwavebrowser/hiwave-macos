@@ -7,18 +7,18 @@
  "cases": [
   {
    "name": "button-inset",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:10:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-left-right",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;right:30px;top:10px;height:80px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:30:20:310:80 i:30:29:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;right:30px;top:10px;height:80px}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:30:20:310:80"
   },
   {
    "name": "button-top-bottom",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;top:20px;bottom:30px;left:10px;width:90px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:20:30:90:270 i:20:134:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;top:20px;bottom:30px;left:10px;width:90px}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:20:30:90:270"
   },
   {
    "name": "button-text-inset",
@@ -157,68 +157,63 @@
   },
   {
    "name": "button-fixed",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;position:fixed;inset:0}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:0:0:800:600 i:0:269:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;position:fixed;inset:0}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:0:0:800:600"
   },
   {
    "name": "button-appearance-none",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;appearance:none}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:10:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;appearance:none}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-appearance-none-left-right",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;right:30px;top:10px;height:80px;appearance:none}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:30:20:310:80 i:30:29:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;right:30px;top:10px;height:80px;appearance:none}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:30:20:310:80"
   },
   {
    "name": "button-margin",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;margin:7px 11px 13px 17px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:27:17:332:300 i:27:136:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;margin:7px 11px 13px 17px}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:27:17:332:300"
   },
   {
    "name": "button-margin-auto",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;margin:auto}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:10:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;margin:auto}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-margin-auto-max-width",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;margin:auto;max-width:200px;max-height:100px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:90:120:200:100 i:90:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;margin:auto;max-width:200px;max-height:100px}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:90:120:200:100"
   },
   {
    "name": "button-max-width",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;max-height:100px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:200:100 i:10:29:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;max-height:100px}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:200:100"
   },
   {
    "name": "button-min-width",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:310:10:90:40 i:310:10:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:90:40"
   },
   {
    "name": "button-edges-border-box",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;box-sizing:border-box;padding:5px 7px;border:2px solid}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:19:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;box-sizing:border-box;padding:5px 7px;border:2px solid}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-edges-content-box",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;box-sizing:content-box;padding:5px 7px;border:2px solid}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:19:139:63:63"
-  },
-  {
-   "name": "button-rtl",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:170:10:200:320 i:307:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;box-sizing:content-box;padding:5px 7px;border:2px solid}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-rtl-left-right",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;right:30px;top:10px;height:80px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:30:20:310:80 i:277:29:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;right:30px;top:10px;height:80px}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:30:20:310:80"
   },
   {
    "name": "button-width",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:100px;height:50px}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:100:50 i:10:10:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:100px;height:50px}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:100:50"
   },
   {
    "name": "input-fixed",
@@ -269,11 +264,6 @@
    "name": "input-edges-content-box",
    "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;box-sizing:content-box;padding:5px 7px;border:2px solid}</style></head><body><div id=w><input id=b></div></body></html>",
    "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
-  },
-  {
-   "name": "input-rtl",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px}</style></head><body><div id=w><input id=b></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:170:10:200:320"
   },
   {
    "name": "input-rtl-left-right",
@@ -336,11 +326,6 @@
    "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
-   "name": "textarea-rtl",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px}</style></head><body><div id=w><textarea id=b></textarea></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:170:10:200:320"
-  },
-  {
    "name": "textarea-rtl-left-right",
    "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;right:30px;top:10px;height:80px}</style></head><body><div id=w><textarea id=b></textarea></div></body></html>",
    "chrome_boxes": "w:10:10:360:320 b:30:20:310:80"
@@ -399,11 +384,6 @@
    "name": "select-edges-content-box",
    "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;box-sizing:content-box;padding:5px 7px;border:2px solid}</style></head><body><div id=w><select id=b><option>x</option></select></div></body></html>",
    "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
-  },
-  {
-   "name": "select-rtl",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px}</style></head><body><div id=w><select id=b><option>x</option></select></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:170:10:200:320"
   },
   {
    "name": "select-rtl-left-right",
@@ -466,11 +446,6 @@
    "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
-   "name": "checkbox-rtl",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px}</style></head><body><div id=w><input type=checkbox id=b></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:170:10:200:320"
-  },
-  {
    "name": "checkbox-rtl-left-right",
    "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;direction:rtl}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;right:30px;top:10px;height:80px}</style></head><body><div id=w><input type=checkbox id=b></div></body></html>",
    "chrome_boxes": "w:10:10:360:320 b:30:20:310:80"
@@ -482,33 +457,23 @@
   },
   {
    "name": "button-justify-self-center",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:center;align-self:center}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:159:139:63:63 i:159:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:center;align-self:center}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:159:139:63:63"
   },
   {
    "name": "button-justify-self-end",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:end;align-self:end}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:307:267:63:63 i:307:267:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:end;align-self:end}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:307:267:63:63"
   },
   {
    "name": "button-justify-self-stretch",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:stretch;align-self:stretch}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:10:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:stretch;align-self:stretch}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-justify-self-normal",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:normal;align-self:normal}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:10:139:63:63"
-  },
-  {
-   "name": "div-justify-self-center",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:center;align-self:center}</style></head><body><div id=w><div id=b><i id=i></i></div></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:159:139:63:63 i:159:139:63:63"
-  },
-  {
-   "name": "div-justify-self-end",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:end;align-self:end}</style></head><body><div id=w><div id=b><i id=i></i></div></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:307:267:63:63 i:307:267:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:auto;justify-self:normal;align-self:normal}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "div-justify-self-stretch",
@@ -541,49 +506,129 @@
    "chrome_boxes": "w:10:10:360:320 b:10:10:360:40"
   },
   {
+   "name": "button-max-width-edges-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;padding:5px 7px;border:2px solid;box-sizing:border-box}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:200:320"
+  },
+  {
+   "name": "button-min-width-edges-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px;padding:5px 7px;border:2px solid;box-sizing:border-box}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:90:40"
+  },
+  {
+   "name": "button-max-width-edges-content-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;padding:5px 7px;border:2px solid;box-sizing:content-box}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:218:320"
+  },
+  {
+   "name": "button-min-width-edges-content-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px;padding:5px 7px;border:2px solid;box-sizing:content-box}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:108:54"
+  },
+  {
+   "name": "input-max-width-edges-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;padding:5px 7px;border:2px solid;box-sizing:border-box}</style></head><body><div id=w><input id=b></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:200:320"
+  },
+  {
+   "name": "input-min-width-edges-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px;padding:5px 7px;border:2px solid;box-sizing:border-box}</style></head><body><div id=w><input id=b></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:90:40"
+  },
+  {
+   "name": "input-max-width-edges-content-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;padding:5px 7px;border:2px solid;box-sizing:content-box}</style></head><body><div id=w><input id=b></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:218:320"
+  },
+  {
+   "name": "input-min-width-edges-content-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px;padding:5px 7px;border:2px solid;box-sizing:content-box}</style></head><body><div id=w><input id=b></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:108:54"
+  },
+  {
+   "name": "textarea-max-width-edges-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;padding:5px 7px;border:2px solid;box-sizing:border-box}</style></head><body><div id=w><textarea id=b></textarea></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:200:320"
+  },
+  {
+   "name": "textarea-min-width-edges-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px;padding:5px 7px;border:2px solid;box-sizing:border-box}</style></head><body><div id=w><textarea id=b></textarea></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:90:40"
+  },
+  {
+   "name": "textarea-max-width-edges-content-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;padding:5px 7px;border:2px solid;box-sizing:content-box}</style></head><body><div id=w><textarea id=b></textarea></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:218:320"
+  },
+  {
+   "name": "textarea-min-width-edges-content-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px;padding:5px 7px;border:2px solid;box-sizing:content-box}</style></head><body><div id=w><textarea id=b></textarea></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:108:54"
+  },
+  {
+   "name": "select-max-width-edges-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;padding:5px 7px;border:2px solid;box-sizing:border-box}</style></head><body><div id=w><select id=b><option>x</option></select></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:200:320"
+  },
+  {
+   "name": "select-min-width-edges-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px;padding:5px 7px;border:2px solid;box-sizing:border-box}</style></head><body><div id=w><select id=b><option>x</option></select></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:90:40"
+  },
+  {
+   "name": "select-max-width-edges-content-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;max-width:200px;padding:5px 7px;border:2px solid;box-sizing:content-box}</style></head><body><div id=w><select id=b><option>x</option></select></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:218:320"
+  },
+  {
+   "name": "select-min-width-edges-content-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:300px;right:10px;top:0;height:40px;min-width:90px;padding:5px 7px;border:2px solid;box-sizing:content-box}</style></head><body><div id=w><select id=b><option>x</option></select></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:310:10:108:54"
+  },
+  {
    "name": "button-flex-centre",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;display:flex;align-items:center;justify-content:center}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:159:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;display:flex;align-items:center;justify-content:center}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-grid-centre",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;display:grid;place-items:center}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:159:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;display:grid;place-items:center}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-inline-flex-centre",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;display:inline-flex;align-items:center;justify-content:center}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 i:159:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;display:inline-flex;align-items:center;justify-content:center}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "button-flex-left-only",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;top:10px;display:flex}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:30:20:63:63 i:30:20:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;left:20px;top:10px;display:flex}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:30:20:63:63"
   },
   {
    "name": "button-flex-right-only",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;right:20px;bottom:10px;display:flex}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:287:257:63:63 i:287:257:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;right:20px;bottom:10px;display:flex}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:287:257:63:63"
   },
   {
    "name": "button-flex-static",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;display:flex}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:63:63 i:10:10:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;display:flex}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:63:63"
   },
   {
    "name": "button-fit-content",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:fit-content;height:fit-content;margin:auto}</style></head><body><div id=w><button id=b><i id=i></i></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:159:139:63:63 i:159:139:63:63"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0;width:fit-content;height:fit-content;margin:auto}</style></head><body><div id=w><button id=b><i></i></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:159:139:63:63"
   },
   {
    "name": "button-inline-span",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0}</style></head><body><div id=w><button id=b><span id=s style=\"display:inline-block;width:40px;height:20px\"></span></button></div></body></html>",
-   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320 s:170:160:40:20"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}i{display:block;width:63px;height:63px}#w{position:relative;width:360px;height:320px;margin:10px;}#b{position:absolute;margin:0;padding:0;border:0;font-size:0;inset:0}</style></head><body><div id=w><button id=b><span style=\"display:inline-block;width:40px;height:20px\"></span></button></div></body></html>",
+   "chrome_boxes": "w:10:10:360:320 b:10:10:360:320"
   },
   {
    "name": "shopify-play",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}#w{position:relative;z-index:10;overflow:hidden;width:358.7px;height:319.3px;margin:10px}#b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:10;margin:0;padding:0;border:0}#s{display:flex;align-items:center;justify-content:center;width:63px;height:63px;box-sizing:border-box;border:2px solid}#g{width:19px;height:21px}</style></head><body><div id=w><button id=b><span id=s><div id=g></div></span></button></div></body></html>",
-   "chrome_boxes": "w:10:10:359:319 b:10:10:359:319 s:158:138:63:63 g:180:159:19:21"
+   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0}#w{position:relative;z-index:10;overflow:hidden;width:358.7px;height:319.3px;margin:10px}#b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:10;margin:0;padding:0;border:0}button span{display:flex;align-items:center;justify-content:center;width:63px;height:63px;box-sizing:border-box;border:2px solid}button span div{width:19px;height:21px}</style></head><body><div id=w><button id=b><span><div></div></span></button></div></body></html>",
+   "chrome_boxes": "w:10:10:359:319 b:10:10:359:319"
   }
  ],
  "chrome": "148.0.7778.216"

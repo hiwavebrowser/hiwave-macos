@@ -170,7 +170,10 @@ impl LayoutBox {
                     && !auto_width_shrinks_to_fit(self.position, &self.resolved_offsets(containing_block))
                 {
                     // Between two insets any box fills, a `<button>` too (CSS 2.1 §10.3.7).
-                    available
+                    match self.control_alignment_in_insets() {
+                        (Some(_), _) => shrink_to_fit_content_width(self, available),
+                        _ => available,
+                    }
                 } else if style.display.is_atomic_inline() {
                     // CSS2 §10.3.9: an atomic inline (inline-block/-flex/
                     // -grid) with width:auto shrinks to fit —
