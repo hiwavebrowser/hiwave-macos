@@ -118,9 +118,9 @@ impl std::fmt::Debug for Observer {
 struct Meanwhile {
     /// Every cookie was forgotten: no saved one comes back.
     cleared: bool,
-    /// The cookies set or deleted, and whether one of the writes was a server's and one was over a
-    /// secure connection: what [`CookieJar::set`] asks before it replaces an existing cookie.
-    touched: std::collections::HashMap<CookieKey, (bool, bool)>,
+    /// The cookies set or deleted, and for each kind of write there was, whether it was a server's and
+    /// whether it was over a secure connection: what [`CookieJar::set`] asks before it replaces an existing cookie.
+    touched: std::collections::HashMap<CookieKey, std::collections::HashSet<(bool, bool)>>,
 }
 
 #[derive(Debug, Default)]
@@ -190,7 +190,10 @@ impl CookieJar {
         let meanwhile = self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
         let ours = |c: &PersistentCookie, key: &CookieKey| {
             meanwhile.cleared
-                || meanwhile.touched.get(key).is_some_and(|(server, secure)| (!c.http_only || *server) && (!c.secure || *secure))
+                || meanwhile
+                    .touched
+                    .get(key)
+                    .is_some_and(|writes| writes.iter().any(|(server, secure)| (!c.http_only || *server) && (!c.secure || *secure)))
         };
         let (jar, counter) = &mut *guard;
         // The jar stays locked until the observer is in place, so no change is missed.
@@ -250,9 +253,7 @@ impl CookieJar {
             }
         }
         if let Some(meanwhile) = self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            let (server, secure) = meanwhile.touched.entry(cookie.key()).or_default();
-            *server |= source == CookieSource::Http;
-            *secure |= is_secure(url);
+            meanwhile.touched.entry(cookie.key()).or_default().insert((source == CookieSource::Http, is_secure(url)));
         }
         // PROFILE-PERSISTENCE: what the owner must change on disk, told
         // under this lock so changes to one key arrive in order.
