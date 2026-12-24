@@ -2,14 +2,15 @@
 """A group check: one full check (smoke.py, suites and window phase) for develop plus several reviewed PRs in one test tree.
 
     group.py cut g7 2152 2157 2272:test [--queue --post]     run from the tools checkout on the build machine
+    group.py back g7 [--post]                                its job is gone (killed): give the members their own checks back
 
 `cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches;
-with --queue it queues the job and parks the members' own checks. A PR with a window or picture condition of its own is for
+with --queue it queues the job and parks the members' own checks. A member whose own check was red may be in: it is found. A PR with a window or picture condition of its own is for
 the caller to leave out. The job merges the members onto develop's tip in that order (a head that moved, or conflicts by now,
 is out) and runs the check. The group merges whole, in order, or not at all:
   green   groups/green/<name>.json (base, tree, commit, members with full heads, files), then `aftermath-smoke` on each head;
-  red     the failed tests alone run on smaller sets of members (`find`, a lane job of its own); the PRs that fail them alone
-          are red, and the rest gets a new full check as g7b;
+  red     the failed tests alone run on smaller sets of members (`find`, a lane job of its own); the PRs that fail them alone,
+          twice, are red, and the rest gets a new full check as g7b;
   else    (a red window phase, a crash, tests that pass on the second run, no single member to blame) nobody is judged:
           each member's own check goes back in the queue.
 """
@@ -34,8 +35,10 @@ import smoke_poll  # noqa: E402
 
 NAME = re.compile(r"^g\d+[a-z]?$")
 MOST = 6
+AGAIN_S = 10   # before a green status that GitHub did not take is sent again
+TESTS = re.compile(r"(^|/)tests?/|_tests?\.(rs|py)$|(^|/)test_[^/]*\.py$|^docs/")   # all that a PR:test may change
 NEED = ["script-guards (%d)" % i for i in range(4)] + ["f1-test-compile"]
-FIELDS = """state isDraft baseRefName headRefOid labels(first:50){nodes{name}} commits(last:1){nodes{commit{statusCheckRollup{
+FIELDS = """state isDraft isCrossRepository baseRefName headRefOid labels(first:50){nodes{name}} commits(last:1){nodes{commit{statusCheckRollup{
  contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}"""
 
 
@@ -56,8 +59,10 @@ def unfinished(p: dict, kind: str) -> str:
     """Why this PR may not be in a group ("" when it may): the merge tool's own conditions, less the check itself."""
     labels = {l["name"] for l in p["labels"]["nodes"]}
     roll = (p["commits"]["nodes"][0]["commit"] or {}).get("statusCheckRollup") or {"contexts": {"nodes": [], "pageInfo": {}}}
-    if p["state"] != "OPEN" or p["isDraft"] or p["baseRefName"] != "develop":
-        return "not an open, ready PR on develop"
+    if p["state"] != "OPEN" or p["isDraft"] or p["baseRefName"] != "develop" or p["isCrossRepository"]:
+        return "not an open, ready PR on develop from this repository"
+    if "no-check" in labels:
+        return "is labelled no-check"
     if "r2-fail" in labels or "r2-pass" not in labels or (kind != "test" and "r1-clear" not in labels):
         return "reviews not finished (%s)" % (", ".join(sorted(l for l in labels if l.startswith("r"))) or "no label")
     if roll["contexts"]["pageInfo"].get("hasNextPage"):
@@ -110,8 +115,9 @@ def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[
             m = {**m, "head": head}
             files = paths.changed(wt, base, head)
             both = [f for f in files if f in taken]
-            new = None if both else merge(wt, at, head)
-            why = "touches %s, as #%d does" % (both[0], taken[both[0]]) if both else "" if new else "conflicts with develop or a member before it"
+            code = [f for f in files if m["kind"] == "test" and not TESTS.search(f)]
+            new = None if both or code else merge(wt, at, head)
+            why = "is not tests only (%s): it needs r1-clear" % code[0] if code else "touches %s, as #%d does" % (both[0], taken[both[0]]) if both else "" if new else "conflicts with develop or a member before it"
         if why:
             outs.append((m, why))
             continue
@@ -142,14 +148,39 @@ def park(m: dict) -> float | None:
         return None
 
 
-def back(m: dict, why: str, enabled: bool) -> None:
-    """The member's own check goes back to its place in the queue; without one, the member is red until someone queues it."""
+def unpark(m: dict) -> bool:
     f = single(m)
     try:
         f.with_name(f.name + ".grouped").rename(f)
-        state, say = "pending", "own check queued again; %s" % why
+        return True
     except FileNotFoundError:
-        state, say = "error", "not checked, queue it by itself: %s" % why
+        return False
+
+
+def drop_parked(m: dict) -> None:
+    f = single(m)
+    if f.with_name(f.name + ".grouped").exists():
+        f.with_name(f.name + ".grouped").rename(f.with_suffix(".superseded"))
+
+
+def live(name: str) -> bool:
+    """A job of this group, or of the rest of it (g7b), waits or runs: its check, its search, or its window phase."""
+    q, job = smoke.qdir_of(), re.compile(r"^(smk-|smoke)%s[a-z]?-.*\.cmd$" % re.escape(re.match(r"g\d+", name)[0]))
+    return any(job.match(f.name) for d in (q, q / "lanes", q / "lanes/running") if d.is_dir() for f in d.iterdir())
+
+
+def grouped() -> dict:
+    """{pr: the group that has it now}"""
+    out = {}
+    for f in folder().glob("g*.json"):
+        if live(f.stem):
+            out.update({m["pr"]: f.stem for m in json.loads(f.read_text())["members"]})
+    return out
+
+
+def back(m: dict, why: str, enabled: bool) -> None:
+    """The member's own check goes back to its place in the queue; without one, the member is red until someone queues it."""
+    state, say = ("pending", "own check queued again; %s" % why) if unpark(m) else ("error", "not checked, queue it by itself: %s" % why)
     smoke_poll.post_status(m["head"], state, say, enabled)
 
 
@@ -181,10 +212,13 @@ def cut(a) -> int:
     smoke.git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
     base = smoke.git(wt, "rev-parse", "origin/develop")
     ins, outs, _ = choose(wt, base, members, ask([m["pr"] for m in members]))
+    has = grouped()
     for m in list(ins):
-        if (lanes() / "running" / single(m).name).exists():
+        why = "is in %s" % has[m["pr"]] if m["pr"] in has else "its own check is running" if (lanes() / "running" / single(m).name).exists() else \
+            "a group that is gone parked its own check: group.py back" if single(m).with_name(single(m).name + ".grouped").exists() else ""
+        if why:
             ins.remove(m)
-            outs.append((m, "its own check is running"))
+            outs.append((m, why))
     outs += [(m, "the group is full (%d)" % MOST) for m in ins[MOST:]]
     ins = ins[:MOST]
     for m in ins:
@@ -195,26 +229,47 @@ def cut(a) -> int:
         print("fewer than two: no group")
         return 1
     if a.queue:
-        places = [t for t in map(park, ins) if t]
-        started = [m for m in ins if (lanes() / "running" / single(m).name).exists()]
-        if started:   # the runner took one while this chose
-            for m in ins:
-                if m not in started and single(m).with_name(single(m).name + ".grouped").exists():
-                    single(m).with_name(single(m).name + ".grouped").rename(single(m))
+        try:
+            places = [t for t in map(park, ins) if t]
+            started = [m for m in ins if (lanes() / "running" / single(m).name).exists()]
+            if not started:
+                print("queued", queue({"name": a.name, "members": ins}, base, a.post, min(places, default=None)))
+                return 0
             print("#%d's own check started just now: nothing queued, run it again" % started[0]["pr"])
-            return 1
-        print("queued", queue({"name": a.name, "members": ins}, base, a.post, min(places, default=None)))
+        finally:
+            if not live(a.name):   # nothing was queued, whatever the reason: as it was
+                for m in ins:
+                    unpark(m)
+                (folder() / (a.name + ".json")).unlink(missing_ok=True)
+        return 1
+    return 0
+
+
+def give_back(a) -> int:
+    f = folder() / (a.name + ".json")
+    if not f.exists() or live(a.name):
+        print("%s: %s" % (a.name, "a job of it still waits or runs" if f.exists() else "no such group"))
+        return 2
+    for m in json.loads(f.read_text())["members"]:
+        if single(m).with_name(single(m).name + ".grouped").exists():   # the others have heard their result
+            back(m, "%s's job is gone" % a.name, a.post)
+            print("back #%d" % m["pr"])
     return 0
 
 
 # ------------------------------------------------------------------ the check (called by smoke.py)
 
-def start(a, wt: Path) -> tuple[str, str] | None:
-    """(the merged commit, develop's tip) for `smoke.py lane --group`, or None when no member is left."""
+def open_(a, wt: Path) -> None:
+    """Read the group: from here on an exception reaches every member (smoke.guarded)."""
     spec = json.loads(Path(a.group).read_text())
     a.pr = spec["name"]
-    a.posted_sha = spec["commit"] = "group %s" % spec["name"]   # from here on an exception reaches every member
+    a.posted_sha = spec["commit"] = "group %s" % spec["name"]
     smoke.GROUP.update(spec, wt=str(wt))
+
+
+def start(a, wt: Path) -> tuple[str, str] | None:
+    """(the merged commit, develop's tip) for `smoke.py lane --group`, or None when no member is left."""
+    spec = dict(smoke.GROUP)
     base = smoke.git(wt, "rev-parse", "origin/develop")
     ins, outs, commit = choose(wt, base, spec["members"], ask([m["pr"] for m in spec["members"]]))
     for m, why in outs:
@@ -248,10 +303,24 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
     if state == "success":
         green = {"group": spec["name"], **{k: spec[k] for k in ("base", "tree", "commit", "members", "files", "dropped")},
                  "said": desc, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-        write(folder() / ("green" if enabled else "trial") / (spec["name"] + ".json"), green)
+        f = folder() / ("green" if enabled else "trial") / (spec["name"] + ".json")
+        write(f, green)
+        if not enabled:   # a trial decides nothing
+            for m in spec["members"]:
+                back(m, "%s was a trial" % spec["name"], enabled)
+            return
         desc = "%s tree %s %s; %s" % (spec["name"], spec["tree"][:8], label(spec), desc)
-    else:
-        desc = "%s, %d members: %s" % (spec["name"], len(spec["members"]), desc)
+        try:
+            for m in spec["members"]:
+                if not any(smoke_poll.post_status(m["head"], state, desc, enabled) is not False or time.sleep(AGAIN_S) for _ in range(3)):
+                    raise RuntimeError("GitHub did not take the status for #%d" % m["pr"])
+        except BaseException:   # not every head says green: then none is (smoke.guarded posts the failure)
+            f.unlink()
+            raise
+        for m in spec["members"]:
+            drop_parked(m)
+        return
+    desc = "%s, %d members: %s" % (spec["name"], len(spec["members"]), desc)
     for m in spec["members"]:
         smoke_poll.post_status(m["head"], state, desc, enabled)
 
@@ -368,6 +437,12 @@ def find(a) -> int:
 
     what = ", ".join(st["failed"])
     bad, why = search(list(by), fails)
+    for prs, want in [([n], "fail") for n in bad] + ([([], "ok")] if bad else []):   # once more before anyone is named
+        said = once(prs)
+        smoke.say("again, develop %s: %s" % ("".join("+ #%d " % n for n in prs) or "alone", said))
+        if said != want:
+            bad, why = [], "it fails only sometimes"
+            break
     st["find"] = {"bad": bad, "why": why, "runs": [[list(k), v] for k, v in seen.items()]}
     smoke.save(out, st)
     if not bad:
@@ -380,9 +455,7 @@ def find(a) -> int:
     a.posted_sha = None   # each member hears its own result from here on
     for n in bad:
         smoke_poll.post_status(by[n]["head"], "failure", "FAIL, found in group %s and fails on develop with this PR alone: %s" % (spec["name"], what), a.post)
-        f = single(by[n])
-        if f.with_name(f.name + ".grouped").exists():
-            f.with_name(f.name + ".grouped").rename(f.with_suffix(".superseded"))
+        drop_parked(by[n])
     return 1
 
 
@@ -394,6 +467,9 @@ def main(argv=None) -> int:
     c.add_argument("members", nargs="+", metavar="PR[:test]", help=":test = a tests-only PR, which needs no r1-clear")
     c.add_argument("--queue", action="store_true", help="queue the check (else only say who would be in)")
     c.add_argument("--post", action="store_true", help="post the statuses; without it a green group goes to groups/trial/")
+    b = sub.add_parser("back")
+    b.add_argument("name")
+    b.add_argument("--post", action="store_true")
     f = sub.add_parser("find")
     f.add_argument("--out", required=True)
     f.add_argument("--wt", required=True)
@@ -402,6 +478,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "cut":
         return cut(a)
+    if a.cmd == "back":
+        return give_back(a)
     smoke.stop_on_sigterm()
     return smoke.guarded(find, a)
 

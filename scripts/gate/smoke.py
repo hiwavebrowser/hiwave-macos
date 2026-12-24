@@ -236,10 +236,11 @@ def lane(a) -> int:
     wt, out = Path(a.wt), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "logs").mkdir(exist_ok=True)
-    git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
     GROUP.clear()
     if getattr(a, "group", None):
         import group
+        group.open_(a, wt)   # before anything can fail: from here on a failure gives every member its own check back
+    git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
     head = group.start(a, wt) if getattr(a, "group", None) else pr_head(a, wt)
     if not head:
         return 2
