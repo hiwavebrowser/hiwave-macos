@@ -882,6 +882,7 @@ class Cut(Bed):
             self.github[n] = on_github(self.heads[n])
         self.assertEqual(self.cut(11, 12, 13, queue=False), 0)
         self.assertIn("OUT  #12 touches a.rs, as #11 does", self.said)
+        self.assertEqual([l for l in self.said if l.startswith("NEEDS")], ["NEEDS --share a.rs: #11 #12", "NEEDS --share b.rs: #12 #13"])   # all at once, also what #13, which is in, shares with #12
         self.assertEqual(self.cut(11, 12, 13, share=["a.rs"]), 0)   # the other file keeps the rule
         self.assertIn("OUT  #13 touches b.rs, as #12 does", self.said)
         self.assertIn("SHARED a.rs: #11 #12", self.said)
