@@ -142,6 +142,17 @@ fn nested_percent_grids_fill_their_rows_at_every_level() {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
     for nest in [Nest::Grows, Nest::Deep] {
+        // PROBE (to remove): which layouts give the final heights.
+        for memo in [rustkit_layout::layout_memo::MemoMode::Off, rustkit_layout::layout_memo::MemoMode::On] {
+            rustkit_layout::layout_memo::set_memo_mode(Some(memo));
+            let before = (rustkit_layout::grid::percent_reruns_for_test(), rustkit_layout::grid::percent_pass_depth_seen());
+            engine.load_html(id, &nested_percent_grids(4, nest)).expect("load_html");
+            let h = engine
+                .execute_script(id, "Array.prototype.map.call(document.querySelectorAll('[style*=\"height:100%\"]'), function (e) { return Math.round(e.getBoundingClientRect().height) + '/' + e.offsetHeight; }).join(' ')")
+                .expect("script");
+            println!("PROBE {nest:?} memo {memo:?}: {h}; reruns {} -> {}, depth seen {:?} -> {:?}", before.0, rustkit_layout::grid::percent_reruns_for_test(), before.1, rustkit_layout::grid::percent_pass_depth_seen());
+        }
+        rustkit_layout::layout_memo::set_memo_mode(None);
         engine.load_html(id, &nested_percent_grids(4, nest)).expect("load_html");
         let heights = engine
             .execute_script(id, "Array.prototype.map.call(document.querySelectorAll('[style*=\"height:100%\"]'), function (e) { return Math.round(e.getBoundingClientRect().height); }).join(' ')")
