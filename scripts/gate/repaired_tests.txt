@@ -1,0 +1,11 @@
+# Tests that failed only because the machine was busy, and were repaired on develop. The smoke of a branch cut before the
+# repair runs such a test once more by itself when nothing else in its suite failed (smoke.py Repaired). A fifth column
+# allows more runs, for an old version that can fail on a quiet machine too; the status says how many it took.
+# A line has no effect on a branch that contains the repair's commit, nor before that commit is on develop.
+# Take a line out when no open PR is older than its repair. A test that is still being judged does not belong here.
+# crate          test                                                                                    repair's commit                          PR    runs
+parity-capture   tests::whether_a_later_script_runs_does_not_depend_on_how_long_the_earlier_one_took     9242af4bd09a60e215100a5dcabd132bdbc9220a #2196
+rustkit-engine   checked_sibling_tests::sibling_steps_above_the_subject_stay_linear_in_the_sibling_count 164244a5762dd72c0b49deb335bc7a7f2c93b552 #2244
+rustkit-engine   computed_read_tests::r1_cases                                                           0289682d908cac816840afe0724534dfb59130d3 #2249
+rustkit-engine   hover_restyle_tests::a_hover_on_a_long_feed_builds_a_few_of_its_boxes                   80e067f0bccd6a3195c46d14bf0086ae16f52d91 #2272
+rustkit-engine   media_mse_switch_tests::the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead 80e067f0bccd6a3195c46d14bf0086ae16f52d91 #2272 3

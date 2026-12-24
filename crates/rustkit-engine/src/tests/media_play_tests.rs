@@ -553,6 +553,23 @@ fn muted_autoplay_plays() {
     assert_eq!(page.read("v.paused"), "false");
 }
 
+/// A new element's `pause()` before it has a source does not end its autoplay
+/// (media_mse_autoplay_cft148 file_paused_before_the_source).
+#[test]
+fn a_pause_before_the_first_source_leaves_the_autoplay() {
+    let receipt: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-23/media_mse_autoplay_cft148.json")).unwrap();
+    assert_eq!(receipt["cases"]["file_paused_before_the_source"]["paused"], false);
+    let mut page = Page::open(true);
+    page.run(
+        "window.v = video({preload:'auto', muted:true, autoplay:''}); window.log = rec(v); v.pause();
+         v.src = '/color-steps.mp4'; document.body.appendChild(v);",
+    );
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.read("v.paused"), "false");
+}
+
 /// The autoplay policy (desktop Chrome's; headless Chrome 148 does not enforce it):
 /// unmuted `play()` with no user activation rejects with NotAllowedError and fires
 /// nothing; after an activation it plays as Chrome does.

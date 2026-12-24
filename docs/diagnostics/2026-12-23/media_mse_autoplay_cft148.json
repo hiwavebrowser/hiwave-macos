@@ -1,0 +1,138 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "muted": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  },
+  "muted_set_when_attached": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  },
+  "muted_set_when_ready": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
+  "sound": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
+  "sound_play": {
+   "played": "NotAllowedError",
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
+  "paused_by_script": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
+  "paused_before_the_source": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  },
+  "seek_to_the_data": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  },
+  "ended_then_seek": {
+   "ended": true,
+   "kinds": [
+    "play",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "canplaythrough",
+    "pause",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
+  "sound_after_a_gesture": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "play",
+    "playing",
+    "canplaythrough"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": true
+  },
+  "file_paused_before_the_source": {
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  }
+ }
+}

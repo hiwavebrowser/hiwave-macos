@@ -132,18 +132,19 @@ impl ObjectLiteral {
                             default_init: None,
                         });
                     }
-                    (PropertyName::Literal(name), Expression::ObjectLiteral(object)) => {
+                    // HIWAVE PATCH (computed-key-patterns): a nested pattern may have a computed key.
+                    (name, Expression::ObjectLiteral(object)) => {
                         let pattern = object.to_pattern(strict)?.into();
                         bindings.push(ObjectPatternElement::Pattern {
-                            name: PropertyName::Literal(*name),
+                            name: name.clone(),
                             pattern,
                             default_init: None,
                         });
                     }
-                    (PropertyName::Literal(name), Expression::ArrayLiteral(array)) => {
+                    (name, Expression::ArrayLiteral(array)) => {
                         let pattern = array.to_pattern(strict)?.into();
                         bindings.push(ObjectPatternElement::Pattern {
-                            name: PropertyName::Literal(*name),
+                            name: name.clone(),
                             pattern,
                             default_init: None,
                         });
@@ -154,20 +155,24 @@ impl ObjectLiteral {
                         }
                         match assign.lhs() {
                             AssignTarget::Identifier(ident) => {
-                                let name = name.literal()?;
-                                if name.sym() == ident.sym() {
-                                    if strict && name == Sym::EVAL {
-                                        return None;
-                                    }
-                                    if strict && RESERVED_IDENTIFIERS_STRICT.contains(&name.sym()) {
-                                        return None;
-                                    }
+                                // HIWAVE PATCH (computed-key-patterns): upstream gave up on a computed
+                                // key here, which made `({ [key]: value = 1 }) => value` a syntax error.
+                                let checked = match name {
+                                    PropertyName::Literal(name) => name.sym() == ident.sym(),
+                                    PropertyName::Computed(_) => true,
+                                };
+                                if strict
+                                    && checked
+                                    && (*ident == Sym::EVAL
+                                        || RESERVED_IDENTIFIERS_STRICT.contains(&ident.sym()))
+                                {
+                                    return None;
                                 }
                                 let mut init = assign.rhs().clone();
                                 init.set_anonymous_function_definition_name(ident);
                                 bindings.push(ObjectPatternElement::SingleName {
                                     ident: *ident,
-                                    name: PropertyName::Literal(name),
+                                    name: name.clone(),
                                     default_init: Some(init),
                                 });
                             }
