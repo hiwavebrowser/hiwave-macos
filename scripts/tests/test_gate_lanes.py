@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -44,6 +45,17 @@ pr = 1
 head = "%s"
 tier = "%s"
 """ % (SHA_A, SHA_B, extra, SHA_A, member_tier))
+
+
+def setUpModule():
+    """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
+    global quiet
+    quiet = mock.patch.object(runner, "load1", lambda: 0.0)
+    quiet.start()
+
+
+def tearDownModule():
+    quiet.stop()
 
 
 class Bed:
@@ -135,7 +147,8 @@ class Run(unittest.TestCase):
             self.assertTrue(lanes.run(bed.ctx, side, bed.st, bed.step))
             wall = time.time() - t0
             self.assertEqual(peak[0], 3)                                    # three lanes were running at once
-            self.assertLess(wall, 1.2)                                      # 5 x 0.3 s of stages in about 0.6 s
+            ran = sum(r["wall_s"] for r in bed.timing())
+            self.assertLess(wall, 0.8 * ran)                                # 5 x 0.3 s of stages in about 0.6 s; on a busy machine both grow
             self.assertLess(order.index("js"), order.index("net"))          # a lane keeps its own order
             self.assertLess(order.index("campaign"), order.index("board"))
             self.assertEqual(sorted(bed.st["done"]), ["board", "campaign", "css", "js", "net"])

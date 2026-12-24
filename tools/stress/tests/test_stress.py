@@ -342,6 +342,7 @@ def run_with_fake_engine(monkeypatch, tmp_path, extra, request_log=True, suite_n
     engine.chmod(0o755)
     monkeypatch.setattr(run, "check_pin", lambda s: (suite, {"version": "t", "sha": "0" * 40}))
     monkeypatch.setattr(run, "wait_for_load", lambda limit, wait: True)
+    monkeypatch.setattr(run, "SUITES_DIR", tmp_path)
     out = tmp_path / "out"
     monkeypatch.setattr(sys, "argv", ["run.py", "--suite", suite_name, "--engine", "hiwave-headless",
                                       "--binary", str(engine), "--label", "fake", "--out", str(out), "--timeout", "20",

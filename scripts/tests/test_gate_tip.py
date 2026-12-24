@@ -45,6 +45,17 @@ class Config(unittest.TestCase):
         self.assertEqual([n for n in night if n not in day], ["campaign", "board"])
 
 
+def setUpModule():
+    """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
+    global quiet
+    quiet = mock.patch.object(runner, "load1", lambda: 0.0)
+    quiet.start()
+
+
+def tearDownModule():
+    quiet.stop()
+
+
 class KeepGoing(unittest.TestCase):
     def run_stages(self, d, keep_going):
         b = batch()

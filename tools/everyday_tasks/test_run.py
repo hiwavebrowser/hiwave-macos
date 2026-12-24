@@ -142,7 +142,7 @@ def test_a_replay_with_no_replay_server_never_runs_the_steps():
     import sweep
     server = mock.Mock(proxy=None, **{"miss_count.return_value": 0})
     with tempfile.TemporaryDirectory() as d, mock.patch.object(sweep, "Replay", lambda *a: server), \
-            mock.patch.object(run, "run_hiwave", _touched):
+            mock.patch.object(run, "run_hiwave", _touched), mock.patch.object(run, "wait_for_load", lambda limit: None):
         h = Path(d) / "hars" / "google-suggest"
         h.mkdir(parents=True)
         (h / "rustkit.har.gz").write_bytes(b"")
