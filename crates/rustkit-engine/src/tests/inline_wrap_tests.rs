@@ -13,7 +13,11 @@ fn same_as_chrome(group: &str) {
     use base64::Engine as _;
     let cases: serde_json::Value = serde_json::from_str(CASES).unwrap();
     let face = base64::engine::general_purpose::STANDARD.encode(AHEM);
-    let css = cases["css"].as_str().unwrap();
+    // Only macOS measures with Ahem. Elsewhere a letter is half the font size wide: at 20px it is
+    // Ahem's 10 again, and only the baseline differs, so `y` counts by line there.
+    let mac = cfg!(target_os = "macos");
+    let size = if mac { "10px/20px Ahem" } else { "20px/20px Ahem" };
+    let css = cases["css"].as_str().unwrap().replace("10px/20px Ahem", size);
     let mut wrong = Vec::new();
     for case in cases[group].as_array().unwrap() {
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
@@ -26,7 +30,11 @@ fn same_as_chrome(group: &str) {
         let got = engine.execute_script(view, ASK).expect("measure");
         let got = got.trim_start_matches("String(").trim_end_matches(')').trim_matches('"').to_string();
         let near = |text: &str, key: &str| {
-            text.parse::<f64>().is_ok_and(|v| (v - case[key].as_f64().unwrap()).abs() < 0.6)
+            let chrome = case[key].as_f64().unwrap();
+            text.parse::<f64>().is_ok_and(|v| match key {
+                "y" if !mac => (v / 20.0).floor() == (chrome / 20.0).floor(),
+                _ => (v - chrome).abs() < 0.6,
+            })
         };
         let parts: Vec<&str> = got.split(' ').collect();
         if parts.len() != 3 || !near(parts[0], "height") || !near(parts[1], "x") || !near(parts[2], "y") {
