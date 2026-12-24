@@ -1579,17 +1579,7 @@ impl Engine {
             return Ok(false);
         };
         // The laid-out box was given its edges by the boxes around it.
-        for root in &roots {
-            if edge_spaces::has_edge_space(&built[1][root]) {
-                if let Some(old) = box_of_node(&laid, *root) {
-                    for build in &mut built {
-                        if let Some(b) = build.get_mut(root) {
-                            edge_spaces::settle_as(b, old);
-                        }
-                    }
-                }
-            }
-        }
+        edge_spaces::settle_builds_as(&mut built, &roots, &laid);
         let (was, is) = (&built[0], &built[1]);
         // A root with no box of its own in either build (`display: none`,
         // a sibling the reach took in) has nothing laid out to patch.

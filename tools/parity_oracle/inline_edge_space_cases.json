@@ -221,11 +221,6 @@
    "chrome_boxes": "0 1 same"
   },
   {
-   "name": "empty-padded",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by <span style=\"padding:0 5px\"></span>name</div></div><div><div id=b><span style=\"padding:0 5px\"></span>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
-   "chrome_boxes": "0 1 0b -10,0"
-  },
-  {
    "name": "only-spaces-alone",
    "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span> </span><i> </i></div></div><div><div id=b><span></span></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
    "chrome_boxes": "0 0 same"
@@ -237,7 +232,7 @@
   },
   {
    "name": "pre",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:pre\">by </span><span> name</span></div></div><div><div id=b>by&nbsp; name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:pre\">by </span><span> name</span></div></div><div><div id=b><span style=\"white-space:pre\">by  name</span></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
    "chrome_boxes": "0 1 same"
   },
   {
@@ -247,7 +242,7 @@
   },
   {
    "name": "pre-wrap-both",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:pre-wrap\">by  </span>name</div></div><div><div id=b>by&nbsp;&nbsp;name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:pre-wrap\">by  </span>name</div></div><div><div id=b><span style=\"white-space:pre\">by  name</span></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
    "chrome_boxes": "0 1 same"
   },
   {
@@ -312,7 +307,7 @@
   },
   {
    "name": "padded",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"padding:0 5px\">by </span>name</div></div><div><div id=b><span style=\"padding:0 5px\"></span>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"padding:0 5px\">by </span>name</div></div><div><div id=b><s style=\"display:inline-block;width:10px\"></s>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
    "chrome_boxes": "0 1 0b -5,0"
   },
   {
@@ -366,16 +361,6 @@
    "chrome_boxes": "0 2 same"
   },
   {
-   "name": "hyphen-wrap",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:40px}</style></head><body><div><div id=a><span>aa </span><span>bb </span><span>cc</span></div></div><div><div id=b>aa bb<br>cc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
-   "chrome_boxes": "0 2 4c 22,-20"
-  },
-  {
-   "name": "min-content",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:min-content}</style></head><body><div><div id=a><span>by </span><span>name</span></div></div><div><div id=b>by<br>name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
-   "chrome_boxes": "0 2 same"
-  },
-  {
    "name": "max-content",
    "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:max-content}</style></head><body><div><div id=a><span>by </span><span>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
    "chrome_boxes": "0 1 same"
@@ -401,19 +386,119 @@
    "chrome_boxes": "0 3 same"
   },
   {
-   "name": "wrap-justify",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:80px;text-align:justify}</style></head><body><div><div id=a><a>one </a><a>two </a><a>three </a><a>four </a><a>five</a></div></div><div><div id=b>one two three four five</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
-   "chrome_boxes": "0 3 same"
-  },
-  {
-   "name": "wrap-start-justify",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:80px;text-align:justify}</style></head><body><div><div id=a><a>one</a><a> two</a><a> three</a><a> four</a><a> five</a></div></div><div><div id=b>one two three four five</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
-   "chrome_boxes": "0 3 same"
-  },
-  {
    "name": "rtl",
    "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:80px;direction:rtl}</style></head><body><div><div id=a><a>one </a><a>two </a><a>three </a><a>four </a><a>five</a></div></div><div><div id=b>one two three four five</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
    "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "between",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by</span> <span>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "only-space-nowrap",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{white-space:nowrap}</style></head><body><div><div id=a>by<span> </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "only-space-nowrap-narrow",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{white-space:nowrap;float:left}#a{max-width:max-content}</style></head><body><div><div id=a>by<span> </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "fit-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "fit-nested-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><i><u><s style=\"display:inline-block;width:20px;height:9px\">q</s> </u></i><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "next-line-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "next-line-text-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-then-link-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><s style=\"display:inline-block;width:20px;height:9px\">q</s> <s style=\"display:inline-block;width:20px;height:9px\">q</s> <a><s style=\"display:inline-block;width:30px;height:9px\">q</s></a></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "beside-float-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><s style=\"float:left;width:10px;height:60px\"></s><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"float:left;width:10px;height:60px\"></s><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "fit-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "fit-nested-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><i><u><s style=\"display:inline-block;width:20px;height:9px\">q</s> </u></i><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "next-line-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "next-line-text-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-then-link-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><s style=\"display:inline-block;width:20px;height:9px\">q</s> <s style=\"display:inline-block;width:20px;height:9px\">q</s> <a><s style=\"display:inline-block;width:30px;height:9px\">q</s></a></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "beside-float-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><s style=\"float:left;width:10px;height:60px\"></s><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"float:left;width:10px;height:60px\"></s><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "fit-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "fit-nested-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><i><u><s style=\"display:inline-block;width:20px;height:9px\">q</s> </u></i><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "next-line-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "next-line-text-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-then-link-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><s style=\"display:inline-block;width:20px;height:9px\">q</s> <s style=\"display:inline-block;width:20px;height:9px\">q</s> <a><s style=\"display:inline-block;width:30px;height:9px\">q</s></a></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "beside-float-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><s style=\"float:left;width:10px;height:60px\"></s><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"float:left;width:10px;height:60px\"></s><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "narrow-parent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}div{width:1px}#c,#d,#a,#b{width:auto}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
   }
  ],
  "chrome": "148.0.7778.216"

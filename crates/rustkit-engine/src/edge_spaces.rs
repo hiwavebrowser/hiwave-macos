@@ -117,6 +117,7 @@ fn settle_run(boxes: &mut [LayoutBox], edge: Beside) -> bool {
         if after == Beside::Open {
             went |= trim(b, false).1;
         }
+        // A space here is not the line's edge: the pass above left none before it.
         after = first_on_the_line(std::slice::from_ref(b)).unwrap_or(after);
     }
     went
@@ -222,14 +223,34 @@ pub(crate) fn settle_as(fresh: &mut LayoutBox, kept: &LayoutBox) -> bool {
     true
 }
 
-/// Whether `settle_as` may have something to do for a box built alone.
-pub(crate) fn has_edge_space(b: &LayoutBox) -> bool {
-    shares_lines(b)
-        && (first_on_the_line(&b.children) == Some(Beside::Open) || last_on_the_line(&b.children) == Some(Beside::Open))
+/// `settle_as` for each of `roots` in builds of a pointer restyle, whose boxes are in `laid`.
+pub(crate) fn settle_builds_as(builds: &mut [HashMap<usize, LayoutBox>], roots: &[usize], laid: &LayoutBox) {
+    let has_edge_space = |b: &LayoutBox| {
+        shares_lines(b)
+            && [first_on_the_line(&b.children), last_on_the_line(&b.children)].contains(&Some(Beside::Open))
+    };
+    for root in roots {
+        // Most roots have none, and finding a laid-out box walks the page.
+        if !builds.iter().any(|build| build.get(root).is_some_and(has_edge_space)) {
+            continue;
+        }
+        if let Some(kept) = box_of_node(laid, *root) {
+            for fresh in builds.iter_mut().filter_map(|build| build.get_mut(root)) {
+                settle_as(fresh, kept);
+            }
+        }
+    }
 }
 
-/// Whether a box moved onto or off the lines of a parent that has any: the spaces beside it are
-/// settled anew then.
+/// Whether a box moved onto or off the line of its parent.
 pub(crate) fn left_or_joined_a_line(kept: &LayoutBox, fresh: &LayoutBox) -> bool {
     off_the_line(kept) != off_the_line(fresh)
+}
+
+/// Whether the parent of `root`'s box has lines, whose spaces are settled anew when `root` leaves
+/// or joins one.
+pub(crate) fn beside_a_line(tree: &LayoutBox, document: &Document, root: usize) -> bool {
+    let parent = document.get_node(rustkit_dom::NodeId::new(root)).and_then(|n| flat_parent(&n));
+    let parent = parent.and_then(|p| box_of_node(tree, p.id.raw()));
+    parent.is_none_or(|p| p.children.iter().any(Engine::is_inline_level_box))
 }

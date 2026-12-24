@@ -54,6 +54,7 @@ mod block_sizing;
 #[allow(unused_imports)]
 pub(crate) use block_sizing::{auto_width_shrinks_to_fit, shrink_to_fit_content_width};
 mod inline_layout;
+mod line_edge_space;
 mod positioned;
 mod replaced_forms;
 pub use replaced_forms::{

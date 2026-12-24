@@ -941,12 +941,8 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
-        for root in moved_lines {
-            let parent = document.get_node(rustkit_dom::NodeId::new(root)).and_then(|n| flat_parent(&n));
-            let beside = parent.and_then(|p| box_of_node(&tree, p.id.raw()));
-            if beside.is_none_or(|p| p.children.iter().any(Engine::is_inline_level_box)) {
-                return miss("a box left or joined a line");
-            }
+        if moved_lines.iter().any(|root| edge_spaces::beside_a_line(&tree, document, *root)) {
+            return miss("a box left or joined a line");
         }
         // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
         refresh_identities(&mut tree, document, &lay.splice_identity.borrow());

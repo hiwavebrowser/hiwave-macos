@@ -1390,7 +1390,12 @@ impl LayoutBox {
         };
         let (left0, width0) = band(0);
         let flow0 = text_lines[0].x_offset;
-        let line0_width = flow0 - left0 + text_lines[0].width;
+        // A first line that took none of this run ends with what stands before the run.
+        let hanging = match text_lines[0].text.trim().is_empty() {
+            true => Self::line_end_space(&children[line_start..text_index]),
+            false => 0.0,
+        };
+        let line0_width = flow0 - left0 + text_lines[0].width - hanging;
         let align_in = |avail: f32, w: f32| match text_align {
             TextAlign::Right => (avail - w).max(0.0),
             TextAlign::Center => ((avail - w) / 2.0).max(0.0),
