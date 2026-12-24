@@ -44,6 +44,9 @@ pub mod intrinsic {
     pub const SCRATCH: usize = 17;
     /// For the built-in library: its own objects that are not reachable from a global.
     pub const LIBRARY: usize = 18;
+    /// What an arguments object has as its `Symbol.iterator`: `Array.prototype.values` as the realm made it. The
+    /// library puts it here, in the last of its registers; until then it is `undefined`.
+    pub const ARRAY_VALUES: usize = FLOOR - 1;
     /// Where the first frame starts.
     pub const FLOOR: usize = 64;
 }
@@ -509,7 +512,7 @@ impl<S: Store> Vm<S> {
             let thrower = cx.at(intrinsic::THROW_TYPE_ERROR);
             cx.define_accessor(object, names::CALLEE, thrower, thrower, Attrs::NONE)?;
         }
-        cx.define(object, Key::ITERATOR, cx.undefined(), Attrs::HIDDEN)?;
+        cx.define(object, Key::ITERATOR, cx.at(intrinsic::ARRAY_VALUES), Attrs::HIDDEN)?;
         Ok(cx.peek(object))
     }
 
@@ -1279,6 +1282,13 @@ fn print<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>
     for i in 0..args.len() {
         if i > 0 {
             line.push(' ');
+        }
+        // `String(value)`: a symbol is described, and only as a value of its own.
+        if cx.is_symbol(args.get(i)) {
+            let description = cx.description(args.get(i))?;
+            let inside = if cx.is_string(description) { String::from_utf16_lossy(&cx.units(description)) } else { String::new() };
+            line.push_str(&format!("Symbol({inside})"));
+            continue;
         }
         match cx.to_units(args.get(i)) {
             Ok(units) => line.push_str(&String::from_utf16_lossy(&units)),

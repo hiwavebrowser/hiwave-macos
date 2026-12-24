@@ -51,6 +51,7 @@ impl Word for Value {
             0xFFF4 => Kind::Bool,
             0xFFF5 => Kind::Hole,
             0xFFFA => Kind::String,
+            0xFFFB => Kind::Symbol,
             0xFFFD => Kind::Object,
             _ => Kind::Double,
         }
@@ -123,6 +124,8 @@ struct Heap {
     base: u64,
     atoms: Vec<Value>,
     atom_numbers: HashMap<Rc<[u16]>, u32>,
+    /// Each symbol's description, by its number. A symbol's value is its number: it is never collected.
+    symbols: Vec<Value>,
     globals: Vec<Global>,
     global_numbers: HashMap<u32, u32>,
     stamp: u64,
@@ -154,6 +157,15 @@ impl Model {
             let atom = model.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
             assert_eq!(atom as usize, i);
         }
+        for (i, text) in crate::store::symbols::TEXTS.iter().enumerate() {
+            let description = model.new_string(&format!("Symbol.{text}").encode_utf16().collect::<Vec<_>>()).expect("room");
+            model.registers[0].set(description);
+            model.top.set(1);
+            let symbol = model.new_symbol(&model.registers[0]).expect("room");
+            assert_eq!(model.symbol_key(symbol) as usize, i);
+        }
+        model.registers[0].set(Value::undefined());
+        model.top.set(0);
         model
     }
 
@@ -193,7 +205,7 @@ impl Model {
         for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
             cell.set(forward(cell.get(), &mut new));
         }
-        for v in &mut heap.atoms {
+        for v in heap.atoms.iter_mut().chain(&mut heap.symbols) {
             *v = forward(*v, &mut new);
         }
         for g in &mut heap.globals {
@@ -570,6 +582,29 @@ impl Store for Model {
             }
         }
         o.props.retain(|p| p.key != key);
+    }
+
+    fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        let mut heap = self.heap.borrow_mut();
+        if heap.symbols.len() >= 1 << 26 {
+            return Err(OutOfMemory);
+        }
+        heap.symbols.push(description.get());
+        Ok(tagged(0xFFFB, heap.symbols.len() as u64 - 1))
+    }
+
+    fn symbol_key(&self, symbol: Value) -> u32 {
+        assert_eq!(symbol.kind(), Kind::Symbol);
+        (symbol.0 & PAYLOAD) as u32
+    }
+
+    fn symbol(&self, key: u32) -> Value {
+        assert!((key as usize) < self.heap.borrow().symbols.len(), "no symbol {key}");
+        tagged(0xFFFB, key.into())
+    }
+
+    fn description(&self, symbol: Value) -> Value {
+        self.heap.borrow().symbols[self.symbol_key(symbol) as usize]
     }
 
     fn own_keys(&self, object: Value, out: &mut Vec<Key>) {

@@ -25,7 +25,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("getOwnPropertyDescriptor", 2, get_own_property_descriptor::<S>),
         built("getOwnPropertyDescriptors", 1, get_own_property_descriptors::<S>),
         built("getOwnPropertyNames", 1, get_own_property_names::<S>),
-        lacking("getOwnPropertySymbols"),
+        built("getOwnPropertySymbols", 1, get_own_property_symbols::<S>),
         built("hasOwn", 2, has_own::<S>),
         lacking("fromEntries"),
         lacking("groupBy"),
@@ -375,13 +375,25 @@ fn get_own_property_descriptors<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
 }
 
 fn get_own_property_names<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let object = cx.to_object(args.get(0))?;
-    not_the_global(cx, object)?;
+    own_keys_of(cx, args.get(0), false)
+}
+
+fn get_own_property_symbols<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    own_keys_of(cx, args.get(0), true)
+}
+
+/// `GetOwnPropertyKeys`: the object's symbols, or its other keys.
+fn own_keys_of<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>, symbols: bool) -> Out<'s> {
+    let object = cx.to_object(value)?;
+    // The global object's names are not the fork's; its symbols are the program's own.
+    if !symbols {
+        not_the_global(cx, object)?;
+    }
     let keys = cx.own_keys(object)?;
     let out = cx.array()?;
     let mut n = 0;
     for key in keys {
-        if matches!(key, Key::Symbol(_)) {
+        if matches!(key, Key::Symbol(_)) != symbols {
             continue;
         }
         let each = cx.child();

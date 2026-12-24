@@ -1026,6 +1026,8 @@ fn private_names_answer_as_chrome_does_where_the_fork_is_wrong() {
 /// Symbols: as values, as keys, and the ones the language itself looks up (`toPrimitive`, `hasInstance`,
 /// `toStringTag`, `species`, `isConcatSpreadable`). Chrome for Testing 148.0.7778.216 gives the same answers.
 const SYMBOLS: &[&str] = &[
+    "print(typeof Symbol === 'function');",
+    "var a = [1]; a.constructor = {}; print(a.map(function(v) { return v; }).length);",
     "var s = Symbol('a'); print(typeof s, s.toString(), s.description, Symbol().description, Symbol().toString(), Symbol('').description === '', Symbol(undefined).description, Symbol(null).toString());",
     "var s = Symbol('k'), o = {}; o[s] = 1; print(o[s], Object.keys(o).length, Object.getOwnPropertySymbols(o).length, Object.getOwnPropertySymbols(o)[0] === s, s in o, Object.getOwnPropertyNames(o).length, o.hasOwnProperty(s), o.propertyIsEnumerable(s));",
     "print(Symbol('a') === Symbol('a'), Symbol.for('a') === Symbol.for('a'), Symbol.keyFor(Symbol.for('q')), Symbol.keyFor(Symbol('q')), Symbol.for('a').description, Symbol.for(1) === Symbol.for('1'), Symbol.for().description, Symbol.keyFor(Symbol.iterator));",
@@ -1055,6 +1057,31 @@ const SYMBOLS: &[&str] = &[
     "print(typeof Symbol(), typeof Object(Symbol()), typeof Symbol, typeof Symbol.for, Symbol() instanceof Object, Object(Symbol()) instanceof Object, Symbol.for.length, Symbol.keyFor.length, Symbol.for.name, Symbol.prototype.toString.length, Symbol.prototype.valueOf.name);",
     "var s = Symbol({ toString() { return 'from object'; } }); print(s.description, Symbol(12).toString(), Symbol(true).description, Symbol('a b').toString().length); try { Symbol({ toString() { throw new RangeError('no'); } }); } catch (e) { print(e.name); } var d = Symbol('d'); print(Object(d).description, Symbol.prototype.description);",
     "var reg = Symbol.for('shared'); var o = {}; o[reg] = 1; o[Symbol.for('shared')] = 2; print(o[reg], Object.getOwnPropertySymbols(o).length, Symbol.keyFor(reg), Symbol.for('').description === '', Symbol.keyFor(Symbol.for('')) === '', Symbol.for('__proto__') === Symbol.for('__proto__'), Symbol.keyFor(Symbol.for('constructor')), Symbol.keyFor(Symbol.for('0')));",
+    // Written after the code, to break it. `print` describes a symbol, as `String` does.
+    "function f() { return arguments; } var a = f(1, 2); print(Object.getOwnPropertySymbols(a).length, Object.getOwnPropertySymbols(a)[0] === Symbol.iterator, typeof a[Symbol.iterator], Object.getOwnPropertyDescriptor(a, Symbol.iterator).enumerable, a[Symbol.iterator] === Array.prototype.values, a[Symbol.iterator] === Array.prototype[Symbol.iterator]);",
+    "var s = Symbol('via'), o = { [s]: 'found' }; var k = { [Symbol.toPrimitive](h) { print(h); return s; } }; print(o[k], k in o, o.hasOwnProperty(k), Object.getOwnPropertyDescriptor(o, k).value); var d = {}; Object.defineProperty(d, k, { value: 1 }); print(Object.getOwnPropertySymbols(d)[0] === s);",
+    "var log = []; var o = { [Symbol.toPrimitive](h) { log.push(h); return 1; } }; +o; -o; o + 1; o < 1; o == 1; `${o}`; [1, 2][o]; o * 1; Math.abs(o); o in {}; ({})[o]; o++; print(log.join());",
+    "var proto = { [Symbol.toPrimitive]() { return this.v; } }; var c = Object.create(proto); c.v = 'child'; print(c + '!'); var thrower = { get [Symbol.toPrimitive]() { throw new RangeError('g'); } }; try { thrower + 1; } catch (e) { print(e.name); } var f = { [Symbol.toPrimitive]: function () { return Symbol('r'); } }; try { f + 1; } catch (e) { print(e.name); } print(typeof ({})[f]);",
+    "try { 1 instanceof {}; } catch (e) { print(e.name); } try { ({}) instanceof 1; } catch (e) { print(e.name); } var order = []; var t = { get [Symbol.hasInstance]() { order.push('get'); return function () { order.push('call'); return 0; }; } }; print(1 instanceof t, order.join()); var objs = { [Symbol.hasInstance]() { return {}; } }, empty = { [Symbol.hasInstance]() { return ''; } }; print(1 instanceof objs, 1 instanceof empty);",
+    "function F() {} var b = F.bind(null); print(new F() instanceof b, Object[Symbol.hasInstance]({}), Function.prototype[Symbol.hasInstance].call(b, new F()), (() => 1)[Symbol.hasInstance] === Function.prototype[Symbol.hasInstance]); try { ({}) instanceof (() => 1); } catch (e) { print(e.name); } F[Symbol.hasInstance] = function () { return true; }; print(1 instanceof F);",
+    "var calls = []; function Rec(n) { calls.push(arguments.length + ':' + n); return []; } var a = [1, 2, 3]; a.constructor = { [Symbol.species]: Rec }; a.map(function (x) { return x; }); a.filter(Boolean); a.slice(1); a.splice(0, 1); a.concat([9]); print(calls.join());",
+    "var a = [1]; a.constructor = null; try { a.map(function (x) { return x; }); } catch (e) { print(e.name); } a.constructor = 5; try { a.slice(); } catch (e) { print(e.name); } a.constructor = undefined; print(a.map(function (x) { return x + 1; }).join()); a.constructor = { [Symbol.species]: function () { return { length: 0 }; } }; var r = a.map(function (x) { return x * 3; }); print(Array.isArray(r), r[0], r.length);",
+    "var t = { get [Symbol.isConcatSpreadable]() { throw new SyntaxError('s'); } }; try { [].concat(t); } catch (e) { print(e.name); } var w = Object('ab'); print([].concat(w).length); w[Symbol.isConcatSpreadable] = true; print([].concat(w).join()); var falsy = [1, 2]; falsy[Symbol.isConcatSpreadable] = 0; print([].concat(falsy).length); var f = function (a, b) {}; f[Symbol.isConcatSpreadable] = true; f[0] = 'x'; print([].concat(f).length, [].concat(f)[0]);",
+    "var s = Symbol('st'); class A { static [s] = () => {}; static plain = class {}; [s] = function () {}; } print(A[s].name, new A()[s].name); var o = {}; o[s] = function () {}; print(o[s].name === ''); var e = { [Symbol('')]() {} }; print(e[Object.getOwnPropertySymbols(e)[0]].name, { [Symbol.for('reg')]: () => 1 }[Symbol.for('reg')].name);",
+    "print(Object.getOwnPropertySymbols('abc').length, Object.getOwnPropertySymbols(1).length); try { Object.getOwnPropertySymbols(undefined); } catch (e) { print(e.name); } var s = Symbol('d'), o = { a: 1, [s]: 2 }; var ds = Object.getOwnPropertyDescriptors(o); print(Object.getOwnPropertySymbols(ds).length, ds[s].value, Object.keys(ds).join());",
+    "var log = [], s1 = Symbol('1'), s2 = Symbol('2'); var src = { get [s2]() { log.push('s2'); return 0; }, get b() { log.push('b'); return 0; }, get [s1]() { log.push('s1'); return 0; }, get a() { log.push('a'); return 0; }, get 1() { log.push('1'); return 0; } }; Object.assign({}, src); print(log.join());",
+    "var o = { S: Symbol }; print(typeof o.S(), typeof Symbol.call(null, 'x'), Symbol.call({}, 'y').description); class Sub extends Symbol {} try { new Sub(); } catch (e) { print(e.name); } print(Sub.prototype instanceof Symbol, Object.getPrototypeOf(Sub) === Symbol);",
+    "print(Symbol.iterator in Array.prototype, typeof Array.prototype[Symbol.iterator], Array.prototype[Symbol.iterator].name, Array.prototype[Symbol.iterator].length, Array.prototype[Symbol.iterator] === Array.prototype.values, Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator).enumerable, Object.getOwnPropertySymbols(Array.prototype).length);",
+    "var s = Symbol('q'); print(s == { valueOf() { return s; } }, Symbol() == Object(Symbol()), Object(s) == Object(s), s == { [Symbol.toPrimitive]() { return s; } }); switch (s) { case Symbol('q'): print('other'); break; case s: print('same'); break; } print([s, 1, s].lastIndexOf(s), [NaN, s].includes(Symbol('q')));",
+    "var s = Symbol('g'); globalThis[s] = 1; print(globalThis[s], this[s], Object.getOwnPropertySymbols(globalThis).indexOf(s) >= 0, delete globalThis[s], s in globalThis); Object.defineProperty(globalThis, s, { get() { return 'got'; }, configurable: true }); print(globalThis[s]);",
+    "print(Object.prototype.toString.call({ [Symbol.toStringTag]: 1 }), Object.prototype.toString.call(Object.assign(function () {}, { [Symbol.toStringTag]: 'F' })), Object.prototype.toString.call(Object.assign([], { [Symbol.toStringTag]: '' }))); try { Object.prototype.toString.call({ get [Symbol.toStringTag]() { throw new EvalError('t'); } }); } catch (e) { print(e.name); } delete Symbol.prototype[Symbol.toStringTag]; print(Object.prototype.toString.call(Symbol()), Object.prototype.toString.call(Object(Symbol())));",
+    "Symbol.iterator = 1; print(typeof Symbol.iterator, delete Symbol.iterator); try { (function () { 'use strict'; Symbol.iterator = 1; })(); } catch (e) { print(e.name); } try { (function () { 'use strict'; delete Symbol.iterator; })(); } catch (e) { print(e.name); } Symbol.custom = 1; print(Symbol.custom, delete Symbol.custom, Symbol.prototype.constructor === Symbol);",
+    "try { throw Symbol('t'); } catch (e) { print(typeof e, e.description, e.toString()); } var s = Symbol('w'), w = Object(s); print(Symbol.prototype.toString.call(w), w.description, Object.getOwnPropertyNames(w).length, Object.keys(w).length); Object.setPrototypeOf(w, null); print(Symbol.prototype.valueOf.call(w) === s, typeof w.toString);",
+    "var s = Symbol('same'); var o = { [s]: 1, [s]: 2 }; print(o[s], Object.getOwnPropertySymbols(o).length); var p = { [s]: 1, get [s]() { return 'getter'; } }; print(p[s]); class K { static [s]() { return 'm'; } static get [s]() { return 'g'; } } print(K[s]); var q = { [s]: 1 }; delete q[s]; q[s] = 3; print(q[s], Object.getOwnPropertyDescriptor(q, s).enumerable);",
+    "var s = Symbol('len'), a = [1, 2, 3]; a[s] = 'x'; a.length = 0; print(a[s], a.length, Object.getOwnPropertySymbols(a).length); var f = function () {}; f[s] = 1; print(Object.getOwnPropertySymbols(f).length, f.length); var args = (function () { return arguments; })(1); args[s] = 2; print(Object.getOwnPropertySymbols(args).length);",
+    "var s = Symbol(); print(s.toString(), s.description, Object(s).toString(), ({ [s]() {} })[s].name === '', Symbol('').toString(), Symbol(' ').toString().length, Symbol('Symbol(x)').toString(), Symbol(0).description === '0', Symbol(-0).description, Symbol([1, 2]).description, Symbol(function () {}.name).description === '');",
+    "var s = Symbol('u'); print(s);",
+    "print(Symbol(), Symbol('a b'), Object(Symbol('w')), [1, 'x'], Symbol.iterator, { toString() { return Symbol('no'); } }, Symbol.for('k'));",
 ];
 
 #[test]
@@ -1168,7 +1195,6 @@ const NOT_BUILT: &[&str] = &[
     // The fork's list has the entry points of its own shell in it, which are not the program's business.
     "print(Object.getOwnPropertyNames(globalThis).length);",
     "print(typeof Object.getOwnPropertyDescriptors(globalThis));",
-    "print(typeof Symbol === 'function');",
     "var s = new Set();",
     "print(Math.sumPrecise([1, 2]));",
     "print(JSON.stringify({}));",
@@ -1196,7 +1222,6 @@ const NOT_BUILT: &[&str] = &[
     "var s = 'str'; s.trim = 1; print('kept going');",
     "var f = new Function('return 1'); print(f());",
     "print((function() { return 1; }).toString().length > 0);",
-    "var a = [1]; a.constructor = {}; print(a.map(function(v) { return v; }).length);",
     "var o = {valueOf: Number.prototype.valueOf};",
     "var e = new Error('m'); print(typeof e.stack);",
     "print('stack' in Error.prototype, typeof Object.getOwnPropertyDescriptor(Error.prototype, 'stack'));",

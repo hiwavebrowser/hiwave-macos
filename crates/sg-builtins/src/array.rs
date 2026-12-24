@@ -3,8 +3,8 @@
 //! Every method here is the specification's generic algorithm: it reads and writes through the object's own
 //! `[[Get]]`, `[[Set]]`, `[[HasProperty]]` and `[[Delete]]`, so it is right for any object and fast for none. The
 //! fast paths come with the heap's element kinds.
-use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
+use crate::{absent_at, built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
+use sg_vm::{intrinsic, names, symbols, Args, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
 
 /// `2^53 - 1`: the longest an array-like may be.
 const MAX_LENGTH: u64 = 9_007_199_254_740_991;
@@ -15,6 +15,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let statics = [lacking("from"), built("isArray", 1, is_array::<S>), built("of", 0, of::<S>), lacking("fromAsync")];
     let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
+    let species = cx.function("get [Symbol.species]", 0, species::<S>)?;
+    cx.define_accessor(array, symbols::SPECIES, species, cx.undefined(), Attrs::CONFIGURABLE)?;
     let on_prototype = [
         built("at", 1, at::<S>),
         built("concat", 1, concat::<S>),
@@ -53,10 +55,24 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("unshift", 1, unshift::<S>),
         lacking("with"),
         built("toString", 0, to_string::<S>),
-        lacking("values"),
+        built("values", 0, values::<S>),
     ];
     members(&cx, proto, &on_prototype)?;
-    link(&cx, proto, array)
+    link(&cx, proto, array)?;
+    // An array's iterator is its `values`, the one function under both keys, and an arguments object's too.
+    let values = cx.get_named(proto, "values")?;
+    cx.define(proto, symbols::ITERATOR, values, Attrs::HIDDEN)?;
+    cx.keep(intrinsic::ARRAY_VALUES, values);
+    absent_at(&cx, proto, symbols::UNSCOPABLES)
+}
+
+fn species<'s, S: Store>(_: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    Ok(args.this())
+}
+
+/// The function is there, so that what holds it can be compared and listed; iterators are not built yet.
+fn values<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
+    Err(Halt::Unsupported("array iterator"))
 }
 
 // ---- the pieces every method is made of ----
@@ -122,20 +138,25 @@ fn array_of_length<'s, S: Store>(cx: &'s Scope<'_, S>, length: u64) -> Out<'s> {
     Ok(array)
 }
 
-/// `ArraySpeciesCreate`. Reading `Symbol.species` needs symbols: until they exist this answers for an array whose
-/// `constructor` is the realm's own `Array` (or absent) and stops the program for any other.
+/// `ArraySpeciesCreate`.
 fn species_create<'s, S: Store>(cx: &'s Scope<'_, S>, original: Local, length: u64) -> Out<'s> {
     if !cx.is_array(original) {
         return array_of_length(cx, length);
     }
-    let c = cx.get(original, names::CONSTRUCTOR)?;
-    if cx.is_undefined(c) || cx.same(c, cx.at(kept::ARRAY)) {
+    let mut c = cx.get(original, names::CONSTRUCTOR)?;
+    if cx.is_object(c) {
+        c = cx.get(c, symbols::SPECIES)?;
+        if cx.is_nullish(c) {
+            return array_of_length(cx, length);
+        }
+    }
+    if cx.is_undefined(c) {
         return array_of_length(cx, length);
     }
-    if !cx.is_object(c) {
-        return Err(cx.type_error("object.constructor is not a constructor"));
+    if !cx.is_constructor(c) {
+        return Err(cx.type_error("object.constructor[Symbol.species] is not a constructor"));
     }
-    Err(Halt::Unsupported("Symbol.species"))
+    cx.construct(c, &[cx.number(length as f64)])
 }
 
 fn callback<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s>, Halt> {
@@ -207,8 +228,7 @@ fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let mut n: u64 = 0;
     for i in 0..=args.len() {
         let item = if i == 0 { o } else { args.get(i - 1) };
-        // `IsConcatSpreadable` reads `Symbol.isConcatSpreadable` first; no object can have one yet.
-        if cx.is_array(item) {
+        if spreadable(cx, item)? {
             let length = length_of(cx, item)?;
             if n + length > MAX_LENGTH {
                 return Err(cx.type_error("Invalid array length"));
@@ -232,6 +252,16 @@ fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     set_length(cx, out, n)?;
     Ok(out)
+}
+
+/// `IsConcatSpreadable`.
+fn spreadable<S: Store>(cx: &Scope<'_, S>, item: Local) -> Result<bool, Halt> {
+    if !cx.is_object(item) {
+        return Ok(false);
+    }
+    let scope = cx.child();
+    let asked = scope.get(item, symbols::IS_CONCAT_SPREADABLE)?;
+    Ok(if scope.is_undefined(asked) { scope.is_array(item) } else { scope.to_boolean(asked) })
 }
 
 /// What a method that calls a function on every element does with each answer.

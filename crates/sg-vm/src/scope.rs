@@ -287,10 +287,32 @@ impl<'v, S: Store> Scope<'v, S> {
         match key {
             Key::Name(atom) => self.root(self.store().atom(atom)),
             Key::Index(i) => self.string(&i.to_string()),
-            Key::Symbol(_) => Err(Halt::Unsupported("symbol")),
+            Key::Symbol(n) => self.root(self.store().symbol(n)),
             // No list of keys has one.
             Key::Private(_) => Err(Halt::Unsupported("private name")),
         }
+    }
+
+    // ---- symbols ----
+
+    /// A new symbol. `description` is a string or `undefined`.
+    pub fn symbol(&self, description: Local) -> R<Local<'_>> {
+        let made = self.store().new_symbol(self.cell(description)?).map_err(OutOfMemory::halt)?;
+        self.root(made)
+    }
+
+    pub fn is_symbol(&self, local: Local) -> bool {
+        self.kind(local) == Kind::Symbol
+    }
+
+    /// A symbol's description: a string or `undefined`.
+    pub fn description(&self, symbol: Local) -> R<Local<'_>> {
+        self.root(self.store().description(self.peek(symbol)))
+    }
+
+    /// `OrdinaryHasInstance(constructor, value)`.
+    pub fn ordinary_has_instance(&self, constructor: Local, value: Local) -> R<bool> {
+        self.vm.ordinary_has_instance(self.cell(constructor)?, self.cell(value)?)
     }
 
     // ---- objects ----

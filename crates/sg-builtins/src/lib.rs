@@ -11,8 +11,9 @@ mod error;
 mod function;
 mod math;
 mod object;
+mod symbol;
 
-use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
+use sg_vm::{intrinsic, names, symbols, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.
 type Out<'s> = Result<Local<'s>, Halt>;
@@ -29,6 +30,8 @@ mod kept {
     pub const OBJECT_TO_STRING: usize = LIBRARY + 10;
     /// The getter of every property that stands for a built-in that is not there yet.
     pub const ABSENT: usize = LIBRARY + 11;
+    /// `Symbol.for`'s symbols, by key.
+    pub const SYMBOL_REGISTRY: usize = LIBRARY + 12;
 }
 
 /// Every global of the library, in the order the fork's global object has them (`Intl` where a build with it puts
@@ -58,7 +61,6 @@ const ABSENT_ON_STRINGS: &[&str] = &[
     "constructor",
 ];
 const ABSENT_ON_NUMBERS: &[&str] = &["toExponential", "toFixed", "toLocaleString", "toPrecision", "toString", "valueOf", "constructor"];
-const ABSENT_ON_SYMBOLS: &[&str] = &["toString", "valueOf", "description", "constructor"];
 const ABSENT_ON_BIGINTS: &[&str] = &["toString", "toLocaleString", "valueOf", "constructor"];
 
 /// Adds the library to `vm`'s realm. Call it once, before any program runs.
@@ -74,9 +76,10 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     array::install(&cx)?;
     boolean::install(&cx)?;
     math::install(&cx)?;
+    symbol::install(&cx)?;
     absent(&cx, cx.at(intrinsic::STRING_PROTO), ABSENT_ON_STRINGS)?;
+    absent_at(&cx, cx.at(intrinsic::STRING_PROTO), symbols::ITERATOR)?;
     absent(&cx, cx.at(intrinsic::NUMBER_PROTO), ABSENT_ON_NUMBERS)?;
-    absent(&cx, cx.at(intrinsic::SYMBOL_PROTO), ABSENT_ON_SYMBOLS)?;
     absent(&cx, cx.at(intrinsic::BIGINT_PROTO), ABSENT_ON_BIGINTS)?;
     // The realm made `print` before any of these; the fork's shell adds it after them.
     let print = cx.get(global, names::PRINT)?;
@@ -88,16 +91,19 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
 /// unsupported, and so does asking for its descriptor or redefining it ([`is_absent`]). Assigning to it does what
 /// assigning to the real one would, where that can be known.
 fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<(), Halt> {
-    let scope = cx.child();
-    let getter = scope.at(kept::ABSENT);
     for name in names {
-        let each = scope.child();
-        let setter = each.closure("", 1, absent_write::<S>, false, 2)?;
-        each.set_slot(setter, 0, object);
-        each.set_slot(setter, 1, each.string(name)?);
-        each.define_accessor(object, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
+        absent_at(cx, object, cx.key(name)?)?;
     }
     Ok(())
+}
+
+/// As [`absent`], for one key, which may be a symbol.
+fn absent_at<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<(), Halt> {
+    let each = cx.child();
+    let setter = each.closure("", 1, absent_write::<S>, false, 2)?;
+    each.set_slot(setter, 0, object);
+    each.set_slot(setter, 1, each.key_value(key)?);
+    each.define_accessor(object, key, each.at(kept::ABSENT), setter, Attrs::CONFIGURABLE)
 }
 
 fn absent_read<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {

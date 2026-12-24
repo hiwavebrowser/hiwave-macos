@@ -1,6 +1,6 @@
 //! `Function` and `Function.prototype`.
 use crate::{built, constructor, kept, link, list_from, members, names_last, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Kind, Local, Scope, Store};
+use sg_vm::{intrinsic, names, symbols, Args, Attrs, Halt, Key, Kind, Local, Scope, Store};
 
 /// A bound function's own values: what it calls, the `this` it passes, and an array of the arguments it passes first.
 const TARGET: u8 = 0;
@@ -22,7 +22,13 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             cx.define_accessor(proto, cx.key(name)?, thrower, thrower, Attrs::CONFIGURABLE)?;
         }
         link(&cx, proto, function)
-    })
+    })?;
+    let has_instance = cx.function("[Symbol.hasInstance]", 1, has_instance::<S>)?;
+    cx.define(proto, symbols::HAS_INSTANCE, has_instance, Attrs::NONE)
+}
+
+fn has_instance<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    Ok(cx.boolean(cx.ordinary_has_instance(args.this(), args.get(0))?))
 }
 
 

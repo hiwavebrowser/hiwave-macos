@@ -99,11 +99,10 @@ pub enum Key {
 }
 
 impl Key {
-    /// `Symbol.iterator`, kept before any symbol can be made: an arguments object has a property by this key, and no
-    /// program can name it yet. When symbols are built its value becomes `Array.prototype.values`.
-    pub const ITERATOR: Key = Key::Symbol(0);
-    /// `Symbol.toStringTag`, likewise: the name `Object.prototype.toString` gives an object that has one.
-    pub const TO_STRING_TAG: Key = Key::Symbol(1);
+    /// `Symbol.iterator`.
+    pub const ITERATOR: Key = symbols::ITERATOR;
+    /// `Symbol.toStringTag`: the name `Object.prototype.toString` gives an object that has one.
+    pub const TO_STRING_TAG: Key = symbols::TO_STRING_TAG;
 
     /// The key a string names: an index when it is the decimal form of one.
     pub fn of_units(units: &[u16], intern: impl FnOnce(&[u16]) -> Result<u32, OutOfMemory>) -> Result<Key, OutOfMemory> {
@@ -257,6 +256,38 @@ names! {
     JOIN = "join",
 }
 
+macro_rules! symbols {
+    ($($id:ident = $text:literal,)*) => {
+        /// The symbols the language itself looks up. Every store makes them first, in this order, so these are their
+        /// keys in every heap; each one's description is `Symbol.` and its text.
+        pub mod symbols {
+            use super::Key;
+            #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+            enum Number { $($id),* }
+            $(pub const $id: Key = Key::Symbol(Number::$id as u32);)*
+            pub const TEXTS: &[&str] = &[$($text),*];
+        }
+    };
+}
+
+symbols! {
+    ITERATOR = "iterator",
+    TO_STRING_TAG = "toStringTag",
+    ASYNC_ITERATOR = "asyncIterator",
+    HAS_INSTANCE = "hasInstance",
+    IS_CONCAT_SPREADABLE = "isConcatSpreadable",
+    MATCH = "match",
+    MATCH_ALL = "matchAll",
+    REPLACE = "replace",
+    SEARCH = "search",
+    SPECIES = "species",
+    SPLIT = "split",
+    TO_PRIMITIVE = "toPrimitive",
+    UNSCOPABLES = "unscopables",
+    DISPOSE = "dispose",
+    ASYNC_DISPOSE = "asyncDispose",
+}
+
 /// The heap and object model as the interpreter sees them.
 ///
 /// Methods that return `Result<_, OutOfMemory>` may collect, and a collection may move everything. They take what
@@ -278,6 +309,15 @@ pub trait Store {
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
     /// The string with this number.
     fn atom(&self, atom: u32) -> Self::V;
+
+    /// A symbol that is no other. `description` holds a string or `undefined`.
+    fn new_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// The number a symbol has as a [`Key::Symbol`]: the same number for the same symbol, for good.
+    fn symbol_key(&self, symbol: Self::V) -> u32;
+    /// The symbol with this number.
+    fn symbol(&self, key: u32) -> Self::V;
+    /// A string or `undefined`.
+    fn description(&self, symbol: Self::V) -> Self::V;
 
     /// `slots` holes inside `outer`: an environment, or a function that stands for the one it closed over.
     fn new_env(&self, outer: &Cell<Self::V>, slots: u16) -> Result<Self::V, OutOfMemory>;

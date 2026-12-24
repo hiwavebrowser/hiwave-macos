@@ -5,7 +5,7 @@
 //! rooted first.
 use crate::interp::{intrinsic, primitive_number, primitive_units, Failure, Halt, Hint, Relation, Vm, RESERVE};
 use crate::scope::Scope;
-use crate::store::{index_of, names, Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
+use crate::store::{index_of, names, symbols, Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
 use std::cell::Cell;
 
 type R<T> = Result<T, Halt>;
@@ -503,7 +503,6 @@ impl<S: Store> Vm<S> {
     pub(crate) fn name_function(&self, function: &Cell<S::V>, key: Key, kind: i8) -> R<()> {
         let cx = Scope::open(self);
         let f = cx.root(function.get())?;
-        let name = cx.key_value(key)?;
         let mut units: Vec<u16> = match kind {
             1 => "get ",
             2 => "set ",
@@ -511,7 +510,18 @@ impl<S: Store> Vm<S> {
         }
         .encode_utf16()
         .collect();
-        units.extend(cx.units(name));
+        match key {
+            // A symbol names a function by its description in brackets, and one without a description not at all.
+            Key::Symbol(n) => {
+                let description = self.store.description(self.store.symbol(n));
+                if description.kind() == Kind::String {
+                    units.push(u16::from(b'['));
+                    units.extend(self.store.with_string(description, <[u16]>::to_vec));
+                    units.push(u16::from(b']'));
+                }
+            }
+            _ => units.extend(cx.units(cx.key_value(key)?)),
+        }
         cx.define(f, names::NAME, cx.string_units(&units)?, Attrs::CONFIGURABLE)
     }
 
@@ -828,6 +838,24 @@ impl<S: Store> Vm<S> {
         if !value.get().is_object() {
             return Ok(value.get());
         }
+        let exotic = self.get(value, symbols::TO_PRIMITIVE)?;
+        if !exotic.is_nullish() {
+            if self.store.callable(exotic).is_none() {
+                return Err(self.error(ErrorKind::Type, "Symbol.toPrimitive is not a function"));
+            }
+            let cx = Scope::open(self);
+            let exotic = cx.root(exotic)?;
+            let hint = cx.string(match hint {
+                Hint::Default => "default",
+                Hint::Number => "number",
+                Hint::String => "string",
+            })?;
+            let result = self.call(cx.peek(exotic), value, &[cx.cell(hint)?])?;
+            if result.is_object() {
+                return Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value"));
+            }
+            return Ok(result);
+        }
         let order = if hint == Hint::String { [names::TO_STRING, names::VALUE_OF] } else { [names::VALUE_OF, names::TO_STRING] };
         for name in order {
             let method = self.get(value, name)?;
@@ -904,7 +932,17 @@ impl<S: Store> Vm<S> {
         }
         let units = match v.kind() {
             Kind::String => self.store.with_string(v, <[u16]>::to_vec),
-            Kind::Symbol => return Err(Halt::Unsupported("symbol")),
+            Kind::Symbol => return Ok(Key::Symbol(self.store.symbol_key(v))),
+            Kind::Object => {
+                let primitive = self.to_primitive(value, Hint::String)?;
+                if primitive.kind() == Kind::Symbol {
+                    return Ok(Key::Symbol(self.store.symbol_key(primitive)));
+                }
+                match primitive_units(&self.store, primitive) {
+                    Some(units) => units,
+                    None => return Err(self.error(ErrorKind::Type, "Cannot convert a BigInt value to a string")),
+                }
+            }
             _ => self.to_units(value)?,
         };
         match index_of(&units) {
@@ -1042,6 +1080,14 @@ impl<S: Store> Vm<S> {
     pub(crate) fn instance_of(&self, a: &Cell<S::V>, b: &Cell<S::V>) -> R<bool> {
         if !b.get().is_object() {
             return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not an object"));
+        }
+        let method = self.get(b, symbols::HAS_INSTANCE)?;
+        if !method.is_nullish() {
+            if self.store.callable(method).is_none() {
+                return Err(self.error(ErrorKind::Type, "Symbol.hasInstance is not a function"));
+            }
+            let answer = self.call(method, b, &[a])?;
+            return Ok(crate::interp::truthy(&self.store, answer));
         }
         if self.store.callable(b.get()).is_none() {
             return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not callable"));
