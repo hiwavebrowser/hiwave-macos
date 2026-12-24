@@ -1717,6 +1717,7 @@ pub fn net_error_stage(error: &rustkit_net::NetError) -> (FailureStage, &'static
         "cors" => (FailureStage::Cors, "CORS refused"),
         "over_budget" => (FailureStage::OverBudget, "response too large"),
         "http" => (FailureStage::HttpError, "invalid response"),
+        "headers_too_large" => (FailureStage::HttpError, "response headers too large"),
         "invalid_url" => (FailureStage::Policy, "invalid or unsupported URL"),
         "cancelled" => (FailureStage::Cancelled, "cancelled"),
         _ => (FailureStage::Connect, "network error"),
@@ -2176,6 +2177,7 @@ pub fn net_error_kind(error: &rustkit_net::NetError) -> &'static str {
             // CORS-HOP-STOP: a CORS request's redirect failed the CORS check.
             HttpError::RedirectRefused(_) => "cors",
             HttpError::BodyTooLarge(_) => "over_budget",
+            HttpError::HeadersTooLarge(_) => "headers_too_large",
             HttpError::InvalidResponse(_) => "http",
             HttpError::InvalidUrl(_) | HttpError::UnsupportedScheme(_) => "invalid_url",
         },
