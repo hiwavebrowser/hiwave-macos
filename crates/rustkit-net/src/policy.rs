@@ -62,6 +62,8 @@ pub struct ScriptRequest {
     /// The request's own referrer policy (`RequestInit.referrerPolicy`); `None` takes the page's
     /// ([`FetchPolicy::set_referrer_policy`]).
     pub referrer_policy: Option<ReferrerPolicy>,
+    /// `RequestInit.integrity`, or a module's; empty for none.
+    pub integrity: String,
 }
 
 /// A script request's referrer (FETCH-REFERRER-POLICY): the page (`about:client`, the default),
@@ -89,6 +91,7 @@ impl ScriptRequest {
             destination: RequestDestination::Fetch,
             referrer: ScriptReferrer::Client,
             referrer_policy: None,
+            integrity: String::new(),
         }
     }
 }
@@ -158,6 +161,8 @@ pub enum Denial {
     BadMime(String),
     /// A module script whose response is not 2xx.
     BadStatus(u16),
+    /// The response is not what the request's `integrity` allows.
+    Integrity(rustkit_common::integrity::IntegrityError),
     Network(String),
     /// The page navigated away or the script aborted the request.
     Cancelled,
@@ -454,6 +459,21 @@ fn split_list(v: Option<&str>) -> Vec<String> {
             .collect()
     })
     .unwrap_or_default()
+}
+
+/// `response`, if `integrity` allows it. A response the page cannot read (opaque, or a redirect kept by
+/// `redirect: "manual"`) is refused for any value but the empty one, one that asks for nothing included, as in
+/// Chrome 148 (docs/diagnostics/2026-12-21/sri_cft148.json).
+fn check_integrity(integrity: &str, response: ScriptResponse) -> Result<ScriptResponse, Denial> {
+    use rustkit_common::integrity::{check, IntegrityError};
+    if integrity.is_empty() {
+        return Ok(response);
+    }
+    if matches!(response.kind, ResponseKind::Opaque | ResponseKind::OpaqueRedirect) {
+        return Err(Denial::Integrity(IntegrityError::NotEligible));
+    }
+    check(Some(integrity), &response.body, true).map_err(Denial::Integrity)?;
+    Ok(response)
 }
 
 fn map_net_error(e: NetError) -> Denial {
@@ -794,6 +814,7 @@ impl FetchPolicy {
         }
 
         let reached_network = AtomicBool::new(false);
+        let integrity = req.integrity.clone();
         match tokio::time::timeout(self.limits.timeout, self.run(loader, req, &reached_network)).await {
             Ok(Err(denial @ Denial::Shield(_))) => {
                 if !reached_network.load(std::sync::atomic::Ordering::Relaxed) {
@@ -801,7 +822,7 @@ impl FetchPolicy {
                 }
                 Err(denial)
             }
-            Ok(r) => r,
+            Ok(r) => r.and_then(|response| check_integrity(&integrity, response)),
             Err(_) => Err(Denial::Timeout),
         }
     }
@@ -819,20 +840,22 @@ impl FetchPolicy {
         specifier_url: &Url,
         referrer: &Url,
     ) -> Result<ModuleSource, Denial> {
-        self.fetch_module_waited(loader, specifier_url, referrer, None).await
+        self.fetch_module_waited(loader, specifier_url, referrer, None, None).await
     }
 
     /// [`fetch_module`](Self::fetch_module) that stamps `wait` (see
-    /// [`execute_waited`](Self::execute_waited)).
+    /// [`execute_waited`](Self::execute_waited)), and refuses a body its `integrity` does not allow.
     pub async fn fetch_module_waited(
         &self,
         loader: &ResourceLoader,
         specifier_url: &Url,
         _referrer: &Url,
         wait: Option<&SlotWait>,
+        integrity: Option<&str>,
     ) -> Result<ModuleSource, Denial> {
         let mut req = ScriptRequest::get(specifier_url.clone());
         req.destination = RequestDestination::Script;
+        req.integrity = integrity.unwrap_or_default().to_string();
         let r = self.execute_waited(loader, req, wait).await?;
         if !(200..300).contains(&r.status) {
             return Err(Denial::BadStatus(r.status));
@@ -1337,6 +1360,16 @@ mod tests {
         delay: Duration,
         handler: impl Fn(&Seen) -> Vec<u8> + Send + Sync + 'static,
     ) -> Server {
+        serve_held(delay, None, handler).await
+    }
+
+    /// [`serve_with`], where each answer also takes a permit of `gate` first: with none, it is held until
+    /// the test adds one.
+    async fn serve_held(
+        delay: Duration,
+        gate: Option<Arc<tokio::sync::Semaphore>>,
+        handler: impl Fn(&Seen) -> Vec<u8> + Send + Sync + 'static,
+    ) -> Server {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         let hits = Arc::new(AtomicUsize::new(0));
@@ -1350,6 +1383,7 @@ mod tests {
             while let Ok((mut s, _)) = l.accept().await {
                 h.fetch_add(1, Ordering::SeqCst);
                 let (sn, pk, live, handler, cl) = (sn.clone(), pk.clone(), live.clone(), handler.clone(), cl.clone());
+                let gate = gate.clone();
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -1387,9 +1421,15 @@ mod tests {
                     sn.lock().unwrap().push(seen_req.clone());
                     let now = live.fetch_add(1, Ordering::SeqCst) + 1;
                     pk.fetch_max(now, Ordering::SeqCst);
-                    if !delay.is_zero() {
+                    if !delay.is_zero() || gate.is_some() {
+                        let hold = async {
+                            tokio::time::sleep(delay).await;
+                            if let Some(gate) = &gate {
+                                gate.acquire().await.unwrap().forget();
+                            }
+                        };
                         tokio::select! {
-                            _ = tokio::time::sleep(delay) => {}
+                            _ = hold => {}
                             n = s.read(&mut chunk) => {
                                 if matches!(n, Ok(0) | Err(_)) {
                                     live.fetch_sub(1, Ordering::SeqCst);
@@ -2056,7 +2096,12 @@ mod tests {
     /// long it waited, and says it is still waiting until it has a slot.
     #[tokio::test]
     async fn a_request_queued_behind_the_cap_reports_its_wait() {
-        let s = serve_with(Duration::from_millis(300), |_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok")).await;
+        // The server holds the first answer until the second request has waited behind it.
+        let answers = Arc::new(tokio::sync::Semaphore::new(0));
+        let s = serve_held(Duration::ZERO, Some(answers.clone()), |_| {
+            resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok")
+        })
+        .await;
         let limits = FetchLimits { max_in_flight_per_origin: 1, ..FetchLimits::default() };
         let p = Arc::new(allow_ports(
             FetchPolicy::with_limits(Url::parse("http://page.test/").unwrap(), None, limits),
@@ -2065,23 +2110,32 @@ mod tests {
         let l = Arc::new(loader());
         let (first, second) = (SlotWait::new(), SlotWait::new());
         assert_eq!(first.waited(), None, "not started");
+        let asked = Instant::now();
         let a = {
             let (p, l, url, w) = (p.clone(), l.clone(), s.url("/a"), first.clone());
             tokio::spawn(async move { p.execute_waited(&l, ScriptRequest::get(url), Some(&w)).await })
         };
-        wait_until(|| s.seen().len() == 1).await;
+        until("the first request reaches the server", || s.seen().len() == 1).await;
+        let reached = asked.elapsed();
         let b = {
             let (p, l, url, w) = (p.clone(), l.clone(), s.url("/b"), second.clone());
             tokio::spawn(async move { p.execute_waited(&l, ScriptRequest::get(url), Some(&w)).await })
         };
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(second.is_waiting(), "the second request should be queued behind the first");
+        until("the second request is queued behind the first", || second.is_waiting()).await;
+        let queued = Instant::now();
         assert!(!first.is_waiting());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(second.is_waiting(), "the second request got a slot the first still has");
+        assert_eq!(s.seen().len(), 1, "the second request went out while the first was held");
+        let held = queued.elapsed();
+        answers.add_permits(2);
         a.await.unwrap().expect("first");
         b.await.unwrap().expect("second");
         assert!(!second.is_waiting());
-        assert!(first.waited().unwrap() < Duration::from_millis(100), "{:?}", first.waited());
-        assert!(second.waited().unwrap() >= Duration::from_millis(150), "{:?}", second.waited());
+        // The first had its slot before the server saw it: the time its answer took is not a wait. The
+        // second waited at least as long as the test held it.
+        assert!(first.waited().unwrap() <= reached, "{:?}, the server saw it after {reached:?}", first.waited());
+        assert!(second.waited().unwrap() >= held, "{:?}, held for {held:?}", second.waited());
     }
 
     // ---- T8 slot ticket: the origin queue place is taken in `reserve` -------
@@ -2331,6 +2385,15 @@ mod tests {
     }
 
     // ---- cancellation (Z2-C5): navigating away must close the sockets ---------
+
+    /// Until `f` holds; a minute is a failure of `what`, not a slow machine.
+    async fn until(what: &str, mut f: impl FnMut() -> bool) {
+        let began = Instant::now();
+        while !f() {
+            assert!(began.elapsed() < Duration::from_secs(60), "never: {what}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
 
     async fn wait_until(mut f: impl FnMut() -> bool) {
         for _ in 0..300 {
@@ -2744,6 +2807,57 @@ mod tests {
             Some(origin.as_str()),
             "a same-origin module request carries the page's Origin"
         );
+    }
+
+    // ---- integrity (docs/diagnostics/2026-12-21/sri_cft148.json, the `f-` and `m-` rows)
+
+    /// SHA-256 of "body" and of "other".
+    const BODY_SHA256: &str = "sha256-Iw2DWNyOiJC0xY3utikS7i8gNXrpKlzIYbmOaP4xrLU=";
+    const OTHER_SHA256: &str = "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=";
+
+    #[tokio::test]
+    async fn a_response_must_match_its_requests_integrity() {
+        let s = serve(|r| match r.path.as_str() {
+            "/moved" => resp(302, &[("Location", "/b")], b""),
+            _ => resp(200, &[("Content-Type", JS)], b"body"),
+        })
+        .await;
+        let (p, l) = (FetchPolicy::for_page(s.url("/index.html"), None), loader());
+        for (path, integrity, redirect, allowed) in [
+            ("/b", BODY_SHA256, RedirectMode::Follow, true),
+            ("/b", "nonsense", RedirectMode::Follow, true),
+            ("/moved", BODY_SHA256, RedirectMode::Follow, true),
+            ("/b", OTHER_SHA256, RedirectMode::Follow, false),
+            ("/moved", BODY_SHA256, RedirectMode::Manual, false),
+        ] {
+            let mut req = ScriptRequest::get(s.url(path));
+            req.integrity = integrity.into();
+            req.redirect = redirect;
+            let r = p.execute(&l, req).await;
+            assert_eq!(r.is_ok(), allowed, "{path} {integrity}: {r:?}");
+            assert!(allowed || matches!(r, Err(Denial::Integrity(_))), "{path} {integrity}: {r:?}");
+        }
+        let module = |integrity| p.fetch_module_waited(&l, &p.page_url, &p.page_url, None, integrity);
+        assert_eq!(module(Some(BODY_SHA256)).await.unwrap().source, "body");
+        assert!(matches!(module(Some(OTHER_SHA256)).await, Err(Denial::Integrity(_))));
+    }
+
+    #[test]
+    fn an_opaque_response_meets_no_integrity_value_but_the_empty_one() {
+        let opaque = || ScriptResponse {
+            id: RequestId::new(),
+            url: Url::parse("https://b.test/").unwrap(),
+            status: 0,
+            status_text: String::new(),
+            headers: HeaderMap::new(),
+            body: Bytes::new(),
+            kind: ResponseKind::Opaque,
+            redirected: false,
+        };
+        assert!(check_integrity("", opaque()).is_ok());
+        for value in [" ", "nonsense", BODY_SHA256] {
+            assert!(matches!(check_integrity(value, opaque()), Err(Denial::Integrity(_))), "{value:?}");
+        }
     }
 
     #[tokio::test]

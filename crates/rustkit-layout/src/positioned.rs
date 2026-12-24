@@ -665,6 +665,11 @@ impl LayoutBox {
                 &cb,
                 Some(containing_block.content.height),
             );
+            // A media element's controls were laid out with it: they go back with it.
+            let laid = self.dimensions.content;
+            for child in &mut self.children {
+                Self::shift_subtree(child, origin_x - laid.x, origin_y - laid.y);
+            }
             self.dimensions.content.x = origin_x;
             self.dimensions.content.y = origin_y;
         }

@@ -1,0 +1,725 @@
+{
+ "chrome": "148.0.7778.216",
+ "results": {
+  "c-none": [
+   "ran",
+   "load"
+  ],
+  "c-sha256": [
+   "ran",
+   "load"
+  ],
+  "c-sha384": [
+   "ran",
+   "load"
+  ],
+  "c-sha512": [
+   "ran",
+   "load"
+  ],
+  "c-bad": [
+   "error"
+  ],
+  "c-two-one-good": [
+   "ran",
+   "load"
+  ],
+  "c-strong-bad": [
+   "error"
+  ],
+  "c-strong-good": [
+   "ran",
+   "load"
+  ],
+  "c-malformed": [
+   "ran",
+   "load"
+  ],
+  "c-md5": [
+   "ran",
+   "load"
+  ],
+  "c-malformed-and-bad": [
+   "error"
+  ],
+  "c-empty-attr": [
+   "ran",
+   "load"
+  ],
+  "c-options": [
+   "ran",
+   "load"
+  ],
+  "c-options-bad": [
+   "error"
+  ],
+  "c-upper": [
+   "ran",
+   "load"
+  ],
+  "c-upper-bad": [
+   "ran",
+   "load"
+  ],
+  "c-dashed": [
+   "error"
+  ],
+  "c-base64url": [
+   "ran",
+   "load"
+  ],
+  "c-base64url-bad": [
+   "error"
+  ],
+  "c-nopad": [
+   "ran",
+   "load"
+  ],
+  "c-short": [
+   "error"
+  ],
+  "c-ed25519": [
+   "error"
+  ],
+  "c-ed25519-and-good": [
+   "error"
+  ],
+  "c-tab-separated": [
+   "ran",
+   "load"
+  ],
+  "c-nospace-comma": [
+   "ran",
+   "load"
+  ],
+  "c-weak-many": [
+   "ran",
+   "load"
+  ],
+  "c-overpad": [
+   "ran",
+   "load"
+  ],
+  "c-inner-pad": [
+   "error"
+  ],
+  "c-overpad-bad": [
+   "error"
+  ],
+  "c-overpad3-bad": [
+   "error"
+  ],
+  "c-lead-pad": [
+   "error"
+  ],
+  "c-pad-only": [
+   "error"
+  ],
+  "c-trailing-char": [
+   "ran",
+   "load"
+  ],
+  "c-one-char": [
+   "error"
+  ],
+  "c-options-only": [
+   "ran",
+   "load"
+  ],
+  "c-options-odd": [
+   "error"
+  ],
+  "c-long-bad": [
+   "error"
+  ],
+  "c-long-prefix": [
+   "error"
+  ],
+  "c-ed25519-junk": [
+   "ran",
+   "load"
+  ],
+  "c-ed25519-short": [
+   "error"
+  ],
+  "c-ed25519-junk-and-good": [
+   "ran",
+   "load"
+  ],
+  "c-ed25519-mismatch-and-bad": [
+   "error"
+  ],
+  "c-dash-512": [
+   "error"
+  ],
+  "c-dash-strong": [
+   "error"
+  ],
+  "c-badchars": [
+   "ran",
+   "load"
+  ],
+  "c-nohash": [
+   "ran",
+   "load"
+  ],
+  "c-space": [
+   "ran",
+   "load"
+  ],
+  "c-nbsp": [
+   "ran",
+   "load"
+  ],
+  "c-404": [
+   "error"
+  ],
+  "c-bom": [
+   "error"
+  ],
+  "c-gzip": [
+   "ran",
+   "load"
+  ],
+  "c-inline-ignored": [
+   "ran"
+  ],
+  "c-data": [
+   "ran",
+   "load"
+  ],
+  "c-data-bad": [
+   "error"
+  ],
+  "x-nocors": [
+   "error"
+  ],
+  "x-nocors-malformed": [
+   "ran",
+   "load"
+  ],
+  "x-cors": [
+   "ran",
+   "load"
+  ],
+  "x-cors-bad": [
+   "error"
+  ],
+  "x-cors-refused": [
+   "error"
+  ],
+  "x-redir-out": [
+   "error"
+  ],
+  "x-redir-out-cors": [
+   "ran",
+   "load"
+  ],
+  "x-redir-back": [
+   "error"
+  ],
+  "c-redir-same": [
+   "ran",
+   "load"
+  ],
+  "c-redir-same-bad": [
+   "error"
+  ],
+  "k-first": [
+   "ran",
+   "load"
+  ],
+  "k-bad": [
+   "error"
+  ],
+  "k-again": [
+   "ran",
+   "load"
+  ],
+  "k-redir-1": [
+   "error"
+  ],
+  "k-redir-2": [
+   "error"
+  ],
+  "s-none": [
+   "load",
+   "sheet"
+  ],
+  "s-good": [
+   "load",
+   "sheet"
+  ],
+  "s-bad": [
+   "error",
+   "no sheet"
+  ],
+  "s-malformed": [
+   "load",
+   "sheet"
+  ],
+  "s-strong-bad": [
+   "error",
+   "no sheet"
+  ],
+  "s-nocors": [
+   "error",
+   "no sheet"
+  ],
+  "s-nocors-plain": [
+   "load",
+   "sheet"
+  ],
+  "s-cors": [
+   "load",
+   "sheet"
+  ],
+  "s-cors-bad": [
+   "error",
+   "no sheet"
+  ],
+  "s-cors-refused": [
+   "error",
+   "sheet"
+  ],
+  "s-redir-out": [
+   "error",
+   "no sheet"
+  ],
+  "ss-good": [
+   "load",
+   "sheet"
+  ],
+  "p-style-good": [
+   "load"
+  ],
+  "p-style-bad": [
+   "error"
+  ],
+  "p-script-good": [
+   "load"
+  ],
+  "p-script-bad": [
+   "error"
+  ],
+  "p-style-nocors": [
+   "error"
+  ],
+  "mp-good": [
+   "load"
+  ],
+  "mp-bad": [
+   "error"
+  ],
+  "c-async-bad": [
+   "error"
+  ],
+  "ss-bad": [
+   "error",
+   "no sheet"
+  ],
+  "ss-plain": [
+   "load",
+   "sheet"
+  ],
+  "f-empty": [
+   "basic 200"
+  ],
+  "d-sheet-good": [
+   "load",
+   "sheet"
+  ],
+  "d-sheet-bad": [
+   "error",
+   "no sheet"
+  ],
+  "f-manual": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-head": [
+   "TypeError: Failed to fetch"
+  ],
+  "d-good": [
+   "ran",
+   "load"
+  ],
+  "d-bad": [
+   "error"
+  ],
+  "d-bad-attr": [
+   "error"
+  ],
+  "d-cors": [
+   "ran",
+   "load"
+  ],
+  "d-late": [
+   "ran",
+   "load"
+  ],
+  "d-nocors": [
+   "error"
+  ],
+  "d-blob": [
+   "ran",
+   "load"
+  ],
+  "d-blob-bad": [
+   "error"
+  ],
+  "f-good": [
+   "basic 200"
+  ],
+  "f-data": [
+   "basic 200"
+  ],
+  "f-nocors": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-data-bad": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-bad": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-nocors-malformed": [
+   "TypeError: Failed to fetch"
+  ],
+  "c-defer-bad": [
+   "error"
+  ],
+  "m-none": [
+   "ran",
+   "load"
+  ],
+  "m-good": [
+   "ran",
+   "load"
+  ],
+  "m-bad": [
+   "error"
+  ],
+  "m-malformed": [
+   "ran",
+   "load"
+  ],
+  "m-cors": [
+   "ran",
+   "load"
+  ],
+  "m-cors-bad": [
+   "error"
+  ],
+  "mm-bad-first": [
+   "error"
+  ],
+  "mm-good-second": [
+   "error"
+  ],
+  "two": [
+   "ran"
+  ],
+  "mm-good-first": [
+   "load"
+  ],
+  "mm-bad-second": [
+   "load"
+  ],
+  "three": [
+   "ran"
+  ],
+  "mm-plain-first": [
+   "load"
+  ],
+  "mm-bad-third": [
+   "load"
+  ],
+  "mi-tag-bad": [
+   "error"
+  ],
+  "mi-tag-wins": [
+   "ran",
+   "load"
+  ],
+  "mi-tag-empty": [
+   "ran",
+   "load"
+  ],
+  "mi-static-bad": [
+   "error"
+  ],
+  "mi-dep-good": [
+   "ran"
+  ],
+  "mi-static-good": [
+   "ran"
+  ],
+  "f-malformed": [
+   "basic 200"
+  ],
+  "f-nocors-space": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-blob": [
+   "basic 200"
+  ],
+  "f-blob-bad": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-cors": [
+   "cors 200"
+  ],
+  "f-strong-bad": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-cors-bad": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-nocors-same": [
+   "basic 200"
+  ],
+  "f-404": [
+   "basic 404"
+  ],
+  "f-bad-cache": [
+   "TypeError: Failed to fetch"
+  ],
+  "f-404-bad": [
+   "TypeError: Failed to fetch"
+  ],
+  "mi-dyn-bad": [
+   "TypeError"
+  ],
+  "mi-dyn-good": [
+   "ran",
+   "imported"
+  ],
+  "d-module-good": [
+   "ran",
+   "load"
+  ],
+  "d-module-bad": [
+   "error"
+  ],
+  "f-redir": [
+   "basic 200"
+  ]
+ },
+ "requests": {
+  "A/js?id=c-none": 1,
+  "A/js?id=c-sha256": 1,
+  "A/js?id=c-strong-bad": 1,
+  "A/js?id=c-sha384": 1,
+  "A/js?id=c-malformed": 1,
+  "A/js?id=c-strong-good": 1,
+  "A/js?id=c-sha512": 1,
+  "A/js?id=c-malformed-and-bad": 1,
+  "A/js?id=c-md5": 1,
+  "A/js?id=c-bad": 1,
+  "A/js?id=c-options-bad": 1,
+  "A/js?id=c-upper": 1,
+  "A/js?id=c-empty-attr": 1,
+  "A/js?id=c-options": 1,
+  "A/js?id=c-two-one-good": 1,
+  "A/js?id=c-upper-bad": 1,
+  "A/js?id=c-dashed": 1,
+  "A/js?id=c-base64url": 1,
+  "A/js?id=c-base64url-bad": 1,
+  "A/js?id=c-nopad": 1,
+  "A/js?id=c-short": 1,
+  "A/js?id=c-ed25519": 1,
+  "A/js?id=c-ed25519-and-good": 1,
+  "A/js?id=c-tab-separated": 1,
+  "A/js?id=c-nospace-comma": 1,
+  "A/js?id=c-weak-many": 1,
+  "A/js?id=c-overpad": 1,
+  "A/js?id=c-inner-pad": 1,
+  "A/js?id=c-overpad-bad": 1,
+  "A/js?id=c-overpad3-bad": 1,
+  "A/js?id=c-lead-pad": 1,
+  "A/js?id=c-pad-only": 1,
+  "A/js?id=c-trailing-char": 1,
+  "A/css?id=s-none": 1,
+  "A/css?id=s-good": 1,
+  "A/css?id=s-bad": 1,
+  "A/css?id=s-malformed": 1,
+  "A/css?id=s-strong-bad": 1,
+  "A/js?id=c-one-char": 1,
+  "B/js?id=x-nocors": 1,
+  "A/css?id=s-redir-out&redir=B": 1,
+  "A/css?id=shared": 3,
+  "A/css?id=p-style-good": 1,
+  "A/css?id=p-style-bad": 1,
+  "A/js?id=c-options-only": 1,
+  "A/js?id=c-options-odd": 1,
+  "B/js?id=x-nocors-malformed": 1,
+  "A/js?id=c-ed25519-junk": 1,
+  "A/js?id=c-long-bad": 1,
+  "A/js?id=c-long-prefix": 1,
+  "A/js?id=c-ed25519-short": 1,
+  "A/js?id=c-ed25519-junk-and-good": 1,
+  "B/css?id=s-redir-out": 1,
+  "B/js?id=x-cors&cors=1": 1,
+  "A/js?id=c-ed25519-mismatch-and-bad": 1,
+  "A/js?id=c-dash-512": 1,
+  "A/js?id=c-dash-strong": 1,
+  "A/js?id=c-badchars": 1,
+  "A/js?id=c-nohash": 1,
+  "A/js?id=c-space": 1,
+  "B/css?id=s-cors-bad&cors=1": 1,
+  "B/js?id=x-cors-bad&cors=1": 1,
+  "A/js?id=c-nbsp": 1,
+  "A/js?id=c-404&status=404": 1,
+  "A/js?id=c-bom&bom=1": 1,
+  "A/js?id=c-gzip&gzip=1": 1,
+  "A/js?id=x-redir-out&redir=B": 1,
+  "A/js?id=x-redir-out-cors&redir=B&cors=1": 1,
+  "B/js?id=x-cors-refused": 1,
+  "A/js?id=c-redir-same&redir=A": 1,
+  "A/js?id=c-redir-same-bad&redir=A": 1,
+  "A/js?id=k&cache=1": 1,
+  "A/js?id=kr&cache=1&redir=B": 1,
+  "A/mod?id=m-none": 1,
+  "A/mod?id=m-good": 1,
+  "B/js?id=x-redir-out-cors&cors=1": 1,
+  "B/css?id=s-cors-refused": 1,
+  "B/js?id=x-redir-out": 1,
+  "B/js?id=x-redir-back&redir=A": 1,
+  "A/mod?id=one": 2,
+  "A/mod?id=m-malformed": 1,
+  "A/mod?id=m-bad": 1,
+  "B/mod?id=m-cors&cors=1": 1,
+  "A/mod?id=mi-tag-wins": 1,
+  "A/mod?id=mi-tag-empty": 1,
+  "A/js?id=p-script-good": 1,
+  "A/mod?id=two": 2,
+  "A/mod?id=three": 2,
+  "A/mod?id=mi-tag-bad": 2,
+  "B/js?id=kr": 2,
+  "B/mod?id=m-cors-bad&cors=1": 1,
+  "A/js?id=p-script-bad": 1,
+  "A/mod?id=mp-good": 1,
+  "A/mod?id=mp-bad": 1,
+  "A/js?id=c-redir-same": 1,
+  "A/js?id=c-redir-same-bad": 1,
+  "B/css?id=s-nocors": 1,
+  "A/js?id=x-redir-back": 1,
+  "B/css?id=s-nocors-plain": 1,
+  "B/css?id=s-cors&cors=1": 1,
+  "B/css?id=p-style-nocors": 1,
+  "A/js?id=c-defer-bad": 1,
+  "A/js?id=c-async-bad": 1,
+  "A/mod?id=mi-dep-bad": 1,
+  "A/mod?id=mi-dep-good": 1,
+  "A/js?id=d-good": 1,
+  "A/js?id=d-bad": 1,
+  "A/js?id=d-bad-attr": 1,
+  "B/js?id=d-nocors": 1,
+  "B/js?id=d-cors&cors=1": 1,
+  "A/js?id=d-late": 1,
+  "A/mod?id=d-module-good": 1,
+  "A/mod?id=d-module-bad": 1,
+  "A/css?id=d-sheet-good": 1,
+  "A/css?id=d-sheet-bad": 1,
+  "A/css?id=f": 7,
+  "B/css?id=f": 3,
+  "A/css?id=f&empty=1": 1,
+  "B/css?id=f&cors=1": 2,
+  "A/css?id=f&redir=A": 2,
+  "A/css?id=f&status=404": 2,
+  "A/css?id=f&cache=1": 1,
+  "A/mod?id=mi-dyn-bad": 1,
+  "A/mod?id=mi-dyn-good": 1
+ },
+ "messages": [
+  "Access to CSS stylesheet at 'B/css?id=s-cors-refused' from origin 'A' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
+  "Access to script at 'B/js?id=x-cors-refused' from origin 'A' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
+  "Error parsing 'integrity' attribute ('SHA256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='). The specified hash algorithm must be one of 'sha256', 'sha384', 'sha512', or 'ed21159'.",
+  "Error parsing 'integrity' attribute ('SHA256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='). The specified hash algorithm must be one of 'sha256', 'sha384', 'sha512', or 'ed21159'.",
+  "Error parsing 'integrity' attribute ('ed25519-!! sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='). The digest must be a valid, base64-encoded value.",
+  "Error parsing 'integrity' attribute ('ed25519-!!'). The digest must be a valid, base64-encoded value.",
+  "Error parsing 'integrity' attribute ('md5-1B2M2Y8AsgTpgAmY7PhCfg=='). The specified hash algorithm must be one of 'sha256', 'sha384', 'sha512', or 'ed21159'.",
+  "Error parsing 'integrity' attribute ('nonsense sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='). The hash algorithm must be one of 'sha256', 'sha384', 'sha512', or 'ed21159', followed by a '-' character.",
+  "Error parsing 'integrity' attribute ('nonsense'). The hash algorithm must be one of 'sha256', 'sha384', 'sha512', or 'ed21159', followed by a '-' character.",
+  "Error parsing 'integrity' attribute ('not a hash'). The hash algorithm must be one of 'sha256', 'sha384', 'sha512', or 'ed21159', followed by a '-' character.",
+  "Error parsing 'integrity' attribute ('sha256-!!!!'). The digest must be a valid, base64-encoded value.",
+  "Error parsing 'integrity' attribute ('sha256-'). The digest must be a valid, base64-encoded value.",
+  "Error parsing 'integrity' attribute ('sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=!'). The digest must be a valid, base64-encoded value.",
+  "Error parsing 'integrity' attribute ('sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=,sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='). The digest must be a valid, base64-encoded value.",
+  "Error parsing 'integrity' attribute ('sha256-?x'). The digest must be a valid, base64-encoded value.",
+  "Error parsing 'integrity' attribute (' sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='). The specified hash algorithm must be one of 'sha256', 'sha384', 'sha512', or 'ed21159'.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=d-sheet-bad' with computed SHA-256 integrity 'WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=f&cache=1' with computed SHA-256 integrity 'WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=f&status=404' with computed SHA-256 integrity 'WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=f' with computed SHA-256 integrity '47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=f' with computed SHA-256 integrity 'WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=f' with computed SHA-384 integrity 'L+IuuCtHNETzQfCZfDLaf8XK2e2XC1A6E8eubgasebWVW+5hrdUpkqi96+wS5Nwy'. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=s-bad' with computed SHA-256 integrity 'WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=s-strong-bad' with computed SHA-512 integrity 'Ur5LgRPW6TvDNyAPq7WMH1Y4/ULTYOodTG19bTIee7wZ9xFzjOknWsSOJRR0C/8vHtTDAxeiNY3Ob4Opr+l/Bg=='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/css?id=shared' with computed SHA-256 integrity 'WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-async-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-base64url-bad' with computed SHA-512 integrity 'EBV28glYFh6ee5zu4uy9S5rNwPpEcHnNcWMlafiW0HCfUciVvRkJzaKhaN1CShW+MRYy5s9/aU0GAClDwmsFDQ=='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-bom&bom=1' with computed SHA-256 integrity '7xEWtzlNWtCzL1Yc19q6qIOZrAXXbboHzW7TuJLMIQQ='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-dash-512' with computed SHA-512 integrity 'EBV28glYFh6ee5zu4uy9S5rNwPpEcHnNcWMlafiW0HCfUciVvRkJzaKhaN1CShW+MRYy5s9/aU0GAClDwmsFDQ=='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-dash-strong' with computed SHA-512 integrity 'EBV28glYFh6ee5zu4uy9S5rNwPpEcHnNcWMlafiW0HCfUciVvRkJzaKhaN1CShW+MRYy5s9/aU0GAClDwmsFDQ=='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-dashed' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-defer-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-ed25519-mismatch-and-bad' with computed SHA-512 integrity 'EBV28glYFh6ee5zu4uy9S5rNwPpEcHnNcWMlafiW0HCfUciVvRkJzaKhaN1CShW+MRYy5s9/aU0GAClDwmsFDQ=='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-inner-pad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-lead-pad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-long-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-long-prefix' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-malformed-and-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-one-char' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-options-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-options-odd' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-overpad-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-overpad3-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-pad-only' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-redir-same-bad&redir=A' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-short' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=c-strong-bad' with computed SHA-512 integrity 'EBV28glYFh6ee5zu4uy9S5rNwPpEcHnNcWMlafiW0HCfUciVvRkJzaKhaN1CShW+MRYy5s9/aU0GAClDwmsFDQ=='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=d-bad' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=d-bad-attr' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/js?id=k&cache=1' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/mod?id=d-module-bad' with computed SHA-256 integrity '9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/mod?id=m-bad' with computed SHA-384 integrity '8wIbz7JoKSS96npnMVLHnFTTC4+k0Md/6s8u0ZOHd2Fc6q3TaRimZXdNy2v3Ai91'. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/mod?id=mi-dep-bad' with computed SHA-256 integrity '9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/mod?id=mi-dyn-bad' with computed SHA-256 integrity '9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/mod?id=mi-tag-bad' with computed SHA-256 integrity '9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/mod?id=mp-bad' with computed SHA-256 integrity '9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'A/mod?id=one' with computed SHA-256 integrity '9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'B/css?id=f&cors=1' with computed SHA-256 integrity 'WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'B/css?id=s-cors-bad&cors=1' with computed SHA-256 integrity 'WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'B/js?id=x-cors-bad&cors=1' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'B/mod?id=m-cors-bad&cors=1' with computed SHA-256 integrity '9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'blob:A/8eac5e3d-6823-4326-ab97-7a58b584bc5b' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'blob:A/97559b72-bb61-4afd-aba1-57cfcd2857b5' with computed SHA-256 integrity '2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'data:text/javascript,ran%28document.currentScript.id%29%3B%0A' with computed SHA-256 integrity 'kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='. The resource has been blocked.",
+  "Failed to find a valid digest in the 'integrity' attribute for resource 'data:text/plain,other' with computed SHA-256 integrity '2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='. The resource has been blocked.",
+  "Failed to load resource: net::ERR_FAILED",
+  "Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "Fetch API cannot load A/css?id=f&cache=1. SRI's integrity checks failed.",
+  "Fetch API cannot load A/css?id=f&redir=A. SRI's integrity checks failed.",
+  "Fetch API cannot load A/css?id=f&status=404. SRI's integrity checks failed.",
+  "Fetch API cannot load A/css?id=f. SRI's integrity checks failed.",
+  "Fetch API cannot load B/css?id=f&cors=1. SRI's integrity checks failed.",
+  "Fetch API cannot load B/css?id=f. SRI's integrity checks failed.",
+  "Fetch API cannot load blob:A/97559b72-bb61-4afd-aba1-57cfcd2857b5. SRI's integrity checks failed.",
+  "Fetch API cannot load data:text/plain,other. SRI's integrity checks failed.",
+  "Ignoring unrecognized 'integrity' attribute option 'ct=x'.",
+  "Subresource Integrity: The resource 'A/css?id=f&redir=A' has an integrity attribute, but the response is not eligible for integrity validation.",
+  "Subresource Integrity: The resource 'A/css?id=s-redir-out&redir=B' has an integrity attribute, but the resource requires the request to be CORS enabled to check the integrity, and it is not. The resource has been blocked because the integrity cannot be enforced.",
+  "Subresource Integrity: The resource 'A/js?id=kr&cache=1&redir=B' has an integrity attribute, but the resource requires the request to be CORS enabled to check the integrity, and it is not. The resource has been blocked because the integrity cannot be enforced.",
+  "Subresource Integrity: The resource 'A/js?id=x-redir-out&redir=B' has an integrity attribute, but the resource requires the request to be CORS enabled to check the integrity, and it is not. The resource has been blocked because the integrity cannot be enforced.",
+  "Subresource Integrity: The resource 'B/css?id=f' has an integrity attribute, but the response is not eligible for integrity validation.",
+  "Subresource Integrity: The resource 'B/css?id=s-nocors' has an integrity attribute, but the resource requires the request to be CORS enabled to check the integrity, and it is not. The resource has been blocked because the integrity cannot be enforced.",
+  "Subresource Integrity: The resource 'B/js?id=d-nocors' has an integrity attribute, but the resource requires the request to be CORS enabled to check the integrity, and it is not. The resource has been blocked because the integrity cannot be enforced.",
+  "Subresource Integrity: The resource 'B/js?id=x-nocors' has an integrity attribute, but the resource requires the request to be CORS enabled to check the integrity, and it is not. The resource has been blocked because the integrity cannot be enforced.",
+  "Subresource Integrity: The resource 'B/js?id=x-redir-back&redir=A' has an integrity attribute, but the resource requires the request to be CORS enabled to check the integrity, and it is not. The resource has been blocked because the integrity cannot be enforced.",
+  "Subresource Integrity: The resource at `A/js?id=c-ed25519-and-good` was not signed, but integrity checks are required. The resource has been blocked.",
+  "Subresource Integrity: The resource at `A/js?id=c-ed25519-short` was not signed, but integrity checks are required. The resource has been blocked.",
+  "Subresource Integrity: The resource at `A/js?id=c-ed25519` was not signed, but integrity checks are required. The resource has been blocked."
+ ]
+}

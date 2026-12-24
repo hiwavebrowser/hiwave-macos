@@ -136,7 +136,7 @@ impl Window {
     }
 
     fn until(&mut self, mut done: impl FnMut(&mut Self) -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::HELD_LIMIT;
         while Instant::now() < deadline {
             self.turn();
             if done(self) {
@@ -275,7 +275,7 @@ fn a_late_report_reaches_the_tab_it_came_from() {
     let mut w = Window::on_a();
     w.go("/b", NavInitiator::Page);
     let mut late = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + crate::HELD_LIMIT;
     while !late.iter().any(|e| matches!(e, UserEvent::TabPageUpdate { url: Some(url), .. } if url.ends_with("/b"))) {
         assert!(Instant::now() < deadline, "page B did not report");
         w.view.process_events();
