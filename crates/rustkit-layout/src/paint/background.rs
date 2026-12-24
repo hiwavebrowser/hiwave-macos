@@ -595,6 +595,59 @@ impl DisplayList {
         Rect::new(x, y, bg_width, bg_height)
     }
 
+    /// The tiles of the topmost gradient that `background-clip: text` shows
+    /// through the text of a box whose positioning area is `area`, each with
+    /// the clip that keeps it to its own part when there are several.
+    ///
+    /// A tile smaller than `area` is not repeated here yet: the gradient
+    /// fills `area`, as with no `background-size`.
+    pub(super) fn clip_text_tiles(&self, s: &rustkit_css::ComputedStyle, area: Rect) -> Vec<(Rect, Option<Rect>)> {
+        /// Less than this is rounding, not a gap.
+        const SLACK: f32 = 0.01;
+        /// Glyphs may reach out of the box; only the seams between tiles cut.
+        const OUTSIDE: f32 = 100_000.0;
+        let whole = vec![(area, None)];
+        let is_gradient = |l: &&rustkit_css::BackgroundLayer| matches!(l.image, rustkit_css::BackgroundImage::Gradient(_));
+        let Some(layer) = s.background_layers.iter().rev().find(is_gradient) else {
+            return whole;
+        };
+        let placed = self.calculate_background_rect(area, &layer.size, &layer.position, area.width, area.height);
+        if placed.width < area.width - SLACK || placed.height < area.height - SLACK {
+            return whole;
+        }
+        let mut tiles = background_tiles(
+            area,
+            &BackgroundSize::Explicit { width: Some(placed.width), height: Some(placed.height) },
+            (0.0, 0.0),
+            (placed.x - area.x, placed.y - area.y),
+            self.convert_background_repeat(layer.repeat),
+            placed.width,
+            placed.height,
+        );
+        let (right, bottom) = (area.x + area.width, area.y + area.height);
+        if tiles.len() > 1 {
+            tiles.retain(|t| {
+                t.x + t.width > area.x + SLACK
+                    && t.x < right - SLACK
+                    && t.y + t.height > area.y + SLACK
+                    && t.y < bottom - SLACK
+            });
+        }
+        if tiles.len() < 2 {
+            return tiles.first().map_or(whole, |tile| vec![(*tile, None)]);
+        }
+        tiles
+            .into_iter()
+            .map(|t| {
+                let x0 = if t.x <= area.x + SLACK { t.x - OUTSIDE } else { t.x };
+                let y0 = if t.y <= area.y + SLACK { t.y - OUTSIDE } else { t.y };
+                let x1 = if t.x + t.width >= right - SLACK { right + OUTSIDE } else { t.x + t.width };
+                let y1 = if t.y + t.height >= bottom - SLACK { bottom + OUTSIDE } else { t.y + t.height };
+                (t, Some(Rect::new(x0, y0, x1 - x0, y1 - y0)))
+            })
+            .collect()
+    }
+
     /// Render a gradient to a rect with optional border-radius clipping.
     pub(super) fn render_gradient(
         &mut self,

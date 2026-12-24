@@ -122,6 +122,90 @@ fn an_underline_shows_the_gradient_too() {
     assert_eq!(line, Some((0.0, 400.0)));
 }
 
+/// The colour a linear gradient over evenly placed stops has at `(x, y)`.
+fn gradient_at(gradient: &rustkit_css::Gradient, rect: Rect, x: f32, y: f32) -> [f32; 3] {
+    let rustkit_css::Gradient::Linear(g) = gradient else { panic!("not a linear gradient") };
+    let (sin, cos) = g.direction.to_degrees().to_radians().sin_cos();
+    let span = rect.width * sin.abs() + rect.height * cos.abs();
+    let (dx, dy) = (x - rect.x - rect.width / 2.0, y - rect.y - rect.height / 2.0);
+    let t = ((dx * sin - dy * cos) / span + 0.5).clamp(0.0, 1.0) * (g.stops.len() - 1) as f32;
+    let i = (t as usize).min(g.stops.len() - 2);
+    let (a, b) = (&g.stops[i].color, &g.stops[i + 1].color);
+    [(a.r, b.r), (a.g, b.g), (a.b, b.b)].map(|(a, b)| a as f32 + (b as f32 - a as f32) * (t - i as f32))
+}
+
+/// The gradient colours the glyphs show at `(x, y)`: one per gradient run
+/// whose clips let the point through.
+fn shown_at(commands: &[DisplayCommand], x: f32, y: f32) -> Vec<[f32; 3]> {
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut shown = Vec::new();
+    for c in commands {
+        match c {
+            DisplayCommand::PushClip(rect) => clips.push(*rect),
+            DisplayCommand::PopClip => {
+                clips.pop();
+            }
+            DisplayCommand::GradientText { gradient, rect, .. } => {
+                let inside = |r: &Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+                if clips.iter().all(inside) {
+                    shown.push(gradient_at(gradient, *rect, x, y));
+                }
+            }
+            _ => {}
+        }
+    }
+    shown
+}
+
+/// `background-size` and `background-position` place the gradient under the
+/// text as they do under a box. Both were ignored.
+#[test]
+fn the_gradient_under_the_text_has_the_size_and_position_chromium_gives_it() {
+    let doc: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tools/parity_oracle/clip_text_size_cases.json")).expect("json");
+    let number = |v: &serde_json::Value| v.as_f64().expect("a number") as f32;
+    let mut wrong = Vec::new();
+    for case in doc["cases"].as_array().expect("cases") {
+        let css = format!(
+            "h1{{margin:0;width:400px;height:100px;font-size:100px;line-height:100px;{};-webkit-background-clip:text;color:transparent}}",
+            case["css"].as_str().expect("css")
+        );
+        let c = commands(&css, "<h1>X</h1>");
+        for (point, chrome) in doc["points"].as_array().expect("points").iter().zip(case["chrome"].as_array().expect("measured")) {
+            // A pixel's colour is the one at its centre.
+            let ours = shown_at(&c, number(&point[0]) + 0.5, number(&point[1]) + 0.5);
+            let same = |rgb: &[f32; 3]| (0..3).all(|i| (rgb[i] - number(&chrome[i])).abs() <= 2.0);
+            if ours.len() != 1 || !same(&ours[0]) {
+                wrong.push(format!("{} at {point}: {ours:?}, Chromium {chrome}", case["name"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
+}
+
+/// Not drawn as in Chromium yet, which repeats the tile: the gradient fills
+/// the box, as with no size.
+#[test]
+fn a_tile_smaller_than_its_box_still_fills_the_box() {
+    for size in ["50% auto", "100px 100%", "200% 50%"] {
+        let c = commands(&format!("h1{{{GRADIENT}background-size:{size};color:transparent;width:400px}}"), "<h1>x</h1>");
+        assert_eq!(gradient_runs(&c), [("x".to_string(), 0.0, 400.0)], "{size}");
+    }
+}
+
+/// Only the seam between two tiles cuts the text: glyphs that reach out of
+/// the box stay.
+#[test]
+fn text_outside_the_box_is_not_cut_at_its_edge() {
+    let c = commands(
+        &format!("h1{{{GRADIENT}background-size:200% auto;background-position:50px 0;color:transparent;width:400px;height:100px;margin:0}}"),
+        "<h1>x</h1>",
+    );
+    for (x, y) in [(-20.0, 50.0), (430.0, 50.0), (200.0, -20.0), (200.0, 120.0)] {
+        assert_eq!(shown_at(&c, x, y).len(), 1, "at {x} {y}");
+    }
+}
+
 /// The two looks are Chromium's (`css_text_paint_cases.json`); a script that
 /// adds or removes `href` moves the element between them.
 #[cfg(feature = "headless")]
