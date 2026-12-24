@@ -26,6 +26,7 @@ on a stale index or a `## Patch` section here.
 - [arraybuffer-transfer](patches/arraybuffer-transfer.md): ArrayBuffer transfer without `experimental` (arraybuffer transfer)
 - [arrow-this](patches/arrow-this.md): `boa_ast` `this` through nested arrow functions (arrow this)
 - [bindings-parse-once](patches/bindings-parse-once.md): an embedder's own script is parsed once per context, analysed and compiled per realm (`bindings-parse-once`)
+- [block-function-hoisting](patches/block-function-hoisting.md): a function declared in a block is hoisted whatever else the function declares (`block-function-hoisting`)
 - [call-path](patches/call-path.md): `return <expression>` is one opcode when nothing runs on the way out (`call-path`)
 - [catchable-stack-overflow](patches/catchable-stack-overflow.md): a catchable stack overflow (STR-10)
 - [class-element-eval](patches/class-element-eval.md): a direct eval in a class element keeps the bindings around the class (`class-element-eval`)
