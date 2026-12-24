@@ -36,7 +36,9 @@ fn is_child_of(node: &Rc<Node>, parent: &Rc<Node>) -> bool {
 /// appends). Returns the DOMException name on a failed validity check,
 /// before anything is touched. `replacing`: the caller takes `child` out
 /// next (replaceChild, replaceWith), so a Document is checked by the
-/// "replace" rules, which do not count `child` itself.
+/// "replace" rules, which do not count `child` itself. `replacing` with
+/// no `child` is `insertAll` filling its own fragment, which may hold a
+/// doctype on its way to a Document, as in Chrome 148.
 fn pre_insert(
     parent: &Rc<Node>,
     node: &Rc<Node>,
@@ -55,7 +57,8 @@ fn pre_insert(
     }
     match node.node_type {
         NodeType::Document => return Err("HierarchyRequestError"),
-        NodeType::DocumentType { .. } if !document => return Err("HierarchyRequestError"),
+        NodeType::DocumentType { .. } if !document && !(replacing && child.is_none()) => return Err("HierarchyRequestError"),
+        NodeType::DocumentFragment if !document && node.children().iter().any(is_doctype) => return Err("HierarchyRequestError"),
         NodeType::Text(_) if document => return Err("HierarchyRequestError"),
         _ => {}
     }
@@ -92,7 +95,6 @@ fn document_child_check(
     child: Option<&Rc<Node>>,
     replacing: bool,
 ) -> Result<(), &'static str> {
-    let is_doctype = |n: &Rc<Node>| matches!(n.node_type, NodeType::DocumentType { .. });
     let kids = document.children();
     // When replacing, `child` is about to leave and does not count.
     let counted = |n: &&Rc<Node>| !(replacing && child.is_some_and(|c| c.id == n.id));
@@ -105,6 +107,7 @@ fn document_child_check(
     let one_element = |elements: usize| {
         elements == 1 && (has_element || before_doctype || doctype_after)
     };
+    let bad_doctype = has_doctype || element_before || (child.is_none() && has_element);
     let bad = match node.node_type {
         NodeType::DocumentFragment => {
             let inner = node.children();
@@ -112,17 +115,22 @@ fn document_child_check(
             elements > 1
                 || inner.iter().any(|n| matches!(n.node_type, NodeType::Text(_)))
                 || one_element(elements)
+                || inner.iter().position(is_doctype).is_some_and(|i| {
+                    bad_doctype || inner[..i].iter().any(|n| n.is_element()) || inner[i + 1..].iter().any(is_doctype)
+                })
         }
         NodeType::Element { .. } => one_element(1),
-        NodeType::DocumentType { .. } => {
-            has_doctype || element_before || (child.is_none() && has_element)
-        }
+        NodeType::DocumentType { .. } => bad_doctype,
         _ => false,
     };
     match bad {
         true => Err("HierarchyRequestError"),
         false => Ok(()),
     }
+}
+
+fn is_doctype(node: &Rc<Node>) -> bool {
+    matches!(node.node_type, NodeType::DocumentType { .. })
 }
 
 fn is_fragment(node: &Node) -> bool {

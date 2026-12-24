@@ -182,7 +182,7 @@
         // Neither step is a call page script can see, as in Chrome.
         var f = newFragment.call(parent.nodeType === 9 ? parent : parent.ownerDocument || g.document);
         try {
-            nodes.forEach(function (n) { write('insert', f, n, null, method); });
+            nodes.forEach(function (n) { write('insert', f, n, null, method, true); });
             write('insert', parent, f, ref, method, replacing);
         } catch (e) {
             while (f.firstChild) write('remove', f, f.firstChild, null, method);
