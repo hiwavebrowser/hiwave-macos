@@ -9,3 +9,8 @@ rustkit-engine   checked_sibling_tests::sibling_steps_above_the_subject_stay_lin
 rustkit-engine   computed_read_tests::r1_cases                                                           0289682d908cac816840afe0724534dfb59130d3 #2249
 rustkit-engine   hover_restyle_tests::a_hover_on_a_long_feed_builds_a_few_of_its_boxes                   80e067f0bccd6a3195c46d14bf0086ae16f52d91 #2272
 rustkit-engine   media_mse_switch_tests::the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead 80e067f0bccd6a3195c46d14bf0086ae16f52d91 #2272 3
+rustkit-engine   live_timer_slice_tests::a_page_that_chains_zero_delay_timers_gets_turns_of_one_slice    6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276
+rustkit-engine   media_mse_play_tests::it_plays_through_to_the_end_of_stream                             6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276 3
+rustkit-http     tests::concurrent_https_requests_with_failing_roots_do_not_stall_the_runtime            6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276
+rustkit-media    play_moves_the_time_and_pause_holds_it                                                  6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276 3
+rustkit-renderer layer_cost_tests::fifty_opacity_layers_cost_far_less_than_a_pass_per_layer              6eac2f2aa8cef04ab60420334c782ef5509baf02 #2276

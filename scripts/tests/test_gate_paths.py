@@ -868,12 +868,29 @@ class RepairedTests(unittest.TestCase):
         self.assertLessEqual(len(text), 140, text)
         self.assertIn("(#2272, run 3 of 3)", text)
 
+    def test_a_test_program_without_libtest_is_read_too(self):
+        """rustkit-media's media_host prints no list of its failures; the end of a run of 2026-12-23, now with --no-fail-fast."""
+        lib = "     Running unittests src/lib.rs (target/debug/deps/m-1)\ntest a::b ... ok\n\ntest result: ok. 67 passed; 0 failed; 0 ignored; 0 measured\n\n"
+        own = ("     Running tests/media_host.rs (target/debug/deps/media_host-1)\ntest a_seek ... ok\n\nthread 'engine' panicked at media_host.rs:280:9:\npaused\n"
+               "test the_pause ... FAILED\ntest the_end ... ok\n\ntest result: FAILED. 8 passed; 1 failed\nerror: test failed, to rerun pass `-p one --test media_host`\n")
+        end = "error: 1 target failed:\n    `-p one --test media_host`\n"
+        f = self.smoke.failed_tests
+        self.assertEqual(f(lib + own + lib + end, True), ["the_pause"])
+        self.assertEqual(f(lib + own.replace("; 1 failed", "; 2 failed") + end, True), [])   # a failure it does not name
+        self.assertEqual(f(lib + own + lib, True), [])                                       # cargo's last word is missing
+        self.assertEqual(f(lib + own + end.replace("1 target", "2 targets"), True), [])      # another target crashed
+        self.assertEqual(f(self.log_of(["m::slow"]).split("error: 1")[0] + own + end.replace("1 target", "2 targets"), True), ["m::slow", "the_pause"])
+        self.list.write_text("one the_pause %s #11 3\n" % self.repair)
+        self.fails, self.alone = {"one": lib + own + end}, {"the_pause": [101, 0]}
+        rc, (state, desc) = self.lane()
+        self.assertEqual((rc, len(self.alone_runs())), (0, 2), desc)
+
     def test_the_list_itself_can_be_read(self):
         import re
         rows = [l.split() for l in (REPO / "scripts/gate/repaired_tests.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
         for r in rows:
             self.assertTrue((REPO / "crates" / r[0]).is_dir(), r)
-            self.assertRegex(" ".join(r[1:]), r"^\w+(::\w+)+ [0-9a-f]{40} #\d+( [23])?$")
+            self.assertRegex(" ".join(r[1:]), r"^\w+(::\w+)* [0-9a-f]{40} #\d+( [23])?$")
         self.assertEqual(len({tuple(r[:2]) for r in rows}), len(rows))
 
     def test_the_guards_line_is_still_the_one_the_engine_writes(self):
