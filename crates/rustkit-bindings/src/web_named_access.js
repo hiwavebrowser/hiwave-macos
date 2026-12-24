@@ -13,9 +13,9 @@
 // shadowed by window's own properties (var/function/let declarations,
 // assignments) and adds nothing to Object.keys(window) or for-in.
 //
-// Honest limits: an iframe/frame's browsing-context name is not a named
-// property (no child navigables), an HTMLCollection result is a snapshot,
-// and an object element is exposed whatever its fallback content.
+// Honest limits: an iframe/frame's browsing-context name is a named property
+// only with nested contexts on (web_frames.js), an HTMLCollection result is a
+// snapshot, and an object element is exposed whatever its fallback content.
 (function (g) {
     var HOOKS = __rk.domHooks, Window = g.Window;
     if (!HOOKS || typeof HOOKS.windowNamed !== 'function' || typeof Window !== 'function') return;
@@ -24,9 +24,12 @@
     var target = Object.create(Object.getPrototypeOf(W));
     Object.defineProperty(target, Symbol.toStringTag, { value: 'WindowProperties', configurable: true });
 
-    // A name only an iframe/frame carries would be that frame's WindowProxy;
-    // there are no child navigables, so it stays unresolved and is reported.
+    // A frame's name is its window, before any element of that id or name
+    // (Chrome 148). With frames off there are no child navigables: a name only
+    // an iframe/frame carries stays unresolved and is reported.
     function resolve(key) {
+        var w = __rk.frames ? __rk.frames.named(key) : null;
+        if (w) return w;
         var v = named(key);
         if (v !== FRAME) return v;
         __rk.unsupported('Window', 'named access (iframe name)');

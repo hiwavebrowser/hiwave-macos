@@ -71,6 +71,8 @@ And section 4's second `.nested-row` sat at y=534 while the first ended at 537
 
 ## Receipts
 
+The `scratch_n42/` files named in this note are no longer in the tree: `git show 0e9494943:scratch_n42/<file>`.
+
 - T-RED: with fix 1 toggled to the old expression and 11d gated off, both new
   tests fail with the board's own numbers ("content width must be 43.2, got
   83.2"; row 2 placed on the guess).

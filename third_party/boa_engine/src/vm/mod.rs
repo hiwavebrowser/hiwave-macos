@@ -1467,6 +1467,12 @@ impl Context {
     pub(crate) fn check_interrupt(&self) -> JsResult<()> {
         // HIWAVE PATCH (work count): a field increment (WORK-COUNT).
         self.vm.work_units.set(self.vm.work_units.get().wrapping_add(1));
+        self.check_interrupt_uncounted()
+    }
+
+    /// HIWAVE PATCH (regex-steps): [`Self::check_interrupt`] without a unit of work, for a native
+    /// loop that asks while it runs.
+    pub(crate) fn check_interrupt_uncounted(&self) -> JsResult<()> {
         // HIWAVE PATCH (stop finally): while a stop runs `finally` blocks,
         // the word naming the stopped turn is what they run despite; the
         // grace's end stops them, and `u64::MAX` (Stop) still does.

@@ -479,6 +479,11 @@
         }
     };
     Object.keys(styleMethods).forEach(function (k) { CSSStyleDeclaration.prototype[k] = styleMethods[k]; });
+    // `cssFloat` is the one property name on the prototype (CSSOM §6.7.1, as in Chromium); an element's
+    // declaration has no parent rule (a rule's declaration overrides it).
+    getter(CSSStyleDeclaration.prototype, 'parentRule', function () { return null; });
+    accessor(CSSStyleDeclaration.prototype, 'cssFloat', function () { return this.getPropertyValue('float'); },
+        function (v) { this.setProperty('float', v == null ? '' : String(v)); });
     getter(CSSStyleDeclaration.prototype, 'length', function () {
         return styleNative ? styleRead(this, 'length', 0) : keptDecls(this).n;
     });
@@ -486,6 +491,149 @@
         if (styleNative) return styleRead(this, 'text', '');
         return this[OWNER].getAttribute('style') ? serializeDecls(keptDecls(this)) : '';
     }, function (v) { this[OWNER].setAttribute('style', v == null ? '' : String(v)); });
+    // STYLE-IN: the CSS properties the engine parses, as dashed names: an arm in
+    // apply_style_property or logical_to_physical (rustkit-engine), read as the CSS census reads them.
+    // scripts/tests/test_css_parsed_properties.py keeps the list equal to those arms that are CSS
+    // properties in the pinned Chromium, less the ones parsed but not drawn (NOT_DRAWN there): a yes
+    // would send a site down a path it then cannot see. CSS.supports reads it too (`__rk.parsedCssProperty`).
+    // A property the engine drops is not here: `'x' in el.style` is how pages test for a feature.
+    var PARSED_LIST =
+        '-webkit-appearance -webkit-background-clip -webkit-box-orient -webkit-clip-path -webkit-filter ' +
+        '-webkit-font-smoothing -webkit-line-clamp -webkit-text-fill-color align-content align-items ' +
+        'align-self animation animation-delay animation-direction animation-duration animation-fill-mode ' +
+        'animation-iteration-count animation-name animation-play-state animation-timing-function appearance ' +
+        'aspect-ratio backdrop-filter background background-clip background-color background-image ' +
+        'background-origin background-position background-repeat background-size block-size border ' +
+        'border-block border-block-color border-block-end border-block-end-color border-block-end-style ' +
+        'border-block-end-width border-block-start border-block-start-color border-block-start-style ' +
+        'border-block-start-width border-block-style border-block-width border-bottom border-bottom-color ' +
+        'border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width ' +
+        'border-collapse border-color border-end-end-radius border-end-start-radius border-inline ' +
+        'border-inline-color border-inline-end border-inline-end-color border-inline-end-style ' +
+        'border-inline-end-width border-inline-start border-inline-start-color border-inline-start-style ' +
+        'border-inline-start-width border-inline-style border-inline-width border-left border-left-color ' +
+        'border-left-style border-left-width border-radius border-right border-right-color ' +
+        'border-right-style border-right-width border-spacing border-start-end-radius ' +
+        'border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
+        'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing ' +
+        'clear clip clip-path color column-count column-gap container container-name container-type content ' +
+        'cursor display fill fill-opacity fill-rule filter flex flex-basis flex-direction flex-grow ' +
+        'flex-shrink flex-wrap float font font-family font-size font-style font-weight gap grid-area ' +
+        'grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end grid-column-start ' +
+        'grid-gap grid-row grid-row-end grid-row-start grid-template grid-template-areas ' +
+        'grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end ' +
+        'inset-block-start inset-inline inset-inline-end inset-inline-start isolation justify-content ' +
+        'justify-items justify-self left letter-spacing line-break line-height margin margin-block ' +
+        'margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end ' +
+        'margin-inline-start margin-left margin-right margin-top max-block-size max-height max-inline-size ' +
+        'max-width min-block-size min-height min-inline-size min-width object-fit object-position opacity ' +
+        'order outline outline-color outline-offset outline-style outline-width overflow overflow-wrap ' +
+        'overflow-x overflow-y padding padding-block padding-block-end padding-block-start padding-bottom ' +
+        'padding-inline padding-inline-end padding-inline-start padding-left padding-right padding-top ' +
+        'place-content place-items place-self pointer-events position right rotate row-gap scale ' +
+        'scrollbar-color scrollbar-width stop-color stop-opacity stroke stroke-linecap stroke-linejoin ' +
+        'stroke-opacity stroke-width text-align text-decoration text-decoration-color text-decoration-line ' +
+        'text-decoration-style text-overflow text-rendering text-transform top transform transform-origin ' +
+        'transition transition-delay transition-duration transition-property transition-timing-function ' +
+        'translate vertical-align visibility white-space width will-change word-break word-spacing word-wrap ' +
+        'z-index';
+    // Each IDL attribute name of a listed property (CSSOM §6.7.1) -> its dashed name: the camel-cased
+    // attribute (`backgroundColor`, `WebkitLineClamp`), the webkit-cased one (`webkitLineClamp`), the
+    // dashed one (`background-color`) and `cssFloat`. As in Chromium they are own properties of each
+    // declaration (its Proxy's has / getOwnPropertyDescriptor / ownKeys traps, `styleTraps`), listed
+    // camel- or webkit-cased; only `cssFloat` is on the prototype. Built on first use, not per realm.
+    var PARSED_CSS = null, STYLE_NAMES = null, STYLE_OWN = null;
+    // Built on a page's first style access, so with character loops and built-ins taken at startup: a
+    // regex here would overwrite the page's RegExp.$1, and a page may have replaced split or sort.
+    function styleTables() {
+        if (STYLE_NAMES !== null) return;
+        var parsed = objCreate(null), names = objCreate(null), own = [], n = 0, i = 0, j, c, d, camel, up;
+        while (i < PARSED_LIST.length) {
+            j = i;
+            while (j < PARSED_LIST.length && strCode(PARSED_LIST, j) !== 32) j++;
+            d = ''; camel = ''; up = false;
+            for (; i < j; i++) {
+                c = strCode(PARSED_LIST, i);
+                d += fromCode(c);
+                if (c === 45) { up = true; continue; }                  // '-'
+                camel += fromCode(up && c >= 97 && c <= 122 ? c - 32 : c);
+                up = false;
+            }
+            i = j + 1;
+            parsed[d] = true;
+            names[camel] = d;                                           // `-webkit-x` gives `WebkitX`
+            if (strCode(d, 0) === 45) names[camel = 'w' + stripFirst(camel)] = d;   // and `webkitX`
+            if (camel !== d) names[d] = d;
+            insertSorted(own, n++, camel);
+        }
+        if (parsed['float']) names.cssFloat = 'float';
+        PARSED_CSS = parsed; STYLE_OWN = own; STYLE_NAMES = names;
+    }
+    function stripFirst(t) { var out = '', i; for (i = 1; i < t.length; i++) out += fromCode(strCode(t, i)); return out; }
+    function insertSorted(list, n, v) { var i = n; while (i > 0 && list[i - 1] > v) { list[i] = list[i - 1]; i--; } list[i] = v; }
+    __rk.parsedCssProperty = function (name) { styleTables(); return PARSED_CSS[name] === true; };
+    // The tables have no prototype, so a plain read is safe from a polluted Object.prototype.
+    function styleNameOf(p) { var d = STYLE_NAMES[p]; return d === undefined ? null : d; }
+    // A listed name the page has not taken over on the target: it goes to the declaration even when a
+    // patched prototype answers `in` for it (R1: a data property there turned writes into a define).
+    function styleNamed(t, p) { return STYLE_NAMES[p] !== undefined && p !== 'cssFloat' && !ownKey(t, p); }
+    // A canonical array index (`0`, `12`; not `01`), or -1. No regex: see styleTables.
+    function styleIndex(p) {
+        var n = p.length, c = strCode(p, 0), i, v;
+        if (!(c >= 48 && c <= 57) || (c === 48 && n > 1) || n > 9) return -1;
+        for (v = 0, i = 0; i < n; i++) {
+            c = strCode(p, i);
+            if (c < 48 || c > 57) return -1;
+            v = v * 10 + (c - 48);
+        }
+        return v;
+    }
+    // A property descriptor with no prototype, so a page's Object.prototype.get cannot join it.
+    function dataDesc(value, writable) {
+        var d = objCreate(null); d.value = value; d.writable = writable; d.enumerable = true; d.configurable = true; return d;
+    }
+    function getDesc(get) {
+        var d = objCreate(null); d.get = get; d.set = undefined; d.enumerable = true; d.configurable = true; return d;
+    }
+    // `in`, hasOwnProperty, Object.keys and for...in on a declaration's Proxy: its indexes below
+    // `length`, then the property names (`cssFloat` is the prototype's), then the target's own keys.
+    // `len(t)` and `item(t, i)` read it. A name the target holds itself, or a target that is frozen or
+    // not extensible, answers as the target does: the Proxy invariants allow nothing else.
+    // `lazy` (getComputedStyle): a name's descriptor is an accessor, so listing keys reads no value.
+    var isExtensible = Object.isExtensible, ownDesc = Reflect.getOwnPropertyDescriptor, ownKeysOf = Reflect.ownKeys;
+    function styleTraps(handler, len, item, lazy) {
+        styleTables();
+        handler.named = styleNamed;
+        handler.has = function (t, p) {
+            if (typeof p === 'string') {
+                if (styleNameOf(p) !== null) return true;
+                var i = styleIndex(p);
+                if (i >= 0 && i < len(t)) return true;
+            }
+            return p in t;
+        };
+        handler.getOwnPropertyDescriptor = function (t, p) {
+            var own = ownDesc(t, p);
+            if (own !== undefined || typeof p !== 'string' || !isExtensible(t)) return own;
+            if (p !== 'cssFloat' && styleNameOf(p) !== null) {
+                return lazy ? getDesc(function () { return handler.get(t, p, t); }) : dataDesc(handler.get(t, p, t), true);
+            }
+            var i = styleIndex(p);
+            if (i >= 0 && i < len(t)) return dataDesc(item(t, i), false);
+            return undefined;
+        };
+        handler.ownKeys = function (t) {
+            var mine = ownKeysOf(t);
+            if (!isExtensible(t)) return mine;
+            var keys = [], m = 0, n = len(t), i, k;
+            for (i = 0; i < n; i++) if (!ownKey(t, k = '' + i)) keys[m++] = k;
+            for (i = 0; i < STYLE_OWN.length; i++) if (!ownKey(t, k = STYLE_OWN[i])) keys[m++] = k;
+            for (i = 0; i < mine.length; i++) keys[m++] = mine[i];
+            return keys;
+        };
+        return handler;
+    }
+    __rk.styleTraps = styleTraps;
     // Property names (el.style.backgroundColor) go through a Proxy, so any
     // CSS property reads and writes without a per-property table.
     var styles = new WeakMap();
@@ -494,20 +642,24 @@
         if (st) return st;
         var target = Object.create(CSSStyleDeclaration.prototype);
         Object.defineProperty(target, OWNER, { value: el });
-        st = new Proxy(target, {
+        st = new Proxy(target, styleTraps({
             get: function (t, p) {
-                if (typeof p !== 'string' || p in t) return Reflect.get(t, p, st);
-                if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
+                if (typeof p !== 'string') return Reflect.get(t, p, st);
+                if (p in t) {
+                    if (STYLE_NAMES[p] === undefined || !styleNamed(t, p)) return Reflect.get(t, p, st);
+                } else if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
                 return t.getPropertyValue(cssName(p));
             },
             set: function (t, p, v) {
-                if (typeof p !== 'string' || p in t) return Reflect.set(t, p, v, st);
+                if (typeof p !== 'string' || (p in t && (STYLE_NAMES[p] === undefined || !styleNamed(t, p)))) {
+                    return Reflect.set(t, p, v, st);
+                }
                 // `setProperty(name, v)` with no priority, without the method call (NATIVE-SETPROPERTY).
                 if (styleNative) styleWrite(t[OWNER], 'set', cssName(p), v == null ? '' : styleString(v), '');
                 else t.setProperty(cssName(p), v);
                 return true;
             }
-        });
+        }, function (t) { return t.length; }, function (t, i) { return t.item(i); }));
         styles.set(el, st);
         return st;
     }

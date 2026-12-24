@@ -1,0 +1,133 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "hero visible",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "hero overflow:clip",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:clip\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "hero overflow:hidden",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "hero overflow:auto",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:auto\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "hero overflow-x:hidden",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow-x:hidden\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "hero clip:rect(0,100px,100px,0);position:absolute",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;clip:rect(0,100px,100px,0);position:absolute\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "hero clip-path:inset(0)",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;clip-path:inset(0)\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "hero overflow:hidden;z-index:0",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden;z-index:0\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "static clip box",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div id=copy style=\"position:relative\"><div id=text style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:relative;margin-top:-100px;width:100px;height:100px;\"></div></div>",
+   "hit": "text",
+   "red": true
+  },
+  {
+   "name": "nested clips",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden\"><div id=in style=\"overflow:hidden;height:100px\"><div id=t style=\"position:relative;z-index:2;height:100px\"></div></div><div id=pic style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "out of the clip box",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:2\"></div></div><div id=over style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:1\"></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "out of the clip box, lower",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:1\"></div></div><div id=over style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:2\"></div>",
+   "hit": "over",
+   "red": false
+  },
+  {
+   "name": "opacity inside",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden\"><div id=p style=\"position:static\"><div id=t style=\"opacity:.9;height:100px\"></div></div><div id=n style=\"margin-top:-100px;height:100px\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "negative inside",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden\"><div id=p style=\"height:100px\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:-1\"></div></div></div>",
+   "hit": "p",
+   "red": true
+  },
+  {
+   "name": "negative inside a tinted parent",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden\"><div id=p style=\"position:relative;height:100px;background:red\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:-1\"></div></div></div>",
+   "hit": "p",
+   "red": true
+  },
+  {
+   "name": "float",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden\"><div id=p><div id=t style=\"position:relative;z-index:1;height:100px\"></div></div><div id=f style=\"float:left;margin-top:-100px;width:100px;height:100px\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "an absolute box past a static clip",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=cb style=\"position:relative;width:100px;height:100px\"><div id=box style=\"width:100px;height:40px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "an absolute box past a static clip, against one outside",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=cb style=\"position:relative;width:100px;height:100px\"><div id=box style=\"width:100px;height:40px;overflow:hidden\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:2\"></div></div><div id=over style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:1\"></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "an absolute box past a scrolled static clip",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=cb style=\"position:relative;width:100px;height:100px\"><div id=box style=\"width:100px;height:100px;overflow:auto\"><div style=\"height:300px\"><div id=t style=\"position:absolute;left:0;top:25px;width:100px;height:50px\"></div></div></div></div>",
+   "scroll": 125,
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "scrolled",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:auto\"><div style=\"height:300px\"><div id=t style=\"position:absolute;left:0;top:150px;width:100px;height:50px;z-index:2\"></div><div id=n style=\"position:relative;height:300px\"></div></div></div>",
+   "scroll": 125,
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "negative against the clip box's own background",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden;background:#00f\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:-1\"></div></div>",
+   "hit": "box",
+   "red": false
+  }
+ ]
+}
