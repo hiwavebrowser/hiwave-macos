@@ -263,7 +263,7 @@ class Queue(unittest.TestCase):
                 log.write_text("")
                 stubs = 'python() { echo gate >> "%s"; return %d; }; bash() { echo "$2" >> "%s"; }\n' % (log, rc, log)
                 p = subprocess.run(["bash", "-c", stubs + job], env={**os.environ, "HOME": d})
-                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"]))
+                self.assertEqual((p.returncode, log.read_text().split()), (rc, ["gate"] if rc >= 128 else ["gate", "after-tip"] + ["gate"] * (rc == 1)))   # red: then the search
 
 
 class Verdict(unittest.TestCase):
@@ -475,7 +475,7 @@ class Stopped(unittest.TestCase):
         """The runner knows the job by its shell's pid. The shell waits for what it stopped: until then the lanes stay closed."""
         import signal
         by = (1, 2)
-        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE"), "gate"), (tip.JOB % ("TIP", "", "QUEUE"), "after"),
+        for job, slow in ((tip.JOB % ("TIP", "", "QUEUE", "SEARCH"), "gate"), (tip.JOB % ("TIP", "", "QUEUE", "SEARCH"), "after"),
                           (tip.PERIODIC % (*by, "n", "TIP", "n"), "gate")):
             for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                 with tempfile.TemporaryDirectory() as d, self.subTest(slow=slow, sig=sig, job=job[12:60]):

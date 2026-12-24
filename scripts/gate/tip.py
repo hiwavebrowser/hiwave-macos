@@ -69,6 +69,7 @@ export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false CARGO_INCREMENTAL=0
 """ + STEP + """step python "%s" run%s; rc=$?
 [ $rc -ge 128 ] || step bash "%s" after-tip   # the timed jobs that wait: the lanes are still closed here (20 min at most)
+[ $rc -ne 1 ] || step python "%s"   # a red test: which merge (45 min at most)
 exit "${stopped:-$rc}"
 """
 PERIODIC = """#!/bin/bash
@@ -160,7 +161,7 @@ def poll(slot: str | None) -> int:
         say("no %s gate: %s" % (slot, why))
         return 0
     queue_job("a-gate-tip-%s-%s" % (time.strftime("%Y%m%d"), slot),
-              JOB % (Path(__file__).resolve(), " --day" if slot == "day" else "", HERE / "timed_queue.sh"))
+              JOB % (Path(__file__).resolve(), " --day" if slot == "day" else "", HERE / "timed_queue.sh", HERE / "tip_search.py"))
     return 0
 
 
@@ -290,6 +291,10 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
     for suite, tests, runs, load in reruns(times):
         lines += ["## Green by rerun: %s" % suite, "", "Failed in the whole suite (load %s), then passed %s runs by themselves on the same tree. Each is on the repair list:" % (load, runs), ""]
         lines += ["- %s: %s" % (t, panic) for t, panic in ((t, flaky.panic_of(log_text(run, suite), t)) for t in tests)] + [""]
+    if "search" in info:
+        import tip_search
+        lines += ["## Which merge", ""] + ["- " + w for w in tip_search.words(info["search"])]
+        lines += ["  - left: " + s for res in info["search"].values() for r in res.values() if len(r.get("left", ())) <= 12 for s in r.get("left", ())] + [""]
     judge = judge_lines(times)
     if judge:
         lines += ["## To judge by hand", ""]
