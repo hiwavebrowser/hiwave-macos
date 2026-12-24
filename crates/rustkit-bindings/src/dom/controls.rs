@@ -57,7 +57,7 @@ pub(super) fn control_value(host: &mut DomHost, args: &[JsValue]) -> (JsValue, D
         }
         _ => {
             let v = host.values.get(&raw).cloned().unwrap_or_else(default);
-            return (JsValue::String(v), DomDirty::Clean);
+            return (JsValue::String(host.value_of_shown(&node, v)), DomDirty::Clean);
         }
     };
     host.value_writes.push((raw, value.clone()));

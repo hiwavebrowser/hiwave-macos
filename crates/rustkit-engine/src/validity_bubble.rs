@@ -7,7 +7,7 @@
 //! seconds (longer for a long message, up to `MAX_SHOWN`), and follows the message when the control changes.
 
 use super::*;
-use crate::select_popup_engine::viewport_rect_of;
+use crate::select_popup_engine::{viewport_place_of, viewport_rect_of};
 use rustkit_css::Color;
 use rustkit_layout::{BorderRadius, DisplayCommand, Rect};
 use std::time::{Duration, Instant};
@@ -72,7 +72,7 @@ fn wrap(text: &str, width: f32, measure: &impl Fn(&str) -> f32) -> Vec<String> {
     lines
 }
 
-/// The bubble for a control at `anchor`, inside `visible` (both in document coordinates).
+/// The bubble for a control at `anchor`, inside `visible` (both in document coordinates, or both in the window's).
 fn commands(bubble: &ValidityBubble, anchor: Rect, visible: Rect, measure: &impl Fn(&str) -> f32) -> Vec<DisplayCommand> {
     let room = (visible.width - 2.0 * (EDGE + PAD) - ICON - ICON_GAP).clamp(40.0, MAX_TEXT);
     let mut lines: Vec<(String, Color)> =
@@ -144,14 +144,21 @@ impl Engine {
         let bubble = view.lay.validity_bubble.borrow();
         let Some(bubble) = bubble.as_ref() else { return Vec::new() };
         let Some(layout) = view.layout.as_deref() else { return Vec::new() };
-        let Some((_, at)) = viewport_rect_of(layout, bubble.node, view.scroll_offset) else { return Vec::new() };
+        let Some((_, at, fixed)) = viewport_place_of(layout, bubble.node, view.scroll_offset) else { return Vec::new() };
         let (sx, sy) = view.scroll_offset;
         let (w, h) = view.laid_with.as_ref().map_or((800.0, 600.0), |with| (with.size.0 as f32, with.size.1 as f32));
         let measure = |s: &str| {
             let weight = rustkit_css::FontWeight::NORMAL;
             rustkit_layout::measure_text_advanced(s, FONT, SIZE, weight, rustkit_css::FontStyle::Normal).width
         };
-        commands(bubble, Rect::new(at.x + sx, at.y + sy, at.width, at.height), Rect::new(sx, sy, w, h), &measure)
+        if !fixed {
+            return commands(bubble, Rect::new(at.x + sx, at.y + sy, at.width, at.height), Rect::new(sx, sy, w, h), &measure);
+        }
+        // Held to the window with its control, so a scroll of the page moves neither.
+        let mut held = vec![DisplayCommand::PushViewportFixed];
+        held.extend(commands(bubble, at, Rect::new(0.0, 0.0, w, h), &measure));
+        held.push(DisplayCommand::PopViewportFixed);
+        held
     }
 
     /// Show the message script asked for since the last task, if it did.

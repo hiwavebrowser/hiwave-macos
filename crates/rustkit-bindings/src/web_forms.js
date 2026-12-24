@@ -418,7 +418,7 @@
     // Statically validate constraints: every invalid control gets its `invalid` event, so no short-circuit.
     // With `report`, the first one no listener answered for is focused and shows its message.
     function validate(form, report) {
-        var own = __rk.validity.check(listedOf(form), report);
+        var own = __rk.validity.check(listedOf(form), report, function (el) { return formOwner(el) === form; });
         // Form-associated custom elements are listed too (web_components.js).
         return (__rk.customForm ? __rk.customForm.report(form, report && !own.shown) : true) && own.ok;
     }

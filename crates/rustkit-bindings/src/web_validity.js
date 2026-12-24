@@ -45,7 +45,8 @@
     }
 
     // ---- numbers and dates: each type's value as a number, its step, and how a bound reads in a message
-    var NUMBER = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+    // The page chooses these texts, of any length: a digit has one place to match, so no pattern goes back over them.
+    var NUMBER = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
     function pad(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
     function utc(y, m, d) { var t = new D(0); t.setUTCFullYear(y, m, d); return t.getTime(); }
     function parseDay(s) {
@@ -81,9 +82,9 @@
             show: function (n) { return String(Number(n.toPrecision(15))); },
             // A bound written with an exponent keeps it.
             bound: function (n, s) {
-                var m = /^(-?)0*(\d*)\.?(\d*)[eE]([-+]?\d+)$/.exec(s);
+                var m = /^(-?)(\d*)(?:\.(\d*))?[eE]([-+]?\d+)$/.exec(s);
                 if (!m) return this.show(n);
-                var digits = (m[2] + m[3]).replace(/^0+(?=.)/, ''), e = +m[4] - m[3].length + digits.length - 1;
+                var part = m[3] || '', digits = (m[2] + part).replace(/^0+(?=.)/, ''), e = +m[4] - part.length + digits.length - 1;
                 return m[1] + digits[0] + (digits.length > 1 ? '.' + digits.slice(1) : '') + 'e' + (e < 0 ? '-' : '+') + Math.abs(e);
             }
         },
@@ -91,8 +92,8 @@
         time: { parse: parseClock, step: 60, scale: 1000, base: 0, show: showClock },
         'datetime-local': {
             parse: function (s) {
-                var m = /^(.*)[T ](.*)$/.exec(s);
-                return m ? parseDay(m[1]) + parseClock(m[2]) : NaN;
+                var at = Math.max(s.lastIndexOf('T'), s.lastIndexOf(' '));
+                return at < 0 ? NaN : parseDay(s.slice(0, at)) + parseClock(s.slice(at + 1));
             }, step: 60, scale: 1000, base: 0, show: function (t) { return showDay(t) + ', ' + showClock(t); }
         },
         month: {
@@ -138,12 +139,18 @@
     }
 
     // ---- email (§4.10.5.1.5), and which part of a bad one Chrome names
+    var SPACE = '\t\n\f\r ';
     var LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
     var EMAIL = new Regex("^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@" + LABEL + '(?:\\.' + LABEL + ')*$', 'i');
     function emails(el, value) {
         return el.hasAttribute('multiple') ? value.split(',').map(trim) : [trim(value)];
     }
-    function trim(s) { return s.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''); }
+    function trim(s) {
+        var from = 0, to = s.length;
+        while (from < to && SPACE.indexOf(s[from]) >= 0) from++;
+        while (to > from && SPACE.indexOf(s[to - 1]) >= 0) to--;
+        return s.slice(from, to);
+    }
     function emailMessage(bad) {
         if (bad === '') return 'Please enter a non-empty email address.';
         var at = bad.indexOf('@');
@@ -315,13 +322,17 @@
     });
 
     __rk.validity = {
-        // Every invalid control of `list` hears `invalid`; with `report`, the first one no listener answered
-        // for is shown.
-        check: function (list, report) {
-            var wrong = list.filter(function (el) { return !ok(el); });
-            var open = wrong.filter(invalid);
+        // Every control of `list` that `counts` and is invalid when its turn comes (a listener before it may
+        // have changed that) hears `invalid`; with `report`, the first one no listener answered for is shown.
+        check: function (list, report, counts) {
+            var wrong = 0;
+            var open = list.filter(function (el) {
+                if (!counts(el) || ok(el)) return false;
+                wrong++;
+                return invalid(el);
+            });
             if (report) show(open, messageOf);
-            return { ok: !wrong.length, shown: open.length > 0 };
+            return { ok: !wrong, shown: open.length > 0 };
         },
         // A form-associated custom element's own message, at `el`; `messageOf` answers with it.
         show: function (el, messageOf) {

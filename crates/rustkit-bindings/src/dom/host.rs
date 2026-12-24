@@ -374,6 +374,11 @@ impl DomHost {
         self.user_edited.insert(node);
     }
 
+    /// The value of the control `node`, which shows `shown`, as script reads it and a form sends it.
+    pub(crate) fn value_of_shown(&self, node: &Node, shown: String) -> String {
+        if self.user_edited.contains(&node.id.raw()) { super::typed_email::typed_value(node, shown) } else { shown }
+    }
+
     pub(crate) fn take_validity_report(&mut self) -> Option<crate::ValidityReport> {
         self.validity_report.take()
     }

@@ -3620,6 +3620,12 @@ impl DomBindings {
         self.dom_host.borrow_mut().sync_value(node, value);
     }
 
+    /// The value of the control `node`, which shows `shown`, as script reads it: an email address the user typed
+    /// has its domain in ASCII.
+    pub fn value_of_shown(&self, node: &rustkit_dom::Node, shown: String) -> String {
+        self.dom_host.borrow().value_of_shown(node, shown)
+    }
+
     /// Inject global JavaScript objects.
     fn inject_globals(
         runtime: &mut JsRuntime,
