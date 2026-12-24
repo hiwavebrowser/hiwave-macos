@@ -769,3 +769,50 @@ fn space_plays_and_pauses_the_focused_video() {
         "String(\"play\")"
     );
 }
+
+fn mouse_receipt() -> serde_json::Value {
+    let r: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_mouse_cft148.json")).unwrap();
+    assert_eq!(r["chrome"], "148.0.7778.216");
+    r
+}
+
+/// The bar of a playing video hides when the mouse leaves after it was clicked; reached with the
+/// keyboard it stays, also when it had been clicked before.
+#[test]
+fn a_clicked_bar_hides_and_one_reached_by_keyboard_stays() {
+    let r = mouse_receipt();
+    let tab = |e: &mut Engine, v| {
+        e.handle_text_key(v, 0x09, "", false, false, false);
+        e.handle_key_up(v, 0x09, "", false, false, false);
+    };
+    let mut failures = Vec::new();
+    for (case, clicks, tabs) in [("click", 2, 0), ("key", 0, 2), ("key on", 0, 2), ("click then key", 2, 1)] {
+        let (mut engine, view) = load(&page(&format!("<button id=b style='position:absolute;top:500px'>b</button>{STUB}{VIDEO_480}")));
+        script(&mut engine, view, "var m = document.getElementById('m'); document.getElementById('b').focus()");
+        engine.mouse_move_at_point(view, 24.0, 312.0);
+        script(&mut engine, view, "m.play()");
+        for _ in 0..clicks {
+            // The press moves the focus; the release clicks.
+            engine.mouse_down_at_point(view, 24.0, 312.0);
+            engine.click_at_point(view, 24.0, 312.0);
+        }
+        for _ in 0..tabs {
+            tab(&mut engine, view);
+        }
+        // The clicks reached the button.
+        let calls = if clicks == 2 { "play pause play" } else { "play" };
+        assert_eq!(script(&mut engine, view, "log.join(' ')"), format!("String(\"{calls}\")"), "{case}");
+        engine.mouse_move_at_point(view, 700.0, 550.0);
+        pump_ms(&mut engine, view, 1500);
+        if case == "key on" {
+            tab(&mut engine, view);
+            pump_ms(&mut engine, view, 1500);
+        }
+        let shown = part_box(&engine, view, "-webkit-media-controls-panel").is_some();
+        if shown != (r["cases"][case]["away"]["panel"]["display"] != "none") {
+            failures.push(format!("{case}: shown {shown}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
