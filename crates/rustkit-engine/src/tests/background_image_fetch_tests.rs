@@ -46,7 +46,7 @@ fn recording_server() -> (u16, Seen) {
 /// [`recording_server`] serving `page`; `/green.svg` and `/blue.svg`
 /// are squares of that color.
 fn recording_server_for(page: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
@@ -124,7 +124,7 @@ fn a_css_background_image_is_fetched() {
 
     let at = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
     assert!(
-        engine.lctx.image_manager.is_cached(&at("/shown.png")),
+        engine.is_image_cached(&at("/shown.png")),
         "the background image is in the cache paint reads"
     );
     assert!(!engine.is_image_cached(&at("/tracker.png")));
@@ -207,7 +207,7 @@ document.getElementById('box').setAttribute('class', 'late');
 /// `image/avif`, PNG to any other. Records each request's path and
 /// `Accept`.
 fn negotiating_server(page: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
@@ -292,7 +292,7 @@ div { width: 50px; height: 20px; background: url(/bg.jpg) no-repeat; }
         );
         let at = Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
         assert!(
-            engine.lctx.image_manager.is_cached(&at),
+            engine.is_image_cached(&at),
             "{path} decodes: the server sent a format the request asked for"
         );
     }

@@ -11,7 +11,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 use std::sync::Mutex;
 
 /// What the server answers for a path, given the request's Cookie header.
@@ -1191,7 +1191,7 @@ for (var i = 0; i < 20; i++) {
 #[test]
 fn cancelling_a_load_closes_the_inserted_fetch() {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use crate::test_server::TcpListener;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

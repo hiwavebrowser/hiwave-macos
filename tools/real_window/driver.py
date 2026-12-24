@@ -471,6 +471,23 @@ def resize_ack(out):
     return ms("ack_ms"), ms("ax_ms")
 
 
+# The sidebar the checks' window is opened with (HIWAVE_TEST_SIDEBAR=open).
+SIDEBAR_W = 220
+
+
+def h2_widths(seen):
+    """What h2_resize.html said its width is: `(at its start, at each resize)`.
+    `seen` is Fixture.seen for one page: its beacons, oldest first."""
+    return tuple([int(p.rsplit("-", 1)[1]) for p in seen("beacon?h2-%s-" % kind)] for kind in ("width", "resize"))
+
+
+def h2_last_width(start, resizes):
+    """The page's width now: the newest resize, else the one it started with.
+    Not the newest beacon: each is a request of its own, and the start's can
+    arrive after a resize's."""
+    return (resizes or start or [None])[-1]
+
+
 def resize_request_epoch(out):
     """hwdrive's own wall-clock time of the resize request (`req_epoch`,
     Unix seconds, the clock the app log's UTC stamps use), or None."""
@@ -904,13 +921,11 @@ class Driver:
         widths = self.fixture.seen("beacon?h2-width-", self.since)
         self.expect(c, "the page reported its width", bool(widths),
                     "%s; window %s" % (widths, json.dumps(self.window)))
-        # The side panel opening after the load narrows the content view by the
-        # same call a window resize makes (apply_layout -> set_bounds).
-        self.fixture.wait("beacon?h2-resize-", 5, self.since)
-        heard = [p.rsplit("-", 1)[1] for p in self.fixture.seen("beacon?h2-resize-", self.since)]
-        self.expect(c, "the page heard resize when the side panel took its width",
-                    bool(heard) and bool(widths) and int(heard[-1]) < int(widths[0].rsplit("-", 1)[1]),
-                    "innerWidth at resize: %s" % heard)
+        # The sidebar opens about when the page's script first runs. Opened
+        # after it, it is a resize the page hears (the same call a window's
+        # resize makes: apply_layout -> set_bounds); before it, the page
+        # starts at that width and has nothing to hear.
+        self.h2_settles(c, "the page has the width beside the sidebar", (self.window or {}).get("w", 0))
         if not self.can_resize:
             return self.not_run(c, "resize: fixed box keeps its size, half-width box follows",
                                 self.why_not("Accessibility"))
@@ -919,9 +934,7 @@ class Driver:
             mark = self.fixture.mark()
             code, out = self.hw("resize", self.app.proc.pid, w, h)
             self.expect(c, "the window took the size %dx%d" % (w, h), code == 0, json.dumps(out))
-            got = self.fixture.wait("beacon?h2-resize-", 5, mark)
-            seen = self.fixture.seen("beacon?h2-resize-", mark)
-            self.expect(c, "the page heard resize at %dx%d" % (w, h), got, str(seen[-1:]))
+            self.h2_settles(c, "the page heard resize at %dx%d" % (w, h), w, mark)
             time.sleep(1.0)
             after = self.frame(c, "at-%dx%d" % (w, h), [MAGENTA, CYAN])
             if before is None or after is None:
@@ -937,6 +950,20 @@ class Driver:
             self.expect(c, "the 50%% box follows the window at %dx%d" % (w, h),
                         (got_ratio - 1) * (want - 1) > 0,
                         "window width ratio %.2f, box area ratio %.2f" % (want, got_ratio))
+
+    def h2_settles(self, c, name, window_w, mark=None):
+        """Within 5 s the page's width becomes the window's less the sidebar's.
+        After a resize of the window (`mark`) only what the page heard since
+        counts: 1500 px gives back the width a page can have started with."""
+        want, began = window_w - SIDEBAR_W, time.time()
+        while True:
+            start, resizes = h2_widths(lambda needle: self.fixture.seen(needle, self.since if mark is None else mark))
+            last, took = h2_last_width(start if mark is None else [], resizes), time.time() - began
+            if last == want or took >= 5:
+                break
+            time.sleep(0.05)
+        self.expect(c, name, last == want, "innerWidth at the start %s, at each resize %s; expected %d; after %.1f s"
+                    % (start if mark is None else "(not counted)", resizes, want, took))
 
     def h3(self):
         """H3: hovering and pressing restyle and repaint."""

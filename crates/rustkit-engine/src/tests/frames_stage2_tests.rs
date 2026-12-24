@@ -642,7 +642,7 @@ window.inside = [String(r.querySelector('x-top')), String(r.querySelector('.s'))
 /// `{b}` in a body or a location are this server's and `other`'s origins.
 fn serve_with_redirects(routes: Vec<(&'static str, Result<String, String>)>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(&'static str, Result<String, String>)>>>) {
     use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let routes = std::sync::Arc::new(std::sync::Mutex::new(routes));
     let shared = routes.clone();

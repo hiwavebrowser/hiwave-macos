@@ -257,6 +257,14 @@ all_wait() {   # why no waiting job may start, when none may
   worker_waiting && builds_high && why="$why${why:+, }${LANES_BUILDS_MAX:-1} worker builds run"
   echo "$why"
 }
+mark_full() {   # gate.full names the full check that runs: CI starts one job at a time meanwhile (ci_job_started.sh)
+  local s now="" f="$SHARE/gate.full"
+  for s in $(seq 1 "$N"); do
+    [ -n "${PID_OF[$s]:-}" ] && is_full "${NAME_OF[$s]:-}" && { now="${NAME_OF[$s]} pid ${PID_OF[$s]}"; break; }
+  done
+  [ -d "$SHARE" ] && [ "$now" != "$(cat "$f" 2>/dev/null)" ] || return 0
+  if [ -n "$now" ]; then echo "$now" > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"; else rm -f "$f"; fi
+}
 tip_due() {   # a fixed run of the tip gate waits in the serial queue: its name (one between the slots, -idle, waits for the lanes instead)
   local f
   [ -n "$SERIAL_PID" ] || serial_start_pid
@@ -307,6 +315,7 @@ while :; do
   legacy_queue_check
   reap
   export_limits
+  mark_full
   next=$(next_job)
   [ -z "$next" ] && why=$(all_wait) && [ -n "$why" ] && [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
   if [ -n "$next" ] && slot=$(free_slot); then

@@ -22,6 +22,8 @@ use crate::{AppState, ChromeUi};
 mod tab_order_tests;
 // M1d: the tab shortcuts from the menu and the chrome, exactly once.
 mod tab_shortcut_tests;
+// One toolbar panel at a time, and a notice closes none.
+mod panel_switch_tests;
 // The history lists keep a visited URL as data (no markup, no script).
 mod history_markup_tests;
 // M1f: Escape in the address bar stops or reverts; it never closes the sidebar.

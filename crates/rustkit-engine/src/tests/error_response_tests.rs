@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 /// `/blocked` answers 403 with a page, `/missing` 404 with nothing,
 /// `/` 200 with a page.
 fn serve() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for stream in listener.incoming() {

@@ -222,7 +222,7 @@ impl Stamp {
             sheets: SameList(building.external_sheets.clone()),
             sheet_owners: SameList(building.external_sheet_owners.clone()),
             fonts: rustkit_layout::webfonts::generation(),
-            images: lctx.image_generation(),
+            images: lctx.image_generation(lay),
             hover: lay.hover_chain.borrow().clone(),
             active: lay.active_chain.borrow().clone(),
             focused: lay.focused_node.get().map(|n| n.raw()),

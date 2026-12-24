@@ -42,7 +42,7 @@ impl rustkit_net::InterceptHandler for Commits {
 /// body than it sends. `/slow`: a 200 whose body is held until the test lets it go; the server
 /// says when its headers are out.
 fn server() -> (u16, mpsc::Receiver<()>, mpsc::Sender<()>) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (headers_tx, headers_rx) = mpsc::channel::<()>();
     let (release_tx, release_rx) = mpsc::channel::<()>();

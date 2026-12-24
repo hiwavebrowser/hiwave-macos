@@ -346,6 +346,7 @@ use presenter::Presenter;
 use relayout_cause::{time_stage, PendingCauses, Stage};
 mod shadow_tree;
 mod canvas_paint;
+mod page_images;
 #[cfg(test)]
 #[path = "tests/canvas_frame_cost_tests.rs"]
 mod canvas_frame_cost_tests;
@@ -360,6 +361,9 @@ mod script_net;
 mod module_prefetch;
 mod layout_ctx;
 mod svg_prepass;
+#[cfg(test)]
+#[path = "tests/test_server.rs"]
+mod test_server;
 #[cfg(test)]
 #[path = "tests/script_net_tests.rs"]
 mod script_net_tests;
@@ -401,6 +405,9 @@ mod focus_shown_tests;
 #[cfg(test)]
 #[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
+#[cfg(test)]
+#[path = "tests/page_images_tests.rs"]
+mod page_images_tests;
 #[cfg(test)]
 #[path = "tests/frame_stage_timer_tests.rs"]
 mod frame_stage_timer_tests;
@@ -450,6 +457,8 @@ mod data_attr_write_tests;
 #[path = "tests/decode_pool_tests.rs"]
 mod decode_pool_tests;
 mod nav_cancel;
+mod page_health;
+pub use page_health::PageFailure;
 pub use nav_cancel::NavCanceller;
 use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[cfg(all(test, feature = "headless"))]
@@ -2014,6 +2023,8 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// The top-level page's site ([`Request::cache_site`]).
+    site: Option<String>,
     /// What is behind the `blob:` URL this load is of ([`Engine::blob_of`]).
     blob: Option<(bytes::Bytes, String)>,
     /// The document whose security the requests are held to: this one, or the https one above it.
@@ -2030,6 +2041,7 @@ impl SubresourceReferrer {
             .referrer_policy(self.policy)
             .container(rustkit_net::Container::Document(self.document.clone()))
             .destination(destination);
+        request.cache_site = self.site.clone();
         request.blob = self.blob.clone();
         request.image_set = self.image_set;
         if destination == RequestDestination::Image {
@@ -2442,6 +2454,8 @@ struct ViewState {
     /// (`EngineConfig::nested_contexts`), and the navigation they belong to.
     frames: HashMap<usize, FrameState>,
     frames_nav: u64,
+    /// For a frame's view: what its loads are cached under (`fetch_site::framed_site`), from before it loads anything.
+    framed_in: Option<Option<String>>,
     /// What the last wheel moved, while a run of wheels holds to it.
     wheel_gesture: Option<WheelGesture>,
     /// CH2.E7: a styled scrollbar's thumb being dragged, from the press to
@@ -4409,6 +4423,7 @@ impl Engine {
         ViewState {
             frames: HashMap::new(),
             frames_nav: 0,
+            framed_in: None,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
@@ -5021,7 +5036,7 @@ impl Engine {
 
     /// Load an image from a URL.
     pub async fn load_image(&self, view_id: EngineViewId, url: Url) -> Result<(), EngineError> {
-        let image_manager = self.lctx.image_manager.clone();
+        let image_manager = self.images_of(view_id).manager.clone();
         let event_tx = self.event_tx.clone();
         let referrer = self.subresource_referrer(view_id);
 
@@ -5067,24 +5082,7 @@ impl Engine {
         }
     }
 
-    /// Preload an image (non-blocking).
-    pub fn preload_image(&self, url: Url) {
-        self.lctx.image_manager.preload(url);
-    }
-
-    /// Check if an image is cached.
-    pub fn is_image_cached(&self, url: &Url) -> bool {
-        self.lctx.image_manager.is_cached(url)
-    }
-
-    /// Get a cached image's dimensions.
-    pub fn get_image_dimensions(&self, url: &Url) -> Option<(u32, u32)> {
-        self.lctx.image_manager
-            .get_cached(url)
-            .map(|img| (img.natural_width, img.natural_height))
-    }
-
-    /// Get the image manager for direct access.
+    /// The decode threads' manager. It holds no page's images: [`Self::is_image_cached`] asks those.
     pub fn image_manager(&self) -> Arc<ImageManager> {
         self.lctx.image_manager.clone()
     }
@@ -5117,11 +5115,6 @@ impl Engine {
             runtime.set_host_reentry_limit(limit);
         }
     }
-
-    /// Clear the image cache.
-    pub fn clear_image_cache(&self) {
-        self.lctx.image_manager.clear_cache();
-    }
 }
 
 
@@ -5137,6 +5130,7 @@ impl Engine {
 }
 
 /// Builder for Engine.
+#[derive(Clone)]
 pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,
