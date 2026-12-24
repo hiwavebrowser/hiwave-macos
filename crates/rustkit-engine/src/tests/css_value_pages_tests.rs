@@ -52,3 +52,11 @@ fn css_wide_important_keywords_match_chromium() {
 fn css_text_paint_matches_chromium() {
     assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_text_paint_cases.json"));
 }
+
+/// Wrapped text in a box out of the flow, deep inside an inline box, makes no
+/// line there: `#header { display: inline }` around a fixed menu with a hidden
+/// panel took three lines, and the page started that much lower.
+#[test]
+fn out_of_flow_text_in_an_inline_takes_no_line() {
+    assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/inline_out_of_flow_text_cases.json"));
+}

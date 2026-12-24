@@ -1,48 +1,48 @@
 {
- "oracle": "",
+ "oracle": "148.0.7778.216",
  "source": "CSS-wide keywords with !important, and the flow they reset. chrome is written by declaration_list_log.mjs --write.",
  "cases": [
   {
    "name": "inherit !important beats a later normal rule",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3);opacity:.5} #t{color:inherit!important;opacity:inherit!important} #t#t{color:red;opacity:1}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"color\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(1, 2, 3)|0.5"
   },
   {
    "name": "all: revert !important beats a later normal rule",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3)} #t{all:revert!important} #t#t{display:inline;color:red;padding:9px}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"display\", \"color\", \"padding-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "block|rgb(1, 2, 3)|0px"
   },
   {
    "name": "unset !important in the style attribute",
    "html": "<!doctype html><style>#t#t#t{padding:9px}</style><body><div id=t style='padding:unset!important'>x</div></body>",
    "expr": "(s=>[\"padding-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px"
   },
   {
    "name": "initial !important and a later important value",
    "html": "<!doctype html><style>#t{padding:initial!important} #t#t{padding:4px!important}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"padding-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "4px"
   },
   {
    "name": "all: initial under a vertical parent",
    "html": "<!doctype html><style>#p{writing-mode:vertical-rl} #t{all:initial;display:block;padding-inline-start:5px}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"padding-left\", \"padding-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "5px|0px"
   },
   {
    "name": "all: initial leaves direction",
    "html": "<!doctype html><style>#p{direction:rtl} #t{all:initial;display:block;padding-inline-start:5px}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"padding-left\", \"padding-right\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px|5px"
   },
   {
    "name": "direction: initial",
    "html": "<!doctype html><style>#p{direction:rtl} #t{direction:initial;padding-inline-start:5px}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"padding-left\", \"padding-right\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "5px|0px"
   }
  ]
 }
