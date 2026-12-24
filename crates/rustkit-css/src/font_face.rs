@@ -9,6 +9,7 @@
 //! cost estimate for this quarter was built on "no parse exists at all", and
 //! the truth is smaller in a specific way.
 
+use crate::font_options::parse_font_variation_settings;
 use crate::{Declaration, FontStretch, FontStyle, FontWeight, PropertyValue, Rule, Stylesheet};
 
 /// `font-display` — how a face behaves while its file is still loading.
@@ -42,6 +43,8 @@ pub struct FontFaceRule {
     pub weights: Option<(u16, u16)>,
     /// The `font-stretch` range the rule declares, in hundredths of a percent, low end first.
     pub stretches: Option<(u32, u32)>,
+    /// The rule's own `font-variation-settings`, as written; an element's win over them.
+    pub variations: Option<String>,
     pub style: FontStyle,
     pub stretch: FontStretch,
     pub unicode_range: Option<String>,
@@ -261,6 +264,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
     let mut src: Option<String> = None;
     let mut weights: Option<(u16, u16)> = None;
     let mut stretches: Option<(u32, u32)> = None;
+    let mut variations: Option<String> = None;
     let mut style = FontStyle::Normal;
     let mut stretch = FontStretch::Normal;
     let mut unicode_range: Option<String> = None;
@@ -287,10 +291,13 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
                     _ => FontStyle::Normal,
                 }
             }
-            "font-stretch" | "font-width" => {
+            "font-stretch" => {
                 stretches = parse_font_face_stretches(value).or(stretches);
                 let keyword = STRETCH_KEYWORDS.iter().find(|(name, ..)| value.eq_ignore_ascii_case(name));
                 stretch = keyword.map_or(FontStretch::Normal, |(_, keyword, _)| *keyword);
+            }
+            "font-variation-settings" if parse_font_variation_settings(value).is_some() => {
+                variations = Some(value.to_string());
             }
             "unicode-range" => {
                 if !value.is_empty() {
@@ -316,6 +323,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
         weight: weights.map_or(FontWeight::NORMAL, |(low, _)| FontWeight(low)),
         weights,
         stretches,
+        variations,
         style,
         stretch,
         unicode_range,

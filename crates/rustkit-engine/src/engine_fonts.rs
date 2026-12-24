@@ -348,6 +348,7 @@ impl Engine {
             weight: rule.weight,
             weights: rule.weights,
             stretches: rule.stretches,
+            variations: rule.variations.clone(),
             style: rule.style,
             stretch: rule.stretch,
             unicode_range: rule.unicode_range.clone(),

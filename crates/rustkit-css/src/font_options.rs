@@ -81,15 +81,29 @@ impl FontOptions {
 }
 
 /// `font-variation-settings`: `normal` (no settings) or `"wght" 650, "GRAD" 88`. The last value of
-/// a repeated axis counts. None when invalid.
+/// a repeated axis counts, and they are kept in tag order, as Chrome 148 reads them back. None when
+/// invalid.
 pub fn parse_font_variation_settings(value: &str) -> Option<Vec<([u8; 4], f32)>> {
     let mut settings: Vec<([u8; 4], f32)> = Vec::new();
     for (tag, rest) in tagged_settings(value)? {
-        let number: f32 = rest.parse().ok().filter(|n: &f32| n.is_finite())?;
+        let number = rest.parse().ok().or_else(|| crate::parse_number_expression(rest)).filter(|n: &f32| n.is_finite())?;
         settings.retain(|(t, _)| *t != tag);
         settings.push((tag, number));
     }
+    settings.sort_by_key(|(tag, _)| *tag);
     Some(settings)
+}
+
+/// The settings as `getComputedStyle` reads them.
+pub fn font_variation_settings_text(settings: &[([u8; 4], f32)]) -> String {
+    if settings.is_empty() {
+        return "normal".to_string();
+    }
+    let one = |(tag, value): &([u8; 4], f32)| {
+        let tag = String::from_utf8_lossy(tag).replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{tag}\" {value}")
+    };
+    settings.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
 /// The comma-separated `"tag" rest` items of a settings property; empty for `normal`.
@@ -166,9 +180,12 @@ mod tests {
     fn variation_settings_parse_or_are_invalid() {
         let parse = parse_font_variation_settings;
         assert_eq!(parse("normal"), Some(vec![]));
-        assert_eq!(parse("\"wght\" 650, 'GRAD' -88.5"), Some(vec![(*b"wght", 650.0), (*b"GRAD", -88.5)]));
+        assert_eq!(parse("\"wght\" 650, 'GRAD' -88.5"), Some(vec![(*b"GRAD", -88.5), (*b"wght", 650.0)]));
+        assert_eq!(parse("'wght' calc(400 + 500)"), Some(vec![(*b"wght", 900.0)]));
+        assert_eq!(parse("'wght' 9e2"), Some(vec![(*b"wght", 900.0)]));
+        assert_eq!(font_variation_settings_text(&parse("'wght' 900, 'wdth' 62.5").unwrap()), "\"wdth\" 62.5, \"wght\" 900");
         assert_eq!(parse("\"wght\" 1, \"wght\" 2"), Some(vec![(*b"wght", 2.0)]));
-        for bad in ["", "wght 650", "\"wgh\" 1", "\"wght\"", "\"wght\" 1,", "\"wght\" on"] {
+        for bad in ["", "wght 650", "\"wgh\" 1", "\"wght\"", "\"wght\" 1,", "\"wght\" on", "\"wght\" 9px", "\"wght\" 9, normal"] {
             assert_eq!(parse(bad), None, "{bad:?}");
         }
     }

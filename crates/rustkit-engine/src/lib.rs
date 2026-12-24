@@ -5221,6 +5221,9 @@ mod svg_image_tests;
 mod link_click_tests;
 
 #[cfg(test)]
+#[path = "tests/font_axis_tests.rs"]
+mod font_axis_tests;
+#[cfg(test)]
 #[path = "tests/web_font_tests.rs"]
 mod web_font_tests;
 

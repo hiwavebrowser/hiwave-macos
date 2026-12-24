@@ -1953,6 +1953,7 @@ mod tests {
             weight: 400,
             weights: None,
             stretches: None,
+            variations: Vec::new(),
             italic: false,
             data: Arc::new(bytes.to_vec()),
             unicode_range: Vec::new(),

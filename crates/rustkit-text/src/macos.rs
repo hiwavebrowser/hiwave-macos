@@ -1135,13 +1135,22 @@ mod axes {
 pub(crate) use axes::with as with_axes;
 
 /// An installed font with `request`'s `font-variation-settings` (the registry sets a web face's).
-/// The system font's weight is one of its axes, so what the font has set is kept.
+/// The system font's weight is one of its axes, so what the font has set is kept; `font-stretch`
+/// moves its width (Chrome 148).
 pub fn with_font_options(font: CTFont, request: &crate::FaceRequest) -> CTFont {
-    let Some(options) = request.options.as_ref().filter(|o| !o.variations.is_empty()) else { return font };
+    const WDTH: [u8; 4] = *b"wdth";
+    let Some(options) = &request.options else { return font };
+    let system = options.stretch != 100.0 && font.family_name().starts_with('.');
+    let stretch = system.then_some((WDTH, options.stretch));
+    // The settings come last: they win.
+    let asked: Vec<([u8; 4], f32)> = stretch.into_iter().chain(options.variations.iter().copied()).collect();
+    if asked.is_empty() {
+        return font;
+    }
     let limits = axes::of(&font);
     let mut values = axes::set_in(&font);
     let mut changed = false;
-    for (tag, value) in &options.variations {
+    for (tag, value) in &asked {
         let tag = u32::from_be_bytes(*tag);
         if let Some((_, low, high)) = limits.iter().find(|(t, ..)| *t == tag) {
             values.retain(|(t, _)| *t != tag);

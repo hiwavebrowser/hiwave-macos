@@ -1471,7 +1471,7 @@ impl layout_ctx::LayoutCtx {
             font.font_style = style.font_style;
             font.font_weight = style.font_weight;
             let mut apply = |property: &str, value: &str| {
-                if !matches!(property, "font" | "font-size" | "font-family" | "font-style" | "font-weight" | "font-stretch" | "font-width"
+                if !matches!(property, "font" | "font-size" | "font-family" | "font-style" | "font-weight" | "font-stretch"
                     | "font-variation-settings" | "font-optical-sizing") {
                     return;
                 }
@@ -1564,7 +1564,7 @@ impl Engine {
             }
             "font-weight" => style.font_weight = parent.font_weight,
             "font-style" => style.font_style = parent.font_style,
-            "font-stretch" | "font-width" => {
+            "font-stretch" => {
                 style.font_stretch = parent.font_stretch;
                 let stretch = parent.font_options().stretch;
                 style.update_font_options(|o| o.stretch = stretch);

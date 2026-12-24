@@ -605,7 +605,7 @@
      'border-start-end-radius border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
      'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing clear color ' +
      'column-count column-gap content display flex flex-basis flex-direction flex-grow flex-shrink flex-wrap float font ' +
-     'font-family font-optical-sizing font-size font-stretch font-style font-variation-settings font-weight font-width gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows ' +
+     'font-family font-optical-sizing font-size font-stretch font-style font-variation-settings font-weight gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows ' +
      'grid-column grid-column-end grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template ' +
      'grid-template-areas grid-template-columns grid-template-rows height inset justify-content justify-items ' +
      'justify-self left letter-spacing line-break line-height margin margin-bottom margin-left margin-right margin-top ' +
@@ -657,6 +657,11 @@
         'min-inline-size': sizeOk('min'), 'min-block-size': sizeOk('min'),
         'max-inline-size': sizeOk('max'), 'max-block-size': sizeOk('max'),
         display: displayOk,
+        'font-variation-settings': function (v) {
+            return v === 'normal' ||
+                /^("[ -~]{4}"|'[ -~]{4}')\s*(calc\(.*\)|[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?)(\s*,\s*("[ -~]{4}"|'[ -~]{4}')\s*(calc\(.*\)|[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?))*$/.test(v);
+        },
+        'font-optical-sizing': function (v) { return /^(auto|none)$/.test(v); },
         position: function (v) { return /^(static|relative|absolute|fixed|sticky)$/.test(v); }
     }, null);
     function balanced(v) {

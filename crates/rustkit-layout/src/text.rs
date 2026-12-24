@@ -4541,6 +4541,8 @@ pub struct FontFaceRule {
     pub weights: Option<(u16, u16)>,
     /// The `font-stretch` range it declares (`webfonts::WebFontFace::stretches`).
     pub stretches: Option<(u32, u32)>,
+    /// Its `font-variation-settings`, as written.
+    pub variations: Option<String>,
     /// Font style (defaults to normal).
     pub style: FontStyle,
     /// Font stretch (defaults to normal).
@@ -4624,6 +4626,7 @@ pub struct FontCacheKey {
     pub weight: u16,
     pub weights: Option<(u16, u16)>,
     pub stretches: Option<(u32, u32)>,
+    pub variations: Option<String>,
     /// Style/stretch stored as their debug discriminant strings: the CSS enums
     /// are not `Hash` in their own crate, and widening a shared type to satisfy
     /// one struct's derive is the wrong direction of change.
@@ -4643,6 +4646,7 @@ impl FontCacheKey {
             weight: rule.weight.0,
             weights: rule.weights,
             stretches: rule.stretches,
+            variations: rule.variations.clone(),
             style: format!("{:?}", rule.style),
             stretch: format!("{:?}", rule.stretch),
             src: rule.src.clone(),
@@ -4668,6 +4672,7 @@ struct LoadedFont {
     weight: u16,
     weights: Option<(u16, u16)>,
     stretches: Option<(u32, u32)>,
+    variations: Vec<([u8; 4], f32)>,
     italic: bool,
     data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
@@ -4717,6 +4722,11 @@ impl FontLoader {
             weight: key.weight,
             weights: key.weights,
             stretches: key.stretches,
+            variations: key
+                .variations
+                .as_deref()
+                .and_then(rustkit_css::font_options::parse_font_variation_settings)
+                .unwrap_or_default(),
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
@@ -4752,8 +4762,8 @@ impl FontLoader {
         // HashMap order is arbitrary; a stable order keeps the installed set
         // (and its identity tag) the same across relayouts.
         faces.sort_by(|(a, _), (b, _)| {
-            (&a.family, a.weight, a.weights, a.stretches, &a.style, &a.stretch, &a.src, &a.unicode_range)
-                .cmp(&(&b.family, b.weight, b.weights, b.stretches, &b.style, &b.stretch, &b.src, &b.unicode_range))
+            (&a.family, a.weight, a.weights, a.stretches, &a.variations, &a.style, &a.stretch, &a.src, &a.unicode_range)
+                .cmp(&(&b.family, b.weight, b.weights, b.stretches, &b.variations, &b.style, &b.stretch, &b.src, &b.unicode_range))
         });
         faces
             .into_iter()
@@ -4762,6 +4772,7 @@ impl FontLoader {
                 weight: f.weight,
                 weights: f.weights,
                 stretches: f.stretches,
+                variations: f.variations.clone(),
                 italic: f.italic,
                 data: f.data.clone(),
                 unicode_range: f.unicode_range.clone(),
@@ -5482,6 +5493,7 @@ mod tests {
             weight: FontWeight::NORMAL,
             weights: None,
             stretches: None,
+            variations: None,
             style: FontStyle::Normal,
             stretch: FontStretch::Normal,
             unicode_range: None,
@@ -6603,6 +6615,7 @@ mod font_resolve_tests {
                 weight: 400,
                 weights: None,
                 stretches: None,
+                variations: Vec::new(),
                 italic: false,
                 data: std::sync::Arc::new(vec![0u8; 64]),
                 unicode_range: Vec::new(),
@@ -6683,6 +6696,7 @@ mod font_resolve_tests {
                 weight: 400,
                 weights: None,
                 stretches: None,
+                variations: Vec::new(),
                 italic: false,
                 // Rejected by Core Graphics (as in rustkit-text's own
                 // garbage-bytes test); the set still changed.

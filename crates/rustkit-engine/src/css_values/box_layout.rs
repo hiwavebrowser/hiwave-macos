@@ -941,7 +941,6 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "font-style"
             | "font-weight"
             | "font-stretch"
-            | "font-width"
             | "font-variation-settings"
             | "font-optical-sizing"
             | "line-height"

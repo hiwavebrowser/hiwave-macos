@@ -291,6 +291,8 @@ pub struct WebFontFace {
     pub weights: Option<(u16, u16)>,
     /// The `font-stretch` range the rule declares, in hundredths of a percent, as `weights`.
     pub stretches: Option<(u32, u32)>,
+    /// The rule's own `font-variation-settings`.
+    pub variations: Vec<([u8; 4], f32)>,
     pub italic: bool,
     pub data: Arc<Vec<u8>>,
     /// The `unicode-range` the rule declared, as inclusive code point ranges
@@ -462,6 +464,8 @@ mod imp {
         weights: Option<(u16, u16)>,
         /// The `font-stretch` range its rule declares (hundredths of a percent), as `weights`.
         stretches: Option<(u32, u32)>,
+        /// The rule's own `font-variation-settings`.
+        variations: Vec<([u8; 4], f32)>,
         axes: Vec<Axis>,
         /// `content_id` of the bytes `cgfont` was built from.
         id: u64,
@@ -471,14 +475,20 @@ mod imp {
     }
 
     impl Face {
-        /// Where the axes stand for text of `request`: `font-variation-settings` first, else the
-        /// weight and the stretch, each held to what the rule declares; all held to the font's
-        /// limits. Axes at the font's own default are left out.
+        /// What `font-variation-settings` puts the axis at: the element's, else the rule's.
+        fn setting(&self, request: &FaceRequest, tag: u32) -> Option<f32> {
+            let element = request.options.as_ref().map_or(&[][..], |o| o.variations.as_slice());
+            element
+                .iter()
+                .chain(&self.variations)
+                .find(|(t, _)| u32::from_be_bytes(*t) == tag)
+                .map(|(_, value)| *value)
+        }
+
+        /// Where the axes stand for text of `request`, but for the automatic optical size:
+        /// `font-variation-settings` first, else the weight and the stretch, each held to what the
+        /// rule declares; all held to the font's limits. Axes at the font's default are left out.
         fn values(&self, request: &FaceRequest) -> Vec<(u32, f32)> {
-            let set = |tag: u32| {
-                let settings = &request.options.as_ref()?.variations;
-                settings.iter().find(|(t, _)| u32::from_be_bytes(*t) == tag).map(|(_, value)| *value)
-            };
             let weight = || {
                 let (low, high) = self.weights.unwrap_or((0, u16::MAX));
                 f32::from(request.weight.clamp(low, high))
@@ -490,7 +500,7 @@ mod imp {
             self.axes
                 .iter()
                 .filter_map(|axis| {
-                    let value = match (set(axis.tag), axis.tag) {
+                    let value = match (self.setting(request, axis.tag), axis.tag) {
                         (Some(value), _) => value,
                         (None, WGHT) => weight(),
                         (None, WDTH) => stretch(),
@@ -504,14 +514,13 @@ mod imp {
 
         fn font(&self, request: &FaceRequest, size: f32) -> CTFont {
             let mut values = self.values(request);
-            // `font-optical-sizing: auto` is the text size. Set outright: the values replace all
-            // the font's own.
-            let optical = self.axes.iter().find(|a| a.tag == OPSZ);
-            if let Some(axis) = optical.filter(|_| !values.iter().any(|(tag, _)| *tag == OPSZ)) {
-                let auto = !request.options.as_ref().is_some_and(|o| {
-                    !o.optical_sizing || o.variations.iter().any(|(tag, _)| tag == b"opsz")
-                });
-                values.push((OPSZ, if auto { size.clamp(axis.low, axis.high) } else { axis.default }));
+            // `font-optical-sizing: auto` is the text size. Core Text picks a size of its own for
+            // an axis left out, so the font's default is set outright too.
+            if let Some(axis) = self.axes.iter().find(|a| a.tag == OPSZ) {
+                let auto = request.options.as_ref().map_or(true, |o| o.optical_sizing);
+                let asked = self.setting(request, OPSZ).unwrap_or(if auto { size } else { axis.default });
+                values.retain(|(tag, _)| *tag != OPSZ);
+                values.push((OPSZ, asked.clamp(axis.low, axis.high)));
             }
             crate::macos::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &values)
         }
@@ -581,6 +590,7 @@ mod imp {
                 matched: super::Matched::of(face),
                 weights: face.weights,
                 stretches: face.stretches,
+                variations: face.variations.clone(),
                 axes: axes_of(&cgfont),
                 id: super::content_id(&face.data),
                 cgfont,
@@ -1376,6 +1386,7 @@ mod linux_tests {
             weight,
             weights: None,
             stretches: None,
+            variations: Vec::new(),
             italic,
             data: Arc::new(AHEM.to_vec()),
             unicode_range: Vec::new(),
@@ -1427,6 +1438,7 @@ mod linux_tests {
             weight: 400,
             weights: None,
             stretches: None,
+            variations: Vec::new(),
             italic: false,
             data: Arc::new(vec![0u8; 64]),
             unicode_range: Vec::new(),
@@ -1455,6 +1467,7 @@ mod linux_tests {
                 weight: 400,
                 weights: None,
                 stretches: None,
+                variations: Vec::new(),
                 italic: false,
                 data: Arc::new(bytes.to_vec()),
                 unicode_range: Vec::new(),
@@ -1496,6 +1509,7 @@ mod tests {
             weight,
             weights: None,
             stretches: None,
+            variations: Vec::new(),
             italic,
             data: Arc::new(data.to_vec()),
             unicode_range: Vec::new(),
@@ -1596,6 +1610,7 @@ mod tests {
             weight: 400,
             weights: None,
             stretches: None,
+            variations: Vec::new(),
             italic: false,
             data: Arc::new(vec![0u8; 64]),
             unicode_range: Vec::new(),
@@ -1750,6 +1765,7 @@ mod tests {
             weight: 400,
             weights: None,
             stretches: None,
+            variations: Vec::new(),
             italic: false,
             data: Arc::new(vec![0u8; n]),
             unicode_range: Vec::new(),
@@ -1826,7 +1842,7 @@ mod windows_registry_tests {
     const AHEM_WOFF2: &[u8] = include_bytes!("../tests/fixtures/Ahem.woff2");
 
     fn face_from(family: &str, weight: u16, italic: bool, data: &[u8]) -> WebFontFace {
-        WebFontFace { family: family.into(), weight, weights: None, stretches: None, italic, data: Arc::new(data.to_vec()), unicode_range: Vec::new() }
+        WebFontFace { family: family.into(), weight, weights: None, stretches: None, variations: Vec::new(), italic, data: Arc::new(data.to_vec()), unicode_range: Vec::new() }
     }
 
     /// The registry's byte table and loader count are process-wide: one test at a time.

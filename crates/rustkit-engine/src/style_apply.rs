@@ -436,7 +436,7 @@ impl layout_ctx::LayoutCtx {
                 "none" => style.update_font_options(|o| o.optical_sizing = false),
                 _ => {}
             },
-            "font-stretch" | "font-width" => {
+            "font-stretch" => {
                 if let Some(stretch) = rustkit_css::font_stretch_percent(value) {
                     style.update_font_options(|o| o.stretch = stretch);
                 }
@@ -1846,7 +1846,7 @@ impl layout_ctx::LayoutCtx {
             "font-family" => style.set_font_families(rustkit_css::INITIAL_FONT_FAMILY),
             "font-variation-settings" => style.update_font_options(|o| o.variations.clear()),
             "font-optical-sizing" => style.update_font_options(|o| o.optical_sizing = true),
-            "font-stretch" | "font-width" => style.update_font_options(|o| o.stretch = 100.0),
+            "font-stretch" => style.update_font_options(|o| o.stretch = 100.0),
             "line-height" => style.line_height = rustkit_css::LineHeight::Normal,
             // A shorthand resets all four sides (it reset only the top, so
             // `padding: 5px; padding: var(--missing)` kept 5px on three).
