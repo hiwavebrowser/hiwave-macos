@@ -26,11 +26,19 @@ const PAGES: &[(&str, &str, &str, usize)] = &[
     ("positioned", "<div style='position:relative;overflow:hidden'>", "</div>", 5000),
 ];
 
+/// Markup whose end tags take elements off the parser's stack and leave their content where it is,
+/// so the tree gets deeper than the stack: up to 1,024 elements.
+const DEEPER: &[(&str, &str, &str, usize)] = &[
+    ("forms", "<form><div></form>", "</div>", 5000),
+    ("inline forms", "<form><span></form>", "</span>", 5000),
+    ("misnested", "<b><i><div></b>", "", 5000),
+];
+
 /// The child half: the page named by DEEP_MARKUP_PAGE, on a thread like the content thread's.
 #[test]
 fn deep_markup_child() {
     let Ok(name) = std::env::var("DEEP_MARKUP_PAGE") else { return };
-    let &(_, open, close, n) = PAGES.iter().find(|p| p.0 == name).expect("a known page");
+    let &(_, open, close, n) = PAGES.iter().chain(DEEPER).find(|p| p.0 == name).expect("a known page");
     let html = format!(
         "<!doctype html><html><body style='margin:0'>{}<b id=leaf>leaf</b>{}</body></html>",
         open.repeat(n),
@@ -105,4 +113,19 @@ fn markup_nested_to_the_parsers_bound_is_laid_out_painted_and_dropped() {
         }
     }
     assert!(wrong.is_empty(), "{} of {} pages:\n{}", wrong.len(), PAGES.len(), wrong.join("\n"));
+}
+
+#[test]
+fn markup_nested_deeper_than_the_parsers_stack_is_laid_out_painted_and_dropped() {
+    let mut wrong = Vec::new();
+    for &(name, ..) in DEEPER {
+        let started = Instant::now();
+        let answer = in_a_child(name);
+        eprintln!("DEEP_MARKUP {name}: {answer} ({} ms)", started.elapsed().as_millis());
+        let depth: usize = answer.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        if !answer.contains(" true true") || !(500..=1024).contains(&depth) {
+            wrong.push(format!("{name}: {answer}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} pages:\n{}", wrong.len(), DEEPER.len(), wrong.join("\n"));
 }
