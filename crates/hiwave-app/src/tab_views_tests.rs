@@ -988,6 +988,9 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                     continue;
                 }
                 if case == "typed copy" {
+                    // In a new tab, which has the typed address at once; a tab with a page keeps that page's address
+                    // until the next one has come.
+                    send(IpcMessage::CreateTab { url: None });
                     typed(format!("{ours}/echo"));
                     assert_eq!(echoes(1).len(), 1, "{what}");
                     let id = state.lock().unwrap().shell.get_active_tab().map(|t| t.id.0.to_string()).expect("a tab");
