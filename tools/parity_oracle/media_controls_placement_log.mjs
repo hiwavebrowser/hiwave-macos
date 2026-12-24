@@ -27,9 +27,11 @@ const CASES = {
   'grid, at the end': inside('display:grid;justify-items:end;align-items:end;width:600px;height:400px', v()),
   'grid, centred by itself': inside('display:grid;grid-template-columns:100px 500px;height:400px', '<i></i>' + v('justify-self:center;align-self:center')),
   'flex, centred': inside('display:flex;justify-content:center;align-items:center;width:600px;height:400px', v()),
+  'flex, centred, absolute without insets': inside('display:flex;justify-content:center;align-items:center;width:600px;height:400px', v('position:absolute')),
   'flex, grown': inside('display:flex;width:600px', '<i style="flex:none;width:50px"></i>' + v('flex:1;height:260px')),
   'flex, stretched across': inside('display:flex;flex-direction:column;width:500px', '<i style="height:20px"></i>' + v('aspect-ratio:2')),
   'flex, stretched down': inside('display:flex;height:220px', '<i style="width:20px"></i>' + v('width:400px')),
+  'flex, nested': inside('display:flex;width:700px', inside('flex:1', inside('display:flex;height:320px', inside('flex:1;display:flex', v('width:400px'))))),
   'table cell, middle': '<table style="border-spacing:0"><tr><td style="height:300px;width:500px;padding:0;text-align:right;vertical-align:middle">' + v('display:block;margin-left:30px') + '</td></tr></table>',
   'audio, absolute': '<audio id=m controls style="position:absolute;left:50px;top:70px"></audio>',
 };

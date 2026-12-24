@@ -297,7 +297,7 @@ fn the_controls_go_where_the_page_puts_the_element() {
     let rect = |v: &serde_json::Value| [0, 1, 2, 3].map(|i| v[i].as_f64().unwrap());
     let mut failures = Vec::new();
     let cases = receipt["cases"].as_object().unwrap();
-    assert_eq!(cases.len(), 19);
+    assert_eq!(cases.len(), 21);
     for (label, case) in cases {
         let (mut engine, view) = load(&format!(
             "<!doctype html><style>html,body{{margin:0;background:#fff}}</style>{}<script>var played = 0; \
@@ -334,6 +334,38 @@ fn the_controls_go_where_the_page_puts_the_element() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The flex pass lays the controls out again at the item's final size. The layout memo's checked mode panics if a
+/// recorded layout differs from a fresh one, so a video in nested flex boxes runs through all three modes.
+#[test]
+fn the_controls_in_nested_flex_boxes_are_the_same_in_every_memo_mode() {
+    use rustkit_layout::layout_memo::{set_memo_min_subtree, set_memo_mode, take_memo_counters, MemoMode};
+    let receipt: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_placement_cft148.json")).unwrap();
+    let html = format!(
+        "<!doctype html><style>html,body{{margin:0}}</style>{}",
+        receipt["cases"]["flex, nested"]["markup"].as_str().unwrap()
+    );
+    let laid = |mode| {
+        set_memo_mode(Some(mode));
+        set_memo_min_subtree(Some(1));
+        take_memo_counters();
+        let (engine, view) = load(&html);
+        let counters = take_memo_counters();
+        set_memo_mode(None);
+        set_memo_min_subtree(None);
+        // A restored layout is a fresh one to within f32 rounding.
+        let parts: Vec<_> = our_parts(&engine, view).into_iter().map(|(p, r)| (p, r.map(|v| (v * 100.0).round()))).collect();
+        (parts, counters)
+    };
+    let (off, _) = laid(MemoMode::Off);
+    let (checked, c) = laid(MemoMode::Verify);
+    let (on, _) = laid(MemoMode::On);
+    assert!(!off.is_empty());
+    assert!(c.verified > 0, "nothing was checked: {c:?}");
+    assert_eq!(off, checked);
+    assert_eq!(off, on);
 }
 
 fn script(engine: &mut Engine, view: EngineViewId, js: &str) -> String {
