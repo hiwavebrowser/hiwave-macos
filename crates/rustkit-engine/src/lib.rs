@@ -1158,6 +1158,9 @@ mod media_mse_switch_tests;
 #[path = "tests/media_play_tests.rs"]
 mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_tracks_tests.rs"]
+mod text_tracks_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/replaced_float_avoid_tests.rs"]
 mod replaced_float_avoid_tests;
 #[cfg(all(test, feature = "headless"))]

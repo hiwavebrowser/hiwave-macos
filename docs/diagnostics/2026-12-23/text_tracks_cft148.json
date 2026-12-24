@@ -1,0 +1,308 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "empty_list": {
+   "kind": "[object TextTrackList]",
+   "length": 0,
+   "same": true,
+   "first": "undefined",
+   "item": "undefined",
+   "by_id": null,
+   "on": [
+    null,
+    null,
+    null
+   ],
+   "in_video": true,
+   "on_audio": 0,
+   "listed": 0,
+   "make": "TypeError: Failed to construct 'TextTrackList': Illegal constructor"
+  },
+  "add_track": {
+   "now": {
+    "length": 2,
+    "first": true,
+    "second": true,
+    "events": 0
+   },
+   "log": [
+    [
+     "addtrack",
+     "TrackEvent",
+     true,
+     "English"
+    ],
+    [
+     "addtrack",
+     "TrackEvent",
+     true,
+     ""
+    ]
+   ],
+   "a": [
+    "[object TextTrack]",
+    "captions",
+    "English",
+    "en",
+    "",
+    "hidden",
+    null,
+    0,
+    0
+   ],
+   "b": [
+    "[object TextTrack]",
+    "metadata",
+    "",
+    "",
+    "",
+    "hidden",
+    null,
+    0,
+    0
+   ],
+   "bad": "TypeError: Failed to execute 'addTextTrack' on 'HTMLMediaElement': The provided value 'words' is not a valid enum value of type TextTrackKind.",
+   "none": "TypeError: Failed to execute 'addTextTrack' on 'HTMLMediaElement': 1 argument required, but only 0 present.",
+   "make": "TypeError: Failed to construct 'TextTrack': Illegal constructor",
+   "keys": [
+    "0",
+    "1"
+   ],
+   "each": 2
+  },
+  "modes": {
+   "hidden": [
+    "hidden",
+    1
+   ],
+   "bogus": "hidden",
+   "disabled": [
+    "disabled",
+    null,
+    null
+   ],
+   "at_once": 0,
+   "after_two": [
+    "Event disabled",
+    "Event disabled",
+    "Event disabled"
+   ],
+   "after_same": 3,
+   "back": [
+    true,
+    1
+   ],
+   "log": [
+    "Event disabled",
+    "Event disabled",
+    "Event disabled",
+    "Event hidden"
+   ]
+  },
+  "cue_lists": {
+   "kind": "[object TextTrackCueList]",
+   "order": [
+    "long",
+    "short",
+    "twin",
+    "late"
+   ],
+   "track": true,
+   "by_id": "short",
+   "by_none": null,
+   "at": "long",
+   "past": "undefined",
+   "moved": [
+    "late",
+    "long",
+    "short",
+    "twin"
+   ],
+   "again": [
+    "late",
+    "long",
+    "twin",
+    "short"
+   ],
+   "other": [
+    [
+     "late",
+     "long",
+     "short"
+    ],
+    [
+     "twin"
+    ],
+    true
+   ],
+   "removed": [
+    [
+     "late",
+     "short"
+    ],
+    null,
+    "undefined"
+   ],
+   "twice": "NotFoundError: Failed to execute 'removeCue' on 'TextTrack': The specified cue is not listed in the TextTrack's list of cues.",
+   "wrong": "TypeError: Failed to execute 'addCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'.",
+   "none": "TypeError: Failed to execute 'addCue' on 'TextTrack': 1 argument required, but only 0 present."
+  },
+  "vtt_cue": {
+   "kind": "[object VTTCue]",
+   "is_cue": true,
+   "length": 3,
+   "track": null,
+   "start": [
+    "",
+    1,
+    2.5,
+    false,
+    "hi",
+    "",
+    true,
+    "auto",
+    null,
+    "auto",
+    null,
+    100,
+    "center",
+    null
+   ],
+   "few": "TypeError: Failed to construct 'VTTCue': 3 arguments required, but only 2 present.",
+   "nan": "TypeError: Failed to construct 'VTTCue': The provided double value is non-finite.",
+   "endless": "TypeError: Failed to construct 'VTTCue': The provided double value is non-finite.",
+   "base": "TypeError: Failed to construct 'TextTrackCue': Illegal constructor",
+   "size": "IndexSizeError: Failed to set the 'size' property on 'VTTCue': The value provided (101) is outside the range [0, 100].",
+   "position": "IndexSizeError: Failed to set the 'position' property on 'VTTCue': The value provided (-1) is outside the range [0, 100].",
+   "start_nan": "TypeError: Failed to set the 'startTime' property on 'TextTrackCue': The provided double value is non-finite.",
+   "set": [
+    "left",
+    -2,
+    10,
+    50,
+    "rl",
+    "end",
+    "center",
+    "7",
+    "null"
+   ]
+  },
+  "cue_html": [
+   [
+    "plain & bare",
+    "plain &amp; bare"
+   ],
+   [
+    "a &amp; b &lt;i&gt; &nbsp;",
+    "a &amp; b &lt;i&gt; &nbsp;"
+   ],
+   [
+    "<b>bold <i>both</i></b> x",
+    "<b>bold <i>both</i></b> x"
+   ],
+   [
+    "<v Mary Ann>hello",
+    "<span title=\"Mary Ann\">hello</span>"
+   ],
+   [
+    "<v.loud.first Bob>hey</v> you",
+    "<span title=\"Bob\" class=\"loud first\">hey</span> you"
+   ],
+   [
+    "<c.red>r</c>",
+    "<span class=\"red\">r</span>"
+   ],
+   [
+    "<lang en-GB>colour</lang>",
+    "<span lang=\"en-GB\">colour</span>"
+   ],
+   [
+    "<ruby>a<rt>b</ruby>c",
+    "<ruby>a<rt>b</rt></ruby>c"
+   ],
+   [
+    "<script>x</script>y",
+    "xy"
+   ],
+   [
+    "<b>open",
+    "<b>open</b>"
+   ],
+   [
+    "</b>x",
+    "x"
+   ],
+   [
+    "two\nlines",
+    "two\nlines"
+   ],
+   [
+    "<b.a>x</b>",
+    "<b class=\"a\">x</b>"
+   ]
+  ],
+  "cues_while_playing": {
+   "log": [
+    "enter a",
+    "cuechange [a]",
+    "enter b",
+    "cuechange [a,b]",
+    "exit a",
+    "cuechange [b]",
+    "exit b",
+    "enter c",
+    "cuechange [c]",
+    "exit c",
+    "cuechange []"
+   ],
+   "active": [],
+   "listed": [
+    "a",
+    "b",
+    "c",
+    "never"
+   ]
+  },
+  "cues_after_a_seek": {
+   "start": [
+    [],
+    []
+   ],
+   "log": [
+    "enter b",
+    "cuechange [b]"
+   ],
+   "active": [
+    "b"
+   ]
+  },
+  "a_disabled_track_is_silent": {
+   "silent": [],
+   "log": [
+    "enter b",
+    "cuechange [b]"
+   ],
+   "active": [
+    "b"
+   ]
+  },
+  "a_cue_added_or_removed_now": {
+   "added": [
+    [],
+    []
+   ],
+   "gone": [],
+   "log": []
+  },
+  "pause_on_exit": {
+   "paused": true,
+   "near": true,
+   "log": [
+    "enter a",
+    "cuechange [a]",
+    "exit a",
+    "cuechange []"
+   ]
+  }
+ }
+}
