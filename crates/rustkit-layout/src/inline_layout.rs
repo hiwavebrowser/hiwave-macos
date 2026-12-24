@@ -1,7 +1,7 @@
 use crate::{
     effective_word_break, incremental, is_inline_level_oof, is_zero_length,
     measure_text_with_spacing, run_line_height, style_spacing_px, BoxType, Dimensions,
-    FloatContext, FontFamilyChain, InlineFlow, LayoutBox, Position, TextLine, TextMetrics,
+    FloatContext, FontFamilyChain, InlineFlow, LayoutBox, Position, Rect, TextLine, TextMetrics,
     TextShaper,
 };
 use rustkit_css::{ComputedStyle, Float, Length, TextAlign};
@@ -39,6 +39,30 @@ impl SeamEdge {
             && self.weight == other.weight
             && self.style == other.style
             && self.stretch == other.stretch
+    }
+}
+
+impl InlineFlow {
+    /// The flow of an inline that starts `pen` along the line `y` down `block`, a content box; the
+    /// floats leave that line `band`.
+    pub(crate) fn at(floats: &FloatContext, block: Rect, y: f32, band: (f32, f32), pen: f32) -> Self {
+        let beside = y < floats.clear_all();
+        Self {
+            left: block.x + band.0,
+            width: band.1,
+            line_top: block.y + y,
+            pen,
+            floats: beside.then(|| std::sync::Arc::new((floats.clone(), block))),
+        }
+    }
+
+    /// On to the line `dy` further down, `line_height` high, and the room the floats leave there.
+    fn go_down(&mut self, dy: f32, line_height: f32) {
+        self.line_top += dy;
+        if let Some((floats, block)) = self.floats.as_deref() {
+            let (left, width) = floats.line_band(self.line_top - block.y, line_height, block.width);
+            (self.left, self.width) = (block.x + left, width);
+        }
     }
 }
 
@@ -133,11 +157,10 @@ impl LayoutBox {
         // not fit the rest of the line was moved whole to the next line
         // (`<b>Lead</b> <span>long text</span>` one line taller than Chrome),
         // and a run after a wrapped child started every line at the cursor.
-        let flow = self.inline_flow.take();
+        let mut flow = self.inline_flow.take();
         self.inline_flow_end = None;
-        let start_pen = flow.map_or(0.0, |f| self.dimensions.content.x - f.left);
+        let start_pen = flow.as_ref().map_or(0.0, |f| self.dimensions.content.x - f.left);
         let mut pen = start_pen;
-        let mut line_top = flow.map_or(0.0, |f| f.line_top);
         let mut spanned = 1usize;
         let mut last_lh = 0.0f32;
         let mut first_line_end: Option<f32> = None;
@@ -147,25 +170,21 @@ impl LayoutBox {
             let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
             cursor_x += kern;
             seam = Self::seam_edge(child, true);
-            if let Some(f) = flow {
+            if let Some(f) = flow.as_mut() {
                 pen += kern;
                 let mut cb = self.dimensions.clone();
                 cb.content.x = f.left + pen;
-                cb.content.y = line_top;
+                cb.content.y = f.line_top;
                 cb.content.width = available_width;
                 cb.content.height = 0.0;
                 if Self::text_splits_inline(child, pen) && child.text_single_line_width() > f.width - pen + 0.01 {
-                    let mut line_cb = cb.clone();
-                    line_cb.content.x = f.left;
-                    line_cb.content.width = f.width;
-                    let (n, last_w) =
-                        child.layout_text_in_flow(&line_cb, line_top, pen, &FloatContext::new(), (0.0, f.width));
+                    let (n, last_w) = child.layout_text_on_flow(&cb, f, pen);
                     if n > 1 {
                         let first = child.text_lines.as_ref().and_then(|l| l.first()).map_or(0.0, |l| l.width);
                         first_line_end.get_or_insert(pen + first);
                         let lh = child.get_line_height();
                         spanned += n - 1;
-                        line_top += (n - 1) as f32 * lh;
+                        f.go_down((n - 1) as f32 * lh, lh);
                         last_lh = lh;
                         pen = last_w;
                     } else {
@@ -177,7 +196,7 @@ impl LayoutBox {
                 if matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
                 {
-                    child.inline_flow = Some(InlineFlow { left: f.left, width: f.width, line_top, pen });
+                    child.inline_flow = Some(InlineFlow { pen, ..f.clone() });
                 }
                 child.layout_with_definite_height(&cb, 0.0);
                 if matches!(child.position, Position::Absolute | Position::Fixed) {
@@ -188,7 +207,7 @@ impl LayoutBox {
                         let d = &child.dimensions;
                         first_line_end.get_or_insert(d.content.x - f.left + d.content.width);
                         spanned += n - 1;
-                        line_top += (n - 1) as f32 * lh;
+                        f.go_down((n - 1) as f32 * lh, lh);
                         last_lh = lh;
                         pen = end - f.left;
                     }
@@ -220,14 +239,14 @@ impl LayoutBox {
         // 2. Otherwise use computed width from children
         // 3. Ensure minimum width for padding/border contribution
         let wrapped_in_flow = flow.filter(|_| spanned > 1);
-        if let Some(f) = wrapped_in_flow {
+        if let Some(f) = &wrapped_in_flow {
             let d = &self.dimensions;
             let right = d.padding.right + d.border.right + d.margin.right;
             self.inline_flow_end = Some((spanned, f.left + pen + right, last_lh));
         }
         let computed_width = if let Some(w) = explicit_width {
             w
-        } else if let (Some(_), Some(end)) = (wrapped_in_flow, first_line_end) {
+        } else if let (Some(_), Some(end)) = (&wrapped_in_flow, first_line_end) {
             // The box is its FIRST fragment, as the block-path text it
             // replaces was; `inline_fragment_union` adds the others.
             (end - start_pen).max(0.0)
@@ -781,6 +800,23 @@ impl LayoutBox {
         self.dimensions.content.width = container_width;
         self.dimensions.content.height = line_count as f32 * line_height;
         (line_count, last_width)
+    }
+
+    /// The text of an inline from `pen` along the line `flow` is on: `layout_text_in_flow` with the
+    /// block's floats. Text that keeps its spaces is not broken line by line there: it stays as
+    /// narrow as its first line.
+    fn layout_text_on_flow(&mut self, cb: &Dimensions, flow: &InlineFlow, pen: f32) -> (usize, f32) {
+        let mut line_cb = cb.clone();
+        match flow.floats.as_deref().filter(|_| self.style.white_space == rustkit_css::WhiteSpace::Normal) {
+            Some((floats, block)) => {
+                line_cb.content = Rect { height: flow.line_top - block.y, ..*block };
+                self.layout_text_in_flow(&line_cb, flow.line_top, pen, floats, (flow.left - block.x, flow.width))
+            }
+            None => {
+                (line_cb.content.x, line_cb.content.width) = (flow.left, flow.width);
+                self.layout_text_in_flow(&line_cb, flow.line_top, pen, &FloatContext::new(), (0.0, flow.width))
+            }
+        }
     }
 
     /// `layout_text_in_flow` beside floats: break `text` one line at a time,

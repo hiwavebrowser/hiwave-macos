@@ -1459,16 +1459,11 @@ impl LayoutBox {
                 cb.content.height = 0.0;
                 if inline_flows
                     && container_allows_wrap
-                    // One above it (an infobox earlier in the article) narrows none of its lines;
-                    // beside one it wraps in this line's band, unless a lower one narrows that.
-                    && (cursor_y >= floats.clear_all()
-                        || floats.line_band(cursor_y, floats.clear_all() - cursor_y, container_width)
-                            == (line_left, line_avail))
                     && matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
                 {
-                    let (left, top) = (self.dimensions.content.x + line_left, self.dimensions.content.y + cursor_y);
-                    child.inline_flow = Some(InlineFlow { left, width: line_avail, line_top: top, pen: cursor_x });
+                    let block = Rect { width: container_width, ..self.dimensions.content };
+                    child.inline_flow = Some(InlineFlow::at(&floats, block, cursor_y, (line_left, line_avail), cursor_x));
                 }
                 if let Some((_, float_context, _)) = collapse.as_mut() {
                     child.layout_with_collapse_in(
@@ -1535,16 +1530,14 @@ impl LayoutBox {
                     );
                     cb.content.x = self.dimensions.content.x + line_left;
                     cb.content.y = self.dimensions.content.y + cursor_y;
-                    // Beside a float an inline too long for the new line wraps in that line's
-                    // band all the way down, also where the float has ended by then: narrower
-                    // than Chrome's lines there, but it does not run out of the block.
+                    // An inline too long for the new line wraps too.
                     if inline_flows
                         && splits_across_lines
                         && child.style.display == rustkit_css::Display::Inline
                         && child_width > line_avail
                     {
-                        let (left, top) = (cb.content.x, cb.content.y);
-                        child.inline_flow = Some(InlineFlow { left, width: line_avail, line_top: top, pen: 0.0 });
+                        let block = Rect { width: container_width, ..self.dimensions.content };
+                        child.inline_flow = Some(InlineFlow::at(&floats, block, cursor_y, (line_left, line_avail), 0.0));
                     }
                     if let Some((_, float_context, _)) = collapse.as_mut() {
                         child.layout_with_collapse_in(

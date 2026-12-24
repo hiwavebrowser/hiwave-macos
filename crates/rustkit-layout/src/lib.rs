@@ -284,13 +284,16 @@ pub struct PositionOffsets {
 /// the block's inline loop (CSS2 §9.4.2: an inline box is split across line
 /// boxes). `left` and `width` are the line box's absolute left edge and
 /// width, `line_top` its absolute top, and `pen` how far along it the inline
-/// starts. Lines after the first start at `left`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// starts. Lines after the first start at `left`, or where `floats` leave
+/// room for them.
+#[derive(Debug, Clone)]
 pub(crate) struct InlineFlow {
     pub left: f32,
     pub width: f32,
     pub line_top: f32,
     pub pen: f32,
+    /// The block's floats and its content box, when the line starts above the end of one.
+    pub floats: Option<std::sync::Arc<(FloatContext, Rect)>>,
 }
 
 
