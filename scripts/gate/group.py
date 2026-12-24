@@ -3,7 +3,7 @@
 
     group.py cut g7 2152 2157 2272:test [--queue --post]     run from the tools checkout on the build machine
 
-`cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches (but see `apart`);
+`cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches (but see `exempt`);
 with --queue it queues the job and parks the members' own checks. A PR with a window or picture condition of its own is for
 the caller to leave out. The job merges the members onto develop's tip in that order (a head that moved, or conflicts by now,
 is out) and runs the check. The group merges whole, in order, or not at all:
@@ -97,34 +97,35 @@ def merge(wt: Path, onto: str, head: str) -> str | None:
 NOTES = "third_party/boa_engine/PATCHES.md"        # the list of our changes to Boa: text, one entry each
 MODULES = "crates/rustkit-engine/src/lib.rs"      # nearly every engine PR adds the `mod` line of its tests here
 MOD = re.compile(r"^(pub(\([\w: ]+\))? )?mod \w+;( *//.*)?$")
-CFG = re.compile(r"^#\[cfg\(.*\)\]$")
+CFG, TEST = re.compile(r"^#\[cfg\(.*\)\]$"), re.compile(r"^#\[cfg\((test|all\(test, .*\))\)\]$")
+PATH = re.compile(r'^#\[path = "tests/\w[\w/]*\.rs"\]$')
 
 
-def only_mod_lines(wt: Path, base: str, head: str, file: str) -> bool:
-    """Every line the PR adds to or takes from the file is a `mod x;` line, a comment, blank, or a one-line #[cfg] of a `mod`."""
-    diff = smoke.git(wt, "diff", "-U0", "--no-color", "--no-ext-diff", "%s...%s" % (base, head), "--", file).splitlines()
-    text = {"-": smoke.git(wt, "show", "%s:%s" % (smoke.git(wt, "merge-base", base, head), file), check=False).splitlines(),
-            "+": smoke.git(wt, "show", "%s:%s" % (head, file), check=False).splitlines()}
-    at, hunks = {}, 0
-    for l in diff:
-        h = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", l)
-        if h:
-            at, hunks = {"-": int(h[1]), "+": int(h[2])}, hunks + 1
-        elif hunks and l[:1] in at:
-            line, after = l[1:].strip(), text[l[0]][at[l[0]]:]
-            at[l[0]] += 1
-            if CFG.match(line):   # what it applies to: the next line that is no attribute and no comment
-                line = next((a.strip() for a in after if a.strip() and not CFG.match(a.strip()) and not a.strip().startswith("//")), "?")
-                if not MOD.match(line):
-                    return False
-            elif line and not line.startswith("//") and not MOD.match(line):
-                return False
-    return hunks > 0
+def without_mods(text: str) -> list[str]:
+    """The lines that are left without blank lines, comments and the `mod x;` lines with their one-line #[cfg]s; a
+    #[path = "tests/..."] is part of its `mod` when a #[cfg] that asks for `test` is there too."""
+    out, attrs = [], []
+    for l in text.splitlines():
+        s = l.strip()
+        if not s or s.startswith("//"):
+            continue
+        attrs.append(l)
+        if s.startswith("#["):
+            continue
+        above = [a.strip() for a in attrs[:-1]]
+        if not (MOD.match(s) and all(CFG.match(a) or PATH.match(a) for a in above)
+                and (any(map(TEST.match, above)) or not any(map(PATH.match, above)))):
+            out += attrs
+        attrs = []
+    return out + attrs
 
 
-def apart(wt: Path, base: str, file: str, head: str, other: str) -> bool:
-    """Two members may both change this file: a conflict in it still keeps one out."""
-    return file == NOTES or (file == MODULES and only_mod_lines(wt, base, head, file) and only_mod_lines(wt, base, other, file))
+def exempt(wt: Path, base: str, head: str, file: str) -> bool:
+    """The PR's change to this file is one that several members may make: a conflict in it still keeps one out."""
+    if file != MODULES:
+        return file == NOTES
+    was, now = (smoke.git(wt, "show", "%s:%s" % (c, file), check=False) for c in (smoke.git(wt, "merge-base", base, head), head))
+    return bool(was and now) and without_mods(was) == without_mods(now)
 
 
 def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[dict], list[tuple[dict, str]], str]:
@@ -142,7 +143,7 @@ def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[
         if not why:
             m = {**m, "head": head}
             files = paths.changed(wt, base, head)
-            both = [(f, o["pr"]) for f in files for o in taken.get(f, []) if not apart(wt, base, f, head, o["head"])]
+            both = [(f, o["pr"]) for f in files for o in taken.get(f, []) if not (exempt(wt, base, head, f) and exempt(wt, base, o["head"], f))]
             new = None if both else merge(wt, at, head)
             why = "touches %s, as #%d does" % both[0] if both else "" if new else "conflicts with develop or a member before it"
         if why:
@@ -258,7 +259,9 @@ def start(a, wt: Path) -> tuple[str, str] | None:
         a.posted_sha = None
         return None
     smoke.GROUP.update(members=ins, commit=commit, base=base, tree=smoke.git(wt, "rev-parse", commit + "^{tree}"),
-                       files=paths.changed(wt, base, commit), dropped=[{"pr": m["pr"], "why": why} for m, why in outs])
+                       files=[f for f in paths.changed(wt, base, commit) if not all(   # what must not have changed on develop at the merge
+                           f not in paths.changed(wt, base, m["head"]) or exempt(wt, base, m["head"], f) for m in ins)],
+                       dropped=[{"pr": m["pr"], "why": why} for m, why in outs])
     smoke.say("%s: develop %s + %s = tree %s" % (spec["name"], base[:8], label(smoke.GROUP), smoke.GROUP["tree"]))
     return commit, base
 

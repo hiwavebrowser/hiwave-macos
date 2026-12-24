@@ -309,11 +309,32 @@ class SharedFiles(Bed):
         for second, ok in ((self.LIB + "#[cfg(all(test, unix))]\n// why\npub(crate) mod new_tests; // here\n", True), (self.LIB.replace("mod three;\n", ""), True),
                            (self.LIB + "mod inline {\n}\n", False), (self.LIB + "#[path = \"x.rs\"]\nmod x;\n", False),
                            (self.LIB.replace("fn g() {}", "#[cfg(test)]\nfn g() {}"), False), (self.LIB.replace("fn g() {}", "fn g() { f() }"), False),
-                           (self.LIB + "mod x;\nfn h() {}\n", False)):
+                           (self.LIB + "mod x;\nfn h() {}\n", False), (self.LIB + '#[path = "tests/x.rs"]\nmod x;\n', False),
+                           (self.LIB + '#[path = "tests/x.rs"]\n#[cfg(all(test, feature = "headless"))]\nmod x;\n', True),
+                           (self.LIB + '#[cfg(test)]\n// why\n#[path = "tests/x.rs"]\nmod x;\n', True),
+                           (self.LIB + '#[cfg(not(test))]\n#[path = "tests/x.rs"]\nmod x;\n', False), (self.LIB + '#[cfg(any(test, unix))]\n#[path = "tests/x.rs"]\nmod x;\n', False),
+                           (self.LIB + '#[cfg(test)]\n#[path = "tests/../x.rs"]\nmod x;\n', False), (self.LIB + '#[cfg(test)]\n#[path = "x.rs"]\nmod x;\n', False),
+                           (self.LIB + '#[cfg(test)]\n#[path = "tests/x.rs"]\nfn x() {}\n', False)):
             with self.subTest(second[-60:]):
                 said = self.two(group.MODULES, self.LIB, first, second)
                 self.assertEqual(said, "" if ok else "touches %s, as #21 does" % group.MODULES)
                 self.assertEqual(bool(self.two(group.MODULES, self.LIB + "\n", second + "\n", first + "\n")), not ok)   # in either order
+
+    def test_a_test_module_that_loses_its_cfg_is_a_change_to_the_code(self):
+        was = self.LIB + '#[cfg(test)]\n#[path = "tests/x.rs"]\nmod x;\n'
+        self.assertIn("touches", self.two(group.MODULES, was, "// top\n" + was, was.replace("#[cfg(test)]\n", "")))
+
+    def test_the_groups_file_leaves_a_shared_file_out_only_when_every_change_to_it_is_exempt(self):
+        tests = '#[cfg(test)]\n#[path = "tests/x.rs"]\nmod x;\n'
+        for first, listed in ((self.LIB.replace("mod one;\n", "mod one;\nmod more;\n"), []), (self.LIB.replace("a::b", "a::c"), [group.MODULES])):
+            with self.subTest(listed):
+                self.two(group.MODULES, self.LIB + "// %d\n" % len(listed), first, self.LIB + tests)
+                self.heads = {n: self.g(self.src, "rev-parse", "refs/pull/%d/head" % n) for n in ((21, 22) if not listed else (21,))}
+                self.github = {n: on_github(h) for n, h in self.heads.items()}
+                self.assertEqual(self.lane(list(self.heads)), 0)
+                self.assertEqual(len(smoke.GROUP["members"]), len(self.heads))
+                self.assertEqual(smoke.GROUP["files"], listed)
+                self.g(self.src, "checkout", "-q", "develop")
 
     def test_a_conflict_in_a_shared_file_still_keeps_one_out_and_other_files_keep_the_rule(self):
         add = lambda n: self.LIB.replace("mod one;\n", "mod one;\nmod %s;\n" % n)
