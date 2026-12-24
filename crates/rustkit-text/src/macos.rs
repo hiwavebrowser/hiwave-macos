@@ -1373,6 +1373,13 @@ pub fn smooth_behavior_of(plain: &[u8], smoothed: &[u8]) -> SmoothBehavior {
 /// largest; past that it starts over, as for any page with more glyphs than fit.
 pub const MAX_GLYPH_SIDE: u32 = 1000;
 
+/// The part of a `width` x `height` glyph bitmap that is drawn, its top left, and the CG y (from the
+/// bottom) that keeps the glyph where it was in it.
+fn kept_part(width: u32, height: u32, draw_y: f64) -> (u32, u32, f64) {
+    let kept = height.min(MAX_GLYPH_SIDE);
+    (width.min(MAX_GLYPH_SIDE), kept, draw_y - f64::from(height - kept))
+}
+
 /// The coverage mask (`width * height` bytes, top row first) of `glyph` of
 /// `font_ref` drawn at `origin` (CG coordinates, bottom-left origin).
 ///
@@ -1722,6 +1729,7 @@ impl GlyphRasterizer {
                 + padding * 2.0)
                 .max(4.0) as u32;
             let (draw_y, height, bearing_y) = baseline_seat(&bounds, padding);
+            let (width, height, draw_y) = kept_part(width, height, draw_y);
 
             // Calculate position to draw glyph
             // Origin is at bottom-left, glyph origin needs adjustment
@@ -1758,8 +1766,8 @@ impl GlyphRasterizer {
 
         // No fallback found - return transparent placeholder
         let (width, height) = estimate_glyph_size(ch, self.font_size);
-        let width = width.max(4);
-        let height = height.max(4);
+        let width = width.clamp(4, MAX_GLYPH_SIDE);
+        let height = height.clamp(4, MAX_GLYPH_SIDE);
         let bitmap = vec![0u8; (width * height) as usize];
         
         let advance = self.font_size * width_factor(ch);
@@ -1821,6 +1829,7 @@ impl GlyphRasterizer {
             let width = ((bounds.origin.x + bounds.size.width + sx).ceil() - left + padding * 2.0)
                 .max(4.0) as u32;
             let (draw_y, height, bearing_y) = baseline_seat(&bounds, padding);
+            let (width, height, draw_y) = kept_part(width, height, draw_y);
 
             let draw_x = padding - left + sx;
             // The fallback face is drawn as the primary one is (the same
@@ -1991,6 +2000,7 @@ impl GlyphRasterizer {
             let padding = 2.0;
             let width = (bounds.size.width.ceil() + padding * 2.0).max(4.0) as u32;
             let (draw_y, height, bearing_y) = baseline_seat(&bounds, padding);
+            let (width, height, draw_y) = kept_part(width, height, draw_y);
 
             // Device-RGB, premultiplied-last (RGBA). CTFontDrawGlyphs renders
             // the color-bitmap artwork here instead of a coverage mask.
@@ -2443,6 +2453,28 @@ mod tests {
         assert!(metrics.ascent > 0.0);
     }
     
+    /// A glyph's bitmap is at most the side the renderer keeps, on each path, and is the top left
+    /// of the whole glyph.
+    #[test]
+    fn a_large_glyphs_bitmap_is_no_larger_than_the_renderer_keeps() {
+        for size in [300.0, 4_000.0] {
+            let rasterizer = GlyphRasterizer::with_size(size);
+            for (what, raster, bytes) in [
+                ("mask", rasterizer.rasterize_char('M', 0.0), 1),
+                ("colour", rasterizer.rasterize_char_color('\u{1F600}'), 4),
+                ("no glyph", rasterizer.rasterize_fallback('\u{10FFFF}'), 1),
+            ] {
+                let (bitmap, w, h, ..) = raster.unwrap_or_else(|| panic!("{what} at {size}"));
+                assert!(w <= MAX_GLYPH_SIDE && h <= MAX_GLYPH_SIDE, "{what} at {size}: {w}x{h}");
+                assert_eq!(bitmap.len(), w as usize * h as usize * bytes, "{what} at {size}");
+            }
+        }
+        // Glyphs that fit are drawn as before; one that does not keeps its top left.
+        let side = MAX_GLYPH_SIDE;
+        assert_eq!(kept_part(side, side, 40.0), (side, side, 40.0));
+        assert_eq!(kept_part(side + 44, side + 100, 40.0), (side, side, -60.0));
+    }
+
     #[test]
     fn test_glyph_rasterizer() {
         let rasterizer = GlyphRasterizer::with_size(16.0);

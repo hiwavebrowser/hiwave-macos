@@ -646,6 +646,10 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
             // keystroke from ALSO reaching whatever else might interpret it.
             unsafe {
                 let flags: u64 = msg_send![event, modifierFlags];
+                let repeat: bool = msg_send![event, isARepeat];
+                if !repeat {
+                    crate::tab_pressed(msg_send![event, keyCode]);
+                }
                 if flags & (1 << 20) != 0 {
                     // A Cmd chord no menu item took (performKeyEquivalent:
                     // passed it on): the page's, as a key.
@@ -687,7 +691,7 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
         }
         extern "C" fn key_up(this: &Object, _sel: Sel, event: id) {
             let keycode: u16 = unsafe { msg_send![event, keyCode] };
-            if crate::take_tab_up(view_id_of(this).raw(), keycode) {
+            if crate::take_tab_up(keycode) {
                 return; // a claimed Ctrl+Tab's release: not the page's
             }
             record_key(this, event, true, None);
@@ -892,7 +896,7 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
                     record_key(this, event, false, None);
                     if cycle {
                         // The app's: its release is not the page's either.
-                        crate::owe_tab_up(view_id_of(this).raw());
+                        crate::owe_tab_up();
                     }
                     return true;
                 }

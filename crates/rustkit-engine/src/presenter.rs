@@ -112,6 +112,24 @@ pub struct FrameCommit {
 }
 
 impl FrameCommit {
+    /// This frame with nothing on it: the view has left its document.
+    /// Every page's own frame differs from it.
+    pub fn emptied(&self) -> Self {
+        Self {
+            generation: u64::MAX,
+            list: Some(Arc::new(DisplayList::new())),
+            root_scrollbar: None,
+            wheel: Default::default(),
+            scroll_offset: (0.0, 0.0),
+            max_scroll_offset: (0.0, 0.0),
+            canvas: [1.0; 4],
+            modal_popup: false,
+            inputs: Vec::new(),
+            page_work: None,
+            ..self.clone()
+        }
+    }
+
     /// Only the drawing commands cross to the renderer. Equal commands
     /// can share a buffer without merging input, wheel regions or geometry.
     /// A pure scroll never compares the contents of two lists.

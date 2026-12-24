@@ -1114,6 +1114,7 @@ impl DirtySet {
     }
 
     fn attribute(&mut self, index: &InvalidationIndex, document: &Document, node: &Rc<Node>, name: &str, old: Option<&str>) {
+        // `rel` is read after the write: a link that stops being a stylesheet is left to `sync_stylesheet_links`.
         if is_sheet_owner(node) {
             self.set_full("sheet");
             return;
@@ -1348,9 +1349,9 @@ impl Placed {
 /// A `:has()` subject to look for: its compound, where it sits, and its argument's lead.
 type Subject = (super::AncestorCompound, u8, Option<char>);
 
-/// A `<style>` or `<link>`: a write to it changes the sheets themselves.
+/// A `<style>` or a `<link rel=stylesheet>`: a write to it changes the sheets themselves.
 fn is_sheet_owner(node: &Rc<Node>) -> bool {
-    matches!(node.tag_name().map(str::to_ascii_lowercase).as_deref(), Some("style" | "link"))
+    node.is_sheet_owner()
 }
 
 fn contains_sheet_owner(node: &Rc<Node>) -> bool {

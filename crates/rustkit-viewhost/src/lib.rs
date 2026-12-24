@@ -367,9 +367,8 @@ pub fn is_tab_cycle_chord(mac_keycode: u16, ctrl: bool, cmd: bool, alt: bool) ->
 }
 
 thread_local! {
-    /// Views whose Tab release is owed to a claimed Ctrl+Tab (main thread).
-    static TAB_UP_OWED: std::cell::RefCell<std::collections::HashSet<u64>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
+    /// A claimed Ctrl+Tab's Tab release is still to come (main thread). One flag for every window.
+    static TAB_UP_OWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// What a RustKit view's `performKeyEquivalent:` does with an event, as
@@ -412,19 +411,28 @@ pub(crate) fn ctrl_tab_route(kind: u64, flags: u64, keycode: impl FnOnce() -> u1
 /// whichever key the user lets go first (#1012 R1 nit 1: with Ctrl
 /// released first the release carries no Ctrl and reached the page as a
 /// stray Tab keyup).
-/// Kept per view: all tabs share one content view, so a Ctrl+Tab switch
-/// leaves the keyboard on the view that owes the release (#1012 delta R1
-/// nit a).
+/// Owed by the window, not the view that claimed the press: with a view per
+/// tab the switch hands the keyboard to the tab now shown, whose view hears
+/// the release.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn owe_tab_up(view: u64) {
-    TAB_UP_OWED.with(|owed| owed.borrow_mut().insert(view));
+pub(crate) fn owe_tab_up() {
+    TAB_UP_OWED.with(|owed| owed.set(true));
 }
 
 /// Whether this key release is the one a claimed Ctrl+Tab owes (and so
 /// is swallowed). Consumes the debt.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn take_tab_up(view: u64, mac_keycode: u16) -> bool {
-    mac_keycode == TAB_KEYCODE && TAB_UP_OWED.with(|owed| owed.borrow_mut().remove(&view))
+pub(crate) fn take_tab_up(mac_keycode: u16) -> bool {
+    mac_keycode == TAB_KEYCODE && TAB_UP_OWED.with(|owed| owed.replace(false))
+}
+
+/// A Tab press the page hears: a release still owed was lost (the window
+/// lost the keyboard first), so this press's own release is the page's.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn tab_pressed(mac_keycode: u16) {
+    if mac_keycode == TAB_KEYCODE {
+        TAB_UP_OWED.with(|owed| owed.set(false));
+    }
 }
 
 /// Move an existing `NSView` and clip its layer. Does not touch the engine,
@@ -1995,13 +2003,15 @@ mod tests {
 
     #[test]
     fn a_claimed_ctrl_tab_swallows_exactly_its_tab_release() {
-        let (a, b) = (0xA1D0_0001, 0xA1D0_0002);
-        assert!(!take_tab_up(a, 48), "nothing owed yet");
-        owe_tab_up(a);
-        assert!(!take_tab_up(b, 48), "another view owes nothing");
-        assert!(!take_tab_up(a, 59), "the Ctrl release is not it");
-        assert!(take_tab_up(a, 48), "the Tab release is swallowed, Ctrl down or not");
-        assert!(!take_tab_up(a, 48), "once");
+        assert!(!take_tab_up(48), "nothing owed yet");
+        owe_tab_up();
+        assert!(!take_tab_up(59), "the Ctrl release is not it");
+        assert!(take_tab_up(48), "the Tab release is swallowed, Ctrl down or not");
+        assert!(!take_tab_up(48), "once");
+        owe_tab_up();
+        tab_pressed(0);
+        tab_pressed(48);
+        assert!(!take_tab_up(48), "a later Tab press owns its own release");
     }
 
     #[test]
