@@ -4826,11 +4826,16 @@ Connection: close
     /// machine is. Walmart (2026-11-26, offline HAR): its scripts took 3.7 s on an idle machine, so
     /// its header scripts ran, and 5.3 to 11 s with the memo off or every core busy, so they were
     /// over the 5 s budget and its frame changed. Here both pages run the same script, 40 regular
-    /// expression tests, then a second script. On `/heavy` each test backtracks through millions of
-    /// steps (`^(a+)+b` on a run of `a`s), so the first script takes far longer in real time for the
+    /// expression tests, then a second script. On `/heavy` each test backtracks through hundreds of
+    /// thousands of steps (`^(a+)+b` on a run of `a`s), so the first script takes far longer in real time for the
     /// same units of work (the regular expression engine runs no interrupt check, so a test is one
     /// unit however long it runs), as a slower or busier machine takes longer for the same page. The second script runs on both. (The layouts a script forces are
     /// counted work, by the elements they lay out, so they cannot stand in for a slow machine.)
+    ///
+    /// The heavy script is kept far under `script_budget_wall_backstop_ms` (10 s of real time), which
+    /// ends the load's scripts whatever their units: with 22 `a`s it took 10.9 s at load 65 and met it.
+    /// The last capture charges real time, as before the fix: there the second script must not run, or
+    /// the heavy script was too quick to show anything.
     #[test]
     fn whether_a_later_script_runs_does_not_depend_on_how_long_the_earlier_one_took() {
         use std::io::{BufRead, BufReader};
@@ -4850,7 +4855,7 @@ Connection: close
                             break;
                         }
                     }
-                    let run = "a".repeat(if line.contains("/heavy") { 22 } else { 1 });
+                    let run = "a".repeat(if line.contains("/heavy") { 18 } else { 1 });
                     let body = format!(
                         "<html><body><p>alive</p><script>var w = 0; for (var i = 0; i < 40; i++) {{ if (/^(a+)+b/.test('{run}')) w++; }}</script><script>document.title = 'second script ran';</script></body></html>"
                     );
@@ -4863,18 +4868,21 @@ Connection: close
             }
         });
         let mut took = Vec::new();
-        for page in ["light", "heavy"] {
+        for (page, by_real_time, want) in [("light", false, (2, 0)), ("heavy", false, (2, 0)), ("heavy", true, (1, 1))] {
             let url = format!("http://127.0.0.1:{port}/{page}");
-            let args =
-                Args::try_parse_from(["parity-capture", "--url", url.as_str(), "--script-budget-ms", "300"]).unwrap();
+            let mut args = vec!["parity-capture", "--url", url.as_str(), "--script-budget-ms", "20"];
+            if by_real_time {
+                args.push("--script-budget-wall");
+            }
+            let args = Args::try_parse_from(args).unwrap();
             let result = run_capture(&args);
             assert_eq!(result.status, "ok", "{page}: {:?}", result.error);
             let stats = result.script_stats.as_ref().expect("a URL capture reports its scripts");
             took.push((page, stats.elapsed_ms));
             assert_eq!(
                 (stats.ran, stats.over_budget),
-                (2, 0),
-                "{page}: the second script's fate depended on the first one's real time ({took:?})"
+                want,
+                "{page}, charged by real time: {by_real_time}: the second script's fate ({took:?})"
             );
         }
     }
