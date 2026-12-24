@@ -70,6 +70,8 @@ use gradient_bake::{GRADIENT_BAKE_BUDGET_TEXELS, GRADIENT_COARSE_TEXELS};
 #[cfg(test)]
 mod gradient_bake_tests;
 #[cfg(test)]
+mod gradient_stops_tests;
+#[cfg(test)]
 mod rounded_clip_stretch_tests;
 #[cfg(test)]
 mod scroll_cost_tests;
@@ -4850,6 +4852,7 @@ impl Renderer {
             normalized_stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering (default)
 
         // Helper to apply repeating logic to t value
@@ -4883,7 +4886,7 @@ impl Renderer {
                     (i as f32 + 0.5) / step_count as f32
                 };
                 let t_final = apply_t(t);
-                let color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                let color = color_at(t_final);
                 let x_pos = rect.x + i as f32 * strip_width;
                 self.draw_solid_rect_f32(Rect::new(x_pos, rect.y, strip_width + 0.5, rect.height), color);
             }
@@ -4902,7 +4905,7 @@ impl Renderer {
                     (i as f32 + 0.5) / step_count as f32
                 };
                 let t_final = apply_t(t);
-                let color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                let color = color_at(t_final);
                 let y_pos = rect.y + i as f32 * strip_height;
                 self.draw_solid_rect_f32(Rect::new(rect.x, y_pos, rect.width, strip_height + 0.5), color);
             }
@@ -4970,7 +4973,7 @@ impl Renderer {
                     };
                     let t_final = apply_t(t);
 
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                    let mut color = color_at(t_final);
 
                     // Apply alpha coverage for antialiased edges at rounded corners
                     if has_radius {
@@ -5115,6 +5118,7 @@ impl Renderer {
             1.0
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering
 
         // Adaptive step sizing to prevent GPU buffer overflow for large gradients
@@ -5164,7 +5168,7 @@ impl Renderer {
                     };
 
                     // Get color at this distance
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                    let mut color = color_at(t_final);
 
                     // Apply border-radius alpha
                     if alpha_coverage < 1.0 {
@@ -5233,6 +5237,7 @@ impl Renderer {
             1.0
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering
 
         // Function to apply repeating logic to t value
@@ -5295,7 +5300,7 @@ impl Renderer {
                     let t = apply_t(raw_t);
 
                     // Get color at this angle
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t);
+                    let mut color = color_at(t);
 
                     // Apply border-radius alpha
                     if alpha_coverage < 1.0 {
@@ -5435,6 +5440,17 @@ impl Renderer {
             }
         }
         stops[stops.len() - 1].1
+    }
+
+    /// [`Self::interpolate_color_f32`] for many `t`. A gradient in another colour
+    /// space has 32 stops or more for each pair the page wrote: skip to the pair at
+    /// once. Only stops in order allow that; `red 0 10%, blue 0 20%` is not.
+    fn color_along(stops: &[(f32, rustkit_css::ColorF32)]) -> impl Fn(f32) -> rustkit_css::ColorF32 + '_ {
+        let in_order = stops.len() > 8 && stops.windows(2).all(|pair| pair[0].0 <= pair[1].0);
+        move |t| {
+            let first = if in_order { stops.partition_point(|(pos, _)| *pos < t).saturating_sub(1) } else { 0 };
+            Self::interpolate_color_f32(&stops[first..], t)
+        }
     }
 
     /// Interpolate between color stops using high-precision floating point.
