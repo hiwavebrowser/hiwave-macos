@@ -36,14 +36,13 @@ ROWS = {
     "click_script": ("a real click whose handler sets location", (True, True)),
     "meta_refresh": ("<meta http-equiv=refresh>; the page was never touched", None),
     "redirect": ("a timer sets location to a URL the server redirects (302); never touched", (False, False)),
-    "typed": ("an address typed in the bar", None),
+    "typed": ("an address typed in the bar; the page was never touched", (False, False)),
+    "typed_touched": ("an address typed in the bar, after a real click on the page", (None, True)),
     "reload": ("the Reload button", None),
     "back": ("the Back button", None),
     "forward": ("the Forward button", None),
     "script_back": ("history.back() from a timer; the page was never touched", (False, False)),
 }
-FIRST = ["timer", "timer_fresh_click", "link", "typed", "back", "forward"]
-
 
 class Site:
     """alpha.html and bravo.html on two ports. What a page does is set here, not in its address: the address bar stays short."""
@@ -111,9 +110,10 @@ class Site:
         p = self.pages.get(name, {})
         colour = agree.PAGES[p.get("second", name) if nth > 1 else name]
         slow = p.get("slow") and nth >= p["slow"]
-        tell = ("function tell(){var a=navigator.userActivation||{};fetch('/acted?k=%s&active='+a.isActive+'&been='+a.hasBeenActive+"
+        tell = ("function tell(w){var a=navigator.userActivation||{};fetch('/'+(w||'acted')+'?k=%s&active='+a.isActive+'&been='+a.hasBeenActive+"
                 "'&since='+(window.pressed?Date.now()-pressed:-1),{keepalive:true})};"
-                "addEventListener('mousedown',function(){window.pressed=Date.now()},true);" % name)
+                "addEventListener('mousedown',function(){window.pressed=Date.now()},true);"
+                "addEventListener('pagehide',function(){tell('left')});" % name)
         act = "tell();" + p["act"] if p.get("act") else ""
         run = {"click": "addEventListener('click',function(){%s});" % act,
                "go": "var go=0,iv=setInterval(function(){if(go){clearInterval(iv);%s;return}fetch('/go?k=%s').then(function(r){return r.text()})"
@@ -181,6 +181,8 @@ class Hold(agree.Agree):
             do = go("alpha")
         elif row == "typed":
             do = lambda: self.type_address(B)  # noqa: E731
+        elif row == "typed_touched":
+            do = lambda: (self.click_page(), time.sleep(1), self.type_address(B))  # noqa: E731
         elif row == "reload":
             new, s.pages = "alpha", {"alpha": {"slow": 2, "second": "gamma"}}
             do = lambda: self.button("Reload")  # noqa: E731
@@ -258,7 +260,7 @@ class Hold(agree.Agree):
         ms = lambda t: round((t - commit) * 1000)  # noqa: E731
         olds = [r["t"] for r in rows if r["page"] == old]
         after = [r for r in rows if r["t"] > max(olds or [0])]
-        left = [q for at, q in self.site.seen("acted", old) if at <= commit + 1]
+        left = [q for what in ("left", "acted") for at, q in self.site.seen(what, old) if at <= commit + 1]    # acted: as it set off
         out = {"held": [ms(max(olds)) if olds else None, ms(after[0]["t"]) if after else None],
                "then": after[0]["page"] if after else "still the old page",
                "input_to_commit_ms": round((commit - t_in) * 1000),
@@ -269,7 +271,7 @@ class Hold(agree.Agree):
         want = ROWS[row][1]
         if want is not None:
             said = left[-1] if left else {}
-            if (said.get("active"), said.get("been")) != tuple(str(x).lower() for x in want):
+            if any(x is not None and said.get(k) != str(x).lower() for k, x in zip(("active", "been"), want)):
                 out["says"] = "not set up: the old page's activation was %s" % out["old_page_said"]
         keep = {r["file"] for i, r in enumerate(rows) if i == 0 or r["page"] != rows[i - 1]["page"] or r["addr"] != rows[i - 1]["addr"]}
         for _, p in shots:
