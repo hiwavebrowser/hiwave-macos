@@ -12,11 +12,16 @@ const CASES: &str = include_str!("../../../../tools/parity_oracle/media_mse_auto
 fn same_as_chrome(case: &str) -> serde_json::Value {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
     assert_eq!(receipt["chrome"], "148.0.7778.216");
-    let want = receipt["cases"][case].clone();
+    let mut want = receipt["cases"][case].clone();
     assert!(want.is_object() && want["failed"].is_null(), "{case}: {want}");
     let mut page = Page::open();
     page.engine.execute_script(page.view, CASES).expect("cases");
-    let ours = page.case(&format!("return await AUTOPLAY_CASES.{case}();"));
+    let mut ours = page.case(&format!("return await AUTOPLAY_CASES.{case}();"));
+    // That no gesture helped Chrome is read from `navigator.userActivation`, which we do not have.
+    assert_eq!(want["gesture"], false, "{case}: the receipt itself");
+    for answer in [&mut want, &mut ours] {
+        answer.as_object_mut().expect("answer").remove("gesture");
+    }
     assert_eq!(ours, want, "{case}");
     ours
 }
