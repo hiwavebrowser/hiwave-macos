@@ -11,6 +11,7 @@ use crate::{
     lexer::TokenKind,
     parser::{
         AllowAwait, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        cursor::Level,
         expression::{
             FormalParameterListOrExpression, unary::UnaryExpression, update::UpdateExpression,
         },
@@ -58,7 +59,17 @@ where
     type Output = FormalParameterListOrExpression;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Exponentiation)?;
+        Ok(parsed)
+    }
+}
+
+impl ExponentiationExpression {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<FormalParameterListOrExpression> {
         let next = cursor.peek(0, interner).or_abrupt()?;
         match next.kind() {
             TokenKind::Keyword((Keyword::Delete | Keyword::Void | Keyword::TypeOf, _))

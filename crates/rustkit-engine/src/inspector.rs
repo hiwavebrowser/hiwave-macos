@@ -954,6 +954,7 @@ impl Inspector {
             // The transport error's own text can name hosts and paths; its
             // request's `failure` record has the stage.
             ScriptOutcome::FetchFailed(FetchFailure::Transport(_)) => ("fetch_failed", Some("network".to_string())),
+            ScriptOutcome::FetchFailed(FetchFailure::Integrity(_)) => ("fetch_failed", Some("integrity".to_string())),
             ScriptOutcome::FetchFailed(FetchFailure::Cors(_)) => ("fetch_failed", Some("CORS".to_string())),
             ScriptOutcome::OverBudget if end.started => ("stopped", Some("script budget".to_string())),
             ScriptOutcome::OverBudget => {
@@ -1694,10 +1695,14 @@ pub fn denial_stage(denial: &rustkit_net::policy::Denial) -> (FailureStage, &'st
         Denial::Shield(_) => (FailureStage::Policy, "blocked by the shield"),
         Denial::BadMime(_) => (FailureStage::Mime, "not a JavaScript MIME type"),
         Denial::BadStatus(_) => (FailureStage::HttpError, "module answered with an error status"),
+        Denial::Integrity(_) => (FailureStage::Policy, INTEGRITY_REFUSED),
         Denial::Network(_) => (FailureStage::Connect, "network error"),
         Denial::Cancelled => (FailureStage::Cancelled, "cancelled"),
     }
 }
+
+/// A response its request's `integrity` does not allow.
+pub const INTEGRITY_REFUSED: &str = "integrity check failed";
 
 /// The stage of a network error, and a reason with nothing from the
 /// error's own text (which can name hosts and paths).
@@ -1709,6 +1714,7 @@ pub fn net_error_stage(error: &rustkit_net::NetError) -> (FailureStage, &'static
         "timeout" => (FailureStage::Timeout, "timed out"),
         "policy" => match error {
             rustkit_net::NetError::Blocked(_) => (FailureStage::Policy, "blocked by the shield"),
+            rustkit_net::NetError::Integrity(_) => (FailureStage::Policy, INTEGRITY_REFUSED),
             rustkit_net::NetError::MixedContent => (FailureStage::Policy, "mixed content"),
             rustkit_net::NetError::NoContainer => (FailureStage::Policy, "no container stated"),
             _ => (FailureStage::Policy, "address not allowed"),
@@ -1717,6 +1723,7 @@ pub fn net_error_stage(error: &rustkit_net::NetError) -> (FailureStage, &'static
         "cors" => (FailureStage::Cors, "CORS refused"),
         "over_budget" => (FailureStage::OverBudget, "response too large"),
         "http" => (FailureStage::HttpError, "invalid response"),
+        "headers_too_large" => (FailureStage::HttpError, "response headers too large"),
         "invalid_url" => (FailureStage::Policy, "invalid or unsupported URL"),
         "cancelled" => (FailureStage::Cancelled, "cancelled"),
         _ => (FailureStage::Connect, "network error"),
@@ -2160,7 +2167,10 @@ pub fn net_error_kind(error: &rustkit_net::NetError) -> &'static str {
     use rustkit_http::HttpError;
     use rustkit_net::NetError;
     match error {
-        NetError::Blocked(_) | NetError::MixedContent | NetError::NoContainer => "policy",
+        NetError::Blocked(_)
+        | NetError::Integrity(_)
+        | NetError::MixedContent
+        | NetError::NoContainer => "policy",
         NetError::Timeout(_) => "timeout",
         NetError::Cancelled => "cancelled",
         NetError::InvalidUrl(_) => "invalid_url",
@@ -2176,6 +2186,7 @@ pub fn net_error_kind(error: &rustkit_net::NetError) -> &'static str {
             // CORS-HOP-STOP: a CORS request's redirect failed the CORS check.
             HttpError::RedirectRefused(_) => "cors",
             HttpError::BodyTooLarge(_) => "over_budget",
+            HttpError::HeadersTooLarge(_) => "headers_too_large",
             HttpError::InvalidResponse(_) => "http",
             HttpError::InvalidUrl(_) | HttpError::UnsupportedScheme(_) => "invalid_url",
         },

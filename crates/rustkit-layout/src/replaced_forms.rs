@@ -224,6 +224,7 @@ pub(crate) fn form_control_intrinsic_size(
     let content_line = |font_size: f32| match style.line_height {
         rustkit_css::LineHeight::Number(n) => n * font_size,
         rustkit_css::LineHeight::Px(px) => px,
+        rustkit_css::LineHeight::Relative { em, px } => em * font_size + px,
         rustkit_css::LineHeight::Normal => normal_line_height(style, font_size),
     };
     // CB3b: a BUTTON's height is three independent parts (Chrome for Testing 148: line-height:1 only
@@ -973,7 +974,7 @@ impl LayoutBox {
             | Length::Vmax(_) => Some(self.length_to_px(length, 0.0)),
             // These may hold a percentage. Against an indefinite base it
             // counts as zero, and a result that is not positive is `auto`.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Calc(_) => {
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) | Length::Calc(_) => {
                 let px = self.length_to_px(length, percent_base.unwrap_or(0.0));
                 (percent_base.is_some() || px > 0.0).then_some(px)
             }

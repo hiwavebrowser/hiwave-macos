@@ -1,0 +1,26 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "default_port": [["HTTP/1.1","plain.test"]],
+  "default_port_written": [["HTTP/1.1","plain.test"]],
+  "other_port": [["HTTP/1.1","127.0.0.1:{H}"]],
+  "other_port_name": [["HTTP/1.1","localhost:{H}"]],
+  "https_port_on_http": [["HTTP/1.1","moved.test:443"]],
+  "ipv6_other_port": [["HTTP/1.1","[::1]:{H}"]],
+  "ipv6_long_form": [["HTTP/1.1","[::1]:{H}"]],
+  "user_name": [["HTTP/1.1","127.0.0.1:{H}"]],
+  "h2_default_port": [["HTTP/2","plain.test"]],
+  "h2_other_port": [["HTTP/2","127.0.0.1:{S}"]],
+  "h2_user_name": [["HTTP/2","127.0.0.1:{S}"]],
+  "h2_ipv6": [["HTTP/2","[::1]:{S}"]],
+  "redirect_same_port": [["HTTP/1.1","127.0.0.1:{H}"],["HTTP/1.1","127.0.0.1:{H}"]],
+  "redirect_other_port": [["HTTP/1.1","127.0.0.1:{H}"],["HTTP/1.1","127.0.0.1:{T}"]],
+  "redirect_to_default_port": [["HTTP/1.1","127.0.0.1:{H}"],["HTTP/1.1","plain.test"]],
+  "redirect_from_default_port": [["HTTP/1.1","plain.test"],["HTTP/1.1","127.0.0.1:{T}"]],
+  "redirect_to_h2": [["HTTP/1.1","127.0.0.1:{H}"],["HTTP/2","127.0.0.1:{S}"]],
+  "fetch_other_port": [["HTTP/1.1","127.0.0.1:{H}"]],
+  "websocket_other_port": [["WebSocket","127.0.0.1:{H}"]],
+  "websocket_default_port": [["WebSocket","plain.test"]],
+  "websocket_ipv6": [["WebSocket","[::1]:{H}"]]
+ }
+}

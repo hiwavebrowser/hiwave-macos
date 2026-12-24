@@ -131,6 +131,26 @@ fn an_unparseable_inserted_src_never_reaches_the_engine_queue() {
 }
 
 #[test]
+fn an_inserted_scripts_integrity_goes_with_its_request() {
+    let b = bound("<!DOCTYPE html><html><body></body></html>");
+    ev(
+        &b,
+        "function add(src, set) { var s = document.createElement('script'); s.src = src; set(s); document.body.appendChild(s); } \
+         add('/a.js', function (s) { s.integrity = 'sha256-a'; }); \
+         add('/b.js', function () {}); \
+         add('/m.js', function (s) { s.type = 'module'; s.setAttribute('integrity', 'sha256-m'); }); 'ok'",
+    );
+    let queued: Vec<_> = b.take_inserted_scripts().into_iter().map(|q| (q.url, q.integrity)).collect();
+    assert_eq!(
+        queued,
+        vec![("https://site.test/a.js".into(), Some("sha256-a".into())), ("https://site.test/b.js".into(), None)]
+    );
+    let wanted = b.take_module_requests();
+    assert_eq!(wanted.len(), 1);
+    assert_eq!((wanted[0].url.as_str(), wanted[0].integrity.as_deref()), ("https://site.test/m.js", Some("sha256-m")));
+}
+
+#[test]
 fn text_node_appended_to_connected_empty_script_runs() {
     let b = bound("<!DOCTYPE html><html><body></body></html>");
     assert_eq!(

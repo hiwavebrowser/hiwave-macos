@@ -97,6 +97,9 @@ pub struct DisplayList {
     /// The next box `render_stacking_context` paints was lifted past the box that holds it
     /// (`StackEntry::held_on_path`): an absolute one keeps the clips above instead of escaping them.
     next_keeps_clips: bool,
+    /// The next box `render_stacking_context` paints escapes the clips above, whatever its position
+    /// (`StackEntry::escapes`).
+    next_escapes: bool,
     /// The generation of the layout root this list is built from (`LayoutBox::stack_gen`): each box's
     /// paint order is kept for the hit test under it. 0: not kept.
     stack_gen: ListGen,
@@ -239,6 +242,7 @@ impl DisplayList {
             in_viewport_fixed: false,
             next_stacking: (true, false),
             next_keeps_clips: false,
+            next_escapes: false,
             stack_gen: ListGen(0),
             transformed_ancestors: 0,
             ellipsis: None,
@@ -268,6 +272,7 @@ impl DisplayList {
             in_viewport_fixed: false,
             next_stacking: (true, false),
             next_keeps_clips: false,
+            next_escapes: false,
             stack_gen: ListGen(root.tree_gen()),
             transformed_ancestors: 0,
             ellipsis: None,
@@ -366,6 +371,7 @@ impl DisplayList {
     fn render_stacking_context(&mut self, layout_box: &LayoutBox, parent_z: i32, layer: &mut u32) {
         let (lifts, reached) = std::mem::replace(&mut self.next_stacking, (true, false));
         let keeps_clips = std::mem::take(&mut self.next_keeps_clips);
+        let carried_out = std::mem::take(&mut self.next_escapes);
         // `opacity` fades the box and its whole subtree as one group, and
         // at 0 the group paints nothing (it still takes its space and its
         // hits). Until 2026-10-08 only the image command carried it, so a
@@ -412,12 +418,12 @@ impl DisplayList {
         let escapes = match layout_box.position {
             Position::Absolute => !keeps_clips,
             Position::Fixed => true,
-            _ => false,
+            _ => carried_out,
         };
         // A held box (lifted past the box that holds the absolute boxes under it) scopes them out too,
         // whatever it is: an opacity layer lifted from under a relative box keeps that box's absolute
         // children inside the context's clips (R3 HIGH 7 on #1151).
-        let outer_escapable = if positioned || keeps_clips {
+        let outer_escapable = if positioned || keeps_clips || carried_out {
             let outer = std::mem::take(&mut self.escapable_clips);
             if escapes {
                 for &(_, _, scroll) in outer.iter().rev() {
@@ -674,6 +680,7 @@ impl DisplayList {
         for entry in &negative_z {
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units && !entry.lifted;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -682,6 +689,7 @@ impl DisplayList {
         for entry in &normal_flow {
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -693,6 +701,7 @@ impl DisplayList {
             }
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units && !entry.lifted;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -833,7 +842,7 @@ impl DisplayList {
                 self.render_reached_children(child, z_index, layer, false);
                 self.depth -= 1;
             } else {
-                self.next_stacking = (false, reached);
+                self.next_stacking = (!reached, reached);
                 self.next_keeps_clips = false;
                 self.painting_item = items;
                 self.render_stacking_context(child, z_index, layer);

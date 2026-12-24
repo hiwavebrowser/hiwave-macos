@@ -29,12 +29,16 @@ pub mod document_type;
 pub mod download;
 pub mod encoding;
 pub mod fetch_metadata;
+pub mod frame_policy;
+#[cfg(test)]
+mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
 mod mixed_content;
 pub mod policy;
 pub mod security;
 
+pub use rustkit_common::integrity;
 pub use mixed_content::{mixed_content, Container, MixedContent};
 pub use rustkit_http::CookieJar;
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
@@ -293,6 +297,10 @@ pub enum NetError {
 
     #[error("HTTP error: {0}")]
     HttpError(#[from] rustkit_http::HttpError),
+
+    /// The body is not what the request's `integrity` metadata allows.
+    #[error("Integrity: {0}")]
+    Integrity(#[from] rustkit_common::integrity::IntegrityError),
 }
 
 /// Unique identifier for a request.
@@ -487,7 +495,7 @@ fn sends_cookies(request: &Request) -> bool {
 }
 
 /// Credentials mode for requests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CredentialsMode {
     /// Never send cookies.
     Omit,
@@ -736,6 +744,14 @@ impl Response {
     /// Get the body as text.
     pub async fn text(self) -> Result<String, NetError> {
         let bytes = self.bytes().await?;
+        String::from_utf8(bytes.to_vec()).map_err(|e| NetError::RequestFailed(e.to_string()))
+    }
+
+    /// The body as text, once it passes `integrity` (an `integrity` attribute, `None` when missing). `eligible`:
+    /// the response is same-origin with its document, or passed the CORS check.
+    pub async fn text_with_integrity(self, integrity: Option<&str>, eligible: bool) -> Result<String, NetError> {
+        let bytes = self.bytes().await?;
+        rustkit_common::integrity::check(integrity, &bytes, eligible)?;
         String::from_utf8(bytes.to_vec()).map_err(|e| NetError::RequestFailed(e.to_string()))
     }
 
@@ -1495,6 +1511,10 @@ impl Drop for FetchTrace {
         note_fetch(&self.method, &self.url, "-", "cancelled");
     }
 }
+
+#[cfg(test)]
+#[path = "cookie_rules_tests.rs"]
+mod cookie_rules_tests;
 
 #[cfg(test)]
 mod tests {
