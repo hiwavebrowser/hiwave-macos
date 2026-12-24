@@ -374,8 +374,10 @@ class RemoteSuites(unittest.TestCase):
                 ("no log", None, "no result")):
             logs = {css: good[css], **({js: text} if text else {})}
             got = self.judged(logs, both)
-            self.assertEqual(got, "RED rustkit-js: " + word, what)
-        self.assertEqual(self.judged({}, []), "RED nothing ran")
+            self.assertEqual(got, ("NO RESULT" if word == "no result" else "RED") + " rustkit-js: " + word, what)
+        self.assertEqual(self.judged({}, []), "NO RESULT nothing ran")
+        # A failure is not hidden behind a suite that has no result.
+        self.assertEqual(self.judged({js: log((HEAD, ["a"]), job=js, crate=js)}, both), "RED rustkit-css: no result; rustkit-js: 1 failed")
 
     def test_a_suite_in_parts_is_one_suite_and_every_listed_test_ran_in_one_of_them(self):
         engine = "rustkit-engine"
@@ -404,7 +406,8 @@ class RemoteSuites(unittest.TestCase):
             got, text = self.run_main(["b", engine], logs, jobs=("linux-1 a", "linux-2 b"))
             self.assertEqual(got, code, what + "\n" + text)
             self.assertEqual(self.posted, {status: ("success" if code == 0 else "failure", word)} if word else {}, what)
-            self.assertEqual(self.judged(logs, jobs), "green " + engine if code == 0 else "RED %s: %s" % (engine, word or "no result"), what)
+            self.assertEqual(self.judged(logs, jobs), "green " + engine if code == 0 else
+                             "RED %s: %s" % (engine, word) if word else "NO RESULT %s: no result" % engine, what)
             self.assertLess(len(text), 9000, what)
             if what == "one crashed":
                 self.assertIn("process didn't exit successfully", text)
@@ -432,7 +435,7 @@ class RemoteSuites(unittest.TestCase):
         jobs = rs.plan([crate + ":mine"])["linux"]
         job = jobs[0]["suites"][0]["id"]
         one = lambda *c, ran=("mine",): {job: log(*c, job=job, crate=crate, filters="mine", ran=ran)}  # noqa: E731
-        self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs), "RED %s: no test judged" % job)
+        self.assertEqual(self.judged(one((HEAD, []), ran=("other",)), jobs), "NO RESULT %s: no test judged" % job)
         two = rs.plan([crate + ":mine", crate + ":other"])["linux"]
         name = two[0]["suites"][0]["id"]
         text = log((HEAD, []), job=name, crate=crate, filters="mine", ran=("mine",))

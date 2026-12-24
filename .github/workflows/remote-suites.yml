@@ -104,7 +104,7 @@ jobs:
             fi
             t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-fail-fast -- ${filter[@]+"${filter[@]}"} 2>&1 | tee -a "$log"; rc=$?
             echo "##RS test rc=$rc s=$((SECONDS-t0))" | tee -a "$log"
-            [ $rc = 0 ] || echo "::warning::$CRATE is RED at $c (this job is green because it delivered a result)"
+            [ $rc = 0 ] || echo "::warning::$CRATE: cargo reports a failure at $c; whether it counts is in the name of the run's VERDICT job"
           done 3< "$RUNNER_TEMP/suites"; done
           grep -hE '^(##RS|test result|error|test .*FAILED)' "$RUNNER_TEMP"/out/*.txt | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -150,7 +150,7 @@ jobs:
   verdict:
     needs: judge
     if: ${{ !cancelled() && needs.judge.result != 'skipped' }}
-    name: VERDICT ${{ needs.judge.outputs.line || 'RED the logs were not judged' }}
+    name: VERDICT ${{ needs.judge.outputs.line || 'NO RESULT the logs were not judged' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

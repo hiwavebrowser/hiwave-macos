@@ -376,6 +376,9 @@ def report(name, text, run, want, show):
     return 0 if verdict(runs[-1]) == "green" else 1
 
 
+NOT_JUDGED_WORDS = ("no ", "did not run")  # how in_words() begins when it cannot say pass or fail
+
+
 def in_words(name, text, run, want):
     """(did the suite pass at the last commit of `want`?, what became of it there, in a few words)"""
     runs = parse(text) if text and text.startswith("##RS run %s job %s\n" % (run, name)) else []
@@ -391,21 +394,23 @@ def in_words(name, text, run, want):
 
 def judge(folder, linux, mac, run, want):
     """The line for the name of the run's last job, from the logs of this run: what GitHub shows of it.
-    A suite without a log counts as one that failed."""
+    RED when a suite failed; NO RESULT when none did but one was not judged (GitHub had no machine, or its log is lost)."""
     logs = read_logs(folder)
-    bad, good = [], []
+    bad, good, red = [], [], False
     # A job without `suites` is a request from a script older than 2026-12-22: it is the suite.
     for name, asked in {suite_of(s["id"]): s.get("filter") or "" for j in linux + mac for s in j.get("suites") or [j]}.items():
         text = logs.get(name)
         if text and asked not in re.findall(r"(?m)^##RS filter (.*)$", text)[:1]:
             bad.append("%s: ran other tests than asked" % name)
+            red = True
             continue
         if text and not report(name, text, run, want, 0):
             good.append(name)
             continue
         ok, what = in_words(name, text, run, want)
         bad.append("%s: %s" % (name, "red-then-green not proven" if ok else what))
-    line = ("RED " + "; ".join(bad) if bad else "green " + ", ".join(good)) if bad or good else "RED nothing ran"
+        red = red or ok or not what.startswith(NOT_JUDGED_WORDS)
+    line = ("RED " if red else "NO RESULT ") + "; ".join(bad) if bad else "green " + ", ".join(good) if good else "NO RESULT nothing ran"
     return line if len(line) <= 200 else line[:197] + "..."
 
 
@@ -424,7 +429,7 @@ def post(sha, name, text, run, want):
     checks hang on develop's tip, whatever it tested. A later run of the same tests replaces it. Nothing is said of a
     commit that was not judged: no test ran, or the log is lost or cut short before the build ended."""
     ok, what = in_words(name, text, run, want)
-    if what.startswith(("no ", "did not run")):
+    if what.startswith(NOT_JUDGED_WORDS):
         return
     context = status_name(text)
     # An older run that is read late must not replace a newer one's.
