@@ -46,6 +46,10 @@ KEEP_MAX_H = 12
 STAMP = ".last-job"    # touched when a job that names the target ends: running a built test leaves no other trace
 KEEP = {"tipgate-wt", "periodic-wt"}   # standing checkouts with their own schedule (tip.py)
 BIN = re.compile(r"^(\w+)-[0-9a-f]{16}$")
+FULL_CHECK = re.compile(r"^smk-(?:pr(\d+)-([0-9a-f]{8})|g\w+-[0-9a-f]{8})-target$")   # what the full check names its build folder
+OLD_HEAD = ".old-head"   # the poller saw that the PR has a newer head, or is closed: nobody will build here again
+SWEEP_JOB = "com.hiwave.disk-sweep"
+EARLY_GAP_MIN = 15
 
 
 def state_dir() -> Path:
@@ -72,9 +76,24 @@ def log(msg: str) -> None:
 ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|[^\s;&|()]*)""")
 
 
+LOOP = re.compile(r"(?:^|[\s;&|(])for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)")
+MOST_VALUES = 12
+LOADS = re.compile(r"""(?:^|[\s;&|(])(?:\.|source|bash|sh)\s+["']?(/[^\s"';&|]+\.sh)(?![\w.])""")
+MOST_FILES, MOST_BYTES = 20, 200_000
+
+
+def loop_words(words: str) -> list[str]:
+    """What a `for` gives its variable; \\0 stands for what only the shell knows (a command's output, the * of a pattern)."""
+    if re.search(r"[`\\{]|\$\(|\$@|\$\*", words):
+        return ["\0"]
+    return [re.sub(r"[*?\[].*?(?=[-./]|$)", "\0", w) for w in words.split()]
+
+
 def expand(text: str, name: str = "") -> str:
-    """The script with its variables filled in from its own assignments and the runner's. Every value a name is given
-    counts (a script may assign it twice): a line is repeated for each, so a path is found whichever one held."""
+    """The script with its variables filled in from its own assignments, its `for` loops and the runner's. Every value a
+    name is given counts (a script may assign it twice): a line is repeated for each, so a path is found whichever one
+    held. A name with more than MOST_VALUES counts as not known, which holds more folders, never fewer. A script it loads
+    or runs is read at that place, with the names given so far."""
     env = {"HOME": [str(Path.home())], "GATE_STATE_DIR": [str(state_dir())], "GATE_ARTIFACT_DIR": [str(artifacts())],
            "GATE_QUEUE_DIR": [str(queue())], "LANE_SLOT": [str(i) for i in range(1, 11)]}
 
@@ -84,22 +103,33 @@ def expand(text: str, name: str = "") -> str:
             return [s]
         vals = env.get(m.group(1) or m.group(3)) or ([m.group(2)] if m.group(2) else ["\0"])   # \0: not known
         out = []
-        for v in vals[:12]:
+        for v in vals if len(vals) <= MOST_VALUES else ["\0"]:
             out += fill(s[:m.start()] + v + s[m.end():], depth + 1)
         return out[:200]
-    lines = []
-    for line in text.splitlines():
-        for k, v in ASSIGN.findall(line):
+    lines, todo, seen = [], text.splitlines()[::-1], set()
+    while todo:
+        line = todo.pop()
+        given = ASSIGN.findall(line) + [(k, w) for k, words in LOOP.findall(line) for w in loop_words(words)]
+        for k, v in given:
             got = [re.sub(r"^~(?=/|$)", str(Path.home()), x.strip("\"'")) for x in fill(v)]
             env.setdefault(k, [])
-            env[k] = (env[k] + [g for g in got if g not in env[k]])[-12:]
-        lines += fill(line)
+            env[k] = env[k] + [g for g in got if g not in env[k]]
+        filled = fill(line)
+        lines += filled
+        for f in [Path(f) for x in filled if not x.lstrip().startswith("#") for f in LOADS.findall(re.sub(r"(?<=[\s\"'])~/", str(Path.home()) + "/", x))]:
+            try:
+                if f in seen or len(seen) >= MOST_FILES or f.stat().st_size > MOST_BYTES:
+                    continue
+                seen.add(f)
+                todo += f.read_text(errors="replace").splitlines()[::-1]
+            except OSError:
+                continue   # not there: the job will fail on it, or makes it first
     return "\n".join(lines).replace("~/", str(Path.home()) + "/")
 
 
 def names(script: str, target: Path, sure: bool = False) -> bool:
     """Whether an expanded script names this target: its path or its checkout's as a whole word. Unless `sure`, also its
-    folder's name alone, or a target path that starts with a variable nobody could fill in and ends as this one does."""
+    folder's name alone, or a target path with a variable nobody could fill in that begins and ends as this one does."""
     low = re.sub(r"/+", "/", script).lower()   # the disk ignores case: ~/Repos is ~/repos
     owner = target.parent if target.name == "target" else target
     for p in {target, owner}:
@@ -109,8 +139,8 @@ def names(script: str, target: Path, sure: bool = False) -> bool:
         return False
     path = str(target).lower()
     for m in re.finditer(r"(cargo_target_dir=|--target(?:-dir)?[ =])?[\"']?([^\s\"';]*\0[^\s\"';]*)", low):
-        tail = m.group(2).rsplit("\0", 1)[1].rstrip("/")
-        if (m.group(1) or "target" in tail) and path.endswith(tail):
+        head, tail = m.group(2).split("\0", 1)[0], m.group(2).rsplit("\0", 1)[1].rstrip("/")
+        if (m.group(1) or "target" in tail) and path.endswith(tail) and (not head.startswith("/") or path.startswith(head)):
             return True
     word = owner.name if owner != artifacts() else target.name
     return bool(re.search(r"(?<![\w.-])" + re.escape(word.lower()) + r"(?![\w.-])", low))
@@ -133,8 +163,9 @@ def scripts(but: str = "") -> dict[str, str]:
 # ---------------------------------------------------------------- targets and what protects them
 
 def is_target(p: Path) -> bool:
-    """A folder cargo built in, and nothing else: a checkout someone built into its own root is source, never a target."""
-    return (p.is_dir() and not p.is_symlink() and ((p / "CACHEDIR.TAG").exists() or (p / ".rustc_info.json").exists())
+    """A folder cargo built in, and nothing else: a checkout someone built into its own root is source, never a target.
+    A full check's own folder counts by its name: one ended early has neither of cargo's files yet."""
+    return (p.is_dir() and not p.is_symlink() and ((p / "CACHEDIR.TAG").exists() or (p / ".rustc_info.json").exists() or bool(FULL_CHECK.match(p.name)))
             and not (p / ".git").exists() and not (p / "Cargo.toml").exists() and not LEFT.search(p.name))
 
 
@@ -383,12 +414,13 @@ def take(t: Path, idle_min: float, keep: set[str], dry: bool, why: str = "") -> 
 
 
 def sweep_targets(most_gb: int, want_free_gb: int, dry: bool) -> int:
-    """Idle targets under artifacts/ go after DISK_TARGET_IDLE_MIN, always. In the other checkouts, where people build by
+    """Idle targets under artifacts/ go after DISK_TARGET_IDLE_MIN, always; an old head's at once. In the other checkouts, where people build by
     hand, idle ones go after OUTSIDE_IDLE_H, least recently used first, and only while build folders hold more than
     `most_gb` together or less than `want_free_gb` is free. Returns the MB freed."""
     keep, freed = KEEP | NEVER | kept_names(), 0
     for t in targets():
-        freed += guarded("target %s" % t, take, t, limits.get("DISK_TARGET_IDLE_MIN"), keep, dry)
+        old = (t / OLD_HEAD).exists()
+        freed += guarded("target %s" % t, take, t, 0 if old else limits.get("DISK_TARGET_IDLE_MIN"), keep, dry, "; its head was replaced" if old else "")
     sizes = {t: size_mb(t) for r in build_roots() for t in targets(r)}   # du counts blocks shared by APFS clones each time
     total = sum(sizes.values()) - (freed if dry else 0)
     over = lambda: total > most_gb * 1024 or free_gb() + (freed // 1024 if dry else 0) < want_free_gb  # noqa: E731
@@ -402,6 +434,29 @@ def sweep_targets(most_gb: int, want_free_gb: int, dry: bool) -> int:
         (print if dry else log)("OVER BUDGET: build folders hold up to %d of %d GB, %d GB free of the %d wanted; what is left is in use" % (
             total // 1024, most_gb, free_gb(), want_free_gb))
     return freed
+
+
+def mark_old_heads(heads: dict[int, str]) -> None:
+    """`heads`: {PR: head sha} of every open PR. A full check's build folder for any other head goes in the next sweep,
+    unless a job still names it or a process uses it."""
+    for t in sorted(artifacts().glob("smk-pr*-target")):
+        m = FULL_CHECK.match(t.name)
+        if m and is_target(t) and heads.get(int(m.group(1)), "")[:8] != m.group(2) and not (t / OLD_HEAD).exists():
+            (t / OLD_HEAD).write_text("")
+
+
+def sweep_early(now: float | None = None) -> bool:
+    """Start the hourly sweep now when less than DISK_SWEEP_EARLY_GB is free (the poller asks every five minutes): 50 GB can
+    go in an hour. Not within EARLY_GAP_MIN of the last sweep's end; launchd ignores it while one runs."""
+    if free_gb() >= limits.get("DISK_SWEEP_EARLY_GB"):
+        return False
+    try:
+        ends = re.findall(r"^\[(\S+ \S+)\] SWEEP ", (state_dir() / "cleanup.log").read_text(errors="replace"), re.M)
+    except OSError:
+        ends = []
+    if ends and (now or time.time()) - time.mktime(time.strptime(ends[-1], "%Y-%m-%d %H:%M:%S")) < EARLY_GAP_MIN * 60:
+        return False
+    return subprocess.run(["launchctl", "kickstart", "gui/%d/%s" % (os.getuid(), SWEEP_JOB)], capture_output=True).returncode == 0
 
 
 def sweep_leftovers(dry: bool) -> int:

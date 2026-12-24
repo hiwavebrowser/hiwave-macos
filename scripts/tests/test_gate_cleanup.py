@@ -111,6 +111,29 @@ class AfterAJob(Bed):
         self.sweep()
         self.assertFalse(t.exists())
 
+    def test_a_full_check_for_an_old_head_goes_in_the_next_sweep_unless_something_holds_it(self):
+        old, live, window, closed, kept = (self.target("smk-pr%d-%s-target" % (n, s * 8)) for n, s in ((1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e")))
+        (kept / "KEEP").write_text((datetime.now() + timedelta(hours=1)).isoformat() + " why")
+        stub = self.a / "smk-pr6-ffffffff-target" / "debug" / "deps"   # ended before cargo wrote either of its files
+        stub.mkdir(parents=True)
+        other = self.target("smk-notes-target")
+        self.job("serial", "smoke3-cccccccc-w", "x --remove-after $GATE_ARTIFACT_DIR/smk-pr3-cccccccc-target\n")
+        cleanup.mark_old_heads({1: "9" * 40, 2: "b" * 40, 3: "9" * 40, 5: "9" * 40})
+        self.sweep()
+        self.assertEqual([t.exists() for t in (old, live, window, closed, kept, stub, other)], [False, True, True, False, True, False, True])
+
+    def test_little_free_space_starts_the_sweep_before_its_hour(self):
+        now, said = time.time(), []
+        run = lambda cmd, **k: said.append(cmd) or mock.Mock(returncode=0)
+        log = lambda minutes: (self.d / "cleanup.log").write_text("[%s] SWEEP OK: 0 MB\n[x] later\n" % time.strftime("%F %T", time.localtime(now - minutes * 60)))
+        with mock.patch.object(cleanup.limits, "get", lambda k: {"DISK_SWEEP_EARLY_GB": 170}[k]), mock.patch.object(cleanup.subprocess, "run", run):
+            for free, ago, want in ((170, 50, False), (169, 50, True), (169, 5, False), (169, None, True)):
+                (self.d / "cleanup.log").unlink(missing_ok=True) if ago is None else log(ago)
+                with mock.patch.object(cleanup, "free_gb", lambda: free):
+                    self.assertEqual(cleanup.sweep_early(now), want, (free, ago))
+        self.assertEqual({tuple(c) for c in said}, {("launchctl", "kickstart", "gui/%d/com.hiwave.disk-sweep" % os.getuid())})
+        self.assertEqual(len(said), 2)
+
     def test_never_deletes_or_trims_a_running_jobs_target(self):
         t = self.target("x-target")
         self.job("done", "mine", VAR)
@@ -397,6 +420,39 @@ class Names(unittest.TestCase):
         for body in ("T=$(mktemp -d)$X\nexport CARGO_TARGET_DIR=$UNKNOWN\n", 'cargo t --target-dir "$1/idb-target"', "ls idb-target"):
             self.assertTrue(self.n(body), body)
             self.assertFalse(self.n(body, sure=True), body)
+
+    def test_a_loop_names_only_the_folders_its_words_give(self):
+        """One waiting job with `$d-target` in a loop held every build folder for three days."""
+        loop = 'A=$GATE_ARTIFACT_DIR\n[ -d x ] || for d in memw idb; do seed "$A/$d-target" "$A/new-target" && break; done\n'
+        self.assertTrue(self.n(loop))
+        self.assertTrue(self.n(loop, Path("/s/artifacts/memw-target")))
+        self.assertFalse(self.n(loop, Path("/s/artifacts/sec-target")))
+        self.assertTrue(self.n("for t in /s/artifacts/idb-target /x; do du $t; done"))
+
+    def test_a_loop_over_what_only_the_shell_knows_names_all_it_could_give(self):
+        for words in ("$(ls /x)", "`ls`", "*", "i*", '"$@"', "{a,idb}", "a \\", " ".join("w%d" % i for i in range(13))):
+            self.assertTrue(self.n("for d in %s; do rm -rf $GATE_ARTIFACT_DIR/$d-target; done" % words), words)
+        self.assertFalse(self.n("for d in *; do rm -rf $GATE_ARTIFACT_DIR/$d-target; done", Path("/s/artifacts/x-wt/target")))
+
+    def test_a_script_the_job_loads_or_runs_is_read_too(self):
+        """viz-dev names its folder only through `ME=..; . viz-lib.sh`, whose function gets the name as an argument."""
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "lib.sh"
+            lib.write_text('A=$GATE_ARTIFACT_DIR\nchain() { C=$1; T=$A/viz-target-$C; export CARGO_TARGET_DIR=$T; }\n. %s/more.sh\n' % d)
+            (Path(d) / "more.sh").write_text(". %s\nB=$A/$WHO-target\n" % lib)   # they load each other: read once
+            for how in ("WHO=idb; . %s\nchain dev" % lib, 'D=%s; WHO=idb; bash "$D/lib.sh" x' % d):
+                self.assertTrue(self.n(how, Path("/s/artifacts/viz-target-dev")), how)
+                self.assertTrue(self.n(how), how)
+                self.assertFalse(self.n(how, Path("/s/artifacts/sec-target")), how)
+            self.assertFalse(self.n("# . %s\n" % lib, Path("/s/artifacts/viz-target-dev")))
+            self.assertFalse(self.n(". %s/none.sh\n" % d))
+
+    def test_an_unknown_ending_holds_only_what_begins_as_it_does(self):
+        """`CARGO_TARGET_DIR=$D/tp-$RANDOM` ends in nothing known: every path ends in that."""
+        body = "D=$GATE_ARTIFACT_DIR/scc\nCARGO_TARGET_DIR=$D/tp-$RANDOM cargo test"
+        self.assertFalse(self.n(body))
+        self.assertTrue(self.n(body, Path("/s/artifacts/scc/tp-123")))
+        self.assertTrue(self.n("CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/$1 cargo test"))
 
 
 class InUse(Bed):
