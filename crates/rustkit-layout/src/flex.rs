@@ -2373,12 +2373,13 @@ fn create_flex_item<'a>(
         // height) and inflated the header to 53 against Chrome's 41.
         0.0
     } else if main_axis == Axis::Horizontal
-        && layout_box.style.aspect_ratio.is_none()
-        && natural_image_ratio(layout_box).is_some()
+        && (row_replaced_ratio(layout_box).is_some() || is_empty_video(layout_box))
     {
         // IMG1: a row image's height follows its used width through its
         // ratio (`aspect_ratio_cross`); its natural height is not a floor
         // (a 400x200 image shrunk to 300 wide is 150 tall in Chrome 148).
+        // Nor is a `<video>`'s 150 before its media: stretched in a 100px
+        // row it is 100 tall. (`<audio controls>` keeps its 54.)
         0.0
     } else {
         intrinsic_cross + cross_pb
@@ -3732,8 +3733,9 @@ fn aspect_ratio_cross(item: &FlexItem) -> Option<f32> {
         // IMG1: a row image with an auto height takes it from its USED
         // width through its natural ratio (Chrome 148: a 400x200 image
         // shrunk to 300 is 150 tall; the engine kept 200). An image with
-        // its own `aspect-ratio` keeps the replaced path.
-        crate::BoxType::Image { .. } if css_ratio.is_none() => natural_image_ratio(b)?,
+        // its own `aspect-ratio` keeps the replaced path; a `<video>` with no
+        // media yet has only that ratio.
+        crate::BoxType::Image { .. } => row_replaced_ratio(b)?,
         _ => return None,
     };
     let main_pb = item.main_pb_start + item.main_pb_end;
@@ -3746,10 +3748,29 @@ fn aspect_ratio_cross(item: &FlexItem) -> Option<f32> {
     })
 }
 
-/// An image's natural width over its natural height, when it has both.
+/// A `<video>` with no media yet and no poster: 300x150 and no ratio.
+fn is_empty_video(b: &crate::LayoutBox) -> bool {
+    matches!(&b.box_type, crate::BoxType::Image { url, .. }
+        if url.strip_prefix(crate::NO_RATIO_KEY_PREFIX).is_some_and(|k| k.starts_with("video:")))
+}
+
+/// The ratio that gives an auto-height replaced box its height from its used width in a row: its
+/// natural one, or the page's `aspect-ratio` when it has sizes and no ratio of its own.
+fn row_replaced_ratio(b: &crate::LayoutBox) -> Option<f32> {
+    match (&b.box_type, b.style.aspect_ratio.filter(|r| *r > 0.0 && r.is_finite())) {
+        (crate::BoxType::Image { url, .. }, Some(ratio)) if crate::key_has_no_ratio(url) => Some(ratio),
+        (_, Some(_)) => None,
+        (_, None) => natural_image_ratio(b),
+    }
+}
+
+/// An image's natural width over its natural height, when it has both. A `<video>` with no media yet
+/// has natural sizes and no ratio: Chrome 148 keeps it 150 tall at any width.
 fn natural_image_ratio(b: &crate::LayoutBox) -> Option<f32> {
-    match b.box_type {
-        crate::BoxType::Image { natural_width, natural_height, .. } if natural_width > 0.0 && natural_height > 0.0 => {
+    match &b.box_type {
+        crate::BoxType::Image { url, natural_width, natural_height }
+            if *natural_width > 0.0 && *natural_height > 0.0 && !crate::key_has_no_ratio(url) =>
+        {
             Some(natural_width / natural_height)
         }
         _ => None,
