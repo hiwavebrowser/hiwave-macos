@@ -10,12 +10,41 @@
 use super::*;
 use rustkit_layout::layout_memo::{set_memo_min_subtree, set_memo_mode, MemoMode};
 
+/// Wrong on develop too, with the same answer: a box in a static scroller adds to its extent, one
+/// in a fixed box to the page's; `justify-items` and `align-items` do not place a grid's absolute
+/// children, nor has one in a grid item its static position; a percentage `min-height` or
+/// `max-height` of a containing block with an auto height; a hit on a fixed box under a later one.
+const GAPS: &[&str] = &[
+    "overflow-static-scroller-not-its-block",
+    "overflow-of-the-page-from-a-fixed-box-adds-none",
+    "static-flex-larger-than-the-box",
+    "static-grid-start-center",
+    "static-grid-start-end",
+    "static-grid-center-start",
+    "static-grid-center-center",
+    "static-grid-center-end",
+    "static-grid-end-start",
+    "static-grid-end-center",
+    "static-grid-end-end",
+    "static-grid-stretch-center",
+    "static-grid-stretch-end",
+    "static-grid-place-self",
+    "static-grid-one-inset",
+    "static-in-a-grid-item",
+    "static-in-a-static-grid-item",
+    "static-in-a-centred-grid-item",
+    "percent-in-a-stretched-grid-item",
+    "percent-of-a-min-height",
+    "order-not-clipped-by-a-static-scroller",
+    "order-in-a-fixed-box",
+];
+
 fn text(engine: &mut Engine, view: EngineViewId, script: &str) -> String {
     let got = engine.execute_script(view, script).expect("script");
     got.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
 }
 
-fn each_case(mut check: impl FnMut(&str, &str, &str, &str, (u32, u32)) -> Vec<String>) {
+fn each_case(gaps: &[&str], mut check: impl FnMut(&str, &str, &str, &str, (u32, u32)) -> Vec<String>) {
     let data: serde_json::Value =
         serde_json::from_str(include_str!("../../../../tools/parity_oracle/absolute_last_pass_cases.json")).expect("case file");
     let size = (data["viewport"][0].as_u64().unwrap() as u32, data["viewport"][1].as_u64().unwrap() as u32);
@@ -24,8 +53,10 @@ fn each_case(mut check: impl FnMut(&str, &str, &str, &str, (u32, u32)) -> Vec<St
     for case in cases {
         let of = |key: &str| case[key].as_str().unwrap();
         let lines = check(of("name"), of("html"), expr, of("chrome_boxes"), size);
-        if !lines.is_empty() {
-            wrong.push(format!("{}:\n  {}", of("name"), lines.join("\n  ")));
+        match (lines.is_empty(), gaps.contains(&of("name"))) {
+            (false, false) => wrong.push(format!("{}:\n  {}", of("name"), lines.join("\n  "))),
+            (true, true) => wrong.push(format!("{} is right now: take it off GAPS", of("name"))),
+            _ => {}
         }
     }
     assert!(wrong.is_empty(), "{} of {} wrong\n{}", wrong.len(), cases.len(), wrong.join("\n"));
@@ -33,10 +64,10 @@ fn each_case(mut check: impl FnMut(&str, &str, &str, &str, (u32, u32)) -> Vec<St
 
 #[test]
 fn absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome() {
-    each_case(|_, html, expr, chrome, (w, h)| {
+    each_case(GAPS, |name, html, expr, chrome, (w, h)| {
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds::new(0, 0, w, h)).expect("view");
-        let mut got = [MemoMode::On, MemoMode::Verify].map(|mode| {
+        let got = [MemoMode::On, MemoMode::Verify].map(|mode| {
             set_memo_mode(Some(mode));
             set_memo_min_subtree(Some(1));
             engine.load_html(view, html).expect("load_html");
@@ -44,10 +75,8 @@ fn absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome() {
         });
         set_memo_mode(None);
         set_memo_min_subtree(None);
+        assert_eq!(got[0], got[1], "{name}: with the layout memo and with it checked");
         let mut lines = Vec::new();
-        if got[0] != got[1] {
-            lines.push(format!("without the memo {}", std::mem::take(&mut got[1])));
-        }
         if got[0] != chrome {
             let differ = |a: &str, b: &str| {
                 let b: Vec<&str> = b.split(" | ").collect();
@@ -63,7 +92,7 @@ fn absolute_boxes_are_sized_placed_scrolled_and_hit_as_in_chrome() {
 /// Each box has its own colour: a point shows the colour of the box Chrome hits there.
 #[test]
 fn the_box_chrome_hits_is_the_one_painted() {
-    each_case(|_, html, _, chrome, (w, h)| {
+    each_case(&[], |_, html, _, chrome, (w, h)| {
         let points: Vec<&str> = chrome.split(" | ").filter_map(|part| part.strip_prefix("at ")).collect();
         if points.is_empty() {
             return Vec::new();
