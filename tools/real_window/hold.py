@@ -295,21 +295,25 @@ class Hold(agree.Agree):
         return out
 
     def go(self, rows, tos, runs):
-        table = {}
+        saved = self.out / "hold.json"      # a stopped job goes on where it was: what it measured is not measured again
+        table = json.loads(saved.read_text()) if saved.exists() else {}
         for run in range(1, runs + 1):
             for row in rows:
                 for to in tos if row != "reload" else ("same",):
                     k = "%s/%s" % (row, to)
+                    if any(o.get("run") == run and "held" in o and not o["says"] for o in table.get(k, [])):
+                        print("%-24s run %d  already measured" % (k, run), flush=True)
+                        continue
                     try:
                         out = self.row(row, to, run)
                     finally:
                         self.close_page()
-                    table.setdefault(k, []).append(out)
+                    table[k] = [o for o in table.get(k, []) if o.get("run") != run] + [dict(out, run=run)]
                     print("%-24s run %d  held %s ms after the commit, then %s  %s  %s" % (
                         k, run, "-".join(str(x) for x in out.get("held", ["?"])), out.get("then"), out["says"],
                         json.dumps(out.get("old_page_said"))), flush=True)
                     print("      %s" % " | ".join(out.get("timeline", [])), flush=True)
-                    (self.out / "hold.json").write_text(json.dumps(table, indent=1))
+                    saved.write_text(json.dumps(table, indent=1))
         return 0
 
 
