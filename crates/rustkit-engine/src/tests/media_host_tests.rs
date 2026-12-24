@@ -663,9 +663,9 @@ fn a_direct_link_shows_what_it_names() {
         let url = Url::parse(&format!("http://127.0.0.1:{}{path}", page._server.port)).unwrap();
         page.engine.load_asked_by(page.view, &url, by);
         page.rt.block_on(page.engine.load_url(page.view, url)).expect("load");
-        for _ in 0..8 {
-            page.pump();
-        }
+        // Whether it plays is decided when it is ready.
+        page.until("(function () { var m = document.querySelector('video, img'); \
+            return !m || (m.tagName === 'IMG' ? m.complete && m.naturalWidth > 0 : m.readyState === 4); })()");
         assert!(page.engine.take_downloads(page.view).is_empty(), "{path} is shown, not saved");
         read(&mut page.engine, page.view, expr)
     };
