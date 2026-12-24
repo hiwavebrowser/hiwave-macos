@@ -66,7 +66,7 @@ impl Engine {
                 Ok(ScriptTiming::Async) => "async",
                 _ => "parser",
             };
-            let src = node.get_attribute("src").map(str::trim);
+            let src = node.get_attribute("src");
             let label = match src {
                 // Not the text itself: what does not parse cannot be reduced
                 // to origin and path, and its query may carry a session.
@@ -222,8 +222,8 @@ impl Engine {
                         Ok((timing, Body::Inline(text))) => Ok((timing, text)),
                         // A module is fetched through the policy's one
                         // module entry point (script destination, CORS,
-                        // JavaScript MIME, 2xx, shield, budgets); its
-                        // identity is the URL it ends up at.
+                        // JavaScript MIME, 2xx, shield, budgets); it runs
+                        // as the URL it ends up at.
                         // One fetch per module URL (see `module_fetches`).
                         Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
@@ -319,6 +319,7 @@ impl Engine {
                     };
                     let fetched = ScriptFetched {
                         kind,
+                        requested: requested.clone(),
                         fetch: external.then(|| fetch_started.elapsed()),
                         arrived: external.then(std::time::Instant::now),
                         without_detail,
@@ -805,7 +806,7 @@ impl Engine {
                     Some((label, _, _, _, facts)) => facts.cancelled(&inspector, &label),
                     None => {
                         let (label, kind, _) = &feed.entries[position];
-                        ScriptFetched { kind, fetch: None, arrived: None, without_detail: true }.cancelled(&inspector, label);
+                        ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: true }.cancelled(&inspector, label);
                     }
                 }
             }
@@ -974,8 +975,9 @@ impl Engine {
                 continue;
             }
             if is_module {
-                // The identity of a module is the URL it was served from; an
-                // inline module is the document plus its position.
+                // A module runs as the URL it was served from, and is the
+                // module of the URL it was asked for as; an inline module is
+                // the document plus its position.
                 let module_url = match (label.strip_prefix("inline#"), &document_url) {
                     (Some(position), Some(document)) => format!("{document}#inline-module-{position}"),
                     _ => label.clone(),
@@ -995,7 +997,8 @@ impl Engine {
                 let module_started = std::time::Instant::now();
                 let (begun, begin_stopped) = with_script_js(bindings, || {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        bindings.begin_module(&module_url, &text)
+                        let asked = facts.requested.as_ref().map_or(module_url.as_str(), Url::as_str);
+                        bindings.begin_module_served(asked, &module_url, &text)
                     }))
                 });
                 let (outcome, event) = if begin_stopped {

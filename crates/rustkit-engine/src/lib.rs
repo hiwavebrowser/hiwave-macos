@@ -3198,7 +3198,7 @@ impl ScriptFeed {
             0,
             Err(ScriptOutcome::Skipped("script fetch lost")),
             false,
-            ScriptFetched { kind, fetch: None, arrived: None, without_detail: false },
+            ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: false },
         ))
     }
 
@@ -3241,6 +3241,8 @@ impl ScriptFeed {
 struct ScriptFetched {
     /// `parser`, `defer`, `async` or `module`.
     kind: &'static str,
+    /// The URL it was asked for as; `None` for an inline script.
+    requested: Option<Url>,
     /// How long its fetch took; `None` for an inline script.
     fetch: Option<std::time::Duration>,
     /// When its body or failure arrived; `None` for an inline script.

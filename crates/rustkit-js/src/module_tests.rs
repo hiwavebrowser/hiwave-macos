@@ -187,10 +187,10 @@ fn an_exception_while_evaluating_is_threw_not_failed() {
     assert_eq!(log(&mut rt), "b", "b ran, a did not");
 }
 
-/// Two scripts naming one module share it. And a redirect that lands on a
-/// URL already loaded does not run it again.
+/// Two scripts naming one module share it. A redirect that lands on a URL
+/// already loaded is another module, which runs too (Chrome 148).
 #[test]
-fn one_url_is_one_module_even_through_a_redirect() {
+fn one_url_is_one_module_and_a_redirect_to_it_another() {
     let mut rt = runtime();
     let mut site = Site::new(&[
         ("https://site.test/a.js", "import './lib.js'; log.push('a');"),
@@ -204,12 +204,12 @@ fn one_url_is_one_module_even_through_a_redirect() {
     assert_eq!(a, ModuleState::Done);
     let (_, b) = run(&mut rt, &mut site, "https://site.test/b.js");
     assert_eq!(b, ModuleState::Done);
-    assert_eq!(log(&mut rt), "lib,a,b", "lib evaluated once");
+    assert_eq!(log(&mut rt), "lib,a,lib,b");
 
     // Starting the same URL again is the same module, not a second run.
     let again = rt.begin_module("https://site.test/a.js", "log.push('SECOND');").unwrap();
     assert_eq!(rt.poll_module(&again), ModuleState::Done);
-    assert_eq!(log(&mut rt), "lib,a,b");
+    assert_eq!(log(&mut rt), "lib,a,lib,b");
 }
 
 #[test]
@@ -764,6 +764,22 @@ fn a_redirect_does_not_answer_for_a_url_with_another_rule() {
     assert_eq!(log(&mut rt), "v,moved");
     rt.evaluate_script(IMPORT_V).unwrap();
     assert_eq!(rt.take_module_requests(), vec![wanted(V, "sha256-x")]);
+}
+
+/// A script element's module is the one of the URL it named, and resolves its imports where it was served from.
+#[test]
+fn a_started_module_that_moved_is_the_module_of_the_url_asked_for() {
+    let mut rt = runtime();
+    rt.name_module("https://site.test/a.js", Some("sha256-x"));
+    let source = "import './dep.js'; log.push(import.meta.url);";
+    let handle = rt.begin_module_served("https://site.test/a.js", "https://site.test/moved/b.js", source).unwrap();
+    let asked = rt.take_module_requests();
+    assert_eq!(asked, vec!["https://site.test/moved/dep.js"]);
+    rt.supply_module(&asked[0], served("https://site.test/moved/dep.js", ""));
+    assert_eq!(rt.poll_module(&handle), ModuleState::Done);
+    rt.evaluate_script("import('/a.js'); import('/moved/b.js');").unwrap();
+    assert_eq!(rt.take_module_requests(), vec!["https://site.test/moved/b.js"]);
+    assert_eq!(log(&mut rt), "https://site.test/moved/b.js");
 }
 
 /// An inserted module script's `src` is a URL, not a specifier.

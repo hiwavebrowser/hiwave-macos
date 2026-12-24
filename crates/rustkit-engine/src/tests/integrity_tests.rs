@@ -26,6 +26,9 @@ fn answer(url: &Url, page: &str, head: bool) -> Vec<u8> {
         return format!("HTTP/1.1 302 Found\r\n{cors}location: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
             .into_bytes();
     }
+    if url.path() == "/to-v.js" {
+        return b"HTTP/1.1 302 Found\r\nlocation: /v.js\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_vec();
+    }
     let (kind, body) = match url.path() {
         "/js" => ("text/javascript", JS.to_string()),
         "/mod" => ("text/javascript", "ran(new URL(import.meta.url).searchParams.get('id'));\n".to_string()),
@@ -221,6 +224,28 @@ fn the_first_element_to_name_a_module_decides_for_the_document() {
         (format!("<link rel=modulepreload href=/v.js integrity=\"{JS_SHA256}\">{STATIC}"), " "),
         (format!("{PRELOAD}{bad}"), "/v.js "),
         (format!("{bad}{PRELOAD}{STATIC}"), " "),
+        (format!("<link rel=modulepreload media=all href=/v.js integrity=\"{JS_SHA256}\">{STATIC}"), " "),
+        (format!("<link rel=modulepreload media=print href=/v.js integrity=\"{JS_SHA256}\">{STATIC}"), "/v.js static ran"),
+        (bad.replace("/v.js", "\"&nbsp;/v.js\""), " "),
+        (bad.replace("/v.js", "\" /v.js \"") + STATIC, " "),
+    ];
+    let differ = differing(&cases);
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// A module belongs to the URL asked for, not to the one its redirects ended at.
+#[test]
+fn a_redirected_module_does_not_stand_for_where_it_ended() {
+    let refuse = format!("<script type=importmap>{{\"integrity\": {{\"/v.js\": \"{JS_SHA256}\"}}}}</script>");
+    let moved = |integrity: &str| tag(integrity).replace("/v.js", "/to-v.js");
+    let plain = TAG.replace("/v.js", "/to-v.js");
+    let cases = [
+        (format!("{refuse}{plain}{}", later(DYNAMIC)), "/v.js dynamic refused"),
+        (format!("{plain}{}{}", tag(JS_SHA256), later(DYNAMIC)), "/v.js dynamic refused"),
+        (format!("{}{}", moved(V_SHA256), later(&DYNAMIC.replace("/v.js", "/to-v.js"))), "/v.js dynamic ran"),
+        (format!("{}{}", moved(V_SHA256), STATIC.replace("/v.js", "/to-v.js")), "/v.js static ran"),
+        (format!("{plain}{}", later(DYNAMIC)), "/v.js,/v.js dynamic ran"),
+        (format!("{plain}{TAG}"), "/v.js,/v.js "),
     ];
     let differ = differing(&cases);
     assert!(differ.is_empty(), "{}", differ.join("\n"));
@@ -258,6 +283,15 @@ fn a_frame_has_its_own_rules_and_import_map() {
         (format!("{bad}{}", frame(&good)), "  | /v.js "),
         (format!("{refuse}{STATIC}{}", frame(STATIC)), "  | /v.js static ran"),
         (format!("{STATIC}{}", frame(&format!("{refuse}{STATIC}"))), "/v.js static ran |  "),
+        (frame(&bad.replace("/v.js", "\"&nbsp;/v.js\"")), "  |  "),
+        (frame(&(bad.replace("/v.js", "\" /v.js \"") + STATIC)), "  |  "),
+        // The page's script puts the element into the frame.
+        (
+            STATIC.to_string()
+                + &frame("<p>x")
+                    .replace("}, 50)", &format!("setTimeout(function () {{ var document = f.contentDocument; {} }}, 200); }}, 50)", insert(JS_SHA256))),
+            "/v.js static ran,inserted error |  ",
+        ),
     ];
     let differ = differing(&cases);
     assert!(differ.is_empty(), "{}", differ.join("\n"));

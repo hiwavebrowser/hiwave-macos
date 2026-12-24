@@ -109,7 +109,7 @@ pub(crate) struct HostModuleLoader {
     /// The `integrity` attribute of the first element that named each URL, per realm (`None`: it had none).
     elements: RefCell<HashMap<String, Vec<(Realm, Option<String>)>>>,
     /// The `src` URLs of inserted module scripts ([`ELEMENT_SRC`]).
-    sources: RefCell<Vec<(Realm, String)>>,
+    sources: RefCell<HashMap<String, Vec<(Realm, ())>>>,
     /// Why a URL has no module in a realm. It stays so, as in Chrome 148: the URL is not fetched again.
     failed: RefCell<HashMap<String, Vec<(Realm, String)>>>,
 }
@@ -144,7 +144,7 @@ impl HostModuleLoader {
 
     /// Whether an inserted element of `realm`'s document has the `src` `url`.
     fn is_source(&self, realm: &Realm, url: &str) -> bool {
-        self.sources.borrow().iter().any(|(r, u)| r == realm && u == url)
+        self.sources.borrow().get(url).is_some_and(|list| of_realm(list, realm).is_some())
     }
 
     fn resolve(&self, realm: &Realm, specifier: &str, referrer: Option<&str>) -> Result<Url, String> {
@@ -191,8 +191,8 @@ impl HostModuleLoader {
         forget(&self.modules, realm);
         forget(&self.elements, realm);
         forget(&self.failed, realm);
+        forget(&self.sources, realm);
         self.import_maps.borrow_mut().retain(|(r, _)| r != realm);
-        self.sources.borrow_mut().retain(|(r, _)| r != realm);
         self.asked.borrow_mut().retain(|_, list| {
             list.retain(|r| r != realm);
             !list.is_empty()
@@ -333,7 +333,7 @@ pub enum ModuleState {
 /// A module's source as the host fetched it.
 #[derive(Debug, Clone)]
 pub struct FetchedModule {
-    /// Where it was finally served from, after redirects: its identity.
+    /// Where it was finally served from, after redirects: what its imports resolve against.
     pub final_url: String,
     pub source: String,
 }
@@ -432,6 +432,12 @@ impl JsRuntime {
     /// module is never evaluated twice in one realm. Another realm (a frame's
     /// document) that starts the same URL gets its own module.
     pub fn begin_module(&mut self, url: &str, source: &str) -> Result<ModuleHandle, String> {
+        self.begin_module_served(url, url, source)
+    }
+
+    /// [`Self::begin_module`] for a module asked for as `url` whose redirects ended at `served`: its imports and
+    /// `import.meta.url` are of `served`, and it is the module of `url` alone, as in Chrome 148.
+    pub fn begin_module_served(&mut self, url: &str, served: &str, source: &str) -> Result<ModuleHandle, String> {
         let handle = ModuleHandle(url.to_string(), self.current_realm.0);
         if self.modules.entries.contains_key(&handle.key()) {
             return Ok(handle);
@@ -441,16 +447,16 @@ impl JsRuntime {
         let module = match existing {
             Some(module) => module,
             None => {
-                self.diag.know_path(url);
-                self.sources.remember(url, source);
-                let path = Path::new(url);
+                self.diag.know_path(served);
+                self.sources.remember(served, source);
+                let path = Path::new(served);
                 // Compiled carrying what was registered for it.
-                let _detail = boa_engine::vm::ErrorDetailScope::enter(self.page_detail(url));
+                let _detail = boa_engine::vm::ErrorDetailScope::enter(self.page_detail(served));
                 let parsed = Module::parse(Source::from_bytes(source).with_path(path), None, &mut self.context);
                 match parsed {
                     Ok(module) => module,
                     Err(e) => {
-                        self.report_error_of(url, &e);
+                        self.report_error_of(served, &e);
                         return Err(describe(&e, &mut self.context));
                     }
                 }
@@ -514,8 +520,9 @@ impl JsRuntime {
                 let realm = context.realm();
                 loader.named_by_element(realm, &url, text(1));
                 let mut sources = loader.sources.borrow_mut();
-                if !sources.iter().any(|(r, u)| r == realm && *u == url) {
-                    sources.push((realm.clone(), url.clone()));
+                let list = sources.entry(url.clone()).or_default();
+                if of_realm(list, realm).is_none() {
+                    list.push((realm.clone(), ()));
                 }
                 Ok(boa_engine::JsString::from(format!("{ELEMENT_SRC}{url}")).into())
             })
@@ -538,12 +545,8 @@ impl JsRuntime {
         let wanted: WantedModule = requested.into();
         let requested = wanted.url.as_str();
         let loader = self.modules.loader.clone();
-        let final_url = outcome.as_ref().ok().map(|fetched| fetched.final_url.clone());
-        // What this answer is for: imports of the asked-for URL and, after a
-        // redirect, imports of the URL it was finally served from.
-        let answers = |w: &Waiter| {
-            w.integrity == wanted.integrity && (w.url == requested || final_url.as_deref() == Some(w.url.as_str()))
-        };
+        // Not imports of the URL its redirects ended at: that is another module.
+        let answers = |w: &Waiter| w.integrity == wanted.integrity && w.url == requested;
         if let Ok(fetched) = &outcome {
             self.diag.know_path(&fetched.final_url);
             self.sources.remember(&fetched.final_url, &fetched.source);
@@ -599,32 +602,23 @@ impl JsRuntime {
     /// source parsed now in that realm. Both the asked-for URL and the final
     /// one name it in that realm's map.
     fn module_in(&mut self, realm: &Realm, wanted: &WantedModule, fetched: &FetchedModule) -> Result<Module, String> {
-        let loader = self.modules.loader.clone();
-        // A redirect's final URL names it too, unless the document has another integrity rule for that URL.
-        let same_rule = fetched.final_url == wanted.url
-            || loader.integrity_of(realm, &fetched.final_url) == wanted.integrity;
-        let module = match loader.known(realm, &fetched.final_url).filter(|_| same_rule) {
-            Some(module) => module,
-            None => {
-                let Some(index) = self.realms.iter().position(|r| r.as_ref() == Some(realm)) else {
-                    return Err("the realm was dropped".to_string());
-                };
-                let outer = self.enter_realm(crate::RealmId(index));
-                let parsed = {
-                    let path = Path::new(fetched.final_url.as_str());
-                    let _detail = boa_engine::vm::ErrorDetailScope::enter(self.page_detail(&fetched.final_url));
-                    Module::parse(Source::from_bytes(fetched.source.as_str()).with_path(path), None, &mut self.context)
-                        .map_err(|e| describe(&e, &mut self.context))
-                };
-                self.enter_realm(outer);
-                let module = parsed?;
-                if same_rule {
-                    loader.keep(realm, &fetched.final_url, module.clone());
-                }
-                module
-            }
+        // A tag may have started it since it was asked for.
+        if let Some(module) = self.modules.loader.known(realm, &wanted.url) {
+            return Ok(module);
+        }
+        let Some(index) = self.realms.iter().position(|r| r.as_ref() == Some(realm)) else {
+            return Err("the realm was dropped".to_string());
         };
-        loader.keep(realm, &wanted.url, module.clone());
+        let outer = self.enter_realm(crate::RealmId(index));
+        let parsed = {
+            let path = Path::new(fetched.final_url.as_str());
+            let _detail = boa_engine::vm::ErrorDetailScope::enter(self.page_detail(&fetched.final_url));
+            Module::parse(Source::from_bytes(fetched.source.as_str()).with_path(path), None, &mut self.context)
+                .map_err(|e| describe(&e, &mut self.context))
+        };
+        self.enter_realm(outer);
+        let module = parsed?;
+        self.modules.loader.keep(realm, &wanted.url, module.clone());
         Ok(module)
     }
 

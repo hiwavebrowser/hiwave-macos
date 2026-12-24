@@ -5072,7 +5072,12 @@ impl DomBindings {
 
     /// Parse and start a module (see `JsRuntime::begin_module`).
     pub fn begin_module(&self, url: &str, source: &str) -> Result<rustkit_js::ModuleHandle, String> {
-        self.runtime.borrow_mut().begin_module(url, source)
+        self.begin_module_served(url, url, source)
+    }
+
+    /// Parse and start the module asked for as `url` and served from `served` (`JsRuntime::begin_module_served`).
+    pub fn begin_module_served(&self, url: &str, served: &str, source: &str) -> Result<rustkit_js::ModuleHandle, String> {
+        self.runtime.borrow_mut().begin_module_served(url, served, source)
     }
 
     /// The modules a graph has asked for since the last call.

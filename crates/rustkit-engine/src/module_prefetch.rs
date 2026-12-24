@@ -84,23 +84,28 @@ impl ModulePrefetch {
 #[derive(Default)]
 pub(crate) struct ModuleRules {
     pub(crate) map: rustkit_js::ImportMap,
-    elements: Vec<(String, Option<String>)>,
+    elements: HashMap<String, Option<String>>,
 }
 
 impl ModuleRules {
-    pub(crate) fn new(map: rustkit_js::ImportMap, elements: Vec<(String, Option<String>)>) -> Self {
+    /// `named`: every URL an element names, with its attribute, in document order.
+    pub(crate) fn new(map: rustkit_js::ImportMap, named: Vec<(String, Option<String>)>) -> Self {
+        let mut elements = HashMap::new();
+        for (url, integrity) in named {
+            elements.entry(url).or_insert(integrity);
+        }
         Self { map, elements }
     }
 
-    /// The URLs elements name, each with its attribute, in document order.
-    pub(crate) fn elements(&self) -> &[(String, Option<String>)] {
+    /// The URLs elements name, each with the attribute that counts.
+    pub(crate) fn elements(&self) -> &HashMap<String, Option<String>> {
         &self.elements
     }
 
     /// The integrity metadata the module at `url` must meet.
     pub(crate) fn integrity(&self, url: &str) -> Option<String> {
-        let first = self.elements.iter().find(|(named, _)| named == url).and_then(|(_, integrity)| integrity.clone());
-        first.or_else(|| self.map.integrity(url).map(str::to_string))
+        let element = self.elements.get(url).cloned().flatten();
+        element.or_else(|| self.map.integrity(url).map(str::to_string))
     }
 }
 
@@ -114,11 +119,13 @@ pub(crate) fn named_module(element: &rustkit_dom::Node, base: &Url) -> Option<(S
     } else if tag.eq_ignore_ascii_case("link") {
         let preload = element.get_attribute("rel")?.split_ascii_whitespace().any(|r| r.eq_ignore_ascii_case("modulepreload"));
         // One for another medium is not loaded.
-        element.get_attribute("href").filter(|_| preload && element.get_attribute("media").is_none())
+        let every_medium = |media: &str| ["", "all", "screen"].iter().any(|m| media.trim().eq_ignore_ascii_case(m));
+        element.get_attribute("href").filter(|_| preload && element.get_attribute("media").is_none_or(every_medium))
     } else {
         None
     }?;
-    let url = base.join(named.trim()).ok()?.to_string();
+    // The parser takes the spaces round it off, as for the element's own load.
+    let url = base.join(named).ok()?.to_string();
     Some((url, element.get_attribute("integrity").map(str::to_string)))
 }
 
