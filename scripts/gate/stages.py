@@ -328,7 +328,7 @@ def suite(name, args, secs):
 
 def stage_scripts(ctx) -> bool:
     ok = True
-    for name, argv in (("pscripts", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "scripts/tests"]),
+    for name, argv in (("pscripts", [sys.executable, str(Path(__file__).with_name("script_tests.py")), "scripts/tests"]),   # its files side by side
                        ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"]),
                        ("sitepy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/site_ab/tests"])):
         rc = ctx.sh(name, argv, timeout_s=1800)
@@ -382,6 +382,16 @@ def offload_count(ctx, key: str):
     return None
 
 
+def count_line(ctx, what: str, n: int, floor: str, want: int, logs) -> bool:
+    """One suite's count against its floor. A suite that failed is not counted: its number says nothing about lost tests."""
+    failed = [l for l in logs if flaky.suite_failed(ctx, l)]
+    if failed:
+        ctx.note("count %s: NOT COUNTED, %s failed (floor %s)" % (what, " and ".join(failed), floor))
+        return False
+    ctx.note("count %s: %d (floor %s)%s" % (what, n, floor, "" if n >= want else "  <-- BELOW THE FLOOR"))
+    return n >= want
+
+
 def stage_counts(ctx) -> bool:
     ok = True
     floors = dict(ctx.batch.floors)
@@ -393,20 +403,19 @@ def stage_counts(ctx) -> bool:
         n = sum(flaky.count_passed(ctx, l) for l in ("headless", "r1"))
         el, em = floors.pop("engine_linux", 0), floors.pop("engine_mac", 0)
         want, what = (floors.pop("engine"), "engine") if "engine" in floors else (el + em, "engine_linux + engine_mac")
-        ctx.note("count engine (fallback, full Mac suites): %d (floor %s = %d)%s"
-                 % (n, what, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
-        ok = ok and n >= want
+        ok = count_line(ctx, "engine (fallback, full Mac suites)", n, "%s = %d" % (what, want), want, ("headless", "r1")) and ok
     elif offload and "engine" in floors:
         ctx.note("count engine: the Linux verdict was used; the full-Mac `engine` floor %d is not checked" % floors.pop("engine"))
     for key, floor in floors.items():
+        logs = ()
         if key == "scripts":  # pytest scripts/tests, not a cargo suite
             n = parse.pytest_summary(ctx.logtext("pscripts"))[0]
         elif key in ("engine_linux", "engine_mac"):
             n = offload_count(ctx, key)
         else:
-            n = sum(flaky.count_passed(ctx, l) for l in FLOOR_LOGS.get(key, (key,)))
-        ctx.note("count %s: %d (floor %d)%s" % (key, n, floor, "" if n >= floor else "  <-- BELOW THE FLOOR"))
-        ok = ok and n >= floor
+            logs = FLOOR_LOGS.get(key, (key,))
+            n = sum(flaky.count_passed(ctx, l) for l in logs)
+        ok = count_line(ctx, key, n, str(floor), floor, logs) and ok
     return ok
 
 

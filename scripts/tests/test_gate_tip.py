@@ -47,6 +47,17 @@ class Config(unittest.TestCase):
         self.assertEqual([n for n in night if n not in day], ["campaign", "board"])
 
 
+def setUpModule():
+    """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
+    global quiet
+    quiet = mock.patch.object(runner, "load1", lambda: 0.0)
+    quiet.start()
+
+
+def tearDownModule():
+    quiet.stop()
+
+
 class KeepGoing(unittest.TestCase):
     def run_stages(self, d, keep_going):
         b = batch()
@@ -404,15 +415,15 @@ class Stopped(unittest.TestCase):
         import time
         with tempfile.TemporaryDirectory() as d:
             pids = Path(d) / "pids"
-            child = "import os,subprocess,time;p=subprocess.Popen(['sleep','60']);open(%r,'w').write('%%d %%d'%%(os.getpid(),p.pid));time.sleep(60)" % str(pids)
+            child = "import os,subprocess,time;p=subprocess.Popen(['sleep','300']);open(%r,'w').write('%%d %%d'%%(os.getpid(),p.pid));time.sleep(300)" % str(pids)
             job = subprocess.Popen([sys.executable, "-c", "import sys;sys.path.insert(0,%r);import tip;tip.run_gate([sys.executable,'-c',%r])" % (str(GATE), child)])
-            end = time.time() + 20
+            end = time.time() + 60
             while not (pids.exists() and pids.read_text()) and time.time() < end:
                 time.sleep(0.1)
             job.send_signal(signal.SIGTERM)
-            self.assertEqual(job.wait(20), 143)
+            self.assertEqual(job.wait(60), 143)
             for pid in map(int, pids.read_text().split()):
-                for _ in range(50):
+                for _ in range(600):
                     try:
                         os.kill(pid, 0)
                         time.sleep(0.1)
@@ -433,19 +444,21 @@ class Stopped(unittest.TestCase):
                     log, pid = Path(d) / "log", Path(d) / "pid"
                     work = ('#!/bin/bash\necho %s >> "' + str(log) + '"\n[ %s = ' + slow + ' ] || exit 0\n'
                             'trap \'kill $C; sleep 0.5; echo stopped >> "' + str(log) + '"; exit 143\' TERM\n'
-                            'sleep 60 & C=$!; echo $C > "' + str(pid) + '.new"; mv "' + str(pid) + '.new" "' + str(pid) + '"; wait\n')
+                            'sleep 300 & C=$!; echo $C > "' + str(pid) + '.new"; mv "' + str(pid) + '.new" "' + str(pid) + '"; wait\n')
                     bins = Path(d) / ".venvs/gate/bin"
                     bins.mkdir(parents=True)
                     for f, n in ((bins / "python", "gate"), (Path(d) / "periodic.sh", "gate"), (Path(d) / "QUEUE", "after")):
                         f.write_text(work % (n, n))
                         f.chmod(0o755)
-                    p = subprocess.Popen(["bash", "-c", job], env={**os.environ, "HOME": d}, cwd=d, start_new_session=True)
-                    end = time.time() + 10
+                    # a lane job is started in the background, so SIGINT is ignored there, and a shell cannot trap what it inherits ignored
+                    p = subprocess.Popen(["bash", "-c", job], env={**os.environ, "HOME": d}, cwd=d, start_new_session=True,
+                                         preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)])
+                    end = time.time() + 60
                     while not pid.exists() and time.time() < end:
                         time.sleep(0.05)
                     child = int(pid.read_text())
                     p.send_signal(sig)   # to the shell alone
-                    self.assertEqual(p.wait(10), 143)
+                    self.assertEqual(p.wait(50), 143)   # its step would go on for 300 s
                     self.assertEqual(log.read_text().split(), (["gate"] if slow == "gate" else ["gate", "after"]) + ["stopped"])
                     with self.assertRaises(ProcessLookupError):
                         os.kill(child, 0)

@@ -379,6 +379,7 @@ class RemoteSuites(unittest.TestCase):
         # A failure is not hidden behind a suite that has no result.
         self.assertEqual(self.judged({js: log((HEAD, ["a"]), job=js, crate=js)}, both), "RED rustkit-css: no result; rustkit-js: 1 failed")
 
+    @mock.patch.object(rs, "not_judged", dict)  # these logs have none of the listed tests
     def test_a_suite_in_parts_is_one_suite_and_every_listed_test_ran_in_one_of_them(self):
         engine = "rustkit-engine"
 
@@ -415,6 +416,7 @@ class RemoteSuites(unittest.TestCase):
                 self.assertIn("SIGSEGV", text)
         self.assertEqual(self.run_main(["--attach", RUN], {engine + ".1of2": part(1)}, jobs=("linux-1", "linux-2"))[0], 2)
 
+    @mock.patch.object(rs, "not_judged", dict)
     def test_a_test_that_skipped_itself_is_no_pass(self):
         crate = "rustkit-renderer"
         no_gpu, other = "SKIP: no GPU adapter", "SKIP: no cached EasyList/EasyPrivacy on this machine"
@@ -470,9 +472,10 @@ class RemoteSuites(unittest.TestCase):
         crate = "rustkit-layout"
         listed = sorted(rs.not_judged()[crate])[:2]
         jobs = rs.plan([crate])["linux"]
-        self.assertEqual(self.judged({crate: log((HEAD, listed), job=crate, crate=crate)}, jobs), "green " + crate)
+        self.assertEqual(self.judged({crate: log((HEAD, listed), job=crate, crate=crate)}, jobs),
+                         "green rustkit-layout (2 known Linux failures not judged, 13 listed tests did not run)")
         self.assertEqual(self.judged({crate: log((HEAD, listed + ["mine"]), job=crate, crate=crate)}, jobs),
-                         "RED rustkit-layout: 1 failed")
+                         "RED rustkit-layout: 1 failed; 2 known Linux failures not judged, 13 listed tests did not run")
         jobs = rs.plan([crate + ":mine"])["linux"]
         job = jobs[0]["suites"][0]["id"]
         one = lambda *c, ran=("mine",): {job: log(*c, job=job, crate=crate, filters="mine", ran=ran)}  # noqa: E731
@@ -501,6 +504,27 @@ class RemoteSuites(unittest.TestCase):
             body = logs[css]
             self.assertEqual(self.run_main(["b", css], {css: body[:body.index(cut)]})[0], 2)
             self.assertEqual(self.posted, said)
+
+    def test_a_verdict_says_how_many_listed_tests_failed_or_did_not_run(self):
+        crate, a, b = "rustkit-layout", "m::a", "m::b"
+        whole = log((HEAD, [a, b]), job=crate, crate=crate)
+        ignored = whole.replace("test m::b ... FAILED", "test m::b ... ignored, why").replace("2 failed; 0 ignored", "1 failed; 1 ignored")
+        itself = log((HEAD, [a]), job=crate, crate=crate, ran=("t", b)).replace("##RS test", "##RS skipped m::b no font\n##RS test")
+        one, none = "1 known Linux failure not judged", "1 listed test did not run"
+        for what, text, said in (
+                ("both failed", whole, "green; 2 known Linux failures not judged"),
+                ("one passed", log((HEAD, [a]), job=crate, crate=crate, ran=("t", b)), "green; " + one),
+                ("both passed", log((HEAD, []), job=crate, crate=crate, ran=("t", a, b)), "green"),
+                ("one is not there", log((HEAD, [a]), job=crate, crate=crate), "green; %s, %s" % (one, none)),
+                ("one is ignored", ignored, "green; %s, %s" % (one, none)),
+                ("one skipped itself", itself, "green; %s, %s" % (one, none)),
+                ("neither is there", log((HEAD, []), job=crate, crate=crate), "green; 2 listed tests did not run"),
+                ("another failed too", log((HEAD, [a, b, "c"]), job=crate, crate=crate), "1 failed; 2 known Linux failures not judged"),
+                ("only what the filter asks for", log((HEAD, []), job=crate, crate=crate, filters="t"), "green"),
+                ("macOS has no list", log((HEAD, []), job=crate, crate=crate, system="macOS"), "green")):
+            with mock.patch.object(rs, "not_judged", lambda: {crate: {a: True, b: False}}):
+                self.run_main(["b", crate], {crate: text})
+            self.assertEqual([d for _, d in self.posted.values()], [said], what)
 
     def test_a_status_names_the_tests_and_the_system(self):
         name = lambda f="", system="Linux": rs.status_name(log((HEAD, []), filters=f, system=system))  # noqa: E731

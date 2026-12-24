@@ -349,6 +349,27 @@ class Poll(unittest.TestCase):
                 self.assertIn("held by hand for 6.1 h (limit 6)", " ".join(said))
                 held.unlink()
 
+    def test_a_held_job_let_go_during_the_poll_is_not_lost(self):
+        sp.limits.get = lambda key: 10 ** 9
+        got, q = self.posted(), self.tmp / "q"
+        (q / "done").mkdir()
+        job = sp.job_name(11, A)
+        (q / "done" / (job + ".log")).write_text("x\n")
+        self.statuses[A] = [{"context": sp.CONTEXT, "state": "pending", "description": "queued on aftermath", "updated_at": "2026-12-21T08:00:00Z"}]
+        now = sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0))
+        prs = [{"number": 11, "sha": A}]
+        look = lambda: sp.sweep(prs, {A: self.statuses[A][0]}, q, set(), {}, False, False, now, self.gh)   # the snapshot saw no job
+        for place, pid, lost in (("lanes", None, False), ("lanes/running", os.getpid(), False), ("lanes/running", 2 ** 22 + 1, True)):
+            with self.subTest(place=place, pid=pid):
+                got.clear()
+                f = q / place / (job + ".cmd")
+                f.write_text("")
+                if pid:
+                    f.with_suffix(".pid").write_text("1 %d" % pid)
+                look()
+                self.assertEqual([s for _, s, _ in got], ["error"] if lost else [])
+                f.unlink()
+
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
         sp.limits.get = lambda key: 10 ** 9
         got = self.posted()

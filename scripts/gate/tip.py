@@ -47,14 +47,18 @@ DAY_SKIP = ("campaign", "board")   # they caught nothing in four weeks: once a n
 FRONT = 946702800          # 2000-01-01: the date that puts a job at the front of the serial queue
 # A step runs in a process group of its own, and a stop of the job (its shell's pid) goes to that group: a shell alone would end
 # at once and leave the gate and its builds running, with the lanes open again. The next step does not start then.
-STEP = """S=""; stopped=""
-trap 'stopped=143; [ -z "$S" ] || kill -TERM -- "-$S" 2>/dev/null' TERM INT HUP
-step() {
-  local rc; [ -z "$stopped" ] || return 143
+STEP = """stopped=""
+trap 'stopped=143' TERM INT HUP
+step() {   # look once a second, never one long `wait`: a signal that comes just before `wait` sleeps is seen only when it ends
+  local S rc told="" t0=$SECONDS
+  [ -z "$stopped" ] || return 143
   set -m; "$@" & S=$!; set +m
-  [ -z "$stopped" ] || kill -TERM -- "-$S" 2>/dev/null   # told to stop just before S was known
-  while wait "$S"; rc=$?; kill -0 "$S" 2>/dev/null; do :; done   # a signal ends the wait, not the step
-  S=""; return "$rc"
+  while kill -0 "$S" 2>/dev/null; do
+    # not in its first second: a process that is only being started can lose the signal
+    if [ -n "$stopped" ] && [ -z "$told" ] && [ $((SECONDS - t0)) -ge 2 ]; then kill -TERM -- "-$S" 2>/dev/null; told=1; fi
+    sleep 1 & wait $!
+  done
+  wait "$S"; rc=$?; return "$rc"
 }
 """
 JOB = """#!/bin/bash
@@ -252,7 +256,7 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
             lines.append("- %s%s" % (t, "" if t not in solo.get(name, {}) else
                                      " (passes alone)" if solo[name][t] else " (fails alone too)"))
         lines += ["- " + l.strip()[:300] for l in times.splitlines()
-                  if re.search(r"\bRED %s\b.*mover|\bRED (rw\d|A/B|window tests)|BELOW THE FLOOR|HELD" % re.escape(name), l)
+                  if re.search(r"\bRED %s\b.*mover|\bRED (rw\d|A/B|window tests)|BELOW THE FLOOR|NOT COUNTED|HELD" % re.escape(name), l)
                   and (name in l or name in ("ab", "realwindow", "counts"))]
         if name in crates:
             got = landings(wt, info["base"], info["head"], ["crates/" + crates[name]])
