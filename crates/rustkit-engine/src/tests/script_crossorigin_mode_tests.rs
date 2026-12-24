@@ -269,3 +269,63 @@ fn a_redirected_crossorigin_script_keeps_its_origin_and_is_checked_on_every_hop(
     assert!(!l.ran.contains("redir-bare"), "ran: {}", l.ran);
     assert!(l.element_errors.contains("/redir-bare.js"), "element errors: {}", l.element_errors);
 }
+
+/// `page` loaded at [`PAGE`] and given 500 ms of live turns.
+fn settled(page: &str) -> (Engine, EngineViewId) {
+    let port = serve(page.to_string(), Default::default());
+    let mut engine = Engine::new(EngineConfig {
+        replay_proxy: Some(Url::parse(&format!("http://127.0.0.1:{port}")).unwrap()),
+        ..EngineConfig::default()
+    })
+    .expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(PAGE).unwrap())).expect("loads");
+    for _ in 0..20 {
+        rt.block_on(engine.pump_live(view, 25));
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    (engine, view)
+}
+
+/// A `data:` script with `crossorigin` runs: a data: URL is no server that could answer the CORS check
+/// (Fetch, scheme fetch). instagram.com ships its loader stubs this way. Chrome for Testing 148.0.7778.216 on
+/// the same tags (docs/diagnostics/2026-12-21/data-script-crossorigin.json): both run, `load` fires, and
+/// what they throw is reported in full.
+#[test]
+fn a_crossorigin_data_script_runs() {
+    let page = r#"<!doctype html><script>
+window.log = []; window.onerror = function (msg) { window.log.push(String(msg)); };</script>
+<script crossorigin="anonymous" onload="log.push('load parser')" onerror="log.push('error parser')" src="data:application/x-javascript; charset=utf-8;base64,bG9nLnB1c2goJ3JhbiBwYXJzZXInKTsgdGhyb3cgbmV3IEVycm9yKCd0aHJvd24gaW4gcGFyc2VyJyk7"></script>
+<script>var s = document.createElement('script'); s.crossOrigin = 'anonymous';
+s.onload = function () { log.push('load inserted'); }; s.onerror = function () { log.push('error inserted'); };
+s.src = "data:text/javascript,log.push('ran inserted')"; document.head.appendChild(s);</script>"#;
+    let (mut engine, view) = settled(page);
+    let log = engine.execute_script(view, "log.join('; ')").unwrap();
+    // Chrome also fires `load` at the parser's script; no parser classic script has that here yet.
+    for part in ["ran parser; Uncaught Error: thrown in parser", "ran inserted; load inserted"] {
+        assert!(log.contains(part), "{log}");
+    }
+}
+
+/// What differs from Chrome, whatever `crossorigin` says: blob: URLs do not reach the module loader.
+/// One that starts to match fails the test, so the list cannot go stale.
+const GAPS: &[&str] = &["import blob"];
+
+/// data: and blob: URLs as scripts, sheets, images, fonts, fetch(), XHR and import(), each with every
+/// `crossorigin`: what Chrome 148 makes of them (docs/diagnostics/2026-12-21/data_blob_crossorigin_cft148.json).
+#[test]
+fn data_and_blob_urls_load_with_crossorigin_as_in_chrome() {
+    let (mut engine, view) = settled(include_str!("../../../../docs/diagnostics/2026-12-21/data_blob_crossorigin.html"));
+    let chrome: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-21/data_blob_crossorigin_cft148.json")).unwrap();
+    let mut differ = Vec::new();
+    for (name, want) in chrome["result"].as_object().unwrap() {
+        let got = engine.execute_script(view, &format!("result[{name:?}] || 'nothing'")).unwrap();
+        let got = got.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&got).to_string();
+        if (Some(got.as_str()) == want.as_str()) == GAPS.contains(&name.as_str()) {
+            differ.push(format!("{name}: got {got:?}, Chrome {want}"));
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}

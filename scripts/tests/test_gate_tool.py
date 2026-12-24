@@ -5,6 +5,8 @@ preflight, without cargo or a browser.
 Pure Python standard library only (script-guards CI lane).
 Run: python3 scripts/tests/test_gate_tool.py
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -12,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -57,7 +60,7 @@ class Config(unittest.TestCase):
         light = cfg()
         self.assertEqual(light.tier, "light")
         names = [n for n, _, _ in stages.stages(light)]
-        self.assertIn("campaign", names)
+        self.assertIn("counts", names)
         for full in ("board", "ab", "anim", "wpt", "test262", "realwindow"):
             self.assertNotIn(full, names)
         self.assertEqual(cfg(member_tier="full").tier, "full")
@@ -154,6 +157,46 @@ class ScriptsStage(unittest.TestCase):
         self.assertTrue(stages.stage_scripts(ctx))
         self.assertIn("tools/site_ab/tests", [a[-1] for a in ctx.argvs])
 
+    def script_tests(self, files, **kw):
+        """(exit code, output) of script_tests.py over these files."""
+        import script_tests
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            for name, text in files.items():
+                (Path(d) / name).write_text(text)
+            with contextlib.chdir(d), mock.patch.object(script_tests, "run", kw.get("run", script_tests.run)):
+                rc = script_tests.main(["."])
+        return rc, out.getvalue()
+
+    def test_the_script_tests_run_file_by_file_and_end_in_one_summary_line(self):
+        files = {"test_a.py": "def test_1(): pass\ndef test_2(): pass\n", "test_c.py": "import pytest\ndef test_4(): pytest.skip('no node here')\n",
+                 "test_b.py": "import unittest\nclass T(unittest.TestCase):\n    def test_3(self): pass\n"}
+        rc, out = self.script_tests(files)
+        self.assertEqual((rc, parse.pytest_summary(out)), (0, (3, 0)), out)
+        self.assertRegex(out.splitlines()[-1], r"^3 passed, 1 skipped in [\d.]+s$")
+        self.assertIn("no node here", out)   # why each one was skipped
+        self.assertRegex(out, r"(?m)^\S*test_a\.py +starts$")
+        self.assertNotIn("no test listed", out)
+        self.assertRegex(self.script_tests({**files, "test_e.py": "print('a script, no tests')\n"})[1], r"(?m)^no test listed in: \S*test_e\.py$")
+        rc, out = self.script_tests({**files, "test_d.py": "def test_5(): assert 1 == 2\n"})
+        self.assertEqual((rc, parse.pytest_summary(out)), (1, (3, 1)), out)
+        self.assertIn("assert 1 == 2", out)
+        self.assertRegex(out, r"(?m)^RED \S*test_d\.py: rc 1\n  FAILED \S*test_d\.py::test_5 - assert 1 == 2$")
+
+    def test_a_script_test_that_no_part_ran_is_red(self):
+        import script_tests
+        real = script_tests.run
+
+        def run(argv):   # pytest says green, but one test of test_a.py is gone
+            rc, text, secs = real(argv + (["--deselect", argv[-1] + "::test_2"] if argv[-1].endswith("test_a.py") else []))
+            return rc, text, secs
+        rc, out = self.script_tests({"test_a.py": "def test_1(): pass\ndef test_2(): pass\n", "test_b.py": "def test_3(): pass\n"}, run=run)
+        self.assertEqual(rc, 1)
+        self.assertIn("test_a.py: 1 tests ran or were skipped, the list has 2", out)
+        self.assertEqual(parse.pytest_summary(out), (2, 1))
+        rc, out = self.script_tests({"test_a.py": "def test_1(): pass\n", "test_b.py": "import no_such_module_here\n"})
+        self.assertEqual(rc, 1)
+        self.assertIn("could not be listed", out)
+
     def test_ci_runs_the_site_ab_tests_with_numpy_required(self):
         wf = (GATE.parents[1] / ".github/workflows/parity.yml").read_text(encoding="utf-8")
         self.assertIn("SITE_AB_REQUIRE_NUMPY=1", wf)
@@ -220,6 +263,28 @@ class Readers(unittest.TestCase):
         logs = {"pscripts": "..\n===== 678 passed, 3 skipped in 40.1s =====", "net": "test result: ok. 113 passed; 0 failed; 0 ignored"}
         self.assertTrue(stages.stage_counts(Ctx(logs, {"scripts": 678, "net": 113})))
         self.assertFalse(stages.stage_counts(Ctx(logs, {"scripts": 679})))
+
+    def test_a_suite_that_failed_is_not_counted_and_not_called_below_its_floor(self):
+        # tip run 26122402: one of 3918 engine tests failed and the line read "count engine: 5 (floor 3801)"
+        with tempfile.TemporaryDirectory() as d:
+            class Ctx:
+                batch, dir, notes = cfg(), Path(d), []
+                logs = {"headless": "test result: FAILED. 3917 passed; 1 failed; 68 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `--lib`",
+                        "r1": "test result: ok. 5 passed; 0 failed; 0 ignored", "net": "error: could not compile `rustkit-net` (lib test)"}
+                def logtext(self, name):
+                    return self.logs.get(name, "")
+                def note(self, msg):
+                    self.notes.append(msg)
+            ctx = Ctx()
+            ctx.batch.floors = {"engine": 3801, "net": 100, "css": 1}
+            self.assertFalse(stages.stage_counts(ctx))
+            self.assertEqual(ctx.notes, ["count engine: NOT COUNTED, headless failed (floor 3801)", "count net: NOT COUNTED, net failed (floor 100)",
+                                         "count css: 0 (floor 1)  <-- BELOW THE FLOOR"])
+            (ctx.dir / "logs").mkdir()
+            (ctx.dir / "logs/headless.flaky.json").write_text('{"recovered": ["a::b"]}')   # its one failure passed on the rerun
+            ctx.batch.floors, ctx.notes = {"engine": 3801}, []
+            self.assertTrue(stages.stage_counts(ctx))
+            self.assertEqual(ctx.notes, ["count engine: 3923 (floor 3801)"])
 
     def test_an_ab_mover_needs_both_arms_stable_and_all_four_pairs_apart(self):
         t = ("netflix      within A 0.00%  within B 0.00%  across 0.31% 0.31% 0.31% 0.31%  failed: 0\n"
@@ -728,6 +793,15 @@ class Batch150Nits(unittest.TestCase):
             self.assertTrue(first.startswith("t262 repo "), r.stdout)
             self.assertEqual(Path(first.split()[2]).resolve(), Path(d).resolve())   # the cwd checkout, not the tool's
             self.assertIn("no test files", r.stdout)
+
+    def test_a_test262_gain_is_not_called_a_new_failure(self):
+        out = "head vs expectations.txt (9 listed): not passing and not listed %d; listed but passing %d\nT262 RED: new failures standing %d"
+        gain = stages.t262_reason(out % (0, 1, 0))
+        self.assertIn("passes now", gain)
+        self.assertNotIn("new failure", gain)
+        self.assertEqual(stages.t262_reason(out % (0, 0, 2)), "a new failure stands after reruns")
+        self.assertIn("not in expectations.txt", stages.t262_reason(out % (3, 0, 0)))
+        self.assertIn("did not finish", stages.t262_reason("Traceback"))
 
     def test_the_linux_wait_is_its_own_column(self):
         with tempfile.TemporaryDirectory() as d:

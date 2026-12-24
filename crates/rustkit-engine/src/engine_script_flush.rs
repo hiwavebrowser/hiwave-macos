@@ -6,16 +6,38 @@ impl Engine {
     /// tab in one view, names the tab before it loads that tab's page, so two
     /// tabs on one origin keep their own areas and a tab shown again finds
     /// its own. With a view per tab (MULTI-VIEW-TABS) the view's own tab
-    /// serves and the app need not call this.
-    pub fn set_storage_tab(&mut self, id: EngineViewId, app_tab: u64) {
+    /// serves and the app need not call this. Whether the view showed
+    /// another tab until now.
+    pub fn set_storage_tab(&mut self, id: EngineViewId, app_tab: u64) -> bool {
+        let Some(view) = self.views.get_mut(&id) else {
+            return false;
+        };
+        if view.app_storage_tab == Some(app_tab) {
+            return false;
+        }
+        web_storage::hide(view.storage_key());
+        view.app_storage_tab.replace(app_tab).is_some()
+    }
+
+    /// Drop the view's document, as before its first load: the view goes to
+    /// another tab, whose page is not here yet.
+    pub(crate) fn empty_view(&mut self, id: EngineViewId) {
         let Some(view) = self.views.get_mut(&id) else {
             return;
         };
-        if view.app_storage_tab == Some(app_tab) {
+        if view.document.is_none() {
             return;
         }
-        web_storage::hide(view.storage_key());
-        view.app_storage_tab = Some(app_tab);
+        view.reset_for_new_document();
+        view.document = None;
+        view.bindings = None;
+        view.url = None;
+        view.title = None;
+        view.header_referrer_policy = None;
+        view.http_status = None;
+        view.layout = None;
+        view.display_list = None;
+        view.scroll_offset = (0.0, 0.0);
     }
 
     /// Execute JavaScript in a view.
@@ -175,6 +197,7 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let laid = self.flush_script_dom_writes_and_follow(id, trigger);
         self.drop_forced_tree(id);
+        self.follow_validity_report(id);
         laid
     }
 
@@ -282,7 +305,7 @@ impl Engine {
             return;
         }
         view.title = title.clone();
-        // A frame's title is not the tab's.
+        // A frame's document has a view of its own; only the page's names the tab.
         if view.framed {
             return;
         }

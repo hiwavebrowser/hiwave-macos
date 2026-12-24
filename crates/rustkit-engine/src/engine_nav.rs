@@ -762,30 +762,58 @@ impl Engine {
             return Ok(());
         }
 
-        // A server's error page is a page: the body of a 403 or a 404 is
-        // shown like any other document. Only an error response with
-        // nothing in it fails the navigation.
-        let mut response = Some(response);
+        // What the response is shown as. Its type mostly says; a body without one is read first.
+        let headers = response.headers.clone();
         let mut received = received;
-        let mut error_page = None;
+        let mut shown = DocumentType::from_headers(&headers, |t| self.plays(t));
+        let mut response = Some(response);
+        let mut body = None;
+        if shown.is_none() || !status.is_success() {
+            let read = response.take().map(|response| response.bytes());
+            if let Some(read) = read {
+                let Some(bytes) = watch.unless_cancelled(read).await else {
+                    debug!(?id, %url, "Navigation cancelled while its body was read");
+                    return Ok(());
+                };
+                let bytes = match bytes {
+                    Ok(bytes) => bytes,
+                    Err(_) if !status.is_success() => Default::default(),
+                    Err(e) => {
+                        if let Some(received) = received.take() {
+                            received.fail(FailureStage::Decode, "body could not be read");
+                        }
+                        return Err(e.into());
+                    }
+                };
+                if let Some(received) = received.take() {
+                    received.read(bytes.len());
+                }
+                if self.nav_superseded(id, generation) {
+                    debug!(?id, %url, "Navigation abandoned after the body was read");
+                    return Ok(());
+                }
+                shown = Some(DocumentType::of(&headers, &bytes, |t| self.plays(t)));
+                body = Some(bytes);
+            }
+        }
+        let shown = shown.unwrap_or(DocumentType::File);
+        // A file is no document: the page on screen stays, as for a 204.
+        if shown == DocumentType::File && status.is_success() {
+            info!(?id, url = %url_for_log(&url), "Navigation answered with a file; the page stays");
+            if let Some(received) = received {
+                received.read(0);
+            }
+            if let Some(view) = self.views.get_mut(&id) {
+                let _ = view.navigation.fail_navigation("a file, not a page".into());
+            }
+            return Ok(());
+        }
+
+        // A server's error page is a page: the body of a 403 or a 404 is shown by its type like any other
+        // document. Only an error response with nothing to show fails the navigation.
         if !status.is_success() {
-            let body = match response.take() {
-                // Decoded like any document (NAV-UTF8-REFUSED): a strict UTF-8 read
-                // turned a windows-1252 403 page into '' and failed the load.
-                Some(response) => match watch.unless_cancelled(response.html_text()).await {
-                    Some(text) => text.map(|(text, _)| text).unwrap_or_default(),
-                    None => return Ok(()),
-                },
-                None => String::new(),
-            };
-            if let Some(received) = received.take() {
-                received.read(body.len());
-            }
-            if self.nav_superseded(id, generation) {
-                debug!(?id, %url, "Navigation abandoned after the body of an error response");
-                return Ok(());
-            }
-            if body.trim().is_empty() {
+            let body = if shown == DocumentType::File { &[][..] } else { body.as_deref().unwrap_or_default() };
+            if body.trim_ascii().is_empty() {
                 let error = format!("HTTP {status}");
                 let view = self
                     .views
@@ -809,7 +837,6 @@ impl Engine {
                 return Err(EngineError::NavigationError("HTTP error".into()));
             }
             warn!(?id, url = %url_for_log(&url), %status, bytes = body.len(), "Showing the body of an error response as the page");
-            error_page = Some(body);
         }
 
         // Commit navigation
@@ -829,24 +856,18 @@ impl Engine {
             url: url.clone(),
         });
 
-        // Parse HTML
-        let html = match (error_page, response) {
+        let body = match (body, response) {
             (Some(body), _) => body,
-            // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
-            // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
-            (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
+            (None, Some(response)) => match watch.unless_cancelled(response.bytes()).await {
                 None => {
                     debug!(?id, %url, "Navigation cancelled while its body was read");
                     return Ok(());
                 }
-                Some(Ok((text, encoding))) => {
-                    if encoding != "UTF-8" {
-                        debug!(?id, encoding, "Document decoded from a legacy encoding");
-                    }
+                Some(Ok(body)) => {
                     if let Some(received) = received.take() {
-                        received.read(text.len());
+                        received.read(body.len());
                     }
-                    text
+                    body
                 }
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
@@ -855,8 +876,12 @@ impl Engine {
                     return Err(e.into());
                 }
             },
-            (None, None) => String::new(),
+            (None, None) => Default::default(),
         };
+        // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8: a windows-1251 or GBK
+        // page failed the load (NAV-UTF8-REFUSED).
+        let text = if shown.needs_text() { shown.text(&headers, &body) } else { String::new() };
+        let html = shown.markup(text, &url);
 
         drop(doc_fetch);
         // Body fully read — still current?
@@ -887,8 +912,12 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, generation);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
+        // The page is this URL's from here on (after redirects): the shield's per-site exceptions
+        // key on it. Not earlier: a load that fails or is superseded leaves the old page shown.
+        self.loader.top_level_committed(&url);
         console_log::doc(
             "document-replace",
             &format!("url={}", console_log::brief_url(url.as_str())),
@@ -917,6 +946,8 @@ impl Engine {
             url: Some(inspector.url(&url)),
             status: Some(status.as_u16()),
         });
+        // The tab shows the new page's title from here, not once its load ends. Empty: it has none yet.
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title: title.unwrap_or_default() });
         let inspector = view.inspector.clone();
 
         // Initialize JavaScript if enabled
@@ -937,6 +968,9 @@ impl Engine {
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            if let Some(filter) = &self.script_filter {
+                bindings.set_script_filter(filter(&url));
+            }
             if bench_hook {
                 bindings.evaluate(work_counters::BENCH_HOOK_JS).map_err(|e| EngineError::JsError(e.to_string()))?;
             }
@@ -967,7 +1001,11 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                self.lctx.image_manager.clone(),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&id).map(|view| view.lay.clone()),
+            )));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -980,6 +1018,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings
@@ -1036,7 +1075,7 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            let page_policy = FetchPolicy::for_page(url.clone(), None);
+            let page_policy = FetchPolicy::for_page(url.clone(), None).held_to(self.subresource_referrer(id).document);
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
             // comes with each request (`NetRequest::document_referrer_policy`).
@@ -1055,8 +1094,10 @@ impl Engine {
                 if let Some(policy) = script_policy.clone() {
                     let loader = self.loader.clone();
                     let inspector = inspector.clone();
+                    let control = self.views.get(&id).map(|view| view.control.clone());
                     bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
-                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                        let left = || control.as_ref().is_some_and(|control| control.stops_all());
+                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone(), left)
                     })));
                 }
             }
@@ -1311,12 +1352,10 @@ impl Engine {
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
         // Emit events
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        // The document's title now: a script may have changed the markup's, or removed it (empty).
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
 
         view.inspector.emit_with(|inspector| InspectorEvent::LoadFinished {
             url: Some(inspector.url(&url)),
@@ -1436,6 +1475,9 @@ impl Engine {
         view.navigation
             .commit_navigation()
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
+        // An internal page (new tab, error page) is no web site: the previous page's shield
+        // exception must not carry over to it.
+        self.loader.top_level_committed(&url);
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();
@@ -1450,19 +1492,17 @@ impl Engine {
             .map_err(|e| EngineError::RenderError(e.to_string()))?;
         let document = Rc::new(document);
 
-        // Get title
-        let title = document.title();
-
         // Store in view
         let view = self
             .views
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
+        view.clear_picture_for(&url, watch.nav_id);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc("document-replace", "url=about:blank");
-        view.title = title.clone();
+        view.title = document.title();
         view.header_referrer_policy = None;
         view.http_status = None;
         view.reset_for_new_document();
@@ -1520,7 +1560,11 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+                self.lctx.image_manager.clone(),
+                self.lctx.canvas_svgs.clone(),
+                self.views.get(&id).map(|view| view.lay.clone()),
+            )));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -1533,6 +1577,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
+                view.blob_urls = Some(bindings.blob_urls());
             }
 
             bindings
@@ -1600,12 +1645,10 @@ impl Engine {
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
         // Emit events
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
-        }
+        // The document's title now, as its scripts left it. Empty: it has none, and the tab drops the last page's.
+        view.title = view.document.as_ref().and_then(|document| document.title());
+        let title = view.title.clone().unwrap_or_default();
+        let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
 
         view.inspector.emit(InspectorEvent::LoadFinished {
             url: None,
@@ -1807,7 +1850,7 @@ impl Engine {
             .views
             .get(&id)
             .and_then(|v| v.document.as_ref().map(|d| (v, d)))
-            .map(|(v, d)| self.discover_external_stylesheets(d.as_ref(), v.base_url().as_ref()))
+            .map(|(v, d)| self.discover_stylesheet_links(d.as_ref(), v.base_url().as_ref()))
             .unwrap_or_default();
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -1815,7 +1858,7 @@ impl Engine {
         if view.nav_id != nav_id || !view.control.nav_cancelled(nav_id) {
             return;
         }
-        view.sheet_urls_seen.extend(held_links);
+        view.sheet_urls_seen.extend(held_links.into_iter().map(|link| link.request));
         // Before the commit the word is the shown page's, whose script
         // keeps running: the cancel is of the load, not of that page.
         let committed = view.control.nav_committed(nav_id);

@@ -348,8 +348,11 @@ def rustkit_viewport_text(display_list_path, width, height):
 _UA_PLATFORM = ("X11; Linux x86_64" if sys.platform.startswith("linux")
                 else "Windows NT 10.0; Win64; x64" if sys.platform == "win32"
                 else "Macintosh; Intel Mac OS X 10_15_7")
+# HIWAVE_VERSION is the workspace's Cargo version.
+_HIWAVE_VERSION = re.search(r'^\[workspace\.package\]\s*\n(?:[^\[].*\n)*?version\s*=\s*"([^"]+)"',
+                            (REPO / "Cargo.toml").read_text(), re.M).group(1)
 PRODUCT_UA = ("Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) "
-              "Chrome/148.0.0.0 Safari/537.36 HiWave/1.6.0" % _UA_PLATFORM)
+              "Chrome/148.0.0.0 Safari/537.36 HiWave/%s" % (_UA_PLATFORM, _HIWAVE_VERSION))
 
 
 def probe_access(url):
@@ -659,7 +662,7 @@ def capture_flags(archive, app_budget=False):
 # (a page that needs more script than that is a slow page). The app gives content views more; a site
 # whose capture ran a script over budget is captured again at the app's budget, so a page the user sees
 # whole and the board sees cut off (microsoft.com, 2026-12-06) is told apart from one broken for both.
-APP_BUDGET_SOURCE = REPO / "crates" / "hiwave-app" / "src" / "webview_rustkit.rs"
+APP_BUDGET_SOURCE = REPO / "crates" / "rustkit-engine" / "src" / "script_budget.rs"   # `as_the_app`
 
 
 def app_budget_ms():

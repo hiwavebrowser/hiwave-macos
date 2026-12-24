@@ -212,10 +212,14 @@
         if (name === 'text-decoration') {
             return t.split(/\s+/).some(function (w) { return !/^(none|underline|overline|line-through)$/.test(w); });
         }
-        if (name === 'border-color' || name === 'overflow') return /\s/.test(t.replace(/\([^)]*\)/g, ''));
+        if (name === 'border-color' || name === 'overflow') {
+            // Without what is in parentheses. After the last `)` nothing closes.
+            var closed = t.lastIndexOf(')') + 1;
+            return /\s/.test(t.slice(0, closed).replace(/\([^)]*\)/g, '') + t.slice(closed));
+        }
         if (name === 'vertical-align') return /[0-9]/.test(t);
         if (name === 'aspect-ratio') return t.indexOf('/') < 0 && t.indexOf('.') >= 0;
-        return name === 'flex-flow' || name === 'background-position-x' || name === 'background-position-y';
+        return name === 'background-position-x' || name === 'background-position-y';
     }
     var LOSSY_LONGHANDS = {
         'transition': ['transition-property', 'transition-duration', 'transition-delay', 'transition-timing-function'],
@@ -510,17 +514,19 @@
             } });
         Object.defineProperty(decl, 'length', { configurable: true, enumerable: false,
             get: function () { return names().length; } });
-        return new Proxy(decl, {
+        return new Proxy(decl, styleTraps({
             get: function (t, p, r) {
                 if (typeof p !== 'string') return Reflect.get(t, p, r);
                 var c0 = p.charCodeAt(0);
                 if (c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p)) return names()[+p];
-                if (p in t) return Reflect.get(t, p, r);
+                // `cssFloat` is on the prototype too (STYLE-IN); read it here as before.
+                if (p === 'cssFloat') return mapOf('style')['float'] || '';
+                if (p in t && (STYLE_NAMES[p] === undefined || !styleNamed(t, p))) return Reflect.get(t, p, r);
                 var n = p.indexOf('--') === 0 ? p : kebab(p).replace(/^webkit-/, '-webkit-');
-                return p === 'cssFloat' ? (mapOf('style')['float'] || '') : read(n);
+                return read(n);
             },
-            set: function (t, p) { if (typeof p === 'string' && !(p in t)) ro(); return false; }
-        });
+            set: function (t, p) { if (typeof p === 'string' && (STYLE_NAMES[p] !== undefined || !(p in t))) ro(); return false; }
+        }, function () { return names().length; }, function (t, i) { return names()[i]; }, true));
     }
     g.getComputedStyle = function getComputedStyle(el, pseudo) {
         if (!el || el.nodeType !== 1) {

@@ -141,6 +141,14 @@ class Pacer:
         self.last[urlsplit(url).hostname or ""] = self.clock()
 
 
+def chrome_why(c: dict) -> str | None:
+    """Why Chrome gave no answer. A replay that reached for the network says so in full."""
+    if c.get("pass") is not None:
+        return None
+    error = str(c.get("error") or "")
+    return error[:300] if error.startswith("stay_offline:") else "error" if error else "check did not run"
+
+
 def run_chrome(spec: dict, work: Path) -> dict:
     src, dst = work / "chrome-in.json", work / "chrome-out.json"
     src.write_text(json.dumps(spec))
@@ -188,6 +196,11 @@ def gz(src: Path, dst: Path) -> bool:
 
 
 def record(args) -> int:
+    """Performs each task's steps on the LIVE site (it clicks and types, login fields included), so it needs the owner's
+    word: page loads are all that is approved (2026-12-21)."""
+    if not args.owner_approved_live_steps:
+        print("record clicks and types on live sites; the owner has approved page loads only. Use replay.", file=sys.stderr)
+        return 2
     urls = board_urls()
     pacer = Pacer(args.gap_s)
     root = Path(args.har_root)
@@ -267,7 +280,7 @@ def replay(args) -> int:
                 results["chrome_version"] = results["chrome_version"] or c.get("version")
                 row["chrome"] = {"pass": c.get("pass"), "misses": c.get("misses", 0),
                                  "steps_failed": step_failures(c.get("steps") or []),
-                                 "why": None if c.get("pass") is not None else (c.get("error") and "error") or "check did not run"}
+                                 "why": chrome_why(c)}
             else:
                 row["chrome"] = {"pass": None, "why": "no recording"}
             rk_har = hdir / "rustkit.har.gz"
@@ -275,7 +288,8 @@ def replay(args) -> int:
                 rep = Replay(rk_har, work)
                 try:
                     wait_for_load(args.max_load)
-                    h = run_hiwave(args.bin, task, url, work, ["--replay-proxy", rep.proxy] if rep.proxy else [])
+                    # No proxy, no run: without it the steps would go to the live site.
+                    h = run_hiwave(args.bin, task, url, work, ["--replay-proxy", rep.proxy]) if rep.proxy else {"status": "no replay server"}
                     misses = rep.miss_count()
                 finally:
                     rep.close()
@@ -341,6 +355,7 @@ def main(argv=None) -> int:
         p.add_argument("--in-site", action="store_true", help="also the tasks that open in-site pages (D1)")
         p.add_argument("--max-load", type=float, default=14.0)
         if name == "record":
+            p.add_argument("--owner-approved-live-steps", action="store_true", help="only with the owner's approval")
             p.add_argument("--gap-s", type=float, default=2.0, help="seconds between live loads of one host")
         else:
             p.add_argument("--out", required=True)

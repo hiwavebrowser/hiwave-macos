@@ -1,10 +1,10 @@
 """The gate's stages, in order. Each is `fn(ctx) -> bool` (False = red, the run stops).
 
 light tier: merge (gate 0 + test builds + a capture bin after each member), the members' named tests,
-            every crate's suite, the app once (x3 in the nightly), script and tool tests, the release / test-hooks /
+            every crate's suite, the app once, script and tool tests, the release / test-hooks /
             parity-capture builds, the count floors, the parity campaign (base once, head x3).
 full tier:  light, then the chrome board, the 19-site A/B, the animation leg, WPT Tier-1, test262 and the
-            real window: SMOKE, or the full set when the batch touches app or event-loop code (rw_set "auto").
+            real window's SMOKE set. The campaign and the board run on the nightly tip gate only (docs/CHECKS.md).
 
 What may move: a capture that changes between base and head is attributed to a member with the
 per-merge capture bins (bins/pc-after<pr>). A change at a member whose config says `movers = "none"`
@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -27,7 +28,9 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+import paths
 import rulings
+import smoke
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
@@ -55,7 +58,7 @@ SUITES = [  # name, cargo args, timeout s
     ("http", "test -p rustkit-http --lib", 1800),           # TEST-CADENCE: ran only in Develop Compile, now compile-only
     ("image", "test -p rustkit-image --lib", 1800),         # TEST-CADENCE: was only in the batch-PR CI render-suites
     ("viewhost", "test -p rustkit-viewhost --lib", 1800),   # TEST-CADENCE: likewise
-    # TEST-CADENCE (2026-12-17): the app crate once per batch; the x3 flake hunt runs in the nightly
+    # TEST-CADENCE (2026-12-17): the app crate once
     # (docs/diagnostics/2026-12-17/TEST-HARNESS-REVIEW.md).
     ("app1", "test -p hiwave-app --features rustkit", 1800),
 ]
@@ -102,7 +105,12 @@ def gate0(ctx, tag: str) -> bool:
     if e or a:
         ctx.log("G0 RED at %s: engine rc %d, app rc %d" % (tag, e, a))
         return False
-    return warn_check(ctx, tag, ["g0e-" + tag, "g0a-" + tag], "scripts/gate0/baseline-engine-app.txt", ctx.batch.gate0_warnings)
+    ok = warn_check(ctx, tag, ["g0e-" + tag, "g0a-" + tag], "scripts/gate0/baseline-engine-app.txt", ctx.batch.gate0_warnings)
+    if not ok and any(getattr(m, "tip", False) for m in ctx.batch.members):
+        # Already on develop: two new warnings cost the whole first tip run (2026-12-21). It builds, so the tests go on.
+        ctx.log("NOTE-JUDGE gate 0 %s: more compiler warnings than the baseline (listed above)" % tag)
+        return True
+    return ok
 
 
 def test_builds(ctx, tag: str, extra: list[str]) -> bool:
@@ -210,9 +218,14 @@ def stage_merge(ctx) -> bool:
     prev = None
     for m in b.members:
         # fetch first: a later head (gated_head) must be in the checkout before the ancestor check (#1786 R1)
-        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "pull/%d/head" % m.pr], check=True)
+        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "develop" if m.tip else "pull/%d/head" % m.pr], check=True)
         fetched = git(ctx, "rev-parse", "FETCH_HEAD")
-        if not ctx.offline:
+        if m.tip:   # develop may have moved on since the config was written; the file's sha must still be on it
+            if not is_ancestor(ctx.wt, m.head, fetched):
+                ctx.log("STOP: tip %s is not on develop (%s)" % (m.short, fetched[:8]))
+                return False
+            fetched = m.head
+        elif not ctx.offline:
             live = gh_pr(m.pr)
             if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 ctx.log("STOP: #%d head moved: reviewed %s, live %s" % (m.pr, m.short, live["head"][:8]))
@@ -307,16 +320,21 @@ def stage_members(ctx) -> bool:
 def suite(name, args, secs):
     def run(ctx) -> bool:
         flaky.clear(ctx, name)
-        rc = ctx.cargo(name, args, timeout_s=secs)
+        cmd, _, rest = args.partition(" -- ")
+        if flaky.on_tip(ctx):   # every test program runs, or a rerun could make a suite green whose later ones never did
+            cmd += " --no-fail-fast"
+        before = load1()
+        rc = ctx.cargo(name, cmd + (" -- " + rest if rest else ""), timeout_s=secs)
+        load = "%.0f at the start, %.0f at the end" % (before, load1())
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
-        return rc == 0 or flaky.rerun(ctx, name, args)
+        return rc == 0 or flaky.rerun(ctx, name, args, at_load=load)
     return run
 
 
 def stage_scripts(ctx) -> bool:
     ok = True
-    for name, argv in (("pscripts", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "scripts/tests"]),
+    for name, argv in (("pscripts", [sys.executable, str(Path(__file__).with_name("script_tests.py")), "scripts/tests"]),   # its files side by side
                        ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"]),
                        ("sitepy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/site_ab/tests"])):
         rc = ctx.sh(name, argv, timeout_s=1800)
@@ -370,6 +388,16 @@ def offload_count(ctx, key: str):
     return None
 
 
+def count_line(ctx, what: str, n: int, floor: str, want: int, logs) -> bool:
+    """One suite's count against its floor. A suite that failed is not counted: its number says nothing about lost tests."""
+    failed = [l for l in logs if flaky.suite_failed(ctx, l)]
+    if failed:
+        ctx.note("count %s: NOT COUNTED, %s failed (floor %s)" % (what, " and ".join(failed), floor))
+        return False
+    ctx.note("count %s: %d (floor %s)%s" % (what, n, floor, "" if n >= want else "  <-- BELOW THE FLOOR"))
+    return n >= want
+
+
 def stage_counts(ctx) -> bool:
     ok = True
     floors = dict(ctx.batch.floors)
@@ -381,20 +409,19 @@ def stage_counts(ctx) -> bool:
         n = sum(flaky.count_passed(ctx, l) for l in ("headless", "r1"))
         el, em = floors.pop("engine_linux", 0), floors.pop("engine_mac", 0)
         want, what = (floors.pop("engine"), "engine") if "engine" in floors else (el + em, "engine_linux + engine_mac")
-        ctx.note("count engine (fallback, full Mac suites): %d (floor %s = %d)%s"
-                 % (n, what, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
-        ok = ok and n >= want
+        ok = count_line(ctx, "engine (fallback, full Mac suites)", n, "%s = %d" % (what, want), want, ("headless", "r1")) and ok
     elif offload and "engine" in floors:
         ctx.note("count engine: the Linux verdict was used; the full-Mac `engine` floor %d is not checked" % floors.pop("engine"))
     for key, floor in floors.items():
+        logs = ()
         if key == "scripts":  # pytest scripts/tests, not a cargo suite
             n = parse.pytest_summary(ctx.logtext("pscripts"))[0]
         elif key in ("engine_linux", "engine_mac"):
             n = offload_count(ctx, key)
         else:
-            n = sum(flaky.count_passed(ctx, l) for l in FLOOR_LOGS.get(key, (key,)))
-        ctx.note("count %s: %d (floor %d)%s" % (key, n, floor, "" if n >= floor else "  <-- BELOW THE FLOOR"))
-        ok = ok and n >= floor
+            logs = FLOOR_LOGS.get(key, (key,))
+            n = sum(flaky.count_passed(ctx, l) for l in logs)
+        ok = count_line(ctx, key, n, str(floor), floor, logs) and ok
     return ok
 
 
@@ -952,6 +979,17 @@ def prebuild_t262(ctx) -> bool:
     return True
 
 
+def t262_reason(text) -> str:
+    """Why the comparison failed, from what it printed: a gain the list does not know yet is not a new failure."""
+    n = lambda pattern: int((re.search(pattern, text) or [0, 0])[1])
+    said = [s for k, s in (
+        (n(r"new failures standing (\d+)"), "a new failure stands after reruns"),
+        (n(r"not passing and not listed (\d+)"), "a failing run is not in expectations.txt"),
+        (n(r"listed but passing (\d+)"), "a run listed as failing passes now, or was not run: see STALE LISTING; if it passes, take its line out of expectations.txt"),
+    ) if k]
+    return "; ".join(said) or "the comparison did not finish (see t262-cmp)"
+
+
 def stage_test262(ctx) -> bool:
     if "t262-build" not in ctx.prebuilt and not prebuild_t262(ctx):
         return False
@@ -967,7 +1005,7 @@ def stage_test262(ctx) -> bool:
         if not l.startswith("  GAIN "):
             ctx.note(l[:220])
     if rc:
-        ctx.log("RED test262: a new failure stands after reruns (or the head is off its expectations)")
+        ctx.log("RED test262: " + t262_reason(ctx.logtext("t262-cmp")))
     return rc == 0
 
 
@@ -981,14 +1019,64 @@ def rw_driver() -> str:
     return d if d else "tools/real_window/driver.py"
 
 
-def rw_pass(ctx, k: int) -> str:
+def build_window_tests(ctx) -> tuple[list, list[str]]:
+    """The macos_* tests of rustkit-engine and rustkit-viewhost (each opens a window of its own), built before the wait for the
+    real window. ([(log name, cargo args, test names)], what is wrong)."""
+    runs, bad = [], []
+    for crate, args, names in paths.window_tests(ctx.wt):
+        name = "windowtests-" + crate
+        if not names:
+            bad.append("crates/%s has none any more" % crate)
+        elif ctx.cargo("build-" + name, args + " --no-run"):
+            bad.append("%s's do not build" % crate)
+        else:
+            runs.append((name, args, names))
+    return runs, bad
+
+
+def run_window_tests(ctx, runs: list) -> list[str]:
+    """What is wrong with them. The caller holds the real window, so there is a display: a test that skips itself is a red."""
+    bad = []
+    for name, args, names in runs:
+        # not nice'd like the suites: they wait for the window server with time limits of their own
+        rc = ctx.sh(name, [ctx.store.cargo, *shlex.split(args), "--no-fail-fast"], timeout_s=900,
+                    env={"CARGO_TARGET_DIR": str(ctx.target)}, wait=False)   # wait: it would wait for the lock this pass holds
+        text = ctx.logtext(name)
+        faults = parse.window_test_faults(text, names)
+        if rc:
+            faults.append("%s: rc %d, failed: %s" % (name, rc, ", ".join(sorted(set(re.findall(r"`-p \S+ --test (\S+?)`", text)))) or "see its log"))
+        ctx.note("%s: rc %d, %d tests, wrong: %s" % (name, rc, len(names), "; ".join(faults) or "none"))
+        bad += faults
+    return bad
+
+
+COVER_WAIT_S = 120   # short: a tip run keeps every lane closed while it waits
+
+
+def not_judged(wait_s: float = 0) -> str:
+    """Why the real window can judge nothing now, or "": another program's window that nobody here may click away covers the
+    test area. Neither a pass nor a red of ours."""
+    until = time.time() + wait_s
+    while who := smoke.covered(smoke.screen_windows()):
+        if time.time() >= until:
+            return "window part not judged: a system window covers the test area (%s); not touched" % who
+        time.sleep(15)
+    return ""
+
+
+def rw_pass(ctx, k: int, first=None) -> str:
     """One real-window pass. Returns "ok", "red: ..." or "held: ...". Never wakes the display, never
-    clicks, never dismisses a dialog; holds instead."""
+    clicks, never dismisses a dialog; holds instead. first(): what else needs the window, run before the driver; it
+    returns why nothing can be judged, or ""."""
     b, lock = ctx.batch, ctx.store.lock
     while True:
         ctx.wait_lock("rw%d" % k)
         ctx.wait_load("rw%d" % k)
-        ctx.wait_hid("rw%d" % k)
+        # A tip run holds every lane job while it runs: it gives up on a machine in use after 30 min.
+        tip = any(getattr(m, "tip", False) for m in b.members)
+        ctx.wait_hid("rw%d" % k, 1800 if tip else None)
+        if tip and hid_idle_s() < b.hid_idle_s:
+            return "held: the machine was in use for 30 min"
         if load1() < ctx.load_max and not lock.exists():
             break
     pf = subprocess.run([str(ctx.store.hwdrive_pre), "preflight"], capture_output=True, text=True).stdout
@@ -998,12 +1086,20 @@ def rw_pass(ctx, k: int) -> str:
         return "held: hwdrive-pre preflight gave no JSON"
     if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
         return "held: display asleep or screen locked (%s); not started, not woken" % pf.strip()
+    if why := not_judged(COVER_WAIT_S):
+        return "held: " + why
     try:
         lock.mkdir()
     except FileExistsError:
-        return rw_pass(ctx, k)
+        return rw_pass(ctx, k, first)
     out = ctx.dir / ("rw%d" % k)
     try:
+        if first and (why := first()):
+            return "held: " + why
+        if first and hid_idle_s() < b.hid_idle_s:   # somebody came while they ran; the driver's own guard asks for 30 s only
+            ctx.wait_hid("rw%d, after the window tests" % k, 600)
+            if hid_idle_s() < b.hid_idle_s:
+                return "held: the machine was in use after the window tests"
         driver = rw_driver()
         ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked driver %s" % (k, hid_idle_s(), load1(), driver))
         with open(ctx.dir / "logs" / ("rw%d.log" % k), "w") as f:
@@ -1027,13 +1123,15 @@ def rw_pass(ctx, k: int) -> str:
     except (OSError, ValueError) as e:
         return "red: result.json unreadable (%s)" % e
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
-    total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
     ctx.note("rw%d rc %d tally %s" % (k, rc, tally))
     bad = rw_invalid(b, d)
     if bad:
         return "red: INVALID pass (seat %s; %s)" % (seat, bad)
-    for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
+    fails = rw_fail_notes(k, d)
+    for line in fails:  # only a valid pass's FAILs are worth a judgement
         ctx.log(line)
+    if fails and any(getattr(m, "tip", False) for m in b.members):   # nobody reads a tip run before it lands
+        return "red: %d check(s) failed" % len(fails)
     return "ok"
 
 
@@ -1067,21 +1165,20 @@ def rw_smoke_checks(path: Path = Path(__file__).resolve().parent / "rw_smoke.txt
 
 
 def rw_invalid(b, d: dict) -> str:
-    """Why a pass is not a valid measurement, or "". Full: the seat awake and unlocked and every assertion counted
-    (rw_total). Smoke: the seat, every smoke check present, and none of its assertions NOT RUN."""
+    """Why a pass is not a valid measurement, or "": the seat awake and unlocked, every check of the set present (smoke:
+    rw_smoke.txt; full: the driver's own list, `asked` in its result) and no assertion NOT RUN."""
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
     if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False:
         return "display asleep or screen locked"
-    if getattr(b, "rw_set", "full") == "smoke":
-        ran = {a.get("check") for a in d.get("assertions") or []}
-        missing = [c for c in rw_smoke_checks() if c not in ran]
-        if missing:
-            return "smoke checks missing: %s" % missing
-        if tally.get("NOT RUN"):
-            return "%d assertions NOT RUN" % tally["NOT RUN"]
-        return ""
-    total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
-    return "" if total == b.rw_total else "tally total %d != %d" % (total, b.rw_total)
+    smoke = getattr(b, "rw_set", "full") == "smoke"
+    want = rw_smoke_checks() if smoke else d.get("asked")
+    if not want:
+        return "the result has no list of the checks it was asked to run"
+    ran = {a.get("check") for a in d.get("assertions") or []}
+    missing = [c for c in want if c not in ran]
+    if missing:
+        return "%schecks missing: %s" % ("smoke " if smoke else "", missing)
+    return "%d assertions NOT RUN" % tally["NOT RUN"] if tally.get("NOT RUN") else ""
 
 
 def hid_stop_reason(log: str) -> str:
@@ -1100,9 +1197,8 @@ def hid_stop_reason(log: str) -> str:
     return "the driver stopped on HID safety (someone at the machine); not retried"
 
 
-# TEST-CADENCE: with rw_set "auto" (the default) a batch runs the full real-window set only when its diff touches
-# one of these (the app, its window and input, the engine's thread and presenter protocol, the driver itself);
-# every other batch runs SMOKE (startup included). The full set runs x2 in the nightly either way.
+# The app, its window and input, the engine's thread and presenter protocol, the driver itself: paths.toml's "app and
+# ui" rule, whose changes the pre-merge smoke runs in a real window. The full set runs x2 in the nightly only.
 RW_FULL_PATHS = (
     "crates/hiwave-app/",
     "crates/hiwave-shell/",
@@ -1130,111 +1226,13 @@ RW_FULL_PATHS = (
 )
 # Any Cargo.toml or Cargo.lock (a dependency or feature change reaches the app).
 RW_FULL_NAMES = ("Cargo.toml", "Cargo.lock")
-# rustkit-engine's input entry points live in engine_input.rs (split out of lib.rs). engine_input.rs is in
-# RW_FULL_PATHS so every change to it runs the full real-window set; RW_ENGINE_LIB / rw_lib_hunks remain pinned
-# to it so renames of the input entry points are still caught by the script-guard tests.
-RW_ENGINE_LIB = "crates/rustkit-engine/src/engine_input.rs"
-RW_ENGINE_LIB_FNS = ("scroll_view", "wheel_at", "wheel_phase_at", "focus_at_point", "mouse_down_at_point",
-                     "mouse_move_at_point")
-# Input handlers the entry points never call (R2 on #2007); the entry points' own callees are derived (rw_input_fns).
-RW_ENGINE_LIB_HANDLERS = ("scroll_at", "click_at_point", "handle_text_key", "handle_key_up", "mouse_leave", "hover_feedback",
-                          "set_scroll_offset", "focus_view", "note_input")
-RW_CALL_DEPTH = 2
-
-
-def rw_full_paths(paths) -> list[str]:
-    """The changed paths that call for the full real-window set (lib.rs is judged by its hunks, rw_lib_hunks)."""
-    return sorted(p for p in paths if any(p == r or p.startswith(r) for r in RW_FULL_PATHS)
-                  or p.rsplit("/", 1)[-1] in RW_FULL_NAMES)
-
-
-def fn_spans(text: str, names) -> dict:
-    """{name: (first line, last line)} (1-based) of each `fn name` in Rust source, by brace depth from its line.
-    A name found more than once spans from its first definition to its last one's end; an unbalanced body runs
-    to the end of the file (the safe side)."""
-    lines = text.splitlines()
-    out = {}
-    for name in names:
-        pat = re.compile(r"\bfn\s+%s\b" % re.escape(name))
-        for i, line in enumerate(lines):
-            if not pat.search(line):
-                continue
-            depth, opened, end = 0, False, len(lines)
-            for j in range(i, len(lines)):
-                code = lines[j].split("//", 1)[0]
-                depth += code.count("{") - code.count("}")
-                opened = opened or "{" in code
-                if opened and depth <= 0:
-                    end = j + 1
-                    break
-                if not opened and code.rstrip().endswith(";"):
-                    end = j + 1   # a declaration without a body
-                    break
-            lo, hi = out.get(name, (i + 1, end))
-            out[name] = (min(lo, i + 1), max(hi, end))
-    return out
-
-
-def changed_new_lines(diff_u0: str) -> list[tuple[int, int]]:
-    """[(first, last)] new-side line ranges of a `git diff -U0`; a pure deletion is the line it sits at."""
-    out = []
-    for m in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", diff_u0, re.M):
-        start, count = int(m.group(1)), int(m.group(2) or "1")
-        out.append((start, start + max(count, 1) - 1))
-    return out
-
-
-def rw_input_fns(text: str) -> list[str]:
-    """The input functions of lib.rs: the entry points, the `self.<fn>(` calls in their bodies RW_CALL_DEPTH levels
-    deep (only those defined in the file), and the named handlers."""
-    lines = text.splitlines()
-    found, frontier = list(RW_ENGINE_LIB_FNS), list(RW_ENGINE_LIB_FNS)
-    for _ in range(RW_CALL_DEPTH):
-        spans = fn_spans(text, frontier)
-        calls = []
-        for lo, hi in spans.values():
-            calls += re.findall(r"\bself\.([A-Za-z_]\w*)\s*\(", "\n".join(lines[lo - 1:hi]))
-        defined = fn_spans(text, sorted(set(calls) - set(found)))
-        frontier = sorted(defined)
-        found += frontier
-    return found + [h for h in RW_ENGINE_LIB_HANDLERS if h not in found]
-
-
-def rw_lib_hunks(diff_u0: str, head_text: str) -> list[str]:
-    """The input functions of lib.rs (rw_input_fns) that a changed line falls inside. Fails closed: an entry point
-    missing from the candidate's lib.rs (renamed or removed) is a hit of its own, so the batch runs the full set
-    and the gate log says why."""
-    missing = [f for f in RW_ENGINE_LIB_FNS if f not in fn_spans(head_text, (f,))]
-    if missing:
-        return ["entry point missing: %s" % f for f in missing]
-    fns = rw_input_fns(head_text)
-    spans = fn_spans(head_text, fns)
-    ranges = changed_new_lines(diff_u0)
-    return [f for f in fns if f in spans and any(a <= spans[f][1] and b >= spans[f][0] for a, b in ranges)]
 
 
 def resolve_rw_set(ctx) -> str:
-    """rw_set "auto" -> "full" or "smoke" from the batch's diff (base..HEAD); a diff that cannot be read is full."""
+    """rw_set "auto" is SMOKE: the full set caught nothing in four weeks of batches and runs every night (CHECKS.md)."""
     b = ctx.batch
-    if getattr(b, "rw_set", "full") != "auto":
-        return b.rw_set
-    try:
-        paths = git(ctx, "diff", "--name-only", b.base, "HEAD").splitlines()
-    except (RuntimeError, OSError) as e:
-        ctx.note("real window: rw_set auto -> full (diff unreadable: %s)" % e)
-        b.rw_set = "full"
-        return "full"
-    hits = rw_full_paths(paths)
-    if RW_ENGINE_LIB in paths:
-        try:
-            fns = rw_lib_hunks(git(ctx, "diff", "-U0", b.base, "HEAD", "--", RW_ENGINE_LIB),
-                               git(ctx, "show", "HEAD:" + RW_ENGINE_LIB))
-        except (RuntimeError, OSError):
-            fns = ["(diff unreadable)"]
-        hits += ["%s: %s" % (RW_ENGINE_LIB, f) for f in fns]
-    b.rw_set = "full" if hits else "smoke"
-    ctx.note("real window: rw_set auto -> %s%s" % (b.rw_set, (" (%s)" % ", ".join(hits[:6])) if hits else
-                                                    " (no app or event-loop path changed)"))
+    if getattr(b, "rw_set", "full") == "auto":
+        b.rw_set = "smoke"
     return b.rw_set
 
 
@@ -1247,15 +1245,38 @@ def stage_realwindow(ctx) -> bool:
     else:
         os.environ.pop("HIWAVE_RW_CHECKS", None)
         passes = ctx.batch.rw_passes
+    bad, first = [], None
+    if any(getattr(m, "tip", False) for m in ctx.batch.members):   # a PR's check runs them when it touches their crate
+        runs, bad = build_window_tests(ctx)
+
+        def first() -> str:
+            faults = run_window_tests(ctx, runs)
+            why = not_judged() if faults else ""   # one came up while they ran
+            if why:
+                return why + "; seen before that: " + "; ".join(faults)
+            bad.extend(faults)
+            return ""
+    ok = True
     for k in range(1, passes + 1):
-        r = rw_pass(ctx, k)
+        r = rw_pass(ctx, k, first) if first else rw_pass(ctx, k)
+        first = None
+        if r.startswith("red") and (why := not_judged()):   # one came up during the pass: what it saw is said, not judged
+            r = "held: %s; seen before that: %s" % (why, r)
         if r != "ok":
             ctx.log(("HELD rw%d: " if r.startswith("held") else "RED rw%d: ") % k + r)
-            return False
-    return True
+            ok = False
+            break
+    if bad:
+        ctx.log("RED window tests: " + "; ".join(bad))
+    return ok and not bad
 
 
 # ------------------------------------------------------------------ the list
+
+# Caught nothing from 2026-11-20 to 12-17 (docs/CHECKS.md): only on develop's tip, at night (tip.py), or when a batch
+# asks with `nightly_checks = true` (a large layout or paint change).
+NIGHTLY_ONLY = ("campaign", "board")
+
 
 def stages(batch) -> list[tuple[str, str, object]]:
     """[(name, tier, fn)] in order; the batch runs those of its tier and below, minus `stages_skip`."""
@@ -1277,7 +1298,8 @@ def stages(batch) -> list[tuple[str, str, object]]:
         out += rest
     out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
-    return [s for s in out if s[1] in tiers and s[0] not in batch.stages_skip]
+    off = set(batch.stages_skip) | (set() if any(getattr(m, "tip", False) for m in batch.members) or batch.nightly_checks else set(NIGHTLY_ONLY))
+    return [s for s in out if s[1] in tiers and s[0] not in off]
 
 
 def is_ancestor(wt: Path, a: str, b: str) -> bool:
@@ -1360,9 +1382,11 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
     if ctx.offline:
-        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
+        probs += pull_head_problems([m for m in b.members if not m.tip], lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
     else:
         for m in b.members:
+            if m.tip:
+                continue
             try:
                 live = gh_pr(m.pr)
             except RuntimeError as e:

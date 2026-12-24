@@ -155,6 +155,13 @@ pub(crate) struct DomHost {
     /// follows its `checked` attribute, by NodeId. The selector matcher
     /// reads it, so `:checked` in a query answers what the page paints.
     pub(super) checked: HashMap<usize, bool>,
+    /// The text controls whose value the user last changed (script's write or a reset ends it): only
+    /// theirs can be too long or too short (HTML §4.10.19.7, §4.10.19.8).
+    pub(super) user_edited: HashSet<usize>,
+    /// The last control asked to show its validation message (`DomBindings::take_validity_report`).
+    pub(super) validity_report: Option<crate::ValidityReport>,
+    /// A control's value or checkedness changed other than by typing (`DomBindings::take_controls_changed`).
+    pub(super) controls_changed: bool,
     /// Forms whose `submit` event was not cancelled, with the button that
     /// submitted each, by NodeId (`DomBindings::take_submit_requests`).
     pub(super) submit_requests: Vec<(usize, Option<usize>)>,
@@ -192,6 +199,8 @@ pub(crate) struct DomHost {
     /// HTML §4.12.3 template contents: each `<template>`'s content
     /// fragment, by the template's NodeId (see `adopt_template_contents`).
     pub(super) templates: RefCell<HashMap<usize, Rc<Node>>>,
+    /// The XML documents (DOMParser, responseXML): attribute names in them keep their case.
+    pub(super) xml_documents: RefCell<std::collections::HashSet<usize>>,
     /// The `<img>` elements (by NodeId) whose `src` or `srcset` script has
     /// written since the engine last took them, in or out of the document
     /// and whether or not the value changed: writing either starts the
@@ -325,6 +334,7 @@ impl DomHost {
             }
             pending.extend(node.children());
         }
+        self.xml_documents.get_mut().clear();
         let templates = self.templates.get_mut();
         templates.clear();
         // The page's own document owns itself and every node it has; what
@@ -340,6 +350,9 @@ impl DomHost {
         self.checked_writes.clear();
         self.checked.clear();
         self.submit_requests.clear();
+        self.user_edited.clear();
+        self.validity_report = None;
+        self.controls_changed = false;
         self.navigation_requests.clear();
         self.stop_requested = false;
         self.parser_stopped = false;
@@ -358,6 +371,20 @@ impl DomHost {
     /// Record the value the user typed into a control, so script reads it.
     pub(crate) fn sync_value(&mut self, node: usize, value: String) {
         self.values.insert(node, value);
+        self.user_edited.insert(node);
+    }
+
+    /// The value of the control `node`, which shows `shown`, as script reads it and a form sends it.
+    pub(crate) fn value_of_shown(&self, node: &Node, shown: String) -> String {
+        if self.user_edited.contains(&node.id.raw()) { super::typed_email::typed_value(node, shown) } else { shown }
+    }
+
+    pub(crate) fn take_validity_report(&mut self) -> Option<crate::ValidityReport> {
+        self.validity_report.take()
+    }
+
+    pub(crate) fn take_controls_changed(&mut self) -> bool {
+        std::mem::take(&mut self.controls_changed)
     }
 
     pub(crate) fn take_value_writes(&mut self) -> Vec<(usize, String)> {

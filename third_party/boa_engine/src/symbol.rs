@@ -46,6 +46,9 @@ use portable_atomic::AtomicU64;
 /// that can be defined.
 const RESERVED_SYMBOL_HASHES: u64 = 127;
 
+/// Set in a private symbol's hash (HIWAVE PATCH private-symbols); `get_id` never counts this far.
+const PRIVATE_HASH_BIT: u64 = 1 << 63;
+
 fn get_id() -> Option<u64> {
     // Symbol hash.
     //
@@ -173,16 +176,33 @@ impl JsSymbol {
     #[inline]
     #[must_use]
     pub fn new(description: Option<JsString>) -> Option<Self> {
-        let hash = get_id()?;
+        Some(Self::with_hash(get_id()?, description))
+    }
+
+    /// A symbol for the host's own properties (HIWAVE PATCH private-symbols): no script lists a
+    /// property it keys, and a proxy neither traps it nor passes it on.
+    #[must_use]
+    pub fn new_private(description: Option<JsString>) -> Option<Self> {
+        Some(Self::with_hash(get_id()? | PRIVATE_HASH_BIT, description))
+    }
+
+    /// Whether this symbol was made by [`JsSymbol::new_private`].
+    #[inline]
+    #[must_use]
+    pub fn is_private(&self) -> bool {
+        self.hash() & PRIVATE_HASH_BIT != 0
+    }
+
+    fn with_hash(hash: u64, description: Option<JsString>) -> Self {
         let arc = Arc::new(RawJsSymbol {
             hash,
             description: description.map(|s| s.iter().collect::<Vec<_>>().into_boxed_slice()),
         });
 
-        Some(Self {
+        Self {
             // SAFETY: Pointers returned by `Arc::into_raw` must be non-null.
             repr: unsafe { Tagged::from_ptr(Arc::into_raw(arc).cast_mut()) },
-        })
+        }
     }
 
     /// Returns the `Symbol` description.

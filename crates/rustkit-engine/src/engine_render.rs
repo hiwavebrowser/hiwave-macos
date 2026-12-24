@@ -325,6 +325,7 @@ impl Engine {
             let commit = FrameCommit {
                 generation: view.frame_generation,
                 nav_generation: view.nav_id,
+                document: view.control.committed_nav(),
                 list: devtools::with_highlight(
                     view.display_list.clone(),
                     view.layout.as_deref(),

@@ -350,7 +350,14 @@ fn layout_at_old_position(
         return Err("fixed_box");
     }
     let before = layout_visits();
+    // The absolute boxes under it have their containing block here too (`subtree_ok`); it is laid
+    // out itself, whatever its position.
+    let in_flow = nb.position != Position::Absolute;
+    let walks = (crate::positioned::RootWalks::set(true), crate::positioned::ContainingBlockWalk::set(in_flow));
     nb.layout_with_collapse_in(&cb, &mut margins, &mut FloatContext::new(), None);
+    nb.lay_out_absolute_boxes();
+    drop(walks);
+    debug_assert!(!LayoutBox::any_awaits_containing_block(&nb), "an out-of-flow box was not laid out by its containing block");
     // The root pass's relative offsets, for what is under the box (its own
     // is in the old position it took).
     if !matches!(
@@ -737,6 +744,10 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         // (`abspos_cb_hint`); never an input from the tree.
         children_laid_at: _,
         abspos_cb_hint: _,
+        // Set and taken again within one root layout.
+        awaits_containing_block: _,
+        // Set by the flex container, from styles compared here.
+        static_share_x: _,
         // INLINE-MID-LINE: the line a parent hands an inline just before
         // laying it out (taken by that layout), and what the layout left.
         inline_flow: _,
@@ -756,6 +767,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         hit_overflow: _,
         stack_order: _,
         stack_gen: _,
+        // A note width measuring keeps, used only within the measuring pass that wrote it.
+        table_widths: _,
         scrollbar_overflows,
         pseudo_animation_key,
         formatting_root,
@@ -1056,26 +1069,30 @@ fn root_ok(l: &LayoutBox, n: &LayoutBox, u: &LayoutBox) -> Result<(), Fallback> 
             return Err("margin_collapse_bottom");
         }
     }
-    subtree_ok(n, bfc)?;
-    subtree_ok(l, bfc)
+    subtree_ok(n, bfc, n.is_abspos_containing_block())?;
+    subtree_ok(l, bfc, l.is_abspos_containing_block())
 }
 
 /// What is under a relayout root must lay out inside it: no fixed box, and
 /// no float or `clear` unless the root contains them (a formatting root).
-/// An absolute box anchors to its parent's padding box
-/// (`reanchor_absolute_children`), which is inside the root.
-fn subtree_ok(b: &LayoutBox, contains_floats: bool) -> Result<(), Fallback> {
+/// An absolute box is sized and placed by its containing block
+/// (`reanchor_absolute_children`), which must be inside the root too
+/// (`contains_absolute`: one is, at or above `b`).
+fn subtree_ok(b: &LayoutBox, contains_floats: bool, contains_absolute: bool) -> Result<(), Fallback> {
     for child in &b.children {
         if child.position == Position::Fixed || child.style.position == rustkit_css::Position::Fixed
         {
             return Err("subtree_fixed");
+        }
+        if child.position == Position::Absolute && !contains_absolute {
+            return Err("subtree_absolute");
         }
         if (child.float != Float::None || child.clear != Clear::None) && !contains_floats {
             return Err("subtree_float");
         }
         let inner =
             contains_floats || crate::margin_collapse::establishes_bfc(&child.style, child.float);
-        subtree_ok(child, inner)?;
+        subtree_ok(child, inner, contains_absolute || child.is_abspos_containing_block())?;
     }
     Ok(())
 }
@@ -1148,7 +1165,7 @@ fn classify_ancestor(a: &LayoutBox, parent: Option<&LayoutBox>) -> Ancestor {
     // not read its content makes it a boundary.
     let fixed_height = match &s.height {
         Length::Auto | Length::FitContent => false,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => false,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => false,
         l if percent(l) => {
             !a.percent_height_computes_to_auto()
                 && matches!(s.height, Length::Percent(_))
@@ -1174,7 +1191,7 @@ fn classify_ancestor(a: &LayoutBox, parent: Option<&LayoutBox>) -> Ancestor {
     let keyword = |l: &Length| {
         matches!(
             l,
-            Length::FitContent | Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+            Length::FitContent | Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)
         )
     };
     if percent(&s.min_height)
@@ -1222,9 +1239,22 @@ fn scan(laid: &LayoutBox, r: &[usize], stop: Option<usize>) -> Result<(), Fallba
             if i > on_path && contains_fixed(c) {
                 return Err("fixed_after");
             }
+            // Placed by a box outside `c`: it does not move with `c`, and moves when that box grows.
+            if (i > on_path || grows(depth)) && holds_an_outside_absolute(c) {
+                return Err("absolute_outside");
+            }
         }
     }
     Ok(())
+}
+
+/// An absolute box in `b`, placed or sized vertically by a containing block that is not in `b`.
+fn holds_an_outside_absolute(b: &LayoutBox) -> bool {
+    if b.position == Position::Absolute {
+        let set = |l: &Option<Length>| l.as_ref().is_some_and(|l| !matches!(l, Length::Auto));
+        return set(&b.style.top) || set(&b.style.bottom) || percent(&b.style.height);
+    }
+    !b.is_abspos_containing_block() && b.children.iter().any(holds_an_outside_absolute)
 }
 
 fn contains_fixed(b: &LayoutBox) -> bool {
