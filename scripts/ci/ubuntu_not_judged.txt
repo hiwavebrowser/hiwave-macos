@@ -1,13 +1,13 @@
 # Tests that fail on GitHub's ubuntu runners on a develop that is green on macOS. remote_suites.py reports them as
 # NOT JUDGED instead of failed. One a line: <crate> <test>, and `sometimes` for one that fails only in some runs.
-# Two causes, both missing parts of our own Linux build that no package adds:
-# - Text: only the macOS and Windows builds read fonts. On Linux every ASCII letter is half the font size wide, web
-#   fonts included (rustkit-layout, TEXT_SHAPER_BACKEND "stub-0.5em"), so a size or a line break that depends on text differs.
-# - Media: playback is AVFoundation, macOS only (rustkit-media, `avf`), so no video or audio loads.
+# Two causes, both missing parts of our own Linux build that no package adds; each test is under its own.
 # A test here can still break for a second reason unseen: run it with @mac when you change what it covers.
 # When a listed test passes, the script says so: delete its line.
-# Engine list: the same 116 failed on develop b0cedcebb and f5e76fd68 and on 8 branches (2026-12-22), and passed on macOS.
+# Engine tests: these 136 and no others failed on develop 710242cbd (2026-12-24, run 51530979145).
 # A test that failed once for its time limit does not belong here.
+
+# TEXT. Only the macOS and Windows builds read fonts. On Linux every ASCII letter is half the font size wide, web
+# fonts included (rustkit-layout, TEXT_SHAPER_BACKEND "stub-0.5em"), so a size or a line break that depends on text differs.
 rustkit-layout inline_float_tests::a_long_first_run_keeps_its_last_line_open_for_the_next_sibling
 rustkit-layout inline_float_tests::a_selects_baseline_is_its_centred_text_line_not_its_bottom_less_the_descent
 rustkit-layout inline_float_tests::bare_control_widths_match_chrome
@@ -64,6 +64,27 @@ rustkit-engine media_controls_tests::an_empty_audio_has_chromes_bar
 rustkit-engine media_controls_tests::an_empty_video_300_wide_has_chromes_bar
 rustkit-engine media_controls_tests::an_empty_video_480_wide_has_chromes_bar
 rustkit-engine media_controls_tests::the_parts_chrome_keeps_at_each_width
+rustkit-engine outline_tests::an_inline_box_is_outlined_across_its_own_box
+rustkit-engine paint_only_web_font_tests::a_committed_frame_draws_its_web_font_on_a_thread_that_did_not_install_it
+rustkit-engine paint_only_web_font_tests::an_element_scroll_keeps_the_web_font_when_another_view_painted
+rustkit-engine paint_only_web_font_tests::static_text_keeps_its_web_font_across_paint_only_frames_when_another_view_paints
+rustkit-engine paint_only_web_font_tests::web_faces_hold_by_weight_when_another_view_on_the_thread_paints
+rustkit-engine paint_only_web_font_tests::web_faces_hold_while_another_thread_installs_its_own
+rustkit-engine pre_wrap_newline_before_inline_tests::a_preserved_newline_before_an_inline_ends_the_line_at_100px
+rustkit-engine pre_wrap_newline_inline_end_tests::a_preserved_newline_at_an_inline_end_ends_the_line_at_100px
+rustkit-engine replaced_float_avoid_tests::boxes_that_avoid_floats_are_placed_as_chrome_places_them
+rustkit-engine svg_use_box_tests::a_use_has_its_targets_box
+rustkit-engine tests::test_bare_form_control_heights_match_chrome
+rustkit-engine text_control_select_tests::a_click_places_the_caret_at_the_click_point
+rustkit-engine unicode_range_web_font_tests::a_weight_with_no_covering_subset_falls_to_the_next_family
+rustkit-engine unicode_range_web_font_tests::cjk_only_text_stays_in_the_subset_that_covers_it
+rustkit-engine unicode_range_web_font_tests::latin_text_uses_the_subset_whose_unicode_range_covers_it
+rustkit-engine wrapped_span_strut_tests::a_wrapped_smaller_span_with_the_struts_ascent_is_unchanged
+
+# MEDIA. Playback and decoding are AVFoundation, macOS only (rustkit-media, `avf`), so no video or audio loads.
+# Do not add to these. Since 2026-12-24 a media test asks the engine for a decoder first (`needs_decoder`,
+# media_fetch_tests.rs) and remote_suites.py sets it aside by that answer. The names are for branches from before that;
+# delete this part when none is left.
 rustkit-engine media_fetch_tests::a_new_src_cancels_the_old_fetch
 rustkit-engine media_fetch_tests::a_server_that_ignores_range_still_loads
 rustkit-engine media_fetch_tests::a_whole_body_past_the_cap_is_a_network_error
@@ -89,8 +110,21 @@ rustkit-engine media_load_tests::bytes_that_are_not_media_are_an_error
 rustkit-engine media_load_tests::can_play_type_answers
 rustkit-engine media_load_tests::source_selection_skips_a_type_that_cannot_play
 rustkit-engine media_mse_attach_tests::a_new_load_detaches_and_closes_it
+rustkit-engine media_mse_attach_tests::a_source_buffer_added_after_the_metadata_is_refused
+rustkit-engine media_mse_attach_tests::an_audio_only_media_source_has_its_metadata_at_once
 rustkit-engine media_mse_attach_tests::appends_bring_the_metadata_then_the_data
 rustkit-engine media_mse_attach_tests::attaching_opens_the_media_source
+rustkit-engine media_mse_attach_tests::removing_the_source_buffer_it_waits_for_answers_as_chrome
+rustkit-engine media_mse_attach_tests::the_metadata_waits_for_the_audio_when_the_video_comes_first
+rustkit-engine media_mse_attach_tests::the_metadata_waits_for_the_video_when_the_audio_comes_first
+rustkit-engine media_mse_autoplay_tests::a_muted_video_on_a_media_source_starts_by_itself
+rustkit-engine media_mse_autoplay_tests::a_pause_before_the_source_does_not_end_the_autoplay
+rustkit-engine media_mse_autoplay_tests::a_seek_back_from_the_end_does_not_start_it
+rustkit-engine media_mse_autoplay_tests::a_seek_that_reaches_the_first_data_starts_it
+rustkit-engine media_mse_autoplay_tests::a_video_script_paused_first_does_not_start_by_itself
+rustkit-engine media_mse_autoplay_tests::a_video_with_sound_does_not_start_without_a_gesture
+rustkit-engine media_mse_autoplay_tests::a_video_with_sound_starts_by_itself_after_a_gesture
+rustkit-engine media_mse_autoplay_tests::autoplay_set_on_a_ready_video_answers_as_chrome
 rustkit-engine media_mse_decode_error_tests::junk_slice_data_is_a_decode_error_and_the_source_stays_open
 rustkit-engine media_mse_frame_tests::a_frame_covers_a_wider_box
 rustkit-engine media_mse_frame_tests::a_frame_is_contained_in_a_wider_box
@@ -102,7 +136,14 @@ rustkit-engine media_mse_play_tests::a_seek_completes_once_its_target_is_buffere
 rustkit-engine media_mse_play_tests::a_seek_while_playing_plays_on_from_the_target
 rustkit-engine media_mse_play_tests::it_plays_through_to_the_end_of_stream
 rustkit-engine media_mse_play_tests::it_waits_where_the_buffered_data_ends_and_plays_on_after_an_append
+rustkit-engine media_mse_start_gap_tests::a_hole_shorter_than_a_frame_is_played_over
+rustkit-engine media_mse_start_gap_tests::a_long_frame_hides_a_hole_as_in_chrome
+rustkit-engine media_mse_start_gap_tests::a_seek_before_data_that_starts_late_waits_for_it
+rustkit-engine media_mse_start_gap_tests::a_seek_into_a_hole_ends_if_data_follows_within_two_frames
+rustkit-engine media_mse_start_gap_tests::data_that_starts_a_second_later_is_waited_for
+rustkit-engine media_mse_start_gap_tests::data_that_starts_within_a_second_plays_from_0
 rustkit-engine media_play_tests::a_never_inserted_element_plays
+rustkit-engine media_play_tests::a_pause_before_the_first_source_leaves_the_autoplay
 rustkit-engine media_play_tests::a_paused_seek_fires_chromes_events
 rustkit-engine media_play_tests::a_removed_and_reinserted_element_reads_its_state
 rustkit-engine media_play_tests::a_seek_while_playing_fires_chromes_events
@@ -123,19 +164,3 @@ rustkit-engine media_play_tests::unmuted_play_needs_a_user_activation
 rustkit-engine media_play_tests::unmuting_without_activation_pauses
 rustkit-engine media_play_tests::volume_and_rate_fire_chromes_events
 rustkit-engine media_play_tests::without_a_host_play_rejects
-rustkit-engine outline_tests::an_inline_box_is_outlined_across_its_own_box
-rustkit-engine paint_only_web_font_tests::a_committed_frame_draws_its_web_font_on_a_thread_that_did_not_install_it
-rustkit-engine paint_only_web_font_tests::an_element_scroll_keeps_the_web_font_when_another_view_painted
-rustkit-engine paint_only_web_font_tests::static_text_keeps_its_web_font_across_paint_only_frames_when_another_view_paints
-rustkit-engine paint_only_web_font_tests::web_faces_hold_by_weight_when_another_view_on_the_thread_paints
-rustkit-engine paint_only_web_font_tests::web_faces_hold_while_another_thread_installs_its_own
-rustkit-engine pre_wrap_newline_before_inline_tests::a_preserved_newline_before_an_inline_ends_the_line_at_100px
-rustkit-engine pre_wrap_newline_inline_end_tests::a_preserved_newline_at_an_inline_end_ends_the_line_at_100px
-rustkit-engine replaced_float_avoid_tests::boxes_that_avoid_floats_are_placed_as_chrome_places_them
-rustkit-engine svg_use_box_tests::a_use_has_its_targets_box
-rustkit-engine tests::test_bare_form_control_heights_match_chrome
-rustkit-engine text_control_select_tests::a_click_places_the_caret_at_the_click_point
-rustkit-engine unicode_range_web_font_tests::a_weight_with_no_covering_subset_falls_to_the_next_family
-rustkit-engine unicode_range_web_font_tests::cjk_only_text_stays_in_the_subset_that_covers_it
-rustkit-engine unicode_range_web_font_tests::latin_text_uses_the_subset_whose_unicode_range_covers_it
-rustkit-engine wrapped_span_strut_tests::a_wrapped_smaller_span_with_the_struts_ascent_is_unchanged
