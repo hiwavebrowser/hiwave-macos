@@ -802,12 +802,68 @@ class RepairedTests(unittest.TestCase):
         self.fails = {"shard": self.log_of(["m::slow"], cargo=False, total=2)}
         self.assertEqual(finish(), ((2, ["x-s0 rc 101"]), []))
 
+    GUARD = "GPU test guard: waited 120s for `%s` to finish with the GPU; that test is hung or kept a GPU engine alive while waiting on a helper thread"
+
+    def shard_log(self, slow, held, other=(), slow_failed=True, guard=None, total=60):
+        """A shard's log as libtest writes it (#2123, 2026-12-23): `held` gave up waiting for `slow`."""
+        said = {**{h: "thread '%s' (46511) panicked at crates/e/src/tests/test_gpu.rs:66:13:\n%s\n" % (h, (guard or self.GUARD) % slow) for h in held},
+                **{o: "thread '%s' (46512) panicked at crates/e/src/x.rs:9:5:\nassertion failed\n" % o for o in (*other, *([slow] if slow_failed else []))}}
+        return ("running %d tests\ntest %s has been running for over 60 seconds\n" % (total, slow)
+                + "".join("test %s ... FAILED\n" % t for t in said) + "\nfailures:\n\n"
+                + "".join("---- %s stdout ----\n\n%s\n" % i for i in said.items()) + "\nfailures:\n" + "".join("    %s\n" % t for t in said)
+                + "\ntest result: FAILED. %d passed; %d failed; 0 ignored; 0 measured; 9 filtered out\n" % (total - len(said), len(said)))
+
+    def shard(self, text, alone, total=60):
+        """(bad, settled) for one shard with this log"""
+        (self.out / "logs").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "q/lanes").mkdir(parents=True, exist_ok=True)
+        self.g(self.wt, "fetch", "-q", "origin", "old")
+        (self.out / "x-s0.sh").write_text("exec lib --exact a b")
+        self.fails, self.alone, self.ran = {"shard": text}, alone, []
+        h = {"crate": "one", "bad": [], "jobs": [("x-s0", ["t"] * total)], "others": [], "pkg_dir": self.tmp, "queued_at": 0,
+             "script": lambda name, what, tests: "exec lib --exact %s" % " ".join(tests)}
+        r = self.smoke.Repaired(self.wt, self.old, self.out)
+        return self.smoke.finish_sharded(h, self.wt, self.out, {}, self.smoke.time.time(), r)[1], r.settled
+
+    def test_tests_held_up_by_a_listed_one_run_by_themselves_and_only_their_number_is_said(self):
+        held = ["w::a", "w::b", "w::c"]
+        for failed in (True, False):   # the slow one failed, or passed late
+            bad, settled = self.shard(self.shard_log("m::slow", held, slow_failed=failed), {t: [0] for t in ("m::slow", *held)})
+            self.assertEqual(bad, [])
+            self.assertEqual([r.split()[-1] for r in self.ran[1:]], (["m::slow"] if failed else []) + held)
+            self.assertEqual(self.smoke.settled_note(settled), "; passed alone: %s3 held up by slow" % ("slow (#11), " if failed else ""))
+
+    def test_a_held_up_test_that_fails_by_itself_is_red(self):
+        bad, settled = self.shard(self.shard_log("m::slow", ["w::a", "w::b"]), {"m::slow": [0], "w::a": [0], "w::b": [101, 0]})
+        self.assertEqual((bad, settled), (["x-s0 rc 101 (b failed by itself too)"], []))
+
+    def test_nothing_else_in_that_shard_is_settled(self):
+        guard = self.GUARD
+        for text in (self.shard_log("m::slow", ["w::a"], other=["w::other"]),                           # one more, with its own failure
+                     self.shard_log("m::unlisted", ["w::a"], slow_failed=False),                        # held up by a test nobody listed
+                     self.shard_log("m::slow", ["w::a"], guard=guard + " or so"),                       # not exactly the guard's line
+                     self.shard_log("m::slow", ["w::a"]).replace(
+                         "helper thread\n", "helper thread\nthread 'w::a' (1) panicked at x.rs:1:1:\nmore\n"),   # it says more than that
+                     self.shard_log("m::slow", ["w::a"], slow_failed=False).replace("test m::slow has been running for over 60 seconds\n", "")):
+            bad, settled = self.shard(text, {})
+            self.assertEqual((bad, settled, self.ran[1:]), (["x-s0 rc 101"], [], []), text)
+
+    def test_more_held_up_tests_than_one_slow_test_explains_stay_red(self):
+        held = ["w::t%d" % i for i in range(41)]
+        bad, settled = self.shard(self.shard_log("m::slow", held), {})
+        self.assertEqual((bad, settled, self.ran[1:]), (["x-s0 rc 101 (41 tests held up, more than 40)"], [], []))
+        self.assertEqual(self.shard(self.shard_log("m::slow", held[:40]), {t: [0] for t in ("m::slow", *held)})[0], [])
+
     def test_the_status_keeps_its_numbers_in_githubs_140_characters(self):
         s = [{"test": "m::" + "a_long_name_" * 7, "pr": "#2244", "runs": 1, "most": 1}, {"test": "m::" + "b_long_name_" * 7, "pr": "#2272", "runs": 3, "most": 3}]
         for k in (1, 2):
             text = "5012 tests + startup + RW smoke green in 45m10s" + self.smoke.settled_note(s[-k:])
             self.assertLessEqual(len(text), 140, text)
             self.assertIn("(#2272, run 3 of 3)", text)
+        held = [{"test": "w::a", "held_up_by": "m::" + "a_long_name_" * 7}] * 17
+        text = "5012 tests + startup + RW smoke green in 45m10s" + self.smoke.settled_note(s + held)
+        self.assertLessEqual(len(text), 140, text)
+        self.assertIn("17 held up by a_long_name", text)
         text = "5012 tests + startup + RW smoke green in 45m10s" + self.smoke.settled_note(s[:1] * 4 + s[1:])
         self.assertLessEqual(len(text), 140, text)
         self.assertIn("(#2272, run 3 of 3)", text)
@@ -819,6 +875,11 @@ class RepairedTests(unittest.TestCase):
             self.assertTrue((REPO / "crates" / r[0]).is_dir(), r)
             self.assertRegex(" ".join(r[1:]), r"^\w+(::\w+)+ [0-9a-f]{40} #\d+( [23])?$")
         self.assertEqual(len({tuple(r[:2]) for r in rows}), len(rows))
+
+    def test_the_guards_line_is_still_the_one_the_engine_writes(self):
+        import re
+        src = re.sub(r"\\\n\s*", "", (REPO / "crates/rustkit-engine/src/tests/test_gpu.rs").read_text())
+        self.assertIn(self.GUARD.replace("120s", "{}s") % "{other}", src)
 
 
 class TipReportWorkflow(unittest.TestCase):

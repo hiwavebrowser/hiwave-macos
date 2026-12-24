@@ -126,9 +126,27 @@ def failed_tests(text: str, cargo: bool) -> list[str]:
     return sorted({t for names, _ in lists for t in names})
 
 
+HELD_UP = re.compile(r"^thread '(\S+)'(?: \(\d+\))? panicked at \S*test_gpu\.rs:\d+:\d+:\nGPU test guard: waited \d+s for `(\S+)` to finish with the "
+                     r"GPU; that test is hung or kept a GPU engine alive while waiting on a helper thread$", re.M)
+HELD_UP_MAX = 40   # more than this is a hung GPU, not one slow test
+
+
+def held_up(text: str) -> dict[str, str]:
+    """{test: the test it waited for}: failed tests whose one panic is the engine's GPU guard (tests/test_gpu.rs) giving up
+    on a test that failed too or was slow (libtest names it after 60 s) in this same log."""
+    out = {}
+    for test, part in re.findall(r"^---- (\S+) stdout ----\n(.*?)(?=^---- \S+ stdout ----$|^failures:$)", text, re.M | re.S):
+        said = HELD_UP.findall(part)
+        if len(said) == 1 and part.count("panicked at") == 1 and said[0][0] == test:
+            by = said[0][1]
+            if re.search(r"^test %s (\.\.\. FAILED|has been running for over \d+ seconds)$" % re.escape(by), text, re.M):
+                out[test] = by
+    return out
+
+
 class Repaired:
     """repaired_tests.txt for one PR head: the tests whose repair is on develop and not yet in this branch. When they alone
-    failed in a suite, each runs again by itself, once unless its line allows more; all pass: the suite is green and the status names them."""
+    failed in a suite, each runs again by itself, once unless its line allows more; all pass: the suite is green and the status names them. Tests that gave up waiting for a listed one count with it (held_up)."""
 
     def __init__(self, wt: Path, sha: str, out: Path):
         self.wt, self.out, self.settled, self.open = wt, out, [], {}
@@ -141,34 +159,42 @@ class Repaired:
     def has(self, ref: str, commit: str) -> bool:
         return subprocess.run(["git", "-C", str(self.wt), "merge-base", "--is-ancestor", commit, ref], capture_output=True).returncode == 0
 
-    def settle(self, crate: str, tests: list, alone) -> str | None:
-        """None when every one of `tests` is listed and passes by itself, else what to add to the failure.
+    def settle(self, crate: str, tests: list, alone, held: dict | None = None) -> str | None:
+        """None when every one of `tests` is listed, or held up by a listed one, and passes by itself; else what to add to the failure.
         alone(test, log) runs that one test and returns the exit code."""
-        if not tests or any((crate, t) not in self.open for t in tests):
+        held = {t: by for t, by in (held or {}).items() if t in tests and (crate, t) not in self.open and (crate, by) in self.open}
+        if not tests or any((crate, t) not in self.open and t not in held for t in tests):
             return ""
+        if len(held) > HELD_UP_MAX:
+            return " (%d tests held up, more than %d)" % (len(held), HELD_UP_MAX)
         done = []
-        for t in tests:
-            pr, most = self.open[(crate, t)]
+        for t in sorted(tests, key=lambda t: t in held):   # the listed ones first
+            pr, most = self.open[(crate, t)] if t not in held else (self.open[(crate, held[t])][0], 1)
             for i in range(1, most + 1):
                 log = self.out / "logs" / ("alone-%s-%d.log" % (crate, len(list((self.out / "logs").glob("alone-*.log")))))
                 rc = alone(t, log)
                 ran = PASSED.findall(log.read_text(errors="replace"))
                 ok = rc == 0 and sum(int(p) for p, _ in ran) >= 1 and not any(int(f) for _, f in ran)
-                say("%s failed; repaired on develop by %s; by itself, run %d of at most %d: %s" % (t, pr, i, most, "passed" if ok else "FAILED (rc %d)" % rc))
+                say("%s %s; repaired on develop by %s; by itself, run %d of at most %d: %s" % (
+                    t, "was held up by " + held[t] if t in held else "failed", pr, i, most, "passed" if ok else "FAILED (rc %d)" % rc))
                 if ok:
                     break
             else:
                 return " (%s failed by itself too%s)" % (t.rsplit("::", 1)[-1][:50], ", %d times" % most if most > 1 else "")
-            done.append({"crate": crate, "test": t, "pr": pr, "runs": i, "most": most})
+            done.append({"crate": crate, "test": t, "pr": pr, "runs": i, "most": most, **({"held_up_by": held[t]} if t in held else {})})
         self.settled += done
         return None
 
 
 def settled_note(settled: list) -> str:
     """For the status, short enough for its 140 characters: the tests a run by itself settled. Full names: log and smoke.json."""
-    cut = 44 // max(1, len(settled))   # three or more: the PRs only
+    waits = [s["held_up_by"].rsplit("::", 1)[-1] for s in settled if "held_up_by" in s]
+    settled = [s for s in settled if "held_up_by" not in s]
+    cut = 44 // max(1, len(settled) + len(set(waits)))   # three or more: the PRs only
     short = [(n if len(n) <= cut else n[:cut - 2] + ".." if cut > 20 else "", s["pr"] + (", run %d of %d" % (s["runs"], s["most"]) if s["most"] > 1 else "")) for s in settled for n in [s["test"].rsplit("::", 1)[-1]]]
-    return "; passed alone: " + ", ".join(("%s (%s)" % s).strip() for s in short) if short else ""
+    said = [("%s (%s)" % s).strip() for s in short]
+    said += ["%d held up by %s" % (waits.count(w), w if len(w) <= max(cut, 20) else w[:max(cut, 20) - 2] + "..") for w in sorted(set(waits))]
+    return "; passed alone: " + ", ".join(said) if said else ""
 
 
 def metadata(wt: Path, env: dict) -> dict:
@@ -471,7 +497,7 @@ def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float, repaired:
                 f.write_text(h["script"](to.stem, "one", [t]))
                 return run(["bash", str(f)], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]
             text = (out / "logs" / (name + ".log")).read_text(errors="replace")
-            why = repaired.settle(crate, failed_tests(text, cargo=False), alone) if repaired and rc == 101 and got == want else ""
+            why = repaired.settle(crate, failed_tests(text, cargo=False), alone, held_up(text)) if repaired and rc == 101 and got == want else ""
             if why is not None:
                 bad.append("%s rc %d%s" % (name, rc, why))
         elif got != want:
