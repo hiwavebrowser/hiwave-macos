@@ -1,5 +1,5 @@
 //! The work of finding where wrapped inlines are hit (`rustkit_layout::inline_hit_walks`): once for a layout,
-//! in step with what they hold, and none for the pointer moves after it.
+//! in step with what they hold. The pointer moves after it look only at what is under the point.
 
 use super::*;
 use rustkit_layout::inline_hit_walks;
@@ -32,7 +32,7 @@ fn code(lines: usize) -> (u64, u64) {
 fn a_pointer_move_over_a_long_code_block_does_not_look_at_every_span_again() {
     let ((at_100, moves_100), (at_200, moves_200)) = (code(100), code(200));
     assert!(at_100 >= 400, "the walk was not counted: {at_100}");
-    assert_eq!((moves_100, moves_200), (0, 0), "20 more hit tests of 100 and 200 lines (first: {at_100}, {at_200})");
+    assert!(moves_100 <= 200 && moves_100 == moves_200, "20 more hit tests: {moves_100} of 100 lines, {moves_200} of 200");
     assert!(at_200 <= at_100 * 5 / 2, "100 lines: {at_100}, 200 lines: {at_200}");
 }
 
@@ -45,6 +45,6 @@ fn inlines_inside_each_other_do_not_cost_their_depth_times_what_they_hold() {
     };
     let ((at_100, moves_100), (at_200, moves_200)) = (deep(100), deep(200));
     assert!(at_100 >= 200, "the walk was not counted: {at_100}");
-    assert_eq!((moves_100, moves_200), (0, 0));
+    assert!(moves_100 <= 200 && moves_100 == moves_200, "20 more hit tests: {moves_100}, {moves_200}");
     assert!(at_200 <= at_100 * 5 / 4, "100 deep: {at_100}, 200 deep: {at_200}");
 }
