@@ -5,7 +5,7 @@ use super::*;
 
 const AHEM: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/Ahem.ttf");
 
-fn page(css: &str, body: &str) -> (Engine, EngineViewId) {
+pub(super) fn page(css: &str, body: &str) -> (Engine, EngineViewId) {
     use base64::Engine as _;
     let face = base64::engine::general_purpose::STANDARD.encode(AHEM);
     // Elsewhere than on macOS a letter is half the font size wide, not Ahem's whole.

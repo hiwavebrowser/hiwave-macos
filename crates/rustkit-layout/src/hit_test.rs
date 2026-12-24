@@ -104,10 +104,20 @@ struct HitReach {
     moves: bool,
 }
 
-/// `line`, `height` high about its middle.
+/// `line`, `height` high about its middle, the leading above it in whole pixels as in layout.
 fn centred_in(line: &Rect, height: f32) -> Rect {
-    Rect { y: line.y + (line.height - height) / 2.0, height, ..*line }
+    Rect { y: line.y + ((line.height - height) / 2.0).floor(), height, ..*line }
 }
+
+/// Whether two things are on one line: the middle of the lower one is beside the other.
+fn on_one_line(a: &Rect, b: &Rect) -> bool {
+    let (low, high) = if a.height < b.height { (a, b) } else { (b, a) };
+    let middle = low.y + low.height / 2.0;
+    high.y <= middle && middle < high.bottom()
+}
+
+/// Something an inline holds on a line: its margin box, itself, and the inline it is directly in.
+type Held<'a> = (Rect, &'a LayoutBox, &'a LayoutBox);
 
 fn union_reach(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
     match (a, b) {
@@ -621,44 +631,107 @@ impl LayoutBox {
         lines.iter().any(|line| height.map_or(*line, |h| centred_in(line, h)).contains(x, y))
     }
 
-    /// The pieces of an inline whose text is on more than one line: on each line as wide as the text
-    /// and as high as the inline's content area, padding and border, with its left edge before the
-    /// first and its right edge after the last (the layout puts them there in either direction). `None` on one line, where its box is the piece.
-    fn wrapped_inline_pieces(&self) -> Option<Vec<Rect>> {
-        fn collect(b: &LayoutBox, lines: &mut Vec<Rect>) {
-            for c in &b.children {
-                match &c.box_type {
-                    BoxType::Text(_) => lines.extend(c.text_line_fragments().unwrap_or_else(|| vec![c.dimensions.content])),
-                    BoxType::Inline if !matches!(c.position, Position::Absolute | Position::Fixed) => collect(c, lines),
-                    _ => {}
-                }
+    /// What this inline holds in the flow, in order, a text once for each of its lines. An inline in it
+    /// is what it holds, with its margins, borders and padding on the first and the last.
+    fn held_on_lines<'a>(&'a self, held: &mut Vec<Held<'a>>) {
+        for c in &self.children {
+            let display = c.style.display;
+            if matches!(c.position, Position::Absolute | Position::Fixed)
+                || c.float != Float::None
+                || !(matches!(c.box_type, BoxType::Text(_)) || display == rustkit_css::Display::Inline || display.is_atomic_inline())
+            {
+                continue;
             }
+            let from = held.len();
+            match &c.box_type {
+                BoxType::LineBreak => continue,
+                BoxType::Text(_) => {
+                    let lines = c.text_line_fragments().unwrap_or_else(|| vec![c.dimensions.content]);
+                    held.extend(lines.into_iter().filter(|line| line.width > 0.0).map(|line| (line, c, self)));
+                    continue;
+                }
+                BoxType::Inline if !display.is_atomic_inline() => c.held_on_lines(held),
+                _ => {}
+            }
+            if held.len() == from {
+                let own = c.dimensions.margin_box();
+                if own.width > 0.0 {
+                    held.push((own, c, self));
+                }
+                continue;
+            }
+            let (d, last) = (&c.dimensions, held.len() - 1);
+            let left = d.margin.left + d.border.left + d.padding.left;
+            (held[from].0.x, held[from].0.width) = (held[from].0.x - left, held[from].0.width + left);
+            held[last].0.width += d.margin.right + d.border.right + d.padding.right;
         }
+    }
+
+    /// Where the content area of this inline starts on the line that `held` is on.
+    fn content_area_top_beside(&self, (rect, b, parent): &Held) -> f32 {
+        let (height, leading) = self.inline_content_area();
+        let ascent = Self::content_area_extents(&self.style).0;
+        if matches!(b.box_type, BoxType::Text(_)) {
+            let (above, below) = Self::content_area_extents(&b.style);
+            return centred_in(rect, above + below).y + above - ascent;
+        }
+        if matches!(b.box_type, BoxType::Inline) {
+            return b.dimensions.content.y + Self::content_area_extents(&b.style).0 - ascent;
+        }
+        match (b.style.vertical_align, b.line_member_baseline_extents(&parent.style)) {
+            (_, Some((above, _))) => rect.y + above - ascent,
+            (rustkit_css::VerticalAlign::Top, _) => rect.y + leading,
+            _ => centred_in(rect, height).y,
+        }
+    }
+
+    /// The pieces of an inline that is on more than one line, one for each: from the first to the last
+    /// thing it holds there, as high as its content area, padding and border, with its left edge before
+    /// the first piece and its right edge after the last (the layout puts them there in either
+    /// direction). `None` where its own box is the one piece.
+    fn wrapped_inline_pieces(&self) -> Option<Vec<Rect>> {
         if !matches!(self.box_type, BoxType::Inline) || self.style.display != rustkit_css::Display::Inline {
             return None;
         }
-        let mut lines = Vec::new();
-        collect(self, &mut lines);
-        lines.retain(|line| line.width > 0.0);
-        let (first, last) = (*lines.first()?, *lines.last()?);
-        if last.y < first.y + first.height / 2.0 {
+        let mut held = Vec::new();
+        self.held_on_lines(&mut held);
+        // Each line's extent, and what says best where its baseline is: a text, or else a box on it.
+        let says = |b: &LayoutBox| match b.box_type {
+            BoxType::Text(_) => 2,
+            BoxType::Inline => 0,
+            _ => u8::from(b.aligns_own_baseline()),
+        };
+        let mut lines: Vec<(Rect, Held)> = Vec::new();
+        for item in held {
+            match lines.last_mut() {
+                Some((line, by)) if on_one_line(line, &item.0) => {
+                    *line = union_reach(Some(*line), Some(item.0)).unwrap_or(*line);
+                    if says(item.1) > says(by.1) {
+                        *by = item;
+                    }
+                }
+                _ => lines.push((item.0, item)),
+            }
+        }
+        let own = self.dimensions.content;
+        let own_is_first = on_one_line(&own, &lines.first()?.0);
+        if lines.len() == 1 && own_is_first {
             return None;
         }
         let height = self.inline_content_area().0;
-        let mut pieces: Vec<Rect> = lines.iter().map(|line| centred_in(line, height)).collect();
-        let (padding, border) = (&self.dimensions.padding, &self.dimensions.border);
-        for piece in &mut pieces {
-            piece.y -= padding.top + border.top;
-            piece.height += padding.vertical() + border.vertical();
-        }
+        let (padding, border, last) = (&self.dimensions.padding, &self.dimensions.border, lines.len() - 1);
         let (left, right) = (padding.left + border.left, padding.right + border.right);
-        if let [start, ..] = pieces.as_mut_slice() {
-            (start.x, start.width) = (start.x - left, start.width + left);
-        }
-        if let [.., end] = pieces.as_mut_slice() {
-            end.width += right;
-        }
-        Some(pieces)
+        let piece = |(i, (line, by)): (usize, &(Rect, Held))| {
+            let top = if i == 0 && own_is_first { own.y } else { self.content_area_top_beside(by) };
+            let (before, after) = (if i == 0 { left } else { 0.0 }, if i == last { right } else { 0.0 });
+            Rect {
+                x: line.x - before,
+                y: top - padding.top - border.top,
+                width: line.width + before + after,
+                height: height + padding.vertical() + border.vertical(),
+            }
+        };
+        Some(lines.iter().enumerate().map(piece).collect())
     }
 
     /// Whether the point is on this box itself.
@@ -853,6 +926,9 @@ impl LayoutBox {
         }
         let clips = self.clips_hit_overflow();
         let mut reach = Some(own);
+        for piece in self.wrapped_inline_pieces().into_iter().flatten() {
+            reach = union_reach(reach, Some(piece));
+        }
         if !clips {
             reach = union_reach(reach, flow);
         }
