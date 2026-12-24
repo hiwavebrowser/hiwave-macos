@@ -75,7 +75,7 @@ pub use float_ctx::{FloatContext, FloatExclusion};
 #[cfg(test)]
 pub(crate) use float_ctx::rects_overlap;
 mod hit_test;
-pub use hit_test::{HitOverflowMark, HitTestAncestor, HitTestResult, ScrollerGap, StackEntry, StackGen, StackOrder, StackOrderCache};
+pub use hit_test::{inline_hit_walks, HitOverflowMark, HitTestAncestor, HitTestResult, ScrollerGap, StackEntry, StackGen, StackOrder, StackOrderCache};
 #[allow(unused_imports)]
 pub(crate) use hit_test::{apply_affine, invert_affine};
 mod text_measure;

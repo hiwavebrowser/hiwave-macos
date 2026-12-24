@@ -7,6 +7,19 @@ use rustkit_css::Float;
 #[derive(Default)]
 pub struct HitOverflowMark(std::cell::Cell<u8>);
 
+std::thread_local! {
+    static INLINE_HIT_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn count_inline_hit_walk() {
+    INLINE_HIT_WALKS.with(|n| n.set(n.get() + 1));
+}
+
+/// Boxes and lines looked at on this thread so far to find where inlines are hit.
+pub fn inline_hit_walks() -> u64 {
+    INLINE_HIT_WALKS.with(|n| n.get())
+}
+
 /// A box's kept paint order (`LayoutBox::stack_order`), with the generation of its layout's root it was
 /// made in (`StackGen`). A copy starts empty, as `HitOverflowMark` does. Printed as `_`, as
 /// `HitOverflowMark` is: a layout's dump does not depend on whether a hit test or a paint ran.
@@ -648,6 +661,7 @@ impl LayoutBox {
     /// is what it holds, with its margins, borders and padding on the first and the last.
     fn held_on_lines<'a>(&'a self, held: &mut Vec<Held<'a>>) {
         for c in &self.children {
+            count_inline_hit_walk();
             let display = c.style.display;
             if matches!(c.position, Position::Absolute | Position::Fixed)
                 || c.float != Float::None
@@ -742,6 +756,7 @@ impl LayoutBox {
         for item in held {
             // Something high can be beside more than one line; it is on the one that it goes on from.
             let goes_on = |(line, by): &(Rect, Held)| {
+                count_inline_hit_walk();
                 !matches!(item.1.box_type, BoxType::Text(_))
                     && (line.right() - item.0.x).abs() < 1.0
                     && on_one_line(&by.0, &item.0)
