@@ -48,7 +48,9 @@ class Bed(unittest.TestCase):
                 p.wait(10)
         for f in self.run_.glob("*.pid"):   # jobs of ours that a killed runner left
             try:
-                os.kill(int(f.read_text().split()[1]), signal.SIGTERM)
+                pid = int(f.read_text().split()[1])
+                if pid != os.getpid():   # two tests write their own as "someone else's", and the runner may be stopped before it removes the file
+                    os.kill(pid, signal.SIGTERM)
             except (OSError, ValueError, IndexError):
                 pass
         shutil.rmtree(self.tmp, ignore_errors=True)
