@@ -80,3 +80,14 @@ fn a_seek_into_a_hole_ends_if_data_follows_within_two_frames() {
     ];
     check(&names, &["at", "over"], false);
 }
+
+/// One frame of 2 s among frames of 40 ms: Chrome measures the hole after it by that frame.
+#[test]
+fn a_long_frame_hides_a_hole_as_in_chrome() {
+    let names = [
+        "long_last_half", "long_last_1500ms", "long_last_3s", "long_last_5s", "long_first_half", "long_first_1500ms",
+        "long_first_3s", "long_first_5s", "long_removed_half", "long_removed_5s",
+        "long_seek_3s_before", "long_seek_4500ms_before",
+    ];
+    check(&names, &["at"], false);
+}

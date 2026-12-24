@@ -1118,6 +1118,62 @@ mod tests {
         assert_eq!(pts(sb.video_run(6.5)), Some((vec![3.0, 6.0], 6.0)));
     }
 
+    /// One frame of 2 s among frames of 40 ms, then a hole: what `buffered` shows, as Chrome 148 at
+    /// each of the oracle's cases (media_mse_start_gap_cases.js, LONG_FRAME; the bytes are its).
+    #[test]
+    fn a_long_frame_hides_a_hole_as_in_chrome() {
+        let receipt: Value = serde_json::from_str(include_str!(
+            "../../../docs/diagnostics/2026-12-23/media_mse_start_gap_cft148.json"
+        ))
+        .unwrap();
+        let mut init = fixture("v64/init.mp4");
+        let mdhd = init.windows(4).position(|w| w == b"mdhd").unwrap();
+        init[mdhd + 16..mdhd + 20].copy_from_slice(&1500u32.to_be_bytes());
+        let (seg1, seg2) = (fixture("v64/seg1.m4s"), fixture("v64/seg2.m4s"));
+        let int = |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
+        // `trun` is at 80, 60 bytes long: each of the ten frames gets a duration before its size.
+        let with_long = |long: usize| {
+            let mut b = seg1[..100].to_vec();
+            for (at, add) in [(0, 40), (24, 40), (80, 40), (96, 40), (88, 0x100)] {
+                let v = int(&seg1, at) + add;
+                b[at..at + 4].copy_from_slice(&v.to_be_bytes());
+            }
+            for i in 0..10 {
+                let duration: u32 = if i == long { 3000 } else { 60 };
+                b.extend(duration.to_be_bytes());
+                b.extend(&seg1[100 + 4 * i..104 + 4 * i]);
+            }
+            b.extend(&seg1[140..]);
+            b
+        };
+        for (case, long, hole, removed) in [
+            ("long_last_half", 9, 0.5, false),
+            ("long_last_1500ms", 9, 1.5, false),
+            ("long_last_3s", 9, 3.0, false),
+            ("long_last_5s", 9, 5.0, false),
+            ("long_first_half", 0, 0.5, false),
+            ("long_first_1500ms", 0, 1.5, false),
+            ("long_first_3s", 0, 3.0, false),
+            ("long_first_5s", 0, 5.0, false),
+            ("long_removed_half", 9, 0.5, true),
+            ("long_removed_5s", 9, 5.0, true),
+        ] {
+            let mut sb = SourceBuffer::new();
+            sb.append(&init).unwrap();
+            sb.append(&with_long(long)).unwrap();
+            let mut end = 2.36;
+            if removed {
+                sb.remove(0.0, 60.0);
+                sb.append(&seg1).unwrap();
+                end = 0.4;
+            }
+            sb.timestamp_offset = end + hole - 0.4;
+            sb.append(&seg2).unwrap();
+            let want = &receipt["cases"][case]["at"]["buffered"];
+            assert_eq!(round(sb.buffered(false)), spans(want), "{case}");
+        }
+    }
+
     #[test]
     fn a_small_hole_before_a_range_plays_and_a_wide_one_does_not() {
         let ranges = [(0.95, 2.0), (2.5, 3.0)];

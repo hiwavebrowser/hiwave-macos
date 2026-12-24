@@ -40,9 +40,9 @@
    "moved": true,
    "updated": true,
    "picture": [
-    0,
-    0,
-    0
+    255,
+    255,
+    255
    ],
    "rs": 4,
    "waited": false
@@ -206,12 +206,12 @@
    "stopped_at": null,
    "updated": true,
    "picture": [
-    255,
-    128,
+    0,
+    0,
     0
    ],
    "rs": 4,
-   "waited": true
+   "waited": false
   },
   "over_67ms": {
    "at": {
@@ -280,7 +280,7 @@
     ]
    },
    "over": false,
-   "stopped_at": 0.88,
+   "stopped_at": 0.89,
    "updated": false,
    "picture": [
     128,
@@ -307,7 +307,7 @@
     ]
    },
    "over": false,
-   "stopped_at": 0.94,
+   "stopped_at": 0.89,
    "updated": false,
    "picture": [
     128,
@@ -472,7 +472,7 @@
     ]
    },
    "over": false,
-   "stopped_at": 0.35,
+   "stopped_at": 0.38,
    "updated": false,
    "picture": [
     128,
@@ -499,7 +499,7 @@
     ]
    },
    "over": false,
-   "stopped_at": 0.36,
+   "stopped_at": 0.38,
    "updated": false,
    "picture": [
     128,
@@ -595,6 +595,186 @@
    ],
    "rs": 1,
    "waited": true
+  },
+  "long_last_half": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 2.56,
+    "buffered": [
+     [
+      0,
+      3.26
+     ]
+    ]
+   }
+  },
+  "long_last_1500ms": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 3.56,
+    "buffered": [
+     [
+      0,
+      4.26
+     ]
+    ]
+   }
+  },
+  "long_last_3s": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 5.06,
+    "buffered": [
+     [
+      0,
+      2.36
+     ],
+     [
+      5.36,
+      5.76
+     ]
+    ]
+   }
+  },
+  "long_last_5s": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 7.06,
+    "buffered": [
+     [
+      0,
+      2.36
+     ],
+     [
+      7.36,
+      7.76
+     ]
+    ]
+   }
+  },
+  "long_first_half": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 2.56,
+    "buffered": [
+     [
+      0,
+      3.26
+     ]
+    ]
+   }
+  },
+  "long_first_1500ms": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 3.56,
+    "buffered": [
+     [
+      0,
+      4.26
+     ]
+    ]
+   }
+  },
+  "long_first_3s": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 5.06,
+    "buffered": [
+     [
+      0,
+      5.76
+     ]
+    ]
+   }
+  },
+  "long_first_5s": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 7.06,
+    "buffered": [
+     [
+      0,
+      2.36
+     ],
+     [
+      7.36,
+      7.76
+     ]
+    ]
+   }
+  },
+  "long_removed_half": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 0.6,
+    "buffered": [
+     [
+      0,
+      1.3
+     ]
+    ]
+   }
+  },
+  "long_removed_5s": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 5.1,
+    "buffered": [
+     [
+      0,
+      0.4
+     ],
+     [
+      5.4,
+      5.8
+     ]
+    ]
+   }
+  },
+  "long_seek_3s_before": {
+   "at": {
+    "seeked": true,
+    "rs": 4,
+    "t": 4.36,
+    "buffered": [
+     [
+      0,
+      2.36
+     ],
+     [
+      7.36,
+      7.76
+     ]
+    ]
+   }
+  },
+  "long_seek_4500ms_before": {
+   "at": {
+    "seeked": false,
+    "rs": 1,
+    "t": 2.86,
+    "buffered": [
+     [
+      0,
+      2.36
+     ],
+     [
+      7.36,
+      7.76
+     ]
+    ]
+   }
   }
  }
 }
