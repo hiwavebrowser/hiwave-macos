@@ -286,6 +286,18 @@ fn canvas_size_checks_match_chrome() {
     );
 }
 
+/// Drawing a canvas that has no bitmap draws nothing, whatever its size.
+#[test]
+fn a_canvas_with_no_bitmap_is_not_a_source() {
+    let b = bound();
+    assert_eq!(
+        ev(&b, "var s = document.createElement('canvas'); s.width = 2147483647; s.height = 2147483647; s.getContext('2d'); \
+                var c = document.createElement('canvas'); var y = c.getContext('2d'); y.fillStyle = 'red'; y.fillRect(0, 0, 5, 5); \
+                y.drawImage(s, 0, 0); Array.from(y.getImageData(0, 0, 1, 1).data).join()"),
+        "255,0,0,255"
+    );
+}
+
 /// Canvas origin checks, Chrome 148 (tools/parity_oracle/canvas_taint_cases.json,
 /// canvas_taint_log.mjs, which serves the page and a second origin from two
 /// local servers): after drawing an image from its own origin, another

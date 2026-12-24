@@ -1833,7 +1833,7 @@ impl Engine {
             .views
             .get(&id)
             .and_then(|v| v.document.as_ref().map(|d| (v, d)))
-            .map(|(v, d)| self.discover_external_stylesheets(d.as_ref(), v.base_url().as_ref()))
+            .map(|(v, d)| self.discover_stylesheet_links(d.as_ref(), v.base_url().as_ref()))
             .unwrap_or_default();
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -1841,7 +1841,7 @@ impl Engine {
         if view.nav_id != nav_id || !view.control.nav_cancelled(nav_id) {
             return;
         }
-        view.sheet_urls_seen.extend(held_links);
+        view.sheet_urls_seen.extend(held_links.into_iter().map(|link| link.request));
         // Before the commit the word is the shown page's, whose script
         // keeps running: the cancel is of the load, not of that page.
         let committed = view.control.nav_committed(nav_id);

@@ -2732,6 +2732,16 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
     }
 }
 
+/// How long a test waits for something that must happen, before it says that it never did. Generous: it
+/// ends a test that would hang, and a loaded machine must not. Not for a test whose claim is the time.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const EVENT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`EVENT_LIMIT`] where the test holds something that lets go by itself (a server's 25 s silence, the 30 s
+/// live stop, the network's 30 s): shorter than that, or the wait would end in what it is there to rule out.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const HELD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 #[cfg(all(test, target_os = "macos"))]
 mod accessibility_journey_tests;
 
@@ -2813,7 +2823,7 @@ mod panel_tests {
         let chrome = webview_rustkit::RustKitView::headless_content(rustkit_viewhost::Bounds::new(0, 0, 1200, 120));
         load_app_document(&chrome, &chrome_html_with_bridge()).unwrap();
         assert!(chrome.is_app_owned());
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + EVENT_LIMIT;
         let mut got = Vec::new();
         while !got.iter().any(|m: &String| m.contains(r#""cmd":"get_sidebar_width""#)) {
             assert!(Instant::now() < deadline, "the chrome posted {got:?}");
