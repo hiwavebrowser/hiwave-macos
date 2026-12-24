@@ -3047,6 +3047,7 @@ fn navigate_content(
     }
     info!("Navigating content to: {}", crate::page_url_for_log(&url));
     let claimed = claim_view(state, content);
+    content.set_own_load(initiator != NavInitiator::Page);
     let parsed = url::Url::parse(&url).ok();
     if parsed.as_ref().is_some_and(|u| u.scheme() == "data") {
         // Not the new tab page, and not followed: Chrome does not navigate a

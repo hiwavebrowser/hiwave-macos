@@ -34,6 +34,9 @@ pub trait ContentWebViewOps {
     fn set_storage_tab(&self, _tab: u64) -> bool {
         false
     }
+    /// Whether the next load is the person's own: it does not wait long for a
+    /// page that is stuck. A view that is not RustKit: nothing.
+    fn set_own_load(&self, _own: bool) {}
 }
 
 // Implement for RustKitView
@@ -69,6 +72,10 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
 
     fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
+
+    fn set_own_load(&self, own: bool) {
+        super::webview_rustkit::RustKitView::set_own_load(self, own)
     }
 }
 
@@ -106,6 +113,10 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
     fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
     }
+
+    fn set_own_load(&self, own: bool) {
+        super::webview_rustkit::RustKitView::set_own_load(self, own)
+    }
 }
 
 // Implement for Arc<ContentWebView>
@@ -141,5 +152,9 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn set_storage_tab(&self, tab: u64) -> bool {
         (**self).set_storage_tab(tab)
+    }
+
+    fn set_own_load(&self, own: bool) {
+        (**self).set_own_load(own)
     }
 }

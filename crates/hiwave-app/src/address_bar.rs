@@ -81,6 +81,7 @@ pub(crate) fn on_history_step(
     view: &webview_rustkit::RustKitView,
     step: impl FnOnce(&webview_rustkit::RustKitView) -> bool,
 ) -> bool {
+    view.set_own_load(true);
     let started = step(view);
     if started {
         show_document_url(state, chrome, view.page_tab());

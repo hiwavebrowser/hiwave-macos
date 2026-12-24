@@ -116,6 +116,19 @@ struct ThreadState {
     progress: Arc<Progress>,
 }
 
+/// Threads a [`ContentThread::restart`] left behind that have not ended yet, in the whole process.
+/// Each keeps its engine and its stack until then.
+static LEFT_BEHIND: Mutex<Vec<Arc<ThreadState>>> = Mutex::new(Vec::new());
+
+/// With this many left behind, a stuck page is waited for instead ([`ContentThread::ignores`]).
+const LEFT_BEHIND_MAX: usize = 16;
+
+fn left_behind() -> usize {
+    let mut left = LEFT_BEHIND.lock().unwrap_or_else(|e| e.into_inner());
+    left.retain(|state| !state.exited.load(Ordering::Acquire));
+    left.len()
+}
+
 /// One started thread: its ends of the channels.
 struct Started {
     tx: Sender<PageCmd>,
@@ -317,6 +330,18 @@ impl ContentThread {
         (running && state.progress.stuck_for() >= crate::page_health::hang_limit()).then_some(PageFailure::Hung)
     }
 
+    /// Whether the page has begun navigation `nav_id`, or a newer one. Not before it has booted.
+    pub fn has_begun(&self, nav_id: u64) -> bool {
+        matches!(self.boot(), Some(Ok(boot)) if boot.canceller.current_nav() >= nav_id)
+    }
+
+    /// Whether the page has been in one piece of work for `limit` and may be left behind for the
+    /// load that waits for it ([`Self::restart`]). Not while it boots, sleeps or asks the person.
+    pub fn ignores(&self, limit: Duration) -> bool {
+        let running = matches!(self.boot(), Some(Ok(_))) && !self.exited();
+        running && self.state.borrow().progress.stuck_for() >= limit && left_behind() < LEFT_BEHIND_MAX
+    }
+
     /// Give this view a new thread with an empty page, in place of one that
     /// has failed. A thread cannot be killed: a hung one is told to stop and
     /// left behind, and ends if it ever comes back. Navigation ids go on, so
@@ -329,7 +354,8 @@ impl ContentThread {
         *self.boot.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.boot_rx.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.boot);
         *self.join.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.join);
-        *self.state.borrow_mut() = started.state;
+        let old = std::mem::replace(&mut *self.state.borrow_mut(), started.state);
+        LEFT_BEHIND.lock().unwrap_or_else(|e| e.into_inner()).push(old);
         self.accessibility_generation.fetch_add(1, Ordering::AcqRel);
         Ok(())
     }

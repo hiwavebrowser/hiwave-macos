@@ -82,9 +82,12 @@ struct Window {
 impl Window {
     /// A window on page A.
     fn on_a() -> Self {
+        Self::on_a_in(RustKitView::headless_content(Bounds::new(0, 0, 400, 300)))
+    }
+
+    fn on_a_in(view: RustKitView) -> Self {
         let base = server();
         let (state, dir) = state_with_tab(&format!("{base}/a"));
-        let view = RustKitView::headless_content(Bounds::new(0, 0, 400, 300));
         let mut window =
             Self { base, view, state, chrome: RecordingChrome::default(), bar: String::new(), loading: false, _dir: dir };
         window.go("/a", NavInitiator::Browser);
@@ -385,4 +388,88 @@ fn an_emptied_view_has_no_accessibility_tree() {
     crate::open_page_tab(&w.state, &format!("{}/no-answer", w.base)).expect("a tab");
     w.go("/no-answer", NavInitiator::Page);
     w.holds(Duration::from_millis(500), |w| assert!(w.view.accessibility.borrow().is_none()));
+}
+
+/// A request to `/stall` keeps the page's own thread busy for this long, as
+/// native code that no stop reaches. Every path the pages asked for is noted.
+struct Stall(Duration, Arc<Mutex<Vec<String>>>);
+
+impl rustkit_net::InterceptHandler for Stall {
+    fn intercept(&self, request: &rustkit_net::Request) -> rustkit_net::InterceptAction {
+        self.1.lock().unwrap().push(request.url.path().to_string());
+        if request.url.path() == "/stall" {
+            std::thread::sleep(self.0);
+        }
+        rustkit_net::InterceptAction::Allow
+    }
+}
+
+/// A window on page A whose thread has just got stuck for `stall`, the paths
+/// asked for, and the stuck page's thread.
+fn stuck_window(stall: Duration) -> (Window, Arc<Mutex<Vec<String>>>, std::thread::ThreadId) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut interceptor = rustkit_net::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(Stall(stall, Arc::clone(&asked))));
+    let view = RustKitView::headless_content_with(content_view_builder().request_interceptor(interceptor), Bounds::new(0, 0, 400, 300));
+    let mut window = Window::on_a_in(view);
+    let thread = page_thread(&window).expect("page A runs");
+    window.go("/stall", NavInitiator::Page);
+    assert!(window.until(|_| asked.lock().unwrap().iter().any(|path| path == "/stall")));
+    (window, asked, thread)
+}
+
+fn page_thread(window: &Window) -> Option<std::thread::ThreadId> {
+    window.view.content.as_ref().and_then(|thread| thread.page_thread())
+}
+
+const STALL: Duration = Duration::from_secs(5);
+
+#[test]
+fn an_address_typed_on_a_stuck_page_loads_without_waiting_for_it() {
+    let (mut window, asked, thread) = stuck_window(STALL);
+    let typed = Instant::now();
+    window.go("/b", NavInitiator::Browser);
+    assert!(window.until(|w| w.picture() == "blue" && !w.loading));
+    assert!(typed.elapsed() < STALL - Duration::from_secs(1), "it waited: {:?}", typed.elapsed());
+    window.shows("/b", "page B");
+    assert_ne!(page_thread(&window), Some(thread));
+    // The page left behind comes back to the same load in its queue, and lets it be.
+    window.holds(STALL, |w| w.shows("/b", "page B, once the old page has ended"));
+    assert_eq!(asked.lock().unwrap().iter().filter(|path| *path == "/b").count(), 1);
+}
+
+#[test]
+fn back_and_about_blank_do_not_wait_for_a_stuck_page() {
+    let (mut window, _, _) = stuck_window(STALL);
+    let back = Instant::now();
+    assert!(crate::on_history_step(&window.state, &window.chrome, &window.view, |v| v.nav_back()));
+    assert!(window.until(|w| w.picture() == "green" && page_thread(w).is_some() && !*w.view.loading.borrow()));
+    window.shows("/a", "page A again");
+    assert!(back.elapsed() < STALL - Duration::from_secs(1), "it waited: {:?}", back.elapsed());
+
+    let (mut window, _, thread) = stuck_window(STALL);
+    let blank = Instant::now();
+    window.go("about:blank", NavInitiator::Browser);
+    assert!(window.until(|w| page_thread(w).is_some_and(|now| now != thread) && w.picture() == "blank"));
+    assert!(blank.elapsed() < STALL - Duration::from_secs(1), "it waited: {:?}", blank.elapsed());
+}
+
+#[test]
+fn a_load_the_page_started_waits_for_it() {
+    let (mut window, _, thread) = stuck_window(Duration::from_secs(2));
+    window.go("/b", NavInitiator::Page);
+    assert!(window.until(|w| w.picture() == "blue"));
+    assert_eq!(page_thread(&window), Some(thread), "the page that started the load is the one that sends it");
+}
+
+#[test]
+fn a_page_that_is_not_stuck_keeps_its_thread() {
+    let mut window = Window::on_a();
+    let thread = page_thread(&window).expect("page A runs");
+    // Script that never ends stops when the load is asked for.
+    window.view.wry_evaluate_script("setTimeout(() => { for (;;) {} }, 0)").unwrap();
+    window.holds(Duration::from_millis(100), |_| {});
+    window.go("/b", NavInitiator::Browser);
+    assert!(window.until(|w| w.picture() == "blue" && !w.loading));
+    assert_eq!(page_thread(&window), Some(thread));
 }

@@ -136,6 +136,7 @@ pub struct RustKitView {
     content: Option<ContentThread>,
     /// PAGE-RECOVERY: what a replacement for a failed page thread needs.
     recovery: Recovery,
+    leaving: Leaving,
     /// NSView, GPU surface and renderer. Created on this thread, and only
     /// when the page is on the content thread. The flag-off engine still
     /// owns its own presenter.
@@ -1018,6 +1019,7 @@ impl RustKitView {
             content,
             surface,
             recovery: Recovery::default(),
+            leaving: Leaving::default(),
             accepted_nav: Cell::new(0),
             script_nav: RefCell::new(None),
             script_nav_initiator: RefCell::new(String::new()),
@@ -1179,7 +1181,7 @@ impl RustKitView {
             // The content thread pumps itself. This thread only reads what
             // the page has already published.
             self.harvest();
-            return None;
+            return self.leave_stuck_page();
         }
         self.live_runtime.as_ref()?;
         let started = Instant::now();
@@ -1866,6 +1868,7 @@ impl RustKitView {
             // Drop one harvest already copied out of the queue; `stale`
             // only filters what is still queued.
             self.accepted_nav.set(thread.last_nav_id());
+            self.expect_page(|| Load::Html { html: html.to_string(), internal_page });
             let _ = self.script_nav.borrow_mut().take();
             // The new document has nothing focused until it says otherwise.
             self.page_focused.set(false);
@@ -2030,8 +2033,9 @@ impl RustKitView {
 
         if let Some(thread) = &self.content {
             // Signal cancel and the interrupt before the command is queued.
-            let nav_id = thread.navigate(parsed);
+            let nav_id = thread.navigate(parsed.clone());
             self.accepted_nav.set(nav_id);
+            self.expect_page(|| Load::Url(parsed));
             // Same as New Tab: a script navigation already harvested from
             // the page being replaced must not be taken on the next turn.
             let _ = self.script_nav.borrow_mut().take();
@@ -2357,6 +2361,7 @@ impl RustKitView {
             *self.recovery.failed_url.borrow_mut() = url;
             return;
         }
+        self.recovery.restarts.borrow_mut().push(Instant::now());
         if self.app_owned.get() {
             let page = self.recovery.app_page.borrow().clone();
             if let Some(html) = page {
@@ -2381,7 +2386,6 @@ impl RustKitView {
     /// knew about the window. The page itself is empty.
     fn restart_page(&self, failure: PageFailure) -> bool {
         let Some(thread) = &self.content else { return false };
-        self.recovery.restarts.borrow_mut().push(Instant::now());
         let bounds = self.recovery.bounds.get().unwrap_or(Bounds::new(0, 0, 800, 600));
         if let Err(e) = thread.restart(bounds) {
             error!(error = ?e, "The page's thread could not be started again");
@@ -2417,6 +2421,7 @@ impl RustKitView {
     fn revive(&self) {
         if let Some(failure) = self.content.as_ref().and_then(|thread| thread.failure()) {
             self.restart_page(failure);
+            self.recovery.restarts.borrow_mut().push(Instant::now());
         }
     }
 
@@ -2961,6 +2966,9 @@ impl IWebContent for RustKitView {
         }
     }
 }
+
+mod leave_page;
+use leave_page::{Leaving, Load};
 
 #[cfg(test)]
 mod window_page_tests;

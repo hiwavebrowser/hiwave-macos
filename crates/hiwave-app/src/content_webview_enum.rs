@@ -65,6 +65,12 @@ impl ContentWebViewOps for ContentWebView {
             ContentWebView::RustKit(v) => v.set_storage_tab(tab),
         }
     }
+
+    fn set_own_load(&self, own: bool) {
+        match self {
+            ContentWebView::RustKit(v) => v.set_own_load(own),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
