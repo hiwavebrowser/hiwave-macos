@@ -60,21 +60,10 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 /// height to its line as the definite cross size, so the item is 200 as in
 /// Chromium, not 110.)
 ///
-/// In the six below the grid is as wide as in Chromium and the columns in
-/// it are not. They are text-free, so the every-OS test reads the list too.
-///
-/// `auto-tracks-min-width-*`: two `auto` columns of 150px words in items
-/// with a `min-width` length, in a 100 or 200px grid. Chromium shares the
-/// width, 50 or 100 each; here each column is 150. The grid pass has one
-/// contribution per item, and an `auto` column needs two (the minimum, here
-/// the `min-width`, and the max-content it may grow to). The same items in
-/// `1fr` columns match.
+/// The pages below are text-free, so the every-OS test reads the list too.
 ///
 /// `zero-fr-and-fr-tracks-*`: a `0fr` column is 0 wide; in Chromium it is
 /// its item's min-content, 60.
-///
-/// The `auto-tracks-*-in-a-narrow-row` and `-inline-block` four are the
-/// same `auto` columns in two more hosts.
 ///
 /// The rest are the track shape the shrink-to-fit estimate leaves to the
 /// generic walk (`grid_columns_content_width` returns `None`): a flexible
@@ -84,11 +73,8 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 /// estimate covers the shape.
 ///
 /// `fit-content()` columns were the other shape until GR2: the estimate
-/// sizes them now, and five of their seven pages match Chromium. The two
-/// `min-width-20px` pages have the float's width right (100 and 160) but
-/// still size each column 150 where Chromium has 50 and 80: track sizing
-/// floors a `min-width: 20px` item's column at its content. Their
-/// `engine_boxes` carry the new float width.
+/// sizes them now, and since GRID-CONTENT-COLUMNS a `min-width` lowers the
+/// column's start, so all seven match Chromium.
 ///
 /// The last is the header over two of three flexible columns in a 100px
 /// inline-block: with a spanning item over a flexible column the whole
@@ -100,20 +86,10 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 const GAPS: &[&str] = &[
     "percent-height-item-sharing-an-area-in-a-row",
     "bing-textarea-and-its-replica-in-a-row",
-    "auto-tracks-min-width-0-items-flex-1-beside-a-sibling",
-    "auto-tracks-min-width-0-items-in-a-narrow-float",
-    "auto-tracks-min-width-20px-items-flex-1-beside-a-sibling",
-    "auto-tracks-min-width-20px-items-in-a-narrow-float",
     "zero-fr-and-fr-tracks-in-a-float",
     "zero-fr-and-fr-tracks-in-a-row",
-    "auto-tracks-min-width-0-items-in-a-narrow-row",
-    "auto-tracks-min-width-0-items-in-a-narrow-inline-block",
-    "auto-tracks-min-width-20px-items-in-a-narrow-row",
-    "auto-tracks-min-width-20px-items-in-a-narrow-inline-block",
     "half-and-quarter-fr-tracks-in-a-row",
     "tenth-fr-tracks-in-a-float",
-    "fit-content-tracks-min-width-20px-items-in-a-narrow-float",
-    "fit-content-tracks-min-width-20px-items-in-a-wide-float",
     "zero-fr-and-2fr-tracks-min-width-20px-item-in-a-narrow-float",
     "zero-fr-and-2fr-tracks-min-width-20px-item-in-a-wide-float",
     "zero-fr-and-2fr-tracks-overflow-hidden-item-in-a-wide-float",

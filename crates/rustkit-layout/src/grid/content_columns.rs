@@ -5,8 +5,8 @@ use super::*;
 
 /// An item's max-content contribution to column sizing (margin box), never below its minimum one.
 pub(super) fn max_content_contribution(item: &GridItem, container_width: f32) -> f32 {
-    (estimate_max_content_width(item.layout_box) + horizontal_margins(&item.layout_box.style))
-        .max(item.get_width_contribution(container_width))
+    let width = estimate_max_content_width(item.layout_box).min(length_max_width_border_box(item.layout_box));
+    (width + horizontal_margins(&item.layout_box.style)).max(item.get_flexible_width_contribution(container_width))
 }
 
 /// Give each `auto` or `max-content` column its items' max-content as its growth limit
@@ -55,8 +55,8 @@ pub(super) fn measure_max_content_limits(columns: &mut [GridTrack], items: &[Gri
             .filter(|(start, _, item)| *start == column && item.column_span <= 1)
             .map(|(_, _, item)| max_content_contribution(item, container_width))
             .fold(0.0f32, f32::max);
-        // Never 0, which `size_grid_tracks_filling` reads as not measured.
-        track.growth_limit = own.max(track.base_size).max(0.001);
+        // Never 0, which `size_grid_tracks_filling` reads as not measured, and too little to show.
+        track.growth_limit = own.max(track.base_size).max(1e-6);
     }
     let mut spanning: Vec<_> = placed.into_iter().filter(|(_, _, item)| item.column_span > 1).collect();
     spanning.sort_by_key(|(_, _, item)| item.column_span);
@@ -134,7 +134,8 @@ pub(super) fn column_flow_content_width(layout_box: &LayoutBox, min: bool) -> Op
         let content = |min: bool| {
             let low = grid_item_min_content_width(item.layout_box);
             let floor = minimum_contribution_width(item.layout_box, low);
-            if min { low.max(floor) } else { estimate_max_content_width(item.layout_box).max(floor) }
+            let content = if min { low } else { estimate_max_content_width(item.layout_box) };
+            content.min(length_max_width_border_box(item.layout_box)).max(floor)
         };
         let minimum = || minimum_contribution_width(item.layout_box, grid_item_min_content_width(item.layout_box));
         let width = match size_of(column) {

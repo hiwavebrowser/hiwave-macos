@@ -65,6 +65,9 @@ pub struct GridTrack {
     /// The minimum is `auto`: the base size is the items' minimum contribution, which a
     /// `min-width` that is a length lowers under their content (§12.5, §6.6).
     pub auto_minimum: bool,
+    /// `minmax(<length>, auto)` and the like: the base size is that length, and only the growth
+    /// limit comes from the items.
+    pub fixed_minimum: bool,
     /// The minimum is `max-content`: the base size is the items' max-content.
     pub max_content_minimum: bool,
     /// Whether this track is from auto-fit (should collapse if empty).
@@ -186,8 +189,10 @@ impl GridTrack {
             fit_content_measured: false,
             stretches: matches!(size, TrackSize::Auto)
                 || matches!(size, TrackSize::MinMax(_, max) if matches!(max.as_ref(), TrackSize::Auto)),
-            auto_minimum: matches!(size, TrackSize::Auto)
+            auto_minimum: matches!(size, TrackSize::Auto | TrackSize::FitContent(_))
                 || matches!(size, TrackSize::MinMax(min, _) if matches!(min.as_ref(), TrackSize::Auto)),
+            fixed_minimum: is_max_content
+                && matches!(size, TrackSize::MinMax(min, _) if matches!(min.as_ref(), TrackSize::Px(_) | TrackSize::Percent(_))),
             max_content_minimum: matches!(size, TrackSize::MaxContent)
                 || matches!(size, TrackSize::MinMax(min, _) if matches!(min.as_ref(), TrackSize::MaxContent)),
             is_auto_fit: false,
@@ -517,7 +522,8 @@ impl<'a> GridItem<'a> {
         let auto_min = if style.has_inline_size_containment() {
             horizontal_padding_border(style)
         } else if style.overflow_x == Overflow::Visible {
-            grid_item_min_content_width(self.layout_box)
+            // Clamped by a `max-width` (css-grid-1 §6.6; Chromium 148).
+            grid_item_min_content_width(self.layout_box).min(length_max_width_border_box(self.layout_box))
         } else {
             0.0
         };
@@ -538,8 +544,13 @@ impl<'a> GridItem<'a> {
     /// content, and the length alone would empty it.
     pub fn get_flexible_width_contribution(&self, container_width: f32) -> f32 {
         let style = &self.layout_box.style;
-        if matches!(style.width, Length::Auto) && style.overflow_x == Overflow::Visible {
-            if let Some(min_width) = length_min_width_border_box(self.layout_box) {
+        // A percentage is of the column being sized: as a width it is `auto` here, as a
+        // `min-width` it is 0 (css-sizing-3 §5.2.1; Chromium 148).
+        let auto_width = matches!(style.width, Length::Auto) || length_has_percent(&style.width);
+        if auto_width && style.overflow_x == Overflow::Visible {
+            let min_width = length_min_width_border_box(self.layout_box)
+                .or_else(|| length_has_percent(&style.min_width).then(|| horizontal_padding_border(style)));
+            if let Some(min_width) = min_width {
                 return min_width + horizontal_margins(style);
             }
         }
@@ -2508,7 +2519,8 @@ fn layout_grid_pass(
                     .is_some_and(|t| t.is_min_content && !t.is_max_content && t.fit_content_limit.is_none())
             });
             let every = |test: fn(&GridTrack) -> bool| (start..start + span).all(|i| grid.columns.get(i).is_some_and(test));
-            let contribution = if flexible {
+            // `minmax(min-content, 1fr)` starts from the content, whatever `min-width` says.
+            let contribution = if flexible && !every(|t| t.is_min_content) {
                 item.get_flexible_width_contribution(container_width)
             } else if every(|t| t.max_content_minimum) {
                 max_content_contribution(item, container_width)
@@ -4653,7 +4665,20 @@ fn minimum_contribution_width(item: &LayoutBox, min_content: f32) -> f32 {
     if style.overflow_x != Overflow::Visible {
         return horizontal_padding_border(style);
     }
-    min_content
+    min_content.min(length_max_width_border_box(item))
+}
+
+/// The border-box width a `max-width` that is a length allows a box; infinite for any other.
+fn length_max_width_border_box(item: &LayoutBox) -> f32 {
+    let style = &item.style;
+    if matches!(style.max_width, Length::Auto | Length::FitContent) || length_has_percent(&style.max_width) {
+        return f32::INFINITY;
+    }
+    let max_width = item.length_to_px(&style.max_width, 0.0);
+    match style.box_sizing {
+        BoxSizing::BorderBox => max_width.max(horizontal_padding_border(style)),
+        BoxSizing::ContentBox => max_width + horizontal_padding_border(style),
+    }
 }
 
 /// The border-box width a `min-width` that is a length gives a box, or
@@ -5585,6 +5610,7 @@ fn distribute_span_contributions(
                         !t.flexible_with_fixed_min || span_over_flexible
                     };
                     may_grow
+                        && !t.fixed_minimum
                         && (t.is_min_content || t.is_max_content || t.is_flexible
                             || t.growth_limit > t.base_size)
                 })
