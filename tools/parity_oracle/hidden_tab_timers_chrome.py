@@ -86,6 +86,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
+# Keeps Chrome off the macOS keychain, whose prompt only the owner can clear (scripts/chrome.sh).
+KEYCHAIN_OFF = ["--use-mock-keychain", "--password-store=basic"]
+
 def per_second(times, start, end):
     """Callbacks in each whole second of [start, end)."""
     out = []
@@ -130,7 +133,7 @@ def run_covered(chrome, port, hide_s):
     RECORDS.clear()
     profiles = [tempfile.mkdtemp(prefix="hidden-tab-oracle-"), tempfile.mkdtemp(prefix="hidden-tab-cover-")]
     base = "http://127.0.0.1:%d" % port
-    common = ["--no-first-run", "--no-default-browser-check", "--disable-features=Translate"]
+    common = ["--no-first-run", "--no-default-browser-check", "--disable-features=Translate", *KEYCHAIN_OFF]
     a = subprocess.Popen([chrome, "--user-data-dir=" + profiles[0], "--window-position=200,200",
                           "--window-size=800,600"] + common + [base + "/a?covered"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -172,7 +175,7 @@ def run(chrome, port, hide_s, tone):
     devtools = sock.getsockname()[1]
     sock.close()
     args = [chrome, "--user-data-dir=" + profile, "--remote-debugging-port=%d" % devtools, "--no-first-run", "--no-default-browser-check",
-            "--autoplay-policy=no-user-gesture-required", "--disable-features=Translate"]
+            "--autoplay-policy=no-user-gesture-required", "--disable-features=Translate", *KEYCHAIN_OFF]
     a = subprocess.Popen(args + [base + "/a" + ("?tone" if tone else "")], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
     try:
