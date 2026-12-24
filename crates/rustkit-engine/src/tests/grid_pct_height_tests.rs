@@ -83,15 +83,20 @@ fn nested_percent_grids(levels: usize, nest: Nest) -> String {
 /// What the cyclic percentage costs, against the same page without it
 /// (`set_percent_second_pass_for_test(false)`: develop's layout), at 3, 6, 10
 /// and 12 levels, with the layout memo on and off (a page whose inputs change
-/// between the passes gets no restores): the boxes laid out stay within 3 times
-/// the page without it at every depth, and what it adds grows about linearly
-/// (from 6 to 12 levels by no more than 2.5 times what it added from 3 to 6;
-/// twice is linear, four times grows with the square). The shapes: percentage
-/// children that already have their height (the pass is skipped), ones that
-/// must grow at every level, the chain beside the percentage child, and
-/// nested second passes (`Nest::Deep`, capped at 4).
+/// between the passes gets no restores). The page without it is not linear in
+/// two shapes (develop lays each level's subtree out more than once: `Grows`
+/// grows faster than the depth, `Deep` about doubles a level), so the bound is
+/// on the ratio:
+/// - percentage children that already have their height (`Fits`) and the chain
+///   beside the percentage child (`Beside`): no extra work (within 5%);
+/// - children that must grow at every level (`Grows`): at most 1.5 times;
+/// - second passes nested in one another (`Deep`): at most 5 times, and the
+///   ratio stops growing once the nesting reaches the cap of 4 (from 10 to 12
+///   levels it grows by no more than 15%). Each nested second pass lays its
+///   subtree out once more, so without the cap the ratio would grow with the
+///   depth.
 #[test]
-fn nested_percent_grids_cost_grows_linearly_with_the_depth() {
+fn nested_percent_grids_cost_a_bounded_share_of_the_page_without_the_second_pass() {
     use rustkit_layout::grid::{percent_passes_capped_for_test, percent_reruns_for_test, set_percent_second_pass_for_test};
     use rustkit_layout::layout_memo::{set_memo_mode, take_memo_counters, MemoMode};
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
@@ -113,21 +118,27 @@ fn nested_percent_grids_cost_grows_linearly_with_the_depth() {
     for memo in [MemoMode::On, MemoMode::Off] {
         set_memo_mode(Some(memo));
         for nest in [Nest::Fits, Nest::Grows, Nest::Beside, Nest::Deep] {
-            let mut added = Vec::new();
+            let bound = match nest {
+                Nest::Fits | Nest::Beside => 1.05,
+                Nest::Grows => 1.5,
+                Nest::Deep => 5.0,
+            };
+            let mut ratios = Vec::new();
             for levels in [3, 6, 10, 12] {
                 let (off, _, _, _) = visits(levels, nest, false);
                 let (on, reruns, capped, hits) = visits(levels, nest, true);
+                let ratio = on as f64 / off.max(1) as f64;
                 println!(
-                    "COUNTED memo {memo:?} {nest:?} {levels} levels: {on} boxes ({off} without the second pass), {reruns} second passes, {capped} capped, {hits} memo hits"
+                    "COUNTED memo {memo:?} {nest:?} {levels} levels: {on} boxes ({off} without the second pass, {ratio:.2}x), {reruns} second passes, {capped} capped, {hits} memo hits"
                 );
-                if on > off * 3 {
-                    over.push(format!("memo {memo:?} {nest:?} {levels} levels: {on} boxes, {off} without the second pass"));
+                if ratio > bound {
+                    over.push(format!("memo {memo:?} {nest:?} {levels} levels: {on} boxes, {off} without the second pass ({ratio:.2}x, bound {bound}x)"));
                 }
-                added.push((levels, on - off));
+                ratios.push((levels, ratio));
             }
-            let at = |l: usize| added.iter().find(|a| a.0 == l).map_or(0, |a| a.1);
-            if (at(12) - at(6)) * 2 > (at(6) - at(3)).max(4) * 5 {
-                over.push(format!("memo {memo:?} {nest:?}: the second pass adds {} boxes at 3 levels, {} at 6, {} at 12", at(3), at(6), at(12)));
+            let at = |l: usize| ratios.iter().find(|r| r.0 == l).map_or(0.0, |r| r.1);
+            if matches!(nest, Nest::Deep) && at(12) > at(10) * 1.15 {
+                over.push(format!("memo {memo:?} Deep: {:.2}x at 10 levels, {:.2}x at 12: the cap does not hold the ratio", at(10), at(12)));
             }
         }
     }
