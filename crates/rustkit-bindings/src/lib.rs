@@ -237,6 +237,8 @@ mod web_broadcast_tests;
 mod web_canvas_tests;
 #[cfg(test)]
 mod web_canvas_raster_tests;
+#[cfg(test)]
+mod web_validity_tests;
 mod web_crypto;
 mod web_dialogs;
 mod web_match_media;
@@ -289,6 +291,16 @@ pub enum BindingError {
 
     #[error("Invalid argument: {0}")]
     InvalidArgument(String),
+}
+
+/// A control that must show its validation message ([`DomBindings::take_validity_report`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidityReport {
+    /// The control's raw NodeId.
+    pub node: usize,
+    pub message: String,
+    /// Its `title`, when what it breaks is its `pattern`; else empty.
+    pub hint: String,
 }
 
 /// An external classic script that script inserted
@@ -653,6 +665,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "flatParent", "isFocusable",
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
+    "formState", "makeValidity", "validationMessage", "validity",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state
@@ -2906,6 +2919,9 @@ impl DomBindings {
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();
         web_scroll::install(&mut *runtime, &scroll, &dom_host, &dirty)?;
+        // Constraint validation: validity, checkValidity, reportValidity (web_validity.js); needs web_forms.js
+        // and scrollIntoView.
+        runtime.install_with_host(include_str!("web_validity.js"))?;
         // canvas.getContext('2d'), CanvasRenderingContext2D and canvas.width/height,
         // recorded by rustkit-canvas for the engine to paint (web_canvas.js).
         let canvases = web_canvas::SharedCanvases::default();
@@ -3264,6 +3280,28 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_checked_writes()
     }
 
+    /// The control `reportValidity()` or a stopped submission focused last since the last call, with the
+    /// message to show at it.
+    pub fn take_validity_report(&self) -> Option<ValidityReport> {
+        self.dom_host.borrow_mut().take_validity_report()
+    }
+
+    /// Whether a click, a pick in a select or script changed a control's value or checkedness since the last call.
+    /// Typing is not counted: the engine makes that change itself.
+    pub fn take_controls_changed(&self) -> bool {
+        self.dom_host.borrow_mut().take_controls_changed()
+    }
+
+    /// The message the control `node` would show now: empty once it is valid. The page's `pattern` runs in it, so
+    /// the caller sets the limit, as for a listener.
+    pub fn validation_message(&self, node: usize) -> Result<String, BindingError> {
+        let source = format!("return __rk.validationMessage({node});");
+        match self.runtime.borrow_mut().evaluate_host_turn(&source, &[])? {
+            JsValue::String(message) => Ok(message),
+            _ => Ok(String::new()),
+        }
+    }
+
     /// The forms whose `submit` event ran uncancelled since the last call,
     /// as (the form's raw NodeId, the submitting button's). The engine
     /// builds the submission; nothing navigates until it does.
@@ -3586,6 +3624,12 @@ impl DomBindings {
     /// reads the edit state's text rather than the default.
     pub fn sync_control_value(&self, node: usize, value: String) {
         self.dom_host.borrow_mut().sync_value(node, value);
+    }
+
+    /// The value of the control `node`, which shows `shown`, as script reads it: an email address the user typed
+    /// has its domain in ASCII.
+    pub fn value_of_shown(&self, node: &rustkit_dom::Node, shown: String) -> String {
+        self.dom_host.borrow().value_of_shown(node, shown)
     }
 
     /// Inject global JavaScript objects.
