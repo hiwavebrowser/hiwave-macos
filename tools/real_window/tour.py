@@ -318,14 +318,14 @@ def nothing_happened(ours: tuple, chrome: tuple) -> bool:
     return c > 0.0003 and changed(*ours) < c / 10
 
 
-def measure(ours: pathlib.Path, chrome: pathlib.Path) -> dict:
+def measure(ours: pathlib.Path, chrome: pathlib.Path, pages=PAGES) -> dict:
     """{step: compare()'s result, or None where ours could not do a step Chrome did}; writes the marked pictures."""
     from PIL import Image
     mine, theirs = (json.loads((d / "tour.json").read_text()) for d in (ours, chrome))
     out, last = {}, None
     for k, c in theirs.items():
         m, prev, last = mine.get(k), last, k
-        if not c["done"]:
+        if not c["done"] or k.split("/")[0] not in pages:
             continue
         if m is None or not m["done"]:
             out[k] = None
@@ -376,7 +376,7 @@ def blind(known: dict | None) -> bool:
 
 
 def judge(a) -> int:
-    runs = [measure(pathlib.Path(o), pathlib.Path(a.chrome)) for o in a.ours.split(",")]
+    runs = [measure(pathlib.Path(o), pathlib.Path(a.chrome), a.pages.split(",")) for o in a.ours.split(",")]
     acc = pathlib.Path(a.accepted)
     known = json.loads(acc.read_text()) if acc.exists() else {}
     if a.learn:
@@ -415,6 +415,7 @@ def main():
     j.add_argument("--ours", required=True)
     j.add_argument("--chrome", required=True)
     j.add_argument("--accepted", default=str(HERE / "tour_accepted.json"))
+    j.add_argument("--pages", default=",".join(PAGES), help="the pages the run took")
     j.add_argument("--learn", action="store_true", help="write --accepted from the runs in --ours (comma-separated, one build)")
     a = ap.parse_args()
     return take(a) if a.cmd == "take" else judge(a)
