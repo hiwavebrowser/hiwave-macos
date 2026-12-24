@@ -207,11 +207,11 @@ fn copies_of_formatting_elements_are_bounded() {
 }
 
 #[test]
-fn the_tree_is_never_deeper_than_twice_the_open_elements_it_nests() {
+fn the_tree_is_never_deeper_than_the_open_elements_it_nests() {
     let wrong: Vec<_> = SHAPES
         .iter()
         .map(|(name, shape)| (*name, work(&shape(3_000)).1.depth()))
-        .filter(|(_, depth)| *depth > 1024)
+        .filter(|(_, depth)| *depth > 512)
         .collect();
     assert!(wrong.is_empty(), "{wrong:?}");
 }

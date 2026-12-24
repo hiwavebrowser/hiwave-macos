@@ -154,9 +154,10 @@ enum Scope {
 /// `kMaximumHTMLParserDOMTreeDepth`). A fragment's root counts.
 const MAX_OPEN: usize = 512;
 
-/// How deep the tree gets. An end tag can take an element off the stack and
-/// leave its content where it is, so the tree can be deeper than the stack.
-const MAX_DEPTH: usize = 2 * MAX_OPEN;
+/// How deep an element or comment gets. An end tag can take an element off the
+/// stack and leave its content where it is, so without this the tree could be
+/// deeper than the stack nests. Chrome lets it.
+const MAX_DEPTH: usize = MAX_OPEN;
 
 /// How many elements after the last marker the formatting list keeps: as many
 /// as the tree nests. Chrome keeps them all.
