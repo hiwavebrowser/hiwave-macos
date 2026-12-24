@@ -24,6 +24,8 @@ pub mod images;
 pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
+pub mod font_rule_order;
+mod font_stand_ins;
 #[cfg(target_os = "macos")]
 mod list_faces;
 pub mod margin_collapse;
