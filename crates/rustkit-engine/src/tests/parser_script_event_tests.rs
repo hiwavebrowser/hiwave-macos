@@ -94,6 +94,21 @@ fn a_missing_first_deferred_script_reports_its_error_after_interactive() {
     assert_eq!(read_log(&engine, view), "state interactive | error in interactive | ran | loaded in interactive | dcl | state complete");
 }
 
+/// Chrome 148: a `src` of HTML spaces names nothing, and a no-break space is part of the address.
+#[test]
+fn a_src_of_spaces_is_empty_and_a_no_break_space_is_not() {
+    let events = |name: &str| format!("onload=\"log.push('{name} load')\" onerror=\"log.push('{name} error')\"");
+    let (engine, view) = loaded(&format!(
+        "<meta charset=utf-8><script>var log = [];</script><script src=\" \t\n\" {}></script><script src=\" /ok.js \" {}></script>\
+         <script type=module src=\" \" {}></script><script type=module src=\"\u{a0}/ok.js\" {}></script>",
+        events("spaces"),
+        events("spaced"),
+        events("module"),
+        events("no-break")
+    ));
+    assert_eq!(read_log(&engine, view), "spaces error | ran | spaced load | module error | no-break error");
+}
+
 /// Chrome 148: `stop()` in a script's `error` handler ends the parser there, as it does in a script.
 #[test]
 fn stop_in_an_error_handler_ends_the_parser() {

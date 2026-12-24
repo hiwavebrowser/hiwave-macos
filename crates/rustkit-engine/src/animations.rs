@@ -844,11 +844,21 @@ fn interpolate_visibility(a: Visibility, b: Visibility, t: f32) -> Option<Visibi
     })
 }
 
-/// `line-height`: numbers and lengths each with their own kind.
+/// `line-height`: numbers and lengths each with their own kind. A percentage or
+/// an `em` is a length here still in terms of the font size, which it gets
+/// after the animations.
 fn interpolate_line_height(a: &LineHeight, b: &LineHeight, t: f32) -> Option<LineHeight> {
+    let length = |l: &LineHeight| match *l {
+        LineHeight::Px(px) => Some((0.0, px)),
+        LineHeight::Relative { em, px } => Some((em, px)),
+        _ => None,
+    };
+    if let (Some((em_a, px_a)), Some((em_b, px_b))) = (length(a), length(b)) {
+        let (em, px) = (lerp(em_a, em_b, t), lerp(px_a, px_b, t));
+        return Some(if em == 0.0 { LineHeight::Px(px) } else { LineHeight::Relative { em, px } });
+    }
     match (a, b) {
         (LineHeight::Number(x), LineHeight::Number(y)) => Some(LineHeight::Number(lerp(*x, *y, t))),
-        (LineHeight::Px(x), LineHeight::Px(y)) => Some(LineHeight::Px(lerp(*x, *y, t))),
         _ => None,
     }
 }

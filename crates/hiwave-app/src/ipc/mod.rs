@@ -463,8 +463,8 @@ pub struct CommandItem {
 #[derive(Debug, Clone, Serialize)]
 pub struct ShieldStats {
     pub enabled: bool,
+    /// On the shown page.
     pub requests_blocked: u64,
-    pub trackers_blocked: u64,
 }
 
 /// Focus mode status for IPC responses

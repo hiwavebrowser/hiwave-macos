@@ -224,6 +224,7 @@ pub(crate) fn form_control_intrinsic_size(
     let content_line = |font_size: f32| match style.line_height {
         rustkit_css::LineHeight::Number(n) => n * font_size,
         rustkit_css::LineHeight::Px(px) => px,
+        rustkit_css::LineHeight::Relative { em, px } => em * font_size + px,
         rustkit_css::LineHeight::Normal => normal_line_height(style, font_size),
     };
     // CB3b: a BUTTON's height is three independent parts (Chrome for Testing 148: line-height:1 only
