@@ -79,8 +79,20 @@ jobs:
           SKIPS: >-
             BEGIN { $| = 1 } if (/^successes:$/) { $in = 1; next } if ($in) { if (/^(failures:$|test result:)/) { $in = 0 }
             else { $t = $1 if /^---- (\S+) stdout ----$/; print "##RS skipped $t $_" if /(^\s*|: )skip(ped|ping)?\b/i; next } } print
+          # `perl -e "$GUARD" SECONDS COMMAND...` stops the tests itself, while the log can still be read and uploaded. A
+          # machine that runs out of memory answers nobody: neither the limits here nor the upload (2026-12-24, two runs).
+          GUARD: >-
+            use POSIX ":sys_wait_h"; $| = 1; my ($left, @c) = @ARGV; my ($t0, $why, $least, $all) = (time, "");
+            my $p = fork // die; if (!$p) { setpgrp; exec @c or exit 127 }
+            my $free = sub { open my $f, "<", $ENV{MEMINFO} // "/proc/meminfo" or return; my %m = map { /^(\w+):\s+(\d+)/ } <$f>;
+            $all = $m{MemTotal} + $m{SwapTotal}; my $now = $m{MemAvailable} + $m{SwapFree}; $least = $now if !defined $least || $now < $least; $now < $all * .06 };
+            while (waitpid($p, WNOHANG) == 0) { select undef, undef, undef, .5; $why = $free->() ? "out of memory" : (-s ($ENV{OUT} // "") || 0) > 3e8 ? "too much output" : time - $t0 >= $left ? "timed out" : "";
+            if ($why) { kill "KILL", -$p; waitpid $p, 0; last } } my $rc = $?;
+            printf "\n##RS memory and swap least %d of %d MB free\n", $least / 1024, $all / 1024 if $all;
+            if ($why) { print "\n##RS stopped after ", time - $t0, " s: $why\n"; exit 124 } exit($rc >> 8 || ($rc ? 128 + ($rc & 127) : 0))
         run: |
           set +e -uo pipefail
+          stop=$((SECONDS + 55 * 60))  # five minutes before this step's own limit
           mkdir -p "$RUNNER_TEMP/out"
           # One log per suite. A job without `suites` is a request from a script older than 2026-12-22: one suite, log.txt.
           jq -r '(.suites // [. + {log: "log"}])[] | [.id, .crate, .args, .filter, .log // .id, .part] | join("|")' <<< "$JOB" > "$RUNNER_TEMP/suites"
@@ -110,7 +122,16 @@ jobs:
             one=(); case "$RUNNER_OS $CRATE" in "Linux rustkit-renderer"|"Linux rustkit-compositor") one=(--test-threads=1);; esac
             # A test that finds no GPU returns early and counts as passed; what it said is only in its output. The log
             # gets a line for each, and none of the other output of passed tests.
-            t0=$SECONDS; cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-fail-fast -- --show-output ${one[@]+"${one[@]}"} ${filter[@]+"${filter[@]}"} 2>&1 | perl -ne "$SKIPS" | tee -a "$log"; rc=$?
+            t0=$SECONDS; OUT="$log" perl -e "$GUARD" $((stop-SECONDS)) cargo test -p "$CRATE" ${args[@]+"${args[@]}"} --no-fail-fast -- --show-output ${one[@]+"${one[@]}"} ${filter[@]+"${filter[@]}"} 2>&1 | perl -ne "$SKIPS" | tee -a "$log"; rc=$?
+            if [ $rc = 124 ]; then
+              # The program starts its tests in the order of its list: the first ones without a result were running.
+              n=$(nproc 2>/dev/null || sysctl -n hw.ncpu); [ -z "${one[*]-}" ] || n=1
+              MEMINFO=/dev/null perl -e "$GUARD" 120 cargo test -p "$CRATE" ${args[@]+"${args[@]}"} -- --list ${filter[@]+"${filter[@]}"} 2>/dev/null | sed -n 's/: test$//p' > "$RUNNER_TEMP/list"
+              echo "##RS running $(awk -v n="$n" 'NR==FNR { if (/^##RS commit /) split("", done); if (/^test .* \.\.\. (ok|FAILED|ignored)/) done[$2]; next } !($1 in done) && i++ < n { print $1 }' "$log" "$RUNNER_TEMP/list" | tr '\n' ' ')" | tee -a "$log"
+              echo "::warning::$CRATE: stopped at $c, see the end of its log"
+              [ $((stop-SECONDS)) -gt 60 ] || break 2
+              continue
+            fi
             echo "##RS test rc=$rc s=$((SECONDS-t0))" | tee -a "$log"
             [ $rc = 0 ] || echo "::warning::$CRATE: cargo reports a failure at $c; whether it counts is in the name of the run's VERDICT job"
           done 3< "$RUNNER_TEMP/suites"; done
