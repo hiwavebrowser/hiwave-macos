@@ -294,6 +294,7 @@ mod tests {
             is_replay_proxied: false,
             user_activation: false,
             cache_site: None,
+            cache_use: Default::default(),
             blob: None,
         }
     }

@@ -41,7 +41,7 @@ pub mod security;
 pub use rustkit_common::integrity;
 pub use mixed_content::{mixed_content, Container, MixedContent};
 pub use rustkit_http::CookieJar;
-pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
+pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CacheUse, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
 pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
 pub use security::{
@@ -393,6 +393,8 @@ pub struct Request {
     /// The site of the top-level page this is for: its part of the memory cache. Without one the response is
     /// neither stored nor looked up.
     pub cache_site: Option<String>,
+    /// What it takes from the memory cache.
+    pub cache_use: CacheUse,
     /// What is behind a `blob:` URL: its bytes and content type. The page's blob store lives with its script, which the
     /// loader cannot reach, so whoever makes the request reads the store. A `blob:` request without it fails.
     pub blob: Option<(Bytes, String)>,
@@ -418,6 +420,7 @@ impl Request {
             is_replay_proxied: false,
             user_activation: false,
             cache_site: None,
+            cache_use: CacheUse::default(),
             blob: None,
         }
     }
@@ -447,6 +450,7 @@ impl Request {
             is_replay_proxied: false,
             user_activation: false,
             cache_site: None,
+            cache_use: CacheUse::default(),
             blob: None,
         }
     }
@@ -454,6 +458,15 @@ impl Request {
     /// Keep the response, and look for one, in `site`'s part of the memory cache.
     pub fn cached_for(mut self, site: &str) -> Self {
         self.cache_site = Some(site.to_string());
+        self
+    }
+
+    /// Take `wanted` from the memory cache. A reload tells the caches on the way too, as Chrome 148 does.
+    pub fn cache_use(mut self, wanted: CacheUse) -> Self {
+        self.cache_use = wanted;
+        if wanted == CacheUse::AskFirst {
+            self.headers.insert(http::header::CACHE_CONTROL, HeaderValue::from_static("max-age=0"));
+        }
         self
     }
 
@@ -1056,6 +1069,20 @@ impl ResourceLoader {
         result
     }
 
+    /// Store `answer`, just come or just confirmed, for as long as its headers allow. Eligibility comes before
+    /// freshness: a response can carry a perfectly good max-age and still not be one to keep.
+    fn keep(&self, key: CacheKey, request_headers: &HeaderMap, answer: CachedResponse) {
+        if let Some(reason) = cache_eligibility(self.cache.enabled(), request_headers, &answer.headers) {
+            debug!(url = %key.url, ?reason, "Response not cacheable");
+            return;
+        }
+        let ttl = self.cache.kept_for(&answer.headers);
+        if ttl > Duration::ZERO {
+            let now = std::time::Instant::now();
+            self.cache.put(key, CachedResponse { cached_at: now, expires_at: now + ttl, ..answer });
+        }
+    }
+
     async fn fetch_with_inner(
         &self,
         request: Request,
@@ -1275,6 +1302,8 @@ impl ResourceLoader {
         // an Origin gets (#1967). It is not stored either: the next no-cors load fetches its own.
         let cors = request.headers.contains_key(http::header::ORIGIN);
         let site = request.cache_site.as_deref().filter(|_| use_cache && !cors && request.method == Method::GET);
+        // The stored answer the request asks about, when it may not simply be used.
+        let mut in_doubt = None;
         let cache_key = if let Some(site) = site.filter(|_| self.cache.enabled()) {
             let key = CacheKey::new(&request.url, site, sends_cookies(&request) && client.cookie_jar().is_some());
             // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
@@ -1285,28 +1314,12 @@ impl ResourceLoader {
                     && hit.body.len() <= client.body_limit()
                     && hops_of(hit).all(|hop| admit_hop(&request, hop).is_ok())
             });
-            if let Some(cached) = hit {
-                debug!(url = %request.url, "Serving from cache");
-                
-                // Parse content type
-                let content_type = cached.headers
-                    .get("content-type")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.parse::<Mime>().ok());
-                
-                return Ok(Response {
-                    request_id: request.id,
-                    url: cached.url.unwrap_or_else(|| request.url.clone()),
-                    status: cached.status,
-                    headers: cached.headers,
-                    content_type,
-                    content_length: Some(cached.body.len() as u64),
-                    from_cache: true,
-                    encoded_body_size: None,
-                    redirect_chain: cached.redirect_chain,
-                    redirect_headers: cached.redirect_headers,
-                    body: ResponseBody::Full(cached.body),
-                });
+            match hit {
+                Some(stored) if self.cache.answers(request.cache_use, &stored) => {
+                    debug!(url = %request.url, "Serving from cache");
+                    return Ok(stored_response(&request, stored));
+                }
+                stored => in_doubt = stored,
             }
             Some(key)
         } else {
@@ -1318,6 +1331,15 @@ impl ResourceLoader {
 
         // Fetch Metadata and Accept by destination (REQUEST-DEST-HEADERS); a header the caller set stays.
         fetch_metadata::apply(&request, &mut headers);
+
+        // A caller's own condition is answered to the caller.
+        let conditional = ["if-none-match", "if-modified-since", "if-match", "if-unmodified-since", "if-range"];
+        if conditional.iter().any(|name| headers.contains_key(*name)) {
+            in_doubt = None;
+        }
+        if let Some(stored) = &in_doubt {
+            headers.extend(cache::conditions(stored));
+        }
 
         // Add Accept-Language
         if let Ok(val) = HeaderValue::try_from(&self.config.accept_language) {
@@ -1368,6 +1390,21 @@ impl ResourceLoader {
             }
         };
 
+        if let (Some(key), Some(stored)) = (&cache_key, in_doubt) {
+            // Whatever came, the stored answer is not the newest any more.
+            self.cache.remove(key);
+            if http_response.status == StatusCode::NOT_MODIFIED {
+                if !http_response.redirect_chain.is_empty() {
+                    // Another address answered the condition: ask once more, without one.
+                    return Box::pin(self.fetch_with_inner(request, client, use_cache)).await;
+                }
+                let headers = cache::refreshed_headers(&stored.headers, &http_response.headers);
+                let stored = CachedResponse { headers, ..stored };
+                self.keep(key.clone(), &request.headers, stored.clone());
+                return Ok(stored_response(&request, stored));
+            }
+        }
+
         let url = http_response.url.clone();
 
         // Parse content type
@@ -1401,69 +1438,20 @@ impl ResourceLoader {
                 .chain([&url])
                 .all(|hop| rustkit_http::fetch_site::same_site(&request.url, hop));
             if one_site && http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
-                use std::time::Instant;
-                
-                // Determine TTL from Cache-Control, falling back to the
-                // CACHE's default TTL.
-                //
-                // This used to fall back to `self.config.default_timeout` —
-                // the loader's NETWORK REQUEST TIMEOUT (30s). Two separate
-                // bugs in one expression: header-less responses were cached
-                // for the wrong duration, and `CacheConfig::default_ttl`
-                // (300s) became dead config that the cache still announces in
-                // its startup log. A number printed at boot and applied
-                // nowhere is worse than no number.
-                // Eligibility BEFORE freshness. A response can carry a
-                // perfectly good max-age and still be ineligible — credentialed
-                // requests, Cache-Control: private, and anything carrying Vary
-                // (which this cache does not key on, so serving it would return
-                // the wrong body for a differing request).
-                // Eligibility BEFORE freshness: a response can carry a
-                // perfectly good max-age and still be ineligible.
-                //
-                // Deliberately NOT an early return. The first version of this
-                // returned a second Response here, which duplicated the exit at
-                // the bottom of the function and got one field wrong: it sent
-                // `request.url` (pre-redirect) where the real exit sends `url`
-                // (post-redirect, from http_response). Every relative CSS,
-                // image and script path then resolved against the wrong base on
-                // any site that redirects — which is nearly all of them — and
-                // because Vary makes most real responses ineligible, that rare
-                // path became the common one. One exit means the mismatch cannot
-                // recur.
-                match cache_eligibility(
-                    self.cache.enabled(),
-                    &request.headers,
-                    &http_response.headers,
-                ) {
-                    Some(reason) => {
-                        debug!(url = %url, ?reason, "Response not cacheable");
-                    }
-                    None => {
-                        let ttl = if self.cache.respects_cache_control() {
-                            parse_cache_control(&http_response.headers)
-                                .unwrap_or_else(|| self.cache.default_ttl())
-                        } else {
-                            self.cache.default_ttl()
-                        };
-
-                        if ttl > Duration::ZERO {
-                            let cached = CachedResponse {
-                                status: http_response.status,
-                                headers: http_response.headers.clone(),
-                                body: http_response.body.clone(),
-                                cached_at: Instant::now(),
-                                expires_at: Instant::now() + ttl,
-                                size: http_response.body.len(),
-                                url: Some(url.clone()),
-                                redirect_chain: http_response.redirect_chain.clone(),
-                                redirect_headers: http_response.redirect_headers.clone(),
-                                any_address: client.reaches_any_address(),
-                            };
-                            self.cache.put(key, cached);
-                        }
-                    }
-                }
+                let now = std::time::Instant::now();
+                let answer = CachedResponse {
+                    status: http_response.status,
+                    headers: http_response.headers.clone(),
+                    body: http_response.body.clone(),
+                    cached_at: now,
+                    expires_at: now,
+                    size: http_response.body.len(),
+                    url: Some(url.clone()),
+                    redirect_chain: http_response.redirect_chain.clone(),
+                    redirect_headers: http_response.redirect_headers.clone(),
+                    any_address: client.reaches_any_address(),
+                };
+                self.keep(key, &request.headers, answer);
             }
         }
 
@@ -1480,6 +1468,24 @@ impl ResourceLoader {
             redirect_headers: http_response.redirect_headers,
             body: ResponseBody::Full(http_response.body),
         })
+    }
+}
+
+/// `stored` as the answer to `request`.
+fn stored_response(request: &Request, stored: CachedResponse) -> Response {
+    let content_type = stored.headers.get("content-type").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<Mime>().ok());
+    Response {
+        request_id: request.id,
+        url: stored.url.unwrap_or_else(|| request.url.clone()),
+        status: stored.status,
+        headers: stored.headers,
+        content_type,
+        content_length: Some(stored.body.len() as u64),
+        from_cache: true,
+        encoded_body_size: None,
+        redirect_chain: stored.redirect_chain,
+        redirect_headers: stored.redirect_headers,
+        body: ResponseBody::Full(stored.body),
     }
 }
 

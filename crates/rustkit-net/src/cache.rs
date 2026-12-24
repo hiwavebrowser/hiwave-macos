@@ -74,6 +74,18 @@ impl CachedResponse {
     }
 }
 
+/// What a request takes from the memory cache.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CacheUse {
+    /// An answer still fresh ([`MemoryCache::is_fresh`]).
+    #[default]
+    Fresh,
+    /// Any answer still kept: Back and Forward show the page as it was.
+    Stored,
+    /// None without asking the server first: a reload.
+    AskFirst,
+}
+
 /// Cache key for HTTP requests.
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub struct CacheKey {
@@ -156,7 +168,7 @@ impl MemoryCache {
         }
     }
     
-    /// The TTL to apply when a response carries no usable `Cache-Control`.
+    /// The TTL to keep a response with no usable `Cache-Control` for.
     ///
     /// Exposed because the cache owns this policy and the loader has to ask
     /// for it. Before 2026-07-29 the loader instead reached for
@@ -178,6 +190,51 @@ impl MemoryCache {
     /// code path consulted it, so setting it false changed nothing.
     pub fn respects_cache_control(&self) -> bool {
         self.config.respect_cache_control
+    }
+
+    /// How long an answer with `headers` may be used without asking again. One that says nothing about it is not used
+    /// again at all; one with only a `Last-Modified` for the default TTL.
+    fn fresh_for(&self, headers: &HeaderMap) -> Duration {
+        if !self.config.respect_cache_control {
+            return self.config.default_ttl;
+        }
+        if let Some(ttl) = parse_cache_control(headers) {
+            return ttl;
+        }
+        if let Some(expires) = headers.get("expires") {
+            // `0` and anything else that is no date has passed (RFC 9111 5.3).
+            let date = |value: &http::HeaderValue| value.to_str().ok().and_then(rustkit_http::parse_http_date);
+            let sent = headers.get("date").and_then(date).unwrap_or_else(std::time::SystemTime::now);
+            let left = date(expires).and_then(|until| until.duration_since(sent).ok());
+            return left.unwrap_or_default().min(Duration::from_secs(MAX_AGE_LIMIT_SECS));
+        }
+        if headers.contains_key("last-modified") {
+            return self.config.default_ttl;
+        }
+        Duration::ZERO
+    }
+
+    /// How long an answer with `headers` is kept, for a request that takes it as it is or asks whether it still
+    /// holds. Zero: not at all.
+    pub fn kept_for(&self, headers: &HeaderMap) -> Duration {
+        match parse_cache_control(headers).filter(|_| self.config.respect_cache_control) {
+            Some(ttl) => ttl,
+            None => self.fresh_for(headers).max(self.config.default_ttl),
+        }
+    }
+
+    /// Whether `response` may be used without asking the server.
+    pub fn is_fresh(&self, response: &CachedResponse) -> bool {
+        response.cached_at.elapsed() < self.fresh_for(&response.headers)
+    }
+
+    /// Whether a request with `wanted` takes `response` as it is.
+    pub fn answers(&self, wanted: CacheUse, response: &CachedResponse) -> bool {
+        match wanted {
+            CacheUse::Fresh => self.is_fresh(response),
+            CacheUse::Stored => true,
+            CacheUse::AskFirst => false,
+        }
     }
 
     /// Get a cached response.
@@ -470,6 +527,40 @@ pub fn cache_eligibility(
         }
     }
     None
+}
+
+/// The headers that ask whether `stored` still holds, from its `ETag` and `Last-Modified`. None for an answer that came
+/// through a redirect: they would ask the first address about another's.
+pub fn conditions(stored: &CachedResponse) -> Vec<(http::HeaderName, http::HeaderValue)> {
+    if !stored.redirect_chain.is_empty() {
+        return Vec::new();
+    }
+    [(http::header::ETAG, http::header::IF_NONE_MATCH), (http::header::LAST_MODIFIED, http::header::IF_MODIFIED_SINCE)]
+        .into_iter()
+        .filter_map(|(validator, condition)| Some((condition, stored.headers.get(validator)?.clone())))
+        .collect()
+}
+
+/// `stored`'s headers after a 304 with `answer` (RFC 9111 3.2): the answer's replace them, but for those that
+/// describe the body or the connection.
+pub fn refreshed_headers(stored: &HeaderMap, answer: &HeaderMap) -> HeaderMap {
+    const OF_THE_MESSAGE: [&str; 7] = [
+        "connection",
+        "content-encoding",
+        "content-length",
+        "content-range",
+        "content-type",
+        "keep-alive",
+        "transfer-encoding",
+    ];
+    let mut headers = stored.clone();
+    for name in answer.keys().filter(|name| !OF_THE_MESSAGE.contains(&name.as_str())) {
+        headers.remove(name);
+        for value in answer.get_all(name) {
+            headers.append(name.clone(), value.clone());
+        }
+    }
+    headers
 }
 
 /// The longest a response is kept by its own word: what RFC 9111 §1.2.2 gives a delta-seconds value too large to

@@ -592,6 +592,7 @@ mod tests {
             blob: None,
             is_replay_proxied: false,
             cache_site: None,
+            cache_use: Default::default(),
             user_activation: false,
         }
     }
