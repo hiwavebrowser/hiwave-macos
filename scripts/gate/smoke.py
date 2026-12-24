@@ -53,8 +53,15 @@ def git(wt: Path, *args, check=True) -> str:
     return subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True, check=check).stdout.strip()
 
 
+GROUP: dict = {}   # group.py: the group this run checks. Its test commit is on no PR: a status on it goes to the members' heads
+
+
 def post(sha: str, state: str, desc: str, enabled: bool) -> None:
     """The `aftermath-smoke` commit status on the PR head (description cut to GitHub's 140 characters)."""
+    if GROUP and sha == GROUP["commit"]:
+        import group
+        say("GROUP %s %s: %s" % (GROUP["name"], state, desc))
+        return group.post(GROUP, state, desc, enabled)
     say("STATUS %s %s: %s" % (CONTEXT, state, desc))
     if not enabled:
         return
@@ -111,6 +118,92 @@ def tests_run(log: Path) -> int:
     return n
 
 
+FAILED_LIST = re.compile(r"^failures:\n((?:    \S+\n)+)\n*test result: FAILED\. \d+ passed; (\d+) failed", re.M)
+FAILED_TARGETS = re.compile(r"^error: (\d+) targets? failed:$", re.M)   # cargo's last word with --no-fail-fast
+
+
+def failed_tests(text: str, cargo: bool) -> list[str]:
+    """The tests that failed, when they explain the whole failure; [] when anything else may have gone wrong (no build, a
+    crash, a target without a result, output that is cut). cargo: a `cargo test --no-fail-fast` log, else one test binary's."""
+    lists = [(names.split(), int(n)) for names, n in FAILED_LIST.findall(text)]
+    results, red = len(RESULT.findall(text)), len(re.findall(r"^test result: FAILED", text, re.M))
+    ended = FAILED_TARGETS.findall(text) == [str(red)] if cargo else results == 1
+    if not lists or len(lists) != red or not ended or any(len(names) != n for names, n in lists):
+        return []
+    return sorted({t for names, _ in lists for t in names})
+
+
+HELD_UP = re.compile(r"^thread '(\S+)'(?: \(\d+\))? panicked at \S*test_gpu\.rs:\d+:\d+:\nGPU test guard: waited \d+s for `(\S+)` to finish with the "
+                     r"GPU; that test is hung or kept a GPU engine alive while waiting on a helper thread$", re.M)
+HELD_UP_MAX = 40   # more than this is a hung GPU, not one slow test
+
+
+def held_up(text: str) -> dict[str, str]:
+    """{test: the test it waited for}: failed tests whose one panic is the engine's GPU guard (tests/test_gpu.rs) giving up
+    on a test that failed too or was slow (libtest names it after 60 s) in this same log."""
+    out = {}
+    for test, part in re.findall(r"^---- (\S+) stdout ----\n(.*?)(?=^---- \S+ stdout ----$|^failures:$)", text, re.M | re.S):
+        said = HELD_UP.findall(part)
+        if len(said) == 1 and part.count("panicked at") == 1 and said[0][0] == test:
+            by = said[0][1]
+            if re.search(r"^test %s (\.\.\. FAILED|has been running for over \d+ seconds)$" % re.escape(by), text, re.M):
+                out[test] = by
+    return out
+
+
+class Repaired:
+    """repaired_tests.txt for one PR head: the tests whose repair is on develop and not yet in this branch. When they alone
+    failed in a suite, each runs again by itself, once unless its line allows more; all pass: the suite is green and the status names them. Tests that gave up waiting for a listed one count with it (held_up)."""
+
+    def __init__(self, wt: Path, sha: str, out: Path):
+        self.wt, self.out, self.settled, self.open = wt, out, [], {}
+        for line in (HERE / "repaired_tests.txt").read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                crate, test, commit, pr, *runs = line.split()
+                if self.has("origin/develop", commit) and not self.has(sha, commit):
+                    self.open[(crate, test)] = (pr, int(runs[0]) if runs else 1)
+
+    def has(self, ref: str, commit: str) -> bool:
+        return subprocess.run(["git", "-C", str(self.wt), "merge-base", "--is-ancestor", commit, ref], capture_output=True).returncode == 0
+
+    def settle(self, crate: str, tests: list, alone, held: dict | None = None) -> str | None:
+        """None when every one of `tests` is listed, or held up by a listed one, and passes by itself; else what to add to the failure.
+        alone(test, log) runs that one test and returns the exit code."""
+        held = {t: by for t, by in (held or {}).items() if t in tests and (crate, t) not in self.open and (crate, by) in self.open}
+        if not tests or any((crate, t) not in self.open and t not in held for t in tests):
+            return ""
+        if len(held) > HELD_UP_MAX:
+            return " (%d tests held up, more than %d)" % (len(held), HELD_UP_MAX)
+        done = []
+        for t in sorted(tests, key=lambda t: t in held):   # the listed ones first
+            pr, most = self.open[(crate, t)] if t not in held else (self.open[(crate, held[t])][0], 1)
+            for i in range(1, most + 1):
+                log = self.out / "logs" / ("alone-%s-%d.log" % (crate, len(list((self.out / "logs").glob("alone-*.log")))))
+                rc = alone(t, log)
+                ran = PASSED.findall(log.read_text(errors="replace"))
+                ok = rc == 0 and sum(int(p) for p, _ in ran) >= 1 and not any(int(f) for _, f in ran)
+                say("%s %s; repaired on develop by %s; by itself, run %d of at most %d: %s" % (
+                    t, "was held up by " + held[t] if t in held else "failed", pr, i, most, "passed" if ok else "FAILED (rc %d)" % rc))
+                if ok:
+                    break
+            else:
+                return " (%s failed by itself too%s)" % (t.rsplit("::", 1)[-1][:50], ", %d times" % most if most > 1 else "")
+            done.append({"crate": crate, "test": t, "pr": pr, "runs": i, "most": most, **({"held_up_by": held[t]} if t in held else {})})
+        self.settled += done
+        return None
+
+
+def settled_note(settled: list) -> str:
+    """For the status, short enough for its 140 characters: the tests a run by itself settled. Full names: log and smoke.json."""
+    waits = [s["held_up_by"].rsplit("::", 1)[-1] for s in settled if "held_up_by" in s]
+    settled = [s for s in settled if "held_up_by" not in s]
+    cut = 44 // max(1, len(settled) + len(set(waits)))   # three or more: the PRs only
+    short = [(n if len(n) <= cut else n[:cut - 2] + ".." if cut > 20 else "", s["pr"] + (", run %d of %d" % (s["runs"], s["most"]) if s["most"] > 1 else "")) for s in settled for n in [s["test"].rsplit("::", 1)[-1]]]
+    said = [("%s (%s)" % s).strip() for s in short]
+    said += ["%d held up by %s" % (waits.count(w), w if len(w) <= max(cut, 20) else w[:max(cut, 20) - 2] + "..") for w in sorted(set(waits))]
+    return "; passed alone: " + ", ".join(said) if said else ""
+
+
 def metadata(wt: Path, env: dict) -> dict:
     r = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=str(wt), env=env,
                        capture_output=True, text=True, timeout=300)
@@ -119,28 +212,49 @@ def metadata(wt: Path, env: dict) -> dict:
     return json.loads(r.stdout)
 
 
-def lane(a) -> int:
-    t0 = time.time()
-    wt, out = Path(a.wt), Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "logs").mkdir(exist_ok=True)
-    git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
+def pr_head(a, wt: Path) -> tuple[str, str] | None:
+    """(the PR's head, where it left develop), or None when the head is not the asked one."""
     git(wt, "fetch", "-q", "origin", "pull/%d/head" % a.pr)   # alone, so FETCH_HEAD is the PR head
     sha = git(wt, "rev-parse", "FETCH_HEAD")
     if a.sha and a.sha != sha:
         say("pull/%d/head is %s, not the asked %s: stopping" % (a.pr, sha[:8], a.sha[:8]))
         if len(a.sha) == 40:   # a push landed after the poller queued this head: its `pending` must not stay
             post(a.sha, "error", "superseded by %s before the smoke started; not run" % sha[:8], a.post)
-        return 2
-    a.posted_sha = sha
-    git(wt, "checkout", "-q", "--detach", sha)
-    base = git(wt, "merge-base", "origin/develop", sha)
-    st = {"pr": a.pr, "sha": sha, "base": base, "start": t0, "run_id": uuid.uuid4().hex, "results": []}
-    post(sha, "pending", "running: build and suites", a.post)
-    env = {**os.environ, "CARGO_TARGET_DIR": str(a.target or wt / "target"), "CARGO_INCREMENTAL": "0"}
+        return None
+    return sha, git(wt, "merge-base", "origin/develop", sha)
+
+
+def build_env(a, wt: Path, target: str | None = None) -> dict:
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target or a.target or wt / "target"), "CARGO_INCREMENTAL": "0"}
     if os.environ.get("SMOKE_CARGO_JOBS"):
         env["CARGO_BUILD_JOBS"] = os.environ["SMOKE_CARGO_JOBS"]
+    return env
+
+
+def lane(a) -> int:
+    t0 = time.time()
+    wt, out = Path(a.wt), Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "logs").mkdir(exist_ok=True)
+    GROUP.clear()
+    if getattr(a, "group", None):
+        import group
+        group.open_(a, wt)   # before anything can fail: from here on a failure gives every member its own check back
+    git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
+    head = group.start(a, wt) if getattr(a, "group", None) else pr_head(a, wt)
+    if not head:
+        return 2
+    sha, base = head
+    a.posted_sha = sha
+    git(wt, "checkout", "-q", "--detach", sha)
+    st = {"pr": a.pr, "sha": sha, "base": base, "start": t0, "run_id": uuid.uuid4().hex, "results": []}
+    env = build_env(a, wt)
+    if GROUP:
+        st["group"], st["target"] = dict(GROUP), env["CARGO_TARGET_DIR"]
+    post(sha, "pending", "running: build and suites", a.post)
     pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=metadata(wt, env))
+    if GROUP.get("window"):   # asked for by whoever cut the group: the whole window set, whatever the paths say
+        pl["smoke"] = [s for s in paths.SMOKE if s in pl["smoke"] or s in ("startup", "realwindow")]
     st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "edited", "suites")}
     save(out, st)
     say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))
@@ -151,9 +265,11 @@ def lane(a) -> int:
     window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]
     steps = [("app", shlex.split(APP_BUILD), None)] if window else []
-    steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
+    # --no-fail-fast: a suite goes on past a failed target, so a repaired test does not hide the targets after it
+    steps += [("test-%s" % s["crate"], shlex.split(s["args"]) + ["--no-fail-fast"], s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
-    failed, total = [], 0
+    failed, total, repaired = [], 0, Repaired(wt, sha, out)
+    st["settled"] = repaired.settled
     sharded = [start_sharded(s, wt, out, env, t0, st["run_id"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
     for name, cmd, crate in steps:
         left = LANE_DEADLINE_S - (time.time() - t0)
@@ -166,13 +282,16 @@ def lane(a) -> int:
         save(out, st)
         say("%s rc %d in %s%s" % (name, rc, mins(secs), "" if n is None else ", %d tests" % n))
         if rc:
-            failed.append(name)
+            why = repaired.settle(crate, failed_tests(log.read_text(errors="replace"), cargo=True), lambda t, to: run(
+                ["nice", "-n", "10", "cargo", *cmd, "--", "--exact", t], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]) if crate else ""
+            if why is not None:
+                failed.append(name + why)
         elif crate and ran_nothing(crate, n, pl):
             failed.append("%s (0 tests ran)" % name)
         total += n or 0
     for h in sharded:   # heavy suites: their lane shards ran while the steps above did (docs/GATES.md)
         ts = time.time()
-        n, bad = finish_sharded(h, wt, out, env, t0)
+        n, bad = finish_sharded(h, wt, out, env, t0, repaired)
         st["results"].append({"step": "test-%s" % h["crate"], "sharded": True, "tests": n, "failed": bad,
                               "wall_s": round(time.time() - ts)})
         save(out, st)
@@ -183,11 +302,15 @@ def lane(a) -> int:
     if not failed and pl["suites"] and total == 0 and not window_tests:
         failed.append("suites (0 tests ran)")
     if failed:
+        st["failed"] = failed
+        save(out, st)
+        if GROUP and group.queue_find(a, out, st):
+            return 1
         post(sha, "failure", "FAIL %s (%s)" % (", ".join(failed), mins(time.time() - t0)), a.post)
         return 1
     if not window and not window_tests:
-        post(sha, "success", "%d tests green in %s; tip gate: %s" % (
-            total, mins(time.time() - t0), ", ".join(pl["tip_gate"]) or "none"), a.post)
+        post(sha, "success", "%d tests green in %s%s; tip gate: %s" % (
+            total, mins(time.time() - t0), settled_note(repaired.settled), ", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
     if window:
         bins = out / "bins"
@@ -198,7 +321,7 @@ def lane(a) -> int:
     st["target"] = env["CARGO_TARGET_DIR"]
     st["lane_s"], st["lane_tests"] = round(time.time() - t0), total
     save(out, st)
-    post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
+    post(sha, "pending", "%d tests green in %s%s; real window queued" % (total, mins(st["lane_s"]), settled_note(repaired.settled)), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
 
 
@@ -278,11 +401,14 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: st
     q = qdir_of() / "lanes"
     renv = cargo_env(wt) + "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
     jobs, sha = [], git(wt, "rev-parse", "HEAD")
+
+    def script(name: str, what: str, filt: list) -> str:
+        return "#!/bin/bash\n# %s: %s of %s's lib tests for the pre-merge smoke (smoke.py)\n%scd %s || exit 4\n%sexec %s --exact %s\n" % (
+            name, what, crate, shard_preflight(name, wt, sha, lib_bin), shlex.quote(str(pkg_dir)), renv,
+            shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
     for i, filt in enumerate(parts):
         name = shard_name(out, run_id, crate, i)
-        body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\n%scd %s || exit 4\n%sexec %s --exact %s\n" % (
-            name, i + 1, len(parts), crate, shard_preflight(name, wt, sha, lib_bin), shlex.quote(str(pkg_dir)), renv,
-            shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
+        body = script(name, "shard %d/%d" % (i + 1, len(parts)), filt)
         (out / (name + ".sh")).write_text(body)
         if i:
             tmp = q / (name + ".cmd.tmp")
@@ -292,7 +418,8 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: st
         jobs.append((name, filt))
     say("%s: %d lib tests in %d shards (%s); %d other test targets here" % (
         crate, len(names), len(parts), ", ".join(str(len(f)) for _, f in jobs), len(others)))
-    return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time()}
+    return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time(),
+            "script": script}
 
 
 def shard_name(out: Path, run_id: str, crate: str, i: int) -> str:
@@ -341,7 +468,7 @@ def stop_shards() -> list[str]:
     return said
 
 
-def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int, list[str]]:
+def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float, repaired: Repaired | None = None) -> tuple[int, list[str]]:
     """Run shard 0 and the other test targets here, take back shards no lane started, collect the rest."""
     if h["bad"]:
         return 0, h["bad"]
@@ -397,7 +524,14 @@ def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[
         say("%s rc %d in %s, %d of %d tests%s" % (name, rc, mins(max(secs, 0)), got, want, " (here)" if name in local else " (lane)"))
         n += got
         if rc:
-            bad.append("%s rc %d" % (name, rc))
+            def alone(t: str, to: Path) -> int:   # the same binary and environment as the shard
+                f = to.with_suffix(".sh")
+                f.write_text(h["script"](to.stem, "one", [t]))
+                return run(["bash", str(f)], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]
+            text = (out / "logs" / (name + ".log")).read_text(errors="replace")
+            why = repaired.settle(crate, failed_tests(text, cargo=False), alone, held_up(text)) if repaired and rc == 101 and got == want else ""
+            if why is not None:
+                bad.append("%s rc %d%s" % (name, rc, why))
         elif got != want:
             bad.append("%s ran %d of %d tests" % (name, got, want))
     return n, bad
@@ -411,12 +545,12 @@ def rw_smoke_checks() -> list[str]:
     return [l.split()[0] for l in (HERE / "rw_smoke.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
 
 
-def queue_window(a, out: Path, again: int = 0) -> int:
+def queue_window(a, out: Path, again: int = 0, at: float | None = None) -> int:
     """The window phase as a serial-queue job: the real window never runs in a lane. Each further try has a name of its own
-    (`-w2`, ...): the serial runner moves a job's file to done/ by name when the job ends, a new one under that name included."""
+    (`-w2`, ...): the serial runner moves a job's file to done/ by name when the job ends, a new one under that name included. at: its place (mtime)."""
     q = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
     name = "%s-w%s" % (out.name, again + 1 if again else "")
-    body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for #%d (scripts/gate/smoke.py)\n" % (name, a.pr)
+    body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for %s (scripts/gate/smoke.py)\n" % (name, a.pr if GROUP else "#%d" % a.pr)
     body += "export PATH=%s\n" % shlex.quote(os.environ.get("PATH", ""))
     body += "cd %s && %s %s window --out %s --wt %s%s%s\n" % (
         shlex.quote(str(a.wt)), shlex.quote(sys.executable), shlex.quote(str(HERE / "smoke.py")),
@@ -424,6 +558,8 @@ def queue_window(a, out: Path, again: int = 0) -> int:
         "".join(" --remove-after %s" % shlex.quote(r) for r in (getattr(a, "remove_after", None) or [])))
     tmp = q / (name + ".cmd.tmp")
     tmp.write_text(body)
+    if at:
+        os.utime(tmp, (at, at))
     tmp.rename(q / (name + ".cmd"))
     a.window_queued = True   # the window job removes the --remove-after paths, not this phase
     say("queued the window phase as serial job %s" % name)
@@ -494,6 +630,7 @@ def wait_for(cond, what: str, until: float, every: int = 30) -> None:
 TEST_AREA = (600, 100, 1360, 940)   # x, y, w, h: where the driver's app window opens and is resized (points)
 COVER_TRIES = 12   # about four hours of a window nobody closes
 COVER_WAIT_S = int(os.environ.get("SMOKE_COVER_WAIT_S", "1200"))   # then the job goes to the back of the queue, build kept
+BANNER_COLUMN = 400   # points at the right of a display, where Notification Center shows its banners and its panel
 NOT_IN_THE_WAY = {"Window Server", "Dock", "WindowManager", "Control Center", "SystemUIServer", "Spotlight", "TextInputMenuAgent"}
 LIST_WINDOWS = """ObjC.import("CoreGraphics"); ObjC.import("Foundation");
 var a = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)), o = [];
@@ -513,9 +650,14 @@ def screen_windows() -> list:
 
 def covered(windows: list) -> str:
     """Who covers the test area with a window an ordinary one cannot go in front of (a system dialog, a crash report), or "".
-    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those."""
+    Nobody here may click it away. Windows on the normal layer are no matter: the app comes to the front of those.
+    For one banner Notification Center puts up a transparent window as large as the display (the Dock and the desktop have
+    windows of that size too): only its right-hand column counts. hwdrive's own check leaves out layers from 20 up, so this one too."""
     x, y, w, h = TEST_AREA
+    displays = [b for owner, _, _, *b in windows if owner in NOT_IN_THE_WAY]
     for owner, layer, alpha, bx, by, bw, bh in windows:
+        if owner == "Notification Center" and [bx, by, bw, bh] in displays and bw > BANNER_COLUMN:
+            bx, bw = bx + bw - BANNER_COLUMN, BANNER_COLUMN
         over = bx < x + w and bx + bw > x and by < y + h and by + bh > y
         if over and alpha > 0 and owner not in NOT_IN_THE_WAY and (layer > 0 or owner == "UserNotificationCenter"):
             return owner
@@ -558,11 +700,14 @@ def window(a) -> int:
     st = json.loads((out / "smoke.json").read_text())
     sha, checks, run_id = st["sha"], st["window"], st["run_id"]
     a.posted_sha = sha
+    GROUP.clear()
+    GROUP.update(st.get("group") or {})
     share = Path(os.environ.get("GATE_BUSY_DIR", "/Users/Shared/hiwave-ci"))
     qdir = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
-    me, what = os.getpid(), "smoke-rw #%d" % st["pr"]
+    me, what = os.getpid(), "smoke-rw #%s" % st["pr"]
     t_wait = time.time()
     until = t_wait + WINDOW_WAIT_S
+    started = locked = False
     try:
         # Shared by default: the checks run beside lane and CI jobs. Emptying the machine first left 18 cores idle for
         # 19 minutes at a time with jobs queued (2026-12-21), and timing rows are report-only here anyway.
@@ -602,13 +747,16 @@ def window(a) -> int:
                 store.lock.mkdir()
             except FileExistsError:   # another window took it first: wait again, it is not the PR's failure
                 continue
+            locked = True
             if not timed_holds(share, me):
                 break
+            locked = False
             store.lock.rmdir()   # a timed run started in between: it goes first
-        t0 = time.time()
+        t0, started = time.time(), True
         try:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
         finally:
+            locked = False
             store.lock.rmdir()
     except Covered as e:
         st["covered"] = st.get("covered", 0) + 1
@@ -618,8 +766,24 @@ def window(a) -> int:
             return 3
         post(sha, "pending", "waiting: %s" % e, a.post)
         a.pr = st["pr"]
-        return queue_window(a, out, st["covered"])   # at the back, with its build: the jobs that need no window go on meanwhile
+        return queue_window(a, out, st["covered"] + st.get("stopped", 0))   # at the back, with its build: the jobs that need no window go on meanwhile
+    except (SystemExit, KeyboardInterrupt):
+        if started:
+            raise
+        old = signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second one must not cut this short
+        try:   # it only waited: nothing is known about the PR, and a group that is green so far stays together (g3, 2026-12-23)
+            tries = st.get("covered", 0) + st.get("stopped", 0)
+            now = qdir / ("%s-w%s.cmd" % (out.name, tries + 1 if tries else ""))
+            st["stopped"], a.pr = st.get("stopped", 0) + 1, st["pr"]
+            save(out, st)
+            queue_window(a, out, tries + 1, now.stat().st_mtime if now.exists() else None)   # in its old place
+            post(sha, "pending", "real window stopped while it waited, nothing had run; queued again", a.post)
+        finally:
+            signal.signal(signal.SIGTERM, old)
+        return 0
     finally:
+        if locked:   # taken, and stopped before the checks began
+            store.lock.rmdir()
         unmark(share, "smoke")
 
 
@@ -698,7 +862,8 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
             if fails or missing or (d.get("tally") or {}).get("NOT RUN") or rc_unexplained:
                 failed.append("real window FAIL %s%s%s" % (",".join(fails) or "-", "; missing %s" % ",".join(missing) if missing else "",
                                                           "; driver rc %d" % drc if rc_unexplained else ""))
-    note = "; timing report-only: %s" % ",".join(timing) if timing else ""
+    note = settled_note(st.get("settled") or [])
+    note += "; timing report-only: %s" % ",".join(timing) if timing else ""
     note += "; not in this PR's driver: %s" % ",".join(unknown) if unknown else ""
     if failed:
         post(sha, "failure", "%s (%s)%s" % ("; ".join(failed), mins(total), note), a.post)
@@ -732,11 +897,17 @@ def guarded(fn, a) -> int:
                 say("removed %s" % r)
 
 
+def stop_on_sigterm() -> None:
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM")))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     ln = sub.add_parser("lane")
-    ln.add_argument("--pr", type=int, required=True)
+    who = ln.add_mutually_exclusive_group(required=True)
+    who.add_argument("--pr", type=int)
+    who.add_argument("--group", help="a group's file (group.py): develop plus its members, instead of one PR's head")
     ln.add_argument("--sha", help="stop unless pull/N/head is this commit")
     ln.add_argument("--wt", required=True, help="this job's own checkout")
     ln.add_argument("--out", required=True)
@@ -759,9 +930,10 @@ def main(argv=None) -> int:
         md = json.loads(Path(a.metadata).read_text()) if a.metadata else None
         print(json.dumps(paths.plan(paths.changed(Path(a.wt), a.base, a.head), Path(a.wt), metadata=md), indent=1))
         return 0
-    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM")))
+    stop_on_sigterm()
     return guarded(lane if a.cmd == "lane" else window, a)
 
 
 if __name__ == "__main__":
+    sys.modules["smoke"] = sys.modules["__main__"]   # group.py imports it by name: one GROUP, one Deadline
     sys.exit(main())

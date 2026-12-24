@@ -638,8 +638,9 @@ fn track_list(t: &css::GridTemplate, is_grid: bool) -> String {
             return String::new();
         };
         let at = (*at).min(tracks.len());
-        let expanded: Vec<&css::TrackDefinition> = (0..*n).flat_map(|_| list.iter()).collect();
+        let expanded: Vec<&css::TrackDefinition> = (0..*n).flat_map(|_| list.iter()).take(css::GRID_MAX_TRACKS).collect();
         tracks.splice(at..at, expanded);
+        tracks.truncate(css::GRID_MAX_TRACKS);
     }
     let named = tracks.iter().any(|d| !d.line_names.is_empty()) || !t.final_line_names.is_empty();
     let pixels = tracks
