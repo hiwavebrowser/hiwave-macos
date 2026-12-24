@@ -52,7 +52,7 @@ def not_judged():
 
 PARTS = 2  # a full engine suite on ubuntu took 49 of the 60 minutes a job has: this many jobs share it
 PART = re.compile(r"\.(\d)of(\d)$")  # the end of a part's id
-DRAWS = {"rustkit-engine", "parity-capture"}  # need a (software) GPU on ubuntu
+DRAWS = {"rustkit-engine", "parity-capture", "rustkit-renderer", "rustkit-compositor"}  # need a (software) GPU on ubuntu
 MAX_QUEUED, MAX_BRANCH_QUEUED, AUDIT_WAIT_MIN = 10, 2, 3
 POLL_S = 120  # every worker shares one API quota (5,000 calls an hour)
 
@@ -284,10 +284,13 @@ def parse(text):
         r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
         r["undecoded"] = sorted(undecoded(body) & set(r["names"])) if linux else []
         skip = {**known, **dict.fromkeys(r["undecoded"], True)}
+        # A test that skipped itself passed nothing. For want of a GPU it is a fault of the machine on Linux, where the
+        # workflow installs a driver, and the suite is not green.
+        r["skipped"] = dict(re.findall(r"(?m)^##RS skipped (\S+) (.*)$", body))
         # Only when every failure is a named test (101 is cargo's code for that) and every test program that started
         # reported its result: a crash, an abort, a kill or a doctest that does not build beside them is still RED.
         r["unjudged"] = [n for n in r["names"] if n in skip]
-        r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if known.get(n))
+        r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if known.get(n) and n not in r["skipped"])
         r["names"] = [n for n in r["names"] if n not in skip]
         started = len(re.findall(r"(?m)^ +(?:Running (?:unittests |tests/|benches/|examples/)|Doc-tests )", body))
         complete = (r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
@@ -303,7 +306,12 @@ def parse(text):
                 r["short"] = "the parts ran %d tests, the list has %s" % (ran, " and ".join(numbers))
             elif len(set(sums)) > 1:
                 r["short"] = "the parts had different lists of %d tests" % ran
-            r["test_rc"] = r["test_rc"] or int(bool(r["short"]))
+        r["passed"] -= len(r["skipped"])
+        no_gpu = [n for n, why in r["skipped"].items() if re.search(r"(?i)gpu|adapter|no engine", why)]
+        if linux and no_gpu and not r["short"]:
+            r["short"] = "%d tests found no GPU and skipped themselves" % len(no_gpu)
+        if r["short"] and r["test_rc"] is not None:
+            r["test_rc"] = r["test_rc"] or 1
         blocks = re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
         blocks = [b for b in blocks if b.split()[1] not in skip]
         if r["build_rc"]:
@@ -333,8 +341,9 @@ def unmatched(text, commit):
     filters = re.search(r"(?m)^##RS filter (.*)$", text)
     body = text.partition("##RS commit " + commit)[2].partition("##RS commit ")[0]
     skip = set(listed(text)) | (undecoded(body) if "\n##RS os Linux " in text else set())
+    itself = set(re.findall(r"(?m)^##RS skipped (\S+) ", body))
     ran = [n for n, rest in re.findall(r"(?m)^test (?!result:)(\S+)(.*)$", body)
-           if not rest.endswith("ignored") and "... ignored," not in rest and not (n in skip and rest.endswith("FAILED"))]
+           if not rest.endswith("ignored") and "... ignored," not in rest and n not in itself and not (n in skip and rest.endswith("FAILED"))]
     return [f for f in (filters.group(1).split() if filters else []) if not any(f in n for n in ran)]
 
 
@@ -359,6 +368,9 @@ def report(name, text, run, want, show):
         if r["unjudged"]:
             print("    NOT JUDGED: %d tests ubuntu cannot run (%d for want of a media decoder, %d on the list); use @mac"
                   " for them" % (len(r["unjudged"]), len(r["undecoded"]), len(r["unjudged"]) - len(r["undecoded"])))
+        if r["skipped"]:
+            print("    SKIPPED THEMSELVES, not counted as passed: %d tests: %s" % (len(r["skipped"]), "; ".join(
+                "%s (%s)" % kv for kv in list(r["skipped"].items())[:5]) + (" ..." if len(r["skipped"]) > 5 else "")))
         if r["listed_passes"]:
             print("    LISTED BUT PASSED, take off scripts/ci/%s: %s" % (NOT_JUDGED.name, " ".join(r["listed_passes"])))
         for d in r["detail"][:show]:

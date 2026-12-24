@@ -415,6 +415,42 @@ class RemoteSuites(unittest.TestCase):
                 self.assertIn("SIGSEGV", text)
         self.assertEqual(self.run_main(["--attach", RUN], {engine + ".1of2": part(1)}, jobs=("linux-1", "linux-2"))[0], 2)
 
+    def test_a_test_that_skipped_itself_is_no_pass(self):
+        crate = "rustkit-renderer"
+        no_gpu, other = "SKIP: no GPU adapter", "SKIP: no cached EasyList/EasyPrivacy on this machine"
+
+        def body(why, system="Linux", ran=("a", "b", "c"), job=crate, filters=""):
+            text = log((HEAD, []), job=job, crate=crate, system=system, ran=ran, filters=filters)
+            return text.replace("test result", "##RS skipped a %s\ntest result" % why)
+        for system, why, code, said in (("Linux", no_gpu, 1, "1 tests found no GPU and skipped themselves"), ("macOS", no_gpu, 0, "green"),
+                                        ("Linux", other, 0, "green"), ("Linux", "Skipping test: no engine (NoAdapter)", 1, "1 tests found no GPU and skipped themselves")):
+            job = crate + ("@linux" if system == "Linux" else "")
+            got, text = self.run_main(["b", job], {rs.item(job)[1]["id"]: body(why, system, job=rs.item(job)[1]["id"])},
+                                      jobs=("linux-0 a" if system == "Linux" else "mac-0 a",))
+            self.assertEqual(got, code, text)
+            self.assertIn(": 2 passed, 0 failed", text)
+            self.assertIn("SKIPPED THEMSELVES, not counted as passed: 1 tests: a (%s)" % why, text)
+            self.assertEqual([v[1] for v in self.posted.values()], [said])
+        # The only test of a filter skipped itself: nothing was judged.
+        job = rs.item("rustkit-css:a")[1]["id"]
+        text = log((HEAD, []), job=job, ran=("a",), filters="a").replace("test result", "##RS skipped a %s\ntest result" % other)
+        self.assertEqual(self.run_main(["b", "rustkit-css:a"], {job: text})[0], 2)
+
+    def test_the_workflow_logs_the_skips_and_no_other_output_of_passed_tests(self):
+        lines = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8").splitlines()
+        at = next(i for i, l in enumerate(lines) if l.strip() == "SKIPS: >-")
+        program = " ".join(l.strip() for l in lines[at + 1:at + 3])
+        said = ("running 4 tests\ntest m::a ... ok\ntest m::b ... ok\ntest m::c ... FAILED\ntest m::d ... ok\n\nsuccesses:\n\n"
+                "---- m::a stdout ----\nSKIPPED canvas_gpu: no GPU adapter\n\n---- m::b stdout ----\nlayout-skipped 4, chatter\n\n"
+                "---- m::d stdout ----\nHIWAVE_GC_POLICY is set: skipped (x)\n\n\nsuccesses:\n    m::a\n    m::b\n    m::d\n\n"
+                "failures:\n\n---- m::c stdout ----\nSKIP: said by a failed test\nboom\n\nfailures:\n    m::c\n\n"
+                "test result: FAILED. 3 passed; 1 failed; 0 ignored\n")
+        got = subprocess.run(["perl", "-ne", program], input=said, capture_output=True, text=True)
+        self.assertEqual((got.returncode, got.stderr), (0, ""))
+        self.assertEqual(got.stdout, "running 4 tests\ntest m::a ... ok\ntest m::b ... ok\ntest m::c ... FAILED\ntest m::d ... ok\n\n"
+                         "##RS skipped m::a SKIPPED canvas_gpu: no GPU adapter\n##RS skipped m::d HIWAVE_GC_POLICY is set: skipped (x)\n"
+                         + said[said.index("failures:"):])
+
     def test_the_workflow_gives_each_listed_name_to_one_part(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8")
         (names,) = [l for l in workflow.splitlines() if l.strip().startswith("read -ra filter <<<") and "/list" in l]
