@@ -1742,12 +1742,14 @@ class Driver:
             return
         ranged = self.fixture.wait("/dl3_clip.mp4 range", 10, self.since)
         self.expect(c, "the player asked for the video in ranges", ranged)
-        seen, (x, y) = [], self.centre()   # the page's middle is a little below the window's
+        # The page's middle is below the window's, and right of it by half the sidebar when that is open: look across both.
+        seen, (x, y) = [], self.centre()
         for i in range(8):
             shot = self.capture(c, "playing-%d" % i)
             if shot:
-                column = [shot[0].getpixel((int(x * shot[1]), int(v * shot[1])))[:3] for v in range(int(y) - 30, int(y) + 110)]
-                bright = [q for q in column if max(q) - min(q) > 60]
+                spots = [shot[0].getpixel((int(u * shot[1]), int(v * shot[1])))[:3]
+                         for u in range(int(x) - 20, int(x) + 141, 8) for v in range(int(y) - 30, int(y) + 110, 4)]
+                bright = [q for q in spots if max(q) - min(q) > 60]
                 seen.append(max(set(bright), key=bright.count) if bright else (0, 0, 0))
             time.sleep(0.1)
         # By which channels are strong, not how bright: controls that fade over a still picture only darken it.
@@ -1818,10 +1820,12 @@ class Driver:
         folder = self.dl2_open(c, slow)
         self.dl2_wait("in_progress")
         proc = self.app.proc
-        # The item names the running program: "Quit HiWave" in the app bundle, the binary's name here.
-        _, menu = self.hw("menu", proc.pid, "HiWave", "?")
-        quit_item = next((i for i in menu.get("items", []) if i.startswith("Quit")), None)
-        code, pressed = self.hw("menu", proc.pid, "HiWave", quit_item or "Quit HiWave")
+        # The app's menu, first after Apple's, and its Quit name the running program: "HiWave" in the app bundle, the binary here.
+        _, bar = self.hw("menu", proc.pid, "?", "?")
+        app_menu = next((m for m in bar.get("menus", []) if m and m != "Apple"), "HiWave")
+        _, menu = self.hw("menu", proc.pid, app_menu, "?")
+        quit_item = next((i for i in menu.get("items", []) if i.startswith("Quit")), "Quit HiWave")
+        code, pressed = self.hw("menu", proc.pid, app_menu, quit_item)
         self.expect(c, "the menu's Quit was pressed while the file arrives", code == 0 and
                     self.names(folder) == ["dl1_big.zip", "dl1_big.zip.hwdownload"], "%s %s" % (pressed, self.names(folder)))
         try:
