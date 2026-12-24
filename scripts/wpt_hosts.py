@@ -122,8 +122,8 @@ class Proxy(BaseHTTPRequestHandler):
         for name, value in headers:
             if name.lower() not in ("content-length", "transfer-encoding", "connection"):
                 self.send_header(name, value)
-        length = dict((name.lower(), value) for name, value in headers).get("content-length") if self.command == "HEAD" else None
-        self.send_header("Content-Length", length or str(len(body)))
+        if self.command != "HEAD":  # WPT's server gives no length there, and 0 would be wrong
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
