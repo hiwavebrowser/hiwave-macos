@@ -79,7 +79,7 @@ mod tab_views;
 mod address_bar;
 use address_bar::claim_view;
 #[cfg(target_os = "macos")]
-use address_bar::{on_history_step, on_tab_page_update, page_update_events, show_document_url, uses_page};
+use address_bar::{on_history_step, on_page_steps, on_tab_page_update, page_update_events, show_document_url, uses_page};
 mod external_urls;
 
 use content_webview_trait::{ContentWebViewOps, Rect};
@@ -218,6 +218,9 @@ enum UserEvent {
     PersistTabSelection(u64),
     GoBack,
     GoForward,
+    /// The page of this tab called `history.back()`, `forward()` or `go()`.
+    #[cfg(target_os = "macos")]
+    PageSteps(Option<u64>, webview_rustkit::PageSteps),
     Reload,
     Stop,
     NewTab,
@@ -779,6 +782,9 @@ fn pump_background_tab(
         } else {
             info!(?tab, url = %crate::page_url_for_log(&url), "Background tab navigation not followed (VT1: web URLs only)");
         }
+    }
+    if let Some(steps) = view.take_page_steps() {
+        view.follow_page_steps(&steps);
     }
     let updates = view.take_chrome_updates();
     if updates.url.is_some() || updates.title.is_some() || updates.settled {
@@ -4610,6 +4616,10 @@ fn main() {
                             }
                             let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                         }
+                        // After a navigation of the same turn: in Chrome the step wins.
+                        if let Some(steps) = view.take_page_steps() {
+                            let _ = click_proxy.send_event(UserEvent::PageSteps(view.page_tab(), steps));
+                        }
                         // The report page's reads.
                         serve_internal_page_reads(view, &state_for_events);
                         // CH2.E9: what the page committed, as the WebKit
@@ -4759,6 +4769,12 @@ fn main() {
                         {
                             let _ = content_for_events.evaluate_script("history.back();");
                         }
+                    }
+                    #[cfg(target_os = "macos")]
+                    UserEvent::PageSteps(tab, steps) => {
+                        let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
+                        let started = on_page_steps(&state_for_events, &*chrome_for_events, v, tab, &steps);
+                        info!(steps = ?steps.deltas, user = steps.user, started, "The page went along its history");
                     }
                     UserEvent::GoForward => {
                         info!("Going forward");

@@ -163,6 +163,8 @@ pub(crate) struct DomHost {
     /// (`DomBindings::take_navigation_requests`).
     /// Each with whether it replaces the current history entry.
     pub(super) navigation_requests: Vec<(String, bool)>,
+    /// What the page did to the tab's history (`DomBindings::take_history_changes`).
+    pub(crate) history_changes: Vec<crate::HistoryChange>,
     /// `window.stop()` ran since the engine last looked (`DomBindings::take_stop_request`).
     pub(super) stop_requested: bool,
     /// `window.stop()` stopped this document's parser (the engine says so): its `DOMContentLoaded`
@@ -344,6 +346,7 @@ impl DomHost {
         self.checked.clear();
         self.submit_requests.clear();
         self.navigation_requests.clear();
+        self.history_changes.clear();
         self.stop_requested = false;
         self.parser_stopped = false;
         self.stopped_writes.clear();

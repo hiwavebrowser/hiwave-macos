@@ -154,6 +154,11 @@ pub enum PageCmd {
         url: String,
         post: crate::OpenPost,
     },
+    /// Where the next load's document goes in the tab's history; see
+    /// [`crate::Engine::set_history_place`]. Sent before every load of a URL.
+    SetHistoryPlace {
+        place: Option<crate::HistoryPlace>,
+    },
     /// WINDOW-OPEN: forget a POST armed here for `url` (the new tab loads in another view);
     /// see [`crate::Engine::disarm_open_post`].
     DisarmOpenPost {
@@ -398,6 +403,15 @@ pub enum PageEvent {
         /// What asked, for the log (`ScriptNavigation::initiator`): empty for the
         /// user's own (NAV-FORMS).
         initiator: String,
+    },
+    /// What the page did to the tab's history, or asks of it
+    /// ([`crate::Engine::take_history_changes`]). `nav_id` is the navigation
+    /// that brought the page, whatever is loading now.
+    History {
+        changes: Vec<crate::HistoryChange>,
+        nav_id: u64,
+        /// The user has just clicked or typed in the page.
+        user: bool,
     },
     /// The page asked for a tab (`window.open`, or a link or form with another target;
     /// WINDOW-OPEN): the window opens `url` as a new, focused tab.
@@ -841,6 +855,7 @@ impl EndpointSide {
             PageCmd::ArmOpenPost { url, post } => {
                 engine.arm_open_post(self.view, &url, post);
             }
+            PageCmd::SetHistoryPlace { place } => engine.set_history_place(self.view, place),
             PageCmd::DisarmOpenPost { url } => {
                 engine.disarm_open_post(self.view, &url);
             }
@@ -1424,6 +1439,11 @@ impl EndpointSide {
     fn report_script_navigation(&mut self, engine: &mut Engine) {
         if !self.wake_window {
             return;
+        }
+        if let Some((changes, nav_id, user)) = engine.take_history_changes(self.view) {
+            // The window hears of the page itself first.
+            self.translate_engine_events(engine);
+            self.emit(PageEvent::History { changes, nav_id, user });
         }
         // The tabs the page asked for come first: a page may open one and then
         // navigate itself.
@@ -2189,6 +2209,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::SetAppOwned { .. }
         | PageCmd::ArmOpenPost { .. }
         | PageCmd::DisarmOpenPost { .. }
+        | PageCmd::SetHistoryPlace { .. }
         | PageCmd::AnswerInternalRead { .. }
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,

@@ -50,6 +50,11 @@ fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool)
         "/headers" => ("200 OK", String::new(), true),
         "/partial" => ("200 OK", page("P", "<p>some"), true),
         "/once" if !once.swap(true, std::sync::atomic::Ordering::SeqCst) => ("200 OK", page("O", BLUE), false),
+        // `/run?<script>`: a page that runs it. Green, so the picture tells it from B.
+        run if run.starts_with("/run") => {
+            let script = run.split_once('?').map_or(String::new(), |(_, s)| urlencoding::decode(s).unwrap().into_owned());
+            ("200 OK", page("R", &format!("<script>{script}</script>{GREEN}")), false)
+        }
         "/no-content" => ("204 No Content", String::new(), false),
         "/redirect" => {
             let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -469,4 +474,98 @@ fn an_emptied_view_has_no_accessibility_tree() {
     crate::open_page_tab(&w.state, &format!("{}/no-answer", w.base)).expect("a tab");
     w.go("/no-answer", NavInitiator::Page);
     w.holds(Duration::from_millis(500), |w| assert!(w.view.accessibility.borrow().is_none()));
+}
+
+/// What the event loop does with what the page asks for.
+fn follow(w: &mut Window) {
+    w.turn();
+    if let Some((url, _)) = w.view.take_script_navigation() {
+        w.go(&url, NavInitiator::Page);
+    }
+    if let Some(steps) = w.view.take_page_steps() {
+        crate::address_bar::on_page_steps(&w.state, &w.chrome, &w.view, w.view.page_tab(), &steps);
+        w.read_chrome();
+    }
+}
+
+/// `script` in the page, then the event loop until the page at `path` is there.
+fn page_goes(w: &mut Window, script: &str, path: &str) {
+    let _ = w.view.read_for_test(script);
+    let url = format!("{}{path}", w.base);
+    let there = w.until(|w| {
+        follow(w);
+        w.bar == url && !w.loading && w.view.read_for_test("location.href").contains(&url)
+    });
+    assert!(there, "{script}: at {}", w.bar);
+}
+
+fn read(w: &Window, script: &str) -> String {
+    w.view.read_for_test(script).trim_matches('"').to_string()
+}
+
+/// Chrome 148: `tools/parity_oracle/history_steps_cases.json`.
+#[test]
+fn a_page_goes_along_the_tabs_history() {
+    use crate::webview::IWebContent as _;
+    let mut w = Window::on_a();
+    assert_eq!(read(&w, "history.length"), "1");
+    for path in ["/b", "/run"] {
+        w.go(path, NavInitiator::Page);
+        arrives(&mut w, path, path);
+    }
+    assert_eq!(read(&w, "history.length"), "3");
+    page_goes(&mut w, "history.go(-2)", "/a");
+    assert!(!w.view.can_go_back() && w.view.can_go_forward());
+    assert_eq!(read(&w, "history.length"), "3");
+    page_goes(&mut w, "history.forward()", "/b");
+    page_goes(&mut w, "history.go(1)", "/run");
+    page_goes(&mut w, "history.back()", "/b");
+    // Past either end nothing happens.
+    let _ = w.view.read_for_test("window.here = 1; history.go(-2); history.go(2)");
+    w.holds(Duration::from_millis(500), follow);
+    w.shows("/b", "past the ends");
+    assert_eq!(read(&w, "window.here"), "1");
+    // `go(0)` is this page again.
+    let _ = w.view.read_for_test("history.go(0)");
+    assert!(w.until(|w| { follow(w); !w.loading && read(w, "String(window.here)") == "undefined" }));
+    w.shows("/b", "go(0)");
+    assert_eq!(read(&w, "history.length"), "3");
+}
+
+#[test]
+fn a_page_shown_again_is_where_it_was() {
+    let mut w = Window::on_a();
+    w.go("/run", NavInitiator::Page);
+    arrives(&mut w, "/run", "the page");
+    let _ = w.view.read_for_test("history.pushState({n: 1}, '', '/run?1'); history.pushState({n: 2}, '', '/run?2')");
+    w.go("/b", NavInitiator::Page);
+    arrives(&mut w, "/b", "the next page");
+    assert_eq!(read(&w, "history.length"), "5");
+    page_goes(&mut w, "history.go(-2)", "/run?1");
+    assert_eq!(read(&w, "history.state.n + '/' + history.length"), "1/5");
+    // Its other entries are in the same document.
+    let _ = w.view.read_for_test("window.here = 1; addEventListener('popstate', function (e) { window.heard = e.state.n; }); history.go(1)");
+    assert!(w.until(|w| { follow(w); read(w, "String(window.heard)") == "2" }));
+    assert_eq!(read(&w, "window.here + location.search"), "1?2");
+    page_goes(&mut w, "history.go(-3)", "/a");
+}
+
+/// An address the user gave is not the page's to call off.
+#[test]
+fn an_unused_page_does_not_step_away_from_an_address_the_user_gave() {
+    let mut w = Window::on_a();
+    w.go("/run", NavInitiator::Page);
+    arrives(&mut w, "/run", "the page");
+    let _ = w.view.read_for_test("setInterval(function () { history.back(); }, 50)");
+    w.go("/no-answer", NavInitiator::Browser);
+    w.holds(Duration::from_millis(1000), |w| {
+        follow(w);
+        assert!(w.bar.ends_with("/no-answer"), "{}", w.bar);
+    });
+    // Its own load it may.
+    let mut w = Window::on_a();
+    w.go("/run", NavInitiator::Page);
+    arrives(&mut w, "/run", "the page");
+    let _ = w.view.read_for_test("location.href = '/no-answer'; setTimeout(function () { history.back(); }, 300)");
+    assert!(w.until(|w| { follow(w); w.picture() == "green" && w.bar.ends_with("/a") && !w.loading }), "{}", w.bar);
 }

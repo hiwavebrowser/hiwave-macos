@@ -515,3 +515,129 @@ fn the_hash_setter_does_nothing_for_the_fragment_already_there() {
         "0,0,true"
     );
 }
+
+fn entry(path: &str, state: Option<&str>) -> HistoryEntry {
+    HistoryEntry { url: format!("https://site.test{path}"), state: state.map(String::from) }
+}
+
+/// The document is one of several in the tab.
+fn placed(before: usize, after: usize) -> DomBindings {
+    let b = bound();
+    b.set_history_place(&HistoryPlace { before, after, ..Default::default() }).unwrap();
+    b
+}
+
+/// Chrome 148: `tools/parity_oracle/history_steps_cases.json`.
+#[test]
+fn a_step_to_another_document_is_asked_of_the_embedder() {
+    let b = placed(2, 1);
+    assert_eq!(ev(&b, "history.length"), "4");
+    for (script, want) in [
+        ("history.back()", vec![-1]),
+        ("history.forward()", vec![1]),
+        ("history.go(-2)", vec![-2]),
+        ("history.go(-3); history.go(2)", vec![]),
+        ("history.back(); history.back()", vec![-1, -1]),
+        ("history.go(1.9); history.go('-1'); history.go(4294967295)", vec![1, -1, -1]),
+    ] {
+        b.evaluate(script).unwrap();
+        settle(&b);
+        let want: Vec<_> = want.into_iter().map(HistoryChange::Step).collect();
+        assert_eq!(b.take_history_changes(), want, "{script}");
+        assert_eq!(ev(&b, "location.pathname"), "/dir/index.html", "{script}");
+    }
+    assert_eq!(b.take_navigation_requests(), Vec::<String>::new());
+}
+
+#[test]
+fn a_step_of_nothing_loads_the_page_again() {
+    let b = placed(2, 1);
+    for call in ["go(0)", "go()", "go('x')", "go(0.9)", "go(null)", "go(Infinity)", "go(NaN)"] {
+        b.evaluate(&format!("history.{call}")).unwrap();
+        let want = ("https://site.test/dir/index.html?a=1#top".to_string(), true);
+        assert_eq!(b.take_navigation_requests_with_replace(), [want], "{call}");
+        assert_eq!(b.take_navigation_initiators().0.unwrap().0, "reload", "{call}");
+    }
+    assert_eq!(b.take_history_changes(), []);
+}
+
+/// Its own entries first, then the documents around them.
+#[test]
+fn a_page_with_entries_of_its_own_steps_through_them_first() {
+    let b = placed(1, 3);
+    b.evaluate(
+        "var heard = []; addEventListener('popstate', function (e) { heard.push(JSON.stringify(e.state)); }); \
+         history.pushState({ n: 1 }, '', '/a1'); history.pushState(null, '', '/a2'); history.replaceState(3, '', '/a3')",
+    )
+    .unwrap();
+    assert_eq!(ev(&b, "history.length"), "4");
+    let mut changes = b.take_history_changes();
+    // The state is text only `web_history.js` reads.
+    let HistoryChange::Push(first) = changes.remove(0) else { panic!() };
+    assert_eq!((first.url.as_str(), first.state.is_some()), ("https://site.test/a1", true));
+    assert_eq!(changes, [HistoryChange::Push(entry("/a2", None)), HistoryChange::Replace(entry("/a3", Some("[3,[]]")))]);
+    b.evaluate("history.back(); history.back(); history.back()").unwrap();
+    settle(&b);
+    assert_eq!(ev(&b, "heard.join() + location.pathname + history.length"), "{\"n\":1},null/dir/index.html4");
+    assert_eq!(b.take_history_changes(), [HistoryChange::Moved(-1), HistoryChange::Moved(-1), HistoryChange::Step(-1)]);
+}
+
+/// The page of an entry shown before: its state is there from the start, no
+/// `popstate` says so, and the entries around it are the page's own again.
+#[test]
+fn a_page_shown_again_has_its_state_and_its_entries() {
+    let first = placed(1, 0);
+    first
+        .evaluate(
+            "var o = { d: new Date(5), m: new Map([[1, { x: 2 }]]), s: new Set(['a']), u: undefined, n: [NaN, -0, , 1n], \
+                       b: new Uint8Array([1, 2, 3]).subarray(1), r: /x/gi, e: new TypeError('no') }; \
+             o.self = o; history.pushState(o, '', '/a1'); history.pushState('last', '', '/a2')",
+        )
+        .unwrap();
+    let own: Vec<_> = first
+        .take_history_changes()
+        .into_iter()
+        .map(|change| match change {
+            HistoryChange::Push(entry) => entry,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let b = bound();
+    b.set_location(&Url::parse("https://site.test/a1").unwrap()).unwrap();
+    let mut entries = vec![entry("/a", None)];
+    entries.extend(own);
+    b.set_history_place(&HistoryPlace { before: 1, after: 2, entries, at: 1 }).unwrap();
+    assert_eq!(
+        ev(
+            &b,
+            "var heard = []; addEventListener('popstate', function (e) { heard.push(e.state); }); var s = history.state; \
+             [history.length, s.d.getTime(), s.m.get(1).x, s.s.has('a'), 'u' in s, s.u, s.n.length, isNaN(s.n[0]), 1 / s.n[1], \
+              2 in s.n, String(s.n[3]), s.b.length, s.b[0], String(s.r), s.e instanceof TypeError, s.e.message, s.self === s, \
+              heard.length].join()"
+        ),
+        "6,5,2,true,true,,4,true,-Infinity,false,1,2,2,/x/gi,true,no,true,0"
+    );
+    b.evaluate("history.forward()").unwrap();
+    settle(&b);
+    assert_eq!(ev(&b, "heard.join() + location.pathname"), "last/a2");
+    assert_eq!(b.take_history_changes(), [HistoryChange::Moved(1)]);
+}
+
+#[test]
+fn a_tab_has_at_most_fifty_entries() {
+    let b = placed(2, 0);
+    b.evaluate("for (var i = 0; i < 60; i++) history.pushState(i, '', '/a' + i)").unwrap();
+    assert_eq!(ev(&b, "history.length + ',' + history.state"), "50,59");
+    b.evaluate("history.go(-49)").unwrap();
+    settle(&b);
+    assert_eq!(ev(&b, "history.length + ',' + history.state"), "50,10");
+}
+
+/// Without an embedder that keeps a history (a capture), nothing is recorded.
+#[test]
+fn a_document_on_its_own_reports_nothing() {
+    let b = bound();
+    b.evaluate("history.pushState(1, ''); history.go(-5); history.forward(); history.back(); history.back()").unwrap();
+    settle(&b);
+    assert_eq!((ev(&b, "history.length"), b.take_history_changes()), ("2".into(), vec![]));
+}

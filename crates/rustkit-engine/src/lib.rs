@@ -19,6 +19,7 @@ use std::sync::Arc;
 use rustkit_bindings::{DomBindings, DomDirty};
 // Re-export IpcMessage for external use
 pub use rustkit_bindings::IpcMessage;
+pub use rustkit_bindings::{same_page, HistoryChange, HistoryEntry, HistoryPlace};
 pub use rustkit_bindings::{DialogAnswer, DialogKind, DialogRequest};
 /// The network identity profile (docs/NETWORK_IDENTITY.md).
 pub use rustkit_http::identity;
@@ -2284,6 +2285,11 @@ struct DocState {
     /// and for a page that inserted nothing: those fire `load` before they
     /// return. A newer document clears it without firing `load`.
     load_tail: Option<u64>,
+    /// Where the next document loaded from a URL is in the tab's history
+    /// ([`Engine::set_history_place`]).
+    history_place: Option<HistoryPlace>,
+    /// The navigation whose document has a place in it.
+    placed_nav: u64,
     /// POST-NAVIGATION: a form POST handed to the embedder as a navigation to its action URL and
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
     /// exactly that URL sends it ([`Engine::arm_submission`]).
@@ -4358,6 +4364,8 @@ impl Engine {
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
+                history_place: None,
+                placed_nav: 0,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),

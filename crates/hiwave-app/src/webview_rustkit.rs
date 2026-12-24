@@ -7,13 +7,14 @@
 mod tab_history;
 
 pub(crate) use tab_history::tab_closed;
-use tab_history::{Entry, TabHistories};
+use tab_history::{Entry, Steps, TabHistories};
 
 use super::shield_adapter::create_shield_interceptor_for_view;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
     connect, content_thread_enabled, ContentThread, DialogAnswer, DialogReply, DialogRequest, EngineBuilder, EngineViewId, FrameCommit,
+    HistoryChange,
     LoadState, PageCmd, PageEndpoint, PageEvent, PageHandle, PageInput, WindowSurface,
 };
 use rustkit_viewhost::Bounds;
@@ -70,6 +71,16 @@ pub struct ChromeUpdates {
     pub settled: bool,
     /// Where Back and Forward lead may have changed.
     pub history: bool,
+}
+
+/// A page's `history.back()`, `forward()` or `go()` to other documents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageSteps {
+    pub deltas: Vec<i32>,
+    /// The navigation that brought the page.
+    pub nav_id: u64,
+    /// The user has just used the page.
+    pub user: bool,
 }
 
 pub struct RustKitView {
@@ -163,6 +174,10 @@ pub struct RustKitView {
     history: RefCell<TabHistories>,
     /// The view was asked to load a URL.
     navigated: Cell<bool>,
+    /// The next `wry_load_url` is the page's own navigation, as `replace_next`.
+    page_asked: Cell<bool>,
+    /// See [`Self::take_page_steps`].
+    page_steps: RefCell<Option<PageSteps>>,
     /// The next `wry_load_url` replaces the current history entry instead
     /// of adding one: the page's script asked for a replace navigation
     /// (`take_script_navigation`).
@@ -992,6 +1007,8 @@ impl RustKitView {
             blocked_counter: counter_clone,
             history: RefCell::default(),
             navigated: Cell::new(false),
+            page_asked: Cell::new(false),
+            page_steps: RefCell::new(None),
             replace_next: Cell::new(false),
             live_clock: Cell::new(Instant::now()),
             next_turn_at: Cell::new(None),
@@ -1196,22 +1213,54 @@ impl RustKitView {
         let step = self.history.borrow().shown.step(delta, *self.loading.borrow());
         let Some((entry, url)) = step else { return false };
         *self.current_url.borrow_mut() = Some(url.to_string());
-        self.load_entry(entry, &url);
+        self.load_entry(entry, &url, false);
         true
     }
 
+    /// The page's `history.go()` calls to other documents' entries, once.
+    pub fn take_page_steps(&self) -> Option<PageSteps> {
+        self.page_steps.borrow_mut().take()
+    }
+
+    /// Do what they come to. Whether a load started.
+    pub fn follow_page_steps(&self, steps: &PageSteps) -> bool {
+        let to = self.history.borrow().shown.page_steps(steps.nav_id, &steps.deltas, steps.user, *self.loading.borrow());
+        match to {
+            Steps::To(entry, url) => {
+                *self.current_url.borrow_mut() = Some(url.to_string());
+                self.load_entry(entry, &url, false);
+                true
+            }
+            Steps::Stay => {
+                self.stop_load();
+                false
+            }
+            Steps::Nothing => false,
+        }
+    }
+
     /// Load `url` and, once its page is there, put it in the tab's history.
-    fn load_entry(&self, entry: Entry, url: &Url) {
+    /// `by_page`: the page on screen asked for it.
+    fn load_entry(&self, entry: Entry, url: &Url, by_page: bool) {
         self.navigated.set(true);
+        self.place_next(entry);
         self.load_url_blocking(url.as_str());
         let mut history = self.history.borrow_mut();
         if self.content.is_some() {
-            history.shown.expect(self.accepted_nav.get(), entry);
+            history.shown.expect(self.accepted_nav.get(), entry, by_page);
         } else {
             // Flag off nothing reads the page's reports.
-            history.shown.apply(entry, url.clone());
+            history.shown.apply(entry, url);
         }
         self.chrome_updates.borrow_mut().history = true;
+    }
+
+    /// Tell the page's side where the next load's document goes.
+    fn place_next(&self, entry: Entry) {
+        if self.content.is_some() {
+            let place = Some(self.history.borrow().shown.place(entry));
+            self.submit_queued(PageCmd::SetHistoryPlace { place });
+        }
     }
 
     /// Whether this view was sent to any URL yet.
@@ -1224,11 +1273,13 @@ impl RustKitView {
         let url = self.current_url.borrow().clone();
         match url {
             Some(u) => {
-                let coming = *self.loading.borrow();
-                self.load_url_blocking(&u);
-                if coming {
-                    self.history.borrow_mut().shown.asked_again(self.accepted_nav.get());
+                let loading = *self.loading.borrow();
+                let entry = self.history.borrow().shown.again(loading);
+                if let Some(entry) = entry {
+                    self.place_next(entry);
                 }
+                self.load_url_blocking(&u);
+                self.history.borrow_mut().shown.asked_again(self.accepted_nav.get(), loading);
                 true
             }
             None => false,
@@ -1519,6 +1570,7 @@ impl RustKitView {
                 return None;
             }
             self.replace_next.set(replace);
+            self.page_asked.set(true);
             *self.script_nav_initiator.borrow_mut() = initiator;
             return Some((url, from_user));
         }
@@ -1891,8 +1943,14 @@ impl RustKitView {
 
         // Update cached URL
         *self.current_url.borrow_mut() = Some(url.to_string());
-        let entry = self.history.borrow().shown.entry_for(&parsed, self.replace_next.take());
-        self.load_entry(entry, &parsed);
+        let by_page = self.page_asked.take();
+        // `location.reload()` and `history.go(0)`: this entry again, with its state.
+        let again = (by_page && self.script_nav_initiator.borrow().starts_with("kind=reload"))
+            .then(|| self.history.borrow().shown.again(false))
+            .flatten();
+        let replace = self.replace_next.take();
+        let entry = again.unwrap_or_else(|| self.history.borrow().shown.entry_for(&parsed, replace));
+        self.load_entry(entry, &parsed, by_page);
         Ok(())
     }
 
@@ -2325,6 +2383,7 @@ impl RustKitView {
                         .borrow_mut()
                         .push((rustkit_engine::OpenRequest { url, opener, initiator, post }, nav_id));
                 }
+                PageEvent::History { changes, nav_id, user } => self.page_history(changes, nav_id, user),
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
                 PageEvent::Ipc { payload, .. } => self.ipc_inbox.borrow_mut().push(payload),
@@ -2342,6 +2401,29 @@ impl RustKitView {
                 PageEvent::Dialog { request, reply } => self.page_dialog(request, reply),
                 PageEvent::Unresponsive | PageEvent::Closed => {}
             }
+        }
+    }
+
+    fn page_history(&self, changes: Vec<HistoryChange>, nav_id: u64, user: bool) {
+        let mut history = self.history.borrow_mut();
+        let mut deltas = Vec::new();
+        for change in changes {
+            if let HistoryChange::Step(delta) = change {
+                deltas.push(delta);
+            } else if history.shown.changed(nav_id, change) {
+                self.chrome_updates.borrow_mut().history = true;
+            }
+        }
+        if deltas.is_empty() {
+            return;
+        }
+        let mut waiting = self.page_steps.borrow_mut();
+        match waiting.as_mut().filter(|steps| steps.nav_id == nav_id) {
+            Some(steps) => {
+                steps.deltas.extend(deltas);
+                steps.user |= user;
+            }
+            None => *waiting = Some(PageSteps { deltas, nav_id, user }),
         }
     }
 
@@ -2682,7 +2764,9 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::ContextMenu { .. }
         | PageEvent::Dialog { .. }
         | PageEvent::Unresponsive
-        | PageEvent::Closed => 0,
+        | PageEvent::Closed
+        // It names its page's own navigation, which `TabHistory` checks.
+        | PageEvent::History { .. } => 0,
     };
     stale_nav(accepted, nav_id)
 }

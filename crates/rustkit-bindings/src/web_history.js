@@ -1,13 +1,20 @@
 // Session history of one document (HTML §7.4) and the anchor URL parts
 // (HTMLHyperlinkElementUtils, HTML §4.6.3).
 //
-// There is no real navigation here: pushState/replaceState add or rewrite
-// entries of the current document, and back/forward/go move between them,
-// updating `location` and firing `popstate` from a task. Entries made by an
-// engine navigation (`set_location`) start a fresh list.
+// pushState/replaceState add or rewrite entries of the current document, and
+// back/forward/go move between them, updating `location` and firing
+// `popstate` from a task. A step to another document, and `go(0)`, is a
+// request to the embedder (the live app), as any other navigation is. The
+// embedder says where this document is in the tab's history
+// (`__rk.historyRestore`); without it (`set_location` alone) the document
+// is the only one there is.
 (function (g) {
     var loc = g.location;
-    var entries, index;
+    // This document's entries, and how many the tab has before and after them.
+    // `placed`: the embedder keeps the tab's history and is told of changes.
+    var entries, index, before = 0, after = 0, placed = false;
+    // Chrome 148 keeps this many entries in a tab and drops the oldest.
+    var MOST_ENTRIES = 50;
 
     function domError(message, name) {
         return new DOMException(message, name);
@@ -56,9 +63,10 @@
         if (target.href !== current.href) __rk.fragmentNavigation(target.href);
     }
     // `location.reload()`: the same URL again, as a request like the rest.
-    loc.reload = function () {
+    function reload() {
         try { requestNavigation(new URL(hrefValue), true, 'reload'); } catch (e) {}
-    };
+    }
+    loc.reload = function () { reload(); };
     loc.replace = function (url) {
         replacing = true;
         try { loc.href = String(url); } finally { replacing = false; }
@@ -167,7 +175,8 @@
     var listening = false;
     __rk.historyReset = function () {
         entries = [{ url: loc.href, state: null }];
-        index = 0;
+        index = before = after = 0;
+        placed = false;
         // Listened for once the document is bound: window's listeners
         // are not all in place when this file runs.
         if (!listening && g.document && g.addEventListener) {
@@ -176,6 +185,113 @@
         }
     };
     __rk.historyReset();
+
+    // Where this document is in the tab's history (`HistoryPlace`). When it is
+    // the page of an entry shown before, it has that entry's state, and the
+    // entries around it that were the same document's are its own again.
+    __rk.historyRestore = function (place) {
+        before = place.before;
+        after = place.after;
+        placed = true;
+        if (place.entries.length) {
+            entries = place.entries.map(function (e) { return { url: e.url, state: e.state === null ? null : thaw(e.state) }; });
+            index = place.at;
+        }
+    };
+    function tell(what, entry) {
+        if (!placed || !nav.history) return;
+        var state = null;
+        try { if (entry && entry.state !== null) state = freeze(entry.state); } catch (e) {}
+        nav.history(what, entry ? entry.url : '', state);
+    }
+    function addEntry(entry) {
+        entries.length = index + 1;
+        entries.push(entry);
+        index++;
+        after = 0;
+        if (before + entries.length > MOST_ENTRIES) {
+            if (before) before--;
+            else { entries.shift(); index--; }
+        }
+        tell('push', entry);
+    }
+
+    // A state outlives its document as text: JSON for what JSON can say, else
+    // a list of the state's objects that refer to each other by number.
+    var toJSON = JSON.stringify, fromJSON = JSON.parse;
+    var VIEWS = ['DataView', 'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
+        'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'].filter(function (n) { return typeof g[n] === 'function'; });
+    function viewName(v) { return VIEWS.filter(function (n) { return v instanceof g[n]; })[0]; }
+    function freeze(state) {
+        var objects = [], seen = new Map();
+        function put(v) {
+            if (v === null || typeof v === 'string' || typeof v === 'boolean') return v;
+            if (typeof v === 'number') return isFinite(v) && !(v === 0 && 1 / v < 0) ? v : ['n', v === 0 ? '-0' : String(v)];
+            if (v === undefined) return ['u'];
+            if (typeof v === 'bigint') return ['i', String(v)];
+            if (!seen.has(v)) {
+                var at = objects.length;
+                seen.set(v, at);
+                objects.push(null);
+                objects[at] = shape(v);
+            }
+            return ['o', seen.get(v)];
+        }
+        function shape(v) {
+            if (Array.isArray(v)) return ['array', v.length, Object.keys(v).map(function (k) { return [k, put(v[k])]; })];
+            if (v instanceof Date) return ['date', put(v.getTime())];
+            if (v instanceof RegExp) return ['regexp', v.source, v.flags];
+            if (v instanceof Map) return ['map', Array.from(v, function (e) { return [put(e[0]), put(e[1])]; })];
+            if (v instanceof Set) return ['set', Array.from(v, put)];
+            if (v instanceof ArrayBuffer) return ['buffer', Array.from(new Uint8Array(v))];
+            if (ArrayBuffer.isView(v)) return ['view', viewName(v), put(v.buffer), v.byteOffset, v instanceof DataView ? v.byteLength : v.length];
+            if (v instanceof Error) return ['error', v.name, v.message, put(v.stack)];
+            if (v instanceof Boolean || v instanceof Number || v instanceof String || v instanceof BigInt) return ['boxed', put(v.valueOf())];
+            // A Blob's bytes are not kept.
+            if (v instanceof Blob) return ['object', []];
+            return ['object', Object.keys(v).map(function (k) { return [k, put(v[k])]; })];
+        }
+        var root = put(state);
+        return toJSON([root, objects]);
+    }
+    function thaw(text) {
+        var parts = fromJSON(text), objects = parts[1], made = [];
+        function get(v) {
+            if (!Array.isArray(v)) return v;
+            switch (v[0]) {
+                case 'n': return Number(v[1]);
+                case 'u': return undefined;
+                case 'i': return BigInt(v[1]);
+            }
+            return made[v[1]] || (made[v[1]] = make(v[1], objects[v[1]]));
+        }
+        function fill(out, pairs) {
+            pairs.forEach(function (e) {
+                Object.defineProperty(out, e[0], { value: get(e[1]), writable: true, enumerable: true, configurable: true });
+            });
+            return out;
+        }
+        function make(at, o) {
+            switch (o[0]) {
+                case 'date': return new Date(get(o[1]));
+                case 'regexp': return new RegExp(o[1], o[2]);
+                case 'buffer': return new Uint8Array(o[1]).buffer;
+                case 'view': return new g[VIEWS[VIEWS.indexOf(o[1])]](get(o[2]), o[3], o[4]);
+                case 'boxed': return Object(get(o[1]));
+                case 'error':
+                    var error = new (/^(Eval|Range|Reference|Syntax|Type|URI)Error$/.test(o[1]) ? g[o[1]] : Error)(o[2]);
+                    try { error.stack = get(o[3]); } catch (e) {}
+                    return error;
+            }
+            // These can hold themselves: known before they are filled.
+            var out = made[at] = o[0] === 'array' ? new Array(o[1]) : o[0] === 'map' ? new Map() : o[0] === 'set' ? new Set() : {};
+            if (o[0] === 'map') o[1].forEach(function (e) { out.set(get(e[0]), get(e[1])); });
+            else if (o[0] === 'set') o[1].forEach(function (v) { out.add(get(v)); });
+            else fill(out, o[0] === 'array' ? o[2] : o[1]);
+            return out;
+        }
+        return get(parts[0]);
+    }
 
     // "Can have its URL rewritten": same origin, and for a non-http(s) URL
     // only the fragment may change.
@@ -202,23 +318,29 @@
         }
         var entry = { url: url, state: state };
         if (push) {
-            entries.length = index + 1;
-            entries.push(entry);
-            index++;
+            addEntry(entry);
         } else {
             entries[index] = entry;
+            tell('replace', entry);
         }
         setLocation(url);
     }
     // Traversal is queued, so the delta is applied when the task runs.
     function traverse(delta) {
-        delta = Number(delta) || 0;
-        if (delta === 0) return;
+        // WebIDL's `long`: `go()`, `go('x')` and `go(0.9)` are all 0, a reload.
+        delta = delta | 0;
+        if (delta === 0) return reload();
         setTimeout(function () {
             var to = index + delta;
-            if (to < 0 || to >= entries.length) return;
+            if (before + to < 0 || to >= entries.length + after) return;
+            // Another document's entry: the embedder loads it.
+            if (to < 0 || to >= entries.length) {
+                if (placed && nav.step) nav.step(delta);
+                return;
+            }
             var oldURL = loc.href;
             index = to;
+            tell(delta);
             setLocation(entries[to].url);
             g.dispatchEvent(new PopStateEvent('popstate', { state: entries[to].state }));
             if (new URL(oldURL).hash !== loc.hash) {
@@ -233,9 +355,7 @@
     __rk.fragmentNavigation = function (href) {
         var oldURL = loc.href;
         if (oldURL !== href) {
-            entries.length = index + 1;
-            entries.push({ url: href, state: null });
-            index++;
+            addEntry({ url: href, state: null });
             setLocation(href);
         }
         __rk.scrollToLocationFragment();
@@ -386,7 +506,7 @@
 
     function History() { throw new TypeError('Illegal constructor'); }
     var hp = History.prototype;
-    Object.defineProperty(hp, 'length', { get: function () { return entries.length; }, enumerable: true, configurable: true });
+    Object.defineProperty(hp, 'length', { get: function () { return before + entries.length + after; }, enumerable: true, configurable: true });
     Object.defineProperty(hp, 'state', { get: function () { return entries[index].state; }, enumerable: true, configurable: true });
     Object.defineProperty(hp, 'scrollRestoration', { value: 'auto', writable: true, enumerable: true, configurable: true });
     hp.pushState = function (state, title, url) { update('pushState', arguments, true); };

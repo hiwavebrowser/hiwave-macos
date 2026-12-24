@@ -1560,6 +1560,53 @@
     "eval:history.back()",
     "eval:history.replaceState([history.state.d.getTime(),history.state.m.get(1).x,history.state.self===history.state],'')"
    ]
+  },
+  {
+   "name": "reload: go(0) on a pushed entry",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1');history.pushState({n:2},'','/a2');history.back()",
+    "eval:history.go(0)",
+    "eval:history.forward()"
+   ]
+  },
+  {
+   "name": "reload: location.reload() on a pushed entry",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:location.reload()"
+   ]
+  },
+  {
+   "name": "reload: location.replace() to the same address",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:location.replace(location.href)"
+   ]
+  },
+  {
+   "name": "reload: location.href = location.href on a pushed entry",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/a1')",
+    "eval:location.href=location.href"
+   ]
+  },
+  {
+   "name": "reload: back to an entry that now redirects",
+   "steps": [
+    "goto:/z",
+    "click:a",
+    "eval:history.pushState({n:1},'','/moved')",
+    "click:b",
+    "eval:history.back()"
+   ]
   }
  ],
  "chrome_version": "Chrome for Testing 148.0.7778.216"

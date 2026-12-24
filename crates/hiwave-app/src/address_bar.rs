@@ -88,6 +88,19 @@ pub(crate) fn on_history_step(
     started
 }
 
+/// The page of tab `tab` called `history.back()`, `forward()` or `go()`: the same step as the
+/// button's, by the rules for a page. Nothing if the view shows another tab by now.
+#[cfg(target_os = "macos")]
+pub(crate) fn on_page_steps(
+    state: &Arc<Mutex<AppState>>,
+    chrome: &impl ChromeUi,
+    view: &webview_rustkit::RustKitView,
+    tab: Option<u64>,
+    steps: &webview_rustkit::PageSteps,
+) -> bool {
+    view.page_tab() == tab && on_history_step(state, chrome, view, |view| view.follow_page_steps(steps))
+}
+
 /// Whether `kind` is the user using the page: a press or a key, not the pointer passing or a
 /// key let go.
 #[cfg(target_os = "macos")]

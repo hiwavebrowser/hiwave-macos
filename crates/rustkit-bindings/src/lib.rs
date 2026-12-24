@@ -10,6 +10,7 @@
 //! 4. **Extensibility**: Easy to add new APIs
 
 mod dom;
+mod history_place;
 mod inner_text;
 
 thread_local! {
@@ -254,6 +255,7 @@ pub mod events;
 pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
+pub use history_place::{same_page, HistoryChange, HistoryEntry, HistoryPlace};
 pub use web_open::OpenRequest;
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 #[doc(hidden)]
@@ -634,7 +636,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset", "historyRestore",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
@@ -3329,6 +3331,19 @@ impl DomBindings {
 
     pub fn take_stop_request(&self) -> bool {
         self.dom_host.borrow_mut().take_stop_request()
+    }
+
+    /// Where this document is in the tab's history, right after [`Self::set_location`].
+    /// From then on it records what it changes ([`Self::take_history_changes`]).
+    pub fn set_history_place(&self, place: &HistoryPlace) -> Result<(), BindingError> {
+        let place = serde_json::to_string(place).map_err(|e| JsError::ExecutionError(e.to_string()))?;
+        self.runtime.borrow_mut().evaluate_host_turn(&format!("__rk.historyRestore({place});"), &[])?;
+        Ok(())
+    }
+
+    /// What the page did to the tab's history since the last call, oldest first.
+    pub fn take_history_changes(&self) -> Vec<HistoryChange> {
+        std::mem::take(&mut self.dom_host.borrow_mut().history_changes)
     }
 
     /// The absolute URLs script asked to navigate to since the last call

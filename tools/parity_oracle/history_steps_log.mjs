@@ -64,6 +64,7 @@ const server = createServer((req, res) => {
     h.cookie ? h.cookie : ''].filter(Boolean);
   requests.push((req.method === 'POST' ? 'POST ' : '') + u.pathname + '[' + notes.join(',') + ']');
   const name = u.pathname.slice(1);
+  if (name === 'moved') { res.writeHead(302, { location: '/d' }); res.end(); return; }
   const answer = () => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': current.no_store ? 'no-store' : 'no-cache',
       'set-cookie': ['strict=1; SameSite=Strict', 'lax=1; SameSite=Lax'] });

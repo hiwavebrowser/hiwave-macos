@@ -300,6 +300,23 @@ impl Engine {
         None
     }
 
+    /// Where the next document view `id` loads from a URL goes in the tab's history, which the
+    /// embedder keeps. Without it the document has a history of its own and reports nothing.
+    pub fn set_history_place(&mut self, id: EngineViewId, place: Option<HistoryPlace>) {
+        if let Some(view) = self.views.get_mut(&id) {
+            view.history_place = place;
+        }
+    }
+
+    /// What view `id`'s page did to the tab's history since the last call, with the navigation
+    /// that brought the page and whether the user has just used it.
+    pub fn take_history_changes(&mut self, id: EngineViewId) -> Option<(Vec<HistoryChange>, u64, bool)> {
+        let view = self.views.get(&id).filter(|view| view.placed_nav != 0)?;
+        let bindings = view.live_bindings()?;
+        let changes = bindings.take_history_changes();
+        (!changes.is_empty()).then(|| (changes, view.placed_nav, bindings.has_transient_activation()))
+    }
+
     /// Arm `post` for the next load of `url` in view `id` (WINDOW-OPEN): for an embedder
     /// that loads a form's new tab ([`OpenRequest::post`]) in a view other than the one
     /// that asked. That load sends the body, its Content-Type, Origin and Referer.
@@ -1017,6 +1034,15 @@ impl Engine {
             bindings
                 .set_location(&url)
                 .map_err(|e| EngineError::JsError(e.to_string()))?;
+            if let Some(view) = self.views.get_mut(&id) {
+                view.placed_nav = 0;
+                if let Some(place) = view.history_place.take() {
+                    view.placed_nav = view.nav_id;
+                    bindings
+                        .set_history_place(&place.for_document(&url))
+                        .map_err(|e| EngineError::JsError(e.to_string()))?;
+                }
+            }
             // The document is `loading` until its scripts have run and
             // DOMContentLoaded fires. Script reads it before then only at a
             // safe point (LAT15): a click's listener, the app's evals.

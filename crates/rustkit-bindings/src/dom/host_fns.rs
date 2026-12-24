@@ -984,6 +984,30 @@ pub(crate) fn install(
         }),
     )?;
 
+    // `history(what, url, state)`: the page added ('push') or rewrote ('replace') an entry
+    // of the tab's history, or went `what` entries along its own.
+    reg.with_host("__rustkit_dom_history", 3, |h, args| {
+        let text = |i: usize| match args.get(i) {
+            Some(JsValue::String(s)) => Some(s.clone()),
+            _ => None,
+        };
+        let entry = crate::HistoryEntry { url: text(1).unwrap_or_default(), state: text(2) };
+        let change = match args.first() {
+            Some(JsValue::Number(delta)) => crate::HistoryChange::Moved(*delta as i32),
+            Some(JsValue::String(what)) if what == "push" => crate::HistoryChange::Push(entry),
+            _ => crate::HistoryChange::Replace(entry),
+        };
+        h.borrow_mut().history_changes.push(change);
+        JsValue::Null
+    })?;
+    // `history_step(delta)`: `history.go()` to another document's entry.
+    reg.with_host("__rustkit_dom_history_step", 1, |h, args| {
+        if let Some(JsValue::Number(delta)) = args.first() {
+            h.borrow_mut().history_changes.push(crate::HistoryChange::Step(*delta as i32));
+        }
+        JsValue::Null
+    })?;
+
     // `stop()`: window.stop(). Nothing is loading here; the engine takes the flag.
     reg.with_host("__rustkit_dom_stop", 0, |h, _| {
         h.borrow_mut().stop_script_navigations();
