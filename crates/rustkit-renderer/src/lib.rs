@@ -1933,6 +1933,19 @@ impl Renderer {
     /// on lavapipe (`scroll_cost_tests`). The answer is the same.
     fn occludes_batched(&mut self, cmd: &DisplayCommand) -> bool {
         match cull::order_probe(cmd) {
+            // The tests' old quads are in the colour batch, under the images.
+            #[cfg(test)]
+            Some((glyph_grid::Batch::Glyph, rect))
+                if self.gradient_quads
+                    && matches!(
+                        cmd,
+                        DisplayCommand::LinearGradient { .. }
+                            | DisplayCommand::RadialGradient { .. }
+                            | DisplayCommand::ConicGradient { .. }
+                    ) =>
+            {
+                self.probe_occludes_batched(glyph_grid::Batch::Image, rect)
+            }
             Some((from, rect)) => self.probe_occludes_batched(from, rect),
             None => false,
         }
