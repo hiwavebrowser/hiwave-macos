@@ -1704,6 +1704,18 @@ mod tests {
         assert_eq!(newer_doc.scroll_offset.1, 0.0);
     }
 
+    /// Marks 16 ms apart, whatever this machine takes between them: a real gap over
+    /// `WHEEL_GESTURE_HOLD` would end the gesture.
+    fn wheel_clock() -> impl FnMut() -> Option<crate::InputMark> {
+        let origin = Instant::now();
+        let mut seq = 0;
+        move || {
+            seq += 1;
+            let at = origin + Duration::from_millis(16 * seq);
+            Some(crate::InputMark { at, seq, kind: crate::InputClass::Wheel })
+        }
+    }
+
     /// A page whose handlers take as long as the steps are apart (github.com) always has a newer
     /// step to answer. The window takes the gesture over once the page has let one step of it
     /// scroll, from where the steps still queued will leave the page.
@@ -1713,15 +1725,16 @@ mod tests {
             "<script>var heard=0; addEventListener('wheel',e=>heard+=e.deltaY,{passive:false})</script>"
         );
         let mut window = crate::WindowScroll::default();
-        let first = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), true, None);
-        let second = window.step(&mut frame, (10.0, 10.0), (0.0, -30.0), false, None);
-        let third = window.step(&mut frame, (10.0, 10.0), (0.0, -40.0), false, None);
+        let mut at = wheel_clock();
+        let first = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), true, at());
+        let second = window.step(&mut frame, (10.0, 10.0), (0.0, -30.0), false, at());
+        let third = window.step(&mut frame, (10.0, 10.0), (0.0, -40.0), false, at());
         assert!(!first.moved() && !second.moved() && !third.moved(), "nothing answered yet");
         send_step(&page, first, -20.0, true);
         let mut answered = next_scroll_frame(&page, 20.0);
         window.reconcile(&mut answered);
         // The second and third are still on their way to the page.
-        let fourth = window.step(&mut answered, (10.0, 10.0), (0.0, -50.0), false, None);
+        let fourth = window.step(&mut answered, (10.0, 10.0), (0.0, -50.0), false, at());
         assert!(fourth.moved(), "the page let the gesture scroll");
         assert_eq!(answered.scroll_offset.1, 140.0);
         send_step(&page, second, -30.0, false);
@@ -1742,13 +1755,14 @@ mod tests {
     fn steps_past_the_end_are_not_made_up_for_when_the_page_grows() {
         let (page, mut frame) = window_page("");
         let mut window = crate::WindowScroll::default();
+        let mut at = wheel_clock();
         let end = frame.max_scroll_offset.1;
-        let first = window.step(&mut frame, (10.0, 10.0), (0.0, -end), true, None);
+        let first = window.step(&mut frame, (10.0, 10.0), (0.0, -end), true, at());
         send_step(&page, first, -end, true);
         let mut frame = next_scroll_frame(&page, end);
         window.reconcile(&mut frame);
         for i in 0..5 {
-            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), false, None);
+            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), false, at());
             assert!(!step.moved(), "step {i} is at the end");
             send_step(&page, step, -50.0, false);
         }
@@ -1758,7 +1772,7 @@ mod tests {
             frame = next_scroll_frame(&page, end);
         }
         window.reconcile(&mut frame);
-        window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), false, None);
+        window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), false, at());
         assert_eq!(frame.scroll_offset.1, end + 50.0);
     }
 
@@ -1770,8 +1784,9 @@ mod tests {
             "<script>addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>"
         );
         let mut window = crate::WindowScroll::default();
+        let mut at = wheel_clock();
         for i in 0..4 {
-            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), i == 0, None);
+            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), i == 0, at());
             assert!(!step.moved(), "step {i}");
             send_step(&page, step, -20.0, i == 0);
             let mut probe = page.eval("String(scrollY)");
