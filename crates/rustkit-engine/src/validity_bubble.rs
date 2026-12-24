@@ -191,7 +191,8 @@ impl Engine {
         else {
             return;
         };
-        let focused = view.lay.focused_node.get().map(|n| n.raw()) == Some(node);
+        // A button and a custom element too, and a host whose own field has the focus.
+        let focused = view.lay.focus_chain.borrow().contains(&node);
         let boxed = view.layout.as_deref().is_some_and(|root| viewport_rect_of(root, node, view.scroll_offset).is_some());
         let mut keep = focused && boxed && Instant::now() < until;
         if keep && edited {

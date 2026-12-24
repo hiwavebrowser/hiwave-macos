@@ -129,9 +129,9 @@ fn it_follows_a_click_a_pick_and_script() {
 }
 
 #[test]
-fn a_custom_elements_own_message_stays_until_it_is_valid() {
+fn a_custom_elements_and_a_buttons_message_stay_until_they_are_valid() {
     let html = r#"<!DOCTYPE html><body><x-field id="x" tabindex="0" style="display:block;width:100px;height:20px"></x-field>
-<input id="other"><script>
+<input id="other"><button id="b">Send</button><script>
 customElements.define('x-field', class extends HTMLElement {
   static get formAssociated() { return true; }
   constructor() { super(); this.inner = this.attachInternals(); this.inner.setValidity({ customError: true }, 'Its own'); }
@@ -143,6 +143,13 @@ customElements.define('x-field', class extends HTMLElement {
     pump(&mut engine, id);
     assert_eq!(shown(&engine, id), "Its own");
     engine.execute_script(id, "x.inner.setValidity({}); other.value = 'b'").unwrap();
+    pump(&mut engine, id);
+    assert_eq!(shown(&engine, id), "");
+
+    engine.execute_script(id, "b.setCustomValidity('Not now'); b.reportValidity()").unwrap();
+    pump(&mut engine, id);
+    assert_eq!(shown(&engine, id), "Not now");
+    engine.execute_script(id, "b.blur()").unwrap();
     pump(&mut engine, id);
     assert_eq!(shown(&engine, id), "");
 }
@@ -191,7 +198,9 @@ fn a_check_that_does_not_end_is_stopped_and_the_bubble_goes() {
     };
     let html = "<!DOCTYPE html><body><input id=\"a\" pattern=\"(a|a)*b\" value=\"c\"></body>";
     let long = "a.value = 'a'.repeat(60)";
-    let endless = "a.getAttribute = function () { for (;;); }";
+    let endless = "a.getAttribute = function (name) { \
+                     if (name === 'pattern') for (;;); \
+                     return Element.prototype.getAttribute.call(this, name); }";
     for (script, typed) in [(long, false), (endless, true)] {
         let Some((mut engine, id)) = page_with(html, config()) else { return };
         engine.execute_script(id, "a.reportValidity()").unwrap();
