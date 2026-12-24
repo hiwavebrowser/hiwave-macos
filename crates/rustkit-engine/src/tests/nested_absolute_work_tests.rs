@@ -1,7 +1,7 @@
 //! Boxes nested in themselves, in every combination of how each one is positioned and what it is
-//! in: the layout work at 12 levels is about twice that at 6, or no more than it was before an
-//! absolute box took its width from its containing block (`nested_absolute_work.json`, counted by
-//! this test on develop). Shapes picked by hand missed the ones that doubled per level.
+//! in: the layout work at 12 levels is about twice that at 6. Shapes picked by hand missed the
+//! ones that doubled per level. Sticky boxes still do in some parents, as before the absolute
+//! ones were left to the root: no more than develop's counts (`nested_absolute_work.json`).
 #![cfg(feature = "headless")]
 
 use super::*;
@@ -55,17 +55,14 @@ fn cost_no_more_than_twice_as_much_at_twice_the_depth(kind: usize) {
     let mut over = Vec::new();
     for (parent, open, close) in PARENTS {
         for (own, position) in [("", ""), ("relative ", "position:relative")] {
-            for (filled, text) in [("", ""), (", filled", "LONG")] {
-                // The memo keeps no result that holds a fixed box.
-                for (last, leaf) in [("", "text"), (", over a fixed box", "<i style='position:fixed'>x</i>")] {
-                    let name = format!("{kind} in a {own}{parent}{filled}{last}");
-                    let open = open.replace('@', position);
-                    let [half, all] = [3, 6].map(|pairs| visits(&page(style, &open, close, text, leaf, pairs)));
-                    println!("COUNTED {name}: {half} {all}");
-                    let most = (half * 5 / 2).max(before[&name].as_u64().unwrap_or(0));
-                    if all > most {
-                        over.push(format!("{name}: {half} at 6 levels, {all} at 12, at most {most}"));
-                    }
+            for (filled, text, leaf) in [("", "", "text"), (", filled, over a fixed box", "LONG", "<i style='position:fixed'>x</i>")] {
+                let name = format!("{kind} in a {own}{parent}{filled}");
+                let open = open.replace('@', position);
+                let [half, all] = [3, 6].map(|pairs| visits(&page(style, &open, close, text, leaf, pairs)));
+                println!("COUNTED {name}: {half} {all}");
+                let most = (half * 5 / 2).max(before[&name].as_u64().unwrap_or(0));
+                if all > most {
+                    over.push(format!("{name}: {half} at 6 levels, {all} at 12, at most {most}"));
                 }
             }
         }

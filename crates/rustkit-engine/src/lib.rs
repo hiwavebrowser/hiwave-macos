@@ -1590,6 +1590,9 @@ mod border_shorthand_no_style_tests;
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/absolute_last_pass_tests.rs"]
+mod absolute_last_pass_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_absolute_work_tests.rs"]
 mod nested_absolute_work_tests;
 #[cfg(all(test, feature = "headless"))]

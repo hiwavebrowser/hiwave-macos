@@ -730,17 +730,6 @@ impl LayoutBox {
                 }
                 None => false,
             };
-            if !ok {
-                // TEMP
-                eprintln!("TEMP {:?} {:?} {:?}", self.box_type, self.style.display, self.dimensions.content);
-                eprintln!("TEMP h {} margins {:?} {:?}", recorded.end_height, margin_context, recorded.end_margin);
-                match snapshot(self) {
-                    None => eprintln!("TEMP refused"),
-                    Some(a) => for (a, r) in a.iter().zip(&recorded.outputs) {
-                        eprintln!("TEMP {} {:?} {} / {:?} {}", a.close_to(r), a.dimensions.content, a.awaits_containing_block, r.dimensions.content, r.awaits_containing_block);
-                    },
-                }
-            }
             assert!(
                 ok,
                 "LAT21 layout memo verify: restoring the recorded result would differ from laying this box's children out ({} descendants)",
