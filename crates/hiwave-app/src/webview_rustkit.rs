@@ -1944,12 +1944,7 @@ impl RustKitView {
         // Update cached URL
         *self.current_url.borrow_mut() = Some(url.to_string());
         let by_page = self.page_asked.take();
-        // `location.reload()` and `history.go(0)`: this entry again, with its state.
-        let again = (by_page && self.script_nav_initiator.borrow().starts_with("kind=reload"))
-            .then(|| self.history.borrow().shown.again(false))
-            .flatten();
-        let replace = self.replace_next.take();
-        let entry = again.unwrap_or_else(|| self.history.borrow().shown.entry_for(&parsed, replace));
+        let entry = self.history.borrow().shown.entry_for(&parsed, self.replace_next.take());
         self.load_entry(entry, &parsed, by_page);
         Ok(())
     }

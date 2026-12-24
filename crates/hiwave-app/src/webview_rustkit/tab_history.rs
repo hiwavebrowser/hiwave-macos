@@ -67,11 +67,12 @@ impl TabHistory {
         Url::parse(&self.visits.get(at)?.entry.url).ok()
     }
 
-    /// What a load of `url` does. The address of the page on screen again is
-    /// that page loaded again, and adds nothing.
+    /// What a load of `url` does. The address of the page on screen again
+    /// (`location.reload()`, a link to itself) is that entry again, state and all.
     pub(super) fn entry_for(&self, url: &Url, replace: bool) -> Entry {
         match self.visits.get(self.index) {
-            Some(current) if replace || current.entry.url == url.as_str() => Entry::Replace,
+            Some(current) if current.entry.url == url.as_str() => Entry::At(self.index),
+            Some(_) if replace => Entry::Replace,
             _ => Entry::Add,
         }
     }
@@ -327,13 +328,14 @@ mod tests {
     fn a_new_page_drops_what_was_ahead_and_the_same_address_does_not() {
         let mut history = visited(&["a", "b", "c"]);
         history.apply(Entry::At(0), &url("a"));
-        assert_eq!(history.entry_for(&url("a"), false), Entry::Replace);
+        assert_eq!(history.entry_for(&url("a"), false), Entry::At(0));
+        assert_eq!(history.entry_for(&url("a"), true), Entry::At(0));
         assert_eq!(history.entry_for(&url("d"), true), Entry::Replace);
-        history.apply(Entry::Replace, &url("a"));
-        assert_eq!(at(&history, 1, false).as_deref(), Some("b"));
+        history.apply(Entry::Replace, &url("e"));
+        assert_eq!((current(&history), at(&history, 1, false).as_deref()), (Some("e"), Some("b")));
         let entry = history.entry_for(&url("d"), false);
         history.apply(entry, &url("d"));
-        assert_eq!((at(&history, 1, false), at(&history, -1, false).as_deref()), (None, Some("a")));
+        assert_eq!((at(&history, 1, false), at(&history, -1, false).as_deref()), (None, Some("e")));
         assert_eq!(TabHistory::default().entry_for(&url("a"), true), Entry::Add);
     }
 

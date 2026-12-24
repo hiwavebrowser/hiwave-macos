@@ -1314,7 +1314,8 @@
     "eval:setTimeout(function(){history.back()},700)",
     "type:/slow",
     "wait:2200"
-   ]
+   ],
+   "chrome": "at=/slow len=4 state=null events=a:pageshow b:pageshow slow:pageshow requests=/a[none,user] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
   },
   {
    "name": "a typed slow address on its way, page just clicked: history.back()",
@@ -1325,7 +1326,8 @@
     "eval:setTimeout(function(){history.back()},700)",
     "type:/slow",
     "wait:2200"
-   ]
+   ],
+   "chrome": "at=/a len=3 state=null events=a:pageshow b:pageshow a:pageshow requests=/a[none,user] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
   },
   {
    "name": "the browser's Back on its way to a slow page, page untouched: history.back()",
@@ -1337,7 +1339,8 @@
     "back:",
     "wait:2200"
    ],
-   "no_store": true
+   "no_store": true,
+   "chrome": "at=/slow len=4 state=null events=a:pageshow slow:pageshow b:pageshow slow:pageshow requests=/a[none,user] /slow[none,user,strict=1; lax=1] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
   },
   {
    "name": "the browser's Back on its way to a slow page, page just clicked: history.back()",
@@ -1350,7 +1353,8 @@
     "back:",
     "wait:2200"
    ],
-   "no_store": true
+   "no_store": true,
+   "chrome": "at=/a len=4 state=null events=a:pageshow slow:pageshow b:pageshow a:pageshow requests=/a[none,user] /slow[none,user,strict=1; lax=1] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1] /a[none,user,strict=1; lax=1]"
   },
   {
    "name": "a typed slow address on its way, page untouched: history.go(0)",
@@ -1360,7 +1364,8 @@
     "eval:setTimeout(function(){history.go(0)},700)",
     "type:/slow",
     "wait:2200"
-   ]
+   ],
+   "chrome": "at=/slow len=4 state=null events=a:pageshow b:pageshow slow:pageshow requests=/a[none,user] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
   },
   {
    "name": "a typed slow address on its way, page just clicked: history.go(0)",
@@ -1371,7 +1376,8 @@
     "eval:setTimeout(function(){history.go(0)},700)",
     "type:/slow",
     "wait:2200"
-   ]
+   ],
+   "chrome": "at=/b len=3 state=null events=a:pageshow b:pageshow b:pageshow requests=/a[none,user] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1] /b[same-origin,user,max-age=0,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "the browser's Back on its way to a slow page, page untouched: history.go(0)",
@@ -1383,7 +1389,8 @@
     "back:",
     "wait:2200"
    ],
-   "no_store": true
+   "no_store": true,
+   "chrome": "at=/slow len=4 state=null events=a:pageshow slow:pageshow b:pageshow slow:pageshow requests=/a[none,user] /slow[none,user,strict=1; lax=1] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
   },
   {
    "name": "the browser's Back on its way to a slow page, page just clicked: history.go(0)",
@@ -1396,7 +1403,8 @@
     "back:",
     "wait:2200"
    ],
-   "no_store": true
+   "no_store": true,
+   "chrome": "at=/b len=4 state=null events=a:pageshow slow:pageshow b:pageshow b:pageshow requests=/a[none,user] /slow[none,user,strict=1; lax=1] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1] /b[same-origin,user,max-age=0,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "a typed slow address on its way, page untouched: location.href='/d'",
@@ -1406,7 +1414,8 @@
     "eval:setTimeout(function(){location.href='/d'},700)",
     "type:/slow",
     "wait:2200"
-   ]
+   ],
+   "chrome": "at=/slow len=4 state=null events=a:pageshow b:pageshow slow:pageshow requests=/a[none,user] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
   },
   {
    "name": "a typed slow address on its way, page just clicked: location.href='/d'",
@@ -1417,7 +1426,8 @@
     "eval:setTimeout(function(){location.href='/d'},700)",
     "type:/slow",
     "wait:2200"
-   ]
+   ],
+   "chrome": "at=/d len=4 state=null events=a:pageshow b:pageshow d:pageshow requests=/a[none,user] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1] /d[same-origin,user,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "the browser's Back on its way to a slow page, page untouched: location.href='/d'",
@@ -1429,7 +1439,8 @@
     "back:",
     "wait:2200"
    ],
-   "no_store": true
+   "no_store": true,
+   "chrome": "at=/slow len=4 state=null events=a:pageshow slow:pageshow b:pageshow slow:pageshow requests=/a[none,user] /slow[none,user,strict=1; lax=1] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1]"
   },
   {
    "name": "the browser's Back on its way to a slow page, page just clicked: location.href='/d'",
@@ -1442,7 +1453,8 @@
     "back:",
     "wait:2200"
    ],
-   "no_store": true
+   "no_store": true,
+   "chrome": "at=/d len=5 state=null events=a:pageshow slow:pageshow b:pageshow d:pageshow requests=/a[none,user] /slow[none,user,strict=1; lax=1] /b[none,user,strict=1; lax=1] /slow[none,user,strict=1; lax=1] /d[same-origin,user,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn: history.back();history.back()",
@@ -1452,7 +1464,8 @@
     "click:c",
     "eval:document.getElementById('use').onclick=function(){history.back();history.back()}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn: history.back();history.forward()",
@@ -1462,7 +1475,8 @@
     "click:c",
     "eval:document.getElementById('use').onclick=function(){history.back();history.forward()}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn: history.go(-2);history.go(1)",
@@ -1472,7 +1486,8 @@
     "click:c",
     "eval:document.getElementById('use').onclick=function(){history.go(-2);history.go(1)}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn: history.go(-2);history.go(-2)",
@@ -1482,7 +1497,8 @@
     "click:c",
     "eval:document.getElementById('use').onclick=function(){history.go(-2);history.go(-2)}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/a len=4 state=null events=a:pageshow b:pageshow c:pageshow a:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn: history.back();location.href='/d'",
@@ -1492,7 +1508,8 @@
     "click:c",
     "eval:document.getElementById('use').onclick=function(){history.back();location.href='/d'}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/d len=5 state=null events=a:pageshow b:pageshow c:pageshow d:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/c,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn: location.href='/d';history.back()",
@@ -1502,7 +1519,8 @@
     "click:c",
     "eval:document.getElementById('use').onclick=function(){location.href='/d';history.back()}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /d[same-origin,user,ref=/c,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn: history.back();history.go(0)",
@@ -1512,7 +1530,8 @@
     "click:c",
     "eval:document.getElementById('use').onclick=function(){history.back();history.go(0)}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/c len=4 state=null events=a:pageshow b:pageshow c:pageshow c:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /c[same-origin,user,max-age=0,ref=/c,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn: history.go(0);history.back()",
@@ -1522,7 +1541,8 @@
     "click:c",
     "eval:document.getElementById('use').onclick=function(){history.go(0);history.back()}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1] /c[same-origin,user,max-age=0,ref=/c,strict=1; lax=1]"
   },
   {
    "name": "in a click, one turn, from the middle of three: history.back();history.forward()",
@@ -1533,14 +1553,16 @@
     "eval:history.back()",
     "eval:document.getElementById('use').onclick=function(){history.back();history.forward()}",
     "click:use"
-   ]
+   ],
+   "chrome": "at=/b len=4 state=null events=a:pageshow b:pageshow c:pageshow b:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a,strict=1; lax=1] /c[same-origin,user,ref=/b,strict=1; lax=1]"
   },
   {
    "name": "60 pushed entries: length",
    "steps": [
     "goto:/a",
     "eval:for(var i=0;i<60;i++)history.pushState(i,'','/a'+i)"
-   ]
+   ],
+   "chrome": "at=/a59 len=50 state=59 events=a:pageshow requests=/a[none,user]"
   },
   {
    "name": "60 pushed entries, away, then go(-45)",
@@ -1549,7 +1571,8 @@
     "eval:for(var i=0;i<60;i++)history.pushState(i,'','/a'+i)",
     "click:b",
     "eval:history.go(-45)"
-   ]
+   ],
+   "chrome": "at=/a15 len=50 state=15 events=a:pageshow b:pageshow a15:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a59,strict=1; lax=1] /a15[same-origin,strict=1; lax=1]"
   },
   {
    "name": "a state with a date, a map and a cycle, away and back",
@@ -1559,7 +1582,8 @@
     "click:b",
     "eval:history.back()",
     "eval:history.replaceState([history.state.d.getTime(),history.state.m.get(1).x,history.state.self===history.state],'')"
-   ]
+   ],
+   "chrome": "at=/a1 len=4 state=[5,2,true] events=a:pageshow b:pageshow a1:pageshow requests=/a[none,user] /b[same-origin,user,ref=/a1,strict=1; lax=1] /a1[same-origin,strict=1; lax=1]"
   },
   {
    "name": "reload: go(0) on a pushed entry",
@@ -1569,7 +1593,8 @@
     "eval:history.pushState({n:1},'','/a1');history.pushState({n:2},'','/a2');history.back()",
     "eval:history.go(0)",
     "eval:history.forward()"
-   ]
+   ],
+   "chrome": "at=/a2 len=5 state={\"n\":2} events=z:pageshow a:pageshow a:popstate={\"n\":1}@a1 a1:pageshow a1:popstate={\"n\":2}@a2 requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /a1[same-origin,max-age=0,ref=/a1,strict=1; lax=1]"
   },
   {
    "name": "reload: location.reload() on a pushed entry",
@@ -1578,7 +1603,8 @@
     "click:a",
     "eval:history.pushState({n:1},'','/a1')",
     "eval:location.reload()"
-   ]
+   ],
+   "chrome": "at=/a1 len=4 state={\"n\":1} events=z:pageshow a:pageshow a1:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /a1[same-origin,max-age=0,ref=/a1,strict=1; lax=1]"
   },
   {
    "name": "reload: location.replace() to the same address",
@@ -1587,7 +1613,8 @@
     "click:a",
     "eval:history.pushState({n:1},'','/a1')",
     "eval:location.replace(location.href)"
-   ]
+   ],
+   "chrome": "at=/a1 len=4 state={\"n\":1} events=z:pageshow a:pageshow a1:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /a1[same-origin,ref=/a1,strict=1; lax=1]"
   },
   {
    "name": "reload: location.href = location.href on a pushed entry",
@@ -1596,7 +1623,8 @@
     "click:a",
     "eval:history.pushState({n:1},'','/a1')",
     "eval:location.href=location.href"
-   ]
+   ],
+   "chrome": "at=/a1 len=4 state={\"n\":1} events=z:pageshow a:pageshow a1:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /a1[same-origin,ref=/a1,strict=1; lax=1]"
   },
   {
    "name": "reload: back to an entry that now redirects",
@@ -1606,7 +1634,8 @@
     "eval:history.pushState({n:1},'','/moved')",
     "click:b",
     "eval:history.back()"
-   ]
+   ],
+   "chrome": "at=/d len=5 state=null events=z:pageshow a:pageshow b:pageshow d:pageshow requests=/z[none,user] /a[same-origin,user,ref=/z,strict=1; lax=1] /b[same-origin,user,ref=/moved,strict=1; lax=1] /moved[same-origin,ref=/z,strict=1; lax=1] /d[same-origin,ref=/z,strict=1; lax=1]"
   }
  ],
  "chrome_version": "Chrome for Testing 148.0.7778.216"
