@@ -37,7 +37,7 @@ impl Entry {
             if origin.get() == 0 {
                 origin.set(here());
                 BUDGET.with(|b| b.set(budget));
-                boa_parser::set_stack_probe(Some(over_budget));
+                boa_parser::set_stack_probe(Some(used_and_budget));
                 Entry(true)
             } else {
                 Entry(false)
@@ -55,11 +55,11 @@ impl Drop for Entry {
     }
 }
 
-/// Whether the native stack is past the budget of this thread's outermost entry (the parser's probe);
+/// The native stack used since this thread's outermost entry, and that entry's budget (the parser's probe);
 /// `None` when the thread has no entry, so the parser measures from its own start.
-pub(crate) fn over_budget() -> Option<bool> {
+pub(crate) fn used_and_budget() -> Option<(usize, usize)> {
     let origin = ORIGIN.with(Cell::get);
-    (origin != 0).then(|| origin.saturating_sub(here()) > BUDGET.with(Cell::get))
+    (origin != 0).then(|| (origin.saturating_sub(here()), BUDGET.with(Cell::get)))
 }
 
 /// Throws the same `RangeError` as a JS stack overflow once more than `budget` bytes of native

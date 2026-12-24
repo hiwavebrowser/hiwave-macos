@@ -11,7 +11,7 @@
 use crate::text::{FontFamilyChain, TextShaper};
 use core_text::font::CTFont;
 use rustkit_text::macos::{compose, glyph_for, intern_listed_face};
-use rustkit_text::webfonts::{self, Matched};
+use rustkit_text::webfonts::{self, ListedFace};
 use rustkit_text::GlyphFace;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -63,6 +63,10 @@ impl Key {
             && self.chain.primary == chain.primary
             && self.chain.fallbacks == chain.fallbacks
     }
+
+    fn request(&self) -> rustkit_text::FaceRequest {
+        self.chain.request(self.weight, self.italic)
+    }
 }
 
 pub(crate) struct ListFaces {
@@ -72,14 +76,14 @@ pub(crate) struct ListFaces {
     primary_ranges: Option<Arc<[(u32, u32)]>>,
     /// Web faces that go before the primary: the faces of earlier families, and later-declared
     /// faces of its own.
-    before: Vec<Matched>,
+    before: Vec<ListedFace>,
     /// Earlier-declared faces of the primary's own family.
-    beside: Vec<Matched>,
+    beside: Vec<ListedFace>,
     /// Bit c: ASCII character c is the primary's if it has the glyph.
     plain: u128,
     faces: RefCell<Vec<Face>>,
     /// The families after the primary, with the web faces of those the document declares.
-    later: OnceCell<Vec<(usize, Option<Vec<Matched>>)>>,
+    later: OnceCell<Vec<(usize, Option<Vec<ListedFace>>)>>,
     /// What [`Self::find`] answered for a single character: a family can be a hundred subsets.
     known: RefCell<HashMap<char, Option<ListedGlyph>>>,
 }
@@ -136,12 +140,12 @@ impl ListFaces {
         if !webfonts::any_installed() {
             return lists;
         }
-        let (weight, italic) = (lists.key.weight, lists.key.italic);
+        let request = lists.key.request();
         for (i, family) in lists.key.chain.all_families().enumerate() {
             if primary.is_some_and(|p| i > p) {
                 break;
             }
-            let Some(matched) = webfonts::matched(family, weight, italic) else { continue };
+            let Some(matched) = webfonts::matched(family, &request, f32::from_bits(lists.key.size)) else { continue };
             for face in matched {
                 if primary != Some(i) {
                     lists.before.push(face);
@@ -194,19 +198,20 @@ impl ListFaces {
         found
     }
 
-    fn later(&self) -> &[(usize, Option<Vec<Matched>>)] {
+    fn later(&self) -> &[(usize, Option<Vec<ListedFace>>)] {
         self.later.get_or_init(|| {
+            let request = self.key.request();
             self.key
                 .chain
                 .listed_families()
                 .filter(|(i, _)| self.primary.map_or(true, |p| *i > p))
-                .map(|(i, family)| (i, webfonts::matched(family, self.key.weight, self.key.italic)))
+                .map(|(i, family)| (i, webfonts::matched(family, &request, f32::from_bits(self.key.size))))
                 .collect()
         })
     }
 
     fn search(&self, cluster: &[char], primary: &CTFont) -> Option<Vec<ListedGlyph>> {
-        let of_web = |face: &Matched| {
+        let of_web = |face: &ListedFace| {
             // The range first: it turns most faces away before they need a font.
             if !webfonts::covers(&face.ranges, cluster[0]) {
                 return None;
@@ -235,7 +240,7 @@ impl ListFaces {
                     let index = self.index_of(Source::Installed(*i), || {
                         let size = f32::from_bits(self.key.size);
                         let family = self.key.chain.all_families().nth(*i)?;
-                        TextShaper::create_ct_font_with_traits(family, size, self.key.weight, self.key.italic).ok()
+                        TextShaper::create_ct_font_with_traits(family, size, &self.key.request()).ok()
                     });
                     if let Some(found) = self.glyphs(index, cluster, |_| true) {
                         return Some(found);
@@ -248,7 +253,7 @@ impl ListFaces {
         let (font, _) = rustkit_text::macos::fallback_face_for(primary, mark)?;
         glyphs_in(&font, cluster, |_| true)?;
         let size = f32::from_bits(self.key.size);
-        let named = intern_listed_face(&font, size, 0, self.key.weight, self.key.italic);
+        let named = intern_listed_face(&font, size, self.key.request().face_key(0), self.key.weight, self.key.italic);
         let index = self.index_of(Source::System(named), || Some(font));
         self.glyphs(index, cluster, |_| true)
     }
@@ -259,9 +264,9 @@ impl ListFaces {
         self.faces.borrow()[glyph.index].font.clone()
     }
 
-    fn web(&self, face: &Matched) -> usize {
+    fn web(&self, face: &ListedFace) -> usize {
         self.index_of(Source::Web(face.id), || {
-            Some(core_text::font::new_from_CGFont(&face.cgfont, f32::from_bits(self.key.size) as f64))
+            Some(face.font(f32::from_bits(self.key.size)))
         })
     }
 
@@ -282,7 +287,7 @@ impl ListFaces {
         let glyphs = glyphs_in(font, cluster, covers)?;
         let web = match face.source {
             Source::Web(id) => id,
-            Source::Installed(_) | Source::System(_) => 0,
+            Source::Installed(_) | Source::System(_) => self.key.request().face_key(0),
         };
         let (size, weight, italic) = (f32::from_bits(self.key.size), self.key.weight, self.key.italic);
         let named = Some(*face.named.get_or_insert_with(|| intern_listed_face(font, size, web, weight, italic)));

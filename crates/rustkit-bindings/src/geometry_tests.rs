@@ -292,7 +292,7 @@ fn getcomputedstyle_reads_the_published_style() {
     // The published rows, the unset radii and the initial values of every
     // longhand the engine serializes (`COMPUTED_INITIAL`); shorthands and
     // empty values are not listed, `-webkit-` names come last, as in Chromium.
-    assert_eq!(ev(&b, "var c = getComputedStyle(document.getElementById('outer')); [c.length, c.item(0), typeof c.getPropertyPriority].join()"), "125,align-content,function");
+    assert_eq!(ev(&b, "var c = getComputedStyle(document.getElementById('outer')); [c.length, c.item(0), typeof c.getPropertyPriority].join()"), "128,align-content,function");
     assert_eq!(
         ev(&b, "var c = getComputedStyle(document.getElementById('outer')); try { c.setProperty('color', 'red'); 'no throw' } catch (e) { e.name }"),
         "NoModificationAllowedError"
@@ -493,5 +493,40 @@ fn a_custom_property_name_keeps_its_case() {
               c.getPropertyValue('--x'), c.getPropertyValue('--missing')].join()"
         ),
         "red,,7px,"
+    );
+}
+
+/// An invalid font axis value is dropped where it is written, so an earlier one stands (Chrome 148).
+#[test]
+fn an_invalid_font_axis_value_changes_nothing() {
+    let (b, _doc) = bound();
+    assert_eq!(
+        ev(
+            &b,
+            r#"var e = document.getElementById('outer'), s = e.style, k = 'font-variation-settings', r = [];
+             e.setAttribute('style', "font-variation-settings: 'wght' 900; font-variation-settings: rubbish");
+             r.push(s.getPropertyValue(k));
+             ["wght 900", "'wgh' 900", "'wght' 900px", "'wght' 900,", "'wght' 900, normal"].forEach(function (v) { s.setProperty(k, v); });
+             r.push(s.getPropertyValue(k));
+             s.fontStretch = 'wide'; s.fontOpticalSizing = 'off'; r.push(s.fontStretch, s.fontOpticalSizing);
+             s.setProperty(k, 'var(--a)'); r.push(s.getPropertyValue(k));
+             r.join('|')"#
+        ),
+        "'wght' 900|'wght' 900|||var(--a)"
+    );
+}
+
+/// The computed font axes are the published rows, never the inline text: `initial` reads `normal`.
+#[test]
+fn computed_font_axes_are_the_published_rows() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    let page = "<p id=a style=\"font-variation-settings: initial; font-stretch: condensed\">x</p>";
+    let doc = Rc::new(Document::parse_html(page).unwrap());
+    b.set_document(doc.clone()).unwrap();
+    b.set_geometry(HashMap::from([(id(&doc, "a"), geom(0.0, 0.0, 10.0, 10.0))]));
+    b.set_computed_styles(HashMap::from([(id(&doc, "a"), styles(&[("display", "block"), ("font-stretch", "75%")]))]));
+    assert_eq!(
+        ev(&b, "var c = getComputedStyle(document.getElementById('a')); [c.fontVariationSettings, c.fontStretch, c.fontOpticalSizing].join()"),
+        "normal,75%,auto"
     );
 }

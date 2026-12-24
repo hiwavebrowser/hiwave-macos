@@ -69,15 +69,25 @@ pub struct FontFamilyChain {
     /// Bit i: family i of `all_families` stands in for a generic family's face where that is not
     /// installed. It is not in the author's list, so no single character is looked up in it.
     pub stand_ins: u64,
+    /// The font options the list carries. Their entry also ends `fallbacks`, so a cache keyed by
+    /// the families is keyed by these.
+    pub options: Option<std::sync::Arc<rustkit_css::font_options::FontOptions>>,
 }
 
 impl FontFamilyChain {
+    /// What a face of this chain is asked for at a weight and style.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn request(&self, weight: u16, italic: bool) -> rustkit_text::FaceRequest {
+        rustkit_text::FaceRequest { weight, italic, options: self.options.clone() }
+    }
+
     /// Create a new font family chain.
     pub fn new(primary: impl Into<String>) -> Self {
         Self {
             primary: primary.into(),
             fallbacks: Vec::new(),
             stand_ins: 0,
+            options: None,
         }
     }
 
@@ -108,7 +118,10 @@ impl FontFamilyChain {
     pub(crate) fn listed_families(&self) -> impl Iterator<Item = (usize, &str)> {
         self.all_families()
             .enumerate()
-            .filter(|(i, _)| *i > 63 || self.stand_ins >> i & 1 == 0)
+            .filter(|(i, family)| {
+                let stands_in = *i < 64 && self.stand_ins >> i & 1 == 1;
+                !stands_in && !family.starts_with(rustkit_css::font_options::OPTIONS_MARK)
+            })
     }
 
     /// Add a fallback font.
@@ -254,6 +267,17 @@ impl FontFamilyChain {
 
     /// Resolve a CSS font-family value to a chain.
     pub fn from_css_value(value: &str) -> Self {
+        use rustkit_css::font_options::FontOptions;
+        let mut chain = Self::from_families(FontOptions::strip(value));
+        // Only the macOS faces have axes to set.
+        if let Some(options) = FontOptions::of_list(value).filter(|_| cfg!(target_os = "macos")) {
+            chain.fallbacks.push(options.entry());
+            chain.options = Some(std::sync::Arc::new(options));
+        }
+        chain
+    }
+
+    fn from_families(value: &str) -> Self {
         let listed: Vec<&str> = value
             .split(',')
             .map(|s| s.trim().trim_matches('"').trim_matches('\''))
@@ -1286,8 +1310,7 @@ impl FontCache {
         if let Ok(font) = TextShaper::create_ct_font_with_traits(
             family,
             size,
-            weight.0,
-            style == FontStyle::Italic,
+            &rustkit_text::FaceRequest::new(weight.0, style == FontStyle::Italic),
         ) {
             return Ok(TextMetrics::from_core_text_font(&font, 0.0));
         }
@@ -2960,11 +2983,12 @@ impl TextShaper {
         let mut ct_font_opt: Option<core_text::font::CTFont> = None;
         let mut used_family = font_chain.primary.clone();
         let mut primary_place = None;
+        let request = font_chain.request(weight.0, style == FontStyle::Italic);
 
         for (place, family) in font_chain.all_families().enumerate() {
             // Try to create font with traits
             if let Ok(font) =
-                Self::create_ct_font_with_traits(family, size, weight.0, style == FontStyle::Italic)
+                Self::create_ct_font_with_traits(family, size, &request)
             {
                 ct_font_opt = Some(font);
                 used_family = family.to_string();
@@ -2990,6 +3014,7 @@ impl TextShaper {
         } else {
             0
         };
+        let web_face = request.face_key(web_face);
         let (face_id, postscript_name) =
             rustkit_text::macos::intern_face(&ct_font, size, web_face, weight.0, italic);
         let face = FaceIdentity {
@@ -3397,7 +3422,7 @@ impl TextShaper {
         }
         let Some(ct_font) = font_chain
             .all_families()
-            .find_map(|family| Self::create_ct_font_with_traits(family, size, weight.0, false).ok())
+            .find_map(|family| Self::create_ct_font_with_traits(family, size, &font_chain.request(weight.0, false)).ok())
         else {
             return vec![0.0; chars.len()];
         };
@@ -3552,12 +3577,11 @@ impl TextShaper {
     pub(crate) fn create_ct_font_with_traits(
         family: &str,
         size: f32,
-        weight: u16,
-        italic: bool,
+        request: &rustkit_text::FaceRequest,
     ) -> Result<core_text::font::CTFont, TextError> {
         use std::cell::RefCell;
 
-        type Key = (String, u32, u16, bool);
+        type Key = (String, u32, u16, bool, Option<String>);
         struct Resolved {
             generation: u64,
             fonts: HashMap<Key, Option<core_text::font::CTFont>>,
@@ -3573,7 +3597,13 @@ impl TextShaper {
         }
 
         let generation = rustkit_text::webfonts::generation();
-        let key: Key = (family.to_string(), size.to_bits(), weight, italic);
+        let key: Key = (
+            family.to_string(),
+            size.to_bits(),
+            request.weight,
+            request.italic,
+            request.options.as_ref().map(|o| o.entry()),
+        );
         let cached = RESOLVED.with(|r| {
             let mut r = r.borrow_mut();
             if r.generation != generation {
@@ -3585,7 +3615,7 @@ impl TextShaper {
         let font = match cached {
             Some(font) => font,
             None => {
-                let font = Self::resolve_ct_font_with_traits(family, size, weight, italic).ok();
+                let font = Self::resolve_ct_font_with_traits(family, size, request).ok();
                 RESOLVED.with(|r| {
                     let mut r = r.borrow_mut();
                     if r.fonts.len() >= MAX_ENTRIES {
@@ -3605,18 +3635,29 @@ impl TextShaper {
     fn resolve_ct_font_with_traits(
         family: &str,
         size: f32,
+        request: &rustkit_text::FaceRequest,
+    ) -> Result<core_text::font::CTFont, TextError> {
+        // A face the document registered via @font-face outranks every
+        // platform lookup — the family may exist nowhere else. The engine
+        // installs the current view's faces before each layout.
+        if let Some(font) = rustkit_text::webfonts::lookup(family, request, size) {
+            #[cfg(test)]
+            font_resolve_tests::RESOLUTIONS.with(|n| n.set(n.get() + 1));
+            return Ok(font);
+        }
+        let font = Self::resolve_platform_font(family, size, request.weight, request.italic)?;
+        Ok(rustkit_text::macos::with_font_options(font, request))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn resolve_platform_font(
+        family: &str,
+        size: f32,
         weight: u16,
         italic: bool,
     ) -> Result<core_text::font::CTFont, TextError> {
         #[cfg(test)]
         font_resolve_tests::RESOLUTIONS.with(|n| n.set(n.get() + 1));
-
-        // A face the document registered via @font-face outranks every
-        // platform lookup — the family may exist nowhere else. The engine
-        // installs the current view's faces before each layout.
-        if let Some(cg) = rustkit_text::webfonts::lookup(family, weight, italic) {
-            return Ok(ct_font::new_from_CGFont(&cg, size as f64));
-        }
 
         // The macOS system font has no by-name trait variants
         // (".AppleSystemUIFont-Bold" does not exist), so bold system-ui text
@@ -4705,8 +4746,15 @@ pub struct FontFaceRule {
     pub family: String,
     /// Font source URL.
     pub src: String,
-    /// Font weight (defaults to normal).
+    /// Font weight (defaults to normal); the low end of a declared range.
     pub weight: FontWeight,
+    /// The weight range the rule declares, if it declares one
+    /// (`webfonts::WebFontFace::weights`).
+    pub weights: Option<(u16, u16)>,
+    /// The `font-stretch` range it declares (`webfonts::WebFontFace::stretches`).
+    pub stretches: Option<(u32, u32)>,
+    /// Its `font-variation-settings`, as written.
+    pub variations: Option<String>,
     /// Font style (defaults to normal).
     pub style: FontStyle,
     /// Font stretch (defaults to normal).
@@ -4788,32 +4836,18 @@ pub struct FontCacheKey {
     pub partition: TopLevelSite,
     pub family: String,
     pub weight: u16,
+    pub weights: Option<(u16, u16)>,
+    pub stretches: Option<(u32, u32)>,
+    pub variations: Option<String>,
     /// Style/stretch stored as their debug discriminant strings: the CSS enums
     /// are not `Hash` in their own crate, and widening a shared type to satisfy
     /// one struct's derive is the wrong direction of change.
     pub style: String,
     pub stretch: String,
-    pub range: rustkit_text::webfonts::FaceRange,
     pub src: String,
     /// The rule's `unicode-range` as written: two rules for one file with
     /// different ranges are two faces (WEBFONT-UNICODE-RANGE).
     pub unicode_range: String,
-}
-
-/// `font-stretch` as the registry matches it (CSS Fonts 4 §2.3's percentages).
-fn face_range(stretch: FontStretch) -> rustkit_text::webfonts::FaceRange {
-    let percent = match stretch {
-        FontStretch::UltraCondensed => 5_000,
-        FontStretch::ExtraCondensed => 6_250,
-        FontStretch::Condensed => 7_500,
-        FontStretch::SemiCondensed => 8_750,
-        FontStretch::Normal => 10_000,
-        FontStretch::SemiExpanded => 11_250,
-        FontStretch::Expanded => 12_500,
-        FontStretch::ExtraExpanded => 15_000,
-        FontStretch::UltraExpanded => 20_000,
-    };
-    rustkit_text::webfonts::FaceRange { stretch: (percent, percent) }
 }
 
 impl FontCacheKey {
@@ -4822,9 +4856,11 @@ impl FontCacheKey {
             partition,
             family: rule.family.clone(),
             weight: rule.weight.0,
+            weights: rule.weights,
+            stretches: rule.stretches,
+            variations: rule.variations.clone(),
             style: format!("{:?}", rule.style),
             stretch: format!("{:?}", rule.stretch),
-            range: face_range(rule.stretch),
             src: rule.src.clone(),
             unicode_range: rule.unicode_range.clone().unwrap_or_default(),
         }
@@ -4849,8 +4885,10 @@ pub struct FontLoader {
 struct LoadedFont {
     family: String,
     weight: u16,
+    weights: Option<(u16, u16)>,
+    stretches: Option<(u32, u32)>,
+    variations: Vec<([u8; 4], f32)>,
     italic: bool,
-    range: rustkit_text::webfonts::FaceRange,
     data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
 }
@@ -4913,8 +4951,14 @@ impl FontLoader {
         let entry = LoadedFont {
             family: key.family.clone(),
             weight: key.weight,
+            weights: key.weights,
+            stretches: key.stretches,
+            variations: key
+                .variations
+                .as_deref()
+                .and_then(rustkit_css::font_options::parse_font_variation_settings)
+                .unwrap_or_default(),
             italic: key.style != "Normal",
-            range: key.range,
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
         };
@@ -4953,16 +4997,18 @@ impl FontLoader {
         let places = order.1.get(partition);
         let place = |key: &FontCacheKey| places.and_then(|p| p.get(key).copied()).map_or(0, |i| i + 1);
         faces.sort_by(|(a, _), (b, _)| {
-            (place(a), &a.family, a.weight, &a.style, &a.stretch, &a.src, &a.unicode_range)
-                .cmp(&(place(b), &b.family, b.weight, &b.style, &b.stretch, &b.src, &b.unicode_range))
+            (place(a), &a.family, a.weight, a.weights, a.stretches, &a.variations, &a.style, &a.stretch, &a.src, &a.unicode_range)
+                .cmp(&(place(b), &b.family, b.weight, b.weights, b.stretches, &b.variations, &b.style, &b.stretch, &b.src, &b.unicode_range))
         });
         faces
             .into_iter()
             .map(|(_, f)| rustkit_text::webfonts::WebFontFace {
                 family: f.family.clone(),
                 weight: f.weight,
+                weights: f.weights,
+                stretches: f.stretches,
+                variations: f.variations.clone(),
                 italic: f.italic,
-                range: f.range,
                 data: f.data.clone(),
                 unicode_range: f.unicode_range.clone(),
             })
@@ -5611,7 +5657,7 @@ mod tests {
             "italic {italic} must be its own face, regular {regular}"
         );
         // The chain's face, not a substitute, on both sides.
-        let font = TextShaper::create_ct_font_with_traits("Georgia", 44.0, 700, false).unwrap();
+        let font = TextShaper::create_ct_font_with_traits("Georgia", 44.0, &rustkit_text::FaceRequest::new(700, false)).unwrap();
         assert_eq!(font.postscript_name(), "Georgia-Bold");
     }
 
@@ -5680,6 +5726,9 @@ mod tests {
             family: family.to_string(),
             src: src.to_string(),
             weight: FontWeight::NORMAL,
+            weights: None,
+            stretches: None,
+            variations: None,
             style: FontStyle::Normal,
             stretch: FontStretch::Normal,
             unicode_range: None,
@@ -6809,8 +6858,10 @@ mod font_resolve_tests {
             &[rustkit_text::webfonts::WebFontFace {
                 family: "ShapeMemoTestFace".into(),
                 weight: 400,
+                weights: None,
+                stretches: None,
+                variations: Vec::new(),
                 italic: false,
-                range: Default::default(),
                 data: std::sync::Arc::new(vec![0u8; 64]),
                 unicode_range: Vec::new(),
             }],
@@ -6888,8 +6939,10 @@ mod font_resolve_tests {
             &[rustkit_text::webfonts::WebFontFace {
                 family: "FontResolveCacheTestFace".into(),
                 weight: 400,
+                weights: None,
+                stretches: None,
+                variations: Vec::new(),
                 italic: false,
-                range: Default::default(),
                 // Rejected by Core Graphics (as in rustkit-text's own
                 // garbage-bytes test); the set still changed.
                 data: std::sync::Arc::new(vec![0u8; 64]),

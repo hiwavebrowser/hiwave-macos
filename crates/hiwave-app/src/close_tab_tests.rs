@@ -30,6 +30,8 @@ mod address_bar_escape_tests;
 mod new_tab_focus_tests;
 // WEB-STORAGE-ORIGIN (#1839 R2): sessionStorage is the tab's, not the content view's.
 mod session_storage_tab_tests;
+// The shield badge: the shown page's blocked requests.
+mod shield_count_tests;
 // Per-site shield exceptions from the shield button's panel.
 mod shield_panel_tests;
 // The toolbar's panels open under the toolbar, inside the window.

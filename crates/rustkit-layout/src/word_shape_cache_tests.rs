@@ -112,6 +112,7 @@ fn chain(family: &str) -> crate::text::FontFamilyChain {
         primary: family.into(),
         fallbacks: vec![],
         stand_ins: 0,
+        options: None,
     }
 }
 
@@ -325,8 +326,10 @@ fn a_web_font_under_a_family_name_has_its_own_words() {
         &[rustkit_text::webfonts::WebFontFace {
             family: "Helvetica".into(),
             weight: 400,
+            weights: None,
+            stretches: None,
+            variations: Vec::new(),
             italic: false,
-            range: Default::default(),
             data: std::sync::Arc::new(
                 include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf").to_vec(),
             ),
@@ -417,8 +420,10 @@ fn a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts() {
         &[rustkit_text::webfonts::WebFontFace {
             family: "WordProbeWebFace".into(),
             weight: 400,
+            weights: None,
+            stretches: None,
+            variations: Vec::new(),
             italic: false,
-            range: Default::default(),
             data: std::sync::Arc::new(
                 include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf").to_vec(),
             ),

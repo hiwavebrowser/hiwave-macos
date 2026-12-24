@@ -638,8 +638,9 @@ fn track_list(t: &css::GridTemplate, is_grid: bool) -> String {
             return String::new();
         };
         let at = (*at).min(tracks.len());
-        let expanded: Vec<&css::TrackDefinition> = (0..*n).flat_map(|_| list.iter()).collect();
+        let expanded: Vec<&css::TrackDefinition> = (0..*n).flat_map(|_| list.iter()).take(css::GRID_MAX_TRACKS).collect();
         tracks.splice(at..at, expanded);
+        tracks.truncate(css::GRID_MAX_TRACKS);
     }
     let named = tracks.iter().any(|d| !d.line_names.is_empty()) || !t.final_line_names.is_empty();
     let pixels = tracks
@@ -687,7 +688,7 @@ fn font_shorthand(s: &css::ComputedStyle, font_px: f32, line_height: &str) -> St
     } else {
         format!("{} / {line_height}", css_px(font_px))
     });
-    parts.push(s.font_family.clone());
+    parts.push(s.font_families().to_string());
     parts.join(" ")
 }
 
@@ -1500,6 +1501,16 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let font = font_shorthand(s, font_px, line_height);
     if font != "16px Times" {
         row("font", &font);
+    }
+    let options = s.font_options();
+    if !options.variations.is_empty() {
+        row("font-variation-settings", &css::font_options::font_variation_settings_text(&options.variations));
+    }
+    if options.stretch != 100.0 {
+        row("font-stretch", &format!("{}%", options.stretch));
+    }
+    if !options.optical_sizing {
+        row("font-optical-sizing", "none");
     }
     out
 }

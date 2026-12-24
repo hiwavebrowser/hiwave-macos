@@ -140,6 +140,10 @@ mod select_popup_engine;
 #[cfg(test)]
 #[path = "tests/select_popup_engine_tests.rs"]
 mod select_popup_engine_tests;
+mod validity_bubble;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/validity_bubble_tests.rs"]
+mod validity_bubble_tests;
 #[cfg(test)]
 #[path = "tests/select_popup_overlay_tests.rs"]
 mod select_popup_overlay_tests;
@@ -356,6 +360,9 @@ mod script_net_t7_tests;
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
 #[cfg(test)]
+#[path = "tests/frame_window_tests.rs"]
+mod frame_window_tests;
+#[cfg(test)]
 #[path = "tests/frames_stage2_tests.rs"]
 mod frames_stage2_tests;
 #[cfg(test)]
@@ -408,6 +415,9 @@ mod inspector_network_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/parser_script_event_tests.rs"]
+mod parser_script_event_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_lifecycle_tests.rs"]
 mod script_lifecycle_tests;
@@ -764,6 +774,9 @@ mod fixed_zindex_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/lifted_clip_tests.rs"]
 mod lifted_clip_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/clip_stacking_tests.rs"]
+mod clip_stacking_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/hit_test_cost_tests.rs"]
 mod hit_test_cost_tests;
@@ -1142,6 +1155,9 @@ mod media_mse_attach_tests;
 #[path = "tests/media_mse_audio_tests.rs"]
 mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_autoplay_tests.rs"]
+mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_decode_error_tests.rs"]
 mod media_mse_decode_error_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1150,6 +1166,9 @@ mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_play_tests.rs"]
 mod media_mse_play_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_start_gap_tests.rs"]
+mod media_mse_start_gap_tests;
 // macOS only: it reads the AVFoundation audio output (`mse_audio`, macOS-only).
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/media_mse_switch_tests.rs"]
@@ -1157,6 +1176,9 @@ mod media_mse_switch_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_play_tests.rs"]
 mod media_play_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_tracks_tests.rs"]
+mod text_tracks_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/replaced_float_avoid_tests.rs"]
 mod replaced_float_avoid_tests;
@@ -1547,6 +1569,12 @@ mod grid_flexible_row_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/css_env_tests.rs"]
+mod css_env_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_flow_tests.rs"]
+mod flex_flow_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_block_axis_align_tests.rs"]
 mod grid_block_axis_align_tests;
@@ -1577,6 +1605,9 @@ mod grid_justify_content_auto_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_sparse_step1_tests.rs"]
 mod grid_sparse_step1_tests;
+#[cfg(test)]
+#[path = "tests/grid_track_limit_tests.rs"]
+mod grid_track_limit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/unitless_zero_tests.rs"]
 mod unitless_zero_tests;
@@ -1688,6 +1719,9 @@ mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/shadow_focus_nav_tests.rs"]
 mod shadow_focus_nav_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/slotchange_tests.rs"]
+mod slotchange_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/shadow_tree_tests.rs"]
 mod shadow_tree_tests;
@@ -2665,6 +2699,7 @@ impl ViewState {
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
         self.lay.select_popup.borrow_mut().take();
+        self.lay.validity_bubble.take();
         self.lay.select_popup_release.set(false);
         self.lay.select_popup_opening_press.set(false);
         self.lay.element_scrolls.borrow_mut().clear();
@@ -2914,7 +2949,7 @@ pub struct EngineConfig {
     /// one starts (load budget fix B, owner 2026-12-02).
     pub live_script_stop_ms: Option<u64>,
     /// Copy, cut and paste use the system clipboard (macOS `NSPasteboard`,
-    /// CH2.E3) instead of an in-memory one. Off by default: tests and
+    /// CH2.E3; on Windows the Windows clipboard) instead of an in-memory one. Off by default: tests and
     /// captures must not touch the user's clipboard. The app turns it on.
     pub system_clipboard: bool,
     /// The embedder loads the URL a page's script asks for
@@ -5221,6 +5256,9 @@ mod svg_image_tests;
 mod link_click_tests;
 
 #[cfg(test)]
+#[path = "tests/font_axis_tests.rs"]
+mod font_axis_tests;
+#[cfg(test)]
 #[path = "tests/web_font_tests.rs"]
 mod web_font_tests;
 
@@ -5365,6 +5403,9 @@ mod incremental_restyle_tests;
 // DisplayList::build, selector_matches, compute_style_for_element,
 // load_html) on one Engine; `Engine::new` takes the GPU test guard
 // (hiwave-windows #51).
+#[cfg(all(test, windows, feature = "headless"))]
+#[path = "tests/windows_clipboard_tests.rs"]
+mod windows_clipboard_tests;
 #[cfg(test)]
 #[path = "tests/windows_engine_pins.rs"]
 mod windows_engine_pins;

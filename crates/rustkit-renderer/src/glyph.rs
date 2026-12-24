@@ -1981,8 +1981,10 @@ mod tests {
         let face = |bytes: &[u8]| WebFontFace {
             family: "GlyphKeyLateFont".to_string(),
             weight: 400,
+            weights: None,
+            stretches: None,
+            variations: Vec::new(),
             italic: false,
-            range: Default::default(),
             data: Arc::new(bytes.to_vec()),
             unicode_range: Vec::new(),
         };

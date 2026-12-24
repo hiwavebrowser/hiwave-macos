@@ -238,8 +238,10 @@ fn web_fonts_installed_after_the_read_are_built() {
         let face = rustkit_layout::webfonts::WebFontFace {
             family: "ReuseFace".into(),
             weight: 400,
+            weights: None,
+            stretches: None,
+            variations: Vec::new(),
             italic: false,
-            range: Default::default(),
             data: std::sync::Arc::new(AHEM.to_vec()),
             unicode_range: Vec::new(),
         };
