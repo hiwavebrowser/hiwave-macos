@@ -36,8 +36,11 @@ def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux
 
 
 class RemoteSuites(unittest.TestCase):
-    def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), audits=((),), titles=(), started=0):
-        title, audits = [], list(audits)
+    def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), audits=((),), titles=(), started=0,
+                 attempts=None, why="", ended=("completed",)):
+        """`attempts`: the job conclusions of the run and of its rerun, one dict {job: conclusion} each."""
+        title, audits, ended = [], list(audits), list(ended)
+        self.reruns = []
         self.dispatched, self.cancelled, self.slept = [], [], []
         if "--attach" not in argv and "--mac-reason" not in argv:
             argv = [*argv, "--mac-reason", "test"]
@@ -69,7 +72,13 @@ class RemoteSuites(unittest.TestCase):
             if "/jobs" in text and "|length" in text:
                 return str(started)
             if "/jobs" in text:
-                return "\n".join(json.dumps([j, "completed", conclusion]) for j in jobs)
+                n = len(self.reruns)
+                now = attempts[n] if attempts else dict.fromkeys(jobs, conclusion)
+                return "\n".join(json.dumps([j, "completed", c, 100 * n + i]) for i, (j, c) in enumerate(now.items()))
+            if "/annotations" in text:
+                return why
+            if "run_attempt" in text:
+                return "%d %s" % (len(self.reruns) + 1, ended.pop(0) if len(ended) > 1 else ended[0])
             if "/caches" in text:
                 return ""
             if "display_title" in text:
@@ -80,10 +89,16 @@ class RemoteSuites(unittest.TestCase):
 
         def download(cmd):
             for job, body in logs.items():
-                d = Path(cmd[cmd.index("-D") + 1]) / "log-linux-0"
+                d = Path(cmd[cmd.index("-D") + 1]) / ("log-mac-0" if "##RS os macOS" in body else "log-linux-0")
                 d.mkdir(parents=True, exist_ok=True)
                 (d / (job + ".txt")).write_text(body)
             return ""
+
+        def rerun(cmd, **_):
+            self.assertEqual(cmd[:3], ["gh", "run", "rerun"])
+            self.assertIn("--failed", cmd)
+            self.reruns.append(cmd[3])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
 
         out = io.StringIO()
         folder = tempfile.TemporaryDirectory()  # the logs would otherwise stay in the system's temp folder
@@ -91,6 +106,7 @@ class RemoteSuites(unittest.TestCase):
         if "--out" not in argv:
             argv = [*argv, "--out", folder.name]
         with mock.patch.object(rs, "gh", gh), mock.patch.object(rs.time, "sleep", self.slept.append), \
+                mock.patch.object(rs.subprocess, "run", rerun), \
                 mock.patch.object(sys, "argv", ["remote_suites.py", *argv]), contextlib.redirect_stdout(out):
             code = rs.main()
         return code, out.getvalue()
@@ -105,6 +121,42 @@ class RemoteSuites(unittest.TestCase):
             code, text = self.run_main(["b", "rustkit-css", "--out", d], {}, conclusion="cancelled")
         self.assertEqual(code, 2, text)
         self.assertNotIn("green", text)
+
+    NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts\nDue to capacity"
+    MAC, LINUX = "mac-0 rustkit-text", "linux-0 rustkit-css"
+
+    def test_a_job_no_machine_took_is_started_again_once(self):
+        argv = ["b", "rustkit-text", "rustkit-css"]
+        both = {n: log((HEAD, []), job=n, crate=n, system=s) for n, s in (("rustkit-text", "macOS"), ("rustkit-css", "Linux"))}
+        first, served = {self.MAC: "cancelled", self.LINUX: "success"}, {self.MAC: "success", self.LINUX: "success"}
+        code, text = self.run_main(argv, both, attempts=[first, served], why=self.NOT_ACQUIRED)
+        self.assertEqual((code, self.reruns), (0, [RUN]), text)
+        self.assertIn("NO MACHINE for %s: GitHub had none free, no test ran. Started again, once." % self.MAC, text)
+        # None the second time either: no pass, no failure, no third start; the other job's result still counts.
+        css = {"rustkit-css": both["rustkit-css"]}
+        code, text = self.run_main(argv, css, attempts=[first, first], why=self.NOT_ACQUIRED)
+        self.assertEqual((code, self.reruns), (2, [RUN]), text)
+        self.assertRegex(text, r"rustkit-text +NO MACHINE: it never started")
+        self.assertRegex(text, r"rustkit-css +a{9} +green")
+        for word in ("DID NOT RUN", "NO RESULT", "RED", "cancelled"):
+            self.assertNotIn(word, text)
+        code, text = self.run_main(["--attach", RUN], css, attempts=[first, first], why=self.NOT_ACQUIRED)
+        self.assertEqual((code, self.reruns), (2, [RUN]), text)
+
+    def test_a_rerun_waits_for_the_run_to_end(self):
+        code, text = self.run_main(["b", "rustkit-text"], {"rustkit-text": log((HEAD, []), job="rustkit-text")},
+                                   attempts=[{self.MAC: "cancelled"}, {self.MAC: "success"}], why=self.NOT_ACQUIRED,
+                                   ended=("in_progress", "in_progress", "completed"))
+        self.assertEqual((code, self.reruns), (0, [RUN]), text)
+        self.assertGreaterEqual(self.slept.count(rs.POLL_S), 3)
+
+    def test_a_job_stopped_by_hand_or_that_broke_is_not_started_again(self):
+        for conclusion, why in (("cancelled", "The run was canceled by somebody."), ("failure", "exit code 1"),
+                                ("cancelled", "")):
+            code, text = self.run_main(["b", "rustkit-text"], {}, attempts=[{self.MAC: conclusion}], why=why)
+            self.assertEqual((code, self.reruns), (2, []), text)
+            self.assertNotIn("NO MACHINE", text)
+            self.assertIn("DID NOT RUN", text)
 
     def test_a_log_of_another_run_job_or_commit_is_not_a_result(self):
         for what, body in (("commit", log((OTHER, []))), ("run", log((HEAD, []), run="666")),

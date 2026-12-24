@@ -109,6 +109,11 @@ impl ModuleRules {
     }
 }
 
+/// `src` without the HTML spaces round it, as an element's load reads it. Only those: Chrome 148 keeps a no-break space.
+pub(crate) fn without_spaces(src: &str) -> &str {
+    src.trim_matches([' ', '\t', '\n', '\x0c', '\r'])
+}
+
 /// The URL `element` names a module by, with its `integrity` attribute: a module script's `src`, or a
 /// `<link rel=modulepreload>`'s `href`. The link is not fetched here, but what it says of the module counts, as in
 /// Chrome 148.
@@ -124,7 +129,10 @@ pub(crate) fn named_module(element: &rustkit_dom::Node, base: &Url) -> Option<(S
     } else {
         None
     }?;
-    // The parser takes the spaces round it off, as for the element's own load.
+    let named = without_spaces(named);
+    if named.is_empty() {
+        return None;
+    }
     let url = base.join(named).ok()?.to_string();
     Some((url, element.get_attribute("integrity").map(str::to_string)))
 }

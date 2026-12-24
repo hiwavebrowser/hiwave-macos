@@ -105,22 +105,21 @@ fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
     read.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&read).replace("\\\"", "\"")
 }
 
-/// What this page shows that is not integrity: an HTTP error's `error` event at a parser script, content coding,
-/// the sheet object of a link CORS refused, and the script and module preloads, which are not fetched here.
-const NOT_JUDGED: [&str; 7] =
-    ["c-404", "c-gzip", "s-cors-refused", "p-script-good", "p-script-bad", "mp-good", "mp-bad"];
+/// What this page shows that is not integrity: content coding, the sheet object of a link CORS refused, and the
+/// script and module preloads, which are not fetched here.
+const NOT_JUDGED: [&str; 6] =
+    ["c-gzip", "s-cors-refused", "p-script-good", "p-script-bad", "mp-good", "mp-bad"];
 
-/// `load` at a script of the markup is not judged here either, nor `link.sheet`, which is an object here for every
-/// stylesheet link, loaded or not; that a refused sheet styles nothing has its own test below.
+/// `link.sheet` is not judged here either: it is an object here for every stylesheet link, loaded or not; that a
+/// refused sheet styles nothing has its own test below.
 fn judged(results: &serde_json::Value) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
     for (id, notes) in results.as_object().unwrap() {
         if NOT_JUDGED.contains(&id.as_str()) {
             continue;
         }
-        let markup_script = ["c-", "x-", "k-", "m-", "mm-", "mi-"].iter().any(|p| id.starts_with(p));
         let mut notes: Vec<String> = notes.as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
-        notes.retain(|n| !(markup_script && n == "load") && n != "sheet" && n != "no sheet");
+        notes.retain(|n| n != "sheet" && n != "no sheet");
         notes.sort();
         out.insert(id.clone(), notes);
     }

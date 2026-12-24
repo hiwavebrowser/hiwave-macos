@@ -6042,6 +6042,7 @@ name = "sg-heap"
 version = "0.1.0"
 dependencies = [
  "sg-bench",
+ "sg-value",
 ]
 
 [[package]]
