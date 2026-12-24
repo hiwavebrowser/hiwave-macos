@@ -2354,6 +2354,12 @@ impl RustKitView {
         let url = self.recovery.failed_url.borrow().clone();
         let url = url.or_else(|| self.recovery.asked_url.borrow().clone()).or_else(|| self.current_url.borrow().clone());
         if recent >= RESTARTS_MAX || !self.restart_page(failure) {
+            // Left alone. Its load is over; said once, though every wake finds the failed thread.
+            let asked = self.recovery.asked_url.borrow_mut().take().is_some();
+            if self.loading.replace(false) || asked {
+                self.chrome_updates.borrow_mut().loading = Some(false);
+                self.settle_on_failed(url.as_deref());
+            }
             *self.recovery.failed_url.borrow_mut() = url;
             return;
         }
@@ -2366,15 +2372,17 @@ impl RustKitView {
             return;
         }
         let _ = self.load_html_doc(&failed_page_html(failure, url.as_deref()), false);
-        // The address bar shows the page that failed; an address still pending is over.
-        {
-            let mut updates = self.chrome_updates.borrow_mut();
-            updates.settled = true;
-            if let Some(url) = url.clone().filter(|u| Url::parse(u).is_ok_and(|u| shown_in_address_bar(&u))) {
-                updates.url = Some(url);
-            }
-        }
+        self.settle_on_failed(url.as_deref());
         *self.recovery.failed_url.borrow_mut() = url;
+    }
+
+    /// The address bar shows the page that failed; an address still pending is over.
+    fn settle_on_failed(&self, url: Option<&str>) {
+        let mut updates = self.chrome_updates.borrow_mut();
+        updates.settled = true;
+        if let Some(url) = url.filter(|u| Url::parse(u).is_ok_and(|u| shown_in_address_bar(&u))) {
+            updates.url = Some(url.to_string());
+        }
     }
 
     /// A new page thread in place of the failed one, told what the old one
