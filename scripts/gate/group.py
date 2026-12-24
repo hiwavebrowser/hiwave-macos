@@ -108,13 +108,13 @@ def merge(wt: Path, onto: str, head: str) -> str | None:
 NOTES = "third_party/boa_engine/PATCHES.md"        # the list of our changes to Boa: text, one entry each
 MODULES = "crates/rustkit-engine/src/lib.rs"      # nearly every engine PR adds the `mod` line of its tests here
 MOD = re.compile(r"^(pub(\([\w: ]+\))? )?mod \w+;( *//.*)?$")
-CFG, TEST = re.compile(r"^#\[cfg\(.*\)\]$"), re.compile(r"^#\[cfg\((test|all\(test, .*\))\)\]$")
+CFG, TEST = re.compile(r"^#\[cfg\([^\[\]]*\)\]$"), re.compile(r"^#\[cfg\((test|all\(test, [^\[\]]*\))\)\]$")   # one attribute, nothing after it
 PATH = re.compile(r'^#\[path = "tests/\w[\w/]*\.rs"\]$')
 
 
-def without_mods(text: str) -> list[str]:
+def without_mods(text: str, tests_only: bool = False) -> list[str]:
     """The lines that are left without blank lines, comments and the `mod x;` lines with their one-line #[cfg]s; a
-    #[path = "tests/..."] is part of its `mod` when a #[cfg] that asks for `test` is there too."""
+    #[path = "tests/..."] is part of its `mod` when a #[cfg] that asks for `test` is there too. tests_only: only the `mod` lines that have such a #[cfg]."""
     out, attrs = [], []
     for l in text.splitlines():
         s = l.strip()
@@ -125,18 +125,19 @@ def without_mods(text: str) -> list[str]:
             continue
         above = [a.strip() for a in attrs[:-1]]
         if not (MOD.match(s) and all(CFG.match(a) or PATH.match(a) for a in above)
-                and (any(map(TEST.match, above)) or not any(map(PATH.match, above)))):
+                and (any(map(TEST.match, above)) or not (tests_only or any(map(PATH.match, above))))):
             out += attrs
         attrs = []
     return out + attrs
 
 
-def exempt(wt: Path, base: str, head: str, file: str) -> bool:
-    """The PR's change to this file is one that several members may make: a conflict in it still keeps one out."""
+def exempt(wt: Path, base: str, head: str, file: str, tests_only: bool = False) -> bool:
+    """The PR's change to this file is one that several members may make: a conflict in it still keeps one out. tests_only: it
+    only registers tests."""
     if file != MODULES:
         return file == NOTES
     was, now = (smoke.git(wt, "show", "%s:%s" % (c, file), check=False) for c in (smoke.git(wt, "merge-base", base, head), head))
-    return bool(was and now) and without_mods(was) == without_mods(now)
+    return bool(was and now) and without_mods(was, tests_only) == without_mods(now, tests_only)
 
 
 def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[dict], list[tuple[dict, str]], str]:
@@ -155,7 +156,7 @@ def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[
             m = {**m, "head": head}
             files = changed(wt, base, head)
             both = [(f, o["pr"]) for f in files for o in taken.get(f, []) if not (exempt(wt, base, head, f) and exempt(wt, base, o["head"], f))]
-            code = [f for f in files if m["kind"] == "test" and not (TESTS.search(f) or f == MODULES and exempt(wt, base, head, f))]
+            code = [f for f in files if m["kind"] == "test" and not (TESTS.search(f) or f == MODULES and exempt(wt, base, head, f, tests_only=True))]
             new = None if both or code else merge(wt, at, head)
             why = "is not tests only (%s): it needs r1-clear" % code[0] if code else "touches %s, as #%d does" % both[0] if both else "" if new else "conflicts with develop or a member before it"
         if why:
@@ -308,13 +309,25 @@ def give_back(a) -> int:
     if not f.exists() or live(a.name):
         print("%s: %s" % (a.name, "a job of it still waits or runs" if f.exists() else "no such group"))
         return 2
-    for m in json.loads(f.read_text())["members"]:
-        parked = single(m).with_name(single(m).name + ".grouped").exists()
-        if not parked and (single(m).exists() or ((smoke_poll.status_of(m["head"]) or {}).get("state") != "pending")):
-            print("#%d has its own check or a result" % m["pr"])
+    members = json.loads(f.read_text())["members"]
+    parked = [m["pr"] for m in members if unpark(m)]   # all of them before GitHub is asked anything
+    for m in members:
+        if m["pr"] in parked:
+            said = "back in the queue"
+        elif single(m).exists() or (lanes() / "running" / single(m).name).exists():
+            print("#%d has its own check" % m["pr"])
             continue
+        else:
+            try:
+                now = (smoke_poll.status_of(m["head"]) or {}).get("state", "pending")
+            except Exception as e:   # noqa: BLE001  (gh, its answer, a time-out): the next member still gets its turn
+                now = "unknown (%s)" % str(e)[:80]
+            if now != "pending":
+                print("#%d has no check in the queue; its status is %s" % (m["pr"], now))
+                continue
+            said = "had no check of its own: queue one"
         back([m], "%s's job is gone" % a.name, a.post)
-        print("#%d %s" % (m["pr"], "back in the queue" if parked else "had no check of its own: queue one"))
+        print("#%d %s" % (m["pr"], said))
     return 0
 
 
