@@ -41,12 +41,20 @@ class Choice(unittest.TestCase):
         s = select(ENGINE, ["rustkit-engine", "hiwave-app"])
         self.assertEqual((crates(s["mac"]), s["later"]), (["hiwave-app"], []))
 
+    def test_text_and_media_run_on_linux_unless_the_pr_changes_them(self):
+        both = ["rustkit-text", "rustkit-media"]
+        s = select(both + ["rustkit-css"], ["rustkit-css"], engine=())
+        self.assertEqual((sorted(crates(s["linux"])), s["mac"], s["part"]), (sorted(both + ["rustkit-css"]), [], sorted(both)))
+        s = select(both + ["rustkit-css"], ["rustkit-text"], engine=())
+        self.assertEqual((sorted(crates(s["linux"])), crates(s["mac"]), s["part"]),
+                         (["rustkit-css", "rustkit-media"], ["rustkit-text"], ["rustkit-media"]))
+
     def test_an_edited_crate_without_a_test_is_named(self):
         s = select(["hiwave-smoke"], ["hiwave-smoke"])
         self.assertEqual((s["linux"], s["mac"], s["testless"]), ([], [], ["hiwave-smoke"]))
 
     def test_every_crate_is_in_one_job_or_named(self):
-        many = ["c%02d" % i for i in range(45)] + ENGINE + ["rustkit-text"]
+        many = ["c%02d" % i for i in range(45)] + ENGINE + ["rustkit-viewhost"]
         s = select(many, ["c00"])
         got = [c for c in crates(s["linux"]) if c != "rustkit-engine"]
         self.assertEqual(sorted(got + s["later"]), sorted(set(many) - {"rustkit-engine", "hiwave-smoke"}))
@@ -92,7 +100,7 @@ class Asked(unittest.TestCase):
     def choose(self, checks, attempt="1", repo=ps.rs.REPO):
         out = tempfile.NamedTemporaryFile("r", suffix=".out")
         env = {"HEAD_REPO": repo, "HEAD_SHA": HEAD, "PR": "1", "GITHUB_RUN_ATTEMPT": attempt, "TREE": "/t", "BASE_SHA": OLD, "GITHUB_OUTPUT": out.name}
-        plan = {"linux": [], "mac": [], "edited": [], "later": [], "testless": [], "window": []}
+        plan = {"linux": [], "mac": [], "edited": [], "later": [], "part": [], "testless": [], "window": []}
         with mock.patch.dict(ps.os.environ, env), mock.patch.object(ps, "read_plan", return_value=plan), mock.patch.object(
                 ps, "pages", side_effect=lambda p: checks if "check-runs" in p else [review("R2 PASS @ " + HEAD)]), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -110,7 +118,7 @@ class Asked(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
-    PLAN = {"edited": ["rustkit-css"], "later": ["hiwave-app"], "testless": [], "window": []}
+    PLAN = {"edited": ["rustkit-css"], "later": ["hiwave-app"], "part": [], "testless": [], "window": []}
 
     def verdict(self, logs, crates_=("rustkit-css",), **plan):
         jobs = ps.rs.plan([c + "@linux" for c in crates_])["linux"]

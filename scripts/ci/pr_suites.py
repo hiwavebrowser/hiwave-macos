@@ -21,8 +21,10 @@ import paths  # noqa: E402
 import remote_suites as rs  # noqa: E402
 
 CHECK = "pr-suites"
-# Only macOS can build or judge these. Hosted Macs are few: a suite goes there when the PR changes the crate itself.
-MAC_ONLY = {"hiwave-app", "rustkit-media", "rustkit-text", "rustkit-viewhost"}
+# Hosted Macs are few: a suite goes there only when the PR changes a crate that needs macOS. MAC_ONLY: nothing of it runs
+# on Linux. MAC_PART: some of its tests exist only on macOS, and Linux runs the others when the PR changes only a crate below.
+MAC_ONLY = {"hiwave-app", "rustkit-viewhost"}
+MAC_PART = {"rustkit-media", "rustkit-text"}
 JOB_CRATES = 14  # suites that share one ubuntu machine and its build
 
 
@@ -50,8 +52,8 @@ def select(p, tested, engine):
     crates = {s["crate"] for s in p["suites"]}
     edited = set(p["edited"])
     run = crates & tested
-    mac = sorted(run & MAC_ONLY & edited)
-    small = sorted(run - MAC_ONLY - {"rustkit-engine"})
+    mac = sorted(run & (MAC_ONLY | MAC_PART) & edited)
+    small = sorted(run - MAC_ONLY - set(mac) - {"rustkit-engine"})
     groups = [small[i::-(-len(small) // JOB_CRATES)] for i in range(-(-len(small) // JOB_CRATES))]
     if "rustkit-engine" in run and not groups:
         groups = [[]]
@@ -68,7 +70,7 @@ def select(p, tested, engine):
     if "rustkit-engine" in run:
         linux += rs.plan(["rustkit-engine@linux"])["linux"]
     return {"linux": linux, "mac": rs.plan([c + "@mac" for c in mac])["mac"], "edited": sorted(edited),
-            "later": sorted((run & MAC_ONLY) - edited), "testless": sorted((crates & edited) - tested),
+            "later": sorted((run & MAC_ONLY) - edited), "part": sorted((run & MAC_PART) - edited), "testless": sorted((crates & edited) - tested),
             "window": sorted(edited & {"rustkit-engine", "rustkit-viewhost"})}
 
 
@@ -122,6 +124,8 @@ def verdict(folder, plan, linux, mac, run, head):
     more = ["No test in %s." % ", ".join(plan["testless"])] if plan["testless"] else []
     if plan["later"]:
         more.append("Only in the full check of develop: the suites of %s (macOS, not changed here)." % ", ".join(plan["later"]))
+    if plan["part"]:
+        more.append("Only in the full check of develop: the macOS-only tests of %s (not changed here)." % ", ".join(plan["part"]))
     if plan["window"]:
         more.append("Only in the full check of develop: the window tests of %s." % ", ".join(plan["window"]))
     if not linux and not mac:
