@@ -9,6 +9,7 @@
 #     gate_timed_begin "<what>"      waits for the machine to be quiet, then puts gate.busy up
 #     gate_timed_watch_start <flag>  ...the run...  gate_timed_watch_stop || <set the run aside and run it again>
 #     gate_timed_end                 takes gate.busy down
+# gate_timed_begin can end the job as "not run" (exit 75 or 76): see the rules above it.
 # Quiet = for 30 s in a row: no CI job (ci.busy.* or ci.waiting.*, or a process in the runner's work dir), no build or
 # app outside the calling job (cargo, rustc, ninja, cmake, vcpkg, ld, clang/clang++ (C++ builds such as Ladybird's, coordinator
 # 2026-12-03), target/ binaries, hiwave-app, another stress run), no other timed run
@@ -215,24 +216,100 @@ _gb_other_busy() {   # the pid of another live holder of gate.busy
   local p; p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$GATE_BUSY_DIR/gate.busy" 2>/dev/null)
   [ -n "$p" ] && [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null && echo "$p"
 }
+_gt_lane_job() {   # a lane job that still runs. It may be between two builds or run scripts, which no process name shows
+  local f s p
+  for f in "$(_gt_queue)"/lanes/running/*.pid; do
+    [ -r "$f" ] && read -r s p < "$f" && [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { basename "$f" .pid; return 0; }
+  done
+  return 1
+}
+_gt_queue() { echo "${GATE_QUEUE_DIR:-${GATE_STATE_DIR:-$HOME/repos/gate-state}/queue}"; }
 _gt_why() {   # why the machine is not quiet for a timed run; empty = quiet
   local f
   if _gb_any; then echo "CI: $(_gb_names)"; return; fi
   f=$(_gb_other_busy) && { echo "another timed run holds gate.busy (pid $f)"; return; }
+  f=$(_gt_lane_job) && { echo "lane job $f"; return; }
   f=$(gate_timed_foreign) && { echo "a build / app: $f"; return; }
+}
+# How long a timed run may hold or wait for the machine (coordinator, 2026-12-24; docs/GATES.md "Timed runs"):
+#   - with the lanes open it only waits: gate.handed goes up when no CI job runs and every running lane job should end within
+#     GATE_TIMED_LANES_S (lane_time.py). It makes way (76) for a job in the serial queue that is not a timed one, and gives up after 30 min (75);
+#   - gate.handed up and the machine not quiet GATE_TIMED_GIVE_UP_S later (and the time the quiet takes): marker down, "not run" (75);
+#   - a job's runs end GATE_TIMED_HOLD_MAX_S after its first one began. GATE_TIMED_KEEP=1 keeps the lanes closed between them;
+#   - right after a tip gate (timed_queue.sh, GATE_TIMED_AFTER_TIP=<epoch s it ends>) the lanes are closed already; it measures when their
+#     jobs should end in time, else it is "not run" at once;
+#   - the nightly (GATE_TIMED_FIRST_BY / GATE_TIMED_LAST_BY, epoch s) closes them at once and waits until those times.
+# "Not run" ends the calling shell with 75 or 76, so no caller measures by mistake. A caller with results to keep defines
+# gate_timed_not_run() (called with the reason); gate_timed_begin then returns the code instead.
+_GT_HERE=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)
+_gt_stop() {   # code reason
+  _gb_unmark busy; _gb_unmark handed
+  _gb_say "timed run not run: $2"
+  if type gate_timed_not_run >/dev/null 2>&1; then gate_timed_not_run "$2"; return "$1"; fi
+  exit "$1"
+}
+_gt_lanes_wait() {   # why a timed run should not close the lanes now; empty = every lane job should end in time
+  local l; l=$(python3 "${GATE_LANE_TIME:-$_GT_HERE/lane_time.py}" 2>/dev/null) || l="unknown: no lane times"
+  case $l in
+    ''|*[!0-9]*) echo "lanes: ${l:-unknown}" ;;
+    *) [ "$l" -le "${GATE_TIMED_LANES_S:-300}" ] || echo "lanes: about $l s left" ;;
+  esac
+}
+_gt_queued() {   # a job that is not a timed one waits in the serial queue: two timed jobs would send each other to the end for ever
+  local q own f; q=$(_gt_queue)
+  own=$(sed -n 's/^\[[^]]*\] run \(.*\)$/\1/p' "$q/runner.log" 2>/dev/null | tail -1)   # this one: its .cmd is still there
+  for f in "$q"/*.cmd; do
+    [ -e "$f" ] && [ "$(basename "$f" .cmd)" != "$own" ] && ! grep -q 'timed_queue\.sh again' "$f" && return 0
+  done
+  return 1
+}
+_gt_open_wait() {   # wait with the lanes open, no marker up, until it is worth closing them
+  local t0 why said="" age f; t0=$(date +%s)
+  while :; do
+    why=""
+    if _gb_any; then why="CI: $(_gb_names)"; elif f=$(_gb_other); then why="another timed run (pid $f)"; else why=$(_gt_lanes_wait); fi
+    [ -z "$why" ] && return 0
+    [ "$why" != "$said" ] && { _gb_say "timed run waits, lanes open: $why"; said=$why; }
+    age=$(( $(date +%s) - t0 ))
+    if [ "$age" -ge "${GATE_TIMED_ASIDE_S:-60}" ] && _gt_queued; then _gt_stop 76 "makes way for the next job in the queue ($why)"; return; fi
+    if [ "$age" -ge "${GATE_TIMED_OPEN_MAX_S:-1800}" ]; then _gt_stop 75 "the lanes did not empty in $age s ($why)"; return; fi
+    sleep "${GATE_BUSY_POLL:-10}"
+  done
+}
+gate_timed_claim() {   # close the lanes now (gate.handed) for a run that comes after this job's build; the nightly
+  [ -d "$GATE_BUSY_DIR" ] || return 0
+  _gb_other >/dev/null && return 0
+  export GATE_BUSY_HELD=$$ GATE_BUSY_WHAT="$1"
+  trap gate_busy_end EXIT
+  trap 'gate_busy_end; trap - EXIT; exit 143' TERM INT HUP
+  _gb_mark handed
 }
 gate_timed_begin() {
   [ -d "$GATE_BUSY_DIR" ] || return 0
-  local need=${GATE_BUSY_QUIET:-30} q why said="" t0
+  local need=${GATE_BUSY_QUIET:-30} q why="" said="" t0 by f
   export GATE_BUSY_HELD=$$ GATE_BUSY_WHAT="$1"; t0=$(date +%s)
   trap gate_busy_end EXIT
   trap 'gate_busy_end; trap - EXIT; exit 143' TERM INT HUP
+  if [ -n "${GATE_TIMED_FIRST_BY:-}" ]; then
+    by=$GATE_TIMED_FIRST_BY; [ -n "${_GT_FIRST:-}" ] && by=${GATE_TIMED_LAST_BY:-$GATE_TIMED_FIRST_BY}
+  else
+    if [ -n "${_GT_FIRST:-}" ]; then :
+    elif [ -z "${GATE_TIMED_AFTER_TIP:-}" ]; then _gt_open_wait || return; t0=$(date +%s)
+    else   # a tip gate that had nothing to do ends in seconds, with every lane job still at work
+      why=$(_gt_lanes_wait); [ -z "$why" ] || { _gt_stop 75 "$why"; return; }
+    fi
+    by=$(( t0 + ${GATE_TIMED_GIVE_UP_S:-300} + need + ${GATE_BUSY_SETTLE:-6} ))
+    [ -n "${GATE_TIMED_AFTER_TIP:-}" ] && [ "$by" -gt "$GATE_TIMED_AFTER_TIP" ] && by=$GATE_TIMED_AFTER_TIP
+    [ -n "${_GT_FIRST:-}" ] && [ "$by" -gt $(( _GT_FIRST + ${GATE_TIMED_HOLD_MAX_S:-1200} )) ] && by=$(( _GT_FIRST + ${GATE_TIMED_HOLD_MAX_S:-1200} ))
+  fi
   while :; do
+    [ "$(date +%s)" -lt "$by" ] || { _gt_stop 75 "not quiet by $(_gb_hm "$by")${why:+ ($why)}"; return; }
     _gb_mark handed
     q=0
     while [ "$q" -lt "$need" ]; do
       why=$(_gt_why)
       if [ -n "$why" ]; then q=0; [ "$why" != "$said" ] && { _gb_say "timed run waits: $why"; said=$why; }; else q=$((q+1)); fi
+      [ "$(date +%s)" -lt "$by" ] || { _gt_stop 75 "not quiet by $(_gb_hm "$by")${said:+ ($said)}"; return; }
       sleep 1
     done
     _gb_mark busy   # gate.handed stays up through the settle, so a back-off keeps its age (CI-HOOK-STARVE)
@@ -242,10 +319,17 @@ gate_timed_begin() {
     break
   done
   [ $(( $(date +%s) - t0 )) -gt $(( need + ${GATE_BUSY_SETTLE:-6} + 5 )) ] && _gb_say "timed run starts after waiting $(( $(date +%s) - t0 )) s"
+  _GT_FIRST=${_GT_FIRST:-$(date +%s)}
   _gb_stale
   return 0
 }
-gate_timed_end() { _gb_unmark busy; _gb_unmark handed; return 0; }
+gate_timed_end() {   # GATE_TIMED_KEEP=1: the job has more runs, the lanes stay closed until gate_timed_over or its end
+  [ -n "${GATE_TIMED_KEEP:-}" ] && [ -n "${GATE_BUSY_HELD:-}" ] && [ -d "$GATE_BUSY_DIR" ] && _gb_mark handed
+  _gb_unmark busy
+  [ -n "${GATE_TIMED_KEEP:-}" ] || _gb_unmark handed
+  return 0
+}
+gate_timed_over() { _gb_unmark busy; _gb_unmark handed; return 0; }   # after the last run of a GATE_TIMED_KEEP job
 gate_timed_watch_start() {   # every 5 s while a timed run goes: CI work, or a build / app outside the caller; $1 = flag file (lines say what)
   GATE_BUSY_FLAG=$1; rm -f "$GATE_BUSY_FLAG"; GATE_BUSY_WATCH=""; GATE_BUSY_T0=$(date +%s)
   local root=${GATE_TIMED_ROOT:-$$}
