@@ -5401,6 +5401,7 @@ dependencies = [
  "rand 0.8.5",
  "rustkit-html",
  "rustkit-image",
+ "serde_json",
  "string_cache",
  "thiserror 1.0.69",
  "tracing",
