@@ -180,7 +180,10 @@
             const named = paren > 0 ? place(paren + 2) : null;
             if (named) return { fn: rest.slice(0, paren).trimEnd(), ...named };
             const bare = place(0);
-            return bare && { fn: '<anonymous>', ...bare };
+            if (bare) return { fn: '<anonymous>', ...bare };
+            // Nothing before the numbers but white space: that is the name shown.
+            const blank = line.slice(at + 3).match(/^\s/) && rest.match(/^:(\d+):(\d+)/);
+            return blank ? { fn: '<anonymous>', file: line[line.length - rest.length - 1], line: parseInt(blank[1], 10), col: parseInt(blank[2], 10) } : null;
         }
 
         // Filter out internal lines and format

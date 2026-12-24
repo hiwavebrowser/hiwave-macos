@@ -131,7 +131,7 @@ const ANSWERS: [(&str, &str); 14] = [
 
 const REFRESH: &str = "<!doctype html><head><meta http-equiv=refresh content='9999;url=aSPACESb'></head><body></body>";
 
-/// What is read, and a length for the shorter of its two texts.
+/// What is read, and the `N` of the first of its two runs.
 const READ: [(&str, &str, &str, usize); 22] = [
     ("a list of transforms", PAGE, "g.setAttribute('transform', 'matrix('.repeat(N / 7)); r.getCTM(); g.transform.baseVal.numberOfItems", 7_000),
     ("a length", PAGE, "r.setAttribute('x', '1'.repeat(N) + '!'); r.getBBox()", 4_000),
@@ -176,7 +176,7 @@ fn texts_are_read_as_in_chrome_and_with_counted_work() {
         let ((steps, bytes), (more_steps, more_bytes)) = (work(html, &js, n), work(html, &js, 8 * n));
         println!("{name}: {n} -> {steps} steps, {bytes} bytes; {} -> {more_steps} steps, {more_bytes} bytes", 8 * n);
         if more_steps > steps * 16 || more_bytes > bytes * 16 {
-            differ.push(format!("{name}: 8 times the length took {} times the steps, {} times the bytes", more_steps / steps, more_bytes / bytes));
+            differ.push(format!("{name}: {steps} then {more_steps} steps, {bytes} then {more_bytes} bytes"));
         }
     }
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
