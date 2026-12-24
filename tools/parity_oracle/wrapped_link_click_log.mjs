@@ -64,7 +64,7 @@ const ask = (down) => `(function () {
 
 // A click lands where the letters are, wherever a line is placed: every letter (its middle and near its top and
 // bottom) and every point of a <b> with a size of its own hit their element; a point in the middle of a line with
-// neither hits no link, unless padding is there. Lists what is not so.
+// neither hits no link, unless padding is there. The strip above and below a <b> is the link's. Lists what is not so.
 const MATCH = `(function () {
   var id = function (e) { e = e && e.closest('[id]'); return e ? e.id : '.'; }, at = function (x, y) { return document.elementFromPoint(x, y); };
   var p = document.getElementById('p'), box = p.getBoundingClientRect(), wrong = [], drawn = [], rows = [], letters = 0;
@@ -72,7 +72,7 @@ const MATCH = `(function () {
     for (var c = n.firstChild; c; c = c.nextSibling) {
       if (c.nodeType === 1) {
         if (getComputedStyle(c).display === 'inline-block' && !c.firstChild) {
-          var b = c.getBoundingClientRect(); drawn.push(b);
+          var b = c.getBoundingClientRect(); drawn.push({ left: b.left, right: b.right, top: b.top - 10, bottom: b.bottom + 10 });
           for (var i = 0; i < 9; i++) {
             var bx = b.left + b.width * (i % 3 + 0.5) / 3, by = b.top + b.height * (Math.floor(i / 3) + 0.5) / 3;
             if (id(at(bx, by)) !== id(c)) wrong.push('picture ' + Math.round(b.left - box.left) + ',' + Math.round(b.top - box.top) + ' ' + b.width + 'x' + b.height + ' at ' + Math.round(by - box.top) + ' hits ' + id(at(bx, by)));
