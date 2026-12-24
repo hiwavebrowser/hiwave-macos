@@ -821,6 +821,42 @@ fn a_declared_web_font_is_the_face_the_text_is_measured_in() {
     );
 }
 
+/// `line-height: normal` is the web font's once it has arrived, not the fallback's the first layout
+/// measured. Chrome 148 at 20px: 20 for Ahem (0.8 + 0.2), 32 for TallProbe (1.2 + 0.4); Times, the
+/// fallback, is 23. A line with two faces holds both: Ahem beside TallProbe 32, and Ahem with an
+/// emoji only Apple Color Emoji has 29. macOS: Linux has one flat line height for every font.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_normal_line_height_is_the_web_fonts_once_it_arrives() {
+    use crate::script_net_tests::serve_byte_routes;
+    const TALL: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/TallProbe.ttf");
+    const PAGE: &str = "<!doctype html><meta charset=utf-8><style>
+@font-face { font-family: LineAhem; src: url(/a.ttf); }
+@font-face { font-family: LineTall; src: url(/t.ttf); }
+p { margin: 0; font-size: 20px; font-family: LineAhem, serif; }
+.t { font-family: LineTall, serif; }
+</style><p id=a>XX</p><p id=t class=t>XX</p><p id=both>XX<span class=t>XX</span></p><p id=emoji>X\u{1F600}</p>";
+    let server = serve_byte_routes(vec![
+        ("/", "text/html", PAGE.as_bytes().to_vec()),
+        ("/a.ttf", "font/ttf", AHEM.to_vec()),
+        ("/t.ttf", "font/ttf", TALL.to_vec()),
+    ]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    rt.block_on(engine.load_url(view, url)).expect("load page");
+    rt.block_on(engine.pump_live(view, 16));
+    let mut heights = |ids: &str| {
+        let script = format!("{ids}.map(i => document.getElementById(i).offsetHeight).join()");
+        engine.execute_script(view, &script).expect("script")
+    };
+    let web = heights("['a','t','both']");
+    assert!(web.contains("20,32,32"), "Chrome 148: 20,32,32; ours {web}");
+    let emoji = heights("['emoji']");
+    assert!(emoji.contains("29"), "Chrome 148: 29; ours {emoji}");
+}
+
 /// A variable web face is drawn at the weight asked for, held to the range its rule declares.
 /// `VarProbe.ttf`: `w` is 1em wide at wght 400, 1.5em at 900, 0.7em at 100. The widths are
 /// Chrome 148's for one `w` at 20px.
