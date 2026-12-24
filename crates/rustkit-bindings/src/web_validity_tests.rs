@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 const CASES: &str = include_str!("../../../docs/diagnostics/2026-12-21/form_validity_cases.json");
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-21/form_validity_cft148.json");
+const IDN: &str = include_str!("../../../docs/diagnostics/2026-12-23/email_idn_cft148.json");
 const READ: &str = include_str!("../../../docs/diagnostics/2026-12-21/form_validity_read.js");
 
 fn bound(html: &str) -> DomBindings {
@@ -116,4 +117,100 @@ fn a_selects_check_walks_its_options_once() {
                 Element.prototype.closest = function (q) { if (this.localName === 'option') seen++; return closest.call(this, q); }; \
                 var valid = s.validity.valid; Element.prototype.closest = closest; return valid + ' ' + seen; })()";
     assert_eq!(ev(&b, read), "true 250");
+}
+
+fn idn(part: &str) -> Vec<Vec<String>> {
+    let chrome: serde_json::Value = serde_json::from_str(IDN).unwrap();
+    serde_json::from_value(chrome[part].clone()).unwrap()
+}
+
+/// `text`, typed into an email field with `attributes`: its value and message.
+fn typed(attributes: &str, text: &str) -> (String, String) {
+    let b = bound(&format!("<input id=e type=email {attributes}>"));
+    let node = b.document().unwrap().get_element_by_id("e").unwrap().id.raw();
+    b.sync_control_value(node, text.into());
+    (ev(&b, "e.value"), ev(&b, "e.validationMessage"))
+}
+
+#[test]
+fn a_typed_address_has_its_domain_in_ascii_as_in_chrome() {
+    let mut differ = Vec::new();
+    for row in idn("typed") {
+        let [address, value, message, set] = &row[..] else { panic!("{row:?}") };
+        let got = typed("", address);
+        if got != (value.clone(), message.clone()) {
+            differ.push(format!("{address} typed\n    got    {got:?}\n    Chrome {:?}", (value, message)));
+        }
+        let b = bound("<input id=e type=email>");
+        b.evaluate(&format!("e.value = {}", serde_json::json!(address))).unwrap();
+        let got = ev(&b, "e.validationMessage");
+        if got != *set {
+            differ.push(format!("{address} set\n    got    {got:?}\n    Chrome {set:?}"));
+        }
+    }
+    for row in idn("attributes") {
+        let [attributes, text, value, message] = &row[..] else { panic!("{row:?}") };
+        let got = typed(attributes, text);
+        if got != (value.clone(), message.clone()) {
+            differ.push(format!("{attributes} {text}\n    got    {got:?}\n    Chrome {:?}", (value, message)));
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
+/// Script that writes the value it read leaves what the user typed, and another type of field has no such value.
+#[test]
+fn only_what_is_typed_in_an_email_field_is_converted() {
+    let b = bound("<input id=e type=email><input id=t>");
+    let id = |name: &str| b.document().unwrap().get_element_by_id(name).unwrap().id.raw();
+    for name in ["e", "t"] {
+        b.sync_control_value(id(name), "me@exämple.de".into());
+    }
+    assert_eq!(ev(&b, "e.value = e.value; e.value + ' ' + t.value"), "me@xn--exmple-cua.de me@exämple.de");
+    assert!(b.take_value_writes().is_empty());
+}
+
+/// Each control is checked when its turn comes.
+#[test]
+fn an_invalid_listener_can_change_the_controls_after_it() {
+    let mut differ = Vec::new();
+    for row in idn("listeners") {
+        let [html, script, want] = &row[..] else { panic!("{row:?}") };
+        let b = bound(&format!("<form id=f>{html}</form>"));
+        let got = ev(
+            &b,
+            &format!(
+                "(function () {{ var answer, log = []; document.addEventListener('invalid', function (e) {{ log.push(e.target.id); }}, true); \
+                 {script}; return [log.join(), String(answer), document.activeElement.id].join(' '); }})()"
+            ),
+        );
+        if got != *want {
+            differ.push(format!("{html}\n  {script}\n    got    {got}\n    Chrome {want}"));
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
+/// The time to read a control grows with its text, not with the square of it (which takes most of a minute here).
+#[test]
+fn a_very_long_text_is_read_once() {
+    let n = 100_000;
+    let mut slow = Vec::new();
+    let (spaces, ones, ts) = (" ".repeat(n), "1".repeat(n), "T".repeat(n));
+    for (html, text) in [
+        ("<input type=email>", format!("a{spaces}a")),
+        ("<input type=number>", format!("{ones}x")),
+        ("<input type=number min=MIN>", "0".into()),
+        ("<input type=datetime-local min='MIN\nx'>", "2020-01-01T00:00".into()),
+    ] {
+        let min = if html.contains("number") { &ones } else { &ts };
+        let b = bound(&html.replace("MIN", min));
+        b.evaluate(&format!("var el = document.querySelector('input'); el.value = '{text}'")).unwrap();
+        let from = std::time::Instant::now();
+        b.evaluate("el.validationMessage").unwrap();
+        if from.elapsed().as_secs() >= 10 {
+            slow.push(format!("{html}: {:?}", from.elapsed()));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:?}");
 }

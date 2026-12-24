@@ -221,3 +221,53 @@ fn a_check_that_does_not_end_is_stopped_and_the_bubble_goes() {
         assert_eq!(engine.execute_script(id, "String(1 + 1)").unwrap(), "String(\"2\")", "{script}");
     }
 }
+
+/// The field shows what was typed; script and the form have the domain in ASCII, as in Chrome 148.
+#[test]
+fn a_typed_address_with_a_non_ascii_domain_submits_in_ascii() {
+    let html = "<!DOCTYPE html><body><form id=\"f\" action=\"http://x.test/go\"><input id=\"a\" name=\"a\" type=\"email\"></form></body>";
+    let Some((mut engine, id)) = page(html) else { return };
+    engine.execute_script(id, "a.focus()").unwrap();
+    for key in "me@exämple.de".chars() {
+        engine.handle_text_key(id, 0, &key.to_string(), false, false, false);
+    }
+    assert_eq!(engine.execute_script(id, "a.value + ' ' + f.reportValidity()").unwrap(), "String(\"me@xn--exmple-cua.de true\")");
+    assert_eq!(shown(&engine, id), "");
+    let document = engine.views[&id].document.clone().unwrap();
+    let field = document.get_element_by_id("a").unwrap().id.raw();
+    assert_eq!(engine.views[&id].lay.edit_states.borrow()[&field].value(), "me@exämple.de");
+    engine.views.get_mut(&id).unwrap().url = Some(Url::parse("http://x.test/").unwrap());
+    let sent = engine.form_submission(id, &document.get_element_by_id("f").unwrap(), None).expect("a submission");
+    assert_eq!(sent.url, "http://x.test/go?a=me%40xn--exmple-cua.de");
+}
+
+/// At a control in a fixed box, the bubble is held to the window with it.
+#[test]
+fn it_stays_at_a_control_in_a_fixed_box_when_the_page_scrolls() {
+    use rustkit_layout::DisplayCommand as C;
+    let html = r#"<!DOCTYPE html><body style="margin:0;height:3000px"><input id="p" required style="position:absolute;left:10px;top:700px">
+<div style="position:fixed;left:100px;top:200px"><input id="a" required style="position:absolute;left:0;top:0;width:150px;height:20px;margin:0"></div></body>"#;
+    let Some((mut engine, id)) = page(html) else { return };
+    // The bubble's white box, and whether the page's scroll moves it.
+    let place = |engine: &Engine| {
+        let view = &engine.views[&id];
+        let list = view.display_list.clone().unwrap();
+        let from = list.commands.len() - view.lay.select_popup_painted.get();
+        let bubble = &list.commands[from..];
+        let rect = bubble.iter().find_map(|c| match c {
+            C::RoundedRect { color, rect, .. } if *color == rustkit_css::Color::WHITE => Some((rect.x, rect.y)),
+            _ => None,
+        });
+        let held = matches!(bubble.first(), Some(C::PushViewportFixed)) && matches!(bubble.last(), Some(C::PopViewportFixed));
+        (rect.expect("a bubble"), held)
+    };
+    engine.execute_script(id, "a.reportValidity()").unwrap();
+    let (at, held) = place(&engine);
+    assert!(held && at.1 == 228.0, "{at:?} {held}");
+    engine.scroll_view(id, 0.0, 300.0).unwrap();
+    assert_eq!(engine.views[&id].scroll_offset.1, 300.0);
+    engine.relayout(id).unwrap();
+    assert_eq!(place(&engine), (at, true));
+    engine.execute_script(id, "p.reportValidity()").unwrap();
+    assert!(!place(&engine).1, "a control in the page moves with it");
+}
