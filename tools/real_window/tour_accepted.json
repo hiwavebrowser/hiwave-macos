@@ -1,0 +1,635 @@
+{
+ "apple/bottom": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 7.3,
+   "faint": 0.0,
+   "missing": 9.1,
+   "moved": 90.0,
+   "resized": 1.3
+  },
+  "dead": false,
+  "owner": "CSS worker (#2253)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "footer: Site Map on a second line, dividers below the links (round(), #2253)"
+ },
+ "apple/hover": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 19.0,
+   "faint": 0.0,
+   "missing": 89.2,
+   "moved": 37.5,
+   "resized": 100.0
+  },
+  "dead": false,
+  "owner": "CSS worker, after #2185",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "the Mac menu opens empty, its text cut off at the left"
+ },
+ "apple/rest": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 8.8,
+   "faint": 0.0,
+   "missing": 61.9,
+   "moved": 33.3,
+   "resized": 33.3
+  },
+  "dead": false,
+  "owner": "no owner yet, in the follow-ups; text worker (edges)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "a picture the recording lacks shows no description; the menu's letters have rough edges"
+ },
+ "apple/wheel": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 7.8,
+   "faint": 0.0,
+   "missing": 55.3,
+   "moved": 19.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "owner": "no owner yet, in the follow-ups; text worker (edges)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "a picture the recording lacks shows no description; the menu's letters have rough edges"
+ },
+ "feed/bottom": {
+  "accepted": {
+   "colour": 66.7,
+   "empty": 0.0,
+   "faint": 72.7,
+   "missing": 32.7,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "owner": "CSS worker (#2239)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "html's dark background is painted white where body has none (#2239)"
+ },
+ "feed/rest": {
+  "accepted": {
+   "colour": 72.2,
+   "empty": 0.0,
+   "faint": 81.1,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "owner": "CSS worker (#2239)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "html's dark background is painted white where body has none (#2239)"
+ },
+ "feed/top": {
+  "accepted": {
+   "colour": 72.2,
+   "empty": 0.0,
+   "faint": 81.1,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "owner": "CSS worker (#2239)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "html's dark background is painted white where body has none (#2239)"
+ },
+ "feed/wheel": {
+  "accepted": {
+   "colour": 69.4,
+   "empty": 0.0,
+   "faint": 81.2,
+   "missing": 2.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "owner": "CSS worker (#2239)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "html's dark background is painted white where body has none (#2239)"
+ },
+ "github/bottom": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 4.7,
+   "faint": 13.3,
+   "missing": 1.3,
+   "moved": 82.7,
+   "resized": 7.7
+  },
+  "dead": false,
+  "owner": "text worker (weight)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "text is too thin, and the footer's lines sit closer"
+ },
+ "github/closed": {
+  "accepted": {
+   "colour": 0.2,
+   "empty": 15.9,
+   "faint": 57.1,
+   "missing": 72.0,
+   "moved": 71.4,
+   "resized": 0.0
+  },
+  "dead": true,
+  "owner": "GitHub worker (empty top, load time); text worker (weight)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "the top of the page (headline, email box) is not drawn; text is too thin; no menu to close"
+ },
+ "github/menu": {
+  "accepted": {
+   "colour": 0.8,
+   "empty": 29.8,
+   "faint": 57.1,
+   "missing": 87.5,
+   "moved": 71.4,
+   "resized": 0.0
+  },
+  "dead": true,
+  "owner": "GitHub worker (empty top, load time); text worker (weight)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "the top of the page (headline, email box) is not drawn; text is too thin; Products opens no menu"
+ },
+ "github/rest": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 15.9,
+   "faint": 57.1,
+   "missing": 72.0,
+   "moved": 71.4,
+   "resized": 33.3
+  },
+  "dead": false,
+  "owner": "GitHub worker (empty top, load time); text worker (weight)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "the top of the page (headline, email box) is not drawn; text is too thin"
+ },
+ "github/wheel": {
+  "accepted": {
+   "colour": 1.4,
+   "empty": 16.3,
+   "faint": 0.0,
+   "missing": 95.5,
+   "moved": 100.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "owner": "layout worker (cards); text worker (weight)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "the activity cards wrap and are twice as tall, so all below is lower; text is too thin"
+ },
+ "google/rest": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 4.1,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 15.4,
+   "resized": 20.0
+  },
+  "dead": false,
+  "owner": "layout worker",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "the apps icon touches Sign in"
+ },
+ "google/typed": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 4.1,
+   "faint": 0.0,
+   "missing": 3.7,
+   "moved": 7.7,
+   "resized": 0.0
+  },
+  "dead": true,
+  "owner": "forms worker; layout worker (apps icon)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "typing on arrival shows nothing: autofocus"
+ },
+ "mail/menu": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 2.5,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "mail/message": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 2.9,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "mail/rest": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 2.9,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "mail/search": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 2.5,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "mail/typed": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 2.5,
+   "faint": 0.0,
+   "missing": 0.5,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "map/drag": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 0.6,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "map/resize": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 0.6,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "map/rest": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 0.8,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "map/wheel": {
+  "accepted": {
+   "colour": 0.0,
+   "empty": 0.6,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "dead": false,
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  }
+ },
+ "wikipedia/bottom": {
+  "accepted": {
+   "colour": 2.9,
+   "empty": 17.8,
+   "faint": 0.0,
+   "missing": 85.0,
+   "moved": 100.0,
+   "resized": 27.3
+  },
+  "dead": false,
+  "owner": "article pictures worker; layout worker (#2240, #2241, caption-side)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "#2240 the search box's placeholder lies over its icon; #2241 references run past their column; article pictures not drawn; captions above the picture; footer badges drawn small"
+ },
+ "wikipedia/rest": {
+  "accepted": {
+   "colour": 1.4,
+   "empty": 4.7,
+   "faint": 0.0,
+   "missing": 20.4,
+   "moved": 34.6,
+   "resized": 16.1
+  },
+  "dead": false,
+  "owner": "article pictures worker; layout worker (#2240, #2241, caption-side)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 2.3,
+   "resized": 0.0
+  },
+  "why": "#2240 the search box's placeholder lies over its icon; #2241 references run past their column; article pictures not drawn; captions above the picture"
+ },
+ "wikipedia/select": {
+  "accepted": {
+   "colour": 2.2,
+   "empty": 4.7,
+   "faint": 0.0,
+   "missing": 21.0,
+   "moved": 35.6,
+   "resized": 10.7
+  },
+  "dead": false,
+  "owner": "article pictures worker; layout worker (#2240, #2241, caption-side)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "#2240 the search box's placeholder lies over its icon; #2241 references run past their column; article pictures not drawn; captions above the picture"
+ },
+ "wikipedia/top": {
+  "accepted": {
+   "colour": 1.4,
+   "empty": 4.7,
+   "faint": 0.0,
+   "missing": 20.4,
+   "moved": 33.8,
+   "resized": 16.7
+  },
+  "dead": false,
+  "owner": "article pictures worker; layout worker (#2240, #2241, caption-side)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.7,
+   "resized": 0.0
+  },
+  "why": "#2240 the search box's placeholder lies over its icon; #2241 references run past their column; article pictures not drawn; captions above the picture"
+ },
+ "wikipedia/unzoom": {
+  "accepted": {
+   "colour": 1.4,
+   "empty": 4.7,
+   "faint": 0.0,
+   "missing": 20.4,
+   "moved": 34.6,
+   "resized": 19.4
+  },
+  "dead": true,
+  "owner": "article pictures worker; layout worker (#2240, #2241, caption-side); zoom worker",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 2.3,
+   "resized": 3.3
+  },
+  "why": "#2240 the search box's placeholder lies over its icon; #2241 references run past their column; article pictures not drawn; captions above the picture; nothing to zoom back from"
+ },
+ "wikipedia/wheel": {
+  "accepted": {
+   "colour": 0.4,
+   "empty": 4.5,
+   "faint": 0.0,
+   "missing": 37.3,
+   "moved": 83.5,
+   "resized": 0.0
+  },
+  "dead": false,
+  "owner": "article pictures worker; layout worker (#2240, #2241, caption-side)",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "#2240 the search box's placeholder lies over its icon; #2241 references run past their column; article pictures not drawn; captions above the picture"
+ },
+ "wikipedia/zoom": {
+  "accepted": {
+   "colour": 0.6,
+   "empty": 19.8,
+   "faint": 0.0,
+   "missing": 85.7,
+   "moved": 94.1,
+   "resized": 0.0
+  },
+  "dead": true,
+  "owner": "zoom worker",
+  "spread": {
+   "colour": 0.0,
+   "empty": 0.0,
+   "faint": 0.0,
+   "missing": 0.0,
+   "moved": 0.0,
+   "resized": 0.0
+  },
+  "why": "Cmd+plus does not zoom"
+ }
+}
