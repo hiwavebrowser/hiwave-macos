@@ -211,7 +211,7 @@ fn the_tree_is_never_deeper_than_the_open_elements_it_nests() {
     let wrong: Vec<_> = SHAPES
         .iter()
         .map(|(name, shape)| (*name, work(&shape(3_000)).1.depth()))
-        .filter(|(_, depth)| *depth > 512)
+        .filter(|(_, depth)| *depth > 513)
         .collect();
     assert!(wrong.is_empty(), "{wrong:?}");
 }

@@ -122,7 +122,8 @@ fn markup_whose_ends_are_out_of_order_is_laid_out_painted_and_dropped() {
         let started = Instant::now();
         let answer = in_a_child(name);
         eprintln!("DEEP_MARKUP {name}: {answer} ({} ms)", started.elapsed().as_millis());
-        let depth: usize = answer.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let depth: String = answer.chars().filter(char::is_ascii_digit).collect();
+        let depth: usize = depth.parse().unwrap_or(0);
         if !answer.contains(" true true") || !(400..=511).contains(&depth) {
             wrong.push(format!("{name}: {answer}"));
         }
