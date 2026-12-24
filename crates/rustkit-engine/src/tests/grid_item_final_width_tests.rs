@@ -16,12 +16,9 @@ use super::*;
 const PAGE: &str = include_str!("../../../../docs/diagnostics/2026-11-12/grid_item_final_width.html");
 const CHROME: &str = include_str!("../../../../docs/diagnostics/2026-11-12/grid_item_final_width_cft148.txt");
 
-/// Boxes still off for a reason outside this row: two `auto` columns share
-/// the free space equally from the items' MIN-content (100 for two 100px
-/// floats), where Chrome first grows each to its max-content (200) and then
-/// stretches (296 / 104; here 246 / 154). Track sizing, its own row (GR4).
-/// They must still DIFFER; one that starts matching comes off the list.
-const KNOWN: &[&str] = &["t_auto_a", "t_auto_b"];
+/// Boxes still off for a reason outside this row: none. A box listed here
+/// must still DIFFER; one that starts matching comes off the list.
+const KNOWN: &[&str] = &[];
 
 #[test]
 fn grid_items_lay_out_children_at_their_final_width() {
