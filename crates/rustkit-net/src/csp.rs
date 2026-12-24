@@ -438,8 +438,9 @@ impl Source {
             Some(_) => return None,
             None => (authority, Port::Default),
         };
+        // One dot may end the name; it is then another host than the name without it.
         let is_name = |name: &str| {
-            name.split('.').all(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+            name.strip_suffix('.').unwrap_or(name).split('.').all(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
         };
         let host = match host.strip_prefix('*') {
             Some("") => Host::Any,
