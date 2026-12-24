@@ -209,7 +209,7 @@ impl Csp {
         // An ancestor is matched as its origin, whose path is "/".
         let origin = |url: &Url| url.join("/").unwrap_or_else(|_| url.clone());
         Some(lists.all(|list| {
-            ancestors.iter().all(|a| a.as_ref().is_some_and(|url| list.names(&origin(url), false, &self.page)))
+            ancestors.iter().all(|a| a.as_ref().is_some_and(|url| list.names(&origin(url), false, &self.page, Ports::Paired)))
         }))
     }
 
@@ -307,15 +307,16 @@ impl SourceList {
                 return !element.parser_inserted;
             }
         }
-        self.names(url, redirected, page)
+        let ports = if directive == FetchDirective::Frame { Ports::Paired } else { Ports::Loose };
+        self.names(url, redirected, page, ports)
     }
 
     /// Whether `*`, `'self'` or a scheme or host of the list matches `url`.
-    fn names(&self, url: &Url, redirected: bool, page: &Url) -> bool {
+    fn names(&self, url: &Url, redirected: bool, page: &Url, ports: Ports) -> bool {
         if self.any && (matches!(url.scheme(), "http" | "https" | "ws" | "wss") || url.scheme() == page.scheme()) {
             return true;
         }
-        (self.own_origin && is_own_origin(page, url)) || self.sources.iter().any(|s| s.matches(url, redirected, page))
+        (self.own_origin && is_own_origin(page, url, ports)) || self.sources.iter().any(|s| s.matches(url, redirected, page, ports))
     }
 
     /// Every hash of an `integrity` attribute is in the list, and it has one.
@@ -343,8 +344,18 @@ fn hash_source(word: &str) -> Option<String> {
         .then(|| format!("{algorithm}-{}", digest.replace('-', "+").replace('_', "/")))
 }
 
+/// Which ports of a secure address an http source covers. Chrome checks navigations and subresources apart, and
+/// the two differ (docs/diagnostics/2026-12-23/csp_ports_cft148.json).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ports {
+    /// Subresources: port 443 of http covers https too, and `'self'` its secure form on the same port.
+    Loose,
+    /// `frame-src`, `form-action`, `frame-ancestors`: the scheme and the port are upgraded together or not at all.
+    Paired,
+}
+
 /// `'self'`: the page's own origin, its secure form on the default ports, and its sockets.
-fn is_own_origin(page: &Url, url: &Url) -> bool {
+fn is_own_origin(page: &Url, url: &Url, ports: Ports) -> bool {
     if page.host().is_none() || page.host() != url.host() {
         return false;
     }
@@ -355,7 +366,8 @@ fn is_own_origin(page: &Url, url: &Url) -> bool {
     };
     let (own, asked) = (page.port_or_known_default(), url.port_or_known_default());
     let secured = page.scheme() == "http" && matches!(url.scheme(), "https" | "wss");
-    scheme && (own == asked || (secured && own == Some(80) && asked == Some(443)))
+    let same_port = own == asked && !(secured && ports == Ports::Paired);
+    scheme && (same_port || (secured && own == Some(80) && asked == Some(443)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -439,7 +451,7 @@ impl Source {
         Some(Source::Host { scheme, host, port, path })
     }
 
-    fn matches(&self, url: &Url, redirected: bool, page: &Url) -> bool {
+    fn matches(&self, url: &Url, redirected: bool, page: &Url, ports: Ports) -> bool {
         let (scheme, host, port, path) = match self {
             Source::Scheme(scheme) => return scheme_covers(scheme, url.scheme()),
             Source::Host { scheme, host, port, path } => (scheme.as_deref().unwrap_or(page.scheme()), host, port, path),
@@ -455,7 +467,7 @@ impl Source {
         let port_ok = match port {
             Port::Any => true,
             // The secure form of a source is at the secure form of its port.
-            Port::Number(n) if upgraded => matches!(n, 80 | 443) && asked == Some(443),
+            Port::Number(n) if upgraded => (*n == 80 || (*n == 443 && ports == Ports::Loose)) && asked == Some(443),
             Port::Number(n) => asked == Some(*n),
             Port::Default => asked == Some(if matches!(url.scheme(), "https" | "wss") { 443 } else { 80 }),
         };

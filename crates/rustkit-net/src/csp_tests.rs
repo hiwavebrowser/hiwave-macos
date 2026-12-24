@@ -59,6 +59,39 @@ fn every_source_matches_the_urls_chrome_matches() {
     report(wrong, rows.len() * urls.len());
 }
 
+/// `frame-src` and `form-action` upgrade a scheme and a port together; `connect-src` does not need to.
+#[test]
+fn navigations_match_ports_as_chrome_does() {
+    let file: Value = serde_json::from_str(include_str!("../../../docs/diagnostics/2026-12-23/csp_ports_cft148.json")).unwrap();
+    assert_eq!(file["chrome"], "148.0.7778.216");
+    let (urls, rows) = (file["urls"].as_array().unwrap(), file["rows"].as_array().unwrap());
+    let ours = |page: &str, name: &str, sources: &str, url: &str, redirected| {
+        let policy = csp(page, &[("content-security-policy", &format!("{name} {sources}"))]);
+        match name {
+            "connect-src" => allows(&policy, FetchDirective::Connect, url, redirected, &ElementFetch::default()),
+            "frame-src" => allows(&policy, FetchDirective::Frame, url, redirected, &ElementFetch::default()),
+            _ => policy.policies()[0].list(&[name]).unwrap().names(&u(url), redirected, &u(page), Ports::Paired),
+        }
+    };
+    let mut wrong = Vec::new();
+    for row in rows {
+        let (name, page, source) = (text(&row[0]), text(&row[1]), text(&row[2]));
+        for (url, chrome) in urls.iter().map(text).zip(text(&row[3]).chars()) {
+            if ours(page, name, source, url, false) != (chrome == '1') {
+                wrong.push(format!("{page} {name} {source}: {url}: Chrome {chrome}"));
+            }
+        }
+    }
+    for row in file["redirects"].as_array().unwrap() {
+        let (name, source) = (text(&row[0]), text(&row[1]));
+        if ours("http://page.test/", name, source, "https://a.test/x", true) == (row[2] == true) {
+            wrong.push(format!("{name} {source}: redirected to https://a.test/x: Chrome refuses: {}", row[2]));
+        }
+    }
+    assert_eq!(rows.len(), 276);
+    report(wrong, rows.len() * urls.len());
+}
+
 #[test]
 fn a_redirects_target_is_matched_without_its_path() {
     let rows = recorded("redirects");
