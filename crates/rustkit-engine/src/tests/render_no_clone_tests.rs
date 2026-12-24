@@ -141,7 +141,7 @@ fn fixed_sticky_images_and_iframes_draw_the_same_under_scroll() {
     for (i, offset) in [(0.0, 0.0), (0.0, 30.0), (0.0, 95.0), (0.0, 1234.5), (17.0, 400.0)].into_iter().enumerate() {
         let tag = format!("mix{i}");
         // The renderer draws a scrolled page at the nearest whole pixel, as Chrome does.
-        let whole = (offset.0.round(), offset.1.round());
+        let whole = (f32::round(offset.0), f32::round(offset.1));
         let copied = capture(&mut engine, view, whole, true, &tag);
         let drawn = capture(&mut engine, view, offset, false, &tag);
         assert!(drawn == copied, "at {offset:?} the offset draws what the copied list drew");
