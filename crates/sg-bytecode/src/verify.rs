@@ -1,7 +1,21 @@
 //! What the interpreter and the later tiers may assume about code, checked once before it runs.
-use crate::func::{Const, Function};
+//!
+//! Checked here, for a function and every function in it:
+//! - every register an instruction names is in the frame, a call's window included;
+//! - every constant, name, nested function and feedback slot is in its table, and a name is a string;
+//! - every jump lands on an instruction, only `Loop` goes backwards, and the last instruction does not continue;
+//! - every handler's range is not empty, its target is after it, and two ranges are apart or nested with the
+//!   inner one first, so `Function::handler` finds the innermost one;
+//! - positions are in the order of the code and inside it.
+//!
+//! Not checked, because only the running program knows: how many environments are open (`Depth`), how many slots
+//! one has (`Slot`), and whether the register an instruction takes as an environment holds one (`LoadEnv`,
+//! `StoreEnv`, `Closure`, `NewEnv`, `CopyEnv`). Whatever runs the code checks those each time, in every tier.
+use crate::func::{Const, Function, Handler};
 use crate::op::{Op, Operand};
 use crate::NEAR;
+use std::cmp::Reverse;
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -17,19 +31,37 @@ pub enum Fault {
     Name,
     Function,
     Feedback,
-    /// An empty range, or a target that is not after it in the code.
+    /// An empty range, a target that is not after it in the code, or two ranges that overlap without the one
+    /// listed first being inside the other.
     Handler,
+    /// Positions out of the code's order, or after its end.
+    Position,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifyError {
-    /// The instruction, or the handler for `Fault::Handler`.
+    /// The instruction, or the handler for `Fault::Handler` (the later of two that do not nest), or the position
+    /// for `Fault::Position`. Which function it is in is not said.
     pub at: usize,
     pub fault: Fault,
 }
 
 /// Checks `f` and every function in it.
 pub fn verify(f: &Function) -> Result<(), VerifyError> {
+    // A list and not recursion, because functions nest as deep as the source does. A function that several hold is
+    // checked once.
+    let mut todo = vec![f];
+    let mut seen = HashSet::new();
+    while let Some(f) = todo.pop() {
+        if seen.insert(f as *const Function) {
+            verify_one(f)?;
+            todo.extend(f.functions.iter().rev().map(|inner| &**inner));
+        }
+    }
+    Ok(())
+}
+
+fn verify_one(f: &Function) -> Result<(), VerifyError> {
     let shape = |ok: bool| if ok { Ok(()) } else { Err(VerifyError { at: 0, fault: Fault::Shape }) };
     shape(usize::from(f.near) <= NEAR && usize::from(f.params) + 2 + usize::from(f.flags.arguments) + usize::from(f.flags.new_target) <= usize::from(f.near))?;
     shape(f.flags.arguments || !f.flags.mapped)?;
@@ -48,7 +80,44 @@ pub fn verify(f: &Function) -> Result<(), VerifyError> {
             return Err(VerifyError { at, fault: Fault::Handler });
         }
     }
-    f.functions.iter().try_for_each(|f| verify(f))
+    if let Err(at) = nested(&f.handlers) {
+        return Err(VerifyError { at, fault: Fault::Handler });
+    }
+    let mut after = 0;
+    for (at, p) in f.positions.iter().enumerate() {
+        // `Function::position` searches them, so they are sorted, one to an instruction.
+        if u64::from(p.pc) < after || p.pc as usize >= f.code.len() {
+            return Err(VerifyError { at, fault: Fault::Position });
+        }
+        after = u64::from(p.pc) + 1;
+    }
+    Ok(())
+}
+
+/// Whether every two ranges are apart or the one listed first is inside the other and not the same range; if not,
+/// the later of two that are neither. `Function::handler` takes the first range that holds the instruction: with this, that is
+/// the innermost one and no handler is hidden by another.
+fn nested(handlers: &[Handler]) -> Result<(), usize> {
+    let mut order: Vec<usize> = (0..handlers.len()).collect();
+    // By where they start, the longer first: a range comes after every range it is inside.
+    order.sort_by_key(|&i| (handlers[i].start, Reverse(handlers[i].end)));
+    // The ranges that hold the one being looked at, the outermost first.
+    let mut open: Vec<usize> = Vec::new();
+    for i in order {
+        let h = handlers[i];
+        while open.last().is_some_and(|&o| handlers[o].end <= h.start) {
+            open.pop();
+        }
+        if let Some(&o) = open.last() {
+            // It starts inside `outer`, so it has to end there and be listed first. Of two that are the same range the
+            // sort keeps the first one first, so the second is refused here as listed after its outer range.
+            if h.end > handlers[o].end || i > o {
+                return Err(i.max(o));
+            }
+        }
+        open.push(i);
+    }
+    Ok(())
 }
 
 fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {

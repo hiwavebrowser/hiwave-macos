@@ -174,7 +174,9 @@ fn parse_string(mut s: &str) -> Option<Vec<u16>> {
     let mut out = Vec::new();
     while let Some(c) = s.chars().next() {
         if let Some(rest) = s.strip_prefix("\\u") {
-            out.push(u16::from_str_radix(rest.get(..4)?, 16).ok()?);
+            // `from_str_radix` alone would take a sign for a digit.
+            let digits = rest.get(..4).filter(|d| d.bytes().all(|b| b.is_ascii_hexdigit()))?;
+            out.push(u16::from_str_radix(digits, 16).ok()?);
             s = &rest[4..];
         } else {
             out.push(u16::try_from(u32::from(c)).ok()?);

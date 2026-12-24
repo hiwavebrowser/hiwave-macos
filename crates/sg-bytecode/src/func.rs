@@ -12,7 +12,8 @@ pub enum Const {
 }
 
 /// A protected range. When something throws at `start <= pc < end`, the exception goes to register `value` and
-/// control to `target`. Inner ranges come first.
+/// control to `target`. Two ranges are apart, or one is inside the other and comes first in the list; `verify`
+/// refuses anything else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Handler {
     pub start: u32,
@@ -21,7 +22,7 @@ pub struct Handler {
     pub value: u8,
 }
 
-/// Where the instructions from `pc` on came from.
+/// Where the instructions from `pc` on came from. They are listed in the order of the code, one to an instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
     pub pc: u32,
@@ -88,7 +89,7 @@ impl Function {
         after.checked_sub(1).map(|i| self.positions[i])
     }
 
-    /// The handler that takes an exception thrown at `pc`.
+    /// The handler that takes an exception thrown at `pc`: the innermost, which in verified code is the first.
     pub fn handler(&self, pc: usize) -> Option<Handler> {
         self.handlers.iter().copied().find(|h| (h.start as usize..h.end as usize).contains(&pc))
     }

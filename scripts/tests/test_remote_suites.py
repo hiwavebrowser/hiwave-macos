@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""scripts/ci/remote_suites.py must never report a pass that this run did not deliver.
+
+GitHub is faked: `gh` answers from a table and the artifact download writes the logs a test gives it.
+Pure Python standard library only (script-guards CI lane). Run: python3 scripts/tests/test_remote_suites.py
+"""
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+import remote_suites as rs  # noqa: E402
+
+HEAD, RED, OTHER = "a" * 40, "b" * 40, "c" * 40
+RUN = "777"
+
+
+def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux", filters="", ran=("t",)):
+    """A job's log; each commit is (sha, failing test names)."""
+    out = ["##RS run %s job %s" % (run, job), "##RS os %s crate %s" % (system, crate), "##RS filter " + filters]
+    for sha, failing in commits:
+        out += ["##RS commit %s seed none" % sha, "##RS build rc=0 s=1",
+                "     Running unittests src/lib.rs (target/debug/deps/x-1)"]
+        out += ["test %s ... FAILED" % n for n in failing] + ["test %s ... ok" % n for n in ran if n not in failing]
+        out += ["", "failures:", ""] + ["---- %s stdout ----\nboom\n" % n for n in failing] + ["failures:"] if failing else []
+        out += ["test result: x. %d passed; %d failed; 0 ignored; 0 measured" % (3, len(failing)),
+                "##RS test rc=%d s=1" % (101 if failing else 0)]
+    return "\n".join(out) + "\n"
+
+
+class RemoteSuites(unittest.TestCase):
+    def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), audits=((),), titles=(), started=0):
+        title, audits = [], list(audits)
+        self.dispatched, self.cancelled, self.slept = [], [], []
+        if "--attach" not in argv and "--mac-reason" not in argv:
+            argv = [*argv, "--mac-reason", "test"]
+
+        def gh(*a, **_):
+            text = " ".join(a)
+            if a[:2] == ("run", "download"):
+                return download(a)
+            if a[:2] == ("workflow", "run"):
+                f = dict(x.split("=", 1) for x in a if "=" in x)
+                self.dispatched.append(f)
+                title.append("remote-suites %s sha=%s red=%s" % (f["tag"], f["sha"], f["red"]))
+                return ""
+            if a[:2] == ("run", "cancel"):
+                self.cancelled.append(a[2])
+                return ""
+            if a[:2] == ("run", "list") and "-s" in a:
+                now = titles(len(self.slept)) if callable(titles) else titles
+                return "\n".join(json.dumps(t) for t in now)
+            if a[:2] == ("run", "list"):
+                return RUN
+            if "baseline-audit.yml/runs?status=queued" in text:
+                now = time.time()
+                return "\n".join(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60 * m))
+                                 for m in (audits.pop(0) if len(audits) > 1 else audits[0]))
+            self.assertNotIn("actions/runs?status=queued", text, "that counts runs that only wait for a Mac")
+            if "branches-where-head" in text:
+                return "b\n"
+            if "/jobs" in text and "|length" in text:
+                return str(started)
+            if "/jobs" in text:
+                return "\n".join(json.dumps([j, "completed", conclusion]) for j in jobs)
+            if "/caches" in text:
+                return ""
+            if "display_title" in text:
+                return title[0] if title else "remote-suites x sha=%s red=" % HEAD
+            if "/commits/" in text:
+                return RED if text.endswith("red-rev --jq .sha") else HEAD
+            return "completed"
+
+        def download(cmd):
+            for job, body in logs.items():
+                d = Path(cmd[cmd.index("-D") + 1]) / "log-linux-0"
+                d.mkdir(parents=True, exist_ok=True)
+                (d / (job + ".txt")).write_text(body)
+            return ""
+
+        out = io.StringIO()
+        folder = tempfile.TemporaryDirectory()  # the logs would otherwise stay in the system's temp folder
+        self.addCleanup(folder.cleanup)
+        if "--out" not in argv:
+            argv = [*argv, "--out", folder.name]
+        with mock.patch.object(rs, "gh", gh), mock.patch.object(rs.time, "sleep", self.slept.append), \
+                mock.patch.object(sys, "argv", ["remote_suites.py", *argv]), contextlib.redirect_stdout(out):
+            code = rs.main()
+        return code, out.getvalue()
+
+    def test_a_green_suite_passes(self):
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))})
+        self.assertEqual(code, 0, text)
+
+    def test_a_reused_out_folder_never_answers_for_a_lost_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_main(["b", "rustkit-css", "--out", d], {"rustkit-css": log((HEAD, []))})[0], 0)
+            code, text = self.run_main(["b", "rustkit-css", "--out", d], {}, conclusion="cancelled")
+        self.assertEqual(code, 2, text)
+        self.assertNotIn("green", text)
+
+    def test_a_log_of_another_run_job_or_commit_is_not_a_result(self):
+        for what, body in (("commit", log((OTHER, []))), ("run", log((HEAD, []), run="666")),
+                           ("job", log((HEAD, []), job="rustkit-dom")), ("empty", ""),
+                           ("unnamed", log((HEAD, [])).split("\n", 1)[1])):
+            code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": body})
+            self.assertEqual(code, 2, (what, text))
+            self.assertNotIn("green", text, what)
+
+    def test_attach_checks_the_run_and_its_commit(self):
+        self.assertEqual(self.run_main(["--attach", RUN], {"rustkit-css": log((HEAD, []))})[0], 0)
+        self.assertEqual(self.run_main(["--attach", RUN], {"rustkit-css": log((OTHER, []))})[0], 2)
+
+    def test_not_waiting_is_not_a_pass(self):
+        code, _ = self.run_main(["b", "rustkit-css", "--no-wait"], {})
+        self.assertEqual(code, 3)
+
+    def test_a_used_up_api_quota_is_waited_out(self):
+        slept, calls = [], []
+
+        def run(cmd, **_):
+            calls.append(cmd)
+            if cmd[2] == "rate_limit":
+                return subprocess.CompletedProcess(cmd, 0, "1000\n", "")
+            limited = sum(c[2] != "rate_limit" for c in calls) <= 8  # more often than any retry count
+            return subprocess.CompletedProcess(cmd, int(limited), "" if limited else "ok",
+                                               "gh: API rate limit exceeded for user (HTTP 403)" if limited else "")
+
+        with mock.patch.object(rs.subprocess, "run", run), mock.patch.object(rs.time, "sleep", slept.append), \
+                mock.patch.object(rs.time, "time", lambda: 400.0), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(rs.gh("api", "x"), "ok")
+        self.assertEqual(len(slept), 8)
+        self.assertTrue(all(600 < s <= 1000 for s in slept), slept)
+
+    def test_other_errors_still_end_the_call(self):
+        def run(cmd, **_):
+            return subprocess.CompletedProcess(cmd, 1, "", "gh: Not Found (HTTP 404)")
+
+        with mock.patch.object(rs.subprocess, "run", run), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as e:
+                rs.gh("api", "x")
+        self.assertEqual(e.exception.code, 2)
+
+    def test_waiting_costs_one_call_per_poll_and_few_an_hour(self):
+        self.assertLessEqual(3600 / rs.POLL_S, 40)
+
+    def test_red_then_green(self):
+        argv, job = ["b", "--red", "red-rev", "rustkit-css:t"], "rustkit-css-t"
+        for commits, want in (([(RED, ["t"]), (HEAD, [])], 0), ([(RED, []), (HEAD, [])], 1),
+                              ([(RED, ["t"]), (HEAD, ["t"])], 1), ([(HEAD, [])], 2), ([(OTHER, ["t"]), (HEAD, [])], 2)):
+            code, text = self.run_main(argv, {job: log(*commits, job=job, filters="t")})
+            self.assertEqual(code, want, text)
+
+    def test_every_filter_of_a_suite_must_run_and_with_red_must_fail(self):
+        argv, job = ["b", "rustkit-css:t", "rustkit-css:u"], "rustkit-css-t+u"
+        for ran, want in ((("t", "u"), 0), (("t",), 2)):
+            code, text = self.run_main(argv, {job: log((HEAD, []), job=job, filters="t u", ran=ran)})
+            self.assertEqual(code, want, text)
+        for red, want in ((["t", "u"], 0), (["t"], 1)):
+            body = log((RED, red), (HEAD, []), job=job, filters="t u", ran=("t", "u"))
+            code, text = self.run_main([*argv, "--red", "red-rev"], {job: body})
+            self.assertEqual(code, want, text)
+
+    def test_a_requests_suites_share_one_job_a_system_and_a_full_engine_suite_has_its_own(self):
+        p = rs.plan(["rustkit-css", "rustkit-net", "rustkit-engine:a", "rustkit-engine:b::c", "rustkit-css",
+                     "rustkit-engine", "hiwave-app"])
+        self.assertEqual([[s["id"] for s in j["suites"]] for j in p["linux"]],
+                         [["rustkit-css", "rustkit-net", "rustkit-engine-a+b-c"], ["rustkit-engine"]])
+        self.assertEqual(p["linux"][0]["suites"][2]["filter"], "a b::c")
+        self.assertEqual([j["draws"] for j in p["linux"]], [True, True])
+        self.assertEqual([[s["id"] for s in j["suites"]] for j in p["mac"]], [["hiwave-app"]])
+        self.assertFalse(rs.plan(["rustkit-css"])["linux"][0]["draws"])
+
+    def test_a_suite_whose_log_is_missing_is_no_result(self):
+        code, text = self.run_main(["b", "rustkit-css", "rustkit-net"], {"rustkit-css": log((HEAD, []))})
+        self.assertEqual(code, 2, text)
+        self.assertIn("rustkit-net", text)
+        code, text = self.run_main(["--attach", RUN], {"rustkit-css": log((HEAD, []))}, jobs=("linux-0", "linux-1"))
+        self.assertEqual(code, 2, text)
+
+    def test_nothing_starts_while_the_runners_are_behind(self):
+        suites = [[n, "remote-suites c%d 01234567 k=ffffffff sha=%s red=" % (n, HEAD)] for n in range(11)]
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))},
+                                   audits=((9, 5, 1), (1,)), titles=lambda waits: suites if waits < 2 else suites[:10])
+        self.assertEqual((code, len(self.dispatched)), (0, 1), text)
+        self.assertIn("waiting to start: PR checks are waiting for an ubuntu runner (2 queued for over 3 min)", text)
+        self.assertIn("waiting to start: 11 suite runs wait for ubuntu (limit 10)", text)
+        self.assertGreaterEqual(sum(s >= rs.POLL_S for s in self.slept), 2)
+
+    def test_a_run_that_waits_for_a_mac_and_a_check_just_queued_hold_nothing_back(self):
+        mac = [[n, "remote-suites c%d 01234567 k=ffffffff mac: why sha=%s red=" % (n, HEAD)] for n in range(20)]
+        older = [[n, "remote-suites c%d 01234567 sha=%s red=" % (n, HEAD)] for n in range(20, 40)]  # no longer started
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, audits=((0, 1, 2),),
+                                   titles=mac + older)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("waiting", text)
+
+    def test_a_branch_has_at_most_two_queued_runs(self):
+        other = [[n, "remote-suites b 0123456%d k=ffffffff sha=%s red=" % (n, HEAD)] for n in (1, 2)]
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))},
+                                   titles=lambda waits: other if not waits else other[:1])
+        self.assertEqual((code, self.cancelled), (0, []), text)
+        self.assertIn("b has 2 runs queued", text)
+
+    def test_a_new_run_cancels_only_the_branchs_own_older_queued_run_of_the_same_suites(self):
+        self.run_main(["b", "rustkit-css", "--no-wait"], {})
+        key = self.dispatched[0]["tag"].split(" k=")[1]
+        t = "remote-suites %s 01234567 k=%s sha=" + OTHER + " red=%s"
+        titles = [[1, t % ("b", key, "")], [2, t % ("b", "ffffffff", "")], [3, t % ("c", key, "")],
+                  [4, t % ("b", key, RED)], [int(RUN), t % ("b", key, "")], [5, "remote-suites b 01234567"]]
+        for argv, started, want in ((["b"], 0, ["1"]), (["b"], 1, []), ([HEAD], 0, ["1"]),
+                                    (["develop"], 0, [])):
+            code, _ = self.run_main([*argv, "rustkit-css", "--no-wait"], {}, titles=titles, started=started)
+            self.assertEqual((code, self.cancelled), (3, want), (argv, started))
+
+    def test_a_suite_on_macos_needs_a_reason(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as e:
+            with mock.patch.object(sys, "argv", ["remote_suites.py", "b", "rustkit-css@mac"]):
+                rs.main()
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("--mac-reason", err.getvalue())
+
+    def test_only_the_listed_tests_are_set_aside_on_ubuntu(self):
+        for job in ("rustkit-layout", "rustkit-engine"):
+            known = sorted(t for t, always in rs.not_judged()[job].items() if always)[:2]
+            for failing, system, want in ((known, "Linux", 0), (known + ["mine"], "Linux", 1), (known, "macOS", 1)):
+                code, text = self.run_main(["b", job], {job: log((HEAD, failing), job=job, crate=job, system=system)})
+                self.assertEqual(code, want, text)
+            self.assertNotIn("LISTED BUT PASSED", text)
+        # Another crate's test of the same name is not excused.
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, known))})
+        self.assertEqual(code, 1, text)
+
+    def test_a_crash_beside_listed_failures_is_never_green(self):
+        # R2 on #2252. A listed failure excuses only a run where every test program reported its result.
+        job = "rustkit-layout"
+        listed = log((HEAD, sorted(rs.not_judged()[job])[:2]), job=job, crate=job)
+        self.assertEqual(self.run_main(["b", job], {job: listed})[0], 0)
+        end, second = "##RS test rc=101", "     Running tests/b.rs (target/debug/deps/b-1)\n"
+        for what, body in (
+                ("a second program that ends without a result", listed.replace(end, second + "running 3 tests\n" + end)),
+                ("cargo killed after the first program", listed.replace(end, "##RS test rc=137")),
+                ("a doctest that does not build", listed.replace(end, "   Doc-tests rustkit_layout\nerror: x\n" + end)),
+                ("a signal", listed.replace(end, second + "process didn't exit successfully: `b` (signal: 6)\n" + end)),
+                ("a failure nobody named", listed.replace("; 2 failed;", "; 3 failed;"))):
+            self.assertNotEqual(body, listed, what)
+            code, text = self.run_main(["b", job], {job: body})
+            self.assertEqual(code, 1, (what, text))
+
+    def test_a_filter_whose_tests_were_not_judged_is_no_result(self):
+        crate, test = "rustkit-layout", sorted(rs.not_judged()["rustkit-layout"])[0]
+        for filters, ran in ((test, ()), (test + " mine", ("mine",))):
+            argv = ["b", *("%s:%s" % (crate, f) for f in filters.split())]
+            job = rs.plan(argv[1:])["linux"][0]["suites"][0]["id"]
+            code, text = self.run_main(argv, {job: log((HEAD, [test]), job=job, crate=crate, filters=filters, ran=ran)})
+            self.assertEqual(code, 2, text)
+            self.assertIn("NO RESULT: no test ran, or none ubuntu can judge, for " + test, text)
+
+    def test_a_listed_test_that_passes_is_named_so_the_list_shrinks(self):
+        job, tests = "rustkit-layout", rs.not_judged()["rustkit-layout"]
+        steady, flaky = (next(t for t, always in tests.items() if always is want) for want in (True, False))
+        for system, named in (("Linux", True), ("macOS", False)):
+            code, text = self.run_main(["b", job], {job: log((HEAD, []), job=job, crate=job, system=system,
+                                                             ran=("t", steady, flaky))})
+            self.assertEqual(code, 0, text)
+            self.assertEqual("ubuntu_not_judged.txt: %s\n" % steady in text, named, text)
+
+    def test_the_list_is_well_formed(self):
+        lines = [line.split() for line in rs.NOT_JUDGED.read_text().splitlines() if line and not line.startswith("#")]
+        self.assertTrue(all(len(w) == 2 or (len(w) == 3 and w[2] == "sometimes") for w in lines), lines)
+        self.assertEqual(len({tuple(w[:2]) for w in lines}), len(lines), "a test is listed twice")
+
+
+if __name__ == "__main__":
+    unittest.main()
