@@ -194,7 +194,8 @@ fn conclude(id: DownloadId, job: DownloadJob, on_event: &OnDownloadEvent, outcom
 /// player asks for the ranges it needs, as Chrome's does, and a film is not read into memory first.
 ///
 /// The request runs on a thread of its own, because a file's connection outlives the page. Dropping this
-/// future ends it.
+/// future ends it. A panic there before the answer goes on here: the page that asked has failed, and is
+/// replaced as for a panic of its own (PAGE-RECOVERY).
 pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, plays: Plays) -> Fetched {
     let failed = |e: std::io::Error| Fetched::Response(Box::new(Err(e.into())));
     let (answer, answered) = oneshot::channel();
@@ -237,10 +238,17 @@ pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, plays
             let _ = answer.send(Fetched::Response(Box::new(response)));
         }
     });
-    if let Err(e) = spawned {
-        return failed(e);
-    }
-    let fetched = answered.await.unwrap_or_else(|_| failed(std::io::Error::other("the document's request ended")));
+    let thread = match spawned {
+        Ok(thread) => thread,
+        Err(e) => return failed(e),
+    };
+    let fetched = match answered.await {
+        Ok(fetched) => fetched,
+        Err(_) => match thread.join() {
+            Err(panic) => std::panic::resume_unwind(panic),
+            Ok(()) => failed(std::io::Error::other("the document's request ended")),
+        },
+    };
     // Answered: from here a file is stopped by its own signal.
     left.answered = true;
     fetched

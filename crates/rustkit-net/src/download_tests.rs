@@ -327,3 +327,20 @@ async fn media_the_page_plays_is_not_read_first() {
     assert!(response.bytes().await.unwrap().is_empty());
     assert!(matches!(fetch_document(loader(), Request::unprompted(start), nothing()).await, Fetched::File(_)));
 }
+
+/// The thread that asks is not the page's: without this the page would only see a load that failed, and
+/// nobody would replace it.
+#[tokio::test]
+#[should_panic(expected = "the filter broke")]
+async fn a_panic_in_the_request_reaches_the_page_that_asked() {
+    struct Breaks;
+    impl crate::InterceptHandler for Breaks {
+        fn intercept(&self, _: &Request) -> crate::InterceptAction {
+            panic!("the filter broke")
+        }
+    }
+    let mut interceptor = crate::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(Breaks));
+    let loader = ResourceLoader::with_interceptor(LoaderConfig::default(), Some(interceptor)).unwrap();
+    let _ = fetch_document(Arc::new(loader), Request::unprompted(Url::parse("http://page.test/").unwrap()), nothing()).await;
+}
