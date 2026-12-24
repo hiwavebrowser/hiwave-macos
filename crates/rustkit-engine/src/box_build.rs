@@ -2047,6 +2047,7 @@ impl layout_ctx::LayoutCtx {
         // `line-height`. They started from the initial values, so pseudo
         // text was always black 16px in the default face.
         let _border_style_declared = BorderStyleDeclaredScope::enter(pseudo);
+        let _css_wide = css_wide::CssWideScope::enter();
         let mut pseudo_style = ComputedStyle::new();
         // `display` is not inherited, but its initial value is `inline`, not
         // `Display`'s Rust default (Block). A pseudo with no `display` was an
@@ -2181,6 +2182,14 @@ impl layout_ctx::LayoutCtx {
         };
         // TX2, as for an element.
         pseudo_style.apply_fixed_font_default(parent);
+        // `line-height: unset` undeclares it, as `resolve_computed_values` does
+        // for an element: the parent's value comes back.
+        if let Some(parent) = parent {
+            if pseudo_style.line_height == rustkit_css::LineHeight::Normal && !pseudo_style.line_height_declared {
+                pseudo_style.line_height = parent.line_height;
+            }
+        }
+        style_cascade::absolutize_text_lengths(&mut pseudo_style);
 
         // As for an element: no style (or `none`) on a side, no width.
         zero_width_of_styleless_sides(&mut pseudo_style);

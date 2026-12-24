@@ -97,6 +97,9 @@ pub enum IpcMessage {
     OpenCommandPalette,
     CloseCommandPalette,
 
+    /// Delete the crash reports saved on this computer (CRASH-REPORTS).
+    DeleteCrashReports,
+
     // Shield (ad blocking)
     GetShieldStats,
     ToggleShield {
@@ -463,8 +466,8 @@ pub struct CommandItem {
 #[derive(Debug, Clone, Serialize)]
 pub struct ShieldStats {
     pub enabled: bool,
+    /// On the shown page.
     pub requests_blocked: u64,
-    pub trackers_blocked: u64,
 }
 
 /// Focus mode status for IPC responses

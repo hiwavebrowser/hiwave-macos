@@ -211,8 +211,8 @@ fn negotiating_server(page: &'static str) -> (u16, Seen) {
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
-    // The start of an AVIF file: an `ftyp` box with the `avif` brand.
-    const AVIF_HEAD: &[u8] = b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1miaf";
+    // A whole AVIF file (see avif_image_tests).
+    const AVIF_HEAD: &[u8] = include_bytes!("../../../rustkit-codecs/tests/fixtures/avif/basic.avif");
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut buf = [0u8; 8192];
@@ -245,11 +245,11 @@ fn negotiating_server(page: &'static str) -> (u16, Seen) {
 }
 
 /// Image requests went out with the navigation's `Accept`, which lists
-/// `image/avif`. There is no AVIF decoder, and the CDNs answer that
-/// header with AVIF, so 44 `<img>`s on microsoft, shopify and walmart
+/// `image/avif`. With no AVIF decoder, and the CDNs answering that
+/// header with AVIF, 44 `<img>`s on microsoft, shopify and walmart
 /// failed as "Unknown image format" (2026-10-03 census). An image
-/// request now names only what the engine decodes; the navigation's
-/// header keeps its browser shape.
+/// request names only what the engine decodes (AVIF on macOS 13 on); the
+/// navigation's header keeps its browser shape.
 #[test]
 fn an_image_request_accepts_only_formats_the_engine_decodes() {
     const NEGOTIATED_PAGE: &str = r#"<html><head><style>
@@ -281,9 +281,10 @@ div { width: 50px; height: 20px; background: url(/bg.jpg) no-repeat; }
     };
     for path in ["/hero.jpg", "/bg.jpg"] {
         let accept = accept_of(path);
-        assert!(
-            !accept.contains("avif"),
-            "{path} must not advertise AVIF, which nothing here decodes: {accept:?}"
+        assert_eq!(
+            accept.contains("image/avif"),
+            rustkit_image::avif_decoded(),
+            "{path} advertises AVIF exactly where it is decoded: {accept:?}"
         );
         assert!(
             accept.contains("image/webp") && accept.contains("image/svg+xml"),

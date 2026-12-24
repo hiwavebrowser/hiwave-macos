@@ -1,0 +1,35 @@
+{
+ "chrome": "148.0.7778.216",
+ "log": [
+  "form.checkValidity: invalid hiddenone true,false,true > invalid a true,false,true > invalid b true,false,true > invalid c true,false,true | returned false | active body | top",
+  "form.reportValidity: invalid hiddenone true,false,true > invalid a true,false,true > invalid b true,false,true > invalid c true,false,true > focus a | returned false | active a | top",
+  "requestSubmit: invalid hiddenone true,false,true > invalid a true,false,true > invalid b true,false,true > invalid c true,false,true > focus a | returned undefined | active a | top",
+  "click: invalid hiddenone true,false,true > invalid a true,false,true > invalid b true,false,true > invalid c true,false,true > focus a | returned undefined | active a | top",
+  "first cancelled: invalid hiddenone true,false,true > invalid a true,false,true > invalid b true,false,true > invalid c true,false,true > focus b | returned false | active b | top",
+  "all cancelled: invalid hiddenone true,false,true > invalid a true,false,true > invalid b true,false,true > invalid c true,false,true | returned false | active body | top",
+  "control.checkValidity: invalid c true,false,true | returned false | active body | top",
+  "control.reportValidity: invalid c true,false,true > focus c | returned false | active c | scrolled",
+  "control cancelled: invalid c true,false,true | returned false | active body | top",
+  "valid control:  | returned true | active body | top",
+  "custom outside a form: invalid outside true,false,true > focus outside | returned false | active outside | scrolled",
+  "formnovalidate: submit f | returned undefined | active body | top",
+  "novalidate: submit f | returned undefined | active body | top",
+  "novalidate reportValidity: invalid hiddenone true,false,true > invalid a true,false,true > invalid b true,false,true > invalid c true,false,true > focus a | returned false | active a | top",
+  "already focused: invalid a true,false,true | returned false | active a | top"
+ ],
+ "typed": {
+  "minlength": "abc | tooShort | Please lengthen this text to 5 characters or more (you are currently using 3 characters).",
+  "minlength one": "a | tooShort | Please lengthen this text to 5 characters or more (you are currently using 1 character).",
+  "minlength textarea": "abc | tooShort | Please lengthen this text to 5 characters or more (you are currently using 3 characters).",
+  "minlength then script": "xy | valid | ",
+  "minlength same value set": "abc | valid | ",
+  "minlength enough": "abc | valid | ",
+  "minlength emptied": " | valid | ",
+  "maxlength over by default": "abcde | tooLong | Please shorten this text to 3 characters or less (you are currently using 5 characters).",
+  "number junk": " | badInput | Please enter a number.",
+  "number 1.5": "1.5 | stepMismatch | Please enter a valid value. The two nearest valid values are 1 and 2.",
+  "number 1e": " | badInput | Please enter a number.",
+  "number required junk": " | valueMissing+badInput | Please enter a number.",
+  "email": "nope | typeMismatch | Please include an '@' in the email address. 'nope' is missing an '@'."
+ }
+}

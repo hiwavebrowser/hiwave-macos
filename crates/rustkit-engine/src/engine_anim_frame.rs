@@ -253,6 +253,7 @@ impl Engine {
         // A drop-down whose select left the document, lost the focus or
         // was disabled closes (Chrome).
         self.close_stale_select_popup(id);
+        self.update_validity_bubble(id, false);
 
         let took_ms = started.elapsed().as_secs_f64() * 1000.0;
         let extract_ms = SheetExtract::totals().extract_us.saturating_sub(extract_before) as f64 / 1000.0;

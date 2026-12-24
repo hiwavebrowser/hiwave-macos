@@ -1,0 +1,96 @@
+{
+ "note": "A class field's initializer that changes the class it belongs to (a property written, defined, deleted, the class frozen or given another prototype), and fields and private methods given to the class itself by a parent constructor that returns it.",
+ "cases": [
+  {
+   "name": "field_counts_instances",
+   "js": "class A { static count = 0; id = ++A.count; } [new A().id, new A().id, A.count].join(' ')",
+   "chrome": "1 2 2"
+  },
+  {
+   "name": "field_adds_a_property_to_its_class",
+   "js": "class A { f = (A.s = 1); } new A(); String(A.s)",
+   "chrome": "1"
+  },
+  {
+   "name": "private_field_writes_a_private_static",
+   "js": "class A { static #made = 0; #id = ++A.#made; id() { return this.#id; } static made() { return A.#made; } } [new A().id(), new A().id(), A.made()].join(' ')",
+   "chrome": "1 2 2"
+  },
+  {
+   "name": "field_defines_a_property_on_its_class",
+   "js": "class A { f = Object.defineProperty(A, 'x', { value: 1 }); } new A(); String(A.x)",
+   "chrome": "1"
+  },
+  {
+   "name": "field_writes_through_this_constructor",
+   "js": "class A { f = (this.constructor.tag = 'set'); } new A(); A.tag",
+   "chrome": "set"
+  },
+  {
+   "name": "field_of_a_subclass_writes_its_class",
+   "js": "class P {} class A extends P { f = (A.s = 1); } new A(); String(A.s)",
+   "chrome": "1"
+  },
+  {
+   "name": "field_changes_the_prototype_of_its_class",
+   "js": "class A { f = Object.setPrototypeOf(A, null); } new A(); String(Object.getPrototypeOf(A))",
+   "chrome": "null"
+  },
+  {
+   "name": "field_deletes_from_its_class",
+   "js": "class A { static gone = 1; f = delete A.gone; } [new A().f, 'gone' in A].join(' ')",
+   "chrome": "true false"
+  },
+  {
+   "name": "field_freezes_its_class",
+   "js": "class A { f = Object.freeze(A); } new A(); String(Object.isFrozen(A))",
+   "chrome": "true"
+  },
+  {
+   "name": "field_lands_on_the_class_itself",
+   "js": "function Base() { return A; } class A extends Base { x = 1; } new A(); String(A.x)",
+   "chrome": "1"
+  },
+  {
+   "name": "private_method_lands_on_the_class_itself",
+   "js": "function Base() { return A; } class A extends Base { #m() { return 'm'; } static call() { return A.#m(); } } new A(); A.call()",
+   "chrome": "m"
+  },
+  {
+   "name": "private_field_lands_on_the_class_itself",
+   "js": "function Base() { return A; } class A extends Base { #p = 5; static get() { return A.#p; } } new A(); String(A.get())",
+   "chrome": "5"
+  },
+  {
+   "name": "static_field_writes_its_class",
+   "js": "class A { static a = (A.x = 1); } [A.x, A.a].join(' ')",
+   "chrome": "1 1"
+  },
+  {
+   "name": "field_runs_a_static_setter",
+   "js": "class A { static set v(x) { this.kept = x; } f = (A.v = 3); } new A(); String(A.kept)",
+   "chrome": "3"
+  },
+  {
+   "name": "field_makes_another_instance",
+   "js": "class A { static depth = 0; child = A.depth++ < 2 ? new A() : null; } var a = new A(); [A.depth, a.child.child.child].join(' ')",
+   "chrome": "3 "
+  },
+  {
+   "name": "field_calls_a_static_method_that_writes",
+   "js": "class A { static #s = 0; static set(v) { A.#s = v; return v; } static get() { return A.#s; } f = A.set(7); } new A(); String(A.get())",
+   "chrome": "7"
+  },
+  {
+   "name": "two_fields_write_in_order",
+   "js": "class A { a = (A.first = 1); b = (A.second = A.first + 1); } var a = new A(); [a.a, a.b, A.first, A.second].join(' ')",
+   "chrome": "1 2 1 2"
+  },
+  {
+   "name": "a_field_that_throws_stops_the_rest",
+   "js": "class A { f = (() => { throw new RangeError('stop'); })(); g = (A.reached = true); } var out; try { new A(); out = 'made'; } catch (e) { out = e.name + ' ' + A.reached; } out",
+   "chrome": "RangeError undefined"
+  }
+ ],
+ "chrome_version": "148.0.7778.216"
+}
