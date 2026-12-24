@@ -4,7 +4,7 @@
 //   PARITY_CHROME_PATH=<Chrome for Testing 148> node svg_edges_log.mjs
 //
 // Each case is a white 160x120 page with one inline <svg> of that size at (0, 0). The green channel of its
-// top-left `box` is kept, a row of hex to a line.
+// top-left `box` is kept, a row of hex to a line. The `PLACED` cases are the whole body instead.
 //
 // Playwright passes `--disable-field-trial-config` by default, and that changes these pixels: with it Chrome
 // draws every path with 4 samples a pixel. Without it, as in a real window, a path whose box fits in 32x32
@@ -53,10 +53,30 @@ const CASES = [
   ['ellipse', '<ellipse cx="60" cy="40.5" rx="50.3" ry="30.2"/>', [116, 76]],
   ['rect_fraction', '<rect x="2.3" y="3.4" width="50.5" height="16.2"/>', [58, 24]],
 ];
+const ICON = `viewBox="0 0 25 25"><path d="${STAR}"/></svg>`;
+const inline = (w, h) => `<svg width="${w}" height="${h}" ${ICON}`;
+const FILE = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" ${ICON}`);
+const at = (x, y, html) => `<div style="position:absolute;left:${x}px;top:${y}px">${html}</div>`;
+const image = (w) => `<img style="display:block;width:${w}px;height:${w}px" src="${FILE}">`;
+const box = (w, css) => `<div style="width:${w}px;height:${w}px;${css}"></div>`;
+const TILES = '<svg width="16" height="16" viewBox="0 0 16 16"><path fill="#a00" d="M0 0H8V8H0Z"/><path fill="#040" d="M8 0H16V8H8Z"/>' +
+  '<path fill="#00a" d="M0 8H8V16H0Z"/><path fill="#080" d="M8 8H16V16H8Z"/></svg>';
+// Drawings in boxes at fractions of a pixel: [name, the body, box]
+const PLACED = [
+  ['inline_at_a_fraction', at(4.4, 3.6, inline(20, 20)), [32, 32]],
+  ['inline_of_a_fraction', at(4.4, 3.6, inline(20.6, 20.6)), [32, 32]],
+  ['inline_wider_than_its_drawing', at(4.4, 3.6, inline(25, 20)), [36, 32]],
+  ['inline_tiles', at(4.4, 3.6, TILES), [28, 28]],
+  ['inline_under_a_transform', `<div style="transform:translate(4.4px,3.6px)">${inline(20, 20)}</div>`, [32, 32]],
+  ['image_at_a_fraction', at(4.4, 3.6, image(20)), [32, 32]],
+  ['image_of_a_fraction', at(4.3, 3.6, image(20.6)), [32, 32]],
+  ['background_at_a_fraction', at(4.4, 3.6, box(20, `background:url('${FILE}')`)), [32, 32]],
+  ['background_centred', at(4, 4, box(25, `background:url('${FILE}') center no-repeat`)), [36, 36]],
+  ['mask_at_a_fraction', at(4.4, 3.6, box(20, `background:#000;mask-image:url('${FILE}')`)), [32, 32]],
+];
 
-export const page = (svg) =>
-  `<!DOCTYPE html><html><head><style>html,body{margin:0;background:#fff}svg{display:block}</style></head>` +
-  `<body><svg width="${W}" height="${H}">${svg}</svg></body></html>`;
+const HEAD = '<!DOCTYPE html><html><head><style>html,body{margin:0;background:#fff}svg{display:block}</style></head>';
+const whole = (svg) => `<svg width="${W}" height="${H}">${svg}</svg>`;
 
 const browser = await chromium.launch({
   executablePath: getPinnedExecutablePath({ required: true }),
@@ -64,9 +84,9 @@ const browser = await chromium.launch({
   ignoreDefaultArgs: ['--disable-field-trial-config'],
 });
 const p = await (await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 })).newPage();
-const out = { chrome: browser.version(), without_flag: '--disable-field-trial-config', width: W, height: H, cases: [] };
-for (const [name, svg, [w, h]] of CASES) {
-  await p.setContent(page(svg));
+const out = { chrome: browser.version(), without_flag: '--disable-field-trial-config', width: W, height: H, cases: [], placed: [] };
+async function pixels(body, [w, h]) {
+  await p.setContent(`${HEAD}<body>${body}</body></html>`);
   const png = PNG.sync.read(await p.screenshot());
   const rows = [];
   for (let y = 0; y < h; y++) {
@@ -74,7 +94,9 @@ for (const [name, svg, [w, h]] of CASES) {
     for (let x = 0; x < w; x++) row += png.data[(y * W + x) * 4 + 1].toString(16).padStart(2, '0');
     rows.push(row);
   }
-  out.cases.push({ name, svg, rows });
+  return rows;
 }
+for (const [name, svg, size] of CASES) out.cases.push({ name, svg, rows: await pixels(whole(svg), size) });
+for (const [name, body, size] of PLACED) out.placed.push({ name, body, rows: await pixels(body, size) });
 await browser.close();
 writeFileSync(new URL('./svg_edges_cases.json', import.meta.url), JSON.stringify(out, null, 1) + '\n');

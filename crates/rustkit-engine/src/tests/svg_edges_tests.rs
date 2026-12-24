@@ -18,11 +18,20 @@ struct Case {
     rows: Vec<String>,
 }
 
+/// A drawing in a box at a fraction of a pixel: the whole body.
+#[derive(serde::Deserialize)]
+struct Placed {
+    name: String,
+    body: String,
+    rows: Vec<String>,
+}
+
 #[derive(serde::Deserialize)]
 struct Oracle {
     chrome: String,
     without_flag: String,
     cases: Vec<Case>,
+    placed: Vec<Placed>,
 }
 
 fn oracle() -> Oracle {
@@ -34,10 +43,10 @@ fn oracle() -> Oracle {
 }
 
 /// The green channel of the view's frame, row by row.
-fn frame(svg: &str) -> Vec<u8> {
+fn frame(body: &str) -> Vec<u8> {
     let html = format!(
         "<!DOCTYPE html><html><head><style>html,body{{margin:0;background:#fff}}svg{{display:block}}</style></head>\
-         <body><svg width=\"{W}\" height=\"{H}\">{svg}</svg></body></html>"
+         <body>{body}</body></html>"
     );
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: W, height: H }).expect("view");
@@ -72,39 +81,60 @@ fn allowed(name: &str) -> (f32, i32) {
         "rect_fraction" => (2.0, 50),
         // The gradient's own colour differs by a level or two as well.
         "small_radial" => (6.0, 24),
-        n if n.starts_with("small") || n == "side_32" || n == "side_31_8_across_33_px" || n == "zoom_1_25" => (4.0, 14),
+        "side_32" | "side_31_8_across_33_px" | "zoom_1_25" => (4.0, 14),
+        n if ["small", "inline", "image", "background", "mask"].iter().any(|s| n.starts_with(s)) => (4.0, 14),
         _ => (1.0, 4),
     }
+}
+
+/// How far `ours` is from Chrome's `rows`, as a line of text, and whether that is within `allowed`.
+fn compare(name: &str, rows: &[String], ours: &[u8]) -> (String, bool) {
+    let (mut edges, mut sum, mut worst) = (0, 0, (0, 0, 0, 0, 0));
+    for (y, row) in rows.iter().enumerate() {
+        for x in 0..row.len() / 2 {
+            let theirs = i32::from_str_radix(&row[2 * x..2 * x + 2], 16).expect("hex");
+            let mine = ours[y * W as usize + x] as i32;
+            let off = (mine - theirs).abs();
+            if off > worst.0 {
+                worst = (off, x, y, theirs, mine);
+            }
+            if off > 0 || (theirs != 255 && theirs != 0) {
+                edges += 1;
+                sum += off;
+            }
+        }
+    }
+    let mean = sum as f32 / edges.max(1) as f32;
+    let (most_mean, most) = allowed(name);
+    let line = format!(
+        "{name}: {edges} edge pixels, mean {mean:.1} (at most {most_mean}), worst {} (at most {most}) at ({}, {}): Chrome {}, ours {}",
+        worst.0, worst.1, worst.2, worst.3, worst.4
+    );
+    eprintln!("{line}");
+    (line, mean <= most_mean && worst.0 <= most)
 }
 
 #[test]
 fn the_edges_of_filled_shapes_are_chromes() {
     let mut wrong = Vec::new();
     for case in oracle().cases {
-        let ours = frame(&case.svg);
-        let (mut edges, mut sum, mut worst) = (0, 0, (0, 0, 0, 0, 0));
-        for (y, row) in case.rows.iter().enumerate() {
-            for x in 0..row.len() / 2 {
-                let theirs = i32::from_str_radix(&row[2 * x..2 * x + 2], 16).expect("hex");
-                let mine = ours[y * W as usize + x] as i32;
-                let off = (mine - theirs).abs();
-                if off > worst.0 {
-                    worst = (off, x, y, theirs, mine);
-                }
-                if off > 0 || (theirs != 255 && theirs != 0) {
-                    edges += 1;
-                    sum += off;
-                }
-            }
+        let ours = frame(&format!("<svg width=\"{W}\" height=\"{H}\">{}</svg>", case.svg));
+        let (line, ok) = compare(&case.name, &case.rows, &ours);
+        if !ok {
+            wrong.push(line);
         }
-        let mean = sum as f32 / edges.max(1) as f32;
-        let (most_mean, most) = allowed(&case.name);
-        let line = format!(
-            "{}: {edges} edge pixels, mean {mean:.1} (at most {most_mean}), worst {} (at most {most}) at ({}, {}): Chrome {}, ours {}",
-            case.name, worst.0, worst.1, worst.2, worst.3, worst.4
-        );
-        eprintln!("{line}");
-        if mean > most_mean || worst.0 > most {
+    }
+    assert!(wrong.is_empty(), "{} cases:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Chrome moves an inline `<svg>` to the nearest whole pixel and keeps its size; an SVG image, background or
+/// mask has its rectangle's sides moved to whole pixels. An offset from a CSS transform stays a fraction.
+#[test]
+fn a_drawing_in_a_box_at_a_fraction_of_a_pixel_is_placed_as_in_chrome() {
+    let mut wrong = Vec::new();
+    for case in oracle().placed {
+        let (line, ok) = compare(&case.name, &case.rows, &frame(&case.body));
+        if !ok {
             wrong.push(line);
         }
     }
