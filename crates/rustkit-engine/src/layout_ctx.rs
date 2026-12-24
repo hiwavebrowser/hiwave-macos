@@ -901,6 +901,8 @@ pub(crate) struct ViewLayout {
     pub(crate) failed_images: RefCell<FailedImages>,
     /// E54: which `<img>` elements have heard `load`, and for which image.
     pub(crate) loaded_images: RefCell<LoadedImages>,
+    /// The `blob:` pictures this document's store answered for.
+    pub(crate) blob_images: RefCell<crate::blob_images::BlobImages>,
 }
 
 impl ViewLayout {

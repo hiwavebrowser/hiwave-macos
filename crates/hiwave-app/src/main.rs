@@ -2374,11 +2374,17 @@ pub(crate) fn show_selected_tab_view(
     }
 }
 
-/// #1839 R2: the app closed tab `tab`: its `sessionStorage` goes with it
-/// (Chrome: a session area ends with its tab).
+/// #1839 R2: the app closed tab `tab`: its `sessionStorage` and its history
+/// go with it (Chrome: a session area ends with its tab).
 pub(crate) fn tab_storage_closed(tab: u64) {
     #[cfg(target_os = "macos")]
-    rustkit_engine::close_storage_tab(tab);
+    {
+        rustkit_engine::close_storage_tab(tab);
+        // A view of its own ends with its history.
+        if !tab_views::view_per_tab_enabled() {
+            webview_rustkit::tab_closed(tab);
+        }
+    }
     #[cfg(not(target_os = "macos"))]
     let _ = tab;
 }

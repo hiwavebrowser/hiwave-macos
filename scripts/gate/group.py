@@ -532,6 +532,8 @@ def cut(a) -> int:
     for m in ins:
         print("IN   #%d %s%s" % (m["pr"], m["head"], " (%s; taken: %s)" % (
             "red on a hosted machine: " + ", ".join(m["hosted_red"]), m["hosted_red_ok"]) if m.get("hosted_red_ok") else ""))
+        if bare := paths.testless(wt, m["head"], paths.changed(wt, base, m["head"])):
+            print("WARNING #%d changes %s, which has no test: 0 tests ran is red, and then so is the whole group" % (m["pr"], ", ".join(bare)))
     for m, why in outs:
         print("OUT  #%d %s" % (m["pr"], why))
     shared = meet(wt, base, ins, a.share)

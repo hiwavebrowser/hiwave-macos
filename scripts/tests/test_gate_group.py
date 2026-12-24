@@ -1087,6 +1087,22 @@ class Cut(Bed):
         self.assertIn("IN   #9 " + self.heads[9], self.said)
         self.assertIn("OUT  #10 is not tests only (src.rs): it needs r1-clear", self.said)
 
+    def test_a_member_that_changes_a_crate_without_a_test_is_named_but_stays_in(self):
+        with mock.patch.object(smoke.paths, "testless", lambda wt, head, files: ["bare"] if head == self.heads[2] and files == ["2.rs"] else []):
+            self.assertEqual(self.cut(1, 2, 3), 0)
+            self.assertEqual([l for l in self.said if l.startswith("WARNING")], ["WARNING #2 changes bare, which has no test: 0 tests ran is red, and then so is the whole group"])
+            self.assertIn("IN   #2 " + self.heads[2], self.said)
+            self.assertEqual(smoke.guarded(smoke.lane, self.args("lane", group=str(self.tmp / "state/groups/g7.json"))), 0)
+        self.assertEqual(self.cut(4, 5, name="g8", queue=False), 0)
+        self.assertEqual([l for l in self.said if l.startswith("WARNING")], [])
+
+    def test_a_check_says_at_its_start_that_a_crate_without_a_test_will_make_it_red(self):
+        said = []
+        with mock.patch.object(smoke.paths, "testless", lambda wt, sha, files: ["bare", "none"] if (sha, files) == (self.heads[2], ["2.rs"]) else []), \
+                mock.patch.object(smoke, "post", lambda sha, state, desc, on: said.append(desc)):
+            smoke.guarded(smoke.lane, self.args("lane", pr=2, sha=self.heads[2]))
+        self.assertEqual(said[:2], ["running: build and suites", "running: build and suites; will end red: no test in bare, none"])
+
     def test_members_may_change_a_file_that_is_named_and_everyone_hears_who_does(self):
         text = lambda top, end: "%s\n%send%s\n" % (top, "x\n" * 20, end)
         self.commit("a.rs", text("", ""))
