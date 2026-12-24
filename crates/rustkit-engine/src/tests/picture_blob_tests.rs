@@ -18,10 +18,9 @@ fn serve(page: String) -> Url {
     Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
 }
 
-/// What differs for other reasons, by page and part of the answer: `srcset` is not yet a property of a `<source>`, a picture that
-/// failed can be drawn on a canvas, and its `currentSrc` is the `<img>`'s own. One that starts to match fails the test.
-const GAPS: &[(&str, &[&str])] =
-    &[("srcset is another blob, set as a property", &["natural", "pixel", "names", "last"]), ("srcset is a revoked blob", &["pixel", "names"])];
+/// What differs for another reason, by page and part of the answer: a picture that failed can be drawn on a canvas, and its
+/// `currentSrc` is the `<img>`'s own. One that starts to match fails the test.
+const GAPS: &[(&str, &[&str])] = &[("srcset is a revoked blob", &["pixel", "names"])];
 
 #[test]
 fn a_blob_in_a_picture_source_gets_the_sources_size_as_in_chrome() {
@@ -69,7 +68,7 @@ fn a_blob_in_a_picture_source_gets_the_sources_size_as_in_chrome() {
                 wrong.push(format!("{name}: {got}\n    Chrome {}", text("got")));
             }
             // An SVG's paint is spliced in, with no URL.
-            if text("kind") == "png" && !gaps.contains(&"natural") {
+            if text("kind") == "png" {
                 let shown = after("1", "String({ green: green, blue: blue, red: red }[read().split('names ')[1].split(' ')[0]])").0;
                 let size = text("got").split(' ').next().unwrap();
                 let want = if text("got").contains("last error") { vec![] } else { vec![format!("{shown} {size}")] };
