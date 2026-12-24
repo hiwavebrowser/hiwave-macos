@@ -267,6 +267,13 @@ def ended(name: str, why: str, enabled: bool) -> None:
             void(g, d, enabled)
 
 
+def note_red(name: str, what: str) -> None:
+    """The group's file says what is red as soon as it is."""
+    f = folder() / (name + ".json")
+    d = json.loads(f.read_text())
+    write(f, {**d, "red": d.get("red", []) + [what]})
+
+
 def void(green: Path, d: dict, enabled: bool) -> None:
     """A green group that stands on a red one: no green file, and the members get their own checks back. May run twice."""
     green.unlink(missing_ok=True)

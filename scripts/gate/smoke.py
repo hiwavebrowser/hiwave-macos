@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -235,6 +236,48 @@ def build_env(a, wt: Path, target: str | None = None) -> dict:
     return env
 
 
+class Reds:
+    """Says a red when it happens: the check goes on for half an hour after it, and nobody looked (g9, 2026-12-24). One `RED`
+    line in the job's log and in gate-state/red.log (one file for all checks, to wake on), the group's file, the statuses."""
+
+    def __init__(self, a, out: Path, sha: str):
+        self.a, self.out, self.sha, self.said = a, out, sha, []
+        self.lock, self.over = threading.Lock(), threading.Event()
+
+    def say(self, step: str, tests: list) -> None:
+        with self.lock:
+            if step in self.said or self.over.is_set():
+                return
+            self.said.append(step)
+            what = "%s: %s" % (step, ", ".join(tests[:5]) + (" and %d more" % (len(tests) - 5) if len(tests) > 5 else "") if tests else "see its log")
+            say("RED %s" % what)
+            with open(qdir_of().parent / "red.log", "a") as f:   # GATE_STATE_DIR/red.log
+                f.write("%s RED %s %s\n" % (time.strftime("%F %T"), self.out.name, what))
+            if GROUP:
+                import group
+                group.note_red(GROUP["name"], what)
+            post(self.sha, "pending", "RED so far: %s; the rest still runs" % ", ".join(self.said), self.a.post)
+
+    def watch(self, h: dict, open_: dict) -> None:
+        """The lane shards end long before this job reads their logs (finish_sharded)."""
+        left = [n for n, _ in h.get("jobs", [])[1:]]
+        while left and not self.over.wait(20):
+            for n in list(left):
+                log = qdir_of() / "done" / (n + ".log")
+                text = log.read_text(errors="replace") if log.exists() else ""
+                m = re.search(r"^EXIT (\S+)", text, re.M)
+                if not m:
+                    continue
+                left.remove(n)
+                tests = failed_tests(text, cargo=False)
+                if m[1] != "0" and not (tests and all((h["crate"], t) in open_ for t in tests)):   # a repaired test runs again by itself first
+                    self.say(n, tests)
+
+    def end(self) -> None:
+        with self.lock:   # whoever posts the result does so after the last "pending"
+            self.over.set()
+
+
 def lane(a) -> int:
     t0 = time.time()
     wt, out = Path(a.wt), Path(a.out)
@@ -274,7 +317,10 @@ def lane(a) -> int:
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
     failed, total, repaired = [], 0, Repaired(wt, sha, out)
     st["settled"] = repaired.settled
+    reds = a.reds = Reds(a, out, sha)
     sharded = [start_sharded(s, wt, out, env, t0, st["run_id"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
+    for h in sharded:
+        threading.Thread(target=reds.watch, args=(h, repaired.open), daemon=True).start()
     for name, cmd, crate in steps:
         left = LANE_DEADLINE_S - (time.time() - t0)
         if left <= 0:
@@ -290,6 +336,7 @@ def lane(a) -> int:
                 ["nice", "-n", "10", "cargo", *cmd, "--", "--exact", t], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]) if crate else ""
             if why is not None:
                 failed.append(name + why)
+                reds.say(name, failed_tests(log.read_text(errors="replace"), cargo=True) if crate else [])
         elif crate and ran_nothing(crate, n, pl):
             failed.append("%s (0 tests ran)" % name)
         total += n or 0
@@ -300,9 +347,13 @@ def lane(a) -> int:
                               "wall_s": round(time.time() - ts)})
         save(out, st)
         failed += bad
+        for b in bad:
+            log = out / "logs" / (b.split()[0] + ".log")
+            reds.say(b.split()[0], failed_tests(log.read_text(errors="replace"), cargo=False) if log.exists() else [])
         if ran_nothing(h["crate"], n, pl):
             failed.append("test-%s (0 tests ran)" % h["crate"])
         total += n
+    reds.end()
     if not failed and pl["suites"] and total == 0 and not window_tests:
         failed.append("suites (0 tests ran)")
     if failed:
@@ -890,6 +941,8 @@ def guarded(fn, a) -> int:
         old = signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second SIGTERM must not cut the stop short
         try:
             say("%s: %s" % (type(e).__name__, e))
+            if getattr(a, "reds", None):
+                a.reds.end()
             for line in stop_shards():
                 say(line)
             if a.posted_sha:
