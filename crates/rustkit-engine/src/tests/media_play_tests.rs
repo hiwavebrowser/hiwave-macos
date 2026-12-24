@@ -1113,7 +1113,9 @@ fn a_hidden_page_playing_sound_keeps_its_timers() {
     };
     let frames: u64 = page.read("frames").parse().unwrap();
     let audible = ticks_over_2s(&mut page);
-    assert!(audible >= 60, "hidden and playing sound, a 10 ms interval ran only {audible} times in 2 s");
+    // The count follows how many turns the machine runs in 2 s (about 50 on a hosted runner);
+    // throttled, it is at most 3 (the 1 s wakes), as the paused half pins.
+    assert!(audible >= 20, "hidden and playing sound, a 10 ms interval ran only {audible} times in 2 s");
     // Only the timers: animation frames stay held (R2 on #2128).
     assert_eq!(page.read("frames").parse::<u64>().unwrap(), frames, "an animation frame ran while hidden");
     page.run("v.pause()");
@@ -1153,5 +1155,6 @@ fn a_hidden_page_whose_iframe_plays_sound_keeps_its_timers() {
         std::thread::sleep(std::time::Duration::from_millis(16));
     }
     let ran = page.read("ticks").parse::<u64>().unwrap() - before;
-    assert!(ran >= 60, "hidden, its iframe playing sound, a 10 ms interval ran only {ran} times in 2 s");
+    // As above: the count follows the turn rate; throttled, it is at most 3.
+    assert!(ran >= 20, "hidden, its iframe playing sound, a 10 ms interval ran only {ran} times in 2 s");
 }
