@@ -83,3 +83,18 @@ fn two_notices_have_a_row_each() {
     let edge: Vec<i32> = edges.split(' ').filter_map(|n| n.parse().ok()).collect();
     assert!(edge.len() == 4 && edge[0] < edge[1] && edge[1] < edge[2] && edge[2] < edge[3], "{edges}");
 }
+
+/// A press on the middle of each button, where the screen shows it, reaches that button. The bar
+/// is below the test view's 120 px, so the view is made as large as a window first.
+#[test]
+fn the_notices_buttons_are_where_they_look() {
+    let (app, _reports) = after_a_crash();
+    let view = app.chrome.view;
+    app.chrome.engine.borrow_mut().resize_view(view, Bounds::new(0, 0, 1280, 800)).expect("resize");
+    app.end_turn();
+    let hits = app.chrome.read(
+        "['crashNoticeShow', 'crashNoticeDelete', 'crashNoticeClose'].map(function (id) { var r = document.getElementById(id).getBoundingClientRect(); \
+         var at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return at && at.id === id && r.right < innerWidth ? 'ok' : id + ':' + Math.round(r.left) + ',' + Math.round(r.top) + ':' + (at && (at.id || at.className)); }).join(' ')",
+    );
+    assert_eq!(hits, "ok ok ok");
+}
