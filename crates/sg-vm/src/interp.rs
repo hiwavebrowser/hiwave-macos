@@ -154,6 +154,8 @@ pub type NativeFn<S> = for<'s, 'v> fn(&'s Scope<'v, S>, Args<'s>) -> Result<Loca
 
 struct Native<S: Store> {
     function: NativeFn<S>,
+    /// The name it was made with, which its text shows whatever its `name` property holds later.
+    name: Box<str>,
     constructor: bool,
     /// Its slot 0 is the function it stands for (a bound function).
     stands_for: bool,
@@ -383,15 +385,23 @@ impl<S: Store> Vm<S> {
 
     /// The number of this native code for [`Store::new_native`], registering it the first time. A function made
     /// many times over (a bound function, a resolver) takes one entry.
-    pub(crate) fn native(&self, function: NativeFn<S>, constructor: bool, stands_for: bool) -> u32 {
+    pub(crate) fn native(&self, function: NativeFn<S>, name: &str, constructor: bool, stands_for: bool) -> u32 {
         let mut natives = self.natives.borrow_mut();
-        let same = |n: &Native<S>| n.function as usize == function as usize && n.constructor == constructor && n.stands_for == stands_for;
+        let same = |n: &Native<S>| n.function as usize == function as usize && n.constructor == constructor && n.stands_for == stands_for && *n.name == *name;
         let found = natives.iter().position(same);
         let at = found.unwrap_or_else(|| {
-            natives.push(Native { function, constructor, stands_for });
+            natives.push(Native { function, name: name.into(), constructor, stands_for });
             natives.len() - 1
         });
         at as u32
+    }
+
+    /// The name a function in native code was made with; `None` for a program's function.
+    pub(crate) fn native_name(&self, value: S::V) -> Option<String> {
+        match self.store.callable(value) {
+            Some(Callable::Native(n)) => Some(self.natives.borrow()[n as usize].name.to_string()),
+            _ => None,
+        }
     }
 
     /// The function a bound function stands for (`[[BoundTargetFunction]]`).
@@ -1269,7 +1279,13 @@ fn nothing<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>,
     Ok(cx.undefined())
 }
 
-fn throw_type_error<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+/// `%ThrowTypeError%`, which a strict function's `arguments.callee` has for getter and setter. Reading throws. So
+/// does assigning by the specification, but Chrome 148 leaves an assignment in sloppy code without effect and
+/// without an error, by a rule this engine does not know: given a value, the program stops.
+fn throw_type_error<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    if !args.is_empty() {
+        return Err(Halt::Unsupported("assigning to a strict function's arguments.callee"));
+    }
     Err(cx.type_error("'caller', 'callee' and 'arguments' may not be used here"))
 }
 

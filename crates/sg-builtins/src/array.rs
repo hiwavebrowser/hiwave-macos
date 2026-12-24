@@ -434,12 +434,35 @@ fn join<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
     let length = length_of(cx, o)?;
     let separator = if cx.is_undefined(args.get(0)) { vec![u16::from(b',')] } else { cx.to_units(args.get(0))? };
+    // An array that is being joined already joins as nothing where it meets itself, as in V8: a list of the ones in
+    // hand says so.
+    let joining = cx.at(kept::JOINING);
+    let depth = cx.array_length(joining);
+    if length == 0 {
+        return cx.string("");
+    }
+    for i in 0..depth {
+        let found = {
+            let scope = cx.child();
+            scope.same(scope.get(joining, Key::Index(i))?, o)
+        };
+        if found {
+            return cx.string("");
+        }
+    }
+    cx.define(joining, Key::Index(depth), o, Attrs::DATA)?;
+    let joined = join_all(cx, o, length, &separator);
+    cx.set(joining, names::LENGTH, cx.number(depth.into()))?;
+    joined
+}
+
+fn join_all<'s, S: Store>(cx: &'s Scope<'_, S>, o: Local, length: u64, separator: &[u16]) -> Out<'s> {
     let mut text: Vec<u16> = Vec::new();
     for k in 0..length {
         let scope = cx.child();
         scope.charge(1)?;
         if k > 0 {
-            text.extend(&separator);
+            text.extend(separator);
         }
         let value = get_at(&scope, o, k)?;
         if !scope.is_nullish(value) {
@@ -666,16 +689,16 @@ fn splice<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(removed)
 }
 
-/// `SortCompare` for two values that are not `undefined`: whether `a` goes after `b`. `sort` keeps the `undefined`
-/// ones out of what it compares and puts them last itself.
-fn after<S: Store>(cx: &Scope<'_, S>, compare: Local, a: Local, b: Local) -> Result<bool, Halt> {
+/// `SortCompare` for two values that are not `undefined`: whether `x` sorts before `y`, which is all the sort asks.
+/// `sort` keeps the `undefined` ones out of what it compares and puts them last itself.
+fn before<S: Store>(cx: &Scope<'_, S>, compare: Local, x: Local, y: Local) -> Result<bool, Halt> {
     if cx.is_undefined(compare) {
-        let (x, y) = (cx.to_units(a)?, cx.to_units(b)?);
-        return Ok(x > y);
+        let (x, y) = (cx.to_units(x)?, cx.to_units(y)?);
+        return Ok(x < y);
     }
-    let scope = cx.child();
-    let answer = scope.call(compare, scope.undefined(), &[a, b])?;
-    Ok(scope.to_number(answer)? > 0.0)
+    let answer = cx.call(compare, cx.undefined(), &[x, y])?;
+    // An answer that is not a number counts as "the same".
+    Ok(cx.to_number(answer)? < 0.0)
 }
 
 fn sort<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -705,37 +728,14 @@ fn sort<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             }
         }
     }
-    // A merge sort over positions in `list`: stable, and each comparison roots only its two values.
+    // The positions in `list` are what is sorted, in the order V8 compares: each comparison roots only its two values.
     let mut order: Vec<u32> = (0..present).collect();
-    let mut spare = order.clone();
-    let mut width = 1;
-    while width < order.len() {
-        for start in (0..order.len()).step_by(2 * width) {
-            let middle = (start + width).min(order.len());
-            let end = (start + 2 * width).min(order.len());
-            let (mut left, mut right, mut out) = (start, middle, start);
-            while left < middle && right < end {
-                let scope = cx.child();
-                scope.charge(1)?;
-                let a = scope.get(list, Key::Index(order[left]))?;
-                let b = scope.get(list, Key::Index(order[right]))?;
-                // The right one goes first only when the left one must come after it.
-                if after(&scope, compare, a, b)? {
-                    spare[out] = order[right];
-                    right += 1;
-                } else {
-                    spare[out] = order[left];
-                    left += 1;
-                }
-                out += 1;
-            }
-            spare[out..out + (middle - left)].copy_from_slice(&order[left..middle]);
-            out += middle - left;
-            spare[out..out + (end - right)].copy_from_slice(&order[right..end]);
-        }
-        std::mem::swap(&mut order, &mut spare);
-        width *= 2;
-    }
+    crate::sort::sort(&mut order, &mut |x, y| {
+        let scope = cx.child();
+        scope.charge(1)?;
+        let (x, y) = (scope.get(list, Key::Index(x))?, scope.get(list, Key::Index(y))?);
+        before(&scope, compare, x, y)
+    })?;
     let mut k: u64 = 0;
     for position in order {
         let scope = cx.child();

@@ -11,6 +11,7 @@ mod error;
 mod function;
 mod math;
 mod object;
+mod sort;
 
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
@@ -29,6 +30,8 @@ mod kept {
     pub const OBJECT_TO_STRING: usize = LIBRARY + 10;
     /// The getter of every property that stands for a built-in that is not there yet.
     pub const ABSENT: usize = LIBRARY + 11;
+    /// The arrays `join` is at work on, outermost first.
+    pub const JOINING: usize = LIBRARY + 12;
 }
 
 /// Every global of the library, in the order the fork's global object has them (`Intl` where a build with it puts
@@ -66,6 +69,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     let cx = vm.scope();
     let getter = cx.function("", 0, absent_read::<S>)?;
     cx.keep(kept::ABSENT, getter);
+    cx.keep(kept::JOINING, cx.array()?);
     let global = cx.at(intrinsic::GLOBAL);
     absent(&cx, global, GLOBALS)?;
     function::install(&cx)?;
@@ -222,9 +226,10 @@ fn list_from<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, what: &str) -> Re
         return Err(cx.type_error(what));
     }
     let length = length_of(cx, value)?;
-    // Each element takes a register until the call is made: more than the stack holds cannot be passed.
+    // Each element takes a register until the call is made. How many a call can take is this build's own limit, so
+    // past it the program stops: a `RangeError` would be an answer, and another engine's limit is not this one.
     if length > 65_535 {
-        return Err(cx.range_error("Maximum call stack size exceeded"));
+        return Err(Halt::Unsupported("more arguments than a call can take"));
     }
     let mut list = Vec::new();
     for i in 0..length {

@@ -487,6 +487,12 @@ impl<'v, S: Store> Scope<'v, S> {
         matches!(self.store().callable(self.peek(value)), Some(crate::store::Callable::Native(_)))
     }
 
+    /// The name a function in native code was made with: what its text shows, whatever its `name` holds now. `None`
+    /// for a program's function.
+    pub fn native_name(&self, value: Local) -> Option<String> {
+        self.vm.native_name(self.peek(value))
+    }
+
     /// `IsConstructor`.
     pub fn is_constructor(&self, value: Local) -> bool {
         self.vm.is_constructor(self.peek(value))
@@ -498,7 +504,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     #[allow(clippy::too_many_arguments)]
     fn function_made(&self, name: &str, length: u32, function: NativeFn<S>, constructor: bool, proto: Local, slots: u8, stands_for: bool) -> R<Local<'_>> {
-        let n = self.vm.native(function, constructor, stands_for);
+        let n = self.vm.native(function, name, constructor, stands_for);
         let v = self.store().new_native(n, self.cell(proto)?, slots).map_err(OutOfMemory::halt)?;
         let f = self.root(v)?;
         self.define(f, crate::store::names::LENGTH, self.number(length.into()), Attrs::CONFIGURABLE)?;

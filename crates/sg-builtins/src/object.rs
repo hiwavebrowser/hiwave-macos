@@ -133,6 +133,20 @@ fn from_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, (attrs, value, setter): (
     Ok(d)
 }
 
+/// In V8 every error has a `stack` of its own from the start, which nothing here records. Reading one stops the
+/// program already (`Error.prototype` stands in for it); so must asking an error whether it has one.
+fn not_an_errors_stack<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<(), Halt> {
+    if cx.class(object) == Class::Error && key == cx.key("stack")? && !cx.has_own(object, key)? {
+        return Err(Halt::Unsupported("an error's stack"));
+    }
+    Ok(())
+}
+
+/// As [`not_an_errors_stack`], for what lists an error's own names or goes by all of them.
+fn not_an_errors_names<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<(), Halt> {
+    not_an_errors_stack(cx, object, cx.key("stack")?)
+}
+
 /// `DefinePropertyOrThrow`.
 fn define_or_throw<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, property: &Property) -> Result<(), Halt> {
     // The fields a descriptor leaves out are taken from the property that is there, and the real one is not.
@@ -291,6 +305,7 @@ fn test_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> R
     if cx.is_extensible(object) {
         return Ok(false);
     }
+    not_an_errors_names(cx, object)?;
     for key in cx.own_keys(object)? {
         let each = cx.child();
         each.charge(1)?;
@@ -344,6 +359,7 @@ fn is_sealed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn get_own_property_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
     let key = cx.to_key(args.get(1))?;
+    not_an_errors_stack(cx, object, key)?;
     match cx.own(object, key)? {
         Some(property) => from_descriptor(cx, property),
         None => Ok(cx.undefined()),
@@ -362,6 +378,7 @@ fn not_the_global<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<(), Halt
 fn get_own_property_descriptors<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
     not_the_global(cx, object)?;
+    not_an_errors_names(cx, object)?;
     let out = cx.object()?;
     for key in cx.own_keys(object)? {
         let each = cx.child();
@@ -377,6 +394,7 @@ fn get_own_property_descriptors<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
 fn get_own_property_names<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
     not_the_global(cx, object)?;
+    not_an_errors_names(cx, object)?;
     let keys = cx.own_keys(object)?;
     let out = cx.array()?;
     let mut n = 0;
@@ -415,6 +433,7 @@ fn set_prototype_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
 fn has_own<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
     let key = cx.to_key(args.get(1))?;
+    not_an_errors_stack(cx, object, key)?;
     Ok(cx.boolean(cx.has_own(object, key)?))
 }
 
@@ -425,6 +444,7 @@ fn is<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn has_own_property<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let key = cx.to_key(args.get(0))?;
     let object = cx.to_object(args.this())?;
+    not_an_errors_stack(cx, object, key)?;
     Ok(cx.boolean(cx.has_own(object, key)?))
 }
 

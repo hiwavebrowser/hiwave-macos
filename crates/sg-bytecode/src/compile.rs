@@ -38,7 +38,8 @@ pub enum CompileError {
     Syntax(String),
     /// The program uses something the compiler does not have yet.
     Unsupported(&'static str),
-    /// The source nests deeper than the stack budget allows: a `RangeError`, as V8 answers.
+    /// The source nests deeper than the stack budget allows. Where that is depends on the build, so the engine gives
+    /// no answer for such a program.
     TooDeep,
     /// One function needs more registers, constants or feedback slots than the format has.
     TooLarge,
@@ -309,8 +310,6 @@ struct Body<'a, 'b> {
     targets: Vec<Target>,
     /// Labels waiting for the statement they are on.
     labels: Vec<Sym>,
-    /// Parameters whose defaults have not run yet.
-    pending: HashSet<Sym>,
     /// Inside a `switch`, where compiling past a declaration does not mean running it.
     jumped_over: bool,
     /// `this` is read here or in an arrow function inside.
@@ -351,7 +350,7 @@ impl<'a> Unit<'a> {
             let mut f = Body {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
-                pending: HashSet::new(), jumped_over: false, uses_this: false, fields_first: false,
+                jumped_over: false, uses_this: false, fields_first: false,
                 ctx: Context::default(), derived: false,
             };
             let done = body(&mut f);
@@ -621,8 +620,7 @@ impl<'a> Body<'a, '_> {
     /// Whether an access to this binding here can find it uninitialised.
     fn may_be_hole(&mut self, i: usize, name: Sym, b: Bound) -> R<bool> {
         if !matches!(b.kind, Kind::Let | Kind::Const) {
-            let early = b.kind == Kind::Var && self.chain[i].function == self.depth && self.pending.contains(&name);
-            return if early { unsupported("a parameter used before it is initialised") } else { Ok(false) };
+            return Ok(false);
         }
         let s = &self.chain[i];
         if s.function == self.depth && b.ready {
@@ -1439,7 +1437,13 @@ impl<'a> Body<'a, '_> {
                 return unsupported("rest parameter");
             }
             let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
-            param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) });
+            // Where a parameter has a default value, each one holds nothing until its turn comes, as a `let` does: a
+            // default, or a function made in one, that asks for a later parameter finds that out when it runs.
+            param_names.push(if split {
+                Decl { name: id.sym(), kind: Kind::Let, value: None }
+            } else {
+                Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) }
+            });
         }
         let locals = |f: &mut Self, s: &mut Vec<Decl>| {
             s.extend(vars.iter().map(|&name| Decl { name, kind: Kind::Var, value: None }));
@@ -1450,7 +1454,7 @@ impl<'a> Body<'a, '_> {
         let own = self_name.filter(|n| !hides(*n)).map(|name| Decl { name, kind: Kind::SelfName, value: Some(0) });
         let mut scopes_for_params = if split { outer } else { analysed.clone() };
         scopes_for_params.extend(name_scope);
-        self.pending = params.as_ref().iter().flat_map(|p| bound_names(p.variable())).filter(|_| split).collect();
+        let in_turn: Vec<Sym> = param_names.iter().map(|d| d.name).filter(|_| split).collect();
         let shared: Vec<Sym> = param_names.iter().map(|d| d.name).filter(|_| self.flags.mapped).collect();
         self.enter(&scopes_for_params, |f, s| {
             s.extend(own);
@@ -1478,22 +1482,18 @@ impl<'a> Body<'a, '_> {
         if split {
             for (i, p) in params.as_ref().iter().enumerate() {
                 let r = 2 + i as u8;
-                let name = bound_names(p.variable())[0];
                 if let Some(init) = p.init() {
                     let given = self.asm.label();
                     self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
-                    let t = self.temp()?;
-                    self.expr_to(init, t)?;
-                    self.initialise(name, t)?;
-                    self.free(t);
+                    self.expr_to(init, r)?;
                     self.asm.bind(given);
                 }
-                self.pending.remove(&name);
+                self.initialise(in_turn[i], r)?;
             }
             // The body's `var`s are new bindings; one named as a parameter starts with its value.
             let copies: Vec<(Sym, usize, Bound)> = vars.iter().filter_map(|&n| self.find(n).filter(|(i, _)| self.chain[*i].function == self.depth).map(|(i, b)| (n, i, b))).collect();
             self.enter(&analysed, locals)?;
-            for (name, i, b) in copies.into_iter().filter(|(_, _, b)| b.kind == Kind::Var) {
+            for (name, i, b) in copies.into_iter().filter(|(n, _, b)| b.kind == Kind::Var || in_turn.contains(n)) {
                 let t = self.temp()?;
                 self.get(i, b.place, t)?;
                 self.initialise(name, t)?;
@@ -2147,6 +2147,8 @@ impl<'a> Body<'a, '_> {
                     },
                     Expression::PropertyAccess(_) => return unsupported("class"),
                     Expression::Identifier(_) => return unsupported("delete of a name"),
+                    // What is deleted is the end of the chain, when the chain gets there.
+                    Expression::Optional(_) => return unsupported("delete of an optional chain"),
                     _ => {
                         self.effect(e)?;
                         self.asm.emit(Op::LoadImm { d, v: Imm::True });

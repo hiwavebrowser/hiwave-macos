@@ -15,16 +15,28 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let on_prototype =
         [built("apply", 2, apply::<S>), built("bind", 1, bind::<S>), built("call", 1, call::<S>), built("toString", 0, to_string::<S>)];
     // The prototype is a function itself.
+    // V8's are four functions of their own, and what they answer depends on the function asked about and on the
+    // calls under way.
+    let mut accessors = Vec::new();
+    for name in ["caller", "arguments"] {
+        let getter = cx.function(&format!("get {name}"), 0, caller_or_arguments::<S>)?;
+        let setter = cx.function(&format!("set {name}"), 1, caller_or_arguments::<S>)?;
+        accessors.push((cx.key(name)?, getter, setter));
+    }
     names_last(&cx, proto, || {
         members(&cx, proto, &on_prototype)?;
-        let thrower = cx.at(intrinsic::THROW_TYPE_ERROR);
-        for name in ["caller", "arguments"] {
-            cx.define_accessor(proto, cx.key(name)?, thrower, thrower, Attrs::CONFIGURABLE)?;
+        for (key, getter, setter) in accessors {
+            cx.define_accessor(proto, key, getter, setter, Attrs::CONFIGURABLE)?;
         }
         link(&cx, proto, function)
     })
 }
 
+/// `f.caller` and `f.arguments`, read or assigned: in V8 `null` for a sloppy function that is not running, the
+/// caller or the arguments for one that is, and a `TypeError` for the rest. None of that is kept here.
+fn caller_or_arguments<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
+    Err(Halt::Unsupported("a function's caller or arguments"))
+}
 
 /// `Function(...)` compiles its arguments, and the engine has no compiler at run time yet.
 fn construct<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
@@ -101,21 +113,21 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         list.push(cx.get(first, Key::Index(i))?);
     }
     list.extend(args.iter());
-    if args.new_target().is_some() {
-        cx.construct(target, &list)
+    if let Some(new_target) = args.new_target() {
+        // `new` on the bound function itself is `new` on what it stands for; a class that extends it stays the
+        // class.
+        let new_target = if cx.same(new_target, f) { target } else { new_target };
+        cx.construct_as(target, new_target, &list)
     } else {
         cx.call(target, this, &list)
     }
 }
 
-/// `Function.prototype.toString`. A function in native code prints as one; a program's function prints as its
-/// source text, which the engine does not keep yet.
+/// `Function.prototype.toString`. A function in native code prints as one, under the name it was made with (a bound
+/// function has none), whatever its `name` holds now; a program's function prints as its source text, which the
+/// engine does not keep yet.
 fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = callable(cx, &args, "toString")?;
-    if !cx.is_native(f) {
-        return Err(Halt::Unsupported("a function's source text"));
-    }
-    let name = cx.get(f, names::NAME)?;
-    let name = if cx.is_string(name) { String::from_utf16_lossy(&cx.units(name)) } else { String::new() };
+    let Some(name) = cx.native_name(f) else { return Err(Halt::Unsupported("a function's source text")) };
     cx.string(&format!("function {name}() {{ [native code] }}"))
 }

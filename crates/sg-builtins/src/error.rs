@@ -16,7 +16,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     for (i, kind) in ErrorKind::ALL.into_iter().enumerate() {
         let each = cx.child();
         let proto = each.at(intrinsic::ERROR_PROTO + i);
-        let statics = if i == 0 { vec![built("isError", 1, is_error::<S>)] } else { Vec::new() };
+        // V8's own two, which go with the `stack` it gives every error.
+        let statics = if i == 0 { vec![built("isError", 1, is_error::<S>), lacking("captureStackTrace"), lacking("stackTraceLimit")] } else { Vec::new() };
         let f = constructor(&each, kind.name(), 1, constructors[i], proto, &statics)?;
         each.keep(kept::ERROR + i, f);
         if i == 0 {
