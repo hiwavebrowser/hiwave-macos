@@ -1,0 +1,46 @@
+{
+ "css": "body{margin:0;font:10px/20px Ahem;width:200px}p{margin:0}",
+ "ask": "(function () { var p = document.getElementById('p').getBoundingClientRect(), out = []; for (var y = 10; y < p.height; y += 20) { var s = ''; for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); s += e && e.id ? e.id : '.'; } out.push(s); } return out.join('|'); })()",
+ "cases": [
+  {
+   "name": "no float",
+   "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+  },
+  {
+   "name": "no float, a link that starts the next line",
+   "body": "<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+   "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp"
+  },
+  {
+   "name": "no float, two links",
+   "body": "<p id=p>xxxx <a id=b>xxx xxx</a> <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "pppppbbbbbbbpaaaaapp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+  },
+  {
+   "name": "a float that ended above",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+  },
+  {
+   "name": "a float that ended above, a link that starts the next line",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+   "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp"
+  },
+  {
+   "name": "a float beside every line",
+   "body": "<div style=\"float:right;width:60px;height:200px\"></div><p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "pppppppppaaaaa......|aaaaaaaaaapppp......|aaaaaaaaaapppp......|pppppppppppppp......"
+  },
+  {
+   "name": "a float beside every line, a link that starts the next line",
+   "body": "<div style=\"float:right;width:60px;height:200px\"></div><p id=p>xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+   "chrome": "pppppppppppppp......|aaaaaaappppppp......"
+  },
+  {
+   "name": "a float beside the first line",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+   "chrome": "pppppppppaaaaa......|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp"
+  }
+ ]
+}
