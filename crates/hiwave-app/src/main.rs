@@ -2256,7 +2256,8 @@ fn on_navigate_tab(
         info!(url = %crate::page_url_for_log(&url), "New tab not shown: it loads when selected");
         return None;
     }
-    // A page opens a tab only on the person's click ([`rustkit_engine::Engine::take_open_requests`]).
+    // The person's: a page opens a tab only on a click ([`rustkit_engine::Engine::take_open_requests`]),
+    // and a link from another app is theirs too.
     content.load_asked_by(&url, rustkit_engine::AskedBy::User);
     Some(on_navigate(views, url, initiator, state, content, chrome))
 }
@@ -3125,6 +3126,7 @@ fn navigate_content(
         if claimed {
             set_active_tab_url(state, &full_url);
         }
+        #[cfg(target_os = "macos")]
         if initiator == NavInitiator::Browser {
             content.load_asked_by(&full_url, rustkit_engine::AskedBy::User);
         }

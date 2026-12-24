@@ -35,6 +35,7 @@ pub trait ContentWebViewOps {
         false
     }
     /// Who asked for `url`, right before it is loaded here ([`rustkit_engine::AskedBy`]).
+    #[cfg(target_os = "macos")]
     fn load_asked_by(&self, _url: &str, _by: rustkit_engine::AskedBy) {}
 }
 
