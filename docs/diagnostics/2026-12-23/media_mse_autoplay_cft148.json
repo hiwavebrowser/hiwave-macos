@@ -71,6 +71,51 @@
    "rs": 4,
    "moved": false,
    "gesture": false
+  },
+  "paused_before_the_source": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  },
+  "seek_to_the_data": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
+  },
+  "sound_after_a_gesture": {
+   "kinds": [
+    "loadeddata",
+    "canplay",
+    "play",
+    "playing",
+    "canplaythrough"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": true
+  },
+  "file_paused_before_the_source": {
+   "paused": false,
+   "rs": 4,
+   "moved": true,
+   "gesture": false
   }
  }
 }

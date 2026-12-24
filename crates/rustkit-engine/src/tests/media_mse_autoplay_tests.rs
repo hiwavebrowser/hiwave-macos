@@ -47,3 +47,30 @@ fn a_video_with_sound_does_not_start_without_a_gesture() {
 fn a_video_script_paused_first_does_not_start_by_itself() {
     same_as_chrome("paused_by_script");
 }
+
+/// Before the first source there is no autoplay to end (a file: media_play_tests).
+#[test]
+fn a_pause_before_the_source_does_not_end_the_autoplay() {
+    assert_eq!(same_as_chrome("paused_before_the_source")["moved"], true);
+}
+
+#[test]
+fn a_seek_that_reaches_the_first_data_starts_it() {
+    assert_eq!(same_as_chrome("seek_to_the_data")["moved"], true);
+}
+
+/// The order of the events is not compared: with sound, Chrome starts before `canplaythrough`,
+/// here `play` always comes after it, as for a file.
+#[test]
+fn a_video_with_sound_starts_by_itself_after_a_gesture() {
+    let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
+    let want = &receipt["cases"]["sound_after_a_gesture"];
+    assert_eq!(want["gesture"], true, "{want}");
+    let mut page = Page::open();
+    page.engine.execute_script(page.view, CASES).expect("cases");
+    page.engine.views[&page.view].bindings.as_ref().unwrap().notify_user_activation();
+    let ours = page.case("return await AUTOPLAY_CASES.sound_after_a_gesture();");
+    for key in ["paused", "moved", "rs"] {
+        assert_eq!(ours[key], want[key], "{key}: {ours}");
+    }
+}

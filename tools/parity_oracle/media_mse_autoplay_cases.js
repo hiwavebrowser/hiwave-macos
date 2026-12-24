@@ -51,5 +51,42 @@ window.AUTOPLAY_CASES = (() => {
       for (const s of ['seg1', 'seg2', 'seg3']) await r.append(0, `/av/${s}.m4s`);
       return end(r);
     },
+    // A new element's pause() before it has a source.
+    paused_before_the_source: async () => {
+      const r = new Rig();
+      r.v.muted = true;
+      r.v.autoplay = true;
+      r.v.pause();
+      await r.open();
+      r.add(AV);
+      await fill(r);
+      return end(r);
+    },
+    // As a live stream starts: the data is not at 0, and a seek reaches it.
+    seek_to_the_data: async () => {
+      const r = new Rig();
+      r.v.muted = true;
+      r.v.autoplay = true;
+      await r.open();
+      r.add(AV);
+      await r.append(0, '/av/init.mp4');
+      for (const s of ['seg2', 'seg3']) await r.append(0, `/av/${s}.m4s`);
+      await sleep(100);
+      r.v.currentTime = 1.2;
+      return end(r);
+    },
+    // Run from a click.
+    sound_after_a_gesture: () => run(false, 'before'),
+    // The same with a file: `file` is its address.
+    file_paused_before_the_source: async (file) => {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.autoplay = true;
+      v.pause();
+      v.src = file;
+      document.body.append(v);
+      await sleep(1000);
+      return { paused: v.paused, rs: v.readyState, moved: v.currentTime > 0, gesture: navigator.userActivation.hasBeenActive };
+    },
   };
 })();
