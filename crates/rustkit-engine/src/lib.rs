@@ -560,6 +560,9 @@ mod sync_xhr_tests;
 #[path = "tests/inline_mid_line_tests.rs"]
 mod inline_mid_line_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_wrap_tests.rs"]
+mod inline_wrap_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1626,9 +1629,6 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
-#[cfg(all(test, feature = "headless"))]
-#[path = "tests/inline_past_floats_tests.rs"]
-mod inline_past_floats_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
