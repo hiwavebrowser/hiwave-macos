@@ -176,9 +176,9 @@ def beneath(wt: Path, name: str, started: bool = True) -> tuple[str, str, dict]:
         raise RuntimeError("%s, which it stands on, %s" % (name, why))
     members = [{"pr": m["pr"], "head": m["head"]} for m in (json.loads(green.read_text()) if green.exists() else spec)["members"]]
     state = ask([m["pr"] for m in members])
-    moved = ["#%d" % m["pr"] for m in members if state[m["pr"]]["headRefOid"] != m["head"]]
+    moved = ["#%d" % m["pr"] for m in members if state[m["pr"]]["headRefOid"] != m["head"] or state[m["pr"]]["state"] == "CLOSED"]
     if moved:
-        raise RuntimeError("%s of %s, which it stands on, moved" % (", ".join(moved), name))
+        raise RuntimeError("%s of %s, which it stands on, moved or was closed" % (", ".join(moved), name))
     if spec.get("on"):
         base, at, below = beneath(wt, spec["on"], started)
     else:   # after GitHub said what is merged: develop must have it
@@ -196,22 +196,32 @@ def beneath(wt: Path, name: str, started: bool = True) -> tuple[str, str, dict]:
     return base, at, {"name": name, "tree": smoke.git(wt, "rev-parse", at + "^{tree}"), "members": below.get("members", []) + members}
 
 
+def red(spec: dict) -> str:
+    """Why the group this one stands on will not merge, or ""."""
+    f = folder() / ("%s.json" % (spec.get("on") or {}).get("name"))
+    return "void: %s, which it stands on, %s" % (f.stem, json.loads(f.read_text())["ended"]) if f.exists() and "ended" in json.loads(f.read_text()) else ""
+
+
 def ended(name: str, why: str, enabled: bool) -> None:
     """This group will not merge as it is: a group that stands on it is void. One that waits or runs reads this at its start and at its
-    end; a green one loses its green file, and its members get their own checks back."""
+    end. This writes first and then looks for green files, `post` writes the green file first and reads this last: one of them sees the other."""
     f = folder() / (name + ".json")
     if f.exists():
         write(f, {**json.loads(f.read_text()), "ended": why})
     for g in sorted((folder() / "green").glob("g*.json")):
         d = json.loads(g.read_text()) if g.exists() else {}   # gone: it stood on one that was dropped just now
-        if (d.get("on") or {}).get("name") != name:
-            continue
-        g.unlink()
-        for m in d["members"]:
-            if single(m).with_suffix(".superseded").exists():
-                single(m).with_suffix(".superseded").rename(single(m))
-        back(d["members"], "%s stood on %s, which %s" % (d["group"], name, why), enabled)
-        ended(d["group"], "stood on %s" % name, enabled)
+        if (d.get("on") or {}).get("name") == name:
+            void(g, d, enabled)
+
+
+def void(green: Path, d: dict, enabled: bool) -> None:
+    """A green group that stands on a red one: no green file, and the members get their own checks back. May run twice."""
+    green.unlink(missing_ok=True)
+    for m in d["members"]:
+        if single(m).with_suffix(".superseded").exists():
+            single(m).with_suffix(".superseded").rename(single(m))
+    back(d["members"], "%s is %s" % (green.stem, red(d)), enabled)
+    ended(green.stem, "is void", enabled)
 
 
 # ------------------------------------------------------------------ the queue
@@ -429,11 +439,10 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
         now = {m["pr"]: smoke.git(wt, "ls-remote", "origin", "refs/pull/%d/head" % m["pr"]).split("\t")[0] for m in spec["members"]}
         moved = ["#%d" % m["pr"] for m in spec["members"] if now[m["pr"]] != m["head"]]
         on = (spec.get("on") or {}).get("name")
-        below = json.loads((folder() / (on + ".json")).read_text()).get("ended") if on else None
         if moved:
             state, desc = "failure", "%s moved while the group ran, and it merges whole or not at all" % ", ".join(moved)
-        elif below:
-            state, desc = "failure", "void: %s, which it stands on, %s" % (on, below)
+        elif red(spec):
+            state, desc = "failure", red(spec)
     if state in ("failure", "error"):
         back(spec["members"], "%s: %s" % (spec["name"], desc), enabled)
         ended(spec["name"], "is not green", enabled)
@@ -456,6 +465,8 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
             raise
         for m in spec["members"]:
             drop_parked(m)
+        if red(spec):   # since the look above
+            void(f, spec, enabled)
         return
     desc = "%s, %d members: %s" % (spec["name"], len(spec["members"]), desc)
     for m in spec["members"]:
@@ -545,7 +556,7 @@ def find(a) -> int:
         return smoke.run(["nice", "-n", "10", "cargo", *args], out / "logs" / ("find-%d-%s.log" % (len(seen), what)), wt, env, int(left))[0]
 
     def once(prs: list) -> str:
-        at = spec["under"]
+        at = spec.get("under", spec["base"])
         for n in prs:
             at = at and merge(wt, at, by[n]["head"])
         if not at:

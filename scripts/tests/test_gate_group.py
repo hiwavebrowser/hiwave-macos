@@ -324,7 +324,7 @@ class OnTop(Bed):
         self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), self.green("g8")["tree"])
 
     def test_it_does_not_start_on_a_group_that_is_red_gone_moved_or_not_started(self):
-        for what, why in (("red", "is not green"), ("gone", "has no job any more"), ("moved", "#2 of g7, which it stands on, moved"), ("waiting", "has not started")):
+        for what, why in (("red", "is not green"), ("gone", "has no job any more"), ("moved", "#2 of g7, which it stands on, moved"), ("closed", "#2 of g7, which it stands on, moved or was closed"), ("waiting", "has not started")):
             with self.subTest(what):
                 self.setUp()
                 if what == "waiting":
@@ -337,7 +337,7 @@ class OnTop(Bed):
                     elif what == "gone":
                         (self.lanes / "running/smk-g7-0123abcd.cmd").unlink()
                     else:
-                        self.github[2] = on_github("f" * 40)
+                        self.github[2] = on_github("f" * 40) if what == "moved" else on_github(self.heads[2], state="CLOSED")
                 self.ran.clear()
                 self.assertEqual(self.check("g8", [4, 5], on="g7")[0], 2)
                 self.assertEqual(self.ran, [])
@@ -372,6 +372,44 @@ class OnTop(Bed):
                     self.assertEqual(self.last()[n][0], "pending", n)
                     self.assertTrue(self.own(n).exists(), n)
                 self.assertIn("g7", self.last()[4][1])
+
+    def test_the_earlier_group_may_turn_red_at_any_moment_while_the_later_one_says_green(self):
+        """Two processes: g7 goes red just before the n-th thing g8's end does. No order leaves g8 green."""
+        real_tell, real_write, real_drop = group.tell, group.write, group.drop_parked
+        for when in ("before the file", "after the file", "first status", "last status", "after the parked checks"):
+            with self.subTest(when):
+                self.setUp()
+                seven, eight = self.check("g7", [1, 2])[1], self.check("g8", [4, 5], on="g7")[1]
+                left = [when]
+
+                def now(at):
+                    if left == [at]:
+                        left.clear()
+                        group.ended("g7", "is not green", True)
+
+                def write(path, d):
+                    if path.parent.name == "green":
+                        now("before the file")
+                    real_write(path, d)
+                    if path.parent.name == "green":
+                        now("after the file")
+
+                def tell(m, state, desc, on):
+                    if state == "success":
+                        now("first status" if m["pr"] == 4 else "last status")
+                    return real_tell(m, state, desc, on)
+
+                def drop(m):
+                    real_drop(m)
+                    if m["pr"] == 5:
+                        now("after the parked checks")
+                with mock.patch.object(group, "write", write), mock.patch.object(group, "tell", tell), mock.patch.object(group, "drop_parked", drop):
+                    self.ends(eight)
+                self.assertEqual(left, [])
+                self.assertIsNone(self.green("g8"))
+                for n in (4, 5):
+                    self.assertEqual(self.last()[n][0], "pending")
+                    self.assertTrue(self.own(n).exists())
 
     def test_giving_a_group_back_makes_the_one_on_top_void(self):
         self.check("g7", [1, 2])
