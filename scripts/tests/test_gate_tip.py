@@ -284,6 +284,30 @@ class Verdict(unittest.TestCase):
         both = "RED window tests: macos_live_click did not run\nHELD rw1: held: HID"
         self.assertEqual(tip.verdict(1, both, ["realwindow"], [])[0], "RED")
 
+    HELD = "[1] HELD rw1: held: window part not judged: a system window covers the test area (X); not touched"
+
+    def test_a_system_window_in_the_way_leaves_the_rest_its_verdict_and_is_never_green(self):
+        self.assertEqual(tip.verdict(1, self.HELD, ["realwindow"], []), ("NOT FINISHED", [], ["realwindow"]))
+        self.assertEqual(tip.verdict(1, self.HELD, ["js", "realwindow"], []), ("RED", ["js"], ["realwindow"]))
+        self.assertEqual(tip.window_note(self.HELD, []), "window part not judged: a system window covers the test area")
+        self.assertEqual(tip.window_note("HELD rw1: held: the machine was in use for 30 min", []), "")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "times.txt").write_text(self.HELD + "\n")
+            info = dict(number=1, head="a" * 40, base="b" * 40, good=0, landings=[], day=True, wall_s=60, not_run=["realwindow"])
+            fine = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+            bad = tip.report(Path(d), None, {**info, "result": "RED", "red": ["test262"]}, {})
+        for text in (fine, bad):
+            self.assertIn("**Window part not judged: a system window covers the test area.**", text)
+            self.assertNotIn("## RED realwindow", text)
+        self.assertIn("Of the other stages, none is red.", fine)
+        self.assertNotIn("stopped before its stages ran", fine)
+        self.assertIn("## RED test262", bad)
+        with tempfile.TemporaryDirectory() as d:   # a finding to judge is shown, but such a run cannot be accepted
+            (Path(d) / "times.txt").write_text(self.HELD + "\nNOTE-JUDGE A/B google: MOVER\n")
+            text = tip.report(Path(d), None, {**info, "result": "NOT FINISHED", "red": []}, {})
+        self.assertIn("NOTE-JUDGE A/B google", text)
+        self.assertNotIn("tip.py accept", text)
+
     def test_a_failed_check_in_a_tip_runs_real_window_is_red(self):
         body = Path(stages.__file__).read_text()
         body = body[body.index("def rw_pass"):body.index("def rw_fail_notes")]

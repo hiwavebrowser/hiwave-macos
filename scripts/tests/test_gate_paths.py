@@ -284,6 +284,26 @@ class SmokeHelpers(unittest.TestCase):
         sys.modules["runner"].hid_idle_s = lambda: asked.append("idle") or 999
         return self.smoke.guarded(self.smoke.window, a), asked
 
+    def last_try(self, seen):
+        """Every try is used up; in one of them a window test failed under the dialog, or (seen=False) nothing was seen."""
+        import json
+        real = self.window_args
+
+        def window_args():
+            a, out = real()
+            (out / "smoke.json").write_text(json.dumps({**json.loads((out / "smoke.json").read_text()), "covered": self.smoke.COVER_TRIES, "seen": seen}))
+            return a, out
+        self.window_args = window_args
+        self.assertEqual(self.dialog_job({1, 2})[0], 3)
+        self.assertEqual((self.posts[-1][0], self.requeued()), ("failure", []))
+        return self.posts[-1][1]
+
+    def test_the_last_try_says_that_no_check_failed(self):
+        self.assertTrue(self.last_try(False).startswith("held, no check failed: "), self.posts[-1])
+
+    def test_the_last_try_does_not_say_it_when_a_failure_was_seen_under_the_dialog(self):
+        self.assertTrue(self.last_try(True).startswith("held: "), self.posts[-1])
+
     def test_the_screen_is_looked_at_before_the_wait_for_an_idle_machine(self):
         self.assertEqual(self.dialog_job({1, 2}), (0, ["screen"]))
         self.assertEqual(self.requeued(), ["out-w2.cmd"])

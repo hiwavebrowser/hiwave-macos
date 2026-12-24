@@ -598,6 +598,46 @@ class Red(Bed):
             reds.say("late", [])
             self.assertEqual(reds.said, want)   # nothing is "pending" after the result
 
+    def test_a_test_that_waited_for_a_listed_one_is_not_said_either(self):
+        open_ = {("one", "m::x"): ("#1", 1)}
+        for tests, held, want in ((["m::x"], {}, True), (["m::x", "m::w"], {"m::w": "m::x"}, True), (["m::x", "m::w"], {}, False),
+                                  (["m::x", "m::w"], {"m::w": "m::other"}, False), ([], {}, False),
+                                  (["w%d" % i for i in range(smoke.HELD_UP_MAX + 1)], {"w%d" % i: "m::x" for i in range(smoke.HELD_UP_MAX + 1)}, False)):
+            self.assertEqual(smoke.may_be_settled(open_, "one", tests, held), want, (tests, held))
+
+    def test_a_red_that_cannot_be_noted_does_not_end_the_check(self):
+        reds = smoke.Reds(types.SimpleNamespace(post=True), self.out, "f" * 40)
+        posts = []
+        with mock.patch.object(smoke, "GROUP", {"name": "gone"}), mock.patch.object(smoke, "post", lambda *a: posts.append(a[2])):
+            reds.say("s1", ["m::b"])
+            reds.say("s2", [])
+        self.assertEqual(posts, ["RED so far: s1; the rest still runs", "RED so far: s1, s2; the rest still runs"])
+
+    def test_window_tests_that_fail_under_a_system_window_are_not_the_prs_failure(self):
+        (self.out / "logs").mkdir(parents=True, exist_ok=True)
+        st = {"sha": "f" * 40, "target": "/t", "window_tests": ["test -p one --test macos_a"], "start": 0}
+        args = (types.SimpleNamespace(wt=str(self.tmp), post=False), self.out, st, None, [], "r1", 0, 0)
+        posts = []
+        with mock.patch.object(smoke, "run", lambda *a: (101, 1)), mock.patch.object(smoke, "tests_run", lambda f: 1), \
+                mock.patch.object(smoke, "post", lambda *a: posts.append(a[1:3])):
+            with mock.patch.object(smoke, "cover_reason", lambda: "a window of X covers the test area; not touched"):
+                self.assertRaisesRegex(smoke.Covered, "of X covers.*seen before that: window tests macos_a", smoke.run_window, *args)
+            self.assertEqual(posts, [])
+            with mock.patch.object(smoke, "cover_reason", lambda: ""):
+                self.assertEqual(smoke.run_window(*args), 1)
+                self.assertEqual(posts[-1][0], "failure")
+                # nothing in the way, but somebody at the machine: the failure is said, not waited away
+                with mock.patch("runner.hid_idle_s", lambda: 5), mock.patch.object(smoke, "wait_for", lambda *a: self.fail("it waited")), \
+                        mock.patch.object(smoke.subprocess, "Popen", lambda *a, **k: self.fail("the driver started")), \
+                        mock.patch.object(smoke, "known_checks", lambda wt, c: (c, [])):
+                    self.assertEqual(smoke.run_window(*args[:4], ["a1"], *args[5:]), 1)
+                self.assertEqual(posts[-1], ("failure", "window tests macos_a; then stopped: the machine is in use"))
+            # they passed, and somebody is at the machine for the whole wait: the phase goes back to the queue
+            with mock.patch.object(smoke, "run", lambda *a: (0, 1)), mock.patch.object(smoke.parse, "window_test_faults", lambda *a: []), \
+                    mock.patch("runner.hid_idle_s", lambda: 5), mock.patch.object(smoke, "wait_for", mock.Mock(side_effect=smoke.Deadline("in use"))):
+                (self.out / "logs/window-test-0.log").write_text("")
+                self.assertRaisesRegex(smoke.Covered, "in use", smoke.run_window, *args[:4], ["a1"], *args[5:])
+
     def test_nobody_is_judged_when_no_single_member_explains_it(self):
         for broken, then, why in (({"m::b": {"1.rs", "3.rs"}}, None, "no single member fails it"), ({"m::b": set()}, None, "fails on develop too"),
                                   ({"m::b": {"1.rs"}}, {}, "passes on the second run")):

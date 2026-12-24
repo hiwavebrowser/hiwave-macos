@@ -41,6 +41,7 @@ after_tip() {   # a job stays in after-tip/ until it has ended by itself: one th
   for f in $serial; do   # it had its place in the serial queue (mv keeps the date it is sorted by), and has not run
     n=$(base "$f"); [ -e "$Q/after-tip/$n.cmd" ] && mv "$Q/after-tip/$n.cmd" "$Q/$f" && say "$n: back in the serial queue"
   done
+  return 0
 }
 case ${1:-} in
   again) [ $# = 3 ] && [ -f "$2" ] || { echo "usage: timed_queue.sh again CMD RC" >&2; exit 2; }
