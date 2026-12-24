@@ -299,7 +299,8 @@ class Survive(Bed):
     def test_of_six_started_at_once_on_a_stale_lock_one_runs(self):
         os.symlink("999999", self.q / "lanes.lock")
         ps = [self.start() for _ in range(6)]
-        self.until(lambda: sum(p.poll() == 75 for p in ps) == 5)
+        # the five may be gone while the one that got the lock still settles (ONE_INSTANCE_SETTLE_S): it logs its start after that
+        self.until(lambda: sum(p.poll() == 75 for p in ps) == 5 and "lanes start pid" in self.log())
         self.assertEqual(self.log().count("lanes start pid"), 1)
 
     def test_a_job_that_outlives_its_runner_keeps_its_exit_code(self):

@@ -326,7 +326,7 @@ def suite(name, args, secs):
 
 def stage_scripts(ctx) -> bool:
     ok = True
-    for name, argv in (("pscripts", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "scripts/tests"]),
+    for name, argv in (("pscripts", [sys.executable, str(Path(__file__).with_name("script_tests.py")), "scripts/tests"]),   # its files side by side
                        ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"]),
                        ("sitepy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/site_ab/tests"])):
         rc = ctx.sh(name, argv, timeout_s=1800)

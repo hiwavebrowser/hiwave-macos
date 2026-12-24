@@ -5,6 +5,8 @@ preflight, without cargo or a browser.
 Pure Python standard library only (script-guards CI lane).
 Run: python3 scripts/tests/test_gate_tool.py
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -12,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -153,6 +156,43 @@ class ScriptsStage(unittest.TestCase):
         ctx = Ctx()
         self.assertTrue(stages.stage_scripts(ctx))
         self.assertIn("tools/site_ab/tests", [a[-1] for a in ctx.argvs])
+
+    def script_tests(self, files, **kw):
+        """(exit code, output) of script_tests.py over these files."""
+        import script_tests
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            for name, text in files.items():
+                (Path(d) / name).write_text(text)
+            with contextlib.chdir(d), mock.patch.object(script_tests, "run", kw.get("run", script_tests.run)):
+                rc = script_tests.main(["."])
+        return rc, out.getvalue()
+
+    def test_the_script_tests_run_file_by_file_and_end_in_one_summary_line(self):
+        files = {"test_a.py": "def test_1(): pass\ndef test_2(): pass\n", "test_c.py": "import pytest\ndef test_4(): pytest.skip('no node here')\n",
+                 "test_b.py": "import unittest\nclass T(unittest.TestCase):\n    def test_3(self): pass\n"}
+        rc, out = self.script_tests(files)
+        self.assertEqual((rc, parse.pytest_summary(out)), (0, (3, 0)), out)
+        self.assertRegex(out.splitlines()[-1], r"^3 passed, 1 skipped in [\d.]+s$")
+        self.assertIn("no node here", out)   # why each one was skipped
+        rc, out = self.script_tests({**files, "test_d.py": "def test_5(): assert 1 == 2\n"})
+        self.assertEqual((rc, parse.pytest_summary(out)), (1, (3, 1)), out)
+        self.assertIn("assert 1 == 2", out)
+        self.assertRegex(out, r"(?m)^RED \S*test_d\.py: rc 1$")
+
+    def test_a_script_test_that_no_part_ran_is_red(self):
+        import script_tests
+        real = script_tests.run
+
+        def run(argv):   # pytest says green, but one test of test_a.py is gone
+            rc, text, secs = real(argv + (["--deselect", argv[-1] + "::test_2"] if argv[-1].endswith("test_a.py") else []))
+            return rc, text, secs
+        rc, out = self.script_tests({"test_a.py": "def test_1(): pass\ndef test_2(): pass\n", "test_b.py": "def test_3(): pass\n"}, run=run)
+        self.assertEqual(rc, 1)
+        self.assertIn("test_a.py: 1 tests ran or were skipped, the list has 2", out)
+        self.assertEqual(parse.pytest_summary(out), (2, 1))
+        rc, out = self.script_tests({"test_a.py": "def test_1(): pass\n", "test_b.py": "import no_such_module_here\n"})
+        self.assertEqual(rc, 1)
+        self.assertIn("could not be listed", out)
 
     def test_ci_runs_the_site_ab_tests_with_numpy_required(self):
         wf = (GATE.parents[1] / ".github/workflows/parity.yml").read_text(encoding="utf-8")
