@@ -253,6 +253,8 @@ def lane(a) -> int:
         st["group"], st["target"] = dict(GROUP), env["CARGO_TARGET_DIR"]
     post(sha, "pending", "running: build and suites", a.post)
     pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=metadata(wt, env))
+    if GROUP.get("window"):   # asked for by whoever cut the group: the whole window set, whatever the paths say
+        pl["smoke"] = [s for s in paths.SMOKE if s in pl["smoke"] or s in ("startup", "realwindow")]
     st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "edited", "suites")}
     save(out, st)
     say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))

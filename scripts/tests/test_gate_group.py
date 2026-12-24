@@ -183,6 +183,15 @@ class Green(Bed):
             self.g(self.src, "merge", "-q", "--no-ff", "-m", "m", self.heads[n])
         self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), d["tree"])
 
+    def test_a_group_may_ask_for_the_whole_window_set(self):
+        for ask in (False, True):
+            f = self.spec([1, 2])
+            group.write(f, {**json.loads(f.read_text()), "window": ask})
+            self.assertEqual(smoke.guarded(smoke.lane, self.args(group=str(f))), 0)
+            st = json.loads((self.out / "smoke.json").read_text())
+            self.assertEqual(st["window"], [smoke.STARTUP_CHECK] + (smoke.rw_smoke_checks() if ask else []))
+        self.assertGreater(len(st["window"]), 5)
+
     def test_a_head_that_moves_during_the_check_leaves_no_green_group(self):
         self.lane([1, 2])
         self.pr(2, "2.rs", "newer")
@@ -240,6 +249,16 @@ class Start(Bed):
         self.assertEqual(self.ran, [])
 
 
+    def test_a_github_that_hangs_keeps_nobodys_check_parked(self):
+        self.g(self.wt, "remote", "set-url", "origin", self.tmp / "gone")
+        with mock.patch.object(group.smoke_poll, "post_status", side_effect=subprocess.TimeoutExpired("gh", 60)):
+            self.assertEqual(self.lane([1, 2, 3]), 2)
+        self.assertEqual(len(self.queued()), 3)
+        smoke.GROUP["commit"] = "x"
+        smoke.post("x", "failure", "said again", True)   # a second round does not call a queued check missing
+        self.all_back([1, 2, 3], "said again")
+
+
 class Red(Bed):
     def find(self):
         smoke.GROUP.clear()
@@ -248,7 +267,9 @@ class Red(Bed):
 
     def test_only_the_failed_test_looks_for_the_member_and_the_rest_gets_one_full_check(self):
         self.broken = {"m::b": {"4.rs"}}
-        self.assertEqual(self.lane(list(self.heads)), 1)
+        f = self.spec(list(self.heads))
+        group.write(f, {**json.loads(f.read_text()), "window": True})
+        self.assertEqual(smoke.guarded(smoke.lane, self.args(group=str(f))), 1)
         self.assertEqual(self.queued(), ["smk-g7-0123abcd-find.cmd"])
         self.assertEqual((self.lanes / self.queued()[0]).stat().st_mtime, 0)
         self.assertEqual(subprocess.run(["bash", "-n", str(self.lanes / self.queued()[0])]).returncode, 0)
@@ -266,6 +287,7 @@ class Red(Bed):
         self.assertRegex(name, r"^smk-g7b-[0-9a-f]{8}\.cmd$")
         self.assertEqual([m["pr"] for m in json.loads((self.tmp / "state/groups/g7b.json").read_text())["members"]], [1, 2, 3, 5, 6])
         self.assertIn("g7b.json", (self.lanes / name).read_text())
+        self.assertTrue(json.loads((self.tmp / "state/groups/g7b.json").read_text())["window"])   # the rest is asked for the same
         for n in (1, 2, 3, 5, 6):
             self.assertIn("queued on aftermath in group g7b", self.last()[n][1])
         self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 5)
@@ -335,11 +357,84 @@ class Red(Bed):
             self.assertIsNone(ask("test-one", f), f)
 
 
+class SharedFiles(Bed):
+    LIB = "use a::b;\n\nmod one;\n\nfn f() {}\n\nmod two;\n\nfn g() {}\n\nmod three;\n"
+
+    def two(self, file, was, first, second):
+        """What `choose` says of two PRs that turn `was` into first and second: "" or why the second is out."""
+        (self.src / file).parent.mkdir(parents=True, exist_ok=True)
+        self.commit(file, was)
+        heads = {n: self.pr(n, file, t) for n, t in ((21, first), (22, second))}
+        self.g(self.wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
+        ins, outs, _ = group.choose(self.wt, self.g(self.src, "rev-parse", "develop"), [{"pr": n, "kind": "full"} for n in heads],
+                                    {n: on_github(h) for n, h in heads.items()})
+        self.assertEqual([m["pr"] for m in ins][:1], [21])
+        return outs[0][1] if outs else ""
+
+    def test_two_members_may_add_mod_lines_to_the_engines_lib_rs(self):
+        first = self.LIB.replace("mod one;\n", "mod one;\n// its tests\n#[cfg(test)]\nmod one_tests;\n")
+        for second, ok in ((self.LIB + "#[cfg(all(test, unix))]\n// why\npub(crate) mod new_tests; // here\n", True), (self.LIB.replace("mod three;\n", ""), True),
+                           (self.LIB + "mod inline {\n}\n", False), (self.LIB + "#[path = \"x.rs\"]\nmod x;\n", False),
+                           (self.LIB.replace("fn g() {}", "#[cfg(test)]\nfn g() {}"), False), (self.LIB.replace("fn g() {}", "fn g() { f() }"), False),
+                           (self.LIB + "mod x;\nfn h() {}\n", False), (self.LIB + '#[path = "tests/x.rs"]\nmod x;\n', False),
+                           (self.LIB + '#[path = "tests/x.rs"]\n#[cfg(all(test, feature = "headless"))]\nmod x;\n', True),
+                           (self.LIB + '#[cfg(test)]\n// why\n#[path = "tests/x.rs"]\nmod x;\n', True),
+                           (self.LIB + '#[cfg(not(test))]\n#[path = "tests/x.rs"]\nmod x;\n', False), (self.LIB + '#[cfg(any(test, unix))]\n#[path = "tests/x.rs"]\nmod x;\n', False),
+                           (self.LIB + '#[cfg(test)]\n#[path = "tests/../x.rs"]\nmod x;\n', False), (self.LIB + '#[cfg(test)]\n#[path = "x.rs"]\nmod x;\n', False),
+                           (self.LIB + '#[cfg(test)]\n#[path = "tests/x.rs"]\nfn x() {}\n', False)):
+            with self.subTest(second[-60:]):
+                said = self.two(group.MODULES, self.LIB, first, second)
+                self.assertEqual(said, "" if ok else "touches %s, as #21 does" % group.MODULES)
+                self.assertEqual(bool(self.two(group.MODULES, self.LIB + "\n", second + "\n", first + "\n")), not ok)   # in either order
+
+    def test_a_tests_only_pr_may_register_tests_there_and_nothing_else(self):
+        was = self.LIB + '\n#[cfg(target_os = "macos")]\nmod prod;\n'
+        (self.src / group.MODULES).parent.mkdir(parents=True)
+        self.commit(group.MODULES, was)
+        for now, ok in ((was.replace("mod two;\n", ""), False), (was.replace('target_os = "macos"', "any()"), False), (was + "mod x_tests;\n", False),
+                        (was + "#[cfg(unix)]\nmod x_tests;\n", False), (was + "#[cfg(test)]\nmod x_tests;\n", True),
+                        (was + '#[cfg(all(test, unix))]\n#[path = "tests/x.rs"]\nmod x_tests;\n', True)):
+            with self.subTest(now[-60:]):
+                head = self.pr(23, group.MODULES, now)
+                ins, outs, _ = group.choose(self.wt, self.g(self.src, "rev-parse", "develop"), [{"pr": 23, "kind": "test"}], {23: on_github(head, labels=("r2-pass",))})
+                self.assertEqual(len(ins), int(ok))
+                self.assertIn("" if ok else "is not tests only", "" if ok else outs[0][1])
+
+    def test_code_beside_an_attribute_on_one_line_is_a_change_to_the_code(self):
+        for line in ("#[cfg(unix)] fn slipped() {} #[cfg(unix)]", '#[cfg(unix)] #[path = "z.rs"] #[cfg(unix)]', "#[cfg(all(test, unix))] fn slipped() {} #[cfg(all(test, unix))]"):
+            with self.subTest(line):
+                self.assertIn("touches", self.two(group.MODULES, self.LIB, "// top\n" + self.LIB, self.LIB + line + "\nmod x;\n"))
+                self.commit(group.MODULES, "")
+
+    def test_a_test_module_that_loses_its_cfg_is_a_change_to_the_code(self):
+        was = self.LIB + '#[cfg(test)]\n#[path = "tests/x.rs"]\nmod x;\n'
+        self.assertIn("touches", self.two(group.MODULES, was, "// top\n" + was, was.replace("#[cfg(test)]\n", "")))
+
+    def test_the_groups_file_leaves_a_shared_file_out_only_when_every_change_to_it_is_exempt(self):
+        tests = '#[cfg(test)]\n#[path = "tests/x.rs"]\nmod x;\n'
+        for old, new, listed in (("mod one;\n", "mod one;\nmod more;\n", []), ("a::b", "a::c", [group.MODULES])):
+            with self.subTest(listed):
+                was = "// %d\n" % len(listed) + self.LIB
+                self.two(group.MODULES, was, was.replace(old, new), was + tests)
+                self.heads = {n: self.g(self.src, "rev-parse", "refs/pull/%d/head" % n) for n in ((21, 22) if not listed else (21,))}
+                self.github = {n: on_github(h) for n, h in self.heads.items()}
+                self.assertEqual(self.lane(list(self.heads)), 0)
+                self.assertEqual(len(smoke.GROUP["members"]), len(self.heads))
+                self.assertEqual(smoke.GROUP["files"], listed)
+                self.g(self.src, "checkout", "-q", "develop")
+
+    def test_a_conflict_in_a_shared_file_still_keeps_one_out_and_other_files_keep_the_rule(self):
+        add = lambda n: self.LIB.replace("mod one;\n", "mod one;\nmod %s;\n" % n)
+        self.assertIn("conflicts with", self.two(group.MODULES, self.LIB, add("x"), add("y")))
+        self.assertEqual(self.two(group.NOTES, self.LIB, "top\n" + self.LIB, self.LIB + "end\n"), "")
+        self.assertIn("touches crates/other/src/lib.rs", self.two("crates/other/src/lib.rs", self.LIB, add("x"), self.LIB + "mod y;\n"))
+
+
 class Cut(Bed):
     def cut(self, *members, **kv):
         self.said = []
         with mock.patch.object(group, "HERE", self.wt / "a/b"), mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
-            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], queue=True, post=True), **kv}))
+            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, queue=True, post=True), **kv}))
 
     def test_it_queues_one_job_in_the_first_ones_place_and_parks_their_own(self):
         for n in (1, 2, 3):
@@ -377,8 +472,8 @@ class Cut(Bed):
             self.cut(1, 2)
         self.assertEqual(self.queued(), own)
         self.assertFalse((self.tmp / "state/groups/g7.json").exists())
-        with mock.patch.object(group.smoke_poll, "post_status", side_effect=subprocess.TimeoutExpired("gh", 60)), self.assertRaises(subprocess.TimeoutExpired):
-            self.cut(1, 2)   # the job is in the queue already: it has them
+        with mock.patch.object(group.smoke_poll, "post_status", side_effect=subprocess.TimeoutExpired("gh", 60)):
+            self.assertEqual(self.cut(1, 2), 0)   # GitHub hears of it when the job starts
         self.assertEqual([n[:7] for n in self.queued()], ["smk-g7-"])
         self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 2)
 
@@ -399,6 +494,50 @@ class Cut(Bed):
         self.assertIn("OUT  #1 a group that is gone parked its own check: group.py back", self.said)
         self.assertEqual(group.give_back(a), 0)
         self.all_back([1, 2], "g7's job is gone")
+
+    def test_back_also_tells_a_member_that_had_no_check_of_its_own(self):
+        self.own_check(1)
+        self.assertEqual(self.cut(1, 2, 3), 0)
+        next(self.lanes.glob("smk-g7-*.cmd")).unlink()
+        self.posts.clear()
+        with mock.patch.object(group.smoke_poll, "status_of", lambda sha: {"state": "failure" if sha == self.heads[3] else "pending"}):
+            self.assertEqual(group.give_back(types.SimpleNamespace(name="g7", post=True)), 0)
+        self.assertEqual({n: s for n, (s, _) in self.last().items()}, {1: "pending", 2: "error"})   # 3 has heard its result
+        self.assertIn("queue it by itself", self.last()[2][1])
+
+    def test_back_frees_the_parked_checks_even_when_github_does_not_answer(self):
+        for n in (2, 4):
+            self.own_check(n)
+        self.assertEqual(self.cut(1, 2, 3, 4), 0)
+        next(self.lanes.glob("smk-g7-*.cmd")).unlink()
+        (self.lanes / "running" / self.own_check(3).name).write_text("")   # queued by hand since, and running
+        (self.lanes / self.own_check(3).name).unlink()
+        with mock.patch.object(group.smoke_poll, "status_of", side_effect=ValueError("no answer")):
+            self.said = []
+            with mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
+                self.assertEqual(group.give_back(types.SimpleNamespace(name="g7", post=True)), 0)
+        self.assertEqual([n[:7] for n in self.queued()], ["smk-pr2", "smk-pr4"])
+        self.assertIn("#1 has no check in the queue; its status is unknown (no answer)", self.said)
+        self.assertIn("#3 has its own check", self.said)
+
+    def test_a_file_moved_into_the_tests_is_not_tests_only(self):
+        self.commit("src.rs", "a\nb\nc\n")
+        self.g(self.src, "checkout", "-q", "--detach", "develop")
+        (self.src / "tests").mkdir()
+        self.g(self.src, "mv", "src.rs", "tests/src.rs")
+        self.g(self.src, "commit", "-q", "-m", "move")
+        self.heads[9] = self.g(self.src, "rev-parse", "HEAD")
+        self.g(self.src, "update-ref", "refs/pull/9/head", self.heads[9])
+        self.g(self.src, "checkout", "-q", "develop")
+        self.github[9] = on_github(self.heads[9])
+        self.assertEqual(self.cut(1, 2, "9:test", queue=False), 0)
+        self.assertIn("OUT  #9 is not tests only (src.rs): it needs r1-clear", self.said)
+
+    def test_a_squash_member_keeps_its_kind_and_an_unknown_kind_is_refused(self):
+        self.assertEqual(self.cut(1, "2:squash", window=True), 0)
+        self.assertTrue(json.loads((self.tmp / "state/groups/g7.json").read_text())["window"])
+        self.assertEqual([m["kind"] for m in json.loads((self.tmp / "state/groups/g7.json").read_text())["members"]], ["full", "squash"])
+        self.assertEqual(self.cut(3, "4:sqash", name="g8"), 2)
 
     def test_a_tests_only_pr_changes_only_tests(self):
         self.heads.update({9: self.pr(9, "a_tests.rs"), 10: self.pr(10, "src.rs")})

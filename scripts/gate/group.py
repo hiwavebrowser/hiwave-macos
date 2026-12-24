@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """A group check: one full check (smoke.py, suites and window phase) for develop plus several reviewed PRs in one test tree.
 
-    group.py cut g7 2152 2157 2272:test [--queue --post]     run from the tools checkout on the build machine
+    group.py cut g7 2152 2157 2272:test [--window --queue --post]     run from the tools checkout on the build machine
     group.py back g7 [--post]                                its job is gone (killed): give the members their own checks back
 
-`cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches;
+`cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches (but see `exempt`);
 with --queue it queues the job and parks the members' own checks. A member whose own check was red may be in: it is found. A PR with a window or picture condition of its own is for
-the caller to leave out. The job merges the members onto develop's tip in that order (a head that moved, or conflicts by now,
+the caller to leave out; --window runs the whole real-window SMOKE set whatever the paths ask for. The job merges the members onto develop's tip in that order (a head that moved, or conflicts by now,
 is out) and runs the check. The group merges whole, in order, or not at all:
   green   groups/green/<name>.json (base, tree, commit, members with full heads, files), then `aftermath-smoke` on each head;
   red     the failed tests alone run on smaller sets of members (`find`, a lane job of its own); the PRs that fail them alone,
@@ -35,6 +35,7 @@ import smoke_poll  # noqa: E402
 
 NAME = re.compile(r"^g\d+[a-z]?$")
 MOST = 6
+KINDS = ("full", "squash", "test")   # for the merge tool: squash lands as one commit; test needs no r1-clear
 AGAIN_S = 10   # before a green status that GitHub did not take is sent again
 TESTS = re.compile(r"(^|/)tests?/|_tests?\.(rs|py)$|(^|/)test_[^/]*\.py$|^docs/")   # all that a PR:test may change
 NEED = ["script-guards (%d)" % i for i in range(4)] + ["f1-test-compile"]
@@ -51,6 +52,11 @@ def write(path: Path, d: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(d, indent=1) + "\n")
     tmp.rename(path)
+
+
+def changed(wt: Path, base: str, head: str) -> list[str]:
+    """What the PR changes; a moved file counts at both its places."""
+    return smoke.git(wt, "diff", "--name-only", "--no-renames", "%s...%s" % (base, head)).splitlines()
 
 
 # ------------------------------------------------------------------ who may be in it
@@ -99,6 +105,41 @@ def merge(wt: Path, onto: str, head: str) -> str | None:
                                                r.stdout.split("\n", 1)[0], "-p", onto, "-p", head, "-m", "group check: %s" % head[:8])
 
 
+NOTES = "third_party/boa_engine/PATCHES.md"        # the list of our changes to Boa: text, one entry each
+MODULES = "crates/rustkit-engine/src/lib.rs"      # nearly every engine PR adds the `mod` line of its tests here
+MOD = re.compile(r"^(pub(\([\w: ]+\))? )?mod \w+;( *//.*)?$")
+CFG, TEST = re.compile(r"^#\[cfg\([^\[\]]*\)\]$"), re.compile(r"^#\[cfg\((test|all\(test, [^\[\]]*\))\)\]$")   # one attribute, nothing after it
+PATH = re.compile(r'^#\[path = "tests/\w[\w/]*\.rs"\]$')
+
+
+def without_mods(text: str, tests_only: bool = False) -> list[str]:
+    """The lines that are left without blank lines, comments and the `mod x;` lines with their one-line #[cfg]s; a
+    #[path = "tests/..."] is part of its `mod` when a #[cfg] that asks for `test` is there too. tests_only: only the `mod` lines that have such a #[cfg]."""
+    out, attrs = [], []
+    for l in text.splitlines():
+        s = l.strip()
+        if not s or s.startswith("//"):
+            continue
+        attrs.append(l)
+        if s.startswith("#["):
+            continue
+        above = [a.strip() for a in attrs[:-1]]
+        if not (MOD.match(s) and all(CFG.match(a) or PATH.match(a) for a in above)
+                and (any(map(TEST.match, above)) or not (tests_only or any(map(PATH.match, above))))):
+            out += attrs
+        attrs = []
+    return out + attrs
+
+
+def exempt(wt: Path, base: str, head: str, file: str, tests_only: bool = False) -> bool:
+    """The PR's change to this file is one that several members may make: a conflict in it still keeps one out. tests_only: it
+    only registers tests."""
+    if file != MODULES:
+        return file == NOTES
+    was, now = (smoke.git(wt, "show", "%s:%s" % (c, file), check=False) for c in (smoke.git(wt, "merge-base", base, head), head))
+    return bool(was and now) and without_mods(was, tests_only) == without_mods(now, tests_only)
+
+
 def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[dict], list[tuple[dict, str]], str]:
     """(the members that are in, [(member, why it is out)], the merged commit). `head` is filled in for a new member; one that
     has a head must still have it."""
@@ -113,16 +154,17 @@ def choose(wt: Path, base: str, members: list[dict], state: dict) -> tuple[list[
                 why = "its head moved just now"
         if not why:
             m = {**m, "head": head}
-            files = paths.changed(wt, base, head)
-            both = [f for f in files if f in taken]
-            code = [f for f in files if m["kind"] == "test" and not TESTS.search(f)]
+            files = changed(wt, base, head)
+            both = [(f, o["pr"]) for f in files for o in taken.get(f, []) if not (exempt(wt, base, head, f) and exempt(wt, base, o["head"], f))]
+            code = [f for f in files if m["kind"] == "test" and not (TESTS.search(f) or f == MODULES and exempt(wt, base, head, f, tests_only=True))]
             new = None if both or code else merge(wt, at, head)
-            why = "is not tests only (%s): it needs r1-clear" % code[0] if code else "touches %s, as #%d does" % (both[0], taken[both[0]]) if both else "" if new else "conflicts with develop or a member before it"
+            why = "is not tests only (%s): it needs r1-clear" % code[0] if code else "touches %s, as #%d does" % both[0] if both else "" if new else "conflicts with develop or a member before it"
         if why:
             outs.append((m, why))
             continue
         at = new
-        taken.update({f: m["pr"] for f in files})
+        for f in files:
+            taken.setdefault(f, []).append(m)
         ins.append(m)
     return ins, outs, at
 
@@ -178,17 +220,30 @@ def grouped() -> dict:
     return out
 
 
-def back(m: dict, why: str, enabled: bool) -> None:
-    """The member's own check goes back to its place in the queue; without one, the member is red until someone queues it."""
-    state, say = ("pending", "own check queued again; %s" % why) if unpark(m) else ("error", "not checked, queue it by itself: %s" % why)
-    smoke_poll.post_status(m["head"], state, say, enabled)
+def tell(m: dict, state: str, desc: str, enabled: bool) -> bool:
+    """The member's status; False when GitHub did not take it. Never raises: one head must not keep the next from its own."""
+    try:
+        return smoke_poll.post_status(m["head"], state, desc, enabled) is not False
+    except (OSError, subprocess.SubprocessError) as e:
+        smoke.say("status for #%d not posted: %s" % (m["pr"], str(e)[:100]))
+        return False
+
+
+def back(members: list[dict], why: str, enabled: bool) -> None:
+    """The members' own checks go back to their places in the queue, all of them before the first status; a member without
+    one is red until someone queues it. May run twice."""
+    for m in members:
+        unpark(m)
+    for m in members:
+        has = single(m).exists() or (lanes() / "running" / single(m).name).exists()
+        tell(m, *(("pending", "own check queued again; %s" % why) if has else ("error", "not checked, queue it by itself: %s" % why)), enabled)
 
 
 def queue(spec: dict, develop: str, enabled: bool, at: float | None = None) -> str:
     """Queue the group's full check; the members' heads say so."""
     ids = hashlib.sha1("".join(m["head"] for m in spec["members"]).encode()).hexdigest()[:8]
     f = folder() / (spec["name"] + ".json")
-    write(f, {k: spec[k] for k in ("name", "members")})
+    write(f, {k: spec[k] for k in ("name", "members", "window") if k in spec})
     name, prs = "smk-%s-%s" % (spec["name"], ids), " ".join("#%d" % m["pr"] for m in spec["members"])
     body = smoke_poll.lane_body(name, "one check for %s together (scripts/gate/group.py)" % prs, "--group %s" % shlex.quote(str(f)),
                                 "smoke%s-%s" % (spec["name"], ids), [m["head"] for m in spec["members"]], develop, enabled,
@@ -199,7 +254,7 @@ def queue(spec: dict, develop: str, enabled: bool, at: float | None = None) -> s
         os.utime(tmp, (at, at))
     tmp.rename(lanes() / (name + ".cmd"))
     for m in spec["members"]:
-        smoke_poll.post_status(m["head"], "pending", "queued on aftermath in group %s: %s" % (spec["name"], prs), enabled)
+        tell(m, "pending", "queued on aftermath in group %s: %s" % (spec["name"], prs), enabled)
     return name
 
 
@@ -209,6 +264,10 @@ def cut(a) -> int:
         print("%s: a new name such as g7, please" % a.name)
         return 2
     members = [{"pr": int(n), "kind": k or "full"} for n, _, k in (x.partition(":") for x in a.members)]
+    odd = [m["kind"] for m in members if m["kind"] not in KINDS]
+    if odd:
+        print("%s: a member is PR, or PR:%s" % (odd[0], ", PR:".join(KINDS)))
+        return 2
     smoke.git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
     base = smoke.git(wt, "rev-parse", "origin/develop")
     ins, outs, _ = choose(wt, base, members, ask([m["pr"] for m in members]))
@@ -233,7 +292,7 @@ def cut(a) -> int:
             places = [t for t in map(park, ins) if t]
             started = [m for m in ins if (lanes() / "running" / single(m).name).exists()]
             if not started:
-                print("queued", queue({"name": a.name, "members": ins}, base, a.post, min(places, default=None)))
+                print("queued", queue({"name": a.name, "members": ins, "window": a.window}, base, a.post, min(places, default=None)))
                 return 0
             print("#%d's own check started just now: nothing queued, run it again" % started[0]["pr"])
         finally:
@@ -250,10 +309,25 @@ def give_back(a) -> int:
     if not f.exists() or live(a.name):
         print("%s: %s" % (a.name, "a job of it still waits or runs" if f.exists() else "no such group"))
         return 2
-    for m in json.loads(f.read_text())["members"]:
-        if single(m).with_name(single(m).name + ".grouped").exists():   # the others have heard their result
-            back(m, "%s's job is gone" % a.name, a.post)
-            print("back #%d" % m["pr"])
+    members = json.loads(f.read_text())["members"]
+    parked = [m["pr"] for m in members if unpark(m)]   # all of them before GitHub is asked anything
+    for m in members:
+        if m["pr"] in parked:
+            said = "back in the queue"
+        elif single(m).exists() or (lanes() / "running" / single(m).name).exists():
+            print("#%d has its own check" % m["pr"])
+            continue
+        else:
+            try:
+                now = (smoke_poll.status_of(m["head"]) or {}).get("state", "pending")
+            except Exception as e:   # noqa: BLE001  (gh, its answer, a time-out): the next member still gets its turn
+                now = "unknown (%s)" % str(e)[:80]
+            if now != "pending":
+                print("#%d has no check in the queue; its status is %s" % (m["pr"], now))
+                continue
+            said = "had no check of its own: queue one"
+        back([m], "%s's job is gone" % a.name, a.post)
+        print("#%d %s" % (m["pr"], said))
     return 0
 
 
@@ -274,12 +348,14 @@ def start(a, wt: Path) -> tuple[str, str] | None:
     ins, outs, commit = choose(wt, base, spec["members"], ask([m["pr"] for m in spec["members"]]))
     for m, why in outs:
         smoke.say("OUT #%d: %s" % (m["pr"], why))
-        back(m, "left %s: %s" % (spec["name"], why), a.post)
+        back([m], "left %s: %s" % (spec["name"], why), a.post)
     if not ins:
         a.posted_sha = None
         return None
     smoke.GROUP.update(members=ins, commit=commit, base=base, tree=smoke.git(wt, "rev-parse", commit + "^{tree}"),
-                       files=paths.changed(wt, base, commit), dropped=[{"pr": m["pr"], "why": why} for m, why in outs])
+                       files=[f for f in changed(wt, base, commit) if not all(   # what must not have changed on develop at the merge
+                           f not in changed(wt, base, m["head"]) or exempt(wt, base, m["head"], f) for m in ins)],
+                       dropped=[{"pr": m["pr"], "why": why} for m, why in outs])
     smoke.say("%s: develop %s + %s = tree %s" % (spec["name"], base[:8], label(smoke.GROUP), smoke.GROUP["tree"]))
     return commit, base
 
@@ -297,8 +373,7 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
         if moved:
             state, desc = "failure", "%s moved while the group ran, and it merges whole or not at all" % ", ".join(moved)
     if state in ("failure", "error"):
-        for m in spec["members"]:
-            back(m, "%s: %s" % (spec["name"], desc), enabled)
+        back(spec["members"], "%s: %s" % (spec["name"], desc), enabled)
         return
     if state == "success":
         green = {"group": spec["name"], **{k: spec[k] for k in ("base", "tree", "commit", "members", "files", "dropped")},
@@ -306,13 +381,12 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
         f = folder() / ("green" if enabled else "trial") / (spec["name"] + ".json")
         write(f, green)
         if not enabled:   # a trial decides nothing
-            for m in spec["members"]:
-                back(m, "%s was a trial" % spec["name"], enabled)
+            back(spec["members"], "%s was a trial" % spec["name"], enabled)
             return
         desc = "%s tree %s %s; %s" % (spec["name"], spec["tree"][:8], label(spec), desc)
         try:
             for m in spec["members"]:
-                if not any(smoke_poll.post_status(m["head"], state, desc, enabled) is not False or time.sleep(AGAIN_S) for _ in range(3)):
+                if not any(tell(m, state, desc, enabled) or time.sleep(AGAIN_S) for _ in range(3)):
                     raise RuntimeError("GitHub did not take the status for #%d" % m["pr"])
         except BaseException:   # not every head says green: then none is (smoke.guarded posts the failure)
             f.unlink()
@@ -322,7 +396,7 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
         return
     desc = "%s, %d members: %s" % (spec["name"], len(spec["members"]), desc)
     for m in spec["members"]:
-        smoke_poll.post_status(m["head"], state, desc, enabled)
+        tell(m, state, desc, enabled)
 
 
 # ------------------------------------------------------------------ red: which member
@@ -451,10 +525,10 @@ def find(a) -> int:
     rest = [m for m in spec["members"] if m["pr"] not in bad]
     if rest:   # first: should this fail, every member's own check still goes back
         name = spec["name"] + "b" if spec["name"][-1].isdigit() else spec["name"][:-1] + chr(ord(spec["name"][-1]) + 1)
-        smoke.say("queued %s" % queue({"name": name, "members": rest}, smoke.git(HERE, "rev-parse", "HEAD"), a.post, 1))
+        smoke.say("queued %s" % queue({"name": name, "members": rest, "window": spec.get("window", False)}, smoke.git(HERE, "rev-parse", "HEAD"), a.post, 1))
     a.posted_sha = None   # each member hears its own result from here on
     for n in bad:
-        smoke_poll.post_status(by[n]["head"], "failure", "FAIL, found in group %s and fails on develop with this PR alone: %s" % (spec["name"], what), a.post)
+        tell(by[n], "failure", "FAIL, found in group %s and fails on develop with this PR alone: %s" % (spec["name"], what), a.post)
         drop_parked(by[n])
     return 1
 
@@ -464,7 +538,8 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("cut")
     c.add_argument("name")
-    c.add_argument("members", nargs="+", metavar="PR[:test]", help=":test = a tests-only PR, which needs no r1-clear")
+    c.add_argument("members", nargs="+", metavar="PR[:KIND]", help="full (the default), squash, or test: a tests-only PR, which needs no r1-clear")
+    c.add_argument("--window", action="store_true", help="the whole real-window SMOKE set, also when no member's paths ask for it")
     c.add_argument("--queue", action="store_true", help="queue the check (else only say who would be in)")
     c.add_argument("--post", action="store_true", help="post the statuses; without it a green group goes to groups/trial/")
     b = sub.add_parser("back")
