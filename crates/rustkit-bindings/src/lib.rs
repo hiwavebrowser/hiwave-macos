@@ -22,6 +22,12 @@ static LOCATION_HOOK: std::sync::atomic::AtomicPtr<()> =
 /// `url`, `replace` (`location.replace` / reload).
 pub type LocationDiag = fn(&str, bool);
 
+/// Tell the JS engine's Intl the host's default locale (Chrome's rule: `rustkit_common::locale::host_intl_locale`). The engine
+/// calls this once at start, before the first page or worker realm; until it does, Intl answers `en-US`.
+pub fn set_host_intl_default_locale() {
+    rustkit_js::set_intl_default_locale(&rustkit_common::locale::host_intl_locale());
+}
+
 pub fn set_location_armed(on: bool) {
     LOCATION_ARMED.with(|cell| cell.set(on));
 }
@@ -173,6 +179,8 @@ mod document_all_tests;
 mod document_members_tests;
 #[cfg(test)]
 mod web_intl_tests;
+#[cfg(test)]
+mod web_intl_native_tests;
 mod web_intl_likely;
 #[cfg(test)]
 mod web_match_media_tests;
@@ -208,6 +216,8 @@ mod web_named_access_tests;
 mod child_realm_tests;
 #[cfg(test)]
 mod child_realm_hardening_tests;
+#[cfg(test)]
+mod node_slot_tests;
 #[cfg(test)]
 mod node_table_release_tests;
 #[cfg(test)]
@@ -323,6 +333,8 @@ pub struct InsertedScript {
     pub inserted_at: std::time::Instant,
     /// Its `crossorigin` attribute when it had one (SCRIPT-CROSSORIGIN-MODE: a CORS request).
     pub crossorigin: Option<String>,
+    /// Its `integrity` attribute when it was inserted: what its response must match to run.
+    pub integrity: Option<String>,
 }
 
 /// Mouse event data for JavaScript binding.
@@ -650,7 +662,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pageFocus", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "nodeSlot", "now", "observersTick", "pageFocus", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
@@ -2808,6 +2820,7 @@ impl DomBindings {
         // global added after them made every page load measurably slower
         // (two app tests 1.4 s -> 3.0 s).
         runtime.reserve_host_slots(HOST_SLOTS)?;
+        runtime.define_private_symbols(&["nodeSlot"])?;
         runtime.reserve_shared_slots(SHARED_SLOTS)?;
         // Promise rejections are announced to the page (`__rk.fireRejection`,
         // dom.rs): `unhandledrejection` and `rejectionhandled` at the Window.
@@ -4555,6 +4568,12 @@ impl DomBindings {
             .map_err(Into::into)
     }
 
+    /// Keep the page's scripts whose text contains one of `texts` from running (see
+    /// [`JsRuntime::set_script_filter`]).
+    pub fn set_script_filter(&self, texts: Vec<String>) {
+        self.runtime.borrow_mut().set_script_filter(texts);
+    }
+
     /// Show this page's alerts, confirms and prompts, and its frames', with
     /// `handler` (`None`: none is shown, and each is answered as cancelled).
     /// The handler runs on this thread, and the page's script waits for its
@@ -5120,12 +5139,27 @@ impl DomBindings {
 
     /// Parse and start a module (see `JsRuntime::begin_module`).
     pub fn begin_module(&self, url: &str, source: &str) -> Result<rustkit_js::ModuleHandle, String> {
-        self.runtime.borrow_mut().begin_module(url, source)
+        self.begin_module_served(url, url, source)
     }
 
-    /// The URLs a module graph has asked for since the last call.
-    pub fn take_module_requests(&self) -> Vec<String> {
+    /// Parse and start the module asked for as `url` and served from `served` (`JsRuntime::begin_module_served`).
+    pub fn begin_module_served(&self, url: &str, served: &str, source: &str) -> Result<rustkit_js::ModuleHandle, String> {
+        self.runtime.borrow_mut().begin_module_served(url, served, source)
+    }
+
+    /// The modules a graph has asked for since the last call.
+    pub fn take_module_requests(&self) -> Vec<rustkit_js::WantedModule> {
         self.runtime.borrow_mut().take_module_requests()
+    }
+
+    /// An element of this document's markup names the module `url` (`JsRuntime::name_module`).
+    pub fn name_module(&self, url: &str, integrity: Option<&str>) {
+        self.runtime.borrow_mut().name_module(url, integrity);
+    }
+
+    /// The integrity metadata this document holds the module at `url` to, if any (`JsRuntime::module_integrity`).
+    pub fn module_integrity(&self, url: &str) -> Option<String> {
+        self.runtime.borrow_mut().module_integrity(url)
     }
 
     /// Dynamic `import()` calls that rejected since the last call.
@@ -5137,16 +5171,21 @@ impl DomBindings {
     /// module is registered as the script it is ([`Self::register_script`]):
     /// reported in full only when the URL asked for and the URL it was
     /// served from are both of this document's origin.
-    pub fn supply_module(&self, requested: &str, outcome: Result<rustkit_js::FetchedModule, String>) {
+    pub fn supply_module(
+        &self,
+        requested: impl Into<rustkit_js::WantedModule>,
+        outcome: Result<rustkit_js::FetchedModule, String>,
+    ) {
+        let requested = requested.into();
         if let Ok(fetched) = &outcome {
             let document = self.document_url();
-            let muted = match (Url::parse(requested), Url::parse(&fetched.final_url)) {
+            let muted = match (Url::parse(&requested.url), Url::parse(&fetched.final_url)) {
                 (Ok(asked), Ok(landed)) => script_without_detail(document.as_ref(), [&asked], &landed),
                 _ => true,
             };
             self.register_script(&fetched.final_url, &fetched.final_url, muted);
         }
-        self.runtime.borrow_mut().supply_module(requested, outcome);
+        self.runtime.borrow_mut().supply_module(&requested, outcome);
     }
 
     /// This document's URL, as [`Self::set_location`] last gave it.

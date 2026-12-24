@@ -198,6 +198,7 @@
         // focuses with none.
         var pressed = false;
         c.root.addEventListener('mousedown', function () { pressed = true; });
+        c.root.addEventListener('mouseup', function () { pressed = false; });
         [c.play, c.slider, c.mute, c.fullscreen, c.overflow, c.timeline].forEach(function (el) {
             if (!el) return;
             el.addEventListener('focus', function () {
@@ -206,9 +207,11 @@
                     el.style.outlineWidth = '1px';
                     el.style.outlineColor = 'rgb(0,95,204)';
                 }
+                // Only a focus that came by keyboard keeps the bar over a playing video (Chrome 148).
+                focusWithin = !pressed;
                 pressed = false;
                 if (el === c.slider || el === c.mute) { volumeFocused = true; volumeOpen(); }
-                focusWithin = true;
+                visibility();
             });
             el.addEventListener('blur', function () {
                 el.style.outlineStyle = '';

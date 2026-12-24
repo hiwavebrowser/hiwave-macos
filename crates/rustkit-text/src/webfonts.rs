@@ -560,7 +560,7 @@ mod imp {
                 values.retain(|(tag, _)| *tag != OPSZ);
                 values.push((OPSZ, asked.clamp(axis.low, axis.high)));
             }
-            crate::macos::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &values)
+            crate::macos_axes::with_axes(new_from_CGFont(&self.cgfont, f64::from(size)), &values)
         }
 
         /// The file and where its axes stand: two weights of one file are two faces.

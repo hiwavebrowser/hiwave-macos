@@ -24,7 +24,7 @@ def review(writes, line, head="", login="someone", state="COMMENTED"):
 
 def on_github(head, labels=("r1-clear",), checks=None, r2=(True, "R2 PASS @ %s"), **kv):
     checks = {**{n: "SUCCESS" for n in group.NEED}, **(checks or {})}
-    nodes = [{"name": n, "conclusion": v} for n, v in checks.items() if v != "no"]
+    nodes = [{"context": n, "state": v} if n.startswith("hosted ") else {"name": n, "conclusion": v} for n, v in checks.items() if v != "no"]
     return {"state": "OPEN", "isDraft": False, "baseRefName": "develop", "isCrossRepository": False, "headRefOid": head, "labels": {"nodes": [{"name": l} for l in labels]},
             "reviews": {"nodes": [review(*r2, head)] if r2 else []},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}}]}, **kv}
@@ -32,7 +32,7 @@ def on_github(head, labels=("r1-clear",), checks=None, r2=(True, "R2 PASS @ %s")
 
 class Finished(unittest.TestCase):
     def test_only_a_pr_with_its_reviews_and_ci_done_may_be_in(self):
-        ok = lambda kind="full", **kv: group.unfinished(on_github("a", **kv), kind)
+        ok = lambda kind="full", taken=(), **kv: group.unfinished(on_github("a", **kv), kind, taken)
         self.assertEqual(ok(), "")
         self.assertEqual(ok(checks={"draft: checks not run": "FAILURE", "extra": "SKIPPED", "aftermath-smoke": "PENDING"}), "")
         self.assertEqual(ok("test", labels=()), "")
@@ -41,6 +41,11 @@ class Finished(unittest.TestCase):
         for v in ("FAILURE", None, "CANCELLED", "no"):
             self.assertIn("CI not green: f1-test-compile", ok(checks={"f1-test-compile": v}))
         self.assertIn("CI not green: other", ok(checks={"other": "FAILURE"}))
+        red = {"hosted rustkit-engine": "FAILURE", "hosted rustkit-css": "SUCCESS"}
+        self.assertIn("red on a hosted machine: rustkit-engine (--hosted-red-ok", ok(checks=red))
+        self.assertEqual(ok(checks=red, taken=["rustkit-engine"]), "")
+        self.assertIn("red on a hosted machine: rustkit-js (", ok(checks={**red, "hosted rustkit-js": "FAILURE"}, taken=["rustkit-engine"]))
+        self.assertIn("CI not green: other", ok(checks={**red, "other": "FAILURE"}, taken=["rustkit-engine"]))
         self.assertIn("no-check", ok(labels=("r1-clear", "no-check")))
         self.assertIn("green check already", ok(checks={"aftermath-smoke": "SUCCESS"}))
         for kv in ({"isDraft": True}, {"state": "MERGED"}, {"baseRefName": "master"}, {"isCrossRepository": True}):
@@ -513,7 +518,7 @@ class OnTop(Bed):
         self.heads[8] = self.pr(8, "lib.rs", "eight")   # no conflict with PR 1 or 2
         self.github[8] = on_github(self.heads[8])
         with mock.patch.object(group, "HERE", self.wt / "a/b"):
-            cut = lambda **kv: group.cut(types.SimpleNamespace(**{**dict(name="g8", members=["4", "8"], window=True, on="g7", share=[], queue=True, post=True), **kv}))
+            cut = lambda **kv: group.cut(types.SimpleNamespace(**{**dict(name="g8", members=["4", "8"], window=True, on="g7", after=None, share=[], hosted_red_ok=[], queue=True, post=True), **kv}))
             self.assertEqual(cut(), 2)   # there is no g7
             self.ends(self.check("g7", [1, 2])[1])
             self.assertEqual(cut(), 0)
@@ -559,6 +564,79 @@ class Red(Bed):
             self.assertIn("queued on aftermath in group g7b", self.last()[n][1])
         self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 5)
         self.assertTrue((self.lanes / ("smk-pr4-%s.superseded" % self.heads[4][:8])).exists())
+
+    def test_a_red_suite_is_said_when_it_happens_and_not_only_at_the_end(self):
+        self.broken = {"m::b": {"2.rs"}}
+        plan = smoke.paths.plan([])
+        plan["suites"] = [{"crate": c, "args": "test -p %s --lib" % c, "window_args": None} for c in ("one", "two")]
+        seen, real = [], self.run_
+
+        def run(cmd, log, *a):   # what everybody can see when the next suite starts
+            if "two" in cmd and not seen:
+                seen.append((self.last()[1], json.loads((self.tmp / "state/groups/g7.json").read_text()).get("red"), (self.tmp / "red.log").read_text()))
+            return real(cmd, log, *a)
+        with mock.patch.object(smoke, "run", run):
+            self.assertEqual(self.lane([1, 2]), 1)
+        (status, red, log), = seen
+        self.assertEqual(status, ("pending", "g7, 2 members: RED so far: test-one; the rest still runs"))
+        self.assertEqual(red, ["test-one: m::b"])
+        self.assertRegex(log, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d RED smokeg7-0123abcd test-one: m::b\n$")
+        self.assertIn("red, looking for the member: test-one", self.last()[1][1])   # and the end still has the last word
+
+    def test_a_lane_shards_red_is_said_while_the_checks_own_shard_still_runs(self):
+        done = self.tmp / "q/done"
+        done.mkdir()
+        listed = "failures:\n    m::x\n\ntest result: FAILED. 4 passed; 1 failed; 0 ignored\nEXIT 101 2026-12-24 05:00:00\n"
+        for name, text in (("s1", listed), ("s2", "test result: ok. 5 passed; 0 failed; 0 ignored\nEXIT 0 2026-12-24 05:00:00\n"), ("s3", listed)):
+            (done / (name + ".log")).write_text(text)
+        for known, want in (({}, ["s1", "s3"]), ({("one", "m::x"): ("#1", 1)}, [])):   # one whose repair is on develop runs again by itself first
+            reds = smoke.Reds(types.SimpleNamespace(post=True), self.out, "f" * 40)
+            with mock.patch.object(reds.over, "wait", lambda s: False), mock.patch.object(smoke, "post", lambda *a: self.posts.append(a[:3])):
+                reds.watch({"crate": "one", "jobs": [(n, []) for n in ("s0", "s1", "s2", "s3")]}, known)
+            self.assertEqual(reds.said, want)
+            reds.end()
+            reds.say("late", [])
+            self.assertEqual(reds.said, want)   # nothing is "pending" after the result
+
+    def test_a_test_that_waited_for_a_listed_one_is_not_said_either(self):
+        open_ = {("one", "m::x"): ("#1", 1)}
+        for tests, held, want in ((["m::x"], {}, True), (["m::x", "m::w"], {"m::w": "m::x"}, True), (["m::x", "m::w"], {}, False),
+                                  (["m::x", "m::w"], {"m::w": "m::other"}, False), ([], {}, False),
+                                  (["w%d" % i for i in range(smoke.HELD_UP_MAX + 1)], {"w%d" % i: "m::x" for i in range(smoke.HELD_UP_MAX + 1)}, False)):
+            self.assertEqual(smoke.may_be_settled(open_, "one", tests, held), want, (tests, held))
+
+    def test_a_red_that_cannot_be_noted_does_not_end_the_check(self):
+        reds = smoke.Reds(types.SimpleNamespace(post=True), self.out, "f" * 40)
+        posts = []
+        with mock.patch.object(smoke, "GROUP", {"name": "gone"}), mock.patch.object(smoke, "post", lambda *a: posts.append(a[2])):
+            reds.say("s1", ["m::b"])
+            reds.say("s2", [])
+        self.assertEqual(posts, ["RED so far: s1; the rest still runs", "RED so far: s1, s2; the rest still runs"])
+
+    def test_window_tests_that_fail_under_a_system_window_are_not_the_prs_failure(self):
+        (self.out / "logs").mkdir(parents=True, exist_ok=True)
+        st = {"sha": "f" * 40, "target": str(self.tmp), "window_tests": ["test -p one --test macos_a"], "start": 0}
+        args = (types.SimpleNamespace(wt=str(self.tmp), post=False), self.out, st, None, [], "r1", 0, 0)
+        posts = []
+        with mock.patch.object(smoke, "run", lambda *a: (101, 1)), mock.patch.object(smoke, "tests_run", lambda f: 1), \
+                mock.patch.object(smoke, "post", lambda *a: posts.append(a[1:3])):
+            with mock.patch.object(smoke, "cover_reason", lambda: "a window of X covers the test area; not touched"):
+                self.assertRaisesRegex(smoke.Covered, "of X covers.*seen before that: window tests macos_a", smoke.run_window, *args)
+            self.assertEqual(posts, [])
+            with mock.patch.object(smoke, "cover_reason", lambda: ""):
+                self.assertEqual(smoke.run_window(*args), 1)
+                self.assertEqual(posts[-1][0], "failure")
+                # nothing in the way, but somebody at the machine: the failure is said, not waited away
+                with mock.patch("runner.hid_idle_s", lambda: 5), mock.patch.object(smoke, "wait_for", lambda *a: self.fail("it waited")), \
+                        mock.patch.object(smoke.subprocess, "Popen", lambda *a, **k: self.fail("the driver started")), \
+                        mock.patch.object(smoke, "known_checks", lambda wt, c: (c, [])):
+                    self.assertEqual(smoke.run_window(*args[:4], ["a1"], *args[5:]), 1)
+                self.assertEqual(posts[-1], ("failure", "window tests macos_a; then stopped: the machine is in use"))
+            # they passed, and somebody is at the machine for the whole wait: the phase goes back to the queue
+            with mock.patch.object(smoke, "run", lambda *a: (0, 1)), mock.patch.object(smoke.parse, "window_test_faults", lambda *a: []), \
+                    mock.patch("runner.hid_idle_s", lambda: 5), mock.patch.object(smoke, "wait_for", mock.Mock(side_effect=smoke.Deadline("in use"))):
+                (self.out / "logs/window-test-0.log").write_text("")
+                self.assertRaisesRegex(smoke.Covered, "in use", smoke.run_window, *args[:4], ["a1"], *args[5:])
 
     def test_nobody_is_judged_when_no_single_member_explains_it(self):
         for broken, then, why in (({"m::b": {"1.rs", "3.rs"}}, None, "no single member fails it"), ({"m::b": set()}, None, "fails on develop too"),
@@ -622,6 +700,185 @@ class Red(Bed):
                          [{"crate": "one", "tests": ["m::a"]}, {"crate": "two", "tests": ["m::c", "m::d"]}, {"crate": "three"}, {}, {"crate": "two"}, {"crate": "one"}])
         for f in ("test-four", "test-one (0 tests ran)", "suites (0 tests ran)", "x-two-s1 ran 3 of 4 tests", "build-two: no lib test binary"):
             self.assertIsNone(ask("test-one", f), f)
+
+
+class After(Bed):
+    """A red group's repair: the group goes on as g7b, on the same commit of develop, and only what the repair can change runs again."""
+    SUITES = [{"crate": c, "args": "test -p %s" % c, "window_args": "test -p %s --test macos_x" % c if c == "two" else None} for c in ("one", "two", "three")]
+
+    def setUp(self):
+        self.real_plan = smoke.paths.plan   # before the bed puts its own there
+        super().setUp()
+        uses = {"one": {"one", "two"}, "two": {"two"}, "three": {"three"}}   # two uses one
+
+        def plan(files, *a, **k):
+            at = set().union(*(uses.get(f.split("/")[1], set()) if f.startswith("crates/") else set(uses) for f in files))
+            return {**{k: [] for k in ("stages", "tip_gate", "touched", "edited")}, "workspace": False, "smoke": ["suites", "startup", "realwindow"],
+                    "suites": [dict(s) for s in self.SUITES if s["crate"] in at]}
+        p = mock.patch.object(smoke.paths, "plan", plan)
+        p.start()
+        self.addCleanup(p.stop)
+        e = mock.patch.dict(os.environ, {"GATE_ARTIFACT_DIR": str(self.tmp)})
+        e.start()
+        self.addCleanup(e.stop)
+        (self.tmp / "q/done").mkdir()
+
+    def red_group(self):
+        self.broken = {"m::b": {"2.rs"}}
+        self.assertEqual(self.lane([1, 2, 3]), 1)   # only -p one runs tests here that can fail (run_)
+        self.assertEqual(json.loads((self.out / "smoke.json").read_text())["failed"], ["test-one"])
+        self.broken = {}
+        smoke.GROUP.clear()
+        self.ran.clear()
+
+    def repair(self, n, name, text="repaired"):
+        self.old = self.heads[n]
+        self.g(self.src, "checkout", "-q", "--detach", self.old)
+        (self.src / name).parent.mkdir(parents=True, exist_ok=True)
+        self.heads[n] = self.commit(name, text)
+        self.g(self.src, "update-ref", "refs/pull/%d/head" % n, self.heads[n])
+        self.g(self.src, "checkout", "-q", "develop")
+        self.github[n] = on_github(self.heads[n])
+
+    def last(self):   # the repaired member's old head heard something too
+        by = {h: n for n, h in self.heads.items()}
+        return {by[sha]: (state, desc) for sha, state, desc in self.posts if sha in by}
+
+    def goes_on(self, *members, **kv):
+        self.assertEqual(Cut.cut(self, *(members or (1, 2, 3)), **{**dict(name="g7b", after="g7"), **kv}), 0, self.said)
+        job, = [q for q in self.queued() if q.startswith("smk-g7b")]
+        (self.lanes / job).unlink()
+        self.out = self.tmp / job[len("smk-"):-len(".cmd")].replace("g7b", "smokeg7b")
+        rc = smoke.guarded(smoke.lane, self.args(group=str(self.tmp / "state/groups/g7b.json")))
+        return rc, [r.removeprefix("cargo ") for r in self.ran if r.startswith("cargo test") and "--no-run" not in r]
+
+    def test_a_repair_in_one_crates_tests_runs_that_crate_and_the_window_again_and_every_record_says_so(self):
+        self.red_group()
+        self.commit("later.rs", "develop went on")   # the group stays on the commit it was tested on
+        self.repair(2, "crates/one/tests/pixels.rs")
+        rc, ran = self.goes_on()
+        self.assertEqual((rc, ran), (0, ["test -p one --no-fail-fast"]))
+        st = json.loads((self.out / "smoke.json").read_text())
+        self.assertGreater(len(st["window"]), 5)   # startup and the whole window set, on the new tree
+        self.assertEqual(st["window_tests"], ["test -p two --test macos_x"])
+        self.assertEqual(self.windows, [1])
+        self.assertIn("g7b, 3 members: suites from g7, same tree but for 1 test file; ", self.last()[1][1])
+        smoke.post(st["sha"], "success", "2 tests + startup + RW smoke green in 9m", True)
+        d = json.loads((self.tmp / "state/groups/green/g7b.json").read_text())
+        old = json.loads((self.tmp / "smokeg7-0123abcd/smoke.json").read_text())["group"]
+        self.assertEqual({k: d["after"][k] for k in ("name", "tree", "log", "red", "delta", "tests_only", "again", "suites")}, {
+            "name": "g7", "tree": old["tree"], "log": str(self.tmp / "smokeg7-0123abcd/logs"), "red": ["one"], "delta": ["crates/one/tests/pixels.rs"],
+            "tests_only": True, "again": ["one"], "suites": {"two": 2, "three": 2}})
+        self.assertEqual((d["base"], [m["head"] for m in d["members"]]), (old["base"], [self.heads[n] for n in (1, 2, 3)]))
+        self.assertNotEqual(d["tree"], old["tree"])
+        for n in (1, 2, 3):
+            state, text = self.last()[n]
+            self.assertEqual(state, "success")
+            self.assertRegex(text, r"^g7b tree %s .*; suites from g7, same tree but for 1 test file; " % d["tree"][:8])
+        self.assertEqual([f.name for f in self.lanes.glob("*.cmd*")], [])   # no search is left, and no member's own check
+        self.assertEqual(len(list((self.tmp / "q/done").glob("smk-g7-*-find.superseded"))), 1)
+
+    def test_a_repair_in_the_code_runs_every_crate_that_uses_it(self):
+        for name, want in (("crates/one/src/lib.rs", ["one", "two"]), ("crates/three/src/lib.rs", ["one", "three"]), ("build.rs", ["one", "two", "three"]),
+                           ("crates/one/tests/macos_w.rs", ["one", "two"])):   # one was red: it always runs
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                self.red_group()
+                self.repair(2, name)
+                rc, ran = self.goes_on()
+                self.assertEqual((rc, ran), (0, ["test -p %s --no-fail-fast" % c for c in want]))
+                self.assertEqual("suites from g7, same tree but for 1 file" in self.last()[1][1], want != ["one", "two", "three"])
+
+    def test_a_test_file_that_other_code_names_is_not_tests_only(self):
+        self.commit("crates.rs", 'include!("crates/one/tests/pixels.rs");')
+        self.red_group()
+        self.repair(2, "crates/one/tests/pixels.rs")
+        self.assertEqual(self.goes_on()[1], ["test -p one --no-fail-fast", "test -p two --no-fail-fast"])
+
+    def test_the_real_map_and_test_data_outside_the_crates(self):
+        """Crates' tests read data in tools/, docs/ and websuite/, for which the map names no suite: such a change runs them all."""
+        p = mock.patch.object(smoke.paths, "plan", self.real_plan)
+        p.start()
+        self.addCleanup(p.stop)
+
+        def put(name, text):
+            (self.src / name).parent.mkdir(parents=True, exist_ok=True)
+            return self.commit(name, text)
+        md = {"workspace_members": ["one", "two", "three"], "packages": [
+            {"id": c, "name": c, "manifest_path": str(self.src / "crates" / c / "Cargo.toml"), "dependencies": [{"name": "one", "path": "x"}] if c == "two" else [],
+             "targets": [{"name": c, "kind": ["lib"], "test": True}], "features": {}} for c in ("one", "two", "three")]}
+        for c in ("one", "two", "three"):
+            put("crates/%s/Cargo.toml" % c, "[package]\nname = \"%s\"\n" % c)
+        old = put("crates/one/src/matrix_tests.rs", 'include_str!("../../../docs/layout/NESTED_LAYOUT_MATRIX_2026-10.md")')
+        every = {"one", "two", "three"}
+        for f, want in (("tools/parity_oracle/flex_float_cases.json", every), ("docs/diagnostics/2026-12-23/gap.json", every), ("websuite/cases/a.html", every), ("baselines/x.json", every),
+                        ("docs/layout/NESTED_LAYOUT_MATRIX_2026-10.md", every),   # one's test includes it
+                        ("docs/GATES.md", {"three"}), ("scripts/gate/tip.py", {"three"}), ("trench/plan.toml", {"three"}), (".github/workflows/x.yml", {"three"}),
+                        ("crates/one/src/a.rs", every), ("crates/two/src/a.rs", {"two", "three"}), ("crates/two/tests/a.rs", {"two", "three"}), ("nobody/knows.txt", every)):
+            with self.subTest(f):
+                self.g(self.src, "checkout", "-q", "--detach", old)
+                new = put(f, "changed")
+                pl = smoke.paths.plan(["Cargo.toml"], self.src, metadata=md)
+                self.assertEqual({s["crate"] for s in pl["suites"]}, every)
+                args = {s["crate"]: s["args"] for s in pl["suites"]}
+                a = {"name": "g7", "tree": old, "log": "x", "red": ["three"], "suites": {"one": 2, "two": 2}, "args": dict(args), "settled": []}
+                smoke.GROUP.clear()
+                smoke.GROUP.update(tree=new, after=dict(a))
+                self.assertEqual({s["crate"] for s in group.rest(pl, self.src, md)["suites"] if s["args"]}, want)
+                self.assertEqual(set(smoke.GROUP["after"]["suites"]), every - want)
+        smoke.GROUP.update(tree=new, after={**a, "tree": new})
+        with self.assertRaisesRegex(RuntimeError, "nothing differs from g7"):
+            group.rest(pl, self.src, md)
+        self.g(self.src, "checkout", "-q", "--detach", old)
+        new = put("docs/a.md", "changed")   # two's command is another one now: nothing to take over
+        smoke.GROUP.update(tree=new, after={**a, "args": {**args, "two": "test -p two --lib --bins"}})
+        self.assertEqual({s["crate"] for s in group.rest(pl, self.src, md)["suites"] if s["args"]}, {"two", "three"})
+        smoke.GROUP.clear()
+
+    def test_the_same_heads_do_not_run_again_and_a_trial_leaves_the_old_group_alone(self):
+        self.red_group()
+        self.assertEqual(Cut.cut(self, 1, 2, 3, name="g7b", after="g7"), 1)
+        self.assertIn("nothing differs from g7", self.said[-1])
+        self.repair(2, "crates/one/tests/pixels.rs")
+        find, = self.lanes.glob("smk-g7-*-find.cmd")
+        left = [self.tmp / (find.name[:-len("-find.cmd")] + p) for p in ("-wt", "-target", "-tool")]
+        for d in left:
+            d.mkdir()
+        self.assertEqual(Cut.cut(self, 1, 2, 3, name="g7b", after="g7", post=False), 0)
+        self.assertTrue(find.exists() and all(d.exists() for d in left))
+        self.assertNotIn("ended", json.loads((self.tmp / "state/groups/g7.json").read_text()))
+        for q in self.lanes.glob("smk-g7b-*"):
+            q.unlink()
+        (self.tmp / "state/groups/g7b.json").unlink()
+        self.assertEqual(Cut.cut(self, 1, 2, 3, name="g7b", after="g7"), 0)
+        self.assertFalse(find.exists() or any(d.exists() for d in left))   # the search job would have cleared them up
+        self.assertIn("goes on as g7b", json.loads((self.tmp / "state/groups/g7.json").read_text())["ended"])
+
+    def test_it_goes_on_only_after_a_check_whose_suites_ran_to_the_end(self):
+        self.said = []
+        self.assertEqual(Cut.cut(self, 1, 2, name="g7b", after="g7"), 2)
+        self.assertIn("g7 has no check whose suites ran to the end with a red", self.said)
+        self.red_group()
+        f = self.out / "smoke.json"
+        was = json.loads(f.read_text())
+        for change, why in (({"failed": ["test-one", "app"]}, "red for more than its tests: app"), ({"group": {**was["group"], "on": {"name": "g6"}}}, "stands on another group"),
+                            ({"failed": []}, "no check whose suites ran")):
+            f.write_text(json.dumps({**was, **change}))
+            self.assertEqual(Cut.cut(self, 1, 2, 3, name="g7b", after="g7"), 2)
+            self.assertIn(why, self.said[-1])
+        f.write_text(json.dumps(was))
+        (self.lanes / "running/smk-g7-0123abcd-find.cmd").write_text("")
+        self.assertEqual(Cut.cut(self, 1, 2, 3, name="g7b", after="g7"), 1)
+        self.assertIn("a job of it still runs", self.said[-1])
+        self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 3)   # nothing was touched
+
+    def test_a_repair_that_is_red_again_looks_for_its_member(self):
+        self.red_group()
+        self.repair(2, "crates/one/tests/pixels.rs")
+        self.broken = {"m::b": {"2.rs"}}
+        self.assertEqual(self.goes_on()[0], 1)
+        self.assertEqual(len([q for q in self.queued() if q.startswith("smk-g7b-") and q.endswith("-find.cmd")]), 1)
 
 
 class SharedFiles(Bed):
@@ -701,7 +958,24 @@ class Cut(Bed):
     def cut(self, *members, **kv):
         self.said = []
         with mock.patch.object(group, "HERE", self.wt / "a/b"), mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
-            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, on=None, share=[], queue=True, post=True), **kv}))
+            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, on=None, after=None, share=[], hosted_red_ok=[], queue=True, post=True), **kv}))
+
+    def test_a_member_with_a_red_hosted_suite_needs_a_reason_and_the_records_keep_it(self):
+        self.github[2] = on_github(self.heads[2], checks={"hosted rustkit-engine": "FAILURE"})
+        self.assertEqual(self.cut(3, 2), 1)
+        self.assertIn("OUT  #2 red on a hosted machine: rustkit-engine (--hosted-red-ok PR=REASON takes it)", self.said)
+        for bad in ("2", "2=", "2= ", "9=fonts", "=fonts"):
+            self.assertEqual(self.cut(3, 2, hosted_red_ok=[bad]), 2, bad)
+        self.assertEqual(self.queued(), [])
+        self.assertEqual(self.cut(3, 2, hosted_red_ok=["2=Linux's fonts, a=b", "3=nothing is red"]), 0)
+        self.assertIn("#3 has no red hosted suite: its reason is not kept", self.said)
+        f = self.tmp / "state/groups/g7.json"
+        said = lambda file: [(m.get("hosted_red_ok"), m.get("hosted_red")) for m in json.loads(file.read_text())["members"]]
+        self.assertEqual(said(f), [(None, None), ("Linux's fonts, a=b", ["rustkit-engine"])])
+        (self.lanes / "running/smk-g7-0123abcd.cmd").write_text("")
+        self.assertEqual(smoke.guarded(smoke.lane, self.args("lane", group=str(f))), 0)   # its check reads GitHub again
+        smoke.post(smoke.GROUP["commit"], "success", "9 tests", True)
+        self.assertEqual(said(f.parent / "green/g7.json"), said(f))
 
     def test_it_queues_one_job_in_the_first_ones_place_and_parks_their_own(self):
         for n in (1, 2, 3):
@@ -813,6 +1087,22 @@ class Cut(Bed):
         self.assertIn("IN   #9 " + self.heads[9], self.said)
         self.assertIn("OUT  #10 is not tests only (src.rs): it needs r1-clear", self.said)
 
+    def test_a_member_that_changes_a_crate_without_a_test_is_named_but_stays_in(self):
+        with mock.patch.object(smoke.paths, "testless", lambda wt, head, files: ["bare"] if head == self.heads[2] and files == ["2.rs"] else []):
+            self.assertEqual(self.cut(1, 2, 3), 0)
+            self.assertEqual([l for l in self.said if l.startswith("WARNING")], ["WARNING #2 changes bare, which has no test: 0 tests ran is red, and then so is the whole group"])
+            self.assertIn("IN   #2 " + self.heads[2], self.said)
+            self.assertEqual(smoke.guarded(smoke.lane, self.args("lane", group=str(self.tmp / "state/groups/g7.json"))), 0)
+        self.assertEqual(self.cut(4, 5, name="g8", queue=False), 0)
+        self.assertEqual([l for l in self.said if l.startswith("WARNING")], [])
+
+    def test_a_check_says_at_its_start_that_a_crate_without_a_test_will_make_it_red(self):
+        said = []
+        with mock.patch.object(smoke.paths, "testless", lambda wt, sha, files: ["bare", "none"] if (sha, files) == (self.heads[2], ["2.rs"]) else []), \
+                mock.patch.object(smoke, "post", lambda sha, state, desc, on: said.append(desc)):
+            smoke.guarded(smoke.lane, self.args("lane", pr=2, sha=self.heads[2]))
+        self.assertEqual(said[:2], ["running: build and suites", "running: build and suites; will end red: no test in bare, none"])
+
     def test_members_may_change_a_file_that_is_named_and_everyone_hears_who_does(self):
         text = lambda top, end: "%s\n%send%s\n" % (top, "x\n" * 20, end)
         self.commit("a.rs", text("", ""))
@@ -827,6 +1117,7 @@ class Cut(Bed):
             self.github[n] = on_github(self.heads[n])
         self.assertEqual(self.cut(11, 12, 13, queue=False), 0)
         self.assertIn("OUT  #12 touches a.rs, as #11 does", self.said)
+        self.assertEqual([l for l in self.said if l.startswith("NEEDS")], ["NEEDS --share a.rs: #11 #12", "NEEDS --share b.rs: #12 #13"])   # all at once, also what #13, which is in, shares with #12
         self.assertEqual(self.cut(11, 12, 13, share=["a.rs"]), 0)   # the other file keeps the rule
         self.assertIn("OUT  #13 touches b.rs, as #12 does", self.said)
         self.assertIn("SHARED a.rs: #11 #12", self.said)

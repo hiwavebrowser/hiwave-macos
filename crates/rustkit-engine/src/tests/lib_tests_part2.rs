@@ -32,6 +32,7 @@ fn test_button_ua_display_inline_block_one_line() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -121,6 +122,7 @@ fn test_ruby_ua_display_inline() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -226,6 +228,7 @@ fn test_word_break_and_line_break_reach_the_line_breaker() {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            script_filter: None,
         dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
@@ -332,6 +335,7 @@ fn test_ch_width_resolves_against_the_zero_glyph() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -417,6 +421,7 @@ fn test_bare_form_control_heights_match_chrome() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -506,6 +511,7 @@ fn test_collapsible_space_collapses_across_text_node_boundaries() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -592,6 +598,7 @@ fn test_inline_svg_is_a_sized_replaced_box_without_child_boxes() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -669,6 +676,7 @@ fn test_author_css_paints_inline_svg_children() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -724,6 +732,7 @@ fn author_svg_paints(html: &str) -> Vec<String> {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -824,7 +833,10 @@ fn author_svg_paint_matching_bench() {
         ));
     }
     let document = Rc::new(Document::parse_html(&html).expect("parse"));
-    let Some(engine) = layout_only_engine() else { return };
+    let Some(engine) = layout_only_engine() else {
+        eprintln!("SKIPPED: no GPU adapter");
+        return;
+    };
     let started = std::time::Instant::now();
     for _ in 0..3 {
         engine.cache_svg_paint_styles(&document, EngineViewId::new(), Some((800.0, 600.0)));
@@ -844,10 +856,14 @@ fn author_svg_paint_matching_bench() {
 fn a_views_layout_export_keeps_its_svg_shapes_after_another_view_relaid_out() {
     let mut engine = match EngineBuilder::new().javascript_enabled(false).build() {
         Ok(e) => e,
-        Err(_) => return, // no GPU adapter; nothing to assert
+        Err(_) => {
+            eprintln!("SKIPPED: no GPU adapter");
+            return;
+        }
     };
     let bounds = rustkit_viewhost::Bounds { x: 0, y: 0, width: 400, height: 300 };
     let (Ok(a), Ok(b)) = (engine.create_headless_view(bounds), engine.create_headless_view(bounds)) else {
+        eprintln!("SKIPPED: no GPU adapter");
         return;
     };
     // The same tree in both views (so NodeIds coincide), under different
@@ -919,6 +935,7 @@ fn test_inline_svg_paints_through_the_svg_cache() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -1002,6 +1019,7 @@ fn test_line_height_inherits_from_html_through_body() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
