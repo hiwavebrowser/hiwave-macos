@@ -223,6 +223,8 @@ fn zoom_on_a_retina_display() {
 
 /// What Chrome 148 answers on `page_zoom_page.html` at each zoom: the viewport, border widths, text
 /// and control heights that snap to device px, boxes sized by the viewport.
+// Measures the Mac's own glyphs; elsewhere a letter is a box.
+#[cfg(target_os = "macos")]
 #[test]
 fn chrome_148_at_every_zoom() {
     let chrome: serde_json::Value =
@@ -288,6 +290,8 @@ fn a_views_script_reads_its_own_pixel_ratio() {
 
 /// A 200px heading on a Retina display: its letters are 400 device px of font, more than the 256
 /// the glyph atlas used to keep of one, and none of their right or bottom is missing.
+// Measures the Mac's own glyphs; elsewhere a letter is a box.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_large_heading_is_whole_on_a_retina_display() {
     let page = "<!doctype html><style>body{margin:0}h1{margin:0;font:200px/1.2 Arial}</style><h1>H</h1>";
