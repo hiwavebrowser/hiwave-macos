@@ -21,7 +21,7 @@ import smoke  # noqa: E402
 def on_github(head, labels=("r2-pass", "r1-clear"), checks=None, **kv):
     checks = {**{n: "SUCCESS" for n in group.NEED}, **(checks or {})}
     nodes = [{"name": n, "conclusion": v} for n, v in checks.items() if v != "no"]
-    return {"state": "OPEN", "isDraft": False, "baseRefName": "develop", "headRefOid": head, "labels": {"nodes": [{"name": l} for l in labels]},
+    return {"state": "OPEN", "isDraft": False, "baseRefName": "develop", "isCrossRepository": False, "headRefOid": head, "labels": {"nodes": [{"name": l} for l in labels]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}}]}, **kv}
 
 
@@ -36,8 +36,9 @@ class Finished(unittest.TestCase):
         for v in ("FAILURE", None, "CANCELLED", "no"):
             self.assertIn("CI not green: f1-test-compile", ok(checks={"f1-test-compile": v}))
         self.assertIn("CI not green: other", ok(checks={"other": "FAILURE"}))
+        self.assertIn("no-check", ok(labels=("r2-pass", "r1-clear", "no-check")))
         self.assertIn("green check already", ok(checks={"aftermath-smoke": "SUCCESS"}))
-        for kv in ({"isDraft": True}, {"state": "MERGED"}, {"baseRefName": "master"}):
+        for kv in ({"isDraft": True}, {"state": "MERGED"}, {"baseRefName": "master"}, {"isCrossRepository": True}):
             self.assertIn("not an open", ok(**kv))
 
 
@@ -157,7 +158,7 @@ class Bed(unittest.TestCase):
             for w in ("own check queued again", *words):
                 self.assertIn(w, text)
             self.assertEqual(os.stat(self.lanes / ("smk-pr%d-%s.cmd" % (n, self.heads[n][:8]))).st_mtime, 1000 + n)
-        self.assertFalse((self.tmp / "state/groups/green").exists())
+        self.assertEqual(list((self.tmp / "state/groups/green").glob("*")), [])
 
 
 class Green(Bed):
@@ -189,11 +190,25 @@ class Green(Bed):
         smoke.post(st["sha"], "success", "9 tests", True)
         self.all_back([1, 2], "#2 moved while the group ran")
 
+    def test_the_parked_checks_go_once_every_head_is_green(self):
+        self.lane([1, 2])
+        smoke.post(smoke.GROUP["commit"], "success", "9 tests", True)
+        self.assertEqual(sorted(f.suffix for f in self.lanes.glob("smk-pr*")), [".superseded"] * 2)
+
+    def test_a_status_github_does_not_take_leaves_no_green_group(self):
+        self.lane([1, 2])
+        real = lambda sha, state, desc, on: self.posts.append((sha, state, desc[:140])) or not (state == "success" and sha == self.heads[2])
+        with mock.patch.object(group.smoke_poll, "post_status", real), mock.patch.object(group, "AGAIN_S", 0):
+            self.assertEqual(smoke.guarded(lambda a: setattr(a, "posted_sha", smoke.GROUP["commit"]) or smoke.post(smoke.GROUP["commit"], "success", "9 tests", True),
+                                           self.args("window")), 2)
+        self.assertEqual(sum(s == "success" and sha == self.heads[2] for sha, s, _ in self.posts), 3)
+        self.all_back([1, 2], "did not take the status for #2")
+
     def test_a_trial_without_statuses_writes_no_green_file(self):
         self.lane([1, 2])
         smoke.post(smoke.GROUP["commit"], "success", "9 tests", False)
-        self.assertFalse((self.tmp / "state/groups/green").exists())
         self.assertTrue((self.tmp / "state/groups/trial/g7.json").exists())
+        self.all_back([1, 2], "g7 was a trial")
 
 
 class Start(Bed):
@@ -215,6 +230,13 @@ class Start(Bed):
         with mock.patch.object(group, "ask", side_effect=RuntimeError("GitHub did not answer")):
             self.assertEqual(self.lane([1, 2]), 2)
         self.all_back([1, 2], "GitHub did not answer")
+        self.assertEqual(self.ran, [])
+
+
+    def test_a_fetch_that_fails_at_the_very_start_gives_them_back_too(self):
+        self.g(self.wt, "remote", "set-url", "origin", self.tmp / "gone")
+        self.assertEqual(self.lane([1, 2]), 2)
+        self.all_back([1, 2])
         self.assertEqual(self.ran, [])
 
 
@@ -261,6 +283,29 @@ class Red(Bed):
                 self.broken = broken if then is None else then
                 self.assertEqual(self.find(), 1)
                 self.all_back([1, 2, 3], why)
+
+    def test_a_member_is_named_only_when_it_fails_twice_and_develop_passes_twice(self):
+        for flip in ([4], []):   # the set of members whose second answer differs from its first
+            with self.subTest(flip):
+                for f in self.lanes.glob("smk-*"):
+                    f.unlink()
+                self.broken = {"m::b": {"4.rs"}}
+                self.assertEqual(self.lane([1, 2, 3, 4]), 1)
+                (self.lanes / "smk-g7-0123abcd-find.cmd").unlink()
+                times = []
+
+                def run(cmd, log, *a):
+                    here = sorted(int(p.stem) for p in self.wt.glob("[1-9].rs"))
+                    rc = self.run_(cmd, log, *a)
+                    if "--exact" in cmd and here == flip:
+                        times.append(1)
+                        if len(times) == 2:
+                            return (0 if rc[0] else 101), 1.0
+                    return rc
+                with mock.patch.object(smoke, "run", run):
+                    self.assertEqual(self.find(), 1)
+                self.assertEqual(len(times), 2)
+                self.all_back([1, 2, 3, 4], "it fails only sometimes")
 
     def test_a_crash_or_a_red_window_phase_gives_every_member_its_own_check_back(self):
         self.log = "running 2 tests\nerror: test failed (signal: 11)\n"
@@ -379,6 +424,42 @@ class Cut(Bed):
         (self.lanes / "running" / self.own_check(2).name).unlink()
         self.assertEqual(self.cut(*range(1, 8)), 0)
         self.assertIn("OUT  #7 the group is full (6)", self.said)
+
+    def test_whatever_stops_the_queueing_leaves_the_queue_as_it_was(self):
+        own = [self.own_check(n).name for n in (1, 2)]
+        with mock.patch.object(group.smoke_poll, "clone_source", side_effect=ValueError("no checkout")), self.assertRaises(ValueError):
+            self.cut(1, 2)
+        self.assertEqual(self.queued(), own)
+        self.assertFalse((self.tmp / "state/groups/g7.json").exists())
+        with mock.patch.object(group.smoke_poll, "post_status", side_effect=subprocess.TimeoutExpired("gh", 60)), self.assertRaises(subprocess.TimeoutExpired):
+            self.cut(1, 2)   # the job is in the queue already: it has them
+        self.assertEqual([n[:7] for n in self.queued()], ["smk-g7-"])
+        self.assertEqual(len(list(self.lanes.glob("*.grouped"))), 2)
+
+    def test_a_pr_is_in_one_group_at_a_time_and_back_frees_the_members_of_a_dead_one(self):
+        for n in (1, 2):
+            self.own_check(n)
+        self.assertEqual(self.cut(1, 2), 0)
+        self.assertEqual(self.cut(1, 3, 4, name="g8", queue=False), 0)
+        self.assertIn("OUT  #1 is in g7", self.said)
+        a = types.SimpleNamespace(name="g7", post=True)
+        self.assertEqual(group.give_back(a), 2)   # its job still waits
+        job, = [f for f in self.lanes.glob("smk-g7-*.cmd")]
+        window = self.tmp / "q" / "smokeg7-0123abcd-w2.cmd"
+        job.rename(window)
+        self.assertEqual(group.give_back(a), 2)   # nor in its window phase
+        window.unlink()
+        self.assertEqual(self.cut(1, 3, 4, name="g8", queue=False), 0)
+        self.assertIn("OUT  #1 a group that is gone parked its own check: group.py back", self.said)
+        self.assertEqual(group.give_back(a), 0)
+        self.all_back([1, 2], "g7's job is gone")
+
+    def test_a_tests_only_pr_changes_only_tests(self):
+        self.heads.update({9: self.pr(9, "a_tests.rs"), 10: self.pr(10, "src.rs")})
+        self.github.update({n: on_github(self.heads[n], labels=("r2-pass",)) for n in (9, 10)})
+        self.assertEqual(self.cut(1, "9:test", "10:test", queue=False), 0)
+        self.assertIn("IN   #9 " + self.heads[9], self.said)
+        self.assertIn("OUT  #10 is not tests only (src.rs): it needs r1-clear", self.said)
 
     def test_the_lanes_runner_knows_its_names(self):
         text = (GATE / "aftermath_lanes.sh").read_text()

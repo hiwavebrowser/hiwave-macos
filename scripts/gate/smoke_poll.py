@@ -224,11 +224,11 @@ exec python "$J-tool/scripts/gate/smoke.py" lane {args} --wt "$J-wt" --out "$A/{
            + undo if post else ":" + undo)
 
 
-def post_status(sha: str, state: str, desc: str, enabled: bool) -> None:
+def post_status(sha: str, state: str, desc: str, enabled: bool) -> bool:
+    """False when GitHub did not take it."""
     say("STATUS %s %s %s: %s" % (sha[:8], CONTEXT, state, desc))
-    if enabled:
-        subprocess.run(["gh", "api", "-X", "POST", "repos/%s/statuses/%s" % (REPO_SLUG, sha), "-f", "state=" + state,
-                        "-f", "context=" + CONTEXT, "-f", "description=" + desc[:140]], capture_output=True, timeout=60)
+    return not enabled or subprocess.run(["gh", "api", "-X", "POST", "repos/%s/statuses/%s" % (REPO_SLUG, sha), "-f", "state=" + state,
+                                          "-f", "context=" + CONTEXT, "-f", "description=" + desc[:140]], capture_output=True, timeout=60).returncode == 0
 
 
 def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, post: bool, dry: bool, now: float,
