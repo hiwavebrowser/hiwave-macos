@@ -59,6 +59,12 @@ fn a_seek_that_reaches_the_first_data_starts_it() {
     assert_eq!(same_as_chrome("seek_to_the_data")["moved"], true);
 }
 
+#[test]
+fn a_seek_back_from_the_end_does_not_start_it() {
+    let ours = same_as_chrome("ended_then_seek");
+    assert_eq!((&ours["ended"], &ours["paused"]), (&true.into(), &true.into()));
+}
+
 /// The order of the events is not compared: with sound, Chrome starts before `canplaythrough`,
 /// here `play` always comes after it, as for a file.
 #[test]

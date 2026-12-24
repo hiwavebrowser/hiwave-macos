@@ -13,7 +13,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '../..');
 const RECEIPT = join(ROOT, 'docs/diagnostics/2026-12-23/media_mse_autoplay_cft148.json');
 const read = (f) => readFileSync(join(HERE, f), 'utf8');
-const NAMES = ['muted', 'muted_set_when_attached', 'muted_set_when_ready', 'sound', 'sound_play', 'paused_by_script', 'paused_before_the_source', 'seek_to_the_data', 'sound_after_a_gesture', 'file_paused_before_the_source'];
+const NAMES = ['muted', 'muted_set_when_attached', 'muted_set_when_ready', 'sound', 'sound_play', 'paused_by_script', 'paused_before_the_source', 'seek_to_the_data', 'ended_then_seek', 'sound_after_a_gesture', 'file_paused_before_the_source'];
 
 const options = getDeterministicLaunchOptions();
 const browser = await chromium.launch({ ...options, headless: true, executablePath: getPinnedExecutablePath({ required: true }) });

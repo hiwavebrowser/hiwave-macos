@@ -75,6 +75,20 @@ window.AUTOPLAY_CASES = (() => {
       r.v.currentTime = 1.2;
       return end(r);
     },
+    // Started by play() before its data, played to its end, then a seek back: it stays paused.
+    ended_then_seek: async () => {
+      const r = new Rig();
+      r.v.muted = true;
+      r.v.autoplay = true;
+      await r.open();
+      r.add(AV);
+      r.v.play().catch(() => {});
+      await fill(r);
+      r.ms.endOfStream();
+      const ended = await r.until('ended', 6000);
+      r.v.currentTime = 0.3;
+      return { ended, ...(await end(r)) };
+    },
     // Run from a click.
     sound_after_a_gesture: () => run(false, 'before'),
     // The same with a file: `file` is its address.

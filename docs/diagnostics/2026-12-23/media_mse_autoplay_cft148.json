@@ -98,6 +98,23 @@
    "moved": true,
    "gesture": false
   },
+  "ended_then_seek": {
+   "ended": true,
+   "kinds": [
+    "play",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "canplaythrough",
+    "pause",
+    "canplay",
+    "canplaythrough"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "gesture": false
+  },
   "sound_after_a_gesture": {
    "kinds": [
     "loadeddata",
