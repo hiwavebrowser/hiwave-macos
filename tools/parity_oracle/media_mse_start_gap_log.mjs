@@ -12,7 +12,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '../..');
 const RECEIPT = join(ROOT, 'docs/diagnostics/2026-12-23/media_mse_start_gap_cft148.json');
 const read = (f) => readFileSync(join(HERE, f), 'utf8');
-const NAMES = ['none', 'b_frames', 'b_frames_ended', 'half', 'nearly_one', 'one', 'more_than_one', 'seek_before_the_start', 'seek_back_to_zero',
+const NAMES = ['none', 'b_frames', 'b_frames_ended', 'half', 'nearly_one', 'one', 'more_than_one', 'more_than_one_half_before', 'late_900ms_before', 'late_half_before', 'late_100ms_before', 'seek_before_the_start', 'seek_back_to_zero',
   'over_30ms', 'over_67ms', 'over_120ms', 'over_250ms', 'over_half', 'into_30ms', 'into_67ms', 'into_120ms', 'into_half',
   'over_30ms_25fps', 'over_50ms_25fps', 'over_67ms_25fps', 'into_30ms_25fps', 'into_120ms_25fps', 'into_250ms_25fps',
   'long_last_half', 'long_last_1500ms', 'long_last_3s', 'long_last_5s', 'long_first_half', 'long_first_1500ms', 'long_first_3s', 'long_first_5s',

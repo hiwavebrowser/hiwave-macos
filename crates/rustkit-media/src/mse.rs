@@ -99,11 +99,12 @@ struct TrackBuffer {
 const JOIN: f64 = 1e-3;
 
 /// How long before a stream's first data a position may be and still play it (Chrome 148:
-/// data from 0.95 s plays at 0, data from 1 s does not; media_mse_start_gap_cft148).
+/// data from 0.95 s plays at 0, data from 1 s does not; media_mse_start_gap_cft148). Only for
+/// data that starts before 1 s itself: a seek to 9.5 s waits for data at 10 s (late_half_before).
 const LEAD: f64 = 1.0;
 
 /// The range that plays at `t`: the one holding it, or the next one if it starts less than
-/// `near` ([`near`]) later, the first one less than [`LEAD`] later. None at a range's end:
+/// `near` ([`near`]) later, or the first one if it starts before [`LEAD`]. None at a range's end:
 /// playback that ran out of data waits there.
 pub fn range_at(ranges: &[Span], t: f64, near: f64) -> Option<Span> {
     const EPS: f64 = 1e-6;
@@ -1202,6 +1203,9 @@ mod tests {
             assert_eq!(range_at(&ranges, t, near).map(|r| r.0), want, "at {t}, near {near}");
         }
         assert_eq!(range_at(&[(1.0, 2.0)], 0.0, 0.2), None, "a second is too long");
+        for (t, want) in [(9.1, None), (9.5, None), (9.9, Some((10.0, 12.0)))] {
+            assert_eq!(range_at(&[(10.0, 12.0)], t, 0.2), want, "data from 10 s, at {t}");
+        }
         assert_eq!(range_at(&[], 0.0, 0.2), None);
     }
 

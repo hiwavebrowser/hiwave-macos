@@ -63,6 +63,14 @@ fn data_that_starts_a_second_later_is_waited_for() {
     check(&["one", "more_than_one"], &["ready", "played", "moved", "updated", "rs"], false);
 }
 
+/// The second before the first data counts only for data that starts before 1 s.
+#[test]
+fn a_seek_before_data_that_starts_late_waits_for_it() {
+    let keys = ["ready", "played", "moved", "updated", "rs"];
+    check(&["more_than_one_half_before", "late_900ms_before", "late_half_before"], &keys, false);
+    check(&["late_100ms_before"], &keys, true);
+}
+
 /// Where Chrome stops is not compared: its clock halts up to 0.13 s before the hole.
 #[test]
 fn a_hole_shorter_than_a_frame_is_played_over() {

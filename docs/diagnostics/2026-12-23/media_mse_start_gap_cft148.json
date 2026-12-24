@@ -162,6 +162,98 @@
    "rs": 1,
    "waited": true
   },
+  "more_than_one_half_before": {
+   "ready": {
+    "rs": 1,
+    "t": 0.55,
+    "seeking": true,
+    "buffered": [
+     [
+      1.05,
+      3.05
+     ]
+    ]
+   },
+   "played": "pending",
+   "moved": false,
+   "updated": false,
+   "picture": [
+    0,
+    0,
+    0
+   ],
+   "rs": 1,
+   "waited": true
+  },
+  "late_900ms_before": {
+   "ready": {
+    "rs": 1,
+    "t": 9.1,
+    "seeking": true,
+    "buffered": [
+     [
+      10,
+      12
+     ]
+    ]
+   },
+   "played": "pending",
+   "moved": false,
+   "updated": false,
+   "picture": [
+    0,
+    0,
+    0
+   ],
+   "rs": 1,
+   "waited": true
+  },
+  "late_half_before": {
+   "ready": {
+    "rs": 1,
+    "t": 9.5,
+    "seeking": true,
+    "buffered": [
+     [
+      10,
+      12
+     ]
+    ]
+   },
+   "played": "pending",
+   "moved": false,
+   "updated": false,
+   "picture": [
+    0,
+    0,
+    0
+   ],
+   "rs": 1,
+   "waited": true
+  },
+  "late_100ms_before": {
+   "ready": {
+    "rs": 4,
+    "t": 9.9,
+    "seeking": false,
+    "buffered": [
+     [
+      10,
+      12
+     ]
+    ]
+   },
+   "played": "resolved",
+   "moved": true,
+   "updated": true,
+   "picture": [
+    255,
+    255,
+    255
+   ],
+   "rs": 4,
+   "waited": false
+  },
   "seek_before_the_start": {
    "ready": {
     "rs": 4,

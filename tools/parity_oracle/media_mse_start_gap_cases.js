@@ -81,7 +81,8 @@ window.START_GAP_CASES = {
   long_removed_half: () => LONG_FRAME(9, 0.5, true), long_removed_5s: () => LONG_FRAME(9, 5, true),
   long_seek_3s_before: () => LONG_FRAME(9, 5, false, 3), long_seek_4500ms_before: () => LONG_FRAME(9, 5, false, 4.5),
   none: () => START_GAP(0), b_frames: () => START_GAP(0.0667), b_frames_ended: () => START_GAP(0.0667, undefined, true),
-  half: () => START_GAP(0.5), nearly_one: () => START_GAP(0.95), one: () => START_GAP(1), more_than_one: () => START_GAP(1.05),
+  half: () => START_GAP(0.5), nearly_one: () => START_GAP(0.95), one: () => START_GAP(1), more_than_one: () => START_GAP(1.05), more_than_one_half_before: () => START_GAP(1.05, 0.55),
+  late_900ms_before: () => START_GAP(10, 9.1), late_half_before: () => START_GAP(10, 9.5), late_100ms_before: () => START_GAP(10, 9.9),
   seek_before_the_start: () => START_GAP(0.5, 0.2), seek_back_to_zero: async () => {
     const r = new Rig(); await r.open(); const sb = r.add('video/mp4; codecs="avc1.42E01E"');
     await r.append(0, '/v64/init.mp4'); sb.timestampOffset = 0.0667; await r.append(0, '/v64/seg1.m4s');
