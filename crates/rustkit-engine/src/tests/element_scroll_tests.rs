@@ -388,8 +388,8 @@ fn a_scroll_moves_the_boxes_ordered_with_the_context_above() {
         engine.execute_script(view, "document.getElementById('s').scrollTop = 30").expect("scroll");
         let doc = &engine.views[&view];
         let edits = engine.relayout_stats(view).unwrap().panel_edits;
-        assert_eq!(edits, u32::from(item.is_empty()), "{what}: a plain panel is still moved without a new list");
         assert_eq!(doc.display_list.as_ref().unwrap().commands, DisplayList::build(doc.layout.as_deref().unwrap()).commands, "{what}");
+        assert_eq!(edits, u32::from(item.is_empty()), "{what}: a plain panel is still moved without a new list");
     }
 }
 
