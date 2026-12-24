@@ -49,7 +49,7 @@ def main(argv=None) -> int:
 
     def one(f: str) -> Counter:
         print("%-60s starts" % f, flush=True)   # a run that hangs names its file
-        rc, text, secs = run(PYTEST + ["-rs", f])
+        rc, text, secs = run(PYTEST + ["-rsfE", f])
         n = summary(text)
         ran = sum(n.values())
         short = "" if ran == listed[f] else ": %d tests ran or were skipped, the list has %d" % (ran, listed[f])
@@ -63,8 +63,10 @@ def main(argv=None) -> int:
         total = sum(pool.map(one, sorted(listed)), Counter())
     for f, text, why in sorted(bad):
         print("\n==== %s%s\n%s" % (f, why, text))
-    for f, _, why in sorted(bad):
+    for f, text, why in sorted(bad):
         print("RED %s%s" % (f, why))
+        for l in re.findall(r"^(?:FAILED|ERROR) .*", text, re.M):   # which test, and the first line of why
+            print("  " + l[:400])
     if bad and not total["failed"]:
         total["errors"] = max(total["errors"], len(bad))   # the summary line must not read like a green one
     print("%s in %.2fs" % (", ".join("%d %s" % (total[k], k) for k in KINDS if total[k]), time.time() - t0))

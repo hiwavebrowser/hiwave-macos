@@ -180,7 +180,7 @@ class ScriptsStage(unittest.TestCase):
         rc, out = self.script_tests({**files, "test_d.py": "def test_5(): assert 1 == 2\n"})
         self.assertEqual((rc, parse.pytest_summary(out)), (1, (3, 1)), out)
         self.assertIn("assert 1 == 2", out)
-        self.assertRegex(out, r"(?m)^RED \S*test_d\.py: rc 1$")
+        self.assertRegex(out, r"(?m)^RED \S*test_d\.py: rc 1\n  FAILED \S*test_d\.py::test_5 - assert 1 == 2$")
 
     def test_a_script_test_that_no_part_ran_is_red(self):
         import script_tests

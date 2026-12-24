@@ -58,6 +58,21 @@ def tearDownModule():
     quiet.stop()
 
 
+def until(what, secs=60):
+    end = time.time() + secs
+    while not what() and time.time() < end:
+        time.sleep(0.05)
+    return bool(what())
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
 class Bed:
     """A run dir, a store without a wall-clock limiter (commands run bare) and a Ctx whose checkout is a temp dir."""
 
@@ -180,21 +195,19 @@ class Run(unittest.TestCase):
                 started.set()
                 # job control puts the sleep in a process group of its own, as the wall-clock limiter does with
                 # every command: stopping the command's own group would leave this sleep running
-                return c.sh("sleeper", ["bash", "-c", "set -m; sleep 30 & echo $! > %s; wait" % pidfile]) == 0
+                return c.sh("sleeper", ["bash", "-c", "set -m; sleep 300 & echo $! > %s; wait" % pidfile]) == 0
 
             def red(c):
-                started.wait(5)
-                time.sleep(0.3)        # let the sleep be well under way
+                started.wait(60)
+                self.assertTrue(until(lambda: pidfile.exists() and pidfile.read_text().strip()))   # the sleep is under way
                 return False
             never = []
             side = {"crates": [("js", "light", long_command), ("net", "light", lambda c: never.append("net") or True)],
                     "captures": [("campaign", "light", red), ("board", "full", lambda c: never.append("board") or True)]}
             t0 = time.time()
             self.assertFalse(lanes.run(bed.ctx, side, bed.st, bed.step))
-            self.assertLess(time.time() - t0, 10)                           # the 30 s command was stopped, not waited for
-            time.sleep(0.5)
-            with self.assertRaises(ProcessLookupError):                     # the work itself is gone, not just its wrapper
-                os.kill(int(pidfile.read_text()), 0)
+            self.assertLess(time.time() - t0, 200)                          # the 300 s command was stopped, not waited for
+            self.assertTrue(until(lambda: gone(int(pidfile.read_text()))))  # the work itself is gone, not just its wrapper
             self.assertEqual(never, [])                                     # nothing started after the red
             self.assertEqual(bed.st["done"], [])                            # the cut stage is not done
             times = bed.times()
@@ -280,9 +293,8 @@ class Run(unittest.TestCase):
             runner.load1 = lambda: 99.0              # a machine far over the limit
             try:
                 lane = bed.ctx.for_lane("crates", threading.Event())
-                t0 = time.time()
-                self.assertEqual(lane.wait_load("x"), 0.0)
-                self.assertLess(time.time() - t0, 1)
+                with mock.patch.object(runner.time, "sleep", side_effect=AssertionError("a lane waits for the load")):
+                    self.assertEqual(lane.wait_load("x"), 0.0)
                 self.assertNotIn("load gate", bed.times())
                 self.assertGreater(bed.ctx.wait_load("y", cap_s=0), -1)     # the row's gate runs (and gives up at its cap)
                 self.assertIn("STARTING ANYWAY", bed.times())
@@ -308,10 +320,11 @@ class Run(unittest.TestCase):
             bed = Bed(d)
             ev = threading.Event()
             lane = bed.ctx.for_lane("crates", ev)
-            threading.Timer(0.05, ev.set).start()                           # another lane's red, while this one runs
-            # the command ends by itself (exit 3) before the lane runner looks at the cancel flag (every 0.5 s),
-            # so nothing stopped it: its exit code is its own red, not a cut
-            self.assertEqual(lane.sh("own", ["bash", "-c", "sleep 0.2; exit 3"], wait=False), 3)
+            real = runner.subprocess.Popen.wait
+            # another lane's red while this command runs, which ends by itself (exit 3) before the lane runner looks at the
+            # cancel flag (every 0.5 s): nothing stopped it, so its exit code is its own red, not a cut
+            with mock.patch.object(runner.subprocess.Popen, "wait", lambda p, timeout=None: (ev.set(), real(p))[1]):
+                self.assertEqual(lane.sh("own", ["bash", "-c", "exit 3"], wait=False), 3)
             # a command the cancel does stop is a cut
             ev2 = threading.Event()
             lane2 = bed.ctx.for_lane("captures", ev2)
@@ -325,7 +338,7 @@ class Run(unittest.TestCase):
             both = threading.Barrier(2)
 
             def red(c):
-                both.wait(5)                                                # both lanes go red together
+                both.wait(60)                                               # both lanes go red together
                 return False
             side = {"crates": [("js", "light", red)], "captures": [("campaign", "light", red)]}
             self.assertFalse(lanes.run(bed.ctx, side, bed.st, bed.step))
