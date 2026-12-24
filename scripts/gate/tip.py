@@ -293,7 +293,7 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
         lines += ["- %s: %s" % (t, panic) for t, panic in ((t, flaky.panic_of(log_text(run, suite), t)) for t in tests)] + [""]
     if "search" in info:
         import tip_search
-        lines += ["## Which merge", ""] + ["- " + w for w in tip_search.words(info["search"])]
+        lines += ["## Which merge", ""] + ["- " + w for w in tip_search.words(info["search"]) + ([info["search_broke"]] if info.get("search_broke") else [])]
         lines += ["  - left: " + s for res in info["search"].values() for r in res.values() if len(r.get("left", ())) <= 12 for s in r.get("left", ())] + [""]
     judge = judge_lines(times)
     if judge:

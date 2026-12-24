@@ -72,15 +72,15 @@ class Search(unittest.TestCase):
         if args.endswith("--no-run"):
             return 0
         want = [t for t in args.split("--exact ")[1].split() if t not in s.get("gone", [])]
-        if s.get("crash"):
-            self.logs[name] = "running 1 test\n"
+        if s.get("crash") in want:   # it takes its program with it: no other test of the run says anything
+            self.logs[name] = "running %d tests\nerror: test failed, to rerun pass `-p rustkit-net --lib`" % len(want)
             return 101
         k = self.ran[sha] = self.ran.get(sha, 0) + 1
         red = [t for t in want if k > s.get(t, 99)]
         self.logs[name] = log([t for t in want if t not in red], red)
         return 101 if red else 0
 
-    def go(self, shas, tests=(T,), runs=(), until=1e12, red=("net",)):
+    def go(self, shas, tests=(T,), runs=(), until=1e12, red=("net",), passed=0):
         """runs: {number: (commit, suites green)} of earlier tip runs."""
         n = 26122417
         for k, (at, done) in {**dict(runs), n: (shas[-1], [])}.items():
@@ -88,7 +88,7 @@ class Search(unittest.TestCase):
             (rd / "logs").mkdir(parents=True, exist_ok=True)
             (rd / "state.json").write_text(json.dumps({"done": done}))
             (rd / "tip.json").write_text(json.dumps({"head": at}))
-        (rd / "logs/net.again.json").write_text(json.dumps({"runs": 5, "passed": {**{t: 0 for t in tests}, "m::fine": 5}}))
+        (rd / "logs/net.again.json").write_text(json.dumps({"runs": 5, "passed": {**{t: passed for t in tests}, "m::fine": 5}}))
         (self.root / "tip.json").write_text(json.dumps({"good": 265, "good_sha": shas[0]}))
         ctx = types.SimpleNamespace(wt=self.wt, dir=rd, cargo=self.cargo, logtext=lambda n: self.logs.get(n, ""), note=lambda m: None)
         return ts.search(ctx, Store(self.root), {"number": n, "red": list(red), "head": shas[-1]}, until)
@@ -142,7 +142,32 @@ class Search(unittest.TestCase):
         gone = {"gone": [T]}
         self.assertEqual(self.go(self.merges(gone, gone, {T: 0}, {T: 0}))["net"][T]["found"], "#2 title 2")
         self.tearDown(), self.setUp()
-        self.assertEqual(self.go(self.merges({}, {}, {}, {"crash": 1}, {"crash": 1}))["net"][T]["found"], "#3 title 3")
+        self.assertEqual(self.go(self.merges({}, {}, {}, {"crash": T}, {"crash": T}))["net"][T]["found"], "#3 title 3")
+
+    def test_a_crash_is_put_on_the_test_that_does_it_only(self):
+        """#1 makes T crash its program while U is not there yet; #2 brings U, red (R2 on #2368)."""
+        gone = {"gone": [U]}
+        both = {"crash": T, U: 0}
+        r = self.go(self.merges(gone, {**gone, "crash": T}, both, both), (T, U))["net"]
+        self.assertEqual((r[T]["found"], r[U]["found"]), ("#1 title 1", "#2 title 2"))
+        self.tearDown(), self.setUp()
+        r = self.go(self.merges({}, {"crash": T}, {"crash": T}, {"crash": T, U: 0}), (T, U))["net"]   # U passes, beside a crash, until #3
+        self.assertEqual((r[T]["found"], r[U]["found"]), ("#1 title 1", "#3 title 3"))
+
+    def test_one_fails_with_its_result_and_another_target_crashes_the_rest_is_asked_alone(self):
+        class Ctx:
+            wt, dir, said = self.wt, None, iter([
+                (101, log([], [T]) + "\n     Running tests/y.rs (t/y-1)\n\nrunning 1 test\nerror: 2 targets failed:\n"), (0, log([U]))])
+            def cargo(s, name, args, timeout_s=0): rc, s.text = next(s.said); return rc
+            def logtext(s, name): return s.text
+        self.assertEqual(ts.Probe(Ctx(), "net", {T: 5, U: 5}, 1e12).fail([T, U]), [T])
+
+    def test_a_test_that_passed_some_reruns_at_the_tip_must_pass_more_often_to_clear_a_commit(self):
+        self.assertEqual([ts.runs_for(n, 5) for n in range(5)], [5, 5, 6, 10, 21])
+        shas = self.merges({}, {}, {T: 12}, {T: 12}, {T: 0})   # it fails in the 13th run only: five passes would have named #4
+        r = self.go(shas, passed=4)
+        self.assertEqual(r["net"][T]["found"], "#2 title 2")
+        self.assertEqual(ts.words(r), ["net m::t: fails only sometimes, probably since #2 title 2"])
 
     def test_when_the_time_is_up_it_lists_what_is_left(self):
         r = self.go(self.merges({}, {}, {T: 0}), until=0)["net"][T]
@@ -169,6 +194,21 @@ class Search(unittest.TestCase):
         self.assertEqual(posts, [(shas[-1], "failure", "RED: net; since #1")])
         self.assertIn("- net m::t: since #1 title 1", (state / "tip-latest.md").read_text())
         self.assertRegex((state / "red.log").read_text(), r"^\S+ \S+ TIP 26122417 net m::t: since #1 title 1\n$")
+
+    def test_a_search_that_breaks_shows(self):
+        shas = self.merges({}, {T: 0})
+        self.go(shas)
+        rd, state, posts = self.root / "runs/batch26122417", Path(self.d.name), []
+        (rd / "tip.json").write_text(json.dumps({"number": 26122417, "good": 265, "base": shas[0], "head": shas[-1], "day": True, "landings": [], "wall_s": 60,
+                                                 "result": "RED", "red": ["net"], "not_run": [], "solo": {}}))
+        (rd / "times.txt").write_text("[1] GATE START\n")
+        ctx = types.SimpleNamespace(wt=self.wt, dir=rd)
+        with mock.patch.dict(os.environ, {"GATE_STATE_DIR": str(state), "HIWAVE_GATE_STORE": str(self.root)}), mock.patch.object(ts.config, "load", lambda p: None), \
+                mock.patch.object(ts.runner, "Ctx", lambda *a: ctx), mock.patch.object(tip, "post_status", lambda *a: posts.append(a[2])), \
+                mock.patch.object(ts, "search", mock.Mock(side_effect=RuntimeError("git checkout: no"))):
+            self.assertEqual(ts.main([]), 0)
+        self.assertEqual(posts, ["RED: net; the search broke"])
+        self.assertIn("- the search broke: RuntimeError: git checkout: no", (state / "tip-latest.md").read_text())
 
 
 if __name__ == "__main__":
