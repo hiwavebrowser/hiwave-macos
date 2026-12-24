@@ -5622,3 +5622,6 @@ mod clip_path_pins;
 #[cfg(test)]
 #[path = "tests/filter_pins.rs"]
 mod filter_pins;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_controls_tests.rs"]
+mod abspos_controls_tests;
