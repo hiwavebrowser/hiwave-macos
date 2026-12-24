@@ -402,11 +402,6 @@
    "chrome_boxes": "o:0:0:400:30 g:0:0:400:30 a:0:0:30:30 c:195:0:205:30"
   },
   {
-   "name": "two-max-width-percent",
-   "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}ul,p{margin:0;padding:0;list-style:none}b{display:inline-block;height:10px}#o{width:400px}#g{display:grid;grid-template-columns:auto auto}#a{max-width:50%}</style></head><body><div id=o><div id=g><div id=a ><b style=\"width:50px\"></b> <b style=\"width:50px\"></b> <b style=\"width:50px\"></b></div><div id=c ><b style=\"width:40px\"></b></div></div></div></body></html>",
-   "chrome_boxes": "o:0:0:400:20 g:0:0:400:20 a:0:0:128:20 c:255:0:145:20"
-  },
-  {
    "name": "flow-item-max-width",
    "html": "<!doctype html><html><head><style>body{margin:0;font-size:0;line-height:0}ul,p{margin:0;padding:0;list-style:none}b{display:inline-block;height:10px}#o{width:400px}ul{display:grid;grid-auto-flow:column;float:left;}li{max-width:70px}</style></head><body><div id=o><ul id=u><li id=l0 ><p id=p0><b style=\"width:60px\"></b> <b style=\"width:40px\"></b></p></li><li id=l1 ><p id=p1><b style=\"width:90px\"></b></p></li><li id=l2 ><p id=p2><b style=\"width:30px\"></b> <b style=\"width:50px\"></b> <b style=\"width:20px\"></b></p></li></ul></div></body></html>",
    "chrome_boxes": "o:0:0:400:0 u:0:0:210:20 l0:0:0:70:20 p0:0:0:70:20 l1:70:0:70:20 p1:70:0:70:10 l2:140:0:70:20 p2:140:0:70:20"

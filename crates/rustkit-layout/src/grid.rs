@@ -2522,6 +2522,9 @@ fn layout_grid_pass(
             // `minmax(min-content, 1fr)` starts from the content, whatever `min-width` says.
             let contribution = if flexible && !every(|t| t.is_min_content) {
                 item.get_flexible_width_contribution(container_width)
+            } else if every(|t| t.fixed_minimum) && !span_over_flexible {
+                // Only the growth limit comes from the items (`measure_max_content_limits`).
+                0.0
             } else if every(|t| t.max_content_minimum) {
                 max_content_contribution(item, container_width)
             } else if every(|t| t.auto_minimum) && !span_over_flexible && !is_compressible_replaced(item.layout_box) {
@@ -5610,7 +5613,6 @@ fn distribute_span_contributions(
                         !t.flexible_with_fixed_min || span_over_flexible
                     };
                     may_grow
-                        && !t.fixed_minimum
                         && (t.is_min_content || t.is_max_content || t.is_flexible
                             || t.growth_limit > t.base_size)
                 })
