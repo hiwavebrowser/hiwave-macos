@@ -5,6 +5,7 @@
     group.py cut g8 2174 2199 --on g7 ...                    test it on develop plus g7, which waits, runs or is green and not merged yet
     group.py cut g8 2295 2296 --share PATH [--share PATH]    these two or more members may change this file; the group's file and statuses say who does
     group.py cut g9 2290 2301 --hosted-red-ok "2290=REASON"    a suite is red on a hosted machine there (Linux's fonts, say); the group's file keeps the reason
+    group.py cut g8 2301 ...                                 one alone: a large or risky PR, tested on develop's tip and not at its own old base
     group.py back g7 [--post]                                its job is gone (killed): give the members their own checks back
 
 `cut` keeps a PR out when its reviews or CI are not finished, it conflicts, or it touches a file a member before it touches (but see `exempt` and --share);
@@ -43,7 +44,7 @@ import smoke  # noqa: E402
 import smoke_poll  # noqa: E402
 
 NAME = re.compile(r"^g\d+[a-z]?$")
-MOST = 6
+MOST = 5   # of one subject, so that a red group is read by one owner (2026-12-24)
 KINDS = ("full", "squash", "test")   # for the merge tool: squash lands as one commit; test needs no r1-clear
 AGAIN_S = 10   # before a green status that GitHub did not take is sent again
 TESTS = re.compile(r"(^|/)tests?/|_tests?\.(rs|py)$|(^|/)test_[^/]*\.py$|^docs/")   # all that a PR:test may change
@@ -459,7 +460,7 @@ def queue(spec: dict, develop: str, enabled: bool, at: float | None = None) -> s
     """Queue the group's full check; the members' heads say so."""
     ids = hashlib.sha1("".join(m["head"] for m in spec["members"]).encode()).hexdigest()[:8]
     f = folder() / (spec["name"] + ".json")
-    write(f, {k: spec[k] for k in ("name", "members", "window", "on", "after", "share") if spec.get(k)})
+    write(f, {k: spec[k] for k in ("name", "members", "window", "on", "after", "share", "subject") if spec.get(k)})
     name, prs = "smk-%s-%s" % (spec["name"], ids), " ".join("#%d" % m["pr"] for m in spec["members"])
     body = smoke_poll.lane_body(name, "one check for %s together (scripts/gate/group.py)" % prs, "--group %s" % shlex.quote(str(f)),
                                 "smoke%s-%s" % (spec["name"], ids), [m["head"] for m in spec["members"]], develop, enabled,
@@ -542,8 +543,8 @@ def cut(a) -> int:
     clash = [m for m, why in outs if why.startswith("touches ")]
     for f, prs in (unnamed(wt, base, ins + clash, a.share) if clash else {}).items():
         print("NEEDS --share %s: %s" % (f, " ".join("#%d" % n for n in prs)))
-    if len(ins) < 2:
-        print("fewer than two: no group")
+    if len(ins) < min(2, len(members)):   # one alone is a group when it was asked for alone
+        print("fewer than two: no group" if len(members) > 1 else "no group")
         return 1
     if a.queue:
         try:
@@ -560,7 +561,7 @@ def cut(a) -> int:
                         if m["head"] not in [i["head"] for i in ins]:
                             drop_parked(m)
                     ended(a.after, "goes on as %s" % a.name, a.post)
-                print("queued", queue({"name": a.name, "members": ins, "window": a.window, "on": a.on, "after": after, "share": sorted(shared)}, develop, a.post, 1 if after else min(places, default=None)))
+                print("queued", queue({"name": a.name, "members": ins, "window": a.window, "on": a.on, "after": after, "share": sorted(shared), "subject": a.subject}, develop, a.post, 1 if after else min(places, default=None)))
                 return 0
             print("#%d's own check started just now: nothing queued, run it again" % started[0]["pr"])
         finally:
@@ -631,7 +632,7 @@ def start(a, wt: Path) -> tuple[str, str] | None:
                        files=[f for f in paths.changed(wt, under, commit) if not all(   # what must not have changed on develop at the merge
                            f not in paths.changed(wt, under, m["head"]) or exempt(wt, under, m["head"], f) for m in ins)],
                        dropped=[{"pr": m["pr"], "why": why} for m, why in outs])
-    write(Path(a.group), {**{k: spec[k] for k in ("name", "window", "on", "after", "share") if spec.get(k)}, "members": ins, "tree": smoke.GROUP["tree"]})
+    write(Path(a.group), {**{k: spec[k] for k in ("name", "window", "on", "after", "share", "subject") if spec.get(k)}, "members": ins, "tree": smoke.GROUP["tree"]})
     smoke.say("%s: develop %s%s + %s = tree %s%s" % (spec["name"], base[:8], " + " + spec["on"] if smoke.GROUP.get("on") else "", label(smoke.GROUP), smoke.GROUP["tree"],
                                                     "; " + met(smoke.GROUP) if met(smoke.GROUP) else ""))
     return commit, under
@@ -658,7 +659,7 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
         ended(spec["name"], "is not green", enabled)
         return
     if state == "success":
-        green = {"group": spec["name"], **{k: spec[k] for k in ("base", "tree", "commit", "members", "files", "dropped", "on", "after", "shared") if k not in ("on", "after", "shared") or spec.get(k)},
+        green = {"group": spec["name"], **{k: spec[k] for k in ("base", "tree", "commit", "members", "files", "dropped", "on", "after", "shared", "subject") if k not in ("on", "after", "shared", "subject") or spec.get(k)},
                  "said": desc, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         f = folder() / ("green" if enabled else "trial") / (spec["name"] + ".json")
         write(f, green)
@@ -811,7 +812,7 @@ def find(a) -> int:
     rest = [m for m in spec["members"] if m["pr"] not in bad]
     if rest:   # first: should this fail, every member's own check still goes back
         name = spec["name"] + "b" if spec["name"][-1].isdigit() else spec["name"][:-1] + chr(ord(spec["name"][-1]) + 1)
-        smoke.say("queued %s" % queue({"name": name, "members": rest, "window": spec.get("window", False), "on": on, "share": spec.get("share")}, smoke.git(HERE, "rev-parse", "HEAD"), a.post, 1))
+        smoke.say("queued %s" % queue({"name": name, "members": rest, "window": spec.get("window", False), "on": on, "share": spec.get("share"), "subject": spec.get("subject")}, smoke.git(HERE, "rev-parse", "HEAD"), a.post, 1))
     a.posted_sha = None   # each member hears its own result from here on
     for n in bad:
         tell(by[n], "failure", "FAIL, found in group %s and fails on develop%s with this PR alone: %s" % (spec["name"], " + " + on if on else "", what), a.post)
@@ -831,6 +832,7 @@ def main(argv=None) -> int:
     c.add_argument("--share", metavar="PATH", action="append", default=[], help="a file that several members may change, by its full path; once per file")
     c.add_argument("--hosted-red-ok", metavar="PR=REASON", action="append", default=[], help="take this PR although a hosted suite is red at its head; once per PR. "
                    "The reason is kept in the group's file")
+    c.add_argument("--subject", help="what the members have in common, kept in the group's file: layout and paint, network and privacy, app and window, HTML and script, SG engine")
     c.add_argument("--queue", action="store_true", help="queue the check (else only say who would be in)")
     c.add_argument("--post", action="store_true", help="post the statuses; without it a green group goes to groups/trial/")
     b = sub.add_parser("back")
