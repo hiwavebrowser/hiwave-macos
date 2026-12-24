@@ -283,16 +283,19 @@ class Poll(unittest.TestCase):
                 for said in ("queued on aftermath in group g1: #11 #13", "g1, 2 members: running: build and suites", "queued on aftermath"):
                     self.assertEqual(poll(said), [], (job, said, ran_before))
                 (q / job).unlink()
+        # a reboot leaves the job in running/ with a dead pid: the lane runner queues it again, so it is not gone yet
+        left = [q / "lanes/running/smk-g1-aaaaaaaa.cmd", q / "lanes/running/smk-g1-aaaaaaaa.pid"]
+        left[0].write_text("")
+        left[1].write_text("1 %d\n" % dead.pid)
+        own.write_text("x")
+        self.assertEqual((poll("g1, 2 members: running: build and suites"), own.exists()), ([], True))
+        for f in left:
+            f.unlink()
         # the job is gone: the member's own check goes back to the queue, or the head says that it has none
-        for running in (False, True):
-            if running:   # a reboot leaves the job in running/ with a dead pid
-                (q / "lanes/running/smk-g1-aaaaaaaa.cmd").write_text("")
-                (q / "lanes/running/smk-g1-aaaaaaaa.pid").write_text("1 %d\n" % dead.pid)
-            own.write_text("x")
-            self.assertEqual(poll("g1, 2 members: running: build and suites"), [(A, "pending", "own check queued again; the job of g1 is gone")])
-            self.assertEqual((own.exists(), own.with_suffix("").exists()), (False, True))
-            own.with_suffix("").unlink()
-            self.assertEqual(poll("queued on aftermath in group g1: #11 #13"), [(A, "error", "not checked, queue it by itself: the job of g1 is gone")])
+        self.assertEqual(poll("g1, 2 members: running: build and suites"), [(A, "pending", "own check queued again; the job of g1 is gone")])
+        self.assertEqual((own.exists(), own.with_suffix("").exists()), (False, True))
+        own.with_suffix("").unlink()
+        self.assertEqual(poll("queued on aftermath in group g1: #11 #13"), [(A, "error", "not checked, queue it by itself: the job of g1 is gone")])
         self.assertEqual([(state, desc[:14]) for _, state, desc in poll("queued on aftermath")], [("error", "smoke job lost")])   # its own check, as before
 
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
