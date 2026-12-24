@@ -1337,6 +1337,16 @@ mod tests {
         delay: Duration,
         handler: impl Fn(&Seen) -> Vec<u8> + Send + Sync + 'static,
     ) -> Server {
+        serve_held(delay, None, handler).await
+    }
+
+    /// [`serve_with`], where each answer also takes a permit of `gate` first: with none, it is held until
+    /// the test adds one.
+    async fn serve_held(
+        delay: Duration,
+        gate: Option<Arc<tokio::sync::Semaphore>>,
+        handler: impl Fn(&Seen) -> Vec<u8> + Send + Sync + 'static,
+    ) -> Server {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         let hits = Arc::new(AtomicUsize::new(0));
@@ -1350,6 +1360,7 @@ mod tests {
             while let Ok((mut s, _)) = l.accept().await {
                 h.fetch_add(1, Ordering::SeqCst);
                 let (sn, pk, live, handler, cl) = (sn.clone(), pk.clone(), live.clone(), handler.clone(), cl.clone());
+                let gate = gate.clone();
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -1387,9 +1398,15 @@ mod tests {
                     sn.lock().unwrap().push(seen_req.clone());
                     let now = live.fetch_add(1, Ordering::SeqCst) + 1;
                     pk.fetch_max(now, Ordering::SeqCst);
-                    if !delay.is_zero() {
+                    if !delay.is_zero() || gate.is_some() {
+                        let hold = async {
+                            tokio::time::sleep(delay).await;
+                            if let Some(gate) = &gate {
+                                gate.acquire().await.unwrap().forget();
+                            }
+                        };
                         tokio::select! {
-                            _ = tokio::time::sleep(delay) => {}
+                            _ = hold => {}
                             n = s.read(&mut chunk) => {
                                 if matches!(n, Ok(0) | Err(_)) {
                                     live.fetch_sub(1, Ordering::SeqCst);
@@ -2056,7 +2073,12 @@ mod tests {
     /// long it waited, and says it is still waiting until it has a slot.
     #[tokio::test]
     async fn a_request_queued_behind_the_cap_reports_its_wait() {
-        let s = serve_with(Duration::from_millis(300), |_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok")).await;
+        // The server holds the first answer until the second request has waited behind it.
+        let answers = Arc::new(tokio::sync::Semaphore::new(0));
+        let s = serve_held(Duration::ZERO, Some(answers.clone()), |_| {
+            resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok")
+        })
+        .await;
         let limits = FetchLimits { max_in_flight_per_origin: 1, ..FetchLimits::default() };
         let p = Arc::new(allow_ports(
             FetchPolicy::with_limits(Url::parse("http://page.test/").unwrap(), None, limits),
@@ -2065,23 +2087,32 @@ mod tests {
         let l = Arc::new(loader());
         let (first, second) = (SlotWait::new(), SlotWait::new());
         assert_eq!(first.waited(), None, "not started");
+        let asked = Instant::now();
         let a = {
             let (p, l, url, w) = (p.clone(), l.clone(), s.url("/a"), first.clone());
             tokio::spawn(async move { p.execute_waited(&l, ScriptRequest::get(url), Some(&w)).await })
         };
-        wait_until(|| s.seen().len() == 1).await;
+        until("the first request reaches the server", || s.seen().len() == 1).await;
+        let reached = asked.elapsed();
         let b = {
             let (p, l, url, w) = (p.clone(), l.clone(), s.url("/b"), second.clone());
             tokio::spawn(async move { p.execute_waited(&l, ScriptRequest::get(url), Some(&w)).await })
         };
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(second.is_waiting(), "the second request should be queued behind the first");
+        until("the second request is queued behind the first", || second.is_waiting()).await;
+        let queued = Instant::now();
         assert!(!first.is_waiting());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(second.is_waiting(), "the second request got a slot the first still has");
+        assert_eq!(s.seen().len(), 1, "the second request went out while the first was held");
+        let held = queued.elapsed();
+        answers.add_permits(2);
         a.await.unwrap().expect("first");
         b.await.unwrap().expect("second");
         assert!(!second.is_waiting());
-        assert!(first.waited().unwrap() < Duration::from_millis(100), "{:?}", first.waited());
-        assert!(second.waited().unwrap() >= Duration::from_millis(150), "{:?}", second.waited());
+        // The first had its slot before the server saw it: the time its answer took is not a wait. The
+        // second waited at least as long as the test held it.
+        assert!(first.waited().unwrap() <= reached, "{:?}, the server saw it after {reached:?}", first.waited());
+        assert!(second.waited().unwrap() >= held, "{:?}, held for {held:?}", second.waited());
     }
 
     // ---- T8 slot ticket: the origin queue place is taken in `reserve` -------
@@ -2331,6 +2362,15 @@ mod tests {
     }
 
     // ---- cancellation (Z2-C5): navigating away must close the sockets ---------
+
+    /// Until `f` holds; a minute is a failure of `what`, not a slow machine.
+    async fn until(what: &str, mut f: impl FnMut() -> bool) {
+        let began = Instant::now();
+        while !f() {
+            assert!(began.elapsed() < Duration::from_secs(60), "never: {what}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
 
     async fn wait_until(mut f: impl FnMut() -> bool) {
         for _ in 0..300 {
