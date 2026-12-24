@@ -105,19 +105,21 @@ fn a_module_script_that_stops_leaves_the_document_alone() {
 fn an_image_added_after_the_stop_is_fetched() {
     let page = "<p id=r>A16</p><script>window.stop(); setTimeout(function(){var i=new Image(); \
 i.src='/after.png'; document.body.appendChild(i);}, 50);</script>";
-    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 }).expect("view");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(view, url)).expect("load_url");
-    // The timer and the image it adds may come after the load returns: give the live loop turns.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while server.served("/after.png").is_empty() && std::time::Instant::now() < deadline {
-        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(50)).await });
-        let _ = engine.execute_script(view, "0");
+    for config in crate::as_the_app_tests::both() {
+        let server = serve_routes(vec![("/", "text/html", page.to_string())]);
+        let mut engine = Engine::new(config).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 }).expect("view");
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        crate::as_the_app_tests::load(&mut engine, view, url);
+        // The timer and the image it adds may come after the load returns: give the live loop turns.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.served("/after.png").is_empty() && std::time::Instant::now() < deadline {
+            rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(50)).await });
+            let _ = engine.execute_script(view, "0");
+        }
+        assert!(!server.served("/after.png").is_empty(), "Chrome 148 fetches an image added after stop()");
     }
-    assert!(!server.served("/after.png").is_empty(), "Chrome 148 fetches an image added after stop()");
 }
 
 /// Chrome 148: the same for a `defer` script, which runs after the parser has finished.
@@ -201,12 +203,16 @@ x.onabort=function(){r.textContent+=' X-abort'}; x.send();</script>";
 }
 
 fn run_served(routes: Vec<(&'static str, &'static str, String)>, wait_for: &str) -> (String, Vec<String>) {
+    run_served_with(EngineConfig::default(), routes, wait_for)
+}
+
+fn run_served_with(config: EngineConfig, routes: Vec<(&'static str, &'static str, String)>, wait_for: &str) -> (String, Vec<String>) {
     let server = serve_routes(routes);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(config).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 }).expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    crate::as_the_app_tests::load(&mut engine, view, url);
     // What a timer starts may come after the load returns: give the live loop turns.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
     // `wait_for`: paths, comma separated; all of them have to have been served (or the 4 s are up).
@@ -234,8 +240,10 @@ fn an_image_started_after_stop_in_the_same_script_is_fetched() {
 fn a_later_image_with_the_url_of_one_let_go_is_fetched() {
     let page = "<p id=r>C18</p><script>var a=new Image(); a.src='/dup.png'; document.body.appendChild(a);</script>\
 <script>window.stop(); setTimeout(function(){var b=new Image(); b.src='/dup.png'; document.body.appendChild(b);},50);</script>";
-    let (_, served) = run_served(vec![("/", "text/html", page.to_string())], "/dup.png");
-    assert_eq!(served.iter().filter(|p| *p == "/dup.png").count(), 1, "{served:?}");
+    for config in crate::as_the_app_tests::both() {
+        let (_, served) = run_served_with(config, vec![("/", "text/html", page.to_string())], "/dup.png");
+        assert_eq!(served.iter().filter(|p| *p == "/dup.png").count(), 1, "{served:?}");
+    }
 }
 
 const LIFECYCLE_PAGE_HEAD: &str = "<p id=r>C</p><script>var r=document.getElementById('r'); \

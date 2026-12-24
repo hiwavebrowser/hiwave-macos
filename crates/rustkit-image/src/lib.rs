@@ -27,6 +27,8 @@ pub mod loader;
 
 pub use cache::*;
 pub use decode::*;
+/// Whether this system decodes AVIF (macOS 13 and later): `Accept`, `<source type>` and the decoder agree.
+pub use rustkit_codecs::avif_decoded;
 pub use decode_pool::{DecodeNav, DecodePool, DecodeStats};
 pub use loader::*;
 
@@ -749,7 +751,7 @@ fn rgba_bytes(width: u32, height: u32, max_pixels: u64) -> ImageResult<usize> {
     usize::try_from(pixels * 4).map_err(|_| ImageError::TooLarge { width, height })
 }
 
-/// Decode `bytes` (PNG, JPEG, GIF, WebP, BMP, ICO), refusing anything over
+/// Decode `bytes` (PNG, JPEG, GIF, WebP, AVIF where the system decodes it), refusing anything over
 /// `max_pixels`. Runs on any thread.
 pub fn decode_pixels(bytes: &[u8], max_pixels: u64) -> ImageResult<DecodedPixels> {
     // Guess format from bytes
@@ -766,6 +768,14 @@ pub fn decode_pixels(bytes: &[u8], max_pixels: u64) -> ImageResult<DecodedPixels
     // Handle animated GIFs specially
     if format == ImageFormat::Gif {
         return decode_gif(bytes, max_pixels);
+    }
+
+    // AVIF: its size (from the properties) passed the check above; the decoder checks the same
+    // limit again before its buffer is made. A sequence gives its first frame.
+    if format == ImageFormat::Avif {
+        let img = rustkit_codecs::decode_avif(bytes, max_pixels).map_err(|e| ImageError::DecodeError(e.to_string()))?;
+        let (width, height) = (img.width(), img.height());
+        return Ok(DecodedPixels { width, height, data: ImageData::Static(img), content_type: None });
     }
 
     // Decode static image
@@ -1192,6 +1202,19 @@ mod tests {
             let url = Url::parse(&format!("data:image/svg+xml,<svg {size}><rect width='9' height='9' fill='red'/></svg>")).unwrap();
             assert!(matches!(manager.decode_data_url(&url), Err(ImageError::TooLarge { .. })), "{size}");
         }
+    }
+
+    /// AVIF goes through the same size check, from its properties, before anything is decoded:
+    /// a 16x2000 picture at exactly its pixel count decodes, one pixel less refuses it.
+    #[test]
+    fn an_avif_meets_the_same_size_limit() {
+        if !rustkit_codecs::avif_decoded() {
+            return; // not decoded here (off macOS, or before macOS 13)
+        }
+        let tall = include_bytes!("../../rustkit-codecs/tests/fixtures/avif/tall.avif");
+        let got = decode_pixels(tall, 16 * 2000).expect("at the limit");
+        assert_eq!((got.width, got.height), (16, 2000));
+        assert!(matches!(decode_pixels(tall, 16 * 2000 - 1), Err(ImageError::TooLarge { width: 16, height: 2000 })));
     }
 
     #[test]
