@@ -68,6 +68,10 @@ class Choice(unittest.TestCase):
         self.assertIn("indexeddb_profile", names)
         self.assertFalse([n for n in names if n.startswith("macos_")])
 
+    def test_only_one_test_program_of_css_census_is_left_out(self):
+        there = {f.stem for f in (ROOT / "trench/devtools/tools/css_census/tests").glob("*.rs")} - {"node_tools"}
+        self.assertEqual(set(re.findall(r"--test (\S+)", ps.rs.ARGS["css-census"])), there)
+
 
 def review(line, who="COLLABORATOR", state="COMMENTED", kind="User"):
     return {"body": line + "\nmore", "author_association": who, "state": state, "user": {"type": kind}}
@@ -100,7 +104,7 @@ class Asked(unittest.TestCase):
     def choose(self, checks, attempt="1", repo=ps.rs.REPO):
         out = tempfile.NamedTemporaryFile("r", suffix=".out")
         env = {"HEAD_REPO": repo, "HEAD_SHA": HEAD, "PR": "1", "GITHUB_RUN_ATTEMPT": attempt, "TREE": "/t", "BASE_SHA": OLD, "GITHUB_OUTPUT": out.name}
-        plan = {"linux": [], "mac": [], "edited": [], "later": [], "part": [], "testless": [], "window": []}
+        plan = {"linux": [], "mac": [], "edited": [], "later": [], "part": [], "testless": [], "window": [], "node": False}
         with mock.patch.dict(ps.os.environ, env), mock.patch.object(ps, "read_plan", return_value=plan), mock.patch.object(
                 ps, "pages", side_effect=lambda p: checks if "check-runs" in p else [review("R2 PASS @ " + HEAD)]), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -118,7 +122,7 @@ class Asked(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
-    PLAN = {"edited": ["rustkit-css"], "later": ["hiwave-app"], "part": [], "testless": [], "window": []}
+    PLAN = {"edited": ["rustkit-css"], "later": ["hiwave-app"], "part": [], "testless": [], "window": [], "node": False}
 
     def verdict(self, logs, crates_=("rustkit-css",), **plan):
         jobs = ps.rs.plan([c + "@linux" for c in crates_])["linux"]

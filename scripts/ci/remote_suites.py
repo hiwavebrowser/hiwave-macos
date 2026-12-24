@@ -31,7 +31,9 @@ REPO = "hiwavebrowser/hiwave-macos"
 WORKFLOW = "remote-suites.yml"
 # The gate's arguments for crates whose plain `cargo test -p` is not the suite (scripts/gate/stages.py).
 ARGS = {"rustkit-engine": "--features headless --lib", "hiwave-app": "--features rustkit",
-        "rustkit-flight": "--features enabled"}
+        "rustkit-flight": "--features enabled",
+        # Not its node_tools test: that starts Playwright's Chromium, which hosted machines do not have, and never ends.
+        "css-census": "--lib --bins --test generator"}
 MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustkit-viewhost", "rustkit-compositor",
        "rustkit-media", "parity-capture"}
 # Tests ubuntu cannot judge; the file says why. Reported apart and not counted. Tests under cfg(macos) do not exist

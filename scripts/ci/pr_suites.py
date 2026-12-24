@@ -71,6 +71,7 @@ def select(p, tested, engine):
         linux += rs.plan(["rustkit-engine@linux"])["linux"]
     return {"linux": linux, "mac": rs.plan([c + "@mac" for c in mac])["mac"], "edited": sorted(edited),
             "later": sorted((run & MAC_ONLY) - edited), "part": sorted((run & MAC_PART) - edited), "testless": sorted((crates & edited) - tested),
+            "node": "css-census" in run,
             "window": sorted(edited & {"rustkit-engine", "rustkit-viewhost"})}
 
 
@@ -126,6 +127,8 @@ def verdict(folder, plan, linux, mac, run, head):
         more.append("Only in the full check of develop: the suites of %s (macOS, not changed here)." % ", ".join(plan["later"]))
     if plan["part"]:
         more.append("Only in the full check of develop: the macOS-only tests of %s (not changed here)." % ", ".join(plan["part"]))
+    if plan["node"]:
+        more.append("Only in the full check of develop: css-census's node_tools test (needs Playwright's Chromium).")
     if plan["window"]:
         more.append("Only in the full check of develop: the window tests of %s." % ", ".join(plan["window"]))
     if not linux and not mac:
