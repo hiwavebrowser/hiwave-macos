@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
+mod autofocus;
 pub mod slot_changes;
 mod svg_names;
 pub mod xml;
@@ -50,10 +51,9 @@ thread_local! {
     /// nodes are all made on its engine thread; an attribute write makes a new node too). Until
     /// one is, an insertion skips the walk for one.
     static META_REFERRER_SEEN: Cell<bool> = const { Cell::new(false) };
-    /// Whether an element with `autofocus` was made on this thread, as `META_REFERRER_SEEN`.
+    /// Whether an element with `autofocus` was made on this thread, as `META_REFERRER_SEEN`. From then on each subtree
+    /// that goes into a document is looked through, once per insertion.
     static AUTOFOCUS_SEEN: Cell<bool> = const { Cell::new(false) };
-    /// Each document's autofocus candidates (HTML 6.6.7): its root, and the element inserted into its tree.
-    static AUTOFOCUS: RefCell<Vec<(Weak<Node>, NodeId)>> = const { RefCell::new(Vec::new()) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Counts the changes that can move a form control (`form_generation`).
@@ -674,19 +674,13 @@ impl Node {
         let mut pending = vec![inserted.clone()];
         while let Some(node) = pending.pop() {
             if has_autofocus(&node.node_type) {
-                found.push((Rc::downgrade(&root), node.id));
+                found.push(node.id);
             }
             pending.extend(node.children.borrow().iter().rev().cloned());
             pending.extend(node.shadow_root());
         }
         if !found.is_empty() {
-            AUTOFOCUS.with(|all| {
-                let mut all = all.borrow_mut();
-                all.retain(|(r, id)| {
-                    r.strong_count() > 0 && !found.iter().any(|(_, f)| f == id && Weak::as_ptr(r) == Rc::as_ptr(&root))
-                });
-                all.extend(found);
-            });
+            autofocus::note(&root, found);
         }
     }
 
@@ -1708,17 +1702,7 @@ impl Document {
 
     /// The elements with `autofocus` inserted into this document since the last call, in the order they were.
     pub fn take_autofocus_candidates(&self) -> Vec<NodeId> {
-        AUTOFOCUS.with(|all| {
-            let mut mine = Vec::new();
-            all.borrow_mut().retain(|(root, id)| {
-                let ours = Weak::as_ptr(root) == Rc::as_ptr(&self.root);
-                if ours {
-                    mine.push(*id);
-                }
-                !ours && root.strong_count() > 0
-            });
-            mine
-        })
+        autofocus::take(&self.root)
     }
 
     /// Get node by ID: `None` for an id whose node was freed (DOM-NODE-TABLE).
@@ -2468,8 +2452,6 @@ mod form_encoding_tests;
 mod form_generation_tests;
 #[cfg(test)]
 mod meta_referrer_tests;
-#[cfg(test)]
-mod autofocus_tests;
 #[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! it, in the order they did. What Chrome 148 does with them: `docs/diagnostics/2026-12-23/autofocus_cft148.json`.
 
 use super::*;
+use crate::*;
 
 fn page(body: &str) -> Document {
     Document::parse_html(&format!("<html><body>{body}</body></html>")).unwrap()
@@ -71,4 +72,41 @@ fn each_document_has_its_own() {
     let (one, two) = (page("<input id=a autofocus>"), page("<input id=b autofocus>"));
     assert_eq!(taken(&two), ["b"]);
     assert_eq!(taken(&one), ["a"]);
+}
+
+fn steps(run: impl FnOnce()) -> usize {
+    let before = STEPS.with(|s| s.get());
+    run();
+    STEPS.with(|s| s.get()) - before
+}
+
+#[test]
+fn many_fields_are_looked_at_once_each() {
+    let doc = page("<p id=p></p>");
+    let p = doc.get_element_by_id("p").unwrap();
+    let work = steps(|| {
+        for i in 0..20_000 {
+            p.append_child(field(&doc, &format!("f{i}")));
+        }
+        let got = taken(&doc);
+        assert_eq!((got.len(), got[0].as_str()), (MOST, "f0"));
+    });
+    assert!(work <= 2 * 20_000, "{work}");
+    // Room again.
+    p.append_child(field(&doc, "z"));
+    assert_eq!(taken(&doc), ["z"]);
+}
+
+/// Documents nobody shows are never asked: they cost the shown one nothing, and go once freed.
+#[test]
+fn many_documents_are_looked_at_about_once_each() {
+    let shown = page("<input id=a autofocus>");
+    let mut kept = Vec::new();
+    let work = steps(|| kept.extend((0..2_000).map(|_| page("<input id=b autofocus>"))));
+    assert!(work <= 4 * 2_000, "{work}");
+    assert_eq!(steps(|| assert_eq!(taken(&shown), ["a"])), 1);
+    drop(kept);
+    let work = steps(|| (0..5_000).for_each(|_| drop(page("<input id=b autofocus>"))));
+    assert!(work <= 4 * 5_000, "{work}");
+    assert!(CANDIDATES.with(|all| all.borrow().documents.len()) < 100);
 }

@@ -162,6 +162,7 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | events and input | Only input, textarea and select take the engine's focus; links, buttons and tabindex elements get no focus ring and no keys. | #517 | Engine focus for links, buttons and tabindex elements | yes |
 | events and input | Focus events are not isTrusted and relatedTarget on a click-away blur is null. | #517 | Trusted focus events with relatedTarget | yes |
 | events and input | :focus in matches/querySelector is unchanged, and `autofocus` in a frame is not followed. | #517 | Implement :focus matching; ask frames for `autofocus` | yes |
+| events and input | A document keeps at most 1,000 `autofocus` elements until one can take the focus; later ones are not asked. | #2334 | Raise the cap. | yes |
 | events and input | A window losing or gaining keyboard focus does not blur or focus the page. | #517 | Forward window focus changes to the page | yes |
 | events and input | unhandledrejection and rejectionhandled are never fired, and form submits do not dispatch SubmitEvent. | #518 | Dispatch rejection events and use SubmitEvent for submit. | yes |
 | events and input | :checked on a compound left of a descendant or child combinator is not decided and stays permissive. | #520 | Ancestor state in the selector matcher. | yes |

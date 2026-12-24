@@ -96,6 +96,8 @@ class Cases(agree.Agree):
     def find_reload_key(self): self.key(3, 'cmd'); self.type('w'); self.key(15, 'cmd'); time.sleep(1); self.probe()
     def find_back(self): self.go('new'); self.key(3, 'cmd'); self.type('w'); self.button('Back'); self.probe()
     def settings_while_loading(self): self.go('auto', 3500, .3); self.key(43, 'cmd'); time.sleep(4); self.probe()
+    def new_tab_back(self): self.key(17, 'cmd'); time.sleep(1); self.go('new'); self.key(33, 'cmd'); time.sleep(1.5); self.halves(lambda: None)
+    def new_tab_reload(self): self.key(17, 'cmd'); time.sleep(1); self.key(15, 'cmd'); time.sleep(1.5); self.halves(lambda: None)
 
     def restart_next_tab(self): self.restart(); self.next_tab(); time.sleep(3); self.shows('Ctrl+Tab')
     def restart_key(self): self.restart(); self.probe()
