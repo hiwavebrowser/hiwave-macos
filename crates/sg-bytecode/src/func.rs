@@ -52,6 +52,9 @@ pub struct Flags {
     /// Reads `new.target`, itself or in an arrow function inside it: the frame starts with it (or `undefined` for a
     /// call) in the register after the parameters and the arguments object.
     pub new_target: bool,
+    /// The last parameter is a rest parameter: the frame starts with an array of the arguments from its position
+    /// on in its register.
+    pub rest: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
