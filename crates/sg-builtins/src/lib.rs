@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod array;
+pub mod bigint;
 mod boolean;
 mod error;
 mod function;
