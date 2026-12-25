@@ -5,6 +5,7 @@
 //! they throw is worded as Chrome words it.
 use crate::iterator::{not_iterable, Iteration};
 use crate::message::{complain, complain_after, key_text, nearest_in, refuse, register, shown, wrong_value};
+use crate::string::text::MAX_LENGTH as LONGEST_STRING;
 use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 
@@ -764,8 +765,7 @@ fn join_all<'s, S: Store>(
         if !scope.is_nullish(value) {
             text.extend(text_of(&scope, value)?);
         }
-        // The longest string there can be: past it the result could not be made.
-        if text.len() > (1 << 29) {
+        if text.len() > LONGEST_STRING {
             return Err(cx.range_error("Invalid string length"));
         }
     }
