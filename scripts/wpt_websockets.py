@@ -3,7 +3,10 @@
 
   wpt_websockets.py --root <WPT checkout> --host <parity-capture> --output rk.jsonl
   PARITY_CHROME_PATH=... wpt_websockets.py --root <WPT checkout> --chrome --output chrome.jsonl
-  wpt_websockets.py --summary chrome.jsonl rk.jsonl
+  wpt_websockets.py --summary chrome.jsonl rk.jsonl [--known known.json]
+
+--summary exits 1 when a subtest the reference passes does not pass and known.json has no reason for it:
+{"websockets/page.html": {"reason": "...", "subtests": ["name", ...]}}, all of the page's without "subtests".
 
 The checkout needs websockets/, resources/, common/, tools/third_party/pywebsocket3/ and tools/third_party/six/ at the pin in
 trench/wpt/MANIFEST.json. Not run: wss: and h2 variants (they need a certificate), https and worker pages,
@@ -139,18 +142,34 @@ def read(path):
     return {r["test"]: r for r in map(json.loads, Path(path).read_text(encoding="utf-8").splitlines())}
 
 
-def summary(reference, result):
-    """Counts, and every subtest the reference passes and the result does not."""
+def summary(reference, result, known=None):
+    """Counts, and every subtest the reference passes and the result does not. 1 when `known` has no reason for one of them."""
     want, got = read(reference), read(result)
+    known = json.loads(Path(known).read_text(encoding="utf-8")) if known else {}
+    for page, entry in known.items():
+        if not entry.get("reason"):
+            raise SystemExit(f"{page}: no reason given")
     count = lambda rows: Counter(t["status"] for r in rows.values() for t in r["subtests"])
     for name, rows in ((reference, want), (result, got)):
         print(f"{name}: {len(rows)} pages {dict(Counter(r['status'] for r in rows.values()))}, subtests {dict(count(rows))}")
+    unexplained = compared = 0
     for page, row in want.items():
         other = got.get(page, {"status": "ABSENT", "subtests": []})
         passed = {t["name"] for t in other["subtests"] if t["status"] == "PASS"}
         lost = [t["name"] for t in row["subtests"] if t["status"] == "PASS" and t["name"] not in passed]
-        if lost:
-            print(f"  {page} [{other['status']}]: {len(lost)} lost: {'; '.join(lost)[:300]}")
+        compared += sum(t["status"] == "PASS" for t in row["subtests"])
+        entry = known.get(page, {"subtests": []})
+        explained = [name for name in lost if name in entry.get("subtests", lost)]
+        new = [name for name in lost if name not in explained]
+        unexplained += len(new)
+        if new:
+            print(f"  {page} [{other['status']}]: {len(new)} lost: {'; '.join(new)[:300]}")
+        if explained:
+            print(f"  {page} [{other['status']}]: {len(explained)} known: {entry['reason']}")
+        elif page in known:
+            print(f"  {page}: nothing lost, its entry can go")
+    print(f"{unexplained} of {compared} lost without a reason")
+    return 1 if unexplained or not compared else 0
 
 
 def main():
@@ -162,13 +181,14 @@ def main():
     parser.add_argument("--only", help="pages whose path contains this")
     parser.add_argument("--timeout", type=int, default=15)
     parser.add_argument("--summary", nargs=2, metavar=("REFERENCE", "RESULT"))
+    parser.add_argument("--known", type=Path, help="with --summary: the losses that have a reason")
     args = parser.parse_args()
     if args.summary:
-        return summary(*args.summary)
+        return summary(*args.summary, args.known)
     if not args.root or not args.output or bool(args.host) == args.chrome:
         parser.error("--root, --output and one of --host and --chrome")
     run(args)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
