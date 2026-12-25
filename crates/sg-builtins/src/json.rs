@@ -361,6 +361,8 @@ impl<S: Store> Reader<'_, '_, '_, S> {
                 }
                 return Ok(value);
             }
+            // V8 has a message for its place only up to U+00FF.
+            _ if unit > 0xFF => return Err(self.unexpected()),
             _ => return Err(self.fault(fault::ESCAPE)),
         };
         self.at += 1;
@@ -665,7 +667,7 @@ fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value: Local, rep
     let list = if !call && cx.is_array(replacer) { Some(property_list(cx, replacer)?) } else { None };
     let gap = gap(cx, space)?;
     let to_json = cx.key("toJSON")?;
-    if FAST && !call && list.is_none() && gap.is_empty() {
+    if FAST && !call && list.is_none() && gap.is_none() {
         match plain(&Reading::new(cx), cx.peek(value), to_json) {
             Ok(Some(text)) => return cx.string_units(&text),
             Ok(None) => return Ok(cx.undefined()),
@@ -705,20 +707,21 @@ fn property_list<S: Store>(cx: &Scope<'_, S>, list: Local) -> Result<Rc<[Key]>, 
     Ok(keys.into())
 }
 
-/// The indent one level adds.
-fn gap<S: Store>(outer: &Scope<'_, S>, space: Local) -> Result<Vec<u16>, Halt> {
+/// The indent one level adds, or `None` for a text on one line. In V8 a number between 0 and 1 is an indent of
+/// nothing, and the lines break.
+fn gap<S: Store>(outer: &Scope<'_, S>, space: Local) -> Result<Option<Vec<u16>>, Halt> {
     let cx = outer.child();
     let number = wraps(&cx, space, Class::Number) || matches!(cx.kind(space), Kind::Int32 | Kind::Double);
     if number {
-        let n = cx.to_integer(space)?.clamp(0.0, 10.0);
-        return Ok(vec![u16::from(b' '); n as usize]);
+        let n = cx.to_number(space)?;
+        return Ok((n > 0.0).then(|| vec![u16::from(b' '); n.min(10.0) as usize]));
     }
     if cx.is_string(space) || wraps(&cx, space, Class::String) {
         let mut units = cx.to_units(space)?;
         units.truncate(10);
-        return Ok(units);
+        return Ok(Some(units).filter(|units| !units.is_empty()));
     }
-    Ok(Vec::new())
+    Ok(None)
 }
 
 /// Writes `units` as a JSON string. A surrogate without its other half is written as an escape. `charge` takes the
@@ -806,7 +809,7 @@ struct Writer<'a, 'v, S: Store> {
     open: Local<'a>,
     replacer: Option<Local<'a>>,
     list: Option<Rc<[Key]>>,
-    gap: Vec<u16>,
+    gap: Option<Vec<u16>>,
     to_json: Key,
     /// The containers under way, and whether anything was written into each.
     levels: Vec<(Level, bool)>,
@@ -847,10 +850,10 @@ impl<S: Store> Writer<'_, '_, S> {
 
     /// A new line at the depth of what is open, when there is an indent.
     fn line(&mut self) {
-        if !self.gap.is_empty() {
+        if let Some(gap) = &self.gap {
             self.out.push(10);
             for _ in 0..self.levels.len() {
-                self.out.extend_from_slice(&self.gap);
+                self.out.extend_from_slice(gap);
             }
         }
     }
@@ -865,10 +868,10 @@ impl<S: Store> Writer<'_, '_, S> {
         self.line();
         if !array {
             write_key(&mut self.out, self.cx.store(), key, |n| self.cx.charge(n))?;
-            push(&mut self.out, if self.gap.is_empty() { ":" } else { ": " });
+            push(&mut self.out, if self.gap.is_none() { ":" } else { ": " });
         }
         // An indent is written again on every line.
-        self.cx.charge((self.levels.len() * self.gap.len() / UNITS_PER_CHARGE) as u32)
+        self.cx.charge((self.levels.len() * self.gap.as_ref().map_or(0, Vec::len) / UNITS_PER_CHARGE) as u32)
     }
 
     /// Writes the property `key` of the holder, or opens it when it is a container. `false` when its value has no
@@ -1541,7 +1544,8 @@ mod tests {
             let holes = cx.array().unwrap();
             cx.define(holes, Key::Index(3), one, Attrs::DATA).unwrap();
             let numbers = [cx.number(-0.0), cx.number(f64::NAN), cx.number(0.1), cx.int(i32::MIN)];
-            let list = cx.array_of(&[&[function, symbol, cx.undefined(), cx.null(), text], &numbers[..]].concat()).unwrap();
+            let others = [function, symbol, cx.undefined(), cx.null(), text];
+            let list = cx.array_of(&[numbers.as_slice(), others.as_slice()].concat()).unwrap();
             let named = cx.array_of(&[one]).unwrap();
             own(named, "name", one, Attrs::DATA);
             let by_symbol = with("x", one, Attrs::DATA);
