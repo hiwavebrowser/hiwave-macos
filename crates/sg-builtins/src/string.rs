@@ -906,14 +906,69 @@ fn digits_in_order(a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
     Some(order)
 }
 
+/// The ASCII characters that count, in the order of Chrome's English collation. A letter stands for both its cases.
+const ENGLISH: &[u8] = b"\t\n\x0B\x0C\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
+
+/// Each ASCII character's place in [`ENGLISH`], from 1. The other control characters count for nothing and have none.
+const PLACES: [u8; 128] = {
+    let mut places = [0; 128];
+    let mut i = 0;
+    while i < ENGLISH.len() {
+        places[ENGLISH[i] as usize] = i as u8 + 1;
+        places[ENGLISH[i].to_ascii_uppercase() as usize] = i as u8 + 1;
+        i += 1;
+    }
+    places
+};
+
+/// The order of two texts in English when both are made of [`ENGLISH`]: the first place that differs decides, then the
+/// length, then the first letter that differs in its case, where the small one comes first.
+fn english_order(a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
+    let place = |unit: u16| PLACES.get(usize::from(unit)).copied().unwrap_or(0);
+    if !a.all(|unit| place(unit) != 0) || !b.all(|unit| place(unit) != 0) {
+        return None;
+    }
+    let mut case = std::cmp::Ordering::Equal;
+    for i in 0..a.len().min(b.len()) {
+        let (a, b) = (a.at(i), b.at(i));
+        if a != b {
+            let order = place(a).cmp(&place(b));
+            if order.is_ne() {
+                return Some(order);
+            }
+            case = case.then(b.cmp(&a));
+        }
+    }
+    Some(a.len().cmp(&b.len()).then(case))
+}
+
+/// The locales whose order was compared with Chrome's.
+const ENGLISH_LOCALES: [&str; 2] = ["en", "en-US"];
+
 fn locale_compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let text = this_string(cx, &args, "localeCompare")?;
     let other = cx.to_string(args.get(0))?;
-    if !cx.is_undefined(args.get(1)) || !cx.is_undefined(args.get(2)) {
+    let named = args.get(1);
+    let english = if cx.is_undefined(named) {
+        cx.locale().is_some_and(|locale| ENGLISH_LOCALES.contains(&locale))
+    } else {
+        cx.kind(named) == Kind::String && lend(cx, named, |l| ENGLISH_LOCALES.iter().any(|name| l.same(Lent::One(name.as_bytes()))))
+    };
+    if !cx.is_undefined(args.get(2)) || !(english || cx.is_undefined(named)) {
         return Err(Halt::Unsupported("String.prototype.localeCompare with a locale"));
     }
-    cx.charge(work(length(cx, text)))?;
-    let order = lend(cx, text, |a| lend(cx, other, |b| if a.same(b) { Some(std::cmp::Ordering::Equal) } else { digits_in_order(a, b) }));
+    cx.charge(work(length(cx, text)).saturating_add(work(length(cx, other))))?;
+    let order = lend(cx, text, |a| {
+        lend(cx, other, |b| {
+            if a.same(b) {
+                Some(std::cmp::Ordering::Equal)
+            } else if english {
+                english_order(a, b)
+            } else {
+                digits_in_order(a, b)
+            }
+        })
+    });
     order.map(|order| cx.int(order as i32)).ok_or(Halt::Unsupported("the order of two texts in a locale"))
 }
 

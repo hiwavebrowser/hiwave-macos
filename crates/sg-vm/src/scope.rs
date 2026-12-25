@@ -163,11 +163,11 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`, and the two
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FIRST_JOB`, and the two
     /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
     /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
-        let the_library_s = (intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+        let the_library_s = (intrinsic::ARRAY_VALUES..intrinsic::FIRST_JOB).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
         assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
@@ -826,6 +826,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Whole milliseconds since 1970 began in UTC, by the host's clock.
     pub fn now(&self) -> R<f64> {
         self.vm.around.now()
+    }
+
+    /// The host's locale, if it has one.
+    pub fn locale(&self) -> Option<&str> {
+        self.vm.around.host.as_ref()?.locale()
     }
 
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.

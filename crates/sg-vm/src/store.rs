@@ -274,6 +274,8 @@ classes! {
     WrappedIterator,
     /// Slot 0 is its bytes, see `Store::new_bytes`.
     ArrayBuffer,
+    /// Three slots, which `promise/state.rs` in sg-builtins describes.
+    Promise,
     /// The typed arrays: a class for each kind of element. Their slots are in [`crate::typed`].
     Uint8Array,
     Int8Array,
@@ -352,6 +354,7 @@ names! {
     INDEX = "index",
     INPUT = "input",
     JOIN = "join",
+    THEN = "then",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
