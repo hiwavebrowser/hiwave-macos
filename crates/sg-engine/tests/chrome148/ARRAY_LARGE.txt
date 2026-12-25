@@ -1,0 +1,235 @@
+==== sg-case d192ed7d1116d4ac
+['y', 'x', 9007199254740989, -1, 'x', 9007199254740989, true, true, 9007199254740990, -1]
+[-, 'w', -, 'x', 'y']
+[-, 'x', 'y']
+{length: 9007199254740991, 9007199254740990: 'f', 9007199254740989: 'f', 9007199254740987: 'w'}
+['y', {length: 9007199254740990, 9007199254740989: 'x', 9007199254740987: 'w'}]
+{length: 9007199254740991, 9007199254740990: 'y', 9007199254740989: 'x', 9007199254740987: 'x', 9007199254740988: 'y'}
+[['x'], {length: 9007199254740991, 9007199254740990: 'y', 9007199254740989: 'n', 9007199254740987: 'w'}]
+[['x', 'y'], {length: 9007199254740989, 9007199254740987: 'w'}]
+[[], {length: 9007199254740991, 9007199254740990: 'y', 9007199254740989: 'x', 9007199254740987: 'w'}]
+# ok
+==== sg-case 94834c176c397146
+'z'
+[4294967297, {length: 4294967297, 4294967295: 'a', 4294967296: 'b'}]
+['e', {length: 4294967295}]
+[4294967296, ['a', 'b', 'c'], 4294967294, ['a'], {4294967294: 'b', length: 4294967296, 4294967295: 'c'}]
+[9007199254740991, {length: 9007199254740991, 9007199254740989: 1, 9007199254740990: 2}]
+RangeError 4294967295 x y
+4294967295
+[4294967295, 'last', 'last', 4294967294]
+4294967295
+# ok
+==== sg-case ae390a0e3acda07e
+9007199254740991
+{length: 9007199254740991, 9007199254740990: 'last'}
+[undefined, 0, 2, 0, true, 1]
+# ok
+==== sg-case f1b87d7be8de0021
+at 0 undefined
+at 1 undefined
+at 2 'c'
+at 3 undefined
+at 4 undefined
+at 5 undefined
+at 6 'q'
+concat 0 [{}, 0]
+concat 1 [{}, 0]
+concat 2 [{0: 'c', 1: 'a', 2: 'b'}, 0]
+concat 3 [{}, 0]
+concat 4 [{}, 0]
+concat 5 [fn max, 0]
+concat 6 [{0: 'q', length: 2}, 0]
+includes 0 false
+includes 1 false
+includes 2 false
+includes 3 false
+includes 4 false
+includes 5 false
+includes 6 false
+indexOf 0 -1
+indexOf 1 -1
+indexOf 2 -1
+indexOf 3 -1
+indexOf 4 -1
+indexOf 5 -1
+indexOf 6 -1
+lastIndexOf 0 -1
+lastIndexOf 1 -1
+lastIndexOf 2 -1
+lastIndexOf 3 -1
+lastIndexOf 4 -1
+lastIndexOf 5 -1
+lastIndexOf 6 -1
+join 0 ''
+join 1 ''
+join 2 'c0a0b'
+join 3 ''
+join 4 ''
+join 5 '0'
+join 6 'q0'
+slice 0 []
+slice 1 []
+slice 2 ['c', 'a', 'b']
+slice 3 []
+slice 4 []
+slice 5 [-, -]
+slice 6 ['q', -]
+flat 0 []
+flat 1 []
+flat 2 ['c', 'a', 'b']
+flat 3 []
+flat 4 []
+flat 5 []
+flat 6 ['q']
+toReversed 0 []
+toReversed 1 []
+toReversed 2 ['b', 'a', 'c']
+toReversed 3 []
+toReversed 4 []
+toReversed 5 [undefined, undefined]
+toReversed 6 [undefined, 'q']
+toSorted 0 []
+toSorted 1 []
+toSorted 2 ['a', 'b', 'c']
+toSorted 3 []
+toSorted 4 []
+toSorted 5 [undefined, undefined]
+toSorted 6 ['q', undefined]
+toSpliced 0 []
+toSpliced 1 []
+toSpliced 2 []
+toSpliced 3 []
+toSpliced 4 []
+toSpliced 5 []
+toSpliced 6 []
+with 0 RangeError: Invalid index : 0
+with 1 RangeError: Invalid index : 0
+with 2 [undefined, 'a', 'b']
+with 3 RangeError: Invalid index : 0
+with 4 RangeError: Invalid index : 0
+with 5 [undefined, undefined]
+with 6 [undefined, undefined]
+fill 0 'object undefined'
+fill 1 'object undefined'
+fill 2 TypeError: Cannot assign to read only property '0' of object '[object String]'
+fill 3 'object undefined'
+fill 4 'object undefined'
+fill 5 'function'
+fill 6 'object 2'
+copyWithin 0 'object undefined'
+copyWithin 1 'object undefined'
+copyWithin 2 TypeError: Cannot assign to read only property '0' of object '[object String]'
+copyWithin 3 'object undefined'
+copyWithin 4 'object undefined'
+copyWithin 5 'function'
+copyWithin 6 'object 2'
+reverse 0 'object undefined'
+reverse 1 'object undefined'
+reverse 2 TypeError: Cannot assign to read only property '0' of object '[object String]'
+reverse 3 'object undefined'
+reverse 4 'object undefined'
+reverse 5 'function'
+reverse 6 'object 2'
+sort 0 'object undefined'
+sort 1 'object undefined'
+sort 2 TypeError: Cannot assign to read only property '0' of object '[object String]'
+sort 3 'object undefined'
+sort 4 'object undefined'
+sort 5 'function'
+sort 6 'object 2'
+push 0 1
+push 1 1
+push 2 TypeError: Cannot assign to read only property 'length' of object '[object String]'
+push 3 1
+push 4 1
+push 5 TypeError: Cannot assign to read only property 'length' of function 'function max() { [native code] }'
+push 6 3
+pop 0 undefined
+pop 1 undefined
+pop 2 TypeError: Cannot delete property '2' of [object String]
+pop 3 undefined
+pop 4 undefined
+pop 5 TypeError: Cannot assign to read only property 'length' of function 'function max() { [native code] }'
+pop 6 undefined
+shift 0 undefined
+shift 1 undefined
+shift 2 TypeError: Cannot assign to read only property '0' of object '[object String]'
+shift 3 undefined
+shift 4 undefined
+shift 5 TypeError: Cannot assign to read only property 'length' of function 'function max() { [native code] }'
+shift 6 'q'
+unshift 0 1
+unshift 1 1
+unshift 2 TypeError: Cannot assign to read only property '2' of object '[object String]'
+unshift 3 1
+unshift 4 1
+unshift 5 TypeError: Cannot assign to read only property 'length' of function 'function max() { [native code] }'
+unshift 6 3
+splice 0 []
+splice 1 []
+splice 2 TypeError: Cannot assign to read only property '0' of object '[object String]'
+splice 3 []
+splice 4 []
+splice 5 TypeError: Cannot assign to read only property 'length' of function 'function max() { [native code] }'
+splice 6 ['q']
+# ok
+==== sg-case c0899fb099444ac2
+0
+[2, 3] [2, 3, 4] 1-2-3 2 3 2 1 2 2 3
+2 2 2 3
+z 2 3
+2 2 3
+0 2 3
+1 2 2 1
+# ok
+==== sg-case 9a6bd245096cfd63
+forEach 0 [undefined, [''a',0,object,undefined,3', ''b',1,object,undefined,3']]
+forEach 1 [undefined, []]
+forEach 2 [undefined, [''b',1,object,undefined,3']]
+forEach 3 [undefined, []]
+filter 0 [['b'], [''a',0,object,undefined,3', ''b',1,object,undefined,3']]
+filter 1 [[], []]
+filter 2 [['b'], [''b',1,object,undefined,3']]
+filter 3 [[], []]
+map 0 [[0, 1], [''a',0,object,undefined,3', ''b',1,object,undefined,3']]
+map 1 [[], []]
+map 2 [[-, 1], [''b',1,object,undefined,3']]
+map 3 [[-, -], []]
+every 0 [false, [''a',0,object,undefined,3']]
+every 1 [true, []]
+every 2 [true, [''b',1,object,undefined,3']]
+every 3 [true, []]
+some 0 [true, [''a',0,object,undefined,3', ''b',1,object,undefined,3']]
+some 1 [false, []]
+some 2 [true, [''b',1,object,undefined,3']]
+some 3 [false, []]
+find 0 ['b', [''a',0,object,undefined,3', ''b',1,object,undefined,3']]
+find 1 [undefined, []]
+find 2 ['b', ['undefined,0,object,undefined,3', ''b',1,object,undefined,3']]
+find 3 [undefined, ['undefined,0,function,undefined,3', 'undefined,1,function,undefined,3']]
+findIndex 0 [1, [''a',0,object,undefined,3', ''b',1,object,undefined,3']]
+findIndex 1 [-1, []]
+findIndex 2 [1, ['undefined,0,object,undefined,3', ''b',1,object,undefined,3']]
+findIndex 3 [1, ['undefined,0,function,undefined,3', 'undefined,1,function,undefined,3']]
+findLast 0 ['b', [''b',1,object,undefined,3']]
+findLast 1 [undefined, []]
+findLast 2 ['b', [''b',1,object,undefined,3']]
+findLast 3 [undefined, ['undefined,1,function,undefined,3']]
+findLastIndex 0 [1, [''b',1,object,undefined,3']]
+findLastIndex 1 [-1, []]
+findLastIndex 2 [1, [''b',1,object,undefined,3']]
+findLastIndex 3 [1, ['undefined,1,function,undefined,3']]
+reduce 0 ['b', [''first','a',number,object,4', ''a','b',number,object,4']]
+reduce 1 ['first', []]
+reduce 2 ['b', [''first','b',number,object,4']]
+reduce 3 ['first', []]
+reduceRight 0 ['a', [''first','b',number,object,4', ''b','a',number,object,4']]
+reduceRight 1 ['first', []]
+reduceRight 2 ['b', [''first','b',number,object,4']]
+reduceRight 3 ['first', []]
+flatMap 0 [[0, 1], [''a',0,object,undefined,3', ''b',1,object,undefined,3']]
+flatMap 1 [[], []]
+flatMap 2 [[1], [''b',1,object,undefined,3']]
+flatMap 3 [[], []]
+# ok

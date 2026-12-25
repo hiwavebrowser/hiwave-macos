@@ -1,0 +1,195 @@
+==== sg-case c49aa78aee64db91
+-271821 -271821-06-07T00:00:00.000Z Mon, 07 Jun -271821 00:00:00 GMT
+Mon Jun 07 -271821 00:00:00 GMT+0000 (Coordinated Universal Time) | Mon Jun 07 -271821 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -271821-06-07T00:00:00.000Z
+-271821 -273721 1 true false false
+-100000 -100000-06-07T00:00:00.000Z Wed, 07 Jun -100000 00:00:00 GMT
+Wed Jun 07 -100000 00:00:00 GMT+0000 (Coordinated Universal Time) | Wed Jun 07 -100000 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -100000-06-07T00:00:00.000Z
+-100000 -101900 3 true false false
+-99999 -099999-06-07T00:00:00.000Z Thu, 07 Jun -99999 00:00:00 GMT
+Thu Jun 07 -99999 00:00:00 GMT+0000 (Coordinated Universal Time) | Thu Jun 07 -99999 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -099999-06-07T00:00:00.000Z
+-99999 -101899 4 true false false
+-10000 -010000-06-07T00:00:00.000Z Wed, 07 Jun -10000 00:00:00 GMT
+Wed Jun 07 -10000 00:00:00 GMT+0000 (Coordinated Universal Time) | Wed Jun 07 -10000 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -010000-06-07T00:00:00.000Z
+-10000 -11900 3 true false false
+-9999 -009999-06-07T00:00:00.000Z Thu, 07 Jun -9999 00:00:00 GMT
+Thu Jun 07 -9999 00:00:00 GMT+0000 (Coordinated Universal Time) | Thu Jun 07 -9999 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -009999-06-07T00:00:00.000Z
+-9999 -11899 4 true false false
+-1000 -001000-06-07T00:00:00.000Z Sat, 07 Jun -1000 00:00:00 GMT
+Sat Jun 07 -1000 00:00:00 GMT+0000 (Coordinated Universal Time) | Sat Jun 07 -1000 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -001000-06-07T00:00:00.000Z
+-1000 -2900 6 true false false
+-999 -000999-06-07T00:00:00.000Z Sun, 07 Jun -0999 00:00:00 GMT
+Sun Jun 07 -0999 00:00:00 GMT+0000 (Coordinated Universal Time) | Sun Jun 07 -0999 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -000999-06-07T00:00:00.000Z
+-999 -2899 0 true false false
+-100 -000100-06-07T00:00:00.000Z Thu, 07 Jun -0100 00:00:00 GMT
+Thu Jun 07 -0100 00:00:00 GMT+0000 (Coordinated Universal Time) | Thu Jun 07 -0100 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -000100-06-07T00:00:00.000Z
+-100 -2000 4 true false false
+-99 -000099-06-07T00:00:00.000Z Fri, 07 Jun -0099 00:00:00 GMT
+Fri Jun 07 -0099 00:00:00 GMT+0000 (Coordinated Universal Time) | Fri Jun 07 -0099 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -000099-06-07T00:00:00.000Z
+-99 -1999 5 true false false
+-10 -000010-06-07T00:00:00.000Z Thu, 07 Jun -0010 00:00:00 GMT
+Thu Jun 07 -0010 00:00:00 GMT+0000 (Coordinated Universal Time) | Thu Jun 07 -0010 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -000010-06-07T00:00:00.000Z
+-10 -1910 4 true false false
+-1 -000001-06-07T00:00:00.000Z Mon, 07 Jun -0001 00:00:00 GMT
+Mon Jun 07 -0001 00:00:00 GMT+0000 (Coordinated Universal Time) | Mon Jun 07 -0001 | 00:00:00 GMT+0000 (Coordinated Universal Time) | -000001-06-07T00:00:00.000Z
+-1 -1901 1 true false false
+0 0000-06-07T00:00:00.000Z Wed, 07 Jun 0000 00:00:00 GMT
+Wed Jun 07 0000 00:00:00 GMT+0000 (Coordinated Universal Time) | Wed Jun 07 0000 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 0000-06-07T00:00:00.000Z
+0 -1900 3 true false false
+1 0001-06-07T00:00:00.000Z Thu, 07 Jun 0001 00:00:00 GMT
+Thu Jun 07 0001 00:00:00 GMT+0000 (Coordinated Universal Time) | Thu Jun 07 0001 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 0001-06-07T00:00:00.000Z
+1 -1899 4 true false false
+9 0009-06-07T00:00:00.000Z Sun, 07 Jun 0009 00:00:00 GMT
+Sun Jun 07 0009 00:00:00 GMT+0000 (Coordinated Universal Time) | Sun Jun 07 0009 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 0009-06-07T00:00:00.000Z
+9 -1891 0 true false false
+10 0010-06-07T00:00:00.000Z Mon, 07 Jun 0010 00:00:00 GMT
+Mon Jun 07 0010 00:00:00 GMT+0000 (Coordinated Universal Time) | Mon Jun 07 0010 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 0010-06-07T00:00:00.000Z
+10 -1890 1 true false false
+99 0099-06-07T00:00:00.000Z Sun, 07 Jun 0099 00:00:00 GMT
+Sun Jun 07 0099 00:00:00 GMT+0000 (Coordinated Universal Time) | Sun Jun 07 0099 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 0099-06-07T00:00:00.000Z
+99 -1801 0 true false false
+100 0100-06-07T00:00:00.000Z Mon, 07 Jun 0100 00:00:00 GMT
+Mon Jun 07 0100 00:00:00 GMT+0000 (Coordinated Universal Time) | Mon Jun 07 0100 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 0100-06-07T00:00:00.000Z
+100 -1800 1 true true true
+999 0999-06-07T00:00:00.000Z Fri, 07 Jun 0999 00:00:00 GMT
+Fri Jun 07 0999 00:00:00 GMT+0000 (Coordinated Universal Time) | Fri Jun 07 0999 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 0999-06-07T00:00:00.000Z
+999 -901 5 true true true
+1000 1000-06-07T00:00:00.000Z Sat, 07 Jun 1000 00:00:00 GMT
+Sat Jun 07 1000 00:00:00 GMT+0000 (Coordinated Universal Time) | Sat Jun 07 1000 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 1000-06-07T00:00:00.000Z
+1000 -900 6 true true true
+1969 1969-06-07T00:00:00.000Z Sat, 07 Jun 1969 00:00:00 GMT
+Sat Jun 07 1969 00:00:00 GMT+0000 (Coordinated Universal Time) | Sat Jun 07 1969 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 1969-06-07T00:00:00.000Z
+1969 69 6 true true true
+1970 1970-06-07T00:00:00.000Z Sun, 07 Jun 1970 00:00:00 GMT
+Sun Jun 07 1970 00:00:00 GMT+0000 (Coordinated Universal Time) | Sun Jun 07 1970 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 1970-06-07T00:00:00.000Z
+1970 70 0 true true true
+9999 9999-06-07T00:00:00.000Z Mon, 07 Jun 9999 00:00:00 GMT
+Mon Jun 07 9999 00:00:00 GMT+0000 (Coordinated Universal Time) | Mon Jun 07 9999 | 00:00:00 GMT+0000 (Coordinated Universal Time) | 9999-06-07T00:00:00.000Z
+9999 8099 1 true true true
+10000 +010000-06-07T00:00:00.000Z Wed, 07 Jun 10000 00:00:00 GMT
+Wed Jun 07 10000 00:00:00 GMT+0000 (Coordinated Universal Time) | Wed Jun 07 10000 | 00:00:00 GMT+0000 (Coordinated Universal Time) | +010000-06-07T00:00:00.000Z
+10000 8100 3 true true true
+99999 +099999-06-07T00:00:00.000Z Mon, 07 Jun 99999 00:00:00 GMT
+Mon Jun 07 99999 00:00:00 GMT+0000 (Coordinated Universal Time) | Mon Jun 07 99999 | 00:00:00 GMT+0000 (Coordinated Universal Time) | +099999-06-07T00:00:00.000Z
+99999 98099 1 true true true
+100000 +100000-06-07T00:00:00.000Z Wed, 07 Jun 100000 00:00:00 GMT
+Wed Jun 07 100000 00:00:00 GMT+0000 (Coordinated Universal Time) | Wed Jun 07 100000 | 00:00:00 GMT+0000 (Coordinated Universal Time) | +100000-06-07T00:00:00.000Z
+100000 98100 3 true true true
+275760 +275760-06-07T00:00:00.000Z Sat, 07 Jun 275760 00:00:00 GMT
+Sat Jun 07 275760 00:00:00 GMT+0000 (Coordinated Universal Time) | Sat Jun 07 275760 | 00:00:00 GMT+0000 (Coordinated Universal Time) | +275760-06-07T00:00:00.000Z
+275760 273860 6 true true true
+# ok
+==== sg-case fed54861721cbee1
+Fri Jan 01 2021 00:00:00 GMT+0000 (Coordinated Universal Time) Fri, 01 Jan 2021 00:00:00 GMT 2021-01-01T00:00:00.000Z Fri Jan 01 2021 00:00:00 GMT+0000 (Coordinated Universal Time)
+Tue Feb 02 2021 01:05:04 GMT+0000 (Coordinated Universal Time) Tue, 02 Feb 2021 01:05:04 GMT 2021-02-02T01:05:04.090Z Tue Feb 02 2021 01:05:04 GMT+0000 (Coordinated Universal Time)
+Wed Mar 03 2021 02:10:08 GMT+0000 (Coordinated Universal Time) Wed, 03 Mar 2021 02:10:08 GMT 2021-03-03T02:10:08.180Z Wed Mar 03 2021 02:10:08 GMT+0000 (Coordinated Universal Time)
+Sun Apr 04 2021 03:15:12 GMT+0000 (Coordinated Universal Time) Sun, 04 Apr 2021 03:15:12 GMT 2021-04-04T03:15:12.270Z Sun Apr 04 2021 03:15:12 GMT+0000 (Coordinated Universal Time)
+Wed May 05 2021 04:20:16 GMT+0000 (Coordinated Universal Time) Wed, 05 May 2021 04:20:16 GMT 2021-05-05T04:20:16.360Z Wed May 05 2021 04:20:16 GMT+0000 (Coordinated Universal Time)
+Sun Jun 06 2021 05:25:20 GMT+0000 (Coordinated Universal Time) Sun, 06 Jun 2021 05:25:20 GMT 2021-06-06T05:25:20.450Z Sun Jun 06 2021 05:25:20 GMT+0000 (Coordinated Universal Time)
+Wed Jul 07 2021 06:30:24 GMT+0000 (Coordinated Universal Time) Wed, 07 Jul 2021 06:30:24 GMT 2021-07-07T06:30:24.540Z Wed Jul 07 2021 06:30:24 GMT+0000 (Coordinated Universal Time)
+Sun Aug 08 2021 07:35:28 GMT+0000 (Coordinated Universal Time) Sun, 08 Aug 2021 07:35:28 GMT 2021-08-08T07:35:28.630Z Sun Aug 08 2021 07:35:28 GMT+0000 (Coordinated Universal Time)
+Thu Sep 09 2021 08:40:32 GMT+0000 (Coordinated Universal Time) Thu, 09 Sep 2021 08:40:32 GMT 2021-09-09T08:40:32.720Z Thu Sep 09 2021 08:40:32 GMT+0000 (Coordinated Universal Time)
+Sun Oct 10 2021 09:45:36 GMT+0000 (Coordinated Universal Time) Sun, 10 Oct 2021 09:45:36 GMT 2021-10-10T09:45:36.810Z Sun Oct 10 2021 09:45:36 GMT+0000 (Coordinated Universal Time)
+Thu Nov 11 2021 10:50:40 GMT+0000 (Coordinated Universal Time) Thu, 11 Nov 2021 10:50:40 GMT 2021-11-11T10:50:40.900Z Thu Nov 11 2021 10:50:40 GMT+0000 (Coordinated Universal Time)
+Sun Dec 12 2021 11:55:44 GMT+0000 (Coordinated Universal Time) Sun, 12 Dec 2021 11:55:44 GMT 2021-12-12T11:55:44.990Z Sun Dec 12 2021 11:55:44 GMT+0000 (Coordinated Universal Time)
+Thu Jan 01 1970 Wed, 31 Dec 1969 23:59:59 GMT
+Fri Jan 02 1970 Tue, 30 Dec 1969 23:59:59 GMT
+Sat Jan 03 1970 Mon, 29 Dec 1969 23:59:59 GMT
+Sun Jan 04 1970 Sun, 28 Dec 1969 23:59:59 GMT
+Mon Jan 05 1970 Sat, 27 Dec 1969 23:59:59 GMT
+Tue Jan 06 1970 Fri, 26 Dec 1969 23:59:59 GMT
+Wed Jan 07 1970 Thu, 25 Dec 1969 23:59:59 GMT
+# ok
+==== sg-case a9e305493956a353
+1970-01-01T00:00:00.000Z Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time) 1970 0 1 4 0 0 0 0
+1970-01-01T00:00:00.001Z Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time) 1970 0 1 4 0 0 0 1
+1969-12-31T23:59:59.999Z Wed Dec 31 1969 23:59:59 GMT+0000 (Coordinated Universal Time) 1969 11 31 3 23 59 59 999
+1970-01-01T00:00:00.999Z Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time) 1970 0 1 4 0 0 0 999
+1970-01-01T00:00:01.000Z Thu Jan 01 1970 00:00:01 GMT+0000 (Coordinated Universal Time) 1970 0 1 4 0 0 1 0
+1969-12-31T23:59:59.001Z Wed Dec 31 1969 23:59:59 GMT+0000 (Coordinated Universal Time) 1969 11 31 3 23 59 59 1
+1969-12-31T23:59:59.000Z Wed Dec 31 1969 23:59:59 GMT+0000 (Coordinated Universal Time) 1969 11 31 3 23 59 59 0
+1970-01-01T00:00:59.999Z Thu Jan 01 1970 00:00:59 GMT+0000 (Coordinated Universal Time) 1970 0 1 4 0 0 59 999
+1970-01-01T00:01:00.000Z Thu Jan 01 1970 00:01:00 GMT+0000 (Coordinated Universal Time) 1970 0 1 4 0 1 0 0
+1970-01-01T23:59:59.999Z Thu Jan 01 1970 23:59:59 GMT+0000 (Coordinated Universal Time) 1970 0 1 4 23 59 59 999
+1970-01-02T00:00:00.000Z Fri Jan 02 1970 00:00:00 GMT+0000 (Coordinated Universal Time) 1970 0 2 5 0 0 0 0
+1969-12-31T00:00:00.000Z Wed Dec 31 1969 00:00:00 GMT+0000 (Coordinated Universal Time) 1969 11 31 3 0 0 0 0
+1969-12-30T23:59:59.999Z Tue Dec 30 1969 23:59:59 GMT+0000 (Coordinated Universal Time) 1969 11 30 2 23 59 59 999
+2000-02-29T00:00:00.000Z Tue Feb 29 2000 00:00:00 GMT+0000 (Coordinated Universal Time) 2000 1 29 2 0 0 0 0
+2000-02-29T23:59:59.999Z Tue Feb 29 2000 23:59:59 GMT+0000 (Coordinated Universal Time) 2000 1 29 2 23 59 59 999
+2000-03-01T00:00:00.000Z Wed Mar 01 2000 00:00:00 GMT+0000 (Coordinated Universal Time) 2000 2 1 3 0 0 0 0
+2100-03-01T00:00:00.000Z Mon Mar 01 2100 00:00:00 GMT+0000 (Coordinated Universal Time) 2100 2 1 1 0 0 0 0
++275760-09-13T00:00:00.000Z Sat Sep 13 275760 00:00:00 GMT+0000 (Coordinated Universal Time) 275760 8 13 6 0 0 0 0
+-271821-04-20T00:00:00.000Z Tue Apr 20 -271821 00:00:00 GMT+0000 (Coordinated Universal Time) -271821 3 20 2 0 0 0 0
+9999-12-31T23:59:59.999Z Fri Dec 31 9999 23:59:59 GMT+0000 (Coordinated Universal Time) 9999 11 31 5 23 59 59 999
++010000-01-01T00:00:00.000Z Sat Jan 01 10000 00:00:00 GMT+0000 (Coordinated Universal Time) 10000 0 1 6 0 0 0 0
+0001-01-01T00:00:00.000Z Mon Jan 01 0001 00:00:00 GMT+0000 (Coordinated Universal Time) 1 0 1 1 0 0 0 0
+0000-01-01T00:00:00.000Z Sat Jan 01 0000 00:00:00 GMT+0000 (Coordinated Universal Time) 0 0 1 6 0 0 0 0
+-000001-12-31T23:59:59.999Z Fri Dec 31 -0001 23:59:59 GMT+0000 (Coordinated Universal Time) -1 11 31 5 23 59 59 999
+# ok
+==== sg-case 2eef8f3dcbbc3cb7
+0 Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time) Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)
+0 TypeError: Invalid hint: undefined
+1 TypeError: Invalid hint: null
+2 TypeError: Invalid hint: 
+3 TypeError: Invalid hint: String
+4 TypeError: Invalid hint: x
+5 TypeError: Invalid hint: 1
+6 TypeError: Invalid hint: true
+7 TypeError: Invalid hint: [object Array]
+8 TypeError: Invalid hint: #<Object>
+9 TypeError: Invalid hint: Symbol(h)
+TypeError: Invalid hint: undefined TypeError: Method Date.prototype [ @@toPrimitive ] called on incompatible receiver 1 TypeError: Method Date.prototype [ @@toPrimitive ] called on incompatible receiver undefined TypeError: Method Date.prototype [ @@toPrimitive ] called on incompatible receiver s
+# ok
+==== sg-case aeab8e49ac7d7386
+7 x7 x7 v,v!,v!
+TypeError: Cannot convert object to primitive value TypeError: Cannot convert object to primitive value v,s,s,v
+TypeError: Cannot convert object to primitive value
+true
+RangeError: got
+# ok
+==== sg-case fa03138e1ce626b6
+true 4 10 -5 false true true false true false 0 1 string true true true
+# ok
+==== sg-case bf85fa7bb59ebcb0
+1970-01-01T00:00:00.000Z null 1970-01-01T00:00:00.000Z
+5 v,0,true
+null
+null
+5
+5
+TypeError: toISOString is not a function TypeError: toISOString is not a function TypeError: toISOString is not a function TypeError: toISOString is not a function TypeError: Cannot convert undefined or null to object TypeError: Cannot convert undefined or null to object
+own
+# ok
+==== sg-case 8b5f11e4c2684530
+mine
+1970-01-01T00:00:00.000Z
+sub null
+# ok
+==== sg-case 0835932c307d0e90
+0 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Number] TypeError: Invalid hint: [object Number]
+1 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Number] TypeError: Invalid hint: [object Number]
+2 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object String] TypeError: Invalid hint: [object String]
+3 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object String] TypeError: Invalid hint: [object String]
+4 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Boolean] TypeError: Invalid hint: [object Boolean]
+5 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Symbol] TypeError: Invalid hint: [object Symbol]
+6 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object String] TypeError: Invalid hint: [object String]
+7 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Number] TypeError: Invalid hint: [object Number]
+8 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object String] TypeError: Invalid hint: [object String]
+9 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Boolean] TypeError: Invalid hint: [object Boolean]
+10 TypeError: Method Date.prototype.toUTCString called on incompatible receiver #<String> TypeError: Invalid hint: #<String>
+TypeError: toISOString is not a function TypeError: toISOString is not a function TypeError: toISOString is not a function null TypeError: toISOString is not a function
+Invalid Date Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time) 1577836800000 5 1580515200000 62 7 1970,01,01
+# ok
+==== sg-case bd7a13a5347d5dce
+0 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvw) TypeError: Invalid hint: Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvw) TypeError: Invalid hint: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvw
+1 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx) TypeError: Invalid hint: Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx) TypeError: Invalid hint: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx
+2 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd...<omitted>...vwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxy) TypeError: Invalid hint: Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd...<omitted>...vwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxy) TypeError: Invalid hint: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxy
+3 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd...<omitted>...wxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz) TypeError: Invalid hint: Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd...<omitted>...wxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz) TypeError: Invalid hint: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz
+4 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd...<omitted>...ghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij) TypeError: Invalid hint: Symbol(abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd...<omitted>...ghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij) TypeError: Invalid hint: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij
+5 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Symbol(一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一...<omitted>...一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一) TypeError: Invalid hint: Symbol(一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一...<omitted>...一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一) TypeError: Invalid hint: 一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一
+6 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Symbol(😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀) TypeError: Invalid hint: Symbol(😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀) TypeError: Invalid hint: 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀
+# ok
+==== sg-case 7c20671e6ff8b87e
+198 65,72,20,53,79,6d,62,6f,6c,28,62,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,2e,2e,2e,3c,6f,6d,69,74,74,65,64,3e,2e,2e,2e,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,d83d,de00,29
+Method Date.prototype.toString called on incompatible receiver #<F>
+Method Date.prototype.toString called on incompatible receiver function now() { [native code] }
+# ok

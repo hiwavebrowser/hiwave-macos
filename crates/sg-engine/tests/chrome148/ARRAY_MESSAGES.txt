@@ -1,0 +1,360 @@
+==== sg-case 695cb641abc68415
+at TypeError: Cannot convert undefined or null to object
+at TypeError: Cannot convert undefined or null to object
+at TypeError: Cannot convert undefined or null to object
+concat TypeError: Array.prototype.concat called on null or undefined
+concat TypeError: Array.prototype.concat called on null or undefined
+concat TypeError: Array.prototype.concat called on null or undefined
+copyWithin TypeError: Cannot convert undefined or null to object
+copyWithin TypeError: Cannot convert undefined or null to object
+copyWithin TypeError: Cannot convert undefined or null to object
+fill TypeError: Cannot convert undefined or null to object
+fill TypeError: Cannot convert undefined or null to object
+fill TypeError: Cannot convert undefined or null to object
+find TypeError: Array.prototype.find called on null or undefined
+find TypeError: Array.prototype.find called on null or undefined
+find TypeError: Array.prototype.find called on null or undefined
+findIndex TypeError: Array.prototype.findIndex called on null or undefined
+findIndex TypeError: Array.prototype.findIndex called on null or undefined
+findIndex TypeError: Array.prototype.findIndex called on null or undefined
+findLast TypeError: Array.prototype.findLast called on null or undefined
+findLast TypeError: Array.prototype.findLast called on null or undefined
+findLast TypeError: Array.prototype.findLast called on null or undefined
+findLastIndex TypeError: Array.prototype.findLastIndex called on null or undefined
+findLastIndex TypeError: Array.prototype.findLastIndex called on null or undefined
+findLastIndex TypeError: Array.prototype.findLastIndex called on null or undefined
+lastIndexOf TypeError: Cannot convert undefined or null to object
+lastIndexOf TypeError: Cannot convert undefined or null to object
+lastIndexOf TypeError: Cannot convert undefined or null to object
+pop TypeError: Cannot convert undefined or null to object
+pop TypeError: Cannot convert undefined or null to object
+pop TypeError: Cannot convert undefined or null to object
+push TypeError: Cannot convert undefined or null to object
+push TypeError: Cannot convert undefined or null to object
+push TypeError: Cannot convert undefined or null to object
+reverse TypeError: Cannot convert undefined or null to object
+reverse TypeError: Cannot convert undefined or null to object
+reverse TypeError: Cannot convert undefined or null to object
+shift TypeError: Cannot convert undefined or null to object
+shift TypeError: Cannot convert undefined or null to object
+shift TypeError: Cannot convert undefined or null to object
+unshift TypeError: Cannot convert undefined or null to object
+unshift TypeError: Cannot convert undefined or null to object
+unshift TypeError: Cannot convert undefined or null to object
+slice TypeError: Cannot convert undefined or null to object
+slice TypeError: Cannot convert undefined or null to object
+slice TypeError: Cannot convert undefined or null to object
+sort TypeError: Cannot convert undefined or null to object
+sort TypeError: The comparison function must be either a function or undefined: 5
+sort TypeError: Cannot convert undefined or null to object
+splice TypeError: Cannot convert undefined or null to object
+splice TypeError: Cannot convert undefined or null to object
+splice TypeError: Cannot convert undefined or null to object
+includes TypeError: Cannot convert undefined or null to object
+includes TypeError: Cannot convert undefined or null to object
+includes TypeError: Cannot convert undefined or null to object
+indexOf TypeError: Array.prototype.indexOf called on null or undefined
+indexOf TypeError: Array.prototype.indexOf called on null or undefined
+indexOf TypeError: Array.prototype.indexOf called on null or undefined
+join TypeError: Cannot convert undefined or null to object
+join TypeError: Cannot convert undefined or null to object
+join TypeError: Cannot convert undefined or null to object
+keys TypeError: Cannot convert undefined or null to object
+keys TypeError: Cannot convert undefined or null to object
+keys TypeError: Cannot convert undefined or null to object
+entries TypeError: Cannot convert undefined or null to object
+entries TypeError: Cannot convert undefined or null to object
+entries TypeError: Cannot convert undefined or null to object
+values TypeError: Cannot convert undefined or null to object
+values TypeError: Cannot convert undefined or null to object
+values TypeError: Cannot convert undefined or null to object
+forEach TypeError: Array.prototype.forEach called on null or undefined
+forEach TypeError: Array.prototype.forEach called on null or undefined
+forEach TypeError: Array.prototype.forEach called on null or undefined
+filter TypeError: Array.prototype.filter called on null or undefined
+filter TypeError: Array.prototype.filter called on null or undefined
+filter TypeError: Array.prototype.filter called on null or undefined
+flat TypeError: Cannot convert undefined or null to object
+flat TypeError: Cannot convert undefined or null to object
+flat TypeError: Cannot convert undefined or null to object
+flatMap TypeError: Cannot convert undefined or null to object
+flatMap TypeError: Cannot convert undefined or null to object
+flatMap TypeError: Cannot convert undefined or null to object
+map TypeError: Array.prototype.map called on null or undefined
+map TypeError: Array.prototype.map called on null or undefined
+map TypeError: Array.prototype.map called on null or undefined
+every TypeError: Array.prototype.every called on null or undefined
+every TypeError: Array.prototype.every called on null or undefined
+every TypeError: Array.prototype.every called on null or undefined
+some TypeError: Array.prototype.some called on null or undefined
+some TypeError: Array.prototype.some called on null or undefined
+some TypeError: Array.prototype.some called on null or undefined
+reduce TypeError: Array.prototype.reduce called on null or undefined
+reduce TypeError: Array.prototype.reduce called on null or undefined
+reduce TypeError: Array.prototype.reduce called on null or undefined
+reduceRight TypeError: Array.prototype.reduceRight called on null or undefined
+reduceRight TypeError: Array.prototype.reduceRight called on null or undefined
+reduceRight TypeError: Array.prototype.reduceRight called on null or undefined
+toReversed TypeError: Cannot convert undefined or null to object
+toReversed TypeError: Cannot convert undefined or null to object
+toReversed TypeError: Cannot convert undefined or null to object
+toSorted TypeError: Cannot convert undefined or null to object
+toSorted TypeError: The comparison function must be either a function or undefined: 5
+toSorted TypeError: Cannot convert undefined or null to object
+toSpliced TypeError: Cannot convert undefined or null to object
+toSpliced TypeError: Cannot convert undefined or null to object
+toSpliced TypeError: Cannot convert undefined or null to object
+with TypeError: Cannot convert undefined or null to object
+with TypeError: Cannot convert undefined or null to object
+with TypeError: Cannot convert undefined or null to object
+toLocaleString TypeError: Cannot convert undefined or null to object
+toLocaleString TypeError: Cannot convert undefined or null to object
+toLocaleString TypeError: Cannot convert undefined or null to object
+toString TypeError: Cannot convert undefined or null to object
+toString TypeError: Cannot convert undefined or null to object
+toString TypeError: Cannot convert undefined or null to object
+# ok
+==== sg-case fb8b6b454b02c74a
+forEach 0 TypeError: undefined is not a function
+forEach 1 TypeError: object null is not a function
+forEach 2 TypeError: number 5 is not a function
+forEach 3 TypeError: number 0 is not a function
+forEach 4 TypeError: number NaN is not a function
+forEach 5 TypeError: string "abc" is not a function
+forEach 6 TypeError: string "" is not a function
+forEach 7 TypeError: boolean true is not a function
+forEach 8 TypeError: object is not a function
+forEach 9 TypeError: object is not a function
+forEach 10 TypeError: symbol is not a function
+forEach TypeError: undefined is not a function
+filter 0 TypeError: undefined is not a function
+filter 1 TypeError: object null is not a function
+filter 2 TypeError: number 5 is not a function
+filter 3 TypeError: number 0 is not a function
+filter 4 TypeError: number NaN is not a function
+filter 5 TypeError: string "abc" is not a function
+filter 6 TypeError: string "" is not a function
+filter 7 TypeError: boolean true is not a function
+filter 8 TypeError: object is not a function
+filter 9 TypeError: object is not a function
+filter 10 TypeError: symbol is not a function
+filter TypeError: undefined is not a function
+map 0 TypeError: undefined is not a function
+map 1 TypeError: object null is not a function
+map 2 TypeError: number 5 is not a function
+map 3 TypeError: number 0 is not a function
+map 4 TypeError: number NaN is not a function
+map 5 TypeError: string "abc" is not a function
+map 6 TypeError: string "" is not a function
+map 7 TypeError: boolean true is not a function
+map 8 TypeError: object is not a function
+map 9 TypeError: object is not a function
+map 10 TypeError: symbol is not a function
+map TypeError: undefined is not a function
+every 0 TypeError: undefined is not a function
+every 1 TypeError: object null is not a function
+every 2 TypeError: number 5 is not a function
+every 3 TypeError: number 0 is not a function
+every 4 TypeError: number NaN is not a function
+every 5 TypeError: string "abc" is not a function
+every 6 TypeError: string "" is not a function
+every 7 TypeError: boolean true is not a function
+every 8 TypeError: object is not a function
+every 9 TypeError: object is not a function
+every 10 TypeError: symbol is not a function
+every TypeError: undefined is not a function
+some 0 TypeError: undefined is not a function
+some 1 TypeError: object null is not a function
+some 2 TypeError: number 5 is not a function
+some 3 TypeError: number 0 is not a function
+some 4 TypeError: number NaN is not a function
+some 5 TypeError: string "abc" is not a function
+some 6 TypeError: string "" is not a function
+some 7 TypeError: boolean true is not a function
+some 8 TypeError: object is not a function
+some 9 TypeError: object is not a function
+some 10 TypeError: symbol is not a function
+some TypeError: undefined is not a function
+find 0 TypeError: undefined is not a function
+find 1 TypeError: object null is not a function
+find 2 TypeError: number 5 is not a function
+find 3 TypeError: number 0 is not a function
+find 4 TypeError: number NaN is not a function
+find 5 TypeError: string "abc" is not a function
+find 6 TypeError: string "" is not a function
+find 7 TypeError: boolean true is not a function
+find 8 TypeError: object is not a function
+find 9 TypeError: object is not a function
+find 10 TypeError: symbol is not a function
+find TypeError: undefined is not a function
+findIndex 0 TypeError: undefined is not a function
+findIndex 1 TypeError: object null is not a function
+findIndex 2 TypeError: number 5 is not a function
+findIndex 3 TypeError: number 0 is not a function
+findIndex 4 TypeError: number NaN is not a function
+findIndex 5 TypeError: string "abc" is not a function
+findIndex 6 TypeError: string "" is not a function
+findIndex 7 TypeError: boolean true is not a function
+findIndex 8 TypeError: object is not a function
+findIndex 9 TypeError: object is not a function
+findIndex 10 TypeError: symbol is not a function
+findIndex TypeError: undefined is not a function
+findLast 0 TypeError: undefined is not a function
+findLast 1 TypeError: object null is not a function
+findLast 2 TypeError: number 5 is not a function
+findLast 3 TypeError: number 0 is not a function
+findLast 4 TypeError: number NaN is not a function
+findLast 5 TypeError: string "abc" is not a function
+findLast 6 TypeError: string "" is not a function
+findLast 7 TypeError: boolean true is not a function
+findLast 8 TypeError: object is not a function
+findLast 9 TypeError: object is not a function
+findLast 10 TypeError: symbol is not a function
+findLast TypeError: undefined is not a function
+findLastIndex 0 TypeError: undefined is not a function
+findLastIndex 1 TypeError: object null is not a function
+findLastIndex 2 TypeError: number 5 is not a function
+findLastIndex 3 TypeError: number 0 is not a function
+findLastIndex 4 TypeError: number NaN is not a function
+findLastIndex 5 TypeError: string "abc" is not a function
+findLastIndex 6 TypeError: string "" is not a function
+findLastIndex 7 TypeError: boolean true is not a function
+findLastIndex 8 TypeError: object is not a function
+findLastIndex 9 TypeError: object is not a function
+findLastIndex 10 TypeError: symbol is not a function
+findLastIndex TypeError: undefined is not a function
+reduce 0 TypeError: undefined is not a function
+reduce 1 TypeError: object null is not a function
+reduce 2 TypeError: number 5 is not a function
+reduce 3 TypeError: number 0 is not a function
+reduce 4 TypeError: number NaN is not a function
+reduce 5 TypeError: string "abc" is not a function
+reduce 6 TypeError: string "" is not a function
+reduce 7 TypeError: boolean true is not a function
+reduce 8 TypeError: object is not a function
+reduce 9 TypeError: object is not a function
+reduce 10 TypeError: symbol is not a function
+reduce TypeError: undefined is not a function
+reduceRight 0 TypeError: undefined is not a function
+reduceRight 1 TypeError: object null is not a function
+reduceRight 2 TypeError: number 5 is not a function
+reduceRight 3 TypeError: number 0 is not a function
+reduceRight 4 TypeError: number NaN is not a function
+reduceRight 5 TypeError: string "abc" is not a function
+reduceRight 6 TypeError: string "" is not a function
+reduceRight 7 TypeError: boolean true is not a function
+reduceRight 8 TypeError: object is not a function
+reduceRight 9 TypeError: object is not a function
+reduceRight 10 TypeError: symbol is not a function
+reduceRight TypeError: undefined is not a function
+flatMap 0 TypeError: undefined is not a function
+flatMap 1 TypeError: object null is not a function
+flatMap 2 TypeError: number 5 is not a function
+flatMap 3 TypeError: number 0 is not a function
+flatMap 4 TypeError: number NaN is not a function
+flatMap 5 TypeError: string "abc" is not a function
+flatMap 6 TypeError: string "" is not a function
+flatMap 7 TypeError: boolean true is not a function
+flatMap 8 TypeError: object is not a function
+flatMap 9 TypeError: object is not a function
+flatMap 10 TypeError: symbol is not a function
+flatMap TypeError: undefined is not a function
+# ok
+==== sg-case 082a02cef2d80d7f
+sort 0 TypeError: The comparison function must be either a function or undefined: null
+toSorted 0 TypeError: The comparison function must be either a function or undefined: null
+sort 1 TypeError: The comparison function must be either a function or undefined: 5
+toSorted 1 TypeError: The comparison function must be either a function or undefined: 5
+sort 2 TypeError: The comparison function must be either a function or undefined: 0
+toSorted 2 TypeError: The comparison function must be either a function or undefined: 0
+sort 3 TypeError: The comparison function must be either a function or undefined: NaN
+toSorted 3 TypeError: The comparison function must be either a function or undefined: NaN
+sort 4 TypeError: The comparison function must be either a function or undefined: abc
+toSorted 4 TypeError: The comparison function must be either a function or undefined: abc
+sort 5 TypeError: The comparison function must be either a function or undefined: 
+toSorted 5 TypeError: The comparison function must be either a function or undefined: 
+sort 6 TypeError: The comparison function must be either a function or undefined: true
+toSorted 6 TypeError: The comparison function must be either a function or undefined: true
+sort 7 TypeError: The comparison function must be either a function or undefined: #<Object>
+toSorted 7 TypeError: The comparison function must be either a function or undefined: #<Object>
+sort 8 TypeError: The comparison function must be either a function or undefined: [object Array]
+toSorted 8 TypeError: The comparison function must be either a function or undefined: [object Array]
+sort 9 TypeError: The comparison function must be either a function or undefined: Symbol(q)
+toSorted 9 TypeError: The comparison function must be either a function or undefined: Symbol(q)
+sort 10 TypeError: The comparison function must be either a function or undefined: #<Object>
+toSorted 10 TypeError: The comparison function must be either a function or undefined: #<Object>
+sort 11 TypeError: The comparison function must be either a function or undefined: [object Object]
+toSorted 11 TypeError: The comparison function must be either a function or undefined: [object Object]
+sort 12 TypeError: The comparison function must be either a function or undefined: TypeError: boo
+toSorted 12 TypeError: The comparison function must be either a function or undefined: TypeError: boo
+sort 13 TypeError: The comparison function must be either a function or undefined: Error
+toSorted 13 TypeError: The comparison function must be either a function or undefined: Error
+sort 14 TypeError: The comparison function must be either a function or undefined: Error: m
+toSorted 14 TypeError: The comparison function must be either a function or undefined: Error: m
+sort 15 TypeError: The comparison function must be either a function or undefined: [object Array]
+toSorted 15 TypeError: The comparison function must be either a function or undefined: [object Array]
+sort 16 TypeError: The comparison function must be either a function or undefined: #<Object>
+toSorted 16 TypeError: The comparison function must be either a function or undefined: #<Object>
+sort 17 TypeError: The comparison function must be either a function or undefined: [object Array]
+toSorted 17 TypeError: The comparison function must be either a function or undefined: [object Array]
+TypeError: The comparison function must be either a function or undefined: 5
+TypeError: Cannot convert undefined or null to object
+# ok
+==== sg-case 73dedac76f00d729
+reduce0 3
+reduceRight0 3
+reduce1 TypeError: Reduce of empty array with no initial value
+reduceRight1 TypeError: Reduce of empty array with no initial value
+reduce2 'ab'
+reduceRight2 'ba'
+reduce3 TypeError: Reduce of empty array with no initial value
+reduceRight3 TypeError: Reduce of empty array with no initial value
+reduce4 TypeError: Reduce of empty array with no initial value
+reduceRight4 TypeError: Reduce of empty array with no initial value
+TypeError: Reduce of empty array with no initial value
+TypeError: Reduce of empty array with no initial value
+undefined
+7
+# ok
+==== sg-case 063380d143a46152
+RangeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+0
+['3']
+TypeError: Pushing 1 elements on an array-like of length 9007199254740991 is disallowed, as the total surpasses 2**53-1
+TypeError: Pushing 2 elements on an array-like of length 9007199254740990 is disallowed, as the total surpasses 2**53-1
+9007199254740991
+TypeError: Invalid array length
+9007199254740991
+TypeError: Invalid array length
+TypeError: Invalid array length
+TypeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+TypeError: Invalid array length
+# ok
+==== sg-case 3bd38d182193248e
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+-1
+false
+-1
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+# ok

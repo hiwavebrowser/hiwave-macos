@@ -258,6 +258,8 @@ classes! {
     StringIterator,
     /// What `JSON.rawJSON` makes. No slots: the text is its own frozen property.
     RawJson,
+    /// Slot 0 is the time, a number.
+    Date,
 }
 
 impl Class {
