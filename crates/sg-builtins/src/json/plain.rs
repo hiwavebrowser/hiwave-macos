@@ -1,5 +1,5 @@
 //! `JSON.stringify`'s pass over plain data.
-use super::stringify::{write_int, write_number};
+use super::stringify::write_number;
 use super::{push, STRINGIFY_DEPTH};
 use sg_vm::{intrinsic, Class, Halt, Key, Kind, Store, Word};
 use std::collections::HashSet;
@@ -228,7 +228,7 @@ impl<S: Store> Pass<'_, '_, '_, S> {
             return self.read.write_string(&mut self.out, value, self.limit);
         }
         if let Some(i) = value.as_int32() {
-            write_int(&mut self.out, i);
+            write_number(&mut self.out, f64::from(i));
         } else if let Some(d) = value.as_f64() {
             write_number(&mut self.out, d);
         } else {
