@@ -55,6 +55,8 @@ mod block_sizing;
 pub(crate) use block_sizing::{auto_width_shrinks_to_fit, shrink_to_fit_content_width};
 mod inline_layout;
 mod positioned;
+mod marker;
+pub use marker::{ListMarker, MarkerKind};
 mod replaced_forms;
 pub use replaced_forms::{
     key_has_no_ratio, preferred_ratio_sizes, ratio_cross_content_size, replaced_content_size,
@@ -975,6 +977,11 @@ pub struct LayoutBox {
     /// box. A pseudo-element has no node of its own (`node_id` is `None`),
     /// so a paint-only animation frame finds its boxes by this.
     pub pseudo_animation_key: Option<usize>,
+    /// css-lists-3: this list item's outside marker, painted beside its
+    /// first line, or the shape an inside marker's box draws.
+    pub list_marker: Option<Box<ListMarker>>,
+    /// The box of an inside marker, a list item's first child.
+    pub inside_marker: bool,
     /// The box is a flex or grid item: it establishes an independent
     /// formatting context whatever its own style says (css-flexbox-1 §3,
     /// css-grid-1 §6), so its auto height encloses its floats. Set by the
@@ -1061,6 +1068,8 @@ impl LayoutBox {
             scrollbar_overflows: std::cell::Cell::new((false, false)),
             scrollbar_thumb_hovered: std::cell::Cell::new(false),
             pseudo_animation_key: None,
+            list_marker: None,
+            inside_marker: false,
             formatting_root: false,
             text_line_pitch: None,
             hit_overflow: HitOverflowMark::default(),

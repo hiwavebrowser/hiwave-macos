@@ -1763,6 +1763,9 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         // string (Chrome 148 reads `none` on an element as `normal` too).
         // netflix's form picks its layout from it.
         ("content", match &s.content {
+            Some(_) if s.content_counters.is_some() => {
+                s.content_counters.as_ref().map(|c| c.0.clone()).unwrap_or_default()
+            }
             Some(text) => css_string(text),
             None => "normal".to_string(),
         }),

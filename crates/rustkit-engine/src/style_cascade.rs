@@ -187,6 +187,10 @@ impl layout_ctx::LayoutCtx {
             style.border_spacing = parent.border_spacing;
             style.border_collapse = parent.border_collapse;
             style.logical_flow = parent.logical_flow;
+            style.list_style_type = parent.list_style_type.clone();
+            style.list_style_inside = parent.list_style_inside;
+            style.list_style_image = parent.list_style_image.clone();
+            style.list_depth = parent.list_depth;
         }
         // The UA sheet's `[dir=rtl] { direction: rtl }` and `[dir=ltr]`
         // (HTML §15.3.1), for the sides flow-relative properties map to.
@@ -441,10 +445,10 @@ impl layout_ctx::LayoutCtx {
                 style.margin_top = rustkit_css::Length::Em(1.0); // 1em
                 style.margin_bottom = rustkit_css::Length::Em(1.0);
                 style.padding_left = rustkit_css::Length::Px(40.0);
+                lists::enter_list(&mut style, parent_style, &lower_tag(tag_name));
             }
             "li" => {
-                // `list-item`: lays out as a block (no marker yet); the
-                // computed style reads `list-item`.
+                // `list-item`: a block with a marker (`lists.rs`).
                 style.display = rustkit_css::Display::Block;
                 style.display_modifier = rustkit_css::DisplayModifier::ListItem;
             }
@@ -946,7 +950,11 @@ impl layout_ctx::LayoutCtx {
         if self.nested_contexts.get() {
             hints.extend(frame_presentational_hints(&lower_tag(tag_name), attributes));
         }
+        lists::list_hints(&lower_tag(tag_name), attributes, sib.type_index == 0, &mut hints);
         for (property, value) in &hints {
+            if lists::apply_hint(&mut style, parent_style, property, value) {
+                continue;
+            }
             self.apply_style_property(&mut style, property, value);
         }
 

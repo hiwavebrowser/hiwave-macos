@@ -870,6 +870,30 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     if s.line_break != css::LineBreak::Auto {
         row("line-break", &keyword(s.line_break));
     }
+    let list_image = s.list_style_image.as_ref().map(|u| format!("url(\"{u}\")"));
+    let list_type = s.list_style_type.css_text();
+    let list_position = if s.list_style_inside { "inside" } else { "outside" };
+    if list_type != "disc" {
+        row("list-style-type", &list_type);
+    }
+    if s.list_style_inside {
+        row("list-style-position", list_position);
+    }
+    if let Some(image) = &list_image {
+        row("list-style-image", image);
+    }
+    if list_type != "disc" || s.list_style_inside || list_image.is_some() {
+        row("list-style", &format!("{list_position} {} {list_type}", list_image.as_deref().unwrap_or("none")));
+    }
+    for (name, list) in [
+        ("counter-reset", &s.counter_reset),
+        ("counter-increment", &s.counter_increment),
+        ("counter-set", &s.counter_set),
+    ] {
+        if let Some(list) = list {
+            row(name, &list.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(" "));
+        }
+    }
     let fill = s.webkit_text_fill_color.unwrap_or(s.color);
     if fill != black {
         row("-webkit-text-fill-color", &css_color(fill));

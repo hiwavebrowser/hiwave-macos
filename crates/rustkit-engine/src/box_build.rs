@@ -977,6 +977,20 @@ impl layout_ctx::LayoutCtx {
                     );
                 }
 
+                if layout_box.style.display_modifier == rustkit_css::DisplayModifier::ListItem {
+                    let own = stylesheets
+                        .iter()
+                        .any(|s| s.styles_markers)
+                        .then(|| {
+                            self.pseudo_element_style(
+                                &tag_lower, attributes, stylesheets, ancestors, siblings_before, sib, "::marker",
+                                Some(&layout_box.style),
+                            )
+                        })
+                        .flatten();
+                    Self::add_list_marker(&mut layout_box, own);
+                }
+
                 // Check for ::before pseudo-element
                 let mut before_style = memoized_pseudo_style(node.id, Pseudo::Before, || {
                     self.pseudo_element_style(
@@ -2031,7 +2045,9 @@ impl layout_ctx::LayoutCtx {
                     && matches!(d.value, rustkit_css::PropertyValue::Specified(_))
             })
         });
-        if !declares_content {
+        // A list item's marker is there whether or not a rule gives it content.
+        let marker = pseudo == "::marker";
+        if !declares_content && !(marker && !matching_rules.is_empty()) {
             return None;
         }
 
@@ -2211,7 +2227,7 @@ impl layout_ctx::LayoutCtx {
 
         // Without `content` there is no box, so there is nothing to keep:
         // `*::before, *::after { box-sizing: … }` matches on every element.
-        pseudo_style.content.is_some().then_some(pseudo_style)
+        (marker || pseudo_style.content.is_some()).then_some(pseudo_style)
     }
 }
 

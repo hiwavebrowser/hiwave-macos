@@ -1364,6 +1364,7 @@ pub use script_budget::{
     SCRIPT_LAYOUT_UNITS_PER_ELEMENT, forced_layout_elements, js_bytecode_ops, js_work_units,
 };
 mod engine_live;
+mod lists;
 mod engine_anim_frame;
 mod engine_scripts;
 mod engine_script_flush;
@@ -5605,6 +5606,9 @@ mod css_cases;
 #[cfg(test)]
 #[path = "tests/css_alias_tests.rs"]
 mod css_alias_tests;
+#[cfg(test)]
+#[path = "tests/css_lists_tests.rs"]
+mod css_lists_tests;
 #[cfg(test)]
 #[path = "tests/gap_shorthand_tests.rs"]
 mod gap_shorthand_tests;

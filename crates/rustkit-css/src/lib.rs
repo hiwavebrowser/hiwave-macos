@@ -3613,6 +3613,26 @@ pub struct ComputedStyle {
     pub letter_spacing: Length,
     pub word_spacing: Length,
     pub text_indent: Length,
+    /// `list-style-type`; inherited.
+    pub list_style_type: lists::ListStyleType,
+    /// `list-style-position: inside`; inherited.
+    pub list_style_inside: bool,
+    /// `list-style-image: url()`; inherited.
+    pub list_style_image: Option<std::sync::Arc<str>>,
+    /// How many lists (`ul`, `ol`, `menu`, `dir`) this is in, itself
+    /// included, up to 3: the UA sheet's bullet by depth. Inherited.
+    pub list_depth: u8,
+    /// css-lists-3 §4: the counters this element resets, increments and
+    /// sets, in that order. Not inherited.
+    pub counter_reset: Option<lists::CounterList>,
+    pub counter_increment: Option<lists::CounterList>,
+    pub counter_set: Option<lists::CounterList>,
+    pub list_hints: lists::ListHints,
+    /// `content: none`, which on a `::marker` is no marker.
+    pub content_none: bool,
+    /// A `content` that names a counter: its text as written, and its
+    /// pieces. The engine numbers it once the boxes are built.
+    pub content_counters: Option<std::sync::Arc<(String, Vec<content::Piece>)>>,
     pub text_decoration_line: TextDecorationLine,
     pub text_decoration_color: Option<Color>,
     pub text_decoration_style: TextDecorationStyle,
@@ -4163,6 +4183,10 @@ impl ComputedStyle {
             letter_spacing: parent.letter_spacing.clone(),
             word_spacing: parent.word_spacing.clone(),
             text_indent: parent.text_indent.clone(),
+            list_style_type: parent.list_style_type.clone(),
+            list_style_inside: parent.list_style_inside,
+            list_style_image: parent.list_style_image.clone(),
+            list_depth: parent.list_depth,
             text_transform: parent.text_transform,
             white_space: parent.white_space,
             word_break: parent.word_break,
@@ -4376,6 +4400,9 @@ pub struct Stylesheet {
     /// CSSOM builds the link's `cssRules` from it. `None` for every other
     /// sheet.
     pub cssom_text: Option<std::sync::Arc<str>>,
+    /// Whether a rule may style a `::marker`: a list item in a document
+    /// without one needs no pseudo-element cascade.
+    pub styles_markers: bool,
 }
 
 impl ComputedStyle {
@@ -4490,6 +4517,7 @@ impl Stylesheet {
 
         debug!(rule_count = rules.len(), "CSS parsed");
         Ok(Stylesheet {
+            styles_markers: rules.iter().any(|r| r.selector.contains("::marker")),
             rules,
             layer_statements,
             keyframes: ast.keyframes,
@@ -4538,6 +4566,7 @@ mod outline_parse_tests;
 #[cfg(test)]
 mod cq_unit_parse_tests;
 pub mod content;
+pub mod lists;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
 pub mod selector_escape;

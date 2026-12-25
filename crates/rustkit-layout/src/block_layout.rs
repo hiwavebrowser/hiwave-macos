@@ -532,6 +532,8 @@ impl LayoutBox {
             && !self.style.display.is_atomic_inline()
             && !matches!(self.position, Position::Absolute | Position::Fixed)
             && !self.is_own_context_for_collapse()
+            // The marker makes a line where the item has none.
+            && self.list_marker.is_none()
             && !self.style.aspect_ratio.is_some_and(|r| r.is_finite() && r > 0.0)
             && is_margin_collapsible_through(
                 &self.style,

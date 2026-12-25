@@ -771,6 +771,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         table_widths: _,
         scrollbar_overflows,
         pseudo_animation_key,
+        list_marker,
+        inside_marker,
         formatting_root,
         text_line_pitch,
     } = a;
@@ -793,6 +795,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         && *table_span == b.table_span
         && *table_caption_shift == b.table_caption_shift
         && *pseudo_animation_key == b.pseudo_animation_key
+        && *list_marker == b.list_marker
+        && *inside_marker == b.inside_marker
         && *formatting_root == b.formatting_root
         && *text_line_pitch == b.text_line_pitch
         && scrollbar_overflows.get() == b.scrollbar_overflows.get()

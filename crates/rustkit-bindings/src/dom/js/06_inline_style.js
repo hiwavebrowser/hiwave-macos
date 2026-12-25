@@ -594,14 +594,15 @@
         'border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
         'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing ' +
         'clear clip clip-path color column-count column-gap container container-name container-type content ' +
-        'cursor display fill fill-opacity fill-rule filter flex flex-basis flex-direction flex-flow flex-grow ' +
+        'counter-increment counter-reset counter-set cursor display fill fill-opacity fill-rule filter flex flex-basis flex-direction flex-flow flex-grow ' +
         'flex-shrink flex-wrap float font font-family font-optical-sizing font-size font-stretch font-style ' +
         'font-variation-settings font-weight gap grid-area ' +
         'grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end grid-column-start ' +
         'grid-gap grid-row grid-row-end grid-row-start grid-template grid-template-areas ' +
         'grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end ' +
         'inset-block-start inset-inline inset-inline-end inset-inline-start isolation justify-content ' +
-        'justify-items justify-self left letter-spacing line-break line-height margin margin-block ' +
+        'justify-items justify-self left letter-spacing line-break line-height list-style ' +
+        'list-style-image list-style-position list-style-type margin margin-block ' +
         'margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end ' +
         'margin-inline-start margin-left margin-right margin-top max-block-size max-height max-inline-size ' +
         'max-width min-block-size min-height min-inline-size min-width object-fit object-position opacity ' +
@@ -625,25 +626,27 @@
     // regex here would overwrite the page's RegExp.$1, and a page may have replaced split or sort.
     function styleTables() {
         if (STYLE_NAMES !== null) return;
-        var parsed = objCreate(null), names = objCreate(null), own = [], n = 0, i = 0, j, c, d, camel, up;
-        while (i < PARSED_LIST.length) {
-            j = i;
-            while (j < PARSED_LIST.length && strCode(PARSED_LIST, j) !== 32) j++;
-            d = ''; camel = ''; up = false;
-            for (; i < j; i++) {
-                c = strCode(PARSED_LIST, i);
-                d += fromCode(c);
+        var parsed = objCreate(null), names = objCreate(null), own = [], n = 0, i, c, d = '';
+        function add(d) {
+            var camel = '', up = false, i, c;
+            for (i = 0; i < d.length; i++) {
+                c = strCode(d, i);
                 if (c === 45) { up = true; continue; }                  // '-'
                 camel += fromCode(up && c >= 97 && c <= 122 ? c - 32 : c);
                 up = false;
             }
-            i = j + 1;
             parsed[d] = true;
             names[camel] = d;                                           // `-webkit-x` gives `WebkitX`
             if (strCode(d, 0) === 45) names[camel = 'w' + stripFirst(camel)] = d;   // and `webkitX`
             if (camel !== d) names[d] = d;
             insertSorted(own, n++, camel);
         }
+        for (i = 0; i <= PARSED_LIST.length; i++) {
+            c = i < PARSED_LIST.length ? strCode(PARSED_LIST, i) : 32;
+            if (c === 32) { add(d); d = ''; } else d += fromCode(c);
+        }
+        // An alias of a listed property is a name too; Chromium leaves its `-epub-` ones out.
+        for (d in CSS_ALIASES) if (!parsed[d] && parsed[CSS_ALIASES[d]] && strCode(d, 1) !== 101) add(d);
         if (parsed['float']) names.cssFloat = 'float';
         PARSED_CSS = parsed; STYLE_OWN = own; STYLE_NAMES = names;
     }
