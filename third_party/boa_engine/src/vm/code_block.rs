@@ -6,7 +6,7 @@ use crate::{
     Context, JsBigInt, JsString, JsValue, SpannedSourceText,
     builtins::{
         OrdinaryObject,
-        function::{BuiltInFunctionObject, OrdinaryFunction, ThisMode},
+        function::{OrdinaryFunction, ThisMode},
     },
     object::{JsObject, shape::shared_shape::template::ObjectTemplate},
     property::PropertyKey,
@@ -1333,8 +1333,6 @@ pub(crate) fn create_function_object(
     if let Some(constructor_prototype) = &constructor_prototype {
         constructor_prototype.borrow_mut().properties_mut().storage[0] = constructor.clone().into();
     }
-    // HIWAVE PATCH (function-caller): sloppy ordinary constructors get an own caller accessor.
-    BuiltInFunctionObject::install_sloppy_caller(&constructor, context);
     constructor
 }
 
@@ -1403,8 +1401,6 @@ pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Con
 
         prototype.borrow_mut().properties_mut().storage[0] = constructor.clone().into();
 
-        // HIWAVE PATCH (function-caller): sloppy ordinary constructors get an own caller accessor.
-        BuiltInFunctionObject::install_sloppy_caller(&constructor, context);
         constructor
     }
 }
