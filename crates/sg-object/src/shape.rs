@@ -1,6 +1,6 @@
 use crate::PropertyKey;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{hash_map, BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -231,7 +231,10 @@ impl Dictionary {
             None => return None,
         };
         let entry = Entry { order: self.next_order, place, attributes };
-        assert!(self.entries.insert(key, entry).is_none(), "the shape has this key");
+        match self.entries.entry(key) {
+            hash_map::Entry::Vacant(free) => free.insert(entry),
+            hash_map::Entry::Occupied(_) => panic!("the shape has this key"),
+        };
         self.order.insert(self.next_order, key);
         self.next_order += 1;
         Some(place)
@@ -396,7 +399,8 @@ impl ShapeTable {
         Some(Property { slot: shape.root.slot(place), attributes: keys.list[place as usize].1 })
     }
 
-    /// The properties in the order they were added.
+    /// The properties in the order they were added. A dictionary's include array indices and private keys where they
+    /// were added: whoever lists an object's keys puts the indices first, in order, and leaves private keys out.
     pub fn properties(&self, id: ShapeId) -> impl Iterator<Item = (PropertyKey, Property)> + '_ {
         let shape = self.get(id);
         let shared = (0..shape.count).map(move |place| {
@@ -412,12 +416,14 @@ impl ShapeTable {
         shared.chain(own)
     }
 
-    /// The shape after adding `key`. `None` when there are too many for a shape: the object must become a
-    /// dictionary (`to_dictionary`). Panics if the shape has the key or is not extensible, or if the key is an array
-    /// index and the shape is not a dictionary.
+    /// The shape after adding `key`. `None` from a shared shape when there are too many for one: the object must
+    /// become a dictionary (`to_dictionary`). `None` from a dictionary when every slot is taken: there is nowhere
+    /// further to go, so the caller reports that there is no memory. Panics if the shape has the key, if it is not
+    /// extensible and the key is not private (a class adds `#x` to a frozen object), or if the key is an array index
+    /// and the shape is not a dictionary.
     pub fn add(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         if let Some(shape) = self.dictionary_mut(id) {
-            assert!(shape.extensible, "the shape is not extensible");
+            assert!(shape.extensible || key.is_private(), "the shape is not extensible");
             let root = shape.root;
             let dictionary = shape.dictionary.as_mut().expect("just seen");
             let before = root.overflow_capacity(dictionary.places);
@@ -427,7 +433,7 @@ impl ShapeTable {
         }
         assert!(key.as_index().is_none(), "an array index is an element");
         let shape = self.get(id);
-        assert!(shape.extensible, "the shape is not extensible");
+        assert!(shape.extensible || key.is_private(), "the shape is not extensible");
         let (root, count) = (shape.root, shape.count);
         if count == MAX_PROPERTIES {
             return None;
@@ -485,6 +491,9 @@ impl ShapeTable {
 
     /// The shape after deleting `key`: the same one for a dictionary, and the one before for a shape whose last step
     /// added it. Otherwise `None`, and the object must become a dictionary. Panics if the shape lacks the key.
+    ///
+    /// The value stays in its slot: whoever stores the object's values empties it now, or it keeps what it points at
+    /// alive until the slot is used again.
     pub fn remove(&mut self, id: ShapeId, key: PropertyKey) -> Option<ShapeId> {
         assert!(self.lookup(id, key).is_some(), "the shape has this key");
         if let Some(shape) = self.dictionary_mut(id) {
