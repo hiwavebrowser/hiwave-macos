@@ -132,6 +132,34 @@ pub(crate) fn html_legacy_color(value: &str) -> String {
     }
 }
 
+/// The presentational hints of an `<iframe>` (`width`, `height`, and `frameborder` when it reads as 0, as
+/// any non-number does in Chrome) and of a frame's `<body>`, which the engine gives the iframe's
+/// `marginwidth` and `marginheight`.
+pub(crate) fn frame_presentational_hints(tag: &str, attributes: &rustkit_dom::AttrMap) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    match tag {
+        "iframe" => {
+            for name in ["width", "height"] {
+                if let Some(v) = attributes.get(name).and_then(|v| html_dimension(v, false)) {
+                    out.push((name, v));
+                }
+            }
+            if attributes.get("frameborder").is_some_and(|v| parse_html_non_negative_integer(v).unwrap_or(0) == 0) {
+                out.push(("border-width", "0px".to_string()));
+            }
+        }
+        "body" => {
+            for (name, sides) in [("marginwidth", ["margin-left", "margin-right"]), ("marginheight", ["margin-top", "margin-bottom"])] {
+                if let Some(n) = attributes.get(name).and_then(|v| parse_html_non_negative_integer(v)) {
+                    out.extend(sides.map(|side| (side, format!("{n}px"))));
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// The presentational hints (HTML §15.3.8, "Tables") of a table element, as
 /// CSS declarations. Only the attributes real tables use are mapped:
 /// `width`, `height`, `border`, `cellpadding`, `cellspacing`, `align` on

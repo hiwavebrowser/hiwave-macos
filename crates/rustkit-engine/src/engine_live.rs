@@ -605,6 +605,12 @@ impl Engine {
         // An idle frames turn: nothing to drain. Spares are built only on one
         // (Atlas ruling C): never inside a drain on the load path.
         let idle = requests.is_empty();
+        // A frame's document is made at the size of its box: lay out what scripts wrote first.
+        if requests.iter().any(|r| r.url.is_some()) {
+            if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Timer)) {
+                debug!(error = %e, "frames: the layout before a frame's load failed");
+            }
+        }
         for request in requests {
             changed |= self.drop_frame(id, request.node);
             let Some(mut target) = request.url.as_deref().and_then(|u| Url::parse(u).ok()) else { continue };
@@ -653,7 +659,7 @@ impl Engine {
             // is already bound to its about:blank document and is the frame's
             // window; what is left is its size, and the view below.
             let adopted = if request.prebuilt && blank {
-                parent_of(self, id).and_then(|parent| parent.take_spare().map(|child| (child, parent.frame_size(request.node))))
+                parent_of(self, id).and_then(|parent| parent.take_spare().map(|child| (child, self.frame_viewport(id, request.node, parent))))
             } else {
                 None
             };
@@ -727,7 +733,7 @@ impl Engine {
             let document = Rc::new(document);
             let Some((child, (width, height))) = parent_of(self, id).and_then(|parent| {
                 let child = parent.new_child().ok()?;
-                Some((child, parent.frame_size(request.node)))
+                Some((child, self.frame_viewport(id, request.node, parent)))
             }) else {
                 continue;
             };
@@ -757,8 +763,20 @@ impl Engine {
             }
             (child, document, target, width, height)
             };
+            // The iframe's margins are its document's body's (HTML §15.3.6): Blink gives the body the
+            // attributes, and so does this, before the document's own scripts.
+            for name in ["marginwidth", "marginheight"] {
+                let margin = self
+                    .node(id, request.node)
+                    .and_then(|owner| owner.get_attribute(name).and_then(parse_html_non_negative_integer));
+                if let Some(margin) = margin {
+                    let _ = child.evaluate(&format!(
+                        "document.body && !document.body.hasAttribute('{name}') && document.body.setAttribute('{name}', '{margin}')"
+                    ));
+                }
+            }
             // The frame's own page state, offscreen, at its viewport.
-            let bounds = Bounds { x: 0, y: 0, width: width.round().max(1.0) as u32, height: height.round().max(1.0) as u32 };
+            let bounds = Bounds { x: 0, y: 0, width: width as u32, height: height as u32 };
             let Ok(fid) = self.insert_offscreen_view(bounds) else {
                 if let Some(parent) = parent_of(self, id) {
                     parent.drop_child(child);
@@ -799,6 +817,7 @@ impl Engine {
             }
             self.attach_editing(fid, &child);
             if let Some(frame) = self.views.get_mut(&fid) {
+                frame.framed = true;
                 frame.framed_in = Some(frame_site);
                 frame.canvases = Some(child.canvas_source());
                 frame.blob_urls = Some(child.blob_urls());
@@ -976,6 +995,7 @@ impl Engine {
             }
             if let Some(view) = self.views.get_mut(&id) {
                 view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
+                view.frames_sized_at = None;
             }
             // The initial about:blank of a frame nothing listened to at
             // its insertion: Chrome fired that `load` inside the insertion,
@@ -1082,6 +1102,41 @@ impl Engine {
         }
     }
 
+    /// The viewport of view `id`'s frame `node`: its iframe's content box as laid out, whole px; 0x0 for
+    /// an iframe that never had a box (`display: none`), as in Chrome. Before the page's first layout, what the
+    /// element's own style and attributes say.
+    fn frame_viewport(&self, id: EngineViewId, node: usize, parent: &DomBindings) -> (f64, f64) {
+        match self.views.get(&id).and_then(|v| v.layout.as_deref()) {
+            Some(layout) => {
+                let (w, h) = frame_box_size(layout, node).unwrap_or_default();
+                (w.into(), h.into())
+            }
+            None => parent.frame_size(node),
+        }
+    }
+
+    /// Give each of view `id`'s frames the size its iframe's box has now; the frame's next turn lays it
+    /// out and fires its `resize`. One with no box now (`display: none`) keeps its size, as in Chrome.
+    /// Reads the boxes once per painted frame of the page.
+    fn follow_frame_boxes(&mut self, id: EngineViewId) {
+        let Some(view) = self.views.get_mut(&id).filter(|v| !v.frames.is_empty()) else { return };
+        let at = Some((view.nav_id, view.frame_generation));
+        if view.frames_sized_at == at {
+            return;
+        }
+        let Some(layout) = view.layout.clone() else { return };
+        view.frames_sized_at = at;
+        let sizes: Vec<_> = view.frames.iter().filter_map(|(node, f)| Some((f.view, frame_box_size(&layout, *node)?))).collect();
+        for (fid, (width, height)) in sizes {
+            let Some(bounds) = self.views.get(&fid).and_then(|f| f.headless_bounds) else { continue };
+            if (bounds.width, bounds.height) != (width, height) {
+                if let Err(e) = self.set_view_bounds(fid, Bounds { width, height, ..bounds }) {
+                    debug!(error = %e, "frames: a frame did not take its box's size");
+                }
+            }
+        }
+    }
+
     /// Drop the frame of iframe `node` of view `id`, if it has one: its
     /// offscreen view goes, and its realm with it.
     pub(crate) fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
@@ -1098,6 +1153,7 @@ impl Engine {
     /// parent is laid out again when a frame was (its paint includes the
     /// frame's).
     pub(crate) async fn pump_frames(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
+        self.follow_frame_boxes(id);
         let frames: Vec<EngineViewId> = self
             .views
             .get(&id)
@@ -1362,15 +1418,20 @@ impl Engine {
         }
     }
 
-    /// A frame request the page made during this turn asks for the next
-    /// turn at once (see [`Self::pump_live`]).
-    pub(crate) fn frame_requests_wake(&self, id: EngineViewId, mut out: LivePump) -> LivePump {
+    /// A frame request the page made during this turn, or a frame whose box this turn resized, asks for
+    /// the next turn at once (see [`Self::pump_live`]).
+    pub(crate) fn frame_requests_wake(&mut self, id: EngineViewId, mut out: LivePump) -> LivePump {
+        self.follow_frame_boxes(id);
+        let resized = self
+            .views
+            .get(&id)
+            .is_some_and(|v| v.frames.values().any(|f| self.views.get(&f.view).is_some_and(|f| f.pending_resize.is_some())));
         let asked = self
             .views
             .get(&id)
             .and_then(|v| v.doc.live_bindings())
             .is_some_and(|bindings| bindings.has_frame_requests());
-        if asked {
+        if asked || resized {
             out.next_timer_ms = Some(0);
         }
         out
@@ -2036,4 +2097,12 @@ impl Engine {
         out
     }
 
+}
+
+/// The content box of the iframe `node` in whole px.
+fn frame_box_size(layout: &LayoutBox, node: usize) -> Option<(u32, u32)> {
+    box_of_node(layout, node).map(|b| {
+        let content = b.dimensions.content;
+        (content.width.round().max(0.0) as u32, content.height.round().max(0.0) as u32)
+    })
 }

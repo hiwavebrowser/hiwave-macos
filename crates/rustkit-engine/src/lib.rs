@@ -371,6 +371,9 @@ mod script_net_t7_tests;
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
 #[cfg(test)]
+#[path = "tests/frame_size_tests.rs"]
+mod frame_size_tests;
+#[cfg(test)]
 #[path = "tests/frame_window_tests.rs"]
 mod frame_window_tests;
 #[cfg(test)]
@@ -2398,11 +2401,11 @@ struct FrameState {
 
 /// The display-list key of the iframe element `node`'s replaced box.
 fn frame_key(node: usize) -> String {
-    format!("rustkit-frame:{node}")
+    format!("{}frame:{node}", rustkit_layout::NO_RATIO_KEY_PREFIX)
 }
 
 fn frame_node(key: &str) -> Option<usize> {
-    key.strip_prefix("rustkit-frame:").and_then(|n| n.parse().ok())
+    key.strip_prefix(rustkit_layout::NO_RATIO_KEY_PREFIX)?.strip_prefix("frame:")?.parse().ok()
 }
 
 /// The document that started a navigation, held for the load of its URL ([`DocState::nav_initiator`]). As an
@@ -2445,6 +2448,10 @@ struct ViewState {
     /// (`EngineConfig::nested_contexts`), and the navigation they belong to.
     frames: HashMap<usize, FrameState>,
     frames_nav: u64,
+    /// This view is an iframe's document: its parent's frames draw it and no window hears its events.
+    framed: bool,
+    /// The painted frame of this view its iframes' boxes were last read from (`follow_frame_boxes`).
+    frames_sized_at: Option<(u64, u64)>,
     /// For a frame's view: what its loads are cached under (`fetch_site::framed_site`), from before it loads anything.
     framed_in: Option<Option<String>>,
     /// What the last wheel moved, while a run of wheels holds to it.
@@ -4419,6 +4426,8 @@ impl Engine {
         ViewState {
             frames: HashMap::new(),
             frames_nav: 0,
+            framed: false,
+            frames_sized_at: None,
             framed_in: None,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
@@ -4736,7 +4745,9 @@ impl Engine {
 
         debug!(?id, ?bounds, is_headless, "Resizing view");
 
-        if let Some(presenter) = self.presenter.as_mut() {
+        // A frame's document has no texture of its own (its page's frame draws it), so its size has no
+        // texture's limits: it may be 0x0, or past the GPU's largest.
+        if let Some(presenter) = self.presenter.as_mut().filter(|_| !view.framed) {
             presenter.apply_bounds(viewhost_id, is_headless, bounds)?;
         }
 
