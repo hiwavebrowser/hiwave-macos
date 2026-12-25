@@ -3402,7 +3402,7 @@ is compiled into `hiwave` or copied into an app bundle.
   (`crates/sg-builtins/src/glibc/`). The `sg-*` crates are not in the
   dependency closure of the `hiwave` binary. Each file carries its notice.
   Rust translations of `s_sin.c`, `branred.c`, `sincostab.c` and their headers
-  (`usncs.h`, `branred.h`, `mydefs.h`, `dla.h`, `trig.h`) from glibc's IBM
+  (`usncs.h`, `branred.h`, `mydefs.h`, `dla.h`) from glibc's IBM
   Accurate Mathematical Library, as carried in V8 14.8's `third_party/glibc`
   (glibc revision 4e21c2075193e406a92c0d1cb091a7c804fda4d9). Copyright (C)
   2001-2022 Free Software Foundation, Inc. **LGPL-2.1-or-later**; the text is

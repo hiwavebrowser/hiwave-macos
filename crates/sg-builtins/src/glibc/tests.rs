@@ -23,9 +23,9 @@
 
 //! Bit-exact expectations for `sin` and `cos`.
 //!
-//! The tables are Chrome 148.0.7778.216's own answers (Linux x86_64), taken from the table that
-//! `tools/sg/oracle/math_table.mjs` records: the first of its inputs that fall in each range of the argument the C
-//! tells apart, down to the quadrant a large argument reduces to. None of the expected bits came from this code.
+//! The tables are Chrome 148.0.7778.216's own answers (Linux x86_64), taken from a table of its `Math` results over
+//! random arguments: the first of the inputs that fall in each range of the argument the C tells apart, down to the
+//! quadrant a large argument reduces to. None of the expected bits came from this code.
 //! The table has no zero and no infinity among its inputs, so those are checked separately against what the
 //! language specification requires of them, which is exact.
 
