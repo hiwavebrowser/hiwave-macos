@@ -46,6 +46,23 @@ def render(programs, answers) -> str:
 PER_PLATFORM = {"MATH_PLATFORM"}
 
 
+# Lists whose answers depend on the local time zone. Chrome takes it from TZ; every other list is recorded in UTC.
+ZONES = {
+    "DATE_PARSE": "Asia/Kolkata",
+    "DATE_PARSE_RANDOM": "Asia/Kolkata",
+    "DATE_IN_NEW_YORK": "America/New_York",
+    "DATE_IN_KOLKATA": "Asia/Kolkata",
+    "DATE_IN_LORD_HOWE": "Australia/Lord_Howe",
+    "DATE_IN_APIA": "Pacific/Apia",
+    "DATE_IN_CASABLANCA": "Africa/Casablanca",
+    "DATE_CHANGES_NEW_YORK": "America/New_York",
+    "DATE_CHANGES_KOLKATA": "Asia/Kolkata",
+    "DATE_CHANGES_LORD_HOWE": "Australia/Lord_Howe",
+    "DATE_CHANGES_APIA": "Pacific/Apia",
+    "DATE_CHANGES_CASABLANCA": "Africa/Casablanca",
+}
+
+
 def own_platform(name: str) -> str:
     """The suffix of a per-platform list's file: `.linux-x86_64`, `.macos-aarch64`, `.windows-x86_64`."""
     if name not in PER_PLATFORM:
@@ -71,13 +88,17 @@ def main() -> int:
             if wanted and name not in wanted:
                 continue
             answers_path = pathlib.Path(tmp) / f"{name}.answers"
+            zone = ZONES.get(name, "UTC")
             subprocess.run(
                 ["node", str(ROOT / "tools" / "sg" / "oracle" / "chrome_contract.mjs"), str(ROOT / "tools" / "parity_oracle"), str(path), str(answers_path)],
+                env=dict(os.environ, TZ=zone),
                 check=True,
             )
             reply = json.loads(answers_path.read_text(encoding="utf-8"))
             if reply["chrome"] != PINNED:
                 raise SystemExit(f"this is Chrome {reply['chrome']}, not the pinned {PINNED}")
+            if not reply["inZone"]:
+                raise SystemExit(f"{name}: Chrome's time zone is {reply['zone']}, not {zone}")
             programs = json.loads(path.read_text(encoding="utf-8"))
             text = render(programs, reply["results"])
             (OUT / f"{name}{own_platform(name)}.txt").write_bytes(text.encode("utf-8", "surrogatepass"))

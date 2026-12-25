@@ -94,11 +94,11 @@ fn reflect_names_a_value_as_chrome_does() {
 const MUST_STOP: &[&str] = &[
     "print(Reflect.ownKeys(globalThis).length);",
     "try { Reflect.construct(() => {}, []); } catch (e) { print(e.message); }",
-    "print(typeof Reflect.get([], 'flat'));",
-    "print(typeof Reflect.getOwnPropertyDescriptor(Array.prototype, 'flat'));",
-    "print(Reflect.defineProperty(Array.prototype, 'flat', {value: 1}));",
-    "var r = {}; print(Reflect.set([], 'flat', 1, r), r.flat);",
-    "print(Reflect.set({}, 'flat', 1, Array.prototype));",
+    "print(typeof Reflect.get(Object.create(Math), 'sumPrecise'));",
+    "print(typeof Reflect.getOwnPropertyDescriptor(Math, 'sumPrecise'));",
+    "print(Reflect.defineProperty(Math, 'sumPrecise', {value: 1}));",
+    "var r = {}; print(Reflect.set(Object.create(Math), 'sumPrecise', 1, r), r.sumPrecise);",
+    "print(Reflect.set({}, 'sumPrecise', 1, Math));",
     // A getter for the prototype of what a function of the program makes.
     "var B = function () {}.bind(); Object.defineProperty(B, 'prototype', {get: function () { return null; }}); print(typeof Reflect.construct(function () {}, [], B));",
     "try { print(Reflect.apply(function () { return arguments.length; }, null, {length: 70000})); } catch (e) { print(e.name); }",
