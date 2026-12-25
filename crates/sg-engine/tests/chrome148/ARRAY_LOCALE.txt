@@ -31,3 +31,10 @@ thrown 'stop'
 get length get 0 get 1
 'cut,boolean2,'
 # ok
+==== sg-case c88764d3fab75ca2
+'x,y,'
+'x,y,true'
+'a,b'
+''
+'string x 2,object y 2'
+# ok

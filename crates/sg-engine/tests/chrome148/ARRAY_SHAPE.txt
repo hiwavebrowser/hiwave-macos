@@ -124,3 +124,12 @@ false
 2
 true false
 # ok
+==== sg-case 6532fb7b1e700e98
+function
+true 0
+TypeError
+TypeError
+# ok
+==== sg-case 8e497206c132ac76
+1 true 0
+# ok

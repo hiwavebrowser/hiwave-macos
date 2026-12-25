@@ -279,3 +279,21 @@ TypeError: Cannot assign to read only property 'length' of object '[object Array
 TypeError: Cannot assign to read only property '0' of object '[object Array]'
 1
 # ok
+==== sg-case a0ec58f8185b3ba3
+TypeError: Cannot set property 1 of [object Array] which has only a getter
+TypeError: Cannot assign to read only property '1' of object '[object Object]'
+TypeError: Cannot set property 1 of [object Object] which has only a getter
+TypeError: Cannot add property 0, object is not extensible
+TypeError: Cannot assign to read only property 'length' of object '[object String]'
+TypeError: Cannot assign to read only property 'length' of object '[object String]'
+TypeError: Cannot assign to read only property '0' of object '[object String]'
+1
+# ok
+==== sg-case 2edb6246546f294e
+TypeError: Failed to set the 'length' property on 'Array': Cannot delete property '4' of [object Array]
+TypeError: Failed to set the 'length' property on 'Array': Cannot delete property '4' of [object Array]
+TypeError: Cannot redefine property: 0
+TypeError: Cannot redefine property: 0
+TypeError: Cannot define property 1, object is not extensible
+TypeError: Cannot define property 1, object is not extensible
+# ok

@@ -68,3 +68,13 @@ made 1 0 made 1 0
 TypeError: Cannot define property 0, object is not extensible
 TypeError: Cannot define property 0, object is not extensible
 # ok
+==== sg-case 9a5eb0f53416e0c7
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+true
+RangeError: Maximum call stack size exceeded
+31
+9
+[1, 2]
+[[1, 2]]
+# ok
