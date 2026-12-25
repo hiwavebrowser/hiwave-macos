@@ -74,6 +74,21 @@ impl UnmappedArguments {
         // 9. Return obj.
         obj
     }
+
+    /// The object `f.arguments` gives for a running call: that of a sloppy function, not mapped to its parameters.
+    ///
+    /// HIWAVE PATCH (function-caller).
+    pub(crate) fn of_call(func: &JsObject, arguments_list: &[JsValue], context: &Context) -> JsObject {
+        let values_function = context.intrinsics().objects().array_prototype_values();
+        let obj = context.intrinsics().templates().mapped_arguments().create(
+            Self,
+            vec![arguments_list.len().into(), values_function.into(), func.clone().into()],
+        );
+        obj.borrow_mut()
+            .properties_mut()
+            .override_indexed_properties(arguments_list.iter().cloned().collect());
+        obj
+    }
 }
 
 /// `MappedArguments` represents an Arguments exotic object.

@@ -2,6 +2,8 @@
 //! measured: tools/parity_oracle/css_alias_cases.json). An alias is resolved when a declaration is
 //! parsed: the cascade, the CSSOM and `@supports` only ever see the real name.
 
+// The names are those in Blink `core/css/css_properties.json5`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 use std::borrow::Cow;
 
 /// `-webkit-<name>` is `<name>`.

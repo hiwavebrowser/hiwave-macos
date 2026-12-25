@@ -1066,6 +1066,7 @@ pub(crate) fn unpremultiply_px(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
 }
 
 /// Skia's unpremultiply (SkUnPreMultiply): `c * 255 / a`, rounded.
+// Adapted from Skia `include/core/SkUnPreMultiply.h` and `src/core/SkUnPreMultiply.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 fn unpremultiply(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
     match a {
         0 => [0, 0, 0, 0],
