@@ -16,4 +16,4 @@ mod store;
 pub use convert::{is_space, number_to_string, string_to_number, to_int32};
 pub use interp::{intrinsic, Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};
 pub use scope::{Args, Local, Property, Scope};
-pub use store::{index_of, names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
+pub use store::{index_of, names, Attrs, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
