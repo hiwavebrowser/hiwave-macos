@@ -966,6 +966,23 @@ impl RustKitView {
         Self::from_parts(Some(handle), Some(Rc::new(RefCell::new(endpoint))), None, None, Some(view_id), None, 0)
     }
 
+    /// The newest frame the page published to this content-thread view, as (navigation
+    /// generation, generation); `None` before the first or on the inline path (tests: VT2's
+    /// hidden page publishes none).
+    #[cfg(test)]
+    pub(crate) fn published_frame_for_test(&self) -> Option<(u64, u64)> {
+        self.harvest();
+        self.latest_commit.borrow().as_ref().map(|c| (c.nav_generation, c.generation))
+    }
+
+    /// The viewport the newest published frame was laid out for, in CSS pixels (tests: VT2's
+    /// first frame after showing a page that was resized while hidden).
+    #[cfg(test)]
+    pub(crate) fn published_size_for_test(&self) -> Option<(u32, u32)> {
+        self.harvest();
+        self.latest_commit.borrow().as_ref().map(|c| c.laid_out_for)
+    }
+
     /// [`Self::headless_content`] on `builder`: the app's content builder
     /// with a test's own budget and stop (#1612: the H19 pins check the stop
     /// logic at 2 s, not the wall-clock 30 s).
@@ -1500,11 +1517,18 @@ impl RustKitView {
         if !self.is_open() {
             return;
         }
+        // Chrome 148 (hidden_tab_cft148.json): hidden, `blur` then `visibilitychange`; shown,
+        // `visibilitychange` then `focus`.
+        if !shown {
+            self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: false }));
+        }
         if *self.visible.borrow() != shown {
             *self.visible.borrow_mut() = shown;
             self.submit_queued(PageCmd::SetVisible { visible: shown });
         }
-        self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: shown }));
+        if shown {
+            self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: true }));
+        }
     }
 
     /// [`Self::submit`] that never drops: an inline page busy with a load

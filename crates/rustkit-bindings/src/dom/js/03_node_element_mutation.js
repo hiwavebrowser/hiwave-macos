@@ -162,10 +162,10 @@
 
     // ParentNode.append/prepend and ChildNode.before/after/replaceWith
     // (DOM §4.2.6, §4.2.8) take nodes or strings; a string becomes a Text
-    // node. DOM gathers them into a DocumentFragment; there are no
-    // fragments yet, so the nodes are detached first and then inserted one
-    // by one at the same reference point, which gives the same tree. A
-    // failed validity check part-way leaves the earlier nodes inserted.
+    // node. Several are gathered into one DocumentFragment ("convert nodes
+    // into a node") and inserted in one write, so the host checks them as
+    // a whole and a failed check inserts none of them (#805). As in Chrome
+    // 148, a node a failed call took from its parent is left with none.
     function toNodes(args) {
         var nodes = Array.prototype.map.call(args, function (a) {
             return a != null && a[SLOT] ? a : g.document.createTextNode(String(a));
@@ -174,7 +174,20 @@
         return nodes;
     }
     function insertAll(parent, nodes, ref, method, replacing) {
-        nodes.forEach(function (n) { write('insert', parent, n, ref, method, replacing); });
+        if (nodes.length === 1) {
+            write('insert', parent, nodes[0], ref, method, replacing);
+            return;
+        }
+        if (!nodes.length) return;
+        // Neither step is a call page script can see, as in Chrome.
+        var f = newFragment.call(parent.nodeType === 9 ? parent : parent.ownerDocument || g.document);
+        try {
+            nodes.forEach(function (n) { write('insert', f, n, null, method, true); });
+            write('insert', parent, f, ref, method, replacing);
+        } catch (e) {
+            while (f.firstChild) write('remove', f, f.firstChild, null, method);
+            throw e;
+        }
     }
     // DOM queues one record per call of these; they make several writes,
     // which an observer merges into one while `fn` runs.

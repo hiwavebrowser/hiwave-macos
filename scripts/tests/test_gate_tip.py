@@ -42,9 +42,53 @@ class Config(unittest.TestCase):
         self.assertTrue(b.members[0].tip)
         self.assertEqual(b.rw_set, "smoke")   # the full real-window set has its own nightly
 
+    ENTRY = ('[[value]]\ncase = "x/one"\nfrom = 68.8542\nto = 98.4375\nmerge = 7\n'
+             'why = "https://github.com/hiwavebrowser/hiwave-macos/pull/7#issuecomment-1"\n')
+
+    def test_an_accepted_wpt_value_comes_from_the_commit_under_test_and_never_from_the_machine(self):
+        with tempfile.TemporaryDirectory() as d:
+            git(d, "init", "-q"); f = Path(d) / tip.ACCEPTED; f.parent.mkdir(parents=True)
+            git(d, "commit", "-q", "--allow-empty", "-m", "none")
+            f.write_text(self.ENTRY)   # only in the checkout: by hand
+            self.assertEqual(tip.accepted_values(Path(d), "HEAD"), [])
+            git(d, "add", tip.ACCEPTED); git(d, "commit", "-q", "-m", "one")
+            got = tip.accepted_values(Path(d), "HEAD")
+            b = config.parse(tip.config_text(26122122, 265, A, B, C, "/nonexistent/wt", {"engine": 3801}, True, got))
+            self.assertEqual(b.accepted_moves, [config.AcceptedMove("x/one", 68.8542, 98.4375, got[0]["why"])])
+            self.assertEqual((b.stages_skip, b.floors), (list(tip.DAY_SKIP), {"engine": 3801}))
+            for bad in (self.ENTRY.replace("merge = 7\n", ""), self.ENTRY.replace("#issuecomment-1", ""), self.ENTRY + 'note = "x"\n'):
+                f.write_text(bad); git(d, "commit", "-qam", "bad")
+                with self.assertRaisesRegex(RuntimeError, "why"):
+                    tip.accepted_values(Path(d), "HEAD")
+
+    def test_only_the_exact_new_value_passes_and_the_run_names_what_it_used(self):
+        import parse
+        v = {"case": "x/one", "from": 68.8542, "to": 98.4375, "merge": 7, "why": "https://github.com/o/r/pull/7#issuecomment-1"}
+        b = config.parse(tip.config_text(26122122, 265, A, B, C, "/nonexistent/wt", {"engine": 3801}, True, [v]))
+        wpt = lambda pct: {"cases": [{"id": "x/one", "status": "FAIL", "diff_pct": pct}]}
+        with tempfile.TemporaryDirectory() as d:
+            ctx = types.SimpleNamespace(batch=b, dir=Path(d), note=lambda *_: None, log=lambda *_: None)
+            info = {"number": 26122122, "good": 265, "base": A, "head": C, "landings": [], "day": True, "wall_s": 60, "red": [], "not_run": [],
+                    "result": "GREEN", "accepted": [v]}
+            (Path(d) / "times.txt").write_text("[00:00:00] GATE START\n")
+            for pct, bad, words in ((98.4375, 0, "used"), (98.5, 1, "not used by this run"), (90.0, 1, "not used by this run"), (68.8542, 0, "not used by this run")):
+                g = parse.wpt_gate(wpt(68.8542), wpt(pct), accepted=b.accepted_moves)
+                self.assertEqual((g["bad"], stages.wpt_judge(ctx, g)), (bad, not bad))
+                self.assertIn("x/one: 68.8542 -> 98.4375, merge #7, %s: %s\n" % (v["why"], words), tip.report(Path(d), None, info, {}))
+                self.assertEqual(tip.accepted_words(Path(d)), "; 1 accepted WPT value used" if words == "used" else "")
+
+    def test_the_accepted_values_in_the_repository_are_well_formed(self):
+        self.assertIsInstance(tip.accepted_values(GATE.parents[1], "HEAD"), list)
+
     def test_the_day_run_leaves_out_the_campaign_and_the_board(self):
         night, day = ([n for n, _, _ in stages.stages(batch(d))] for d in (False, True))
         self.assertEqual([n for n in night if n not in day], ["campaign", "board"])
+
+    def test_the_suites_for_every_other_crate_are_for_the_tip_only(self):
+        b = batch()
+        here = [n for n, _, _ in stages.stages(b)]
+        b.members[0].tip = False
+        self.assertEqual(sorted(set(here) - {n for n, _, _ in stages.stages(b)} - set(stages.NIGHTLY_ONLY)), sorted(stages.TIP_ONLY))
 
 
 def setUpModule():
@@ -140,6 +184,30 @@ class TipMember(unittest.TestCase):
             ok, logs, _ = self.merge(d, False)
             self.assertFalse(ok)
             self.assertTrue(any("not on develop" in l for l in logs), logs)
+
+
+class EveryCrate(unittest.TestCase):
+    """36 crates, rustkit-dom and rustkit-html among them, ran in no gate until 2026-12-24: only a pull request that touched one ran it."""
+    ROOT = GATE.parents[1]
+
+    def test_every_crate_of_the_workspace_is_in_one_suite(self):
+        import tomllib
+        import flaky
+        crates = {tomllib.loads((self.ROOT / m / "Cargo.toml").read_text())["package"]["name"]
+                  for m in tomllib.loads((self.ROOT / "Cargo.toml").read_text())["workspace"]["members"]}
+        named, rest = set(tip.suite_crates().values()), dict((n, a) for n, a, _ in stages.SUITES)["rest"]
+        self.assertLessEqual(named, crates)
+        self.assertEqual(set(re.findall(r"--exclude (\S+)", rest)), named)
+        self.assertIn("rustkit-dom", crates - named)
+        self.assertEqual(flaky.flags_only(rest), rest)   # a rerun of its failed tests leaves the same crates out
+
+    def test_an_integration_test_of_a_crate_that_runs_only_its_lib_is_named_or_opens_a_window(self):
+        said = " ".join(a for _, a, _ in stages.SUITES)
+        lib = {c for n, c in tip.suite_crates().items() if "--lib" in dict((n, a) for n, a, _ in stages.SUITES)[n]}
+        self.assertIn("rustkit-engine", lib)
+        for c in lib:
+            for f in (self.ROOT / "crates" / c / "tests").glob("*.rs"):
+                self.assertTrue(f.stem.startswith("macos_") or "--test " + f.stem in said, f)
 
 
 class Report(unittest.TestCase):
@@ -474,7 +542,7 @@ class Verdict(unittest.TestCase):
 class Run(unittest.TestCase):
     """run() with git, the gate and GitHub replaced: what is banked, remembered and posted."""
 
-    def go(self, d, result_line="", done_all=True, report_only=False, boom=False, floors="  count js: 5 (floor 5)\n"):
+    def go(self, d, result_line="", done_all=True, report_only=False, boom=False, floors="  count js: 5 (floor 5)\n", red=()):
         import time
         root = Path(d) / "store"
         (root / "runs/batch265").mkdir(parents=True, exist_ok=True)
@@ -497,7 +565,7 @@ class Run(unittest.TestCase):
                 rd = root / "runs" / ("batch" + n)
                 rd.mkdir(parents=True)
                 names = [s[0] for s in stages.stages(config.load(root / "batches" / ("batch%s.toml" % n)))]
-                (rd / "state.json").write_text(json.dumps({"done": names if done_all else names[:3], "red": []}))
+                (rd / "state.json").write_text(json.dumps({"done": [n for n in (names if done_all else names[:3]) if n not in red], "red": list(red)}))
                 (rd / "times.txt").write_text("[1] GATE START\n%s\n[2] GATE DONE\n" % result_line)
             return mock.Mock(returncode=0)
         env = {"GATE_STATE_DIR": d, "GATE_QUEUE_DIR": d, "GATE_ARTIFACT_DIR": d + "/artifacts", "HIWAVE_GATE_STORE": str(root)}
@@ -545,6 +613,12 @@ class Run(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             _, _, st = self.go(d, "[9] RED css: NO TESTS ran\n[9] RED css (keep going)")
             self.assertEqual((st.get("last"), st["tried"]), (None, C))
+
+    def test_a_test_file_without_a_test_is_a_red_with_its_name_and_not_owed_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            posts, _, st = self.go(d, "[9] RED css: no test in tests/gone.rs (off?)\n[9] RED css (keep going)", red=["css"])
+            self.assertEqual((posts[0][0], st["last"]), ("failure", {"night": C}))
+            self.assertIn("- [9] RED css: no test in tests/gone.rs", (Path(d) / "tip-latest.md").read_text())
 
     def test_a_crash_in_the_tool_and_missing_floors_say_so(self):
         for kw in ({"boom": True}, {"floors": "nothing\n"}):

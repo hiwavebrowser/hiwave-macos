@@ -5,10 +5,16 @@ use boa_gc::{Finalize, Trace};
 
 struct Inner {
     source_text: boa_ast::SourceText,
+    // HIWAVE PATCH (gc-external-bytes): the text's heap bytes, charged to the collector while a
+    // code block of the script (or the script) holds the text.
+    _charge: boa_gc::ExternalBytes,
 }
 impl Inner {
-    fn new(source_text: boa_ast::SourceText) -> Self {
-        Self { source_text }
+    fn new(mut source_text: boa_ast::SourceText) -> Self {
+        // HIWAVE PATCH (gc-external-bytes): keep the text, not the parser's 8 KiB of room for it.
+        source_text.shrink_to_fit();
+        let _charge = boa_gc::ExternalBytes::new(source_text.heap_bytes());
+        Self { source_text, _charge }
     }
 }
 

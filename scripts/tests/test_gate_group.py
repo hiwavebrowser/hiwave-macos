@@ -51,6 +51,27 @@ class Finished(unittest.TestCase):
         for kv in ({"isDraft": True}, {"state": "MERGED"}, {"baseRefName": "master"}, {"isCrossRepository": True}):
             self.assertIn("not an open", ok(**kv))
 
+    def test_only_the_newest_pr_suites_run_counts(self):
+        def look(*runs, taken=()):
+            """runs: (name, conclusion or None while it runs, minute it started)"""
+            p = on_github("a")
+            p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"] += [
+                {"name": n, "conclusion": c, "status": "COMPLETED" if c else "IN_PROGRESS", "startedAt": "2026-12-24T17:%02d:00Z" % at if at else None,
+                 "checkSuite": {"workflowRun": {"workflow": {"name": "PR suites"}}}} for n, c, at in runs]
+            return group.unfinished(p, "full", taken)
+        red, job = ("pr-suites", "FAILURE", 10), "suites / linux-1 rustkit-engine"
+        nobody_asked = [("choose suites", "SKIPPED", 30), ("no suites asked", "SKIPPED", 30)]
+        self.assertEqual(look(*nobody_asked), "")
+        self.assertEqual(look(red, (job, "FAILURE", 5), (job, "SUCCESS", 15), ("pr-suites", "SUCCESS", 20), *nobody_asked), "")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 20), red), "")   # in whatever order GitHub lists them
+        for runs in ((red, *nobody_asked), (red, ("pr-suites", "SUCCESS", 5))):
+            self.assertIn("red on a hosted machine: pr-suites (--hosted-red-ok", look(*runs))
+            self.assertEqual(look(*runs, taken=["pr-suites"]), "")   # with a reason, as a hosted suite
+        self.assertEqual(look(red, (job, None, 15), taken=["pr-suites"]), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, None, 15)), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, None, None)), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, "SUCCESS", 15)), "CI not green: pr-suites (PENDING)")   # between two jobs
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, "CANCELLED", 15)), "CI not green: pr-suites (CANCELLED)")
 
     def test_the_r2_that_counts_is_ours_and_names_this_head(self):
         head = "82cd7f8715b7879024043b0c701d401c090a998b"
@@ -347,6 +368,8 @@ class OnTop(Bed):
                 self.assertEqual(d["base"], self.g(self.src, "rev-parse", "develop"))
                 self.assertEqual(d["on"], {"name": "g7", "tree": seven["tree"], "members": [{"pr": n, "head": self.heads[n]} for n in (1, 2)]})
                 self.assertEqual((d["files"], [m["pr"] for m in d["members"]]), (["4.rs", "5.rs"], [4, 5]))
+                ran = {r["step"][5:]: r["tests"] for r in json.loads((self.tmp / "smokeg8-0123abcd/smoke.json").read_text())["results"] if r["step"].startswith("test-") and r["tests"]}
+                self.assertEqual((d["suites"], "suites_from" in d), (ran, False))   # what ran here, nothing of g7's
                 self.assertRegex(self.last()[4][1], r"^g8 tree %s 4@\w+ 5@\w+; on g7; 9 tests" % d["tree"][:8])
                 self.merge(1, 2)
                 self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), d["on"]["tree"])
@@ -770,6 +793,7 @@ class After(Bed):
         self.assertEqual({k: d["after"][k] for k in ("name", "tree", "log", "red", "delta", "tests_only", "again", "suites")}, {
             "name": "g7", "tree": old["tree"], "log": str(self.tmp / "smokeg7-0123abcd/logs"), "red": ["one"], "delta": ["crates/one/tests/pixels.rs"],
             "tests_only": True, "again": ["one"], "suites": {"two": 2, "three": 2}})
+        self.assertEqual((d["suites"], d["suites_from"]), ({"one": 2, "two": 2, "three": 2}, {"two": "g7", "three": "g7"}))
         self.assertEqual((d["base"], [m["head"] for m in d["members"]]), (old["base"], [self.heads[n] for n in (1, 2, 3)]))
         self.assertNotEqual(d["tree"], old["tree"])
         for n in (1, 2, 3):

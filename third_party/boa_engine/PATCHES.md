@@ -47,6 +47,7 @@ on a stale index or a `## Patch` section here.
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
 - [expression-depth](patches/expression-depth.md): one bound for total expression depth (`expression-depth`)
 - [func-env-alloc](patches/func-env-alloc.md): a function environment holds its eval-added lists only when a direct eval added a slot (`func-env-alloc`)
+- [gc-external-bytes](patches/gc-external-bytes.md): compiled code and source text are charged to the collector (`gc-external-bytes`)
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
 - [ic-add-transition](patches/ic-add-transition.md): a property add is cached behind a prototype-chain guard (`chain-guard`, `ic-add-transition`)
 - [ic-exotic-get](patches/ic-exotic-get.md): a name-read cache hit only where it is what [[Get]] would do (`ic-exotic-get`)
@@ -73,6 +74,7 @@ on a stale index or a `## Patch` section here.
 - [param-default-var](patches/param-default-var.md): a `var` named as a parameter starts with the parameter's value (`param-default-var`)
 - [paren-no-clone](patches/paren-no-clone.md): a parenthesized expression is moved, not copied (`paren-no-clone`)
 - [parse-count](patches/parse-count.md): a read of how many parses a context has begun (`parse-count`)
+- [parse-stack-budget](patches/parse-stack-budget.md): a caller can give one parse its own native-stack budget (`parse-stack-budget`)
 - [parseint-precision](patches/parseint-precision.md): `parseInt` of a long digit string is rounded once (`parseint-precision`)
 - [parser-binding-list-newline](patches/parser-binding-list-newline.md): `boa_parser` binding list across a newline (STR-5)
 - [private-symbols](patches/private-symbols.md): symbols no script can see (`private-symbols`)

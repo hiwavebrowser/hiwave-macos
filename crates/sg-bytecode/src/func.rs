@@ -35,9 +35,28 @@ pub struct Flags {
     pub strict: bool,
     /// Has no `this` of its own and cannot be constructed.
     pub arrow: bool,
+    /// Reads `this`, itself or in an arrow function inside it. Sloppy code that does gets its `this` made an object
+    /// on entry.
+    pub this: bool,
+    /// A method or accessor of a literal or class: it cannot be constructed.
+    pub method: bool,
+    /// Uses `arguments`: the frame starts with the arguments object in the register after the parameters.
+    pub arguments: bool,
+    /// That object shares its elements with the parameters ([`crate::Op::MapArgument`]) and its `callee` is the
+    /// function: sloppy code whose parameters are plain names. Otherwise `callee` throws.
+    pub mapped: bool,
+    /// A class's constructor: it cannot be called, only constructed, and its `prototype` is the class's.
+    pub class: bool,
+    /// The constructor of a class that extends: no object is made for it, and `this` is its own business.
+    pub derived: bool,
+    /// Reads `new.target`, itself or in an arrow function inside it: the frame starts with it (or `undefined` for a
+    /// call) in the register after the parameters and the arguments object.
+    pub new_target: bool,
 }
 
-/// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`.
+/// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
+/// `arguments` has that object next ([`Flags::arguments`]), and one that reads `new.target` has that after it
+/// ([`Flags::new_target`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Function {
     pub name: String,

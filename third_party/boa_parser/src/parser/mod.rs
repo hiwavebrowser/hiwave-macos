@@ -147,6 +147,12 @@ impl<'a, R: ReadChar> Parser<'a, R> {
         }
     }
 
+    /// HIWAVE PATCH (parse-stack-budget): lets this parse use `bytes` of native stack from here, for
+    /// an engine other than Boa, whose entries the installed probe does not know.
+    pub const fn set_stack_budget(&mut self, bytes: usize) {
+        self.cursor.set_stack_budget(bytes);
+    }
+
     /// Parse the full input as a [ECMAScript Script][spec] into the boa AST representation without source text.
     /// The resulting `Script` can be compiled into boa bytecode and executed in the boa vm.
     ///

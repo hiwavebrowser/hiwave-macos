@@ -81,13 +81,13 @@ pub(crate) fn test_compositor() -> Result<Compositor, rustkit_compositor::Compos
 /// itself, so a test must not keep a GPU engine alive on its own thread while
 /// waiting for such a helper; that would wait on itself.
 ///
-/// Waiting is bounded per holder: when one test has held the guard for
-/// [`test_gpu::MAX_WAIT`] the waiter panics and names it, so a test that
-/// hangs while holding the GPU fails the tests queued behind it loudly
-/// instead of stalling the binary silently. The limit used to be on the
-/// waiter's whole time in the queue: in a full run on a loaded machine the
-/// queue of GPU tests is longer than that, and tests failed naming whichever
-/// test happened to hold the GPU at the time.
+/// The limit is on the holder: a test that has held the guard for
+/// [`test_gpu::HOLD_LIMIT`] is taken to be hung, and the test run ends with
+/// its name, red, instead of stalling the binary silently. A waiter has no
+/// limit of its own. It used to have one (120 s), and on a loaded machine one
+/// slow test that then passed (181 s) failed the 17 queued behind it; before
+/// that the limit was on the waiter's whole time in the queue, and tests
+/// failed naming whichever test happened to hold the GPU at the time.
 #[cfg(test)]
 #[path = "tests/test_gpu.rs"]
 pub(crate) mod test_gpu;
@@ -371,6 +371,9 @@ mod script_net_t7_tests;
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
 #[cfg(test)]
+#[path = "tests/frame_size_tests.rs"]
+mod frame_size_tests;
+#[cfg(test)]
 #[path = "tests/frame_window_tests.rs"]
 mod frame_window_tests;
 #[cfg(test)]
@@ -435,6 +438,9 @@ mod blob_loader_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/blob_image_tests.rs"]
 mod blob_image_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/picture_blob_tests.rs"]
+mod picture_blob_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
@@ -581,6 +587,9 @@ mod sync_xhr_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/inline_mid_line_tests.rs"]
 mod inline_mid_line_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_out_of_flow_tests.rs"]
+mod inline_out_of_flow_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
@@ -1151,6 +1160,9 @@ mod svg_custom_props_memo_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_gradient_fill_tests.rs"]
 mod svg_gradient_fill_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_edges_tests.rs"]
+mod svg_edges_tests;
 #[cfg(test)]
 #[path = "tests/block_in_inline_tests.rs"]
 mod block_in_inline_tests;
@@ -1668,6 +1680,9 @@ mod float_percent_height_tests;
 #[path = "tests/absolute_last_pass_tests.rs"]
 mod absolute_last_pass_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/relative_inline_absolute_tests.rs"]
+mod relative_inline_absolute_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_absolute_work_tests.rs"]
 mod nested_absolute_work_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2053,41 +2068,34 @@ impl SubresourceReferrer {
     }
 }
 
-/// The SVG sweep breaks a non-convex fill into consecutive trapezoids.
-/// Pack them once, so moving this list into a containing frame shares the
-/// points and the renderer can process a run with one transform and clip.
-/// Limit each run to keep batch growth and clipping at the edges bounded.
-fn append_svg_paint(out: &mut Vec<rustkit_layout::DisplayCommand>, paint: Vec<rustkit_layout::DisplayCommand>) {
-    use rustkit_layout::DisplayCommand as Cmd;
-    let mut iter = paint.into_iter();
-    while let Some(cmd) = iter.next() {
-        if let Cmd::FillPolygon { points, color } = &cmd {
-            if let Ok(first) = <[(f32, f32); 4]>::try_from(points.as_slice()) {
-                let rest = iter.as_slice().iter().take(127).take_while(|c| {
-                    matches!(c, Cmd::FillPolygon { points, color: next } if points.len() == 4 && color == next)
-                }).count();
-                if rest >= 7 {
-                    let mut quads = Vec::with_capacity(rest + 1);
-                    quads.push(first);
-                    for piece in iter.by_ref().take(rest) {
-                        if let Cmd::FillPolygon { points, .. } = piece {
-                            quads.push(points.as_slice().try_into().expect("four points"));
-                        }
-                    }
-                    out.push(Cmd::FillQuads { quads: quads.into(), color: *color });
-                    continue;
-                }
-            }
-        }
-        out.push(cmd);
-    }
-}
-
 /// Tiles one SVG background may paint before the rest are dropped: each
 /// tile is the document's whole command list again, so a 1px pattern
 /// repeated across a page would otherwise multiply into millions. The
 /// gradient lane caps at 50 per axis; this is the same total.
 const MAX_SVG_BACKGROUND_TILES: usize = 2500;
+
+/// The nearest whole pixel, a half going up. Chrome's are the screen's; here a CSS px is one when this runs.
+fn whole_px(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
+/// `rect` with its sides at whole pixels: where Chrome paints an image, a background or a mask.
+fn whole_px_rect(rect: rustkit_layout::Rect) -> rustkit_layout::Rect {
+    let (x, y) = (whole_px(rect.x), whole_px(rect.y));
+    let (width, height) = (whole_px(rect.x + rect.width) - x, whole_px(rect.y + rect.height) - y);
+    rustkit_layout::Rect { x, y, width, height }
+}
+
+/// Where the SVG that an `Image` command names is drawn. Chrome moves an inline `<svg>`'s box to a whole
+/// pixel and keeps its size, and the drawing moves along; an SVG file is an image ([`whole_px_rect`]).
+fn svg_image_rect(url: &str, dest: rustkit_layout::Rect, content_box: rustkit_layout::Rect) -> rustkit_layout::Rect {
+    if !url.starts_with("inline-svg:") {
+        return whole_px_rect(dest);
+    }
+    let x = dest.x + whole_px(content_box.x) - content_box.x;
+    let y = dest.y + whole_px(content_box.y) - content_box.y;
+    rustkit_layout::Rect { x, y, ..dest }
+}
 
 /// The vector commands that paint `svg` as a CSS background of the box
 /// `rect`: the document rendered once per tile the raster lane would draw
@@ -2106,6 +2114,7 @@ fn svg_background_commands(
     offset: (f32, f32),
     repeat: rustkit_layout::BackgroundRepeat,
 ) -> Vec<rustkit_layout::DisplayCommand> {
+    let rect = whole_px_rect(rect);
     let (width, height) = match (&svg.width, &svg.height, &svg.view_box) {
         (Some(_), Some(_), _) => svg.get_size(rect.width, rect.height),
         (_, _, Some(vb)) if vb.width > 0.0 && vb.height > 0.0 => {
@@ -2124,8 +2133,10 @@ fn svg_background_commands(
     }
     let mut commands = vec![rustkit_layout::DisplayCommand::PushClip(rect)];
     for tile in tiles {
+        // A tile under a pixel would round away.
+        let to = if tile.width < 1.0 || tile.height < 1.0 { tile } else { whole_px_rect(tile) };
         // A standalone SVG document: `currentColor` is the initial black.
-        for command in svg.render(tile.x, tile.y, tile.width, tile.height) {
+        for command in svg.render_onto((tile.width, tile.height), to, rustkit_css::Color::BLACK) {
             rustkit_layout::clip_vector_command(command, rect, &mut commands);
         }
     }
@@ -2396,11 +2407,11 @@ struct FrameState {
 
 /// The display-list key of the iframe element `node`'s replaced box.
 fn frame_key(node: usize) -> String {
-    format!("rustkit-frame:{node}")
+    format!("{}frame:{node}", rustkit_layout::NO_RATIO_KEY_PREFIX)
 }
 
 fn frame_node(key: &str) -> Option<usize> {
-    key.strip_prefix("rustkit-frame:").and_then(|n| n.parse().ok())
+    key.strip_prefix(rustkit_layout::NO_RATIO_KEY_PREFIX)?.strip_prefix("frame:")?.parse().ok()
 }
 
 /// The document that started a navigation, held for the load of its URL ([`DocState::nav_initiator`]). As an
@@ -2443,6 +2454,10 @@ struct ViewState {
     /// (`EngineConfig::nested_contexts`), and the navigation they belong to.
     frames: HashMap<usize, FrameState>,
     frames_nav: u64,
+    /// This view is an iframe's document: its parent's frames draw it and no window hears its events.
+    framed: bool,
+    /// The painted frame of this view its iframes' boxes were last read from (`follow_frame_boxes`).
+    frames_sized_at: Option<(u64, u64)>,
     /// For a frame's view: what its loads are cached under (`fetch_site::framed_site`), from before it loads anything.
     framed_in: Option<Option<String>>,
     /// What the last wheel moved, while a run of wheels holds to it.
@@ -2562,6 +2577,11 @@ struct ViewState {
     /// it came back: `document.hasFocus()` is false. A view that was never
     /// told either way (a headless one) reads as focused.
     view_blurred: bool,
+    /// VIEW-PER-TAB VT2: the view's tab is behind another one, or its window is minimised
+    /// (`PageCmd::SetVisible`): `document.hidden`, and every new document starts so.
+    page_hidden: bool,
+    /// VT2: what the page's bindings last heard of its sound (`set_page_audible`).
+    page_audible: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
@@ -4412,6 +4432,8 @@ impl Engine {
         ViewState {
             frames: HashMap::new(),
             frames_nav: 0,
+            framed: false,
+            frames_sized_at: None,
             framed_in: None,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
@@ -4509,6 +4531,8 @@ impl Engine {
             select_drag: None,
             view_focused: false,
             view_blurred: false,
+            page_hidden: false,
+            page_audible: false,
             headless_bounds,
             pending_resize: None,
             announced_viewport: None,
@@ -4727,7 +4751,9 @@ impl Engine {
 
         debug!(?id, ?bounds, is_headless, "Resizing view");
 
-        if let Some(presenter) = self.presenter.as_mut() {
+        // A frame's document has no texture of its own (its page's frame draws it), so its size has no
+        // texture's limits: it may be 0x0, or past the GPU's largest.
+        if let Some(presenter) = self.presenter.as_mut().filter(|_| !view.framed) {
             presenter.apply_bounds(viewhost_id, is_headless, bounds)?;
         }
 

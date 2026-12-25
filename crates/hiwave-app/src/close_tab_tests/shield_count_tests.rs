@@ -10,7 +10,8 @@ use super::App;
 use crate::ipc::{self, IpcMessage};
 use crate::webview_rustkit::RustKitView;
 
-/// `/ads`: a page with three requests the built-in rules block. Anything else: a page with none.
+/// `/ads`: a page with three requests the built-in rules block. `/hops`: one whose script is led to such a request
+/// in two redirects. Anything else: a page with none.
 fn server() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().unwrap().port();
@@ -18,7 +19,18 @@ fn server() -> String {
         for mut stream in listener.incoming().flatten() {
             let mut buf = [0u8; 4096];
             let n = stream.read(&mut buf).unwrap_or(0);
-            let body = if buf[..n].starts_with(b"GET /ads") {
+            let to = match &buf[..n] {
+                asked if asked.starts_with(b"GET /out/1") => Some("/out/2"),
+                asked if asked.starts_with(b"GET /out/2") => Some("https://doubleclick.net/a.js"),
+                _ => None,
+            };
+            if let Some(to) = to {
+                let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
+            let body = if buf[..n].starts_with(b"GET /hops") {
+                "<title>hops</title><script src='/out/1'></script><p>page</p>"
+            } else if buf[..n].starts_with(b"GET /ads") {
                 "<title>ads</title><script src='https://doubleclick.net/a.js'></script>\
                  <script src='https://doubleclick.net/b.js'></script>\
                  <script src='https://googlesyndication.com/c.js'></script><p>page</p>"
@@ -82,6 +94,14 @@ fn the_badge_counts_the_shown_pages_blocked_requests_once_each() {
 
     load(&shown, &format!("{at}/plain"));
     assert_eq!(app.badge(&shown), both("0"), "a new page starts again");
+}
+
+#[test]
+fn a_request_blocked_at_a_redirect_counts_once_on_the_badge() {
+    let app = App::with_tabs(1);
+    let view = app.shielded_view();
+    load(&view, &format!("{}/hops", server()));
+    assert_eq!(app.badge(&view), both("1"));
 }
 
 #[test]
