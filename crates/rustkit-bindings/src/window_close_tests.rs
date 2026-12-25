@@ -19,7 +19,7 @@ fn page(rights: CloseRights) -> DomBindings {
 fn close(bindings: &DomBindings, before: &str) -> (bool, String) {
     let closed = bindings.evaluate(&format!("{before} window.close(); window.closed")).unwrap();
     let warned = bindings.evaluate("warned.join('|')").unwrap();
-    (closed == JsValue::Boolean(true), match warned {
+    (matches!(closed, JsValue::Boolean(true)), match warned {
         JsValue::String(s) => s,
         other => panic!("{other:?}"),
     })
@@ -68,8 +68,8 @@ fn a_refused_close_leaves_the_page_open() {
     assert_eq!(close(&b, ""), (true, String::new()));
     assert!(b.take_close_request());
     b.close_refused("kept").unwrap();
-    assert_eq!(b.evaluate("window.closed").unwrap(), JsValue::Boolean(false));
-    assert_eq!(b.evaluate("warned.join('|')").unwrap(), JsValue::String("kept".into()));
+    assert!(matches!(b.evaluate("window.closed").unwrap(), JsValue::Boolean(false)));
+    assert!(matches!(b.evaluate("warned.join('|')").unwrap(), JsValue::String(s) if s == "kept"));
     assert_eq!(close(&b, "warned = [];"), (true, String::new()));
     assert!(b.take_close_request(), "asked again");
 }
