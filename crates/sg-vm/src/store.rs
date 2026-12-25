@@ -249,8 +249,8 @@ classes! {
     Arguments,
     /// The global object: its named properties are the globals.
     Global,
-    // From here on a variant is a brand only: to a store an ordinary object whose `class` answers with it. New
-    // variants go at the end.
+    // From here on a variant is a brand only, unless it says otherwise: to a store an ordinary object whose `class`
+    // answers with it. New variants go at the end.
     /// Slot 0 is the object iterated, `undefined` once it is finished; 1 the next index; 2 what it gives (keys 0,
     /// values 1, entries 2).
     ArrayIterator,
@@ -260,6 +260,13 @@ classes! {
     RawJson,
     /// Slot 0 is the time, a number.
     Date,
+    /// These two are more than a brand: the store keeps a table with them, see `Store::table_put`.
+    Map,
+    Set,
+    /// Slot 0 is the map iterated, `undefined` once it is finished; 1 and 2 are the `number` and `place` of its
+    /// [`Cursor`]; 3 what it gives, as in an array's iterator.
+    MapIterator,
+    SetIterator,
 }
 
 impl Class {
@@ -329,11 +336,73 @@ names! {
     JOIN = "join",
 }
 
+/// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
+/// when it was added, counting from the table's making and never starting again, so the walk is right whatever is
+/// added, deleted or cleared meanwhile. `place` is the store's hint where to look first, and may be wrong.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cursor {
+    pub number: u64,
+    pub place: u32,
+}
+
+/// What became of an entry on its way into a table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Put {
+    Done,
+    /// The table takes no further key ([`Room`]). It is as it was.
+    Full,
+}
+
+/// How large a table is. A deleted entry keeps its place until the table is made anew, and a table at its largest
+/// refuses a key when its places are used up, so a program with very many entries sees these rules: they are the ones
+/// Chrome's answers follow, and every store follows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// How many entries there is a place for: 0, or a power of two.
+    pub places: u32,
+    /// Places taken since the table was made, by entries that were deleted as well.
+    pub used: u32,
+    pub live: u32,
+}
+
+impl Room {
+    pub const NONE: Room = Room { places: 0, used: 0, live: 0 };
+    /// The places of the smallest table and of the largest.
+    pub const LEAST: u32 = 4;
+    pub const MOST: u32 = 1 << 24;
+
+    /// The places a table needs for one more entry, given that none may have more than `most`: as many as it has
+    /// while one is free. `None` when it is full. Other than the table has now, or none free: it is made anew, with
+    /// the live entries alone.
+    pub fn for_one_more(self, most: u32) -> Option<u32> {
+        if self.used < self.places {
+            Some(self.places)
+        } else if self.places == 0 {
+            Some(Room::LEAST.min(most))
+        } else if self.used - self.live >= self.places / 2 {
+            Some(self.places)
+        } else {
+            self.places.checked_mul(2).filter(|&places| places <= most)
+        }
+    }
+
+    /// The places a table should have after an entry was deleted.
+    pub fn after_deletion(self) -> u32 {
+        if self.live < self.places / 4 && self.places > Room::LEAST {
+            self.places / 2
+        } else {
+            self.places
+        }
+    }
+}
+
 /// The heap and object model as the interpreter sees them.
 ///
 /// The contract every store keeps, and every caller may rely on:
 ///
-/// - Only the methods that return `Result<_, OutOfMemory>` may collect, and a collection may move everything.
+/// - Only the methods that return `Result<_, OutOfMemory>`, and [`Store::table_remove`], may collect, and a collection
+///   may move everything.
 /// - Those methods take the values they need as cells of the register stack, which the collector rewrites; every
 ///   other value a caller holds is stale afterwards.
 /// - Every other method never collects.
@@ -411,6 +480,24 @@ pub trait Store {
     fn set_length(&self, array: Self::V, length: u32);
     fn length_writable(&self, array: Self::V) -> bool;
     fn freeze_length(&self, array: Self::V);
+
+    // The table of a [`Class::Map`] or [`Class::Set`]: entries of a key and a value, in the order they were added.
+    // Two keys are the same when they are the same value, but for this: numbers are compared as numbers, whatever
+    // form they have, with 0 the same as -0 and NaN the same as itself; strings by their units; bigints by value.
+    /// How many entries it has.
+    fn table_len(&self, table: Self::V) -> u32;
+    /// The value stored with a key.
+    fn table_get(&self, table: Self::V, key: Self::V) -> Option<Self::V>;
+    /// Stores `value` with `key`: in the entry that has the key, which keeps its place and its key, or in a new last
+    /// one. -0 becomes 0 as a key. After `OutOfMemory` the table is as it was.
+    fn table_put(&self, table: &Cell<Self::V>, key: &Cell<Self::V>, value: &Cell<Self::V>) -> Result<Put, OutOfMemory>;
+    /// Deletes the entry with this key, if there is one. This may allocate, as a method that returns a `Result` may;
+    /// when there is no memory, the table only stays larger than it need be.
+    fn table_remove(&self, table: &Cell<Self::V>, key: &Cell<Self::V>) -> bool;
+    /// Deletes every entry. The numbers of later ones go on from here.
+    fn table_clear(&self, table: Self::V);
+    /// The next entry from the cursor on, as its key and value, and the cursor for the one after it.
+    fn table_next(&self, table: Self::V, from: Cursor) -> Option<(Self::V, Self::V, Cursor)>;
 
     /// The number of the global named by this interned string; its value is the hole until something defines it.
     fn global(&self, atom: u32) -> u32;
