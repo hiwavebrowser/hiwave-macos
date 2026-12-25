@@ -5,6 +5,7 @@ mod rejected;
 mod state;
 
 pub use rejected::{announce, end_of_turn, late_handlers};
+pub use state::queue_call;
 
 use crate::iterator::wrong_receiver;
 use crate::map::species;
@@ -283,4 +284,18 @@ fn wait<S: Store>(cx: &Scope<'_, S>, value: Local, suspended: Local) -> Result<(
     let scope = cx.child();
     let promise = promise_resolve(&scope, scope.at(CONSTRUCTOR), value)?;
     then(&scope, promise, Reaction::Suspended(suspended))
+}
+
+/// `queueMicrotask`. It is the browser's and not the language's: a page's realm adds it, with length 1, and its errors
+/// name the object it is on there.
+pub fn queue_microtask<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let problem = match args.len() {
+        0 => "1 argument required, but only 0 present.",
+        _ if cx.is_callable(args.get(0)) => {
+            queue_call(cx, args.get(0))?;
+            return Ok(cx.undefined());
+        }
+        _ => "parameter 1 is not of type 'Function'.",
+    };
+    Err(cx.type_error(&format!("Failed to execute 'queueMicrotask' on 'Window': {problem}")))
 }
