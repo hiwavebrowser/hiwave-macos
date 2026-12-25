@@ -184,9 +184,7 @@ const MUST_STOP: &[&str] = &[
     r#"print('a'.toWellFormed());"#,
     r#"print(typeof 'a'[Symbol.iterator]);"#,
     r#"print(Object.isFrozen(Object.seal(String.prototype)));"#,
-    r#"try { 'x'.split({[Symbol.split]: 'q'.repeat(99) + '\ud83d\ude00'}); } catch (e) { print(e.message.length); }"#,
-    // V8 names an array by its string tag, or by its constructor.
-    r#"var a = [-1]; a[Symbol.toStringTag] = 'T'; try { 'a'.repeat(a); } catch (e) { print(e.message); }"#,
+]; a[Symbol.toStringTag] = 'T'; try { 'a'.repeat(a); } catch (e) { print(e.message); }"#,
     r#"var a = [-1]; a.toString = Object.prototype.toString; a.valueOf = function () { return -1; }; try { 'a'.repeat(a); } catch (e) { print(e.message); }"#,
     r#"Array.prototype[Symbol.toStringTag] = 'T'; try { 'a'.repeat([-1]); } catch (e) { print(e.message); }"#,
     r#"Object.prototype[Symbol.toStringTag] = 'T'; try { 'a'.repeat([-1]); } catch (e) { print(e.message); }"#,
@@ -267,4 +265,20 @@ fn one_call_on_a_long_string_stops_at_the_interrupt_word() {
         let program = load(&vm, work);
         assert_eq!(matches!(vm.run(program), Err(Halt::Interrupted)), long, "{work}");
     }
+}
+
+// ---- lists of the library's part ----
+
+/// How the errors of `String.prototype` name a value.
+const STRING_NAMED: &[&str] = &[
+    // `repeat` names what it cannot use.
+    "var m = v => t(() => 'a'.repeat(v)); var T = Symbol.toStringTag, A = Array.prototype, was = A.toString; m(-1); m(Infinity); m(-Infinity); m('-2'); m([-1]); m({valueOf() { return -1; }}); var x = [-1]; x[T] = 'T'; m(x); A[T] = 'T'; m([-1]); delete A[T]; Object.prototype[T] = 'T'; m([-1]); m({valueOf() { return -1; }}); delete Object.prototype[T]; x = [-1]; x.toString = Object.prototype.toString; x.valueOf = () => -1; m(x); m('-1' + ' '.repeat(200)); m(Object(-3)); m(Object('-4')); m(Object.assign(new Error('e'), {valueOf() { return -1; }}));",
+    "var T = Symbol.toStringTag, A = Array.prototype, was = A.toString, neg = v => { v.valueOf = () => -1; return v; }, m = v => t(() => 'a'.repeat(neg(v))); A.toString = Error.prototype.toString; m([1]); m(Object.assign([1], {name: 'N', message: 'm'})); A.toString = Symbol.prototype.toString; m([1]); A.toString = 5; m([1]); A.toString = was; var x = [1]; Object.setPrototypeOf(x, null); m(x); x = [1]; x.toString = function () { print('ran'); return 'mine'; }; m(x);",
+    // What a method of another object must be, in both ways of saying so.
+    r#"var m = v => { t(() => 'x'.split({[Symbol.split]: v})); t(() => 'x'.replace({[Symbol.replace]: v}, '')); t(() => 'x'.replaceAll({[Symbol.replace]: v, [Symbol.match]: false}, '')); }; m(5); m('s'); m(true); m(Symbol('y')); m({}); m([1]); m(new Error('e')); m(Object.create(null)); m('q'.repeat(99) + '\ud83d\ude00'); m('q'.repeat(101)); m(Symbol('q'.repeat(200))); var o = Object.assign([1], {[Symbol.replace]: 1}); t(() => 'x'.replaceAll(o, '')); o = new Error('E'); o[Symbol.replace] = Math; t(() => 'x'.replaceAll(o, ''));"#,
+];
+
+#[test]
+fn strings_methods_name_a_value_as_chrome_does() {
+    as_chrome("STRING_NAMED", showing(STRING_NAMED));
 }
