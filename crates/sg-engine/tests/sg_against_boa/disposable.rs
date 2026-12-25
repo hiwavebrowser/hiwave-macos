@@ -1,4 +1,4 @@
-//! `SuppressedError` and `DisposableStack`.
+//! `SuppressedError`, `DisposableStack` and `AsyncDisposableStack`.
 use super::*;
 
 /// What the programs below print with. `T` is a call's value or its error with the message, `L` an error with everything
@@ -68,10 +68,44 @@ const DISPOSABLE_ERRORS: &[&str] = &[
     r#"function deep(n) { return n ? deep(n - 1) : 0; } var s = new DisposableStack(); s.defer(function () { log.push('still'); }); s.defer(function f() { f(); }); try { s.dispose(); } catch (e) { print(e.name, log.join(' ')); }"#,
 ];
 
+/// For the programs with promises: `ticks` logs the turns, `show` disposes of a stack and prints what happened in which
+/// turn, `R` is something to dispose of later.
+const LATER: &str = r#"function ticks(n, k) { var p = Promise.resolve(); for (let i = 0; i < n; i++) p = p.then(function () { if (k) log.push(k + i); }); return p; }
+function show(n, f) { return function () { var s = new AsyncDisposableStack(); f(s); log = []; ticks(9, 't'); var p = s.disposeAsync(); log.push('|', s.disposed, '|'); p.then(function (v) { log.push('ok ' + v); }, function (e) { log.push('bad ' + L(e)); }); return ticks(16).then(function () { print(n, log.join(' ')); }); }; }
+function run(o) { Object.keys(o).reduce(function (p, n) { return p.then(show(n, o[n])); }, Promise.resolve()); }
+function F(n, f) { return function () { log.push(n, arguments.length); if (f) return f(); }; }
+function fails(e) { return function () { throw e; }; }
+"#;
+
+/// `AsyncDisposableStack`: the object and what it refuses.
+const ASYNC_SHAPE: &[&str] = &[
+    r#"function D(o) { Reflect.ownKeys(o).forEach(function (k) { var d = Object.getOwnPropertyDescriptor(o, k); function f(v) { return typeof v === 'function' ? v.name + '/' + v.length + ('prototype' in v ? ' new' : '') : typeof v + ' ' + (typeof v === 'object' ? '' : v); } print(String(k), 'value' in d ? f(d.value) : 'get ' + f(d.get) + ' set ' + f(d.set), d.writable, d.enumerable, d.configurable); }); } var P = AsyncDisposableStack.prototype; D(AsyncDisposableStack); D(P); print(P.disposeAsync === P[Symbol.asyncDispose], Symbol.dispose in P, Object.getPrototypeOf(P) === Object.prototype, Object.getPrototypeOf(AsyncDisposableStack) === Function.prototype); var d = Object.getOwnPropertyDescriptor(globalThis, 'AsyncDisposableStack'); print(d.writable, d.enumerable, d.configurable); var s = new AsyncDisposableStack(1); print(K(s) === '', String(s), s.disposed);"#,
+    r#"var P = AsyncDisposableStack.prototype, Q = DisposableStack.prototype; T(function () { return AsyncDisposableStack(); }); ['use', 'adopt', 'defer', 'move'].forEach(function (m) { [undefined, 1, {}, P, new DisposableStack()].forEach(function (v) { T(function () { return P[m].call(v); }); }); T(function () { return Q[m].call(new AsyncDisposableStack()); }); }); T(function () { return Q.dispose.call(new AsyncDisposableStack()); }); var g = Object.getOwnPropertyDescriptor(P, 'disposed').get; [1, {}, new DisposableStack()].forEach(function (v) { T(function () { return g.call(v); }); });"#,
+    r#"function N() { return new AsyncDisposableStack(); } [1, 'a', true, Symbol('s'), 1n, {}, null, undefined].forEach(function (v) { T(function () { return N().use(v); }); T(function () { return N().adopt(1, v); }); T(function () { return N().defer(v); }); }); var ok = function () {}; [[5, ok], [null, ok], [undefined, ok], [undefined, 5], [ok, 5], ['', undefined]].forEach(function (d) { T(function () { var o = {}; Object.defineProperty(o, Symbol.asyncDispose, {get: function () { log.push('later'); return d[0]; }}); Object.defineProperty(o, Symbol.dispose, {get: function () { log.push('now'); return d[1]; }}); return N().use(o) === o; }); }); T(function () { return N().adopt('v', ok); });"#,
+    r#"var s = new AsyncDisposableStack(), t = s.move(); print(s.disposed, t.disposed, Object.getPrototypeOf(t) === AsyncDisposableStack.prototype); T(function () { return s.use(null); }); T(function () { return s.adopt(1, 2); }); T(function () { return s.defer(2); }); T(function () { return s.move(); }); class S extends AsyncDisposableStack {} t = new S(); print(t instanceof S, t.move() instanceof S); [null, {a: 1}].forEach(function (p) { var N = function () {}.bind(); Object.defineProperty(N, 'prototype', {value: p}); T(function () { var q = Object.getPrototypeOf(Reflect.construct(AsyncDisposableStack, [], N)); return q === AsyncDisposableStack.prototype ? 'own' : q === p; }); });"#,
+    r#"[undefined, 1, {}, AsyncDisposableStack.prototype, new DisposableStack()].forEach(function (v) { var p = AsyncDisposableStack.prototype.disposeAsync.call(v); print(p instanceof Promise); p.then(null, function (e) { print(e.name + ': ' + e.message, e instanceof TypeError); }); }); var s = new AsyncDisposableStack(); print(s.disposeAsync() === s.disposeAsync()); s.disposeAsync().then(function (v) { print(v, arguments.length); });"#,
+];
+
+/// Which function is called in which turn, and when the promise is settled.
+const ASYNC_ORDER: &[&str] = &[
+    r#"run({empty: function (s) {}, nil: function (s) { s.use(null); }, nils: function (s) { s.use(null); s.use(undefined); }, one: function (s) { s.defer(F('d')); }, two: function (s) { s.defer(F('d1')); s.defer(F('d2')); }, three: function (s) { s.adopt(1, F('a')); s.defer(F('b')); s.use({[Symbol.asyncDispose]: F('c')}); }, nilone: function (s) { s.use(null); s.defer(F('d')); }, onenil: function (s) { s.defer(F('d')); s.use(null); }, between: function (s) { s.defer(F('d')); s.use(null); s.use(null); s.defer(F('e')); }, around: function (s) { s.use(null); s.defer(F('d')); s.use(null); }});"#,
+    r#"run({now: function (s) { s.use({[Symbol.dispose]: F('n', function () { return ticks(3, 'NO'); })}); }, thenable: function (s) { s.use({[Symbol.dispose]: function () { return {get then() { log.push('NO'); }}; }}); }, both: function (s) { s.use({[Symbol.dispose]: F('n1')}); s.use({[Symbol.dispose]: F('n2')}); }, mixed: function (s) { s.use({[Symbol.dispose]: F('n1')}); s.defer(F('d')); s.use({[Symbol.dispose]: F('n2')}); }});"#,
+    r#"run({promise: function (s) { s.defer(F('p', function () { return Promise.resolve(5); })); s.defer(F('q', function () { return ticks(3, 'q'); })); }, thenable: function (s) { s.defer(F('h', function () { return {get then() { log.push('get then'); return function (r) { log.push('then'); r(); }; }}; })); }, constructor: function (s) { s.defer(function () { return Object.defineProperty(Promise.resolve(1), 'constructor', {get: function () { log.push('constructor'); return Promise; }}); }); }, other: function (s) { class Q extends Promise {} s.defer(function () { return Q.resolve(1); }); }, own: function (s) { s.defer(function () { var p = Promise.resolve(1); p.then = function () { log.push('NO'); }; return p; }); }});"#,
+    r#"run({calls: function (s) { s.adopt('v', function () { 'use strict'; log.push(String(this), arguments.length, arguments[0]); }); s.defer(function () { 'use strict'; log.push(String(this), arguments.length); }); s.use({n: 'me', [Symbol.asyncDispose]: function () { log.push(this.n, arguments.length); }}); s.use({n: 'now', [Symbol.dispose]: function () { log.push(this.n, arguments.length); }}); }, again: function (s) { s.defer(function () { s.disposeAsync().then(function () { log.push('inner ok'); }); log.push(s.disposed); T(function () { return s.defer(function () {}); }); }); s.defer(F('first')); }, moved: function (s) { s.defer(F('d')); var t = s.move(); t.defer(F('e')); s = t.disposeAsync(); }});"#,
+    // A getter that disposes of the stack or moves it.
+    r#"var s = new AsyncDisposableStack(), t; T(function () { return s.use({get [Symbol.asyncDispose]() { log.push('get'); s.disposeAsync(); return F('NO'); }}) !== undefined; }); print(s.disposed); s = new AsyncDisposableStack(); T(function () { return s.use({get [Symbol.dispose]() { log.push('get'); t = s.move(); return F('NO'); }}) !== undefined; }); print(s.disposed, t.disposed); t.disposeAsync().then(function () { print('end', log.join()); });"#,
+    r#"var s = new AsyncDisposableStack(), n = 0; for (var i = 0; i < 3000; i++) s.defer(function () { n++; }); s.disposeAsync().then(function () { print(n); });"#,
+];
+
+/// Errors: which are kept, and which hide which.
+const ASYNC_ERRORS: &[&str] = &[
+    r#"run({one: function (s) { s.defer(fails(1)); }, now: function (s) { s.use({[Symbol.dispose]: fails(1)}); }, later: function (s) { s.defer(function () { return Promise.reject(1); }); }, nil: function (s) { s.defer(fails(undefined)); }, nils: function (s) { s.defer(fails(undefined)); s.defer(fails(null)); }, many: function (s) { s.defer(fails(1)); s.defer(F('y', function () { return Promise.reject(2); })); s.defer(F('z')); s.defer(fails(3)); }, nowfirst: function (s) { s.use({[Symbol.dispose]: F('later')}); s.use({[Symbol.dispose]: fails(1)}); }, laterthen: function (s) { s.defer(function () { return Promise.reject(2); }); s.defer(fails(1)); }});"#,
+    r#"run({nilafter: function (s) { s.defer(fails(1)); s.use(null); }, nilbefore: function (s) { s.use(null); s.defer(fails(1)); }, nilaround: function (s) { s.use(null); s.defer(fails(1)); s.use(undefined); }, three: function (s) { s.defer(F('d')); s.use(null); s.defer(fails(1)); }, constructor: function (s) { s.defer(F('d')); s.defer(function () { return Object.defineProperty(Promise.resolve(1), 'constructor', {get: function () { throw 7; }}); }); }, then: function (s) { s.defer(F('d')); s.defer(function () { return {get then() { throw 8; }}; }); }, thenable: function (s) { s.defer(F('d')); s.defer(function () { return {then: function () { throw 9; }}; }); }});"#,
+];
+
 /// What needs a promise, and the declaration.
 const MUST_STOP: &[&str] = &[
-    "print(typeof AsyncDisposableStack);",
-    "new AsyncDisposableStack();",
+    "{ await using x = null; } print(1);",
     "{ using x = null; } print(1);",
 ];
 
@@ -107,4 +141,23 @@ fn errors_while_letting_go_are_chromes() {
 #[test]
 fn what_is_not_built_stops() {
     must_stop(MUST_STOP);
+}
+
+fn check_later(list: &str, programs: &[&str]) {
+    as_chrome(list, programs.iter().map(|p| format!("{HELP}{LATER}{p}")).collect());
+}
+
+#[test]
+fn the_asynchronous_stack_is_chromes() {
+    check("ASYNC_SHAPE", ASYNC_SHAPE);
+}
+
+#[test]
+fn each_turn_is_chromes() {
+    check_later("ASYNC_ORDER", ASYNC_ORDER);
+}
+
+#[test]
+fn errors_of_later_turns_are_chromes() {
+    check_later("ASYNC_ERRORS", ASYNC_ERRORS);
 }
