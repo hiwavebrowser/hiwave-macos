@@ -1029,13 +1029,13 @@ struct Sorted<'s> {
     undefineds: u64,
 }
 
-/// `SortIndexedProperties`. A hole is left out when `holes`, and otherwise read as any element is.
+/// `SortIndexedProperties`: for `sort`, which leaves holes out, or for `toSorted`, which reads them as any element.
 fn sorted<'s, S: Store>(
     cx: &'s Scope<'_, S>,
     o: Local,
     length: u64,
     compare: Local,
-    holes: bool,
+    in_place: bool,
 ) -> Result<Sorted<'s>, Halt> {
     // A list of their own: the comparator may change the array.
     let list = cx.array()?;
@@ -1044,7 +1044,7 @@ fn sorted<'s, S: Store>(
     for k in 0..length {
         let scope = cx.child();
         scope.charge(1)?;
-        if holes && !has_at(&scope, o, k)? {
+        if in_place && !has_at(&scope, o, k)? {
             continue;
         }
         let value = get_at(&scope, o, k)?;
@@ -1060,12 +1060,17 @@ fn sorted<'s, S: Store>(
     }
     // The positions in `list` are what is sorted, in the order V8 compares: each comparison roots only its two values.
     let mut order: Vec<u32> = (0..present).collect();
-    crate::sort::sort(&mut order, &mut |x, y| {
+    let mut ask = |x, y| {
         let scope = cx.child();
         scope.charge(1)?;
         let (x, y) = (scope.get(list, Key::Index(x))?, scope.get(list, Key::Index(y))?);
         before(&scope, compare, x, y)
-    })?;
+    };
+    if in_place {
+        crate::sort::sort(&mut order, &mut ask)?;
+    } else {
+        crate::sort::sort_by_runs(&mut order, &mut ask)?;
+    }
     Ok(Sorted { list, order, undefineds })
 }
 
@@ -1073,6 +1078,10 @@ fn sort<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let compare = comparison(cx, &args)?;
     let o = cx.to_object(args.this())?;
     let length = length_of(cx, o)?;
+    if length < 2 {
+        // V8 leaves these alone: an only element is neither read nor written.
+        return Ok(o);
+    }
     let Sorted { list, order, undefineds } = sorted(cx, o, length, compare, true)?;
     let mut k: u64 = 0;
     for position in order {
