@@ -182,7 +182,7 @@ const MUST_STOP: &[&str] = &[
     r#"print('a'.toWellFormed());"#,
     r#"print(typeof 'a'[Symbol.iterator]);"#,
     r#"print(Object.isFrozen(Object.seal(String.prototype)));"#,
-    r#"'x'.split({[Symbol.split]: 'q'.repeat(99) + '\ud83d\ude00'});"#,
+    r#"try { 'x'.split({[Symbol.split]: 'q'.repeat(99) + '\ud83d\ude00'}); } catch (e) { print(e.message.length); }"#,
 ];
 
 /// A list's programs with `HELP` before each.
