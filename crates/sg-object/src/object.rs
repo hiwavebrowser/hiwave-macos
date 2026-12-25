@@ -20,6 +20,13 @@ pub const FIRST_FREE_KIND: u16 = OBJECT | 4;
 
 /// How far past the last element a new one may be and still be an element.
 const MAX_GAP: u32 = 1024;
+/// Below this an element may be as far from the others as `MAX_GAP` allows. From it on, the elements array grows
+/// for an index only while one in `MIN_DENSITY` of the indices it would cover is there.
+const SPARSE_FROM: u32 = 1024;
+const MIN_DENSITY: u64 = 8;
+/// An object with more properties than this becomes a dictionary when one changes its attributes: each new shared
+/// shape would copy the whole key list, and freezing makes one per key.
+const MAX_SHARED_RECONFIGURE: u32 = 64;
 
 /// Whether every element below the length is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +187,13 @@ fn set_length(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, length: 
     inner.store_immediate(array, 0, Value::int32(length as i32));
 }
 
+/// Whether an elements array that covered `index` would still be full enough. Asked only when it must grow, which
+/// doubles it, so the count is paid for by the elements already there.
+fn dense_enough(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, index: u32) -> bool {
+    let present = (0..length(scope, shapes, object)).filter(|&i| element(scope, shapes, object, i).is_some()).count();
+    (present as u64 + 1) * MIN_DENSITY > u64::from(index)
+}
+
 /// Makes `index` an element if it is one or near enough to the others to become one.
 fn add_element(
     scope: &Scope<Value>,
@@ -196,6 +210,9 @@ fn add_element(
         let at = overflow_at(scope, shapes, object) + 1;
         let slots = array_slots(scope, object, at);
         if index + 2 > slots {
+            if index >= SPARSE_FROM && !dense_enough(scope, shapes, object, index) {
+                return Ok(false);
+            }
             grow_array(scope, object, at, (index + 2).next_power_of_two().max(8))?;
         }
         let inner = scope.child();
@@ -255,6 +272,10 @@ fn define_in_shape(
     let mut id = shape(scope, object);
     if let Some(property) = shapes.lookup(id, key) {
         if property.attributes != attributes {
+            if shapes.property_count(id) > MAX_SHARED_RECONFIGURE && !shapes.is_dictionary(id) {
+                id = shapes.to_dictionary(id);
+                set_shape(scope, object, id);
+            }
             set_shape(scope, object, shapes.reconfigure(id, key, attributes));
         }
         store_slot(scope, shapes, object, property.slot, held);
