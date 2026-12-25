@@ -12,17 +12,16 @@ use sg_vm::{names, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, Store
 /// A helper's slots. What it does:
 const KIND: u8 = 0;
 const STATE: u8 = 1;
-/// The iterator it reads from, and that one's `next`. `Iterator.concat`'s has none before its first and between two.
+/// The iterator it reads from, and in the slot after it that one's `next`. `Iterator.concat`'s has none before its
+/// first and between two.
 const SOURCE: u8 = 2;
-const SOURCE_NEXT: u8 = 3;
 /// The program's function; for `take` and `drop` how many are left; for `concat` the values in a row, each followed by
 /// its `Symbol.iterator`.
 const BY: u8 = 4;
 /// How often the function was called; for `concat` the place in the row.
 const COUNT: u8 = 5;
-/// The iterator `flatMap` is inside of.
+/// The iterator `flatMap` is inside of, and its `next`.
 const INNER: u8 = 6;
-const INNER_NEXT: u8 = 7;
 const SLOTS: u8 = 8;
 
 const MAP: i32 = 0;
@@ -315,8 +314,7 @@ fn lazy<'s, S: Store>(cx: &'s Scope<'_, S>, kind: i32, source: Iteration<'s>, by
     let helper = cx.object_with(cx.at(kept::ITERATOR_HELPER_PROTO), Class::IteratorHelper, SLOTS)?;
     cx.set_slot(helper, KIND, cx.int(kind));
     cx.set_slot(helper, STATE, cx.int(NEW));
-    cx.set_slot(helper, SOURCE, source.iterator);
-    cx.set_slot(helper, SOURCE_NEXT, source.next);
+    put_iteration(cx, helper, SOURCE, source);
     cx.set_slot(helper, BY, by);
     cx.set_slot(helper, COUNT, cx.int(0));
     Ok(helper)
@@ -455,7 +453,7 @@ fn next_mapped<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<Opti
 
 fn next_kept<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<Option<Local<'s>>, Halt> {
     let source = iteration_in(cx, helper, SOURCE)?;
-    let found = cx.string("")?;
+    let found = register(cx, helper)?;
     loop {
         let each = cx.child();
         let Some(value) = source.step(&each)? else { return Ok(None) };
@@ -471,6 +469,8 @@ fn next_taken<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<Optio
     let source = iteration_in(cx, helper, SOURCE)?;
     let left = cx.to_number(cx.slot(helper, BY)?)?;
     if left == 0.0 {
+        // It counts as done before the iterator is closed.
+        end(cx, helper);
         source.finish(cx)?;
         return Ok(None);
     }
@@ -495,7 +495,7 @@ fn next_after_drop<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<
 
 fn next_flat<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<Option<Local<'s>>, Halt> {
     let source = iteration_in(cx, helper, SOURCE)?;
-    let found = cx.string("")?;
+    let found = register(cx, helper)?;
     loop {
         let each = cx.child();
         let inner = iteration_in(&each, helper, INNER)?;
@@ -517,7 +517,7 @@ fn next_flat<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<Option
 /// `Iterator.concat`'s. Unlike everywhere else, an iterator that failed is closed: that is how Chrome does it.
 fn next_in_row<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<Option<Local<'s>>, Halt> {
     let row = cx.slot(helper, BY)?;
-    let found = cx.string("")?;
+    let found = register(cx, helper)?;
     loop {
         let each = cx.child();
         let source = iteration_in(&each, helper, SOURCE)?;

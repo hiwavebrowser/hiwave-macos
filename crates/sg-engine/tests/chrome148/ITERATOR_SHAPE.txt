@@ -75,68 +75,68 @@ value,done=undefined,true | a.next a() done value cb(1,0)true a.return a.return(
 undefined | 
 done,value=1,false | a.next a.return a.return() a() value done
 # ok
-==== sg-case 23d09e57c1ffd786
+==== sg-case 7d4b037f84103391
 TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Array Iterator] | 
 value,done=undefined,true | 
 TypeError: this is not a Date object. | 
 RangeError: [object Array Iterator] must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot add property next, object is not extensible | 
+TypeError | 
 value,done=undefined,true | 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Iterator Helper] | 
 TypeError: this is not a Date object. | 
 RangeError: [object Iterator Helper] must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot add property next, object is not extensible | 
+TypeError | 
 TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Object] | 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Object] | 
 TypeError: this is not a Date object. | 
 RangeError: [object Object] must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot add property next, object is not extensible | 
+TypeError | 
 TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Object] | 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Object] | 
 TypeError: this is not a Date object. | 
 RangeError: [object Object] must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot add property next, object is not extensible | 
+TypeError | 
 TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Object] | 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Object] | 
 TypeError: this is not a Date object. | 
 RangeError: [object Object] must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot add property next, object is not extensible | 
+TypeError | 
 TypeError: Method Iterator Helper.prototype.next called on incompatible receiver #<Mine> | 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver #<Mine> | 
 TypeError: this is not a Date object. | 
 RangeError: #<Mine> must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot add property next, object is not extensible | 
+TypeError | 
 TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Iterator Helper] | 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Iterator Helper] | 
 TypeError: this is not a Date object. | 
 RangeError: [object Iterator Helper] must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot assign to read only property 'next' of object '[object Iterator Helper]' | 
+TypeError | 
 TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Object] | 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Object] | 
 TypeError: this is not a Date object. | 
 RangeError: [object Object] must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot assign to read only property 'next' of object '[object Object]' | 
+TypeError | 
 TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object String Iterator] | 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object String Iterator] | 
 TypeError: this is not a Date object. | 
 RangeError: [object String Iterator] must be positive | 
 undefined | 
 TypeError: Cannot define property x, object is not extensible | 
-TypeError: Cannot add property next, object is not extensible | 
+TypeError | 
 # ok

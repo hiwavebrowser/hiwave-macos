@@ -2,7 +2,7 @@
 use crate::iterator::{method, Iteration};
 use crate::message::{complain, refuse};
 use crate::Out;
-use sg_vm::{Args, ErrorKind, Halt, Key, Kind, Scope, Store};
+use sg_vm::{Args, ErrorKind, Key, Kind, Scope, Store};
 
 /// Enough for 2^64 numbers of the largest size.
 const LIMBS: usize = 68;

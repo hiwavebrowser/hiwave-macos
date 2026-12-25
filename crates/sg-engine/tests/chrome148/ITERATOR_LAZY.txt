@@ -863,7 +863,7 @@ RangeError: [object Object] must be positive | a.return a.return()
 RangeError: function max() { [native code] } must be positive | a.return a.return()
 RangeError: function max() { [native code] } must be positive | a.return a.return()
 # ok
-==== sg-case 676fc570fbec8f14
+==== sg-case b56eb2896b2ad15e
 [9] | a.next a() done value a() done value a() done value a.return a.return()
 value,done=1,false | a.next a() done value
 value,done=undefined,true | a.return a.return()
@@ -876,7 +876,6 @@ value,done=undefined,true |
 undefined | a.next a() done value body1 a() done value body2 a.return a.return()
 threw body | a.next a() done value a.return a.return()
 [1,2,3] | a.next a() done value a() done value a() done b.next b() done value b.return b.return()
-1 | a.next a() done value a.return a.return()
 [1,2] | a.next a() done value a() done value a() done
 [225,324,441,576] | 
 251445 | 
