@@ -389,7 +389,7 @@ impl ContentThread {
     /// Allocate the next navigation id, cancel the one before it, and stop
     /// a script that is running now. The command is queued after those
     /// signals. Returns without waiting for the load.
-    pub fn navigate(&self, url: Url) -> u64 {
+    pub fn navigate_by(&self, url: Url, by: crate::LoadBy) -> u64 {
         let nav_id = self.nav_seq.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(Ok(boot)) = self.boot() {
             if nav_id > 1 {
@@ -397,8 +397,14 @@ impl ContentThread {
             }
             boot.control.stop_all();
         }
-        let _ = self.cmd.send(PageCmd::Navigate { url, nav_id });
+        let _ = self.cmd.send(PageCmd::Navigate { url, nav_id, by });
         nav_id
+    }
+
+    /// [`Self::navigate_by`] the user.
+    #[cfg(test)]
+    pub fn navigate(&self, url: Url) -> u64 {
+        self.navigate_by(url, crate::LoadBy::User)
     }
 
     /// Interrupt a running script and cancel the load, then queue Stop.
@@ -2258,6 +2264,7 @@ mod tests {
         assert!(!runs_mid_load(&PageCmd::Navigate {
             url: Url::parse("https://example.test/").unwrap(),
             nav_id: 1,
+            by: crate::LoadBy::User,
         }));
         assert!(!runs_mid_load(&PageCmd::Close));
         let (stop_reply, _) = oneshot::channel();

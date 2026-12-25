@@ -2,7 +2,7 @@
 //! `__Http-` names, Secure and HttpOnly cookies set again, and `Domain`. Suite: `cargo test -p rustkit-net --lib`.
 //! Here and not in rustkit-http, which has no JSON reader.
 
-use rustkit_http::{CookieJar, CookieSource};
+use rustkit_http::{CookieJar, CookieSource, SiteAccess};
 use url::Url;
 
 /// Where ours differs: a host-only cookie and a `Domain` one of the same name, domain and path are two cookies in
@@ -26,10 +26,10 @@ fn the_jar_keeps_what_chrome_keeps() {
             }
             let url = Url::parse(step[0].as_str().unwrap()).unwrap();
             // What the request carries, before its response sets anything.
-            sent = jar.header_for(&url, false).unwrap_or_default();
+            sent = jar.header_for(&url, false, SiteAccess::SameSite).unwrap_or_default();
             if let Some(cookie) = step[1].as_str() {
                 let source = if step[2] == "script" { CookieSource::Script } else { CookieSource::Http };
-                jar.set(&url, cookie, source);
+                jar.set(&url, cookie, source, SiteAccess::SameSite);
             }
         }
         let known = KNOWN.iter().find(|(known, _)| known == name).map(|(_, ours)| *ours);

@@ -147,13 +147,33 @@ async fn cookies_are_kept_at_the_headers() {
         let (seen, at_headers) = (Arc::new(Mutex::new(None)), jar.clone());
         let (note, asked) = (seen.clone(), url.clone());
         let act = move || {
-            *note.lock().unwrap() = at_headers.header_for(&asked, true);
-            at_headers.set(&asked, "a=newer", CookieSource::Script);
+            *note.lock().unwrap() = at_headers.header_for(&asked, true, SiteAccess::SameSite);
+            at_headers.set(&asked, "a=newer", CookieSource::Script, SiteAccess::SameSite);
         };
         let client = Client::builder().timeout(LONG).build().unwrap().with_cookies(Some(jar.clone())).with_body_sink(Arc::new(Acts { act, keeps }));
-        assert_eq!(client.get(&base).await.is_ok(), keeps);
+        let hooks = RedirectHooks { site: CookieSite::User, ..RedirectHooks::default() };
+        assert_eq!(client.request_with_hooks(Method::GET, &base, HeaderMap::new(), None, hooks).await.is_ok(), keeps);
         assert_eq!(seen.lock().unwrap().as_deref(), Some("a=sent"), "whole: {keeps}");
-        assert_eq!(jar.header_for(&url, true).as_deref(), Some("a=newer"), "whole: {keeps}");
+        assert_eq!(jar.header_for(&url, true, SiteAccess::SameSite).as_deref(), Some("a=newer"), "whole: {keeps}");
+    }
+}
+
+/// Which cookies a download may set follows who asked for it, as for a page.
+#[tokio::test]
+async fn a_downloads_cookies_follow_who_asked() {
+    let answer = b"HTTP/1.1 200 OK\r\nSet-Cookie: a=1\r\nSet-Cookie: s=1; SameSite=Strict\r\nContent-Length: 3\r\n\r\nabc".to_vec();
+    let elsewhere = Url::parse("https://other.test/").unwrap();
+    for (site, kept) in [
+        (CookieSite::User, Some("a=1; s=1")),
+        (CookieSite::Navigation { from: Some(elsewhere) }, Some("a=1; s=1")),
+        (CookieSite::Unstated, None),
+    ] {
+        let base = serve(vec![vec![answer.clone()]], Duration::ZERO).await;
+        let jar = Arc::new(CookieJar::new());
+        let client = Client::builder().timeout(LONG).build().unwrap().with_cookies(Some(jar.clone())).with_body_sink(Arc::new(Acts { act: || (), keeps: true }));
+        let hooks = RedirectHooks { site: site.clone(), ..RedirectHooks::default() };
+        client.request_with_hooks(Method::GET, &base, HeaderMap::new(), None, hooks).await.expect("the body arrives");
+        assert_eq!(jar.header_for(&Url::parse(&base).unwrap(), false, SiteAccess::SameSite).as_deref(), kept, "{site:?}");
     }
 }
 

@@ -602,6 +602,7 @@ mod tests {
             blob: None,
             is_replay_proxied: false,
             cache_site: None,
+            cookie_site: Default::default(),
             user_activation: false,
         }
     }

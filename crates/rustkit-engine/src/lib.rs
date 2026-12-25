@@ -325,6 +325,9 @@ mod nav_initiator_metadata_tests;
 #[path = "tests/negative_calc_tests.rs"]
 mod negative_calc_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/cookie_site_tests.rs"]
+mod cookie_site_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_body_tests.rs"]
 mod nested_body_tests;
 mod inspector_page;
@@ -407,6 +410,8 @@ mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/clock_at_present_tests.rs"]
 mod clock_at_present_tests;
+mod load_source;
+pub use load_source::{copy_load_sources, note_opened_tab, LoadBy};
 mod script_cors;
 mod script_error_detail;
 #[cfg(test)]
@@ -1932,7 +1937,7 @@ mod clip_path_shape_tests;
 mod script_global_lexical_tests;
 use rustkit_net::document_type::DocumentType;
 use rustkit_net::policy::FetchPolicy;
-use rustkit_net::{LoaderConfig, NetError, ReferrerPolicy, Request, RequestDestination, ResourceLoader};
+use rustkit_net::{CookieSite, LoaderConfig, NetError, ReferrerPolicy, Request, RequestDestination, ResourceLoader};
 pub use rustkit_renderer::RenderStats;
 #[cfg(windows)]
 pub use rustkit_renderer::CaptureMetadata as ScreenshotMetadata;
@@ -1994,7 +1999,7 @@ pub enum EngineEvent {
     /// Navigation started.
     NavigationStarted { view_id: EngineViewId, url: Url },
     /// Navigation committed (first bytes received).
-    NavigationCommitted { view_id: EngineViewId, url: Url },
+    NavigationCommitted { view_id: EngineViewId, url: Url, nav_id: u64 },
     /// Page fully loaded.
     PageLoaded {
         view_id: EngineViewId,
@@ -2074,6 +2079,8 @@ struct SubresourceReferrer {
     site: Option<String>,
     /// What is behind the `blob:` URL this load is of ([`Engine::blob_of`]).
     blob: Option<(bytes::Bytes, String)>,
+    /// The document's place among its page's documents, for `SameSite` cookies.
+    cookie_site: CookieSite,
     /// The document whose security the requests are held to: this one, or the https one above it.
     document: Option<Url>,
     /// The images asked for were picked from a `srcset` or a `<picture>`.
@@ -2086,6 +2093,7 @@ impl SubresourceReferrer {
     fn get_for(&self, url: Url, destination: RequestDestination) -> Request {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
+            .cookie_site(self.cookie_site.clone())
             .container(rustkit_net::Container::Document(self.document.clone()))
             .destination(destination);
         request.cache_site = self.site.clone();
@@ -2414,6 +2422,8 @@ struct DocState {
     /// Who started the navigation the embedder was last handed (`take_script_navigation*`), for the load of
     /// that URL: its Sec-Fetch-Site, Sec-Fetch-User and Referer (NAV-INITIATOR-METADATA).
     nav_initiator: std::cell::RefCell<Option<NavInitiator>>,
+    /// Who asks for the next load ([`Engine::next_load_by`]), taken by it.
+    load_by: std::cell::Cell<Option<LoadBy>>,
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
@@ -2469,6 +2479,8 @@ struct NavInitiator {
     policy: ReferrerPolicy,
     /// The page had transient user activation when the navigation was taken (a click, a key press).
     user: bool,
+    /// The request says so in its Referer and Fetch Metadata too. A new tab's (WINDOW-OPEN) only decides cookies.
+    refers: bool,
     armed_at: std::time::Instant,
     after_nav: u64,
 }
@@ -4297,6 +4309,9 @@ pub struct OpenRequest {
     /// embedder that loads the tab in another view arms it there first
     /// ([`Engine::arm_open_post`]).
     pub post: Option<OpenPost>,
+    /// The page that asked, for the tab's cookies: armed on the view that asked, as `post` is; an embedder
+    /// that loads the tab in another view arms it there first ([`Engine::arm_opener`]).
+    pub from: Option<Url>,
 }
 
 /// The POST a form sends to the tab it opens ([`OpenRequest::post`]).
@@ -4544,6 +4559,7 @@ impl Engine {
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
+                load_by: std::cell::Cell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 downloads: std::cell::RefCell::default(),
                 saved_since: std::cell::Cell::default(),
@@ -5097,6 +5113,7 @@ impl Engine {
             return false;
         };
         jar.clear();
+        load_source::clear();
         true
     }
 

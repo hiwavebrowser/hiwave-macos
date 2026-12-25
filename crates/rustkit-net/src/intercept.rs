@@ -328,6 +328,7 @@ mod tests {
             user_activation: false,
             cache_site: None,
             blob: None,
+            cookie_site: rustkit_http::CookieSite::Unstated,
         }
     }
 

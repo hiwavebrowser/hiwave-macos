@@ -42,7 +42,7 @@ pub mod security;
 
 pub use rustkit_common::integrity;
 pub use mixed_content::{mixed_content, Container, MixedContent};
-pub use rustkit_http::CookieJar;
+pub use rustkit_http::{CookieJar, CookieSite, SiteAccess};
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
 pub use rustkit_http::BodySink;
 pub use download::{DownloadEvent, DownloadId, DownloadJob, DownloadSource, OnDownloadEvent};
@@ -422,6 +422,9 @@ pub struct Request {
     /// What is behind a `blob:` URL: its bytes and content type. The page's blob store lives with its script, which the
     /// loader cannot reach, so whoever makes the request reads the store. A `blob:` request without it fails.
     pub blob: Option<(Bytes, String)>,
+    /// Who asks, for `SameSite` cookies. Apart from `referrer`, which a page may hide. A request that does not
+    /// say sends and keeps only `SameSite=None` cookies.
+    pub cookie_site: CookieSite,
 }
 
 impl Request {
@@ -445,6 +448,7 @@ impl Request {
             user_activation: false,
             cache_site: None,
             blob: None,
+            cookie_site: CookieSite::Unstated,
         }
     }
 
@@ -474,6 +478,7 @@ impl Request {
             user_activation: false,
             cache_site: None,
             blob: None,
+            cookie_site: CookieSite::Unstated,
         }
     }
 
@@ -511,6 +516,12 @@ impl Request {
     /// Tag what the fetched bytes are for (shield classification).
     pub fn destination(mut self, destination: RequestDestination) -> Self {
         self.destination = destination;
+        self
+    }
+
+    /// Say who asks ([`Self::cookie_site`]).
+    pub fn cookie_site(mut self, site: CookieSite) -> Self {
+        self.cookie_site = site;
         self
     }
 
@@ -1147,6 +1158,8 @@ impl ResourceLoader {
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
+                    // `SameSite` too is judged against the original URL.
+                    req.cookie_site = CookieSite::Decided(current.cookie_site.access(&current.url, &current.method));
                     // Fetch Metadata against the original URL, as live: past this point `req.url` is the
                     // loopback proxy, and `apply` keeps what is set here.
                     fetch_metadata::apply(&current, &mut req.headers);
@@ -1239,6 +1252,7 @@ impl ResourceLoader {
                             current.id = request.id;
                             current.destination = request.destination;
                             current.mode = request.mode;
+                            current.cookie_site = request.cookie_site.clone();
                             current.referrer = request.referrer.clone();
                             current.container = request.container.clone();
                             current.referrer_policy = request.referrer_policy;
@@ -1272,7 +1286,10 @@ impl ResourceLoader {
         let cors = request.headers.contains_key(http::header::ORIGIN);
         let site = request.cache_site.as_deref().filter(|_| use_cache && !cors && request.method == Method::GET);
         let cache_key = if let Some(site) = site.filter(|_| self.cache.enabled()) {
-            let key = CacheKey::new(&request.url, site, sends_cookies(&request) && client.cookie_jar().is_some());
+            // Which cookies go out is part of the key: the same URL can answer otherwise to a page that sends more.
+            let cookies = (sends_cookies(&request) && client.cookie_jar().is_some())
+                .then(|| request.cookie_site.access(&request.url, &request.method));
+            let key = CacheKey::new(&request.url, site, cookies);
             // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
             // gets the redirect, and one that vets addresses connects.
             let hit = self.cache.get(&key).filter(|hit| {
@@ -1351,6 +1368,7 @@ impl ResourceLoader {
                     referer: rule,
                     check: hop_check(&request, self.interceptor.as_ref(), &refused),
                     cookies: cookies_per_hop(&request),
+                    site: request.cookie_site.clone(),
                     cors: fetch_metadata::mode(&request) == "cors",
                 },
             )
@@ -1563,6 +1581,10 @@ impl Drop for FetchTrace {
         note_fetch(&self.method, &self.url, "-", "cancelled");
     }
 }
+
+#[cfg(test)]
+#[path = "same_site_recording_tests.rs"]
+mod same_site_recording_tests;
 
 #[cfg(test)]
 #[path = "cookie_rules_tests.rs"]
@@ -1799,8 +1821,8 @@ mod data_url_tests {
         assert!(Arc::ptr_eq(&a.cookie_jar().unwrap(), &jar));
         assert!(Arc::ptr_eq(&b.cookie_jar().unwrap(), &jar));
         let url = Url::parse("https://example.test/").unwrap();
-        a.cookie_jar().unwrap().set(&url, "sid=1; Path=/", rustkit_http::CookieSource::Http);
-        assert!(b.cookie_jar().unwrap().header_for(&url, false).is_some_and(|h| h.contains("sid=1")));
+        a.cookie_jar().unwrap().set(&url, "sid=1; Path=/", rustkit_http::CookieSource::Http, SiteAccess::SameSite);
+        assert!(b.cookie_jar().unwrap().header_for(&url, false, SiteAccess::SameSite).is_some_and(|h| h.contains("sid=1")));
 
         let own = ResourceLoader::new(LoaderConfig::default()).unwrap();
         assert!(!Arc::ptr_eq(&own.cookie_jar().unwrap(), &jar), "no jar given: a jar of its own");
@@ -2429,6 +2451,73 @@ mod unsafe_method_invalidates_cache_tests {
     }
 }
 
+/// A second Cache-Control line that says `private` or `no-store` must keep the
+/// response out of the cache, the same as if it were on the first line.
+/// Suite: `cargo test -p rustkit-net --lib`.
+#[cfg(test)]
+mod cache_control_later_line_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn run(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test);
+    }
+
+    async fn fetch_twice(cache_control: &[&str]) -> (bool, String, String) {
+        let server = MockServer::start().await;
+        let mut response = ResponseTemplate::new(200).set_body_string("secret");
+        for value in cache_control {
+            response = response.append_header("cache-control", *value);
+        }
+        Mock::given(method("GET")).and(path("/account")).respond_with(response).mount(&server).await;
+        let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+        let url = Url::parse(&format!("{}/account", server.uri())).unwrap();
+        let get = || Request::unprompted(url.clone()).cached_for("https://site.test");
+        let first = loader.fetch(get()).await.unwrap();
+        let seen: Vec<&str> = first
+            .headers
+            .get_all("cache-control")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(seen, cache_control, "the response must keep every Cache-Control line");
+        let second = loader.fetch(get()).await.unwrap();
+        (
+            second.from_cache,
+            first.text().await.unwrap(),
+            second.text().await.unwrap(),
+        )
+    }
+
+    #[test]
+    fn an_age_alone_is_kept() {
+        run(async {
+            assert!(fetch_twice(&["max-age=600"]).await.0, "the premise of the tests below");
+        });
+    }
+
+    #[test]
+    fn a_private_directive_on_a_later_cache_control_line_is_fetched_again() {
+        run(async {
+            let (from_cache, first, second) = fetch_twice(&["max-age=600", "private"]).await;
+            assert_eq!(first, "secret");
+            assert_eq!(second, "secret");
+            assert!(!from_cache, "a response marked private on a later Cache-Control line was served from the cache");
+        });
+    }
+
+    #[test]
+    fn a_no_store_directive_on_a_later_cache_control_line_is_fetched_again() {
+        run(async {
+            let (from_cache, first, second) = fetch_twice(&["max-age=600", "no-store"]).await;
+            assert_eq!(first, "secret");
+            assert_eq!(second, "secret");
+            assert!(!from_cache, "a response marked no-store on a later Cache-Control line was served from the cache");
+        });
+    }
+}
+
 #[cfg(test)]
 mod accept_language_tests {
     use super::*;
@@ -2629,6 +2718,25 @@ mod cache_partition_tests {
         for _ in 0..2 {
             assert!(!hit(&loader, Request::unprompted(url.clone())).await);
         }
+    }
+
+    /// A link from another site sends fewer cookies than an address the user types, so its answer is not the one
+    /// for the address; typed again, it is.
+    #[tokio::test]
+    async fn each_set_of_same_site_cookies_loads_for_itself() {
+        let (server, loader, url) = server().await;
+        let site = rustkit_http::fetch_site::site(&url).unwrap();
+        let load = |who: CookieSite| {
+            let mut request = Request::get(url.clone()).destination(RequestDestination::Document).cookie_site(who);
+            request.cache_site = Some(site.clone());
+            request
+        };
+        let link = || CookieSite::Navigation { from: Some(Url::parse("https://other.test/").unwrap()) };
+        assert!(!hit(&loader, load(link())).await);
+        assert!(!hit(&loader, load(CookieSite::User)).await, "the address typed after the link");
+        assert!(hit(&loader, load(CookieSite::User)).await, "typed again");
+        assert!(hit(&loader, load(link())).await, "the link again");
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -3009,13 +3117,14 @@ mod cookies_per_hop_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let page = Url::parse(&format!("{}/page", a.uri())).unwrap();
             // One host, two ports: the cookie goes to both origins (cookies ignore the port).
-            loader.cookie_jar().unwrap().set(&page, "sid=1; Path=/", rustkit_http::CookieSource::Http);
+            loader.cookie_jar().unwrap().set(&page, "sid=1; Path=/", rustkit_http::CookieSource::Http, SiteAccess::SameSite);
             let script = |credentials: CredentialsMode| {
                 let mut r = Request::unprompted(Url::parse(&format!("{}/redir", a.uri())).unwrap())
                     .header(http::header::ORIGIN, HeaderValue::from_str(&a.uri()).unwrap());
                 r.mode = Some(policy::RequestMode::Cors);
                 r.destination = RequestDestination::Script;
                 r.credentials = credentials;
+                r.cookie_site = CookieSite::of_documents([Some(&page)]);
                 // No referrer: a loopback page may reach only its own origin (`page_address_policy`), so the
                 // request is its own origin's (A), as a page's at A is.
                 r
@@ -3033,6 +3142,11 @@ mod cookies_per_hop_tests {
             loader.fetch(script(CredentialsMode::Include)).await.expect("use-credentials");
             assert_eq!(cookie(&a).await, ["sid=1", "sid=1"], "the first hop is the page's origin");
             assert_eq!(cookie(&b).await, ["-", "sid=1"], "anonymous: none past the redirect; use-credentials: sent");
+            // A request that does not say who asks sends no cookie of this kind (`CookieSite::Unstated`).
+            let mut unstated = script(CredentialsMode::Include);
+            unstated.cookie_site = CookieSite::default();
+            loader.fetch(unstated).await.expect("unstated");
+            assert_eq!((cookie(&a).await[2].as_str(), cookie(&b).await[2].as_str()), ("-", "-"));
         });
     }
 }
