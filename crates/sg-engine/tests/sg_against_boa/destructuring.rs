@@ -21,9 +21,33 @@ const DESTRUCTURING: &[&str] = &[
     "var a = 1, b = 2, c = 3; [a, b, c] = [c, a, b]; print(a, b, c); var o = {p: 1, q: 2}; ({p: o.q, q: o.p} = o); print(o.p, o.q); var arr = [1, 2, 3]; [arr[2], arr[0]] = arr; print(arr.join()); var i = 0; var z = []; [z[i++], z[i++]] = ['x', 'y']; print(z.join(), i); var [[m, n] = [8, 9], {u, w} = {u: 6, w: 5}] = []; print(m, n, u, w);",
     "var r = (function () { var x; return [x = 5] = [undefined]; })(); print(Array.isArray(r), r.length, r[0]); var s; var t = ({s} = 5); print(t, s); var q = ([] = ['value']); print(q); function f() { return ({a: this.v} = {a: 'set'}); } var holder = {f: f}; holder.f(); print(holder.v); print(typeof ([,] = [1]), (function ({}) { return 'empty pattern'; })(1));",
     "var {constructor: bc} = false; print(bc === Boolean); var {valueOf: vo} = true; print(vo === Boolean.prototype.valueOf); var {a} = function () {}; print(a); var {name, length} = function fn(x, y) {}; print(name, length); var {constructor: {name: cn}} = []; print(cn); var {x = 'dflt'} = {x: null}; print(x); var {y = 'dflt'} = {y: undefined}; print(y); var {z = 'dflt'} = Object.create({z: 'proto'}); print(z);",
+    "var log = []; function t(n) { log.push(n); return {}; } function k() { log.push('key'); return 'a'; } function go(f) { log = []; try { f(); print('no error', log.join()); } catch (e) { print(e instanceof TypeError, log.join()); } } go(function () { ({a: t('target').x} = null); }); go(function () { ({...t('rest').x} = null); }); go(function () { ({[k()]: t('target').x} = null); }); go(function () { ({} = null); }); go(function () { ({a: t('one').x, b: t('two').y} = undefined); }); go(function () { ({a: t('target').x = t('default')} = 5); }); go(function () { var {...r} = null; }); go(function () { var {[k()]: v} = undefined; });",
+    "function f({a = 1, b = [], c = {k: -1}, ['d']: d = 'dd', e = !0, g = void 0, h = (null)}, i) { return [a, b.length, c.k, d, e, g, h, i, f.length].join(); } print(f({}, 2), f({a: 0, b: [1], d: undefined}, 3)); function g([a = 'x', [b = null] = [], ...c], d) { return [a, b, c.length, d, g.length].join(); } print(g([], 1), g([1, [2], 3, 4]));",
+    "function f({a = 1}, b) {} function g({a}, [b], c = 1, d) {} function h({a = 1} = {}, b) {} var k = ({a = 1}, b) => a; print(f.length, g.length, h.length, k.length, k({}), k({a: 5}));",
 ];
 
 #[test]
 fn destructuring_answers_as_chrome_does() {
     as_chrome("DESTRUCTURING", DESTRUCTURING.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// A default or a computed key inside a parameter's pattern is a parameter expression: the parameters after it are
+/// not ready while it runs and the body's names are not in its scope. The scopes this engine compiles from do not
+/// say so, so one that reads a name stops the program. The fork answers the first seven otherwise than Chrome does
+/// (the fourth with a `ReferenceError`).
+const PARAMETER_PATTERNS: &[&str] = &[
+    "function f({a = b}, b) { return a; } try { print(f({}, 1)); } catch (e) { print(e.name); }",
+    "function f([a = b], b) { return a; } try { print(f([], 1)); } catch (e) { print(e.name); }",
+    "function f({[b]: a}, b) { return a; } try { print(f({k: 5}, 'k')); } catch (e) { print(e.name); }",
+    "var x = 'outer'; function f({a = x}) { var x = 1; return a; } try { print(f({})); } catch (e) { print(e.name); }",
+    "var x = 'outer'; function f({a = x}) { let x = 1; return a; } try { print(f({})); } catch (e) { print(e.name); }",
+    "function f({a, s = () => a}) { var a = 2; return s(); } print(f({a: 1}));",
+    "function f({a, s = () => a}) { function a() {} return typeof s(); } print(f({a: 1}));",
+    "function f({a = function () { return 1; }}) { return a(); } print(f({}));",
+    "var f = ({a = Math.PI}) => a; print(f({}));",
+];
+
+#[test]
+fn an_expression_that_reads_a_name_inside_a_parameters_pattern_stops() {
+    must_stop(PARAMETER_PATTERNS);
 }

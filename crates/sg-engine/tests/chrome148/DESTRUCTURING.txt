@@ -105,3 +105,20 @@ null
 dflt
 proto
 # ok
+==== sg-case 45170d04c2e48b48
+true target
+true rest
+true 
+true 
+true one
+no error target,default
+true 
+true 
+# ok
+==== sg-case 1adff93c3ca29456
+1,0,-1,dd,true,,,2,2 0,1,-1,dd,true,,,3,2
+x,,0,1,2 1,2,2,,2
+# ok
+==== sg-case d141c9b5c1b2adbf
+2 2 0 2 1 5
+# ok
