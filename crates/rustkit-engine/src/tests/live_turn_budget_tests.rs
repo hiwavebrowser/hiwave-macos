@@ -97,6 +97,28 @@ document.getElementById('p').addEventListener('click', function () {{ {SPIN} }})
     assert_eq!(engine.execute_script(view, "document.title = 'x'; window.started === true").unwrap(), "Boolean(true)");
 }
 
+/// SCROLL-LISTENER-TURN: the `scroll` event of a user's scroll, of the window or of an element, ran with no
+/// limit: the only input event whose listeners had none.
+#[test]
+fn a_scroll_listener_still_running_at_the_turn_budget_is_stopped() {
+    for scroller in ["document", "document.getElementById('box')"] {
+        let page = format!(
+            "<html><body style=\"margin:0;height:2000px\"><div id=box style=\"width:100px;height:50px;overflow:auto\">
+<div style=\"height:500px\"></div></div><p id=p>alive</p><script>
+{scroller}.addEventListener('scroll', function () {{ {SPIN} }});
+</script></body></html>"
+        );
+        let (mut engine, view) = load(config(), page);
+        let y = if scroller == "document" { 80.0 } else { 20.0 };
+        let started = std::time::Instant::now();
+        assert!(engine.scroll_at(view, 20.0, y, 0.0, -30.0).unwrap(), "{scroller} scrolled");
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_millis(1500), "{scroller}: the listener ran on past the turn budget: {took:?}");
+        assert_eq!(over_budget(&engine, view), ["event:scroll"], "{scroller}: {:#?}", engine.script_log(view));
+        assert_eq!(engine.execute_script(view, "window.started === true && !window.finished").unwrap(), "Boolean(true)", "{scroller}");
+    }
+}
+
 /// The board's frames are taken with scripts that run to their end.
 #[test]
 fn without_the_switch_a_live_turn_has_no_budget() {
