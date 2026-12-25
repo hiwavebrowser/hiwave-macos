@@ -1123,9 +1123,6 @@ pub struct IntrinsicObjects {
     /// [`%ThrowTypeError%`](https://tc39.es/ecma262/#sec-%throwtypeerror%)
     throw_type_error: JsFunction,
 
-    /// HIWAVE PATCH (function-caller): one `get caller` function per realm.
-    caller_getter: JsFunction,
-
     /// [`%Array.prototype.values%`](https://tc39.es/ecma262/#sec-array.prototype.values)
     array_prototype_values: JsFunction,
 
@@ -1202,7 +1199,6 @@ impl IntrinsicObjects {
             math: JsObject::with_null_proto(),
             json: JsObject::with_null_proto(),
             throw_type_error: JsFunction::empty_intrinsic_function(false),
-            caller_getter: JsFunction::empty_intrinsic_function(false),
             array_prototype_values: JsFunction::empty_intrinsic_function(false),
             array_prototype_to_string: JsFunction::empty_intrinsic_function(false),
             iterator_prototypes: IteratorPrototypes::default(),
@@ -1237,16 +1233,6 @@ impl IntrinsicObjects {
     #[must_use]
     pub fn throw_type_error(&self) -> JsFunction {
         self.throw_type_error.clone()
-    }
-
-    /// Gets the shared sloppy `caller` getter for this realm.
-    ///
-    /// HIWAVE PATCH (function-caller): every sloppy ordinary constructor
-    /// uses this one getter.
-    #[inline]
-    #[must_use]
-    pub fn caller_getter(&self) -> JsFunction {
-        self.caller_getter.clone()
     }
 
     /// Gets the [`%Array.prototype.values%`][spec] intrinsic function.
