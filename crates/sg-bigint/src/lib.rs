@@ -1,4 +1,4 @@
-//! BigInt arithmetic, with nothing of the engine in it; only `install.rs`, the global object, knows the engine.
+//! sg-bigint: BigInt arithmetic, with nothing of the engine in it. The global object `BigInt` is in `sg-builtins`.
 //!
 //! An operand is a [`Ref`]: a sign and a slice of 64-bit limbs, the least significant first, wherever they are held.
 //! A result is a [`BigInt`] in ordinary memory, for the caller to copy to where it wants it. Up to two limbs are held in
@@ -16,17 +16,16 @@
 //!
 //! The recorded answers in `chrome148.txt` are written by `chrome148.mjs`, which says how to run it.
 
+#![forbid(unsafe_code)]
+
 mod bits;
 mod div;
-mod install;
 mod limbs;
 mod mul;
 mod number;
 #[cfg(test)]
 mod tests;
 mod text;
-
-pub(crate) use install::install;
 
 pub use bits::{as_int_n, as_uint_n, bit_and, bit_not, bit_or, bit_xor, shl, shr};
 pub use number::{cmp_f64, from_f64, to_f64};

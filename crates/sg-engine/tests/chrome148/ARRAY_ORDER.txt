@@ -1,0 +1,198 @@
+==== sg-case 01bf9cc6a948e3a7
+at false
+get length i get 1
+fill false
+get length from to set 0='f' set 1='f'
+find true
+get length get 0 call 0 get 1 call 1 get 2 call 2
+findIndex false
+get length get 0 call 0 get 1 call 1 get 2 call 2
+findLast true
+get length get 2 call 2 get 1 call 1 get 0 call 0
+findLastIndex false
+get length get 2 call 2 get 1 call 1 get 0 call 0
+lastIndexOf false
+get length from get 2 get 1 get 0
+pop false
+get length get 2 set length=2
+reverse false
+get length get 0 get 2 set 0='b' set 2='c'
+slice false
+get length from to get 0 get 1
+includes false
+get length from get 0 get 1 get 2
+indexOf false
+get length from get 1 get 2
+join false
+get length get 0 get 1 get 2
+forEach true
+get length get 0 call 0 get 1 call 1 get 2 call 2
+filter false
+get length get 0 call 0 get 1 call 1 get 2 call 2
+map false
+get length get 0 call 0 get 1 call 1 get 2 call 2
+every false
+get length get 0 call 0 get 1 call 1 get 2 call 2
+some false
+get length get 0 call 0 get 1 call 1 get 2 call 2
+reduce false
+get length get 0 get 1 call a get 2 call b
+reduceRight false
+get length get 2 get 1 call a get 0 call c
+shift false
+get length get 0 get 1 set 0='a' get 2 set 1='b' set length=2
+unshift false
+get length get 2 get 1 set 2='a' get 0 set 1='c' set 0='u' set length=4
+splice false
+get length start count get 0 get 2 get 1 set 2='a' set 0='n' set 1='m' set length=4
+sort false
+get length get 0 get 1 get 2 set 0='a' set 1='b' set 2='c'
+copyWithin false
+get length to from get 1 set 0='a' get 2 set 1='b'
+push false
+get length set length=4
+# ok
+==== sg-case 5cee0fd129afe133
+pop 'b'
+get 3
+['c', -, 'a']
+reverse ['b', 'a', -, 'c']
+get 0 get 3 set 0='b' set 3='c' get 2 get 0 get 3
+['b', 'a', -, 'c']
+shift 'c'
+get 0 get 2 get 3 set 2='b'
+[-, 'a', 'b']
+unshift 5
+get 3 get 2 set 3='a' get 0 set 0='u'
+['u', 'c', -, 'a', 'b']
+splice ['c', -]
+get 0 get 2 get 3 set 2='b' set 0='n'
+['n', 'a', 'b']
+sort ['a', 'b', 'c', -]
+get 0 get 2 get 3 set 0='a' set 2='c' get 0 get 2
+['a', 'b', 'c', -]
+copyWithin [-, 'a', 'b', 'b']
+get 2 get 3 set 2='b' get 2 get 3
+[-, 'a', 'b', 'b']
+push 5
+
+['c', -, 'a', 'b', 'p']
+fill ['f', 'f', 'f', 'f']
+set 0='f' set 2='f' set 3='f' get 0 get 2 get 3
+['f', 'f', 'f', 'f']
+slice ['c', -, 'a', 'b']
+get 0 get 2 get 3
+['c', -, 'a', 'b']
+map [false, -, false, false]
+get 0 get 2 get 3
+['c', -, 'a', 'b']
+filter []
+get 0 get 2 get 3
+['c', -, 'a', 'b']
+join 'c,,a,b'
+get 0 get 2 get 3
+['c', -, 'a', 'b']
+concat ['c', -, 'a', 'b', 7]
+get 0 get 2 get 3
+['c', -, 'a', 'b']
+includes false
+get 0 get 2 get 3
+['c', -, 'a', 'b']
+indexOf -1
+get 0 get 2 get 3
+['c', -, 'a', 'b']
+toReversed ['b', 'a', undefined, 'c']
+get 3 get 2 get 0
+['c', -, 'a', 'b']
+toSorted ['a', 'b', 'c', undefined]
+get 0 get 2 get 3
+['c', -, 'a', 'b']
+with [1, undefined, 'a', 'b']
+get 2 get 3
+['c', -, 'a', 'b']
+toSpliced [undefined, 'a', 'b']
+get 2 get 3
+['c', -, 'a', 'b']
+# ok
+==== sg-case 39773412c35dbe43
+at undefined
+length valueOf argument
+fill {length: {valueOf: fn valueOf}}
+length valueOf argument argument length
+find undefined
+length valueOf
+lastIndexOf -1
+length valueOf
+pop TypeError: Cannot set property length of #<Object> which has only a getter
+length valueOf
+reverse {length: {valueOf: fn valueOf}}
+length valueOf length
+slice []
+length valueOf argument argument
+includes false
+length valueOf
+indexOf -1
+length valueOf
+join ''
+length valueOf
+forEach undefined
+length valueOf
+every true
+length valueOf
+shift TypeError: Cannot set property length of #<Object> which has only a getter
+length valueOf
+unshift TypeError: Cannot set property length of #<Object> which has only a getter
+length valueOf
+splice TypeError: Cannot set property length of #<Object> which has only a getter
+length valueOf argument argument
+sort {0: {valueOf: fn valueOf}, 1: {valueOf: fn valueOf}, 2: {valueOf: fn valueOf}, length: {valueOf: fn valueOf}}
+length valueOf length
+push TypeError: Cannot set property length of #<Object> which has only a getter
+length valueOf
+flat []
+length valueOf argument
+toReversed []
+length valueOf
+toSorted []
+length valueOf
+toSpliced [{valueOf: fn valueOf}]
+length valueOf argument argument
+with RangeError: Invalid index : #<Object>
+length valueOf argument
+reduce {valueOf: fn valueOf}
+length valueOf
+# ok
+==== sg-case bc40711039c5d855
+at thrown 'at 0'
+fill thrown 'at 0'
+find thrown 'at 0'
+lastIndexOf 1
+pop 0
+reverse thrown 'at 0'
+slice thrown 'at 0'
+includes false
+indexOf -1
+join thrown 'at 0'
+shift thrown 'at 0'
+splice thrown 'at 0'
+sort thrown 'at 0'
+flat thrown 'at 0'
+toReversed thrown 'at 0'
+toSorted thrown 'at 0'
+toSpliced []
+with [1]
+copyWithin thrown 'at 0'
+['0', 'length'] 1
+# ok
+==== sg-case 15fdb8b82384f776
+join 's'
+length 0 toString
+toString 'joined 0'
+join
+toLocaleString 'l'
+length 0 toLocaleString
+'[object Object]'
+'[object Boolean]'
+'[object Function]'
+0
+# ok

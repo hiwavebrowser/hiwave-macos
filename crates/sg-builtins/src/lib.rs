@@ -10,7 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod array;
-pub mod bigint;
+mod bigint;
 mod boolean;
 mod date;
 mod error;
@@ -55,10 +55,9 @@ mod kept {
     pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
     /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
     /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FLOOR`. A part that uses
-    /// its registers takes the `allow` off its line.
+    /// its registers takes the `allow` off its line. `Reflect` needed none: `LIBRARY + 28` and the next are free.
     #[allow(dead_code)]
     pub const BIGINT: usize = LIBRARY + 14;
-    #[allow(dead_code)]
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
@@ -71,8 +70,6 @@ mod kept {
     #[allow(dead_code)]
     pub const PROMISE: usize = LIBRARY + 26;
     #[allow(dead_code)]
-    pub const REFLECT: usize = LIBRARY + 28;
-    #[allow(dead_code)]
     pub const REGEXP: usize = LIBRARY + 30;
     #[allow(dead_code)]
     pub const SET: usize = LIBRARY + 32;
@@ -82,6 +79,7 @@ mod kept {
     pub const ARRAY_ITERATOR_PROTO: usize = LIBRARY + 37;
     /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
     pub const ERROR_TO_STRING: usize = LIBRARY + 38;
+    pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built

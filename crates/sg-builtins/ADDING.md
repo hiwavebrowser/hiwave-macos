@@ -56,12 +56,15 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   until that gives `None`, and give an error that came from anything but the iterator itself (a callback, an entry of
   the wrong kind) to `close`, which returns what to throw. `Object.fromEntries` closes after a step that failed as well,
   and is alone in that: `Object.groupBy`, `Array.from`, `AggregateError`, `Map`, `Set`, `WeakSet`, `Map.groupBy`,
-  `Math.sumPrecise` and the typed arrays do not in Chrome 148. The messages are the
-  ones Chrome's library gives; the language's own (`for`-`of`, spread) are worded differently and are the
-  interpreter's.
+  `Math.sumPrecise`, the typed arrays and `Promise`'s `all`, `race`, `any` and `allSettled` do not in Chrome 148. The
+  messages are the ones Chrome's library gives; the language's own (`for`-`of`, spread) are worded differently and
+  are the interpreter's.
 - **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for
-  the value without running the program's code. Where that cannot be told yet (a function's source, an object named
-  after a class of the program) the error is thrown without its message, and a program that reads the message stops.
+  the value without running the program's code. Where that cannot be told yet (a function's source) the error is
+  thrown without its message, and a program that reads the message stops.
+  `message::tell` is the same for an error of any kind, and for more than one value.
+- **A change that was refused** (read-only, only a getter, not extensible, a fixed `length`): `object::refused_assignment`
+  finds what to throw after `Scope::set_as` answered `false`.
 - **`number 5 is not a function`**, the other way Chrome names a value: `message::wrong_value`. Which of the two a
   function uses is measured, not guessed.
 - **A property without running a getter**: `message::nearest` finds it on the object or what it inherits from.

@@ -8,6 +8,7 @@
 use sg_engine::{BoaEngine, Engine, SgEngine};
 
 mod arguments;
+mod array;
 mod bigint;
 mod builtins;
 mod classes;
