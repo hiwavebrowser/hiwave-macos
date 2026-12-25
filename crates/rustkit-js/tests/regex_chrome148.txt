@@ -1,0 +1,128 @@
+// Case without `u`: what upper case makes of a character, and never an ASCII letter from another.
+[/\u0131/i.test('I'), /\u0131/i.test('i'), /i/i.test('\u0131'), /[a-z]/i.test('\u0131'), /[^a-z]/i.test('\u0131')]
+= false,false,false,false,true
+[/\u017f/i.test('s'), /s/i.test('\u017f'), /[A-Z]/i.test('\u017f'), /[\u017f]/i.test('S'), /\w/i.test('\u017f'), /\W/i.test('\u017f'), /[\W]/i.test('s')]
+= false,false,false,false,false,true,false
+[/\u212a/i.test('k'), /[\u212a]/i.test('K'), /k/i.test('\u212a'), /\u212a/iu.test('k'), /[k]/iu.test('\u212a')]
+= false,false,false,true,true
+[/\u1f80/i.test('\u1f88'), /[\u1f88]/i.test('\u1f80'), /\u1fb3/i.test('\u1fbc'), /\u1fcc/i.test('\u1fc3'), /\u1ff3/i.test('\u1ffc'), /\u1f80/iu.test('\u1f88')]
+= false,false,false,false,false,true
+[/\u1e9e/i.test('\xdf'), /\u1e9e/iu.test('\xdf'), /\xb5/i.test('\u03bc'), /\xb5/i.test('\u039c'), /\xff/i.test('\u0178'), /[\u0178]/i.test('\xff'), /\u0345/i.test('\u03b9')]
+= false,true,true,true,true,true,true
+[/(\u0131)\1/i.test('\u0131I'), /(k)\1/i.test('k\u212a'), /(k)\1/iu.test('k\u212a'), /(\xe9)\1/i.test('\xe9\xc9'), /(\xff)\1/i.test('\xff\u0178')]
+= false,false,true,true,true
+which(/[a-z]/ig)
+= 52 565414789
+which(/[^a-z]/ig)
+= 65484 -694695803
+which(/[\u0080-\uffff]/ig)
+= 65408 108198149
+which(/[^\u0080-\uffff]/ig)
+= 128 -874565371
+which(/[\u1f00-\u1fff]/ig)
+= 259 -275639520
+which(/[\u0370-\u03ff\u1e00]/ig)
+= 149 1724311210
+which(/\w/ig)
+= 63 -203494597
+which(/\W/ig)
+= 65473 295547163
+which(/[^\W\d]/ig)
+= 53 271339610
+which(/[\S]/ig)
+= 65511 1898253225
+pairs('*')
+= 2363 -421564373
+pairs('[*]')
+= 2363 -421564373
+pairs('(?:*|\u0001)')
+= 2363 -421564373
+pairs('(?![^*]).')
+= 2363 -421564373
+// Classes with `i` and `u` or `v`.
+[/[^\W]/iu.test('S'), /[^\W]/iu.test('\u017f'), /[\W]/iu.test('s'), /[^\W]/iu.test('\u212a'), /[^\w]/iu.test('k'), /\W/iu.test('\u017f')]
+= true,true,false,true,false,false
+[/[^\W]/iv.test('S'), /[^\W]/iv.test('\u017f'), /[\W]/iv.test('s'), /[^\w]/iv.test('k'), /\W/iv.test('\u017f')]
+= true,true,false,false,false
+[/\P{Lu}/iv.test('A'), /\P{Lu}/iv.test('a'), /[^\P{Lu}]/iv.test('a'), /[\P{Lu}]/iv.test('A'), /[^\p{Lu}]/iv.test('a'), /\P{Lu}/iv.test('1')]
+= false,false,true,false,false,true
+[/\P{Lu}/iu.test('A'), /\P{Lu}/iu.test('a'), /[^\P{Lu}]/iu.test('a'), /[\P{Lu}]/iu.test('A'), /[^\p{Lu}]/iu.test('a')]
+= true,true,false,true,false
+[/[\p{L}--[a-z]]/iv.test('K'), /[\p{L}--[a-z]]/iv.test('\u212a'), /[[A-Z]&&[k]]/iv.test('\u212a'), /[[a-z]&&\p{Lu}]/iv.test('q'), /[\w--k]/iv.test('K')]
+= false,false,true,true,false
+[/[\q{KK|s}--\q{kk}]/iv.test('Kk'), /^[\q{KK|s}&&\q{kk|S}]$/iv.test('kK'), /^[\q{KK|s}&&\q{kk|S}]$/iv.test('\u017f')]
+= false,true,false
+[/^[\p{Lu}&&\p{ASCII}]$/iv.test('\u212a'), /^[^\p{Lu}&&\p{ASCII}]$/iv.test('\u212a'), /[^\d]/iv.test('5'), /[\D]/iv.test('5')]
+= false,true,false,false
+// `v` has everything `u` has.
+[run(/^.$/v, '\u{1f438}'), run(/\u{1f438}/v, 'x\u{1f438}'), run(/^[^x]$/v, '\u{1f438}'), run(/(?<a>.)\k<a>/v, 'xaa')]
+= [0,"🐸"],[1,"🐸"],[0,"🐸"],[1,"aa","a","a","a"]
+[t(() => new RegExp('\\-', 'v')), t(() => new RegExp('a{', 'v')), t(() => new RegExp('\\k', 'v')), t(() => new RegExp('(?=a)*', 'v')), t(() => new RegExp(']', 'v')), t(() => new RegExp('\\1', 'v')), t(() => new RegExp('{1}', 'v'))]
+= SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError
+[t(() => new RegExp('\\c', 'v')), t(() => new RegExp('\\u{110000}', 'v')), t(() => new RegExp('\\x1', 'v')), t(() => new RegExp('\\a', 'v')), t(() => new RegExp('\\01', 'v')), t(() => new RegExp('\\p{Nope}', 'v'))]
+= SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError
+[/\u212a/iv.test('k'), /\xdf/iv.test('\u1e9e'), /(\u212a)\1/iv.test('Kk'), /\bs/iv.test('\u017f'), /\u017f\b/iv.test('\u017fk')]
+= true,true,true,true,false
+// The empty string in a class.
+[run(/^[\q{abc|d|}]$/v, ''), run(/[\q{abc|d|}]/v, 'xabc'), run(/^[\q{abc|d|}x]$/v, 'x'), run(/^[\q{|abc}]$/v, 'abc')]
+= [0,""],[0,""],[0,"x"],[0,"abc"]
+[run(/[\q{}]/v, 'a'), run(/^[\q{}a]b/v, 'ab'), run(/^[\q{}a]b/v, 'b'), run(/^[[\q{|a}]--\q{a}]b/v, 'ab'), run(/^[\q{|a}--\q{}]?b/v, 'b'), run(/^[\q{|a}&&\q{|b}]$/v, '')]
+= [0,""],[0,"ab"],[0,"b"],null,[0,"b"],[0,""]
+[run(/(?<=[\q{ab|}])c/v, 'abc'), run(/[\q{ab|}]{2}c/v, 'ababc'), run(/[\q{ab|}]+$/v, 'xabab')]
+= [2,"c"],[0,"ababc"],[1,"abab"]
+// `\u{n}` is only a character with `u` or `v`; two escapes are one character only there.
+[run(/\u{3}/, 'xuuu'), run(/^\u{1f438}$/, 'u{1f438}'), run(/^[\u{41}]+$/, 'u{41}'), run(/\u{2}/i, 'xUu'), run(/\u{41}/u, 'A')]
+= [1,"uuu"],[0,"u{1f438}"],[0,"u{41}"],[1,"Uu"],[0,"A"]
+[run(/\ud83d\udc38?/, '\ud83d'), run(/\ud83d\udc38+/, '\u{1f438}\udc38'), run(/\ud83d\udc38{2}/, '\u{1f438}\udc38'), run(/^[\ud83d\udc38]$/, '\ud83d'), run(/[\ud83d\udc38]/g, '\udc38')]
+= [0,"\ud83d"],[0,"🐸\udc38"],[0,"🐸\udc38"],[0,"\ud83d"],[0,"\udc38"]
+[run(/\ud83d\udc38/, '\u{1f438}'), run(/^[^\ud83d\udc38]$/, '\ud83d'), run(/[\ud83d\udc38-\udc40]/, '\udc39'), run(/\ud83d|x/, '\u{1f438}'), run(/^\ud83d\udc38$/i, '\u{1f438}')]
+= [0,"🐸"],null,[0,"\udc39"],[0,"\ud83d"],[0,"🐸"]
+[run(/\ud83d\udc38?/u, '\ud83d'), run(/[\ud83d\udc38]/u, '\ud83d'), run(/[\ud83d]/u, '\u{1f438}'), run(/[\ud83d]/u, '\ud83dA'), run(/\udc38/u, '\u{1f438}'), run(/\ud83d\u{dc38}/u, '\u{1f438}')]
+= [0,""],null,null,[0,"\ud83d"],null,null
+[run(new RegExp('\ud83d\udc38?'), '\ud83d'), run(new RegExp('[\ud83d\udc38]'), '\udc38'), run(new RegExp('[\ud83d\udc38]', 'u'), '\udc38'), run(new RegExp('^[\ud83d\udc38]$', 'u'), '\u{1f438}')]
+= [0,"\ud83d"],[0,"\udc38"],null,[0,"🐸"]
+// A back reference does not end inside a pair.
+[run(/foo(.+)bar\1/u, 'foo\ud834bar\ud834\udc00'), run(/foo(.+)bar\1/u, 'foo\ud834bar\ud834A'), run(/^(.+)\1$/u, '\udc00foobar\ud834\udc00foobar\ud834'), run(/foo(.+)bar\1/, 'foo\ud834bar\ud834\udc00')]
+= null,[0,"foo\ud834bar\ud834","\ud834"],null,[0,"foo\ud834bar\ud834","\ud834"]
+[run(/(?<=\1(\udc00))x/u, '\ud834\udc00\udc00x'), run(/(?<=\1(\udc00))x/u, 'a\udc00\udc00x'), run(/(.)\1/iu, '\ud801\ud801\udc00'), run(/(.)\1/u, '\u{10400}\u{10400}')]
+= null,[3,"x","\udc00"],null,[0,"𐐀𐐀","𐐀"]
+// Two groups with one name.
+[run(/(?:(?<x>a)|(?<x>b))\k<x>/, 'abab'), run(/(?:(?<x>a)|(?<x>b))\k<x>/, 'bb'), run(/(?:(?<x>a)|(?<x>b))\k<x>/, 'aa')]
+= null,[0,"bb","undefined","b","x","b"],[0,"aa","a","undefined","x","a"]
+[run(/(?:(?:(?<x>a)|(?<x>b))\k<x>){2}/, 'aabb'), run(/(?:(?:(?<x>a)|(?<x>b))\k<x>){2}/, 'abab')]
+= [0,"aabb","undefined","b","x","b"],null
+[run(/^(?:(?<a>x)|(?<a>y)|z)\k<a>$/, 'z'), run(/^(?:(?<a>x)|(?<a>y)|z)\k<a>$/, 'zz'), run(/^(?:(?<a>x)|(?<a>y)|z){2}\k<a>$/, 'xz'), run(/^(?:(?<a>x)|(?<a>y)|z){2}\k<a>$/, 'xzx')]
+= [0,"z","undefined","undefined","a","undefined"],null,[0,"xz","undefined","undefined","a","undefined"],null
+[run(/(?:(?:(?<a>x)|(?<a>y)|(a)|(?<b>b)|(?<a>z))\k<a>){3}/, 'xzzyyxxy'), run(/(?:(?<x>a)|(?<x>b))\k<x>/i, 'xbB'), run(/(?<=\k<x>(?:(?<x>a)|(?<x>b)))c/, 'bbc')]
+= [1,"zzyyxx","x","undefined","undefined","undefined","undefined","a","x","b","undefined"],[1,"bB","undefined","b","x","b"],[2,"c","undefined","b","x","b"]
+['xzzyyxxy'.replace(/(?:(?:(?<a>x)|(?<a>y)|(a)|(?<b>b)|(?<a>z))\k<a>)/g, '2$<a>'), 'xxyy'.replace(/(?:(?:(?<a>x)|(?<a>y))\k<a>)/, '2$<a>($1,$2)')]
+= x2z2y2xy,2x(x,)yy
+// What a class with `v` may hold.
+[/[a&b]/v.test('a'), /^[a&b]$/v.test('&'), /^[a&-z]$/v.test('b'), /[\b]/v.test('b'), /[\b]/v.test('\b'), /[\q{\b}]/v.test('\b'), /^[\&\-\!]+$/v.test('&-!'), /[]/v.test('a'), /^[^]$/v.test('\u{1f438}')]
+= true,true,true,false,true,true,true,false,true
+[t(() => new RegExp('[^\\q{ab}]', 'v')), t(() => new RegExp('[^\\q{a|b}]', 'v')), t(() => new RegExp('[^\\q{}]', 'v')), t(() => new RegExp('[^\\q{ab}&&a]', 'v')), t(() => new RegExp('[^a--\\q{ab}]', 'v')), t(() => new RegExp('[^\\q{ab}--\\q{ab}]', 'v')), t(() => new RegExp('[^[\\q{ab}]]', 'v')), t(() => new RegExp('[^\\p{RGI_Emoji}&&a]', 'v')), t(() => new RegExp('[^\\p{RGI_Emoji}]', 'v'))]
+= SyntaxError,/[^\q{a|b}]/v,SyntaxError,/[^\q{ab}&&a]/v,/[^a--\q{ab}]/v,SyntaxError,SyntaxError,/[^\p{RGI_Emoji}&&a]/v,SyntaxError
+[t(() => new RegExp('[a&&&b]', 'v')), t(() => new RegExp('[a&&b--c]', 'v')), t(() => new RegExp('[ab&&c]', 'v')), t(() => new RegExp('[a--b&&c]', 'v')), t(() => new RegExp('[a-]', 'v')), t(() => new RegExp('[\\q{[}]', 'v')), t(() => new RegExp('[\\q{]}]', 'v')), t(() => new RegExp('[a--]', 'v')), t(() => new RegExp('[\\d-a]', 'v')), t(() => new RegExp('[a!!]', 'v')), t(() => new RegExp('[a!b]', 'v')), t(() => new RegExp('[(]', 'v')), t(() => new RegExp('[a', 'v')), t(() => new RegExp('[a&&', 'v'))]
+= SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,/[a!b]/v,SyntaxError,SyntaxError,SyntaxError
+[run(/^[\p{Emoji_Keycap_Sequence}--\q{0\ufe0f\u20e3}]$/v, '0\ufe0f\u20e3'), run(/^[\p{Emoji_Keycap_Sequence}--\q{0\ufe0f\u20e3}]$/v, '1\ufe0f\u20e3'), run(/^[\p{Emoji_Keycap_Sequence}1]$/v, '1'), run(/^[[a-z]--[aeiou]--x]$/v, 'x')]
+= null,[0,"1️⃣"],[0,"1"],null
+// Hexadecimal digits only.
+[run(/\u+041/, 'uu041'), t(() => new RegExp('\\u+041', 'u')), t(() => new RegExp('\\u{+41}', 'u')), t(() => new RegExp('\\u{}', 'u')), run(/\u004/, 'u004'), run(/\u{0000000000041}/u, 'A'), run(/\ud83d\u00/, '\ud83du00'), run(/\ud83d\u0041/u, '\ud83dA')]
+= [0,"uu041"],SyntaxError,SyntaxError,SyntaxError,[0,"u004"],[0,"A"],[0,"\ud83du00"],[0,"\ud83dA"]
+// Names.
+[run(/(?<𝒜>.)/, 'a'), run(/(?<𝒜>.)\k<𝒜>/, 'xaa'), run(new RegExp('(?<a\ud835\udc9c>.)'), 'a'), run(/(?<\u{1d49c}>.)/, 'a'), run(/(?<\ud835\udc9c>.)\k<𝒜>/, 'aa'), run(/(?<𝒜>.)/u, 'a')]
+= [0,"a","a","𝒜","a"],[1,"aa","a","𝒜","a"],[0,"a","a","a𝒜","a"],[0,"a","a","𝒜","a"],[0,"aa","a","𝒜","a"],[0,"a","a","𝒜","a"]
+[t(() => new RegExp('(?<\ud835>.)')), t(() => new RegExp('(?<a\udc9c>.)')), t(() => new RegExp('(?<❤>.)')), t(() => new RegExp('(?<𐒤>.)').source), t(() => new RegExp('(?<\\ud835>.)'))]
+= SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError
+// Nothing repeats an assertion.
+[t(() => new RegExp('\\b+')), t(() => new RegExp('\\B*')), t(() => new RegExp('\\b{2}')), t(() => new RegExp('\\b?', 'u')), t(() => new RegExp('^*')), t(() => new RegExp('(?=a)*')), t(() => new RegExp('\\b{'))]
+= SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,/(?=a)*/,/\b{/
+// Loops: how often, how they give back, what they keep.
+[run(/^(?:a|b)*c/, 'abac'), run(/(?:a|ab)*b/, 'aabab'), run(/(?:a|ab)*?b$/, 'aabab'), run(/(a|ab)(c|bcd)*(d*)/, 'abcdcd'), run(/(?:(a)|(b)|c)*/, 'abc')]
+= [0,"abac"],[0,"aab"],[0,"aabab"],[0,"abcdcd","a","c","d"],[0,"abc","undefined","undefined"]
+[run(/(a*)*/, 'b'), run(/(?:a*)*b/, 'aab'), run(/(?:a?)*?b/, 'aab'), run(/(z)((a+)?(b+)?(c))*/, 'zaacbbbcac'), run(/(?:a{0,2}b?){3,5}$/, 'aabaabaab')]
+= [0,"","undefined"],[0,"aab"],[0,"aab"],[0,"zaacbbbcac","z","ac","a","undefined","c"],[0,"aabaabaab"]
+[run(/(?:x|(?=(y)))*y\1/, 'xxyy'), run(/(?!(a)\1)(a|b)+/, 'aab'), run(/(?<=(\d+)(\d+))$/, '1053'), run(/(?<!a)(?:b|c){2,}?d/, 'abcbcd'), run(/^(?:(a+)(b+)?)+$/, 'aabaab')]
+= [0,"xxy","undefined"],[1,"ab","undefined","b"],[4,"","1","053"],[2,"cbcd"],[0,"aabaab","aa","b"]
+[run(/(?:){4294967296}a/, 'a'), run(/a{4294967296}/, 'aaa'), run(/a{0,4294967297}/, 'aaa'), run(/(?:a|){3}b/, 'aab'), run(/(?:a|b){1,99999999999999999999}?$/, 'abab')]
+= [0,"a"],null,[0,"aaa"],[0,"aab"],[0,"abab"]
