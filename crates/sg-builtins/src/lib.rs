@@ -55,8 +55,7 @@ mod kept {
     pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
     /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
     /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FLOOR`. A part that uses
-    /// its registers takes the `allow` off its line. `Reflect` needed none: `LIBRARY + 28` and the next are free, and so are
-    /// `BigInt`'s, `LIBRARY + 14` and the next.
+    /// its registers takes the `allow` off its line. `BigInt` needed none: `LIBRARY + 14` and the next are free.
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
@@ -67,6 +66,9 @@ mod kept {
     pub const NUMBER: usize = LIBRARY + 24;
     #[allow(dead_code)]
     pub const PROMISE: usize = LIBRARY + 26;
+    /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
+    pub const ITERATOR_HELPER_PROTO: usize = LIBRARY + 28;
+    pub const WRAPPED_ITERATOR_PROTO: usize = LIBRARY + 29;
     #[allow(dead_code)]
     pub const REGEXP: usize = LIBRARY + 30;
     pub const SET: usize = LIBRARY + 32;
@@ -142,15 +144,6 @@ fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<
         each.set_slot(setter, 0, object);
         each.set_slot(setter, 1, each.string(name)?);
         each.define_accessor(object, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
-    }
-    Ok(())
-}
-
-/// As [`absent`], for the standard properties a well-known symbol names. Assigning to one stops the program too.
-fn absent_symbols<S: Store>(cx: &Scope<'_, S>, object: Local, keys: &[Key]) -> Result<(), Halt> {
-    let getter = cx.at(intrinsic::NOT_BUILT);
-    for key in keys {
-        cx.define_accessor(object, *key, getter, getter, Attrs::CONFIGURABLE)?;
     }
     Ok(())
 }

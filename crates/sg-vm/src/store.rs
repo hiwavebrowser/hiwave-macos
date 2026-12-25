@@ -267,6 +267,11 @@ classes! {
     /// [`Cursor`]; 3 what it gives, as in an array's iterator.
     MapIterator,
     SetIterator,
+    /// What `map` and the other lazy methods of an iterator return, and `Iterator.concat`: eight slots, which
+    /// `iterator/helper.rs` in sg-builtins describes.
+    IteratorHelper,
+    /// What `Iterator.from` puts around an iterator from elsewhere: slot 0 is that, and 1 its `next`.
+    WrappedIterator,
 }
 
 impl Class {

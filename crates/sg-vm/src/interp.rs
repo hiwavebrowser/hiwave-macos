@@ -5,7 +5,7 @@
 //!
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
-use crate::convert::{number_to_string, string_to_number, to_int32};
+use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Host};
 use crate::numeric::{Operands, Operator};
 use crate::scope::{Args, Local, Scope};
@@ -1527,7 +1527,7 @@ pub(crate) fn primitive_units<S: Store>(store: &S, v: S::V) -> Option<Vec<u16>> 
     Some(match v.kind() {
         Kind::String => store.with_string(v, <[u16]>::to_vec),
         Kind::Int32 => utf16(&v.as_int32().unwrap_or(0).to_string()),
-        Kind::Double => utf16(&number_to_string(v.as_f64().unwrap_or(f64::NAN))),
+        Kind::Double => with_number_text(v.as_f64().unwrap_or(f64::NAN), |text| text.iter().map(|c| u16::from(*c)).collect()),
         Kind::Undefined | Kind::Hole => utf16("undefined"),
         Kind::Null => utf16("null"),
         Kind::Bool => utf16(if v.as_bool() == Some(true) { "true" } else { "false" }),
