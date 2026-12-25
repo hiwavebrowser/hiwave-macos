@@ -43,6 +43,8 @@ fn a_named_type_decides_whatever_the_body_looks_like() {
         ("application/zip", File),
         ("application/pdf", File),
         ("font/woff2", File),
+        ("text/csv; charset=utf-8", File),
+        ("text/calendar", File),
         ("application/html", File),
     ] {
         assert_eq!(of(&[(CT, content_type)], PAGE), want, "{content_type}");

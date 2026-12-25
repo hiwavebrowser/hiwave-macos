@@ -34,8 +34,8 @@ pub struct GlyphKey {
     /// draws at it (`GlyphRasterizer::with_subpixel`); the bitmap is placed
     /// on a whole pixel. Elsewhere it is 0.
     pub subpixel_phase: u8,
-    /// Which document-registered (`@font-face`) file `font_family` resolves
-    /// to, from [`GlyphKey::web_face_for`]; 0 when it is a platform font.
+    /// Which document-registered (`@font-face`) files `font_family` can draw
+    /// from, by [`GlyphKey::web_face_for`]; 0 when it names platform fonts only.
     ///
     /// WHY THIS EXISTS: a family name does not say which face draws it. The
     /// first paint of a page runs before its web fonts arrive, so the
@@ -192,7 +192,7 @@ impl Default for FaceKey {
 impl GlyphKey {
     /// The `web_face` of a run: one registry lookup per run, not per glyph.
     pub fn web_face_for(font_family: &str, font_weight: u16, font_style: u8) -> u64 {
-        rustkit_text::webfonts::face_id(font_family, font_weight, font_style == 1)
+        rustkit_text::webfonts::list_id(font_family, font_weight, font_style == 1)
     }
 }
 
@@ -553,6 +553,9 @@ pub struct GlyphCache {
     /// entry, and nothing keyed by the selector can answer for a face.
     #[cfg(target_os = "macos")]
     decisions: HashMap<GlyphKey, rustkit_text::GlyphFace>,
+    /// The web-font generation `decisions` were made at.
+    #[cfg(target_os = "macos")]
+    decisions_at: u64,
     /// Coverage masks of COLOUR faces' glyphs (gradient text tints the
     /// alpha of the emoji's artwork), in the grayscale atlas, keyed by the
     /// resolved face like the other maps but kept apart from `entries`: a
@@ -569,6 +572,54 @@ pub struct GlyphCache {
     /// The entries handed out before that point at places the glyphs
     /// rasterized after it are written over (see [`resets`](Self::resets)).
     resets: u64,
+    /// A full atlas hands out nothing until [`make_room`](Self::make_room), so the caller can draw
+    /// what it batched first.
+    hold: bool,
+    full: bool,
+    color_full: bool,
+    /// Bytes of glyph bitmaps and cleared atlases written since [`begin_frame`](Self::begin_frame).
+    written: u64,
+    walk: Walk,
+    /// This walk needed the atlas to start over once more than it may: it is not the one shown.
+    stopped: bool,
+    /// The glyph asked for last was left out for the budget.
+    left_out: bool,
+    /// Glyphs left out of the frame.
+    pub(crate) any_left_out: bool,
+}
+
+/// What the renderer walks the frame for, which bounds the glyphs it makes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Walk {
+    /// Not a frame.
+    #[default]
+    Free,
+    /// Shown only if the atlases start over at most this many times.
+    Whole(u32),
+    /// A pass at a time, within [`GLYPH_BUDGET`].
+    Passes,
+}
+
+/// Bytes one frame may write to the glyph atlases before it leaves out glyphs over
+/// [`LARGE_GLYPH_PX`] a side.
+const GLYPH_BUDGET: u64 = 256 << 20;
+const LARGE_GLYPH_PX: u32 = 256;
+
+/// The largest glyph the atlas takes, in px a side.
+#[cfg(target_os = "macos")]
+const MAX_GLYPH_PX: u32 = rustkit_text::macos::MAX_GLYPH_SIDE;
+#[cfg(not(target_os = "macos"))]
+const MAX_GLYPH_PX: u32 = 1000;
+
+/// A glyph's bitmap of `bytes` per px, cut to what the atlas takes.
+fn fit_glyph(bitmap: Vec<u8>, width: u32, height: u32, bytes: usize) -> (Vec<u8>, u32, u32) {
+    let (w, h) = (width.clamp(1, MAX_GLYPH_PX), height.clamp(1, MAX_GLYPH_PX));
+    if w >= width {
+        return (bitmap, w, h);
+    }
+    let row = |r: &[u8]| r[..w as usize * bytes].to_vec();
+    let cut = bitmap.chunks_exact(width as usize * bytes).take(h as usize).flat_map(row).collect();
+    (cut, w, h)
 }
 
 impl GlyphCache {
@@ -581,7 +632,16 @@ impl GlyphCache {
         queue: &wgpu::Queue,
         bind_group_layout: wgpu::BindGroupLayout,
     ) -> Result<Self, RendererError> {
-        let atlas_size = Self::DEFAULT_ATLAS_SIZE;
+        Self::sized(device, queue, bind_group_layout, Self::DEFAULT_ATLAS_SIZE)
+    }
+
+    /// A cache with atlases of `atlas_size` px a side.
+    pub(crate) fn sized(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bind_group_layout: wgpu::BindGroupLayout,
+        atlas_size: u32,
+    ) -> Result<Self, RendererError> {
 
         // Create atlas texture
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
@@ -717,11 +777,21 @@ impl GlyphCache {
             #[cfg(target_os = "macos")]
             decisions: HashMap::new(),
             #[cfg(target_os = "macos")]
+            decisions_at: 0,
+            #[cfg(target_os = "macos")]
             tint_entries: HashMap::new(),
             color_next_x: 1,
             color_next_y: 1,
             color_row_height: 0,
             resets: 0,
+            hold: false,
+            full: false,
+            color_full: false,
+            written: 0,
+            walk: Walk::Free,
+            stopped: false,
+            left_out: false,
+            any_left_out: false,
         })
     }
 
@@ -741,9 +811,126 @@ impl GlyphCache {
     /// handed out before is kept. For a frame drawn again from a known
     /// state (see `Renderer::execute`).
     pub fn start_over(&mut self, queue: &wgpu::Queue) {
-        Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
-        Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
+        self.written += Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
+        self.written += Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
         self.clear();
+    }
+
+    /// A frame starts: what it writes is counted from here.
+    pub(crate) fn begin_frame(&mut self) {
+        self.written = 0;
+        self.any_left_out = false;
+    }
+
+    pub(crate) fn begin_walk(&mut self, walk: Walk) {
+        self.walk = walk;
+    }
+
+    /// Whether the walk stopped making glyphs, so that it cannot be shown.
+    pub(crate) fn end_walk(&mut self) -> bool {
+        self.walk = Walk::Free;
+        std::mem::take(&mut self.stopped)
+    }
+
+    fn over_budget(&self) -> bool {
+        self.walk == Walk::Passes && self.written >= GLYPH_BUDGET
+    }
+
+    fn leave_out(&mut self) {
+        self.left_out = true;
+        self.any_left_out = true;
+    }
+
+    /// Whether the last glyph asked for is `None` because the budget leaves it out.
+    pub(crate) fn left_out(&self) -> bool {
+        self.left_out
+    }
+
+    /// Asked before a glyph at `size` px is rasterized: whether not to.
+    fn refuses(&mut self, size: f32) -> bool {
+        self.left_out = false;
+        if self.stopped {
+            return true;
+        }
+        if size > LARGE_GLYPH_PX as f32 && self.over_budget() {
+            self.leave_out();
+        }
+        self.left_out
+    }
+
+    /// Asked before a bitmap is written, as a small font may hold a large glyph.
+    fn too_large(&mut self, width: u32, height: u32) -> bool {
+        let refused = width.max(height) > LARGE_GLYPH_PX && self.over_budget();
+        if refused {
+            self.leave_out();
+        }
+        refused
+    }
+
+    /// An atlas is full and nobody waits to empty it: whether it may start over.
+    fn may_start_over(&mut self) -> bool {
+        match self.walk {
+            Walk::Whole(0) => {
+                self.stopped = true;
+                false
+            }
+            Walk::Whole(left) => {
+                self.walk = Walk::Whole(left - 1);
+                true
+            }
+            Walk::Passes if self.over_budget() => {
+                self.leave_out();
+                false
+            }
+            Walk::Passes | Walk::Free => true,
+        }
+    }
+
+    /// See [`FrameStats::glyph_bytes`](crate::FrameStats::glyph_bytes).
+    pub(crate) fn written(&self) -> u64 {
+        self.written
+    }
+
+    /// Whether a full atlas waits for [`make_room`](Self::make_room) or starts over by itself.
+    pub(crate) fn hold_when_full(&mut self, hold: bool) {
+        self.hold = hold;
+    }
+
+    /// A glyph found its atlas full while held, or the walk stopped.
+    pub(crate) fn is_full(&self) -> bool {
+        self.full || self.color_full || self.stopped
+    }
+
+    /// Start over what [`is_full`](Self::is_full) reported.
+    pub(crate) fn make_room(&mut self, queue: &wgpu::Queue) {
+        if std::mem::take(&mut self.full) {
+            self.reset_mask_atlas(queue);
+        }
+        if std::mem::take(&mut self.color_full) {
+            self.reset_color_atlas(queue);
+        }
+    }
+
+    fn reset_mask_atlas(&mut self, queue: &wgpu::Queue) {
+        self.resets += 1;
+        self.written += Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
+        self.entries.clear();
+        self.run_entries.clear();
+        // The tint masks live in this atlas too.
+        #[cfg(target_os = "macos")]
+        self.tint_entries.clear();
+        self.next_x = 1;
+        self.next_y = 1;
+        self.row_height = 0;
+    }
+
+    fn reset_color_atlas(&mut self, queue: &wgpu::Queue) {
+        self.resets += 1;
+        self.written += Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
+        self.color_entries.clear();
+        self.color_next_x = 1;
+        self.color_next_y = 1;
+        self.color_row_height = 0;
     }
 
     /// How much of the grayscale atlas is handed out: the rows used so far
@@ -786,6 +973,9 @@ impl GlyphCache {
         if let Some(entry) = self.color_entries.get(&key) {
             return entry.clone().map(|entry| (entry, true));
         }
+        if self.refuses(size_px(key.font_size)) {
+            return None;
+        }
 
         match Self::raster_for(&key, face) {
             Some(rustkit_text::macos::GlyphRaster::Mask(raster)) => self
@@ -823,6 +1013,9 @@ impl GlyphCache {
         if let Some(entry) = self.tint_entries.get(&key) {
             return entry.clone();
         }
+        if self.refuses(size_px(key.font_size)) {
+            return None;
+        }
 
         match Self::raster_for(&key, face) {
             Some(rustkit_text::macos::GlyphRaster::Mask(raster)) => {
@@ -843,7 +1036,9 @@ impl GlyphCache {
                     &key,
                     (alpha, width, height, advance, bearing_x, bearing_y),
                 );
-                self.tint_entries.insert(key, entry.clone());
+                if entry.is_some() {
+                    self.tint_entries.insert(key, entry.clone());
+                }
                 entry
             }
             None => {
@@ -863,10 +1058,16 @@ impl GlyphCache {
             FaceKey::Recorded(face) => return (key.clone(), face),
             FaceKey::Auto(variation) => variation,
         };
+        // A face's number is good for one web-font set (`GlyphFace::Listed`).
+        let generation = rustkit_text::webfonts::generation();
+        if self.decisions_at != generation {
+            self.decisions.clear();
+            self.decisions_at = generation;
+        }
         let face = match self.decisions.get(key) {
             Some(face) => *face,
             None => {
-                let face = Self::rasterizer_for(key).select_face(key.codepoint, variation);
+                let face = Self::auto_face(key, variation);
                 self.decisions.insert(key.clone(), face);
                 face
             }
@@ -878,6 +1079,25 @@ impl GlyphCache {
             },
             face,
         )
+    }
+
+    /// The face of a character layout left no record for: page text's own choice where the family
+    /// list has web fonts (any of them may supply it), else `select_face` on the key's font.
+    #[cfg(target_os = "macos")]
+    fn auto_face(key: &GlyphKey, variation: rustkit_text::Variation) -> rustkit_text::GlyphFace {
+        let listed = (key.web_face != 0)
+            .then(|| {
+                rustkit_layout::TextShaper::new().char_face(
+                    key.codepoint,
+                    variation,
+                    &rustkit_layout::FontFamilyChain::from_css_value(&key.font_family),
+                    rustkit_css::FontWeight(key.font_weight),
+                    if key.font_style == 1 { rustkit_css::FontStyle::Italic } else { rustkit_css::FontStyle::Normal },
+                    size_px(key.font_size),
+                )
+            })
+            .flatten();
+        listed.unwrap_or_else(|| Self::rasterizer_for(key).select_face(key.codepoint, variation))
     }
 
     /// The glyph `key` names from `face`: an emoji sequence's one glyph when
@@ -909,7 +1129,7 @@ impl GlyphCache {
         }
         let face = match key.face {
             FaceKey::Recorded(face) => face,
-            FaceKey::Auto(variation) => Self::rasterizer_for(key).select_face(key.codepoint, variation),
+            FaceKey::Auto(variation) => Self::auto_face(key, variation),
         };
         let filed = GlyphKey { face: FaceKey::Recorded(face), ..key.clone() };
         let advance = Self::raster_for(&filed, face).map(|raster| raster.advance());
@@ -956,6 +1176,9 @@ impl GlyphCache {
         if let Some(entry) = self.color_entries.get(key) {
             return entry.clone();
         }
+        if self.refuses(size_px(key.font_size)) {
+            return None;
+        }
 
         #[cfg(windows)]
         let raster = rasterize_glyph_directwrite_color(key, size_px(key.font_size));
@@ -978,10 +1201,13 @@ impl GlyphCache {
         raster: (Vec<u8>, u32, u32, f32, f32, f32),
     ) -> Option<GlyphEntry> {
         let (rgba, gw, gh, advance, bearing_x, bearing_y) = raster;
-        let gw = gw.max(1).min(256);
-        let gh = gh.max(1).min(256);
+        let (rgba, gw, gh) = fit_glyph(rgba, gw, gh, 4);
+        if self.too_large(gw, gh) {
+            return None;
+        }
 
         let (ax, ay) = self.allocate_color_space(queue, gw + 2, gh + 2)?;
+        self.written += rgba.len() as u64;
 
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -1029,13 +1255,15 @@ impl GlyphCache {
             self.color_row_height = 0;
         }
         if self.color_next_y + height > self.atlas_size {
+            if self.hold {
+                self.color_full = true;
+                return None;
+            }
+            if !self.may_start_over() {
+                return None;
+            }
             tracing::warn!("Color glyph atlas full, clearing cache");
-            self.resets += 1;
-            Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
-            self.color_entries.clear();
-            self.color_next_x = 1;
-            self.color_next_y = 1;
-            self.color_row_height = 0;
+            self.reset_color_atlas(queue);
         }
         let x = self.color_next_x;
         let y = self.color_next_y;
@@ -1067,6 +1295,9 @@ impl GlyphCache {
     ) -> Option<GlyphEntry> {
         if let Some(entry) = self.entries.get(key) {
             return Some(entry.clone());
+        }
+        if self.refuses(size_px(key.font_size)) {
+            return None;
         }
 
         // Rasterize using fallback (simple rectangle placeholder)
@@ -1174,9 +1405,10 @@ impl GlyphCache {
         raster: (Vec<u8>, u32, u32, f32, f32, f32),
     ) -> Option<GlyphEntry> {
         let (bitmap, glyph_width, glyph_height, advance, bearing_x, bearing_y) = raster;
-
-        let glyph_width = glyph_width.max(1).min(256);
-        let glyph_height = glyph_height.max(1).min(256);
+        let (bitmap, glyph_width, glyph_height) = fit_glyph(bitmap, glyph_width, glyph_height, 1);
+        if self.too_large(glyph_width, glyph_height) {
+            return None;
+        }
 
         // PAINT-0 (P0c atlas A/B): FNV-1a over the rasterized bitmap. If the
         // metrics-normal build produces identical hashes to flat-1.2, the
@@ -1195,6 +1427,7 @@ impl GlyphCache {
 
         // Allocate space in the atlas
         let (atlas_x, atlas_y) = self.allocate_space(queue, glyph_width + 2, glyph_height + 2)?;
+        self.written += bitmap.len() as u64;
 
         // Upload to atlas
         queue.write_texture(
@@ -1258,13 +1491,19 @@ impl GlyphCache {
         if let Some(entry) = self.run_entries.get(key) {
             return Some(entry.clone());
         }
+        if self.refuses(key.raster_size()) {
+            return None;
+        }
 
         let (bitmap, glyph_width, glyph_height, advance, bearing_x, bearing_y) =
             rasterize_run_glyph(key, shaped_size)?;
-        let glyph_width = glyph_width.max(1).min(256);
-        let glyph_height = glyph_height.max(1).min(256);
+        let (bitmap, glyph_width, glyph_height) = fit_glyph(bitmap, glyph_width, glyph_height, 1);
+        if self.too_large(glyph_width, glyph_height) {
+            return None;
+        }
 
         let (atlas_x, atlas_y) = self.allocate_space(queue, glyph_width + 2, glyph_height + 2)?;
+        self.written += bitmap.len() as u64;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.atlas,
@@ -1308,7 +1547,8 @@ impl GlyphCache {
     /// filter, one texel past their own edge: with the last round's pixels
     /// left in the gaps between the new glyphs, every glyph drawn after a
     /// reset carried specks of whatever lay there before.
-    fn zero_texture(queue: &wgpu::Queue, texture: &wgpu::Texture, size: u32, bytes_per_texel: u32) {
+    /// The bytes that took.
+    fn zero_texture(queue: &wgpu::Queue, texture: &wgpu::Texture, size: u32, bytes_per_texel: u32) -> u64 {
         let empty = vec![0u8; (size * size * bytes_per_texel) as usize];
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -1329,6 +1569,7 @@ impl GlyphCache {
                 depth_or_array_layers: 1,
             },
         );
+        empty.len() as u64
     }
 
     /// Allocate space in the atlas.
@@ -1342,17 +1583,15 @@ impl GlyphCache {
 
         // Check if we've run out of space
         if self.next_y + height > self.atlas_size {
+            if self.hold {
+                self.full = true;
+                return None;
+            }
+            if !self.may_start_over() {
+                return None;
+            }
             tracing::warn!("Glyph atlas full, clearing cache");
-            self.resets += 1;
-            Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
-            self.entries.clear();
-            self.run_entries.clear();
-            // The tint masks live in this atlas too.
-            #[cfg(target_os = "macos")]
-            self.tint_entries.clear();
-            self.next_x = 1;
-            self.next_y = 1;
-            self.row_height = 0;
+            self.reset_mask_atlas(queue);
         }
 
         let x = self.next_x;
@@ -2181,5 +2420,20 @@ mod tests {
                 .map(|face| rustkit_text::FontFace::from_raw(face).postscript_name());
             assert_eq!(painted.as_deref(), Some(measured.as_str()), "`{list}`: measured with {measured}, painted with {painted:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod fit_glyph_tests {
+    use super::{fit_glyph, MAX_GLYPH_PX};
+
+    #[test]
+    fn a_glyph_past_the_limit_is_cut_by_rows() {
+        assert_eq!(fit_glyph(vec![7; 300 * 2], 300, 2, 1), (vec![7; 600], 300, 2));
+        let wide = MAX_GLYPH_PX + 5;
+        let bitmap: Vec<u8> = (0..2u8).flat_map(|y| vec![y; wide as usize]).collect();
+        let (cut, w, h) = fit_glyph(bitmap, wide, 2, 1);
+        assert_eq!((w, h), (MAX_GLYPH_PX, 2));
+        assert_eq!((cut[MAX_GLYPH_PX as usize - 1], cut[MAX_GLYPH_PX as usize]), (0, 1));
     }
 }

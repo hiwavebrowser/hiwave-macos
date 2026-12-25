@@ -648,6 +648,11 @@ impl LayoutBox {
                 ) {
                     self.dimensions.content.height = h;
                 }
+                // An outside marker beside no line makes the item's one line.
+                if self.marker_needs_a_line() {
+                    let line = self.own_line_height();
+                    self.dimensions.content.height = self.dimensions.content.height.max(line);
+                }
                 // `-webkit-line-clamp: N` on an auto height: the box ends
                 // at its Nth line box; the rest is overflow.
                 if self.style.height == Length::Auto {

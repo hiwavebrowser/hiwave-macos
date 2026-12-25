@@ -310,6 +310,55 @@ fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
     }
 }
 
+/// A Retina display (#2182): a scrolled frame copies to device px only what it brings into view, and
+/// is the frame a renderer that keeps nothing draws.
+#[test]
+fn a_scaled_scroll_scales_only_what_comes_into_view() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut list = rustkit_layout::DisplayList::new();
+    for i in 0..2_000 {
+        list.commands.push(fill(0.0, i as f32 * 20.0, 200.0, 12.0, Color::new((i % 200) as u8, 90, 10, 1.0)));
+        list.commands.push(text("row", 5.0, i as f32 * 20.0, Color::BLACK));
+    }
+    let list = Arc::new(list);
+    let (mut kept, mut fresh) = (renderer(&gpu), renderer(&gpu));
+    kept.set_scale(2.0);
+    fresh.set_scale(2.0);
+    let mut scaled = Vec::new();
+    for y in [0.0, 0.0, 40.0, 40.0, 20_000.0, 40.0] {
+        let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
+        kept.set_scroll_offset((0.0, y));
+        kept.execute_retained(&list, &[], &view).unwrap();
+        scaled.push(kept.last_frame_stats().scaled);
+        assert!(read_frame(&gpu, &texture) == draw(&gpu, &mut fresh, &list.commands, (0.0, y)), "at {y}");
+    }
+    assert!(scaled[0] > 0 && scaled[0] < 2_000, "the first frame scales what it shows: {scaled:?}");
+    assert_eq!((scaled[1], scaled[3], scaled[5]), (0, 0, 0), "nothing new to show: {scaled:?}");
+    assert!(scaled[2] <= scaled[0], "{scaled:?}");
+}
+
+/// A scrolled page is drawn at a whole pixel of the screen: half a point is one on a Retina display.
+#[test]
+fn a_scroll_lands_on_a_whole_device_pixel() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let list = [fill(0.0, 20.0, 50.0, 10.0, Color::BLACK), icon(100.0, 20.0, 0.0, Color::BLACK)];
+    let first_dark_row = |r: &mut Renderer, scroll: f32| {
+        let px = draw(&gpu, r, &list, (0.0, scroll));
+        (0..VIEW_H as usize).find(|y| px[(y * VIEW_W as usize + 10) * 4] == 0)
+    };
+    let mut r = renderer(&gpu);
+    assert_eq!((first_dark_row(&mut r, 0.4), first_dark_row(&mut r, 0.6)), (Some(20), Some(19)));
+    r.set_scale(2.0);
+    assert_eq!((first_dark_row(&mut r, 0.5), first_dark_row(&mut r, 0.7)), (Some(39), Some(39)));
+    assert_eq!(first_dark_row(&mut r, 1.0), Some(38));
+}
+
 #[test]
 fn clipped_quad_runs_keep_the_triangles_and_paint_order_of_individual_polygons() {
     let Some(gpu) = gpu() else {

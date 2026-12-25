@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hiwave_profile::{CookieProfile, FixedKey};
-use rustkit_http::{CookieJar, CookieSource};
+use rustkit_http::{CookieJar, CookieSource, SiteAccess};
 use url::Url;
 
 const KEY: FixedKey = FixedKey([7; 32]);
@@ -41,7 +41,7 @@ fn set_all(dir: &Path, value: &str) {
     let (jar, profile) = open(dir);
     for (site, name, attributes, _) in COOKIES {
         let header = format!("{name}={value}{attributes}{YEARS}");
-        jar.set(&Url::parse(site).unwrap(), &header, CookieSource::Http);
+        jar.set(&Url::parse(site).unwrap(), &header, CookieSource::Http, SiteAccess::SameSite);
     }
     assert!(profile.flush(Duration::from_secs(10)), "written");
 }
@@ -51,7 +51,7 @@ fn check(dir: &Path, value: &str, bad: bool) {
     let (jar, _profile) = open(dir);
     let mut got: Vec<String> = Vec::new();
     for site in ["https://example.com/", "https://www.shop.co.uk/", "http://127.0.0.1/"] {
-        let header = jar.header_for(&Url::parse(site).unwrap(), false).unwrap_or_default();
+        let header = jar.header_for(&Url::parse(site).unwrap(), false, SiteAccess::SameSite).unwrap_or_default();
         got.extend(header.split("; ").filter(|c| !c.is_empty()).map(|c| format!("{site} {c}")));
     }
     let mut want: Vec<String> =

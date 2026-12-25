@@ -389,7 +389,7 @@ impl ContentThread {
     /// Allocate the next navigation id, cancel the one before it, and stop
     /// a script that is running now. The command is queued after those
     /// signals. Returns without waiting for the load.
-    pub fn navigate(&self, url: Url) -> u64 {
+    pub fn navigate_by(&self, url: Url, by: crate::LoadBy) -> u64 {
         let nav_id = self.nav_seq.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(Ok(boot)) = self.boot() {
             if nav_id > 1 {
@@ -397,8 +397,14 @@ impl ContentThread {
             }
             boot.control.stop_all();
         }
-        let _ = self.cmd.send(PageCmd::Navigate { url, nav_id });
+        let _ = self.cmd.send(PageCmd::Navigate { url, nav_id, by });
         nav_id
+    }
+
+    /// [`Self::navigate_by`] the user.
+    #[cfg(test)]
+    pub fn navigate(&self, url: Url) -> u64 {
+        self.navigate_by(url, crate::LoadBy::User)
     }
 
     /// Interrupt a running script and cancel the load, then queue Stop.
@@ -498,6 +504,10 @@ impl ContentThread {
             scale,
             reply,
         });
+    }
+
+    pub fn sync_zoom(&self) {
+        let _ = self.cmd.send(PageCmd::SyncZoom);
     }
 
     pub fn input(&self, input: PageInput) {
@@ -2254,6 +2264,7 @@ mod tests {
         assert!(!runs_mid_load(&PageCmd::Navigate {
             url: Url::parse("https://example.test/").unwrap(),
             nav_id: 1,
+            by: crate::LoadBy::User,
         }));
         assert!(!runs_mid_load(&PageCmd::Close));
         let (stop_reply, _) = oneshot::channel();
@@ -2472,6 +2483,71 @@ mod tests {
         let out = coalesce(vec![step(-10.0, true, false), press, step(-20.0, true, false)]);
         assert_eq!(out.len(), 3, "a step jumped the press");
         assert!(matches!(out[1], PageCmd::Input(PageInput::MouseDown { .. })));
+    }
+
+    /// INPUT-COALESCE (a release session 12-17, reddit then github: 222 moves at ~160 ms and
+    /// 154 scrolls at ~140 ms, input-to-present p50 12.5 s). Real input is a move, a wheel step and
+    /// a live turn in turn, not a run of one kind, and a move or a step only joined an adjacent one,
+    /// so a queue like that merged nothing and every move was its own ~160 ms hover. A move replaces
+    /// an earlier move that only marks, renders, live turns and wheel steps separate it from, and a
+    /// wheel step joins an earlier one past moves and live turns; a press, key or click still stops
+    /// both. The wheel's one-a-frame rule is unchanged: the same eight steps, 8 ms apart, give the
+    /// same five scrolls with a move and a live turn between each as without.
+    /// Run by the engine suite (`cargo test -p rustkit-engine --lib --features headless`).
+    #[test]
+    fn coalesce_merges_moves_and_wheel_steps_across_each_other_and_live_turns() {
+        let mv = |x: f32| PageCmd::Input(PageInput::MouseMove { x, y: 0.0 });
+        let pump = || PageCmd::PumpLive { elapsed_ms: 16, reply: oneshot::channel().0 };
+        let step = |dy: f32, began: bool| {
+            PageCmd::Input(PageInput::ScrollAt { window: None, x: 10.0, y: 1.0, dx: 0.0, dy, gesture: true, began })
+        };
+        let start = Instant::now();
+        let mark = |seq: u64, ms: u64| PageCmd::NoteInput {
+            at: start + Duration::from_millis(ms),
+            seq,
+            kind: crate::InputClass::Wheel,
+        };
+        let mut batch = Vec::new();
+        for i in 0..8u64 {
+            batch.push(mark(i, i * 8));
+            batch.push(step(-10.0, i == 0));
+            batch.push(mv(i as f32));
+            batch.push(pump());
+        }
+        let out = coalesce(batch);
+        let moves: Vec<f32> = out
+            .iter()
+            .filter_map(|c| match c {
+                PageCmd::Input(PageInput::MouseMove { x, .. }) => Some(*x),
+                _ => None,
+            })
+            .collect();
+        let scrolls: Vec<f32> = out
+            .iter()
+            .filter_map(|c| match c {
+                PageCmd::Input(PageInput::ScrollAt { dy, .. }) => Some(*dy),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(moves, vec![7.0], "one move, from the latest position");
+        let pumps = out.iter().filter(|c| matches!(c, PageCmd::PumpLive { .. })).count();
+        assert_eq!(pumps, 1, "one live turn: the timers run once for the queue (a live turn avg 106 ms)");
+        assert_eq!(scrolls, vec![-10.0, -20.0, -20.0, -20.0, -10.0], "the wheel's frame rule is as without moves");
+
+        // A press between two moves still keeps both, past the live turns and wheel steps either side.
+        let press = PageCmd::Input(PageInput::MouseDown { x: 1.0, y: 0.0, clicks: 1, shift: false });
+        let out = coalesce(vec![mv(1.0), pump(), step(-5.0, false), press, pump(), mv(2.0)]);
+        let kinds: Vec<&str> = out
+            .iter()
+            .map(|c| match c {
+                PageCmd::Input(PageInput::MouseMove { .. }) => "move",
+                PageCmd::Input(PageInput::ScrollAt { .. }) => "scroll",
+                PageCmd::Input(PageInput::MouseDown { .. }) => "press",
+                PageCmd::PumpLive { .. } => "pump",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, vec!["move", "pump", "scroll", "press", "pump", "move"], "nothing jumps the press");
     }
 
     /// SCROLL-LAG-2 A3, on the content thread: ten trackpad steps that

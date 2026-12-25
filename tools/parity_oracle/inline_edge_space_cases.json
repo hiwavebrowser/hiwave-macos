@@ -1,0 +1,595 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "expr": "(function(){function w(i){return document.getElementById(i).getBoundingClientRect().width}function t(i){var e=document.getElementById(i),q=e.getBoundingClientRect(),k=document.createTreeWalker(e,4),n,o=[],g=document.createRange();while(n=k.nextNode())for(var j=0;j<n.data.length;j++)if(!/[ \\n\\t\\u00a0]/.test(n.data.charAt(j))){g.setStart(n,j);g.setEnd(n,j+1);var c=g.getBoundingClientRect();o.push([n.data.charAt(j),c.left-q.left,c.top-q.top])}return o}var a=t('a'),b=t('b'),s=a.length==b.length?'same':'letters '+a.length+'/'+b.length;for(var i=0;s=='same'&&i<a.length;i++)if(Math.abs(a[i][1]-b[i][1])>1.5||Math.abs(a[i][2]-b[i][2])>1.5)s=i+a[i][0]+' '+Math.round(a[i][1]-b[i][1])+','+Math.round(a[i][2]-b[i][2]);return (Math.round((w('a')-w('b'))/(w('c')-w('d'))*10)/10+0)+' '+Math.round(document.getElementById('a').getBoundingClientRect().height/20)+' '+s})()",
+ "cases": [
+  {
+   "name": "end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by</span><span> name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "end-link",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><a>by </a><a>name</a></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "nested",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><i><u>by </u></i>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "nested-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by<i><u> name</u></i></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "both",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span> by </span></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "two-to-one",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by <span> name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "two-to-one-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span> name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "only-space",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by<span> </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "only-space-nested",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by<i><u> </u></i>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "three",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by <span> </span> name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "comment",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><!-- c --><span>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "hidden",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"display:none\">z</s><span>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 letters 7/6"
+  },
+  {
+   "name": "abs",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"position:absolute\">z</s><span>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 letters 7/6"
+  },
+  {
+   "name": "inline-block",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"display:inline-block\">name</s></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "in-inline-block",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by<s style=\"display:inline-block\"> name</s></div></div><div><div id=b>byname</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "br",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><br></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "br-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by<br><span> by</span></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 letters 4/2"
+  },
+  {
+   "name": "block",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><div>by</div></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 letters 4/2"
+  },
+  {
+   "name": "nowrap-next",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><span style=\"white-space:nowrap\">name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "dot",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span> &middot; </span><time style=\"white-space:nowrap\"><span>last week</span></time></div></div><div><div id=b>&middot; last week</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "empty-span",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><span></span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "last-empty",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><span></span></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "nbsp",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by&nbsp;</span>name</div></div><div><div id=b>by&nbsp;name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "pre-wrap",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:pre-wrap\">by </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "first-space-pad",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"padding-left:0\"> by</span></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "contents",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><s style=\"display:contents\">by </s>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "contents-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><s style=\"display:contents\"><span>by </span></s><span>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "image-after",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><img width=10 height=10 src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"></div></div><div><div id=b>by <img width=10 height=10 src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "image-before",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><img width=10 height=10 src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"><span> by</span></div></div><div><div id=b><img width=10 height=10 src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"> by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "image-around",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><img width=10 height=10 src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"><span> by</span></div></div><div><div id=b>by <img width=10 height=10 src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"> by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "box-around",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"display:inline-block;width:10px;height:10px\"></s><span> by</span></div></div><div><div id=b>by <s style=\"display:inline-block;width:10px;height:10px\"></s> by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "float-between",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"float:left;width:10px;height:10px\"></s><span> name</span></div></div><div><div id=b><s style=\"float:left;width:10px;height:10px\"></s>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "float-between-texts",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by <s style=\"float:right;width:10px;height:10px\"></s>name</div></div><div><div id=b><s style=\"float:right;width:10px;height:10px\"></s>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "float-first",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><s style=\"float:left;width:10px;height:10px\"></s><span> by</span></div></div><div><div id=b><s style=\"float:left;width:10px;height:10px\"></s>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "float-last",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"float:left;width:10px;height:10px\"></s></div></div><div><div id=b><s style=\"float:left;width:10px;height:10px\"></s>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "float-image-first",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><img style=\"float:left\" width=10 height=10 src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"> by</div></div><div><div id=b><s style=\"float:left;width:10px;height:10px\"></s>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "abs-both-spaces",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"position:absolute\">z</s><span> name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 letters 7/6"
+  },
+  {
+   "name": "abs-in-span",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by <s style=\"position:absolute\">z</s></span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 letters 7/6"
+  },
+  {
+   "name": "abs-last",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"position:absolute\">z</s></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 letters 3/2"
+  },
+  {
+   "name": "abs-first",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><s style=\"position:absolute\">z</s><span> by</span></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 letters 3/2"
+  },
+  {
+   "name": "fixed-between",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by <s style=\"position:fixed\">z</s>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 letters 7/6"
+  },
+  {
+   "name": "empty-between-spaces",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by <span></span> name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "only-spaces-alone",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span> </span><i> </i></div></div><div><div id=b><span></span></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 0 same"
+  },
+  {
+   "name": "three-spans",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><i>a </i><i> b </i><i> c</i></div></div><div><div id=b>a b c</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "pre",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:pre\">by </span><span> name</span></div></div><div><div id=b><span style=\"white-space:pre\">by  name</span></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "pre-wrap-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by<span style=\"white-space:pre-wrap\"> name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "pre-wrap-both",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:pre-wrap\">by  </span>name</div></div><div><div id=b><span style=\"white-space:pre\">by  name</span></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "break-spaces",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:break-spaces\">by </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "pre-line",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:pre-line\">by </span><span style=\"white-space:pre-line\"> name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "nowrap-all",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"white-space:nowrap\"><b style=\"font-weight:400\">by </b><i style=\"font-style:normal\">name</i></span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "nowrap-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{white-space:nowrap}</style></head><body><div><div id=a><span>by </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "br-in-span",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by <br> name</span></div></div><div><div id=b>by<br>name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "br-between-spans",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><br><span> name</span></div></div><div><div id=b>by<br>name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "br-only-space",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a>by<br><span> </span></div></div><div><div id=b>by<br></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "block-between",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><div> name </div><span> by</span></div></div><div><div id=b>by<div>name</div>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "block-in-span",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by <div>name</div> by</span></div></div><div><div id=b>by<div>name</div>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "before-content",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}.q::before{content:\"by \"}</style></head><body><div><div id=a><span class=q>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 letters 4/6"
+  },
+  {
+   "name": "after-content",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}.q::after{content:\" \"}</style></head><body><div><div id=a><span class=q>by</span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "after-content-last",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}.q::after{content:\" \"}</style></head><body><div><div id=a><span class=q>by</span></div></div><div><div id=b>by</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "padded",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"padding:0 5px\">by </span>name</div></div><div><div id=b><s style=\"display:inline-block;width:10px\"></s>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 0b -5,0"
+  },
+  {
+   "name": "padded-only-space",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"padding:0 5px\"> </span></div></div><div><div id=b><span style=\"padding:0 5px\"></span></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "link-list",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><a>one</a>, <a>two </a>and <a> three</a></div></div><div><div id=b>one, two and three</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "newlines",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by\n</span>\n<span>\nname\n</span>\n</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "tab",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by\t</span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "button",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><input type=checkbox style=\"margin:0;width:13px;height:13px\"><span> name</span></div></div><div><div id=b>by <input type=checkbox style=\"margin:0;width:13px;height:13px\"> name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "flex-item-text",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span style=\"display:flex\"><i>by </i><i> name</i></span></div></div><div><div id=b>byname</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "inline-flex",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by </span><s style=\"display:inline-flex\">name</s></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "table-cell",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><s style=\"display:table-cell\"><span>by </span></s><s style=\"display:table-cell\"><span> name</span></s></div></div><div><div id=b>byname</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "wrap-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:40px}</style></head><body><div><div id=a><span>aaaa </span><span>bbbb</span></div></div><div><div id=b>aaaa<br>bbbb</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "wrap-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:40px}</style></head><body><div><div id=a><span>aaaa</span><span> bbbb</span></div></div><div><div id=b>aaaa<br>bbbb</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "max-content",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:max-content}</style></head><body><div><div id=a><span>by </span><span>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "wrap-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:80px;text-align:right}</style></head><body><div><div id=a><a>one </a><a>two </a><a>three </a><a>four </a><a>five</a></div></div><div><div id=b>one two three four five</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "wrap-start-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:80px;text-align:right}</style></head><body><div><div id=a><a>one</a><a> two</a><a> three</a><a> four</a><a> five</a></div></div><div><div id=b>one two three four five</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "wrap-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:80px;text-align:center}</style></head><body><div><div id=a><a>one </a><a>two </a><a>three </a><a>four </a><a>five</a></div></div><div><div id=b>one two three four five</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "wrap-start-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:80px;text-align:center}</style></head><body><div><div id=a><a>one</a><a> two</a><a> three</a><a> four</a><a> five</a></div></div><div><div id=b>one two three four five</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "rtl",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}#a,#b,#c,#d{display:inline-block}p{margin:0}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:80px;direction:rtl}</style></head><body><div><div id=a><a>one </a><a>two </a><a>three </a><a>four </a><a>five</a></div></div><div><div id=b>one two three four five</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "between",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}</style></head><body><div><div id=a><span>by</span> <span>name</span></div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "only-space-nowrap",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{white-space:nowrap}</style></head><body><div><div id=a>by<span> </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "only-space-nowrap-narrow",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{white-space:nowrap;float:left}#a{max-width:max-content}</style></head><body><div><div id=a>by<span> </span>name</div></div><div><div id=b>by name</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 1 same"
+  },
+  {
+   "name": "fit-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "fit-nested-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><i><u><s style=\"display:inline-block;width:20px;height:9px\">q</s> </u></i><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "next-line-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "next-line-text-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-then-link-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><s style=\"display:inline-block;width:20px;height:9px\">q</s> <s style=\"display:inline-block;width:20px;height:9px\">q</s> <a><s style=\"display:inline-block;width:30px;height:9px\">q</s></a></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "beside-float-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:left}</style></head><body><div><div id=a><s style=\"float:left;width:10px;height:60px\"></s><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"float:left;width:10px;height:60px\"></s><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "fit-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "fit-nested-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><i><u><s style=\"display:inline-block;width:20px;height:9px\">q</s> </u></i><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "next-line-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "next-line-text-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-then-link-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><s style=\"display:inline-block;width:20px;height:9px\">q</s> <s style=\"display:inline-block;width:20px;height:9px\">q</s> <a><s style=\"display:inline-block;width:30px;height:9px\">q</s></a></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "beside-float-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:center}</style></head><body><div><div id=a><s style=\"float:left;width:10px;height:60px\"></s><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"float:left;width:10px;height:60px\"></s><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "fit-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "fit-nested-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span><i><u><s style=\"display:inline-block;width:20px;height:9px\">q</s> </u></i><span><s style=\"display:inline-block;width:20px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "next-line-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "next-line-text-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=b><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-then-link-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><s style=\"display:inline-block;width:20px;height:9px\">q</s> <s style=\"display:inline-block;width:20px;height:9px\">q</s> <a><s style=\"display:inline-block;width:30px;height:9px\">q</s></a></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "beside-float-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:42px}#a,#b{text-align:right}</style></head><body><div><div id=a><s style=\"float:left;width:10px;height:60px\"></s><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span><span> <s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"float:left;width:10px;height:60px\"></s><s style=\"display:inline-block;width:30px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "narrow-parent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}div{width:1px}#c,#d,#a,#b{width:auto}</style></head><body><div><div id=a><span><s style=\"display:inline-block;width:20px;height:9px\">q</s> </span><span><s style=\"display:inline-block;width:30px;height:9px\">q</s></span></div></div><div><div id=b><s style=\"display:inline-block;width:20px;height:9px\">q</s><br><s style=\"display:inline-block;width:30px;height:9px\">q</s></div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "text-closed-without-its-space-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:left}</style></head><body><div><div id=a>aaaa bbbb <a>cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "link-closed-without-its-space-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:left}</style></head><body><div><div id=a><a>aaaa </a><a>bbbb</a></div></div><div><div id=b>aaaa<br>bbbb</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "text-after-a-link-closed-without-its-space-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:left}</style></head><body><div><div id=a><a>aa</a> bbbb <a>cccc</a></div></div><div><div id=b>aa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-on-a-new-line-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:left}</style></head><body><div><div id=a>aaaaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-nested-link-on-a-new-line-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:left}</style></head><body><div><div id=a>aaaaaa<u><a> bbbb cccc</a></u> dd</div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc dd</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-that-fits-without-its-space-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:left}</style></head><body><div><div id=a>aaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-closed-without-its-space-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:center}</style></head><body><div><div id=a>aaaa bbbb <a>cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "link-closed-without-its-space-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:center}</style></head><body><div><div id=a><a>aaaa </a><a>bbbb</a></div></div><div><div id=b>aaaa<br>bbbb</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "text-after-a-link-closed-without-its-space-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:center}</style></head><body><div><div id=a><a>aa</a> bbbb <a>cccc</a></div></div><div><div id=b>aa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-on-a-new-line-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:center}</style></head><body><div><div id=a>aaaaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-nested-link-on-a-new-line-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:center}</style></head><body><div><div id=a>aaaaaa<u><a> bbbb cccc</a></u> dd</div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc dd</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-that-fits-without-its-space-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:center}</style></head><body><div><div id=a>aaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "text-closed-without-its-space-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:right}</style></head><body><div><div id=a>aaaa bbbb <a>cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "link-closed-without-its-space-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:right}</style></head><body><div><div id=a><a>aaaa </a><a>bbbb</a></div></div><div><div id=b>aaaa<br>bbbb</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 2 same"
+  },
+  {
+   "name": "text-after-a-link-closed-without-its-space-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:right}</style></head><body><div><div id=a><a>aa</a> bbbb <a>cccc</a></div></div><div><div id=b>aa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-on-a-new-line-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:right}</style></head><body><div><div id=a>aaaaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-nested-link-on-a-new-line-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:60px}#a,#b{text-align:right}</style></head><body><div><div id=a>aaaaaa<u><a> bbbb cccc</a></u> dd</div></div><div><div id=b>aaaaaa<br>bbbb<br>cccc dd</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  },
+  {
+   "name": "long-link-that-fits-without-its-space-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px/20px Arial}.w{display:inline-block;height:10px}ul,p{margin:0;padding:0;list-style:none}#a,#b,#c,#d{display:inline-block}a,u,i,s{font:inherit;text-decoration:none}#a,#b{width:38px}#a,#b{text-align:right}</style></head><body><div><div id=a>aaaa<a> bbbb cccc</a></div></div><div><div id=b>aaaa<br>bbbb<br>cccc</div></div><div><div id=c>x x</div></div><div><div id=d>xx</div></div></body></html>",
+   "chrome_boxes": "0 3 same"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

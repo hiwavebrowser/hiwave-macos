@@ -64,8 +64,10 @@ pub(crate) fn set_mode_for_test(mode: Option<Mode>) {
 /// retained state.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Key {
-    pub(crate) bounds: (u32, u32),
+    pub(crate) bounds: (f32, f32),
     pub(crate) cb_width: f32,
+    /// The page zoom layout snapped to (`rustkit_css::device_scale`).
+    pub(crate) scale: u32,
     /// The font-load generation (`rustkit_text::webfonts::generation()`)
     /// of the face set text is measured with: a web font landing after a
     /// layout changes text metrics, not the box tree.

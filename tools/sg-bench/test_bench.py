@@ -94,6 +94,43 @@ class Bench(unittest.TestCase):
         self.assertEqual(line["load_work_counters"]["bytecode_ops"], 30)
         self.assertEqual(line["gc_final_live_bytes"], 4096)
 
+    def test_aftermath_floor_is_150_gb(self):
+        self.assertEqual(bench.AFTERMATH_MIN_FREE_GB, 150)
+        self.assertEqual(bench.default_min_free_gb("aftermath"), 150)
+        self.assertEqual(bench.default_min_free_gb("other-host"), bench.DEFAULT_MIN_FREE_GB)
+
+    def test_prune_old_results_enforces_7_day_retention(self):
+        import time
+
+        self.assertEqual(bench.RETENTION_DAYS, 7)
+        old = self.dir / "sg-old.jsonl"
+        fresh = self.dir / "sg-fresh.jsonl"
+        other = self.dir / "keep.txt"
+        unrelated = self.dir / "other.jsonl"
+        old.write_text("{}\n")
+        fresh.write_text("{}\n")
+        other.write_text("hi\n")
+        unrelated.write_text("{}\n")
+        past = time.time() - 8 * 86400
+        os.utime(old, (past, past))
+        os.utime(other, (past, past))
+        os.utime(unrelated, (past, past))
+        sg_out = self.dir / "sg-run.jsonl"
+        sg_out.write_text("{}\n")
+        os.utime(sg_out, (past, past))
+        run = ["--out", str(sg_out), "--min-free-gb", "0", "--engine", f"fast={engine_command('ok')}", str(self.dir / "a.js")]
+        # Elsewhere than in gate-state/sg-bench nothing goes unless it is asked for.
+        self.assertEqual(bench.main(run), 0)
+        self.assertTrue(old.exists())
+        os.utime(sg_out, (past, past))
+        self.assertEqual(bench.main(["--prune-days", "7", *run]), 0)
+        self.assertFalse(old.exists())
+        # The file being written to stays, however old: its first line and one of each run.
+        self.assertEqual(len(sg_out.read_text().splitlines()), 3)
+        self.assertTrue(fresh.exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(unrelated.exists())
+
 
 class Table(unittest.TestCase):
     def results(self, rows):

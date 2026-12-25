@@ -9,7 +9,8 @@
 //! - nested: 500 such cards, each under ten plain wrappers, and the same chain;
 //! - badge_out: the flat page with each badge sticking out of its card (no card can be skipped by its box);
 //! - scrolled_list: 2000 such cards in a static `overflow: auto` list scrolled by 400px (the hit test cannot
-//!   skip by bounds under a scroll it escapes).
+//!   skip by bounds under a scroll it escapes);
+//! - code: a highlighted code block, 8000 spans in one `<code>` over 2000 lines, 1.5 times as high as the font.
 //!
 //! Moments, each a loop of an action then one timed hit:
 //! - steady: hits with nothing between them;
@@ -35,6 +36,10 @@ fn page(shape: &str) -> String {
          <div id=pp style='position:fixed;right:0;top:120px;width:40px;height:40px;background:#0a0'></div>",
     );
     match shape {
+        "code" => {
+            let line = "<span>let</span> <span>name</span> = <span>call</span>(<span>12</span>);\n";
+            body.push_str(&format!("<pre style='margin:0;font:12px/1.5 monospace'><code>{}</code></pre>", line.repeat(2000)));
+        }
         "scrolled_list" => {
             body.push_str("<div id=list style='height:780px;overflow:auto'><div class=wrap>");
             for i in 0..2000 {
@@ -85,7 +90,7 @@ fn timed(engine: &Engine, view: EngineViewId, (x, y): (f32, f32)) -> (f64, Optio
 #[test]
 #[ignore]
 fn a_pointer_move_hit_test_on_a_large_page() {
-    for shape in ["flat", "nested", "badge_out", "scrolled_list"] {
+    for shape in ["flat", "nested", "badge_out", "scrolled_list", "code"] {
         measure(shape);
     }
 }

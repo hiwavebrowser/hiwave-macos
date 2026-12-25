@@ -128,3 +128,38 @@ fn an_author_frame_leaves_the_control_command_background_transparent() {
         "author frame paints via paint_border_ring"
     );
 }
+
+/// A field's text starts after its padding whatever unit the padding is in (the number is what
+/// Chrome 148 computes for wikipedia's search field at 16px: `getComputedStyle` 34px). `calc()`
+/// and viewport units read as 0, so the placeholder was drawn over the icon.
+#[test]
+fn a_fields_text_starts_after_a_padding_in_any_unit() {
+    let start = |padding: &str| {
+        let mut style = bare_select_style();
+        style.font_size = Length::Px(16.0);
+        style.padding_left = rustkit_css::parse_length(padding).expect(padding);
+        let mut field = LayoutBox::new(
+            BoxType::FormControl(FormControlType::TextInput {
+                value: String::new(),
+                placeholder: "Search".to_string(),
+                input_type: "search".to_string(),
+                size: 20,
+            }),
+            style,
+        );
+        field.set_viewport(1000.0, 500.0);
+        field.dimensions.content = Rect::new(0.0, 0.0, 400.0, 32.0);
+        DisplayList::build(&field)
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                DisplayCommand::TextInput { padding, .. } => Some(padding[3]),
+                _ => None,
+            })
+            .expect("a TextInput command")
+    };
+    assert_eq!(start("calc(6px + 8px + calc(1rem + 4px))"), 34.0);
+    assert_eq!(start("2vw"), 20.0);
+    assert_eq!(start("max(10px, 1em)"), 16.0);
+    assert_eq!(start("12px"), 12.0);
+}

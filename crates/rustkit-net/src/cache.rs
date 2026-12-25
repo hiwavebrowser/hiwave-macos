@@ -84,12 +84,12 @@ pub struct CacheKey {
     /// The top-level page's site, marked for a frame of another site ([`rustkit_http::fetch_site::framed_site`]):
     /// what one site loaded is not another's.
     pub site: String,
-    /// Whether the request's credentials mode sends cookies. Which ones depends on `site` too.
-    pub cookies: bool,
+    /// Which cookies went out, by their `SameSite`; `None` for a request that sends none.
+    pub cookies: Option<rustkit_http::SiteAccess>,
 }
 
 impl CacheKey {
-    pub fn new(url: &Url, site: &str, cookies: bool) -> Self {
+    pub fn new(url: &Url, site: &str, cookies: Option<rustkit_http::SiteAccess>) -> Self {
         Self {
             url: url.to_string(),
             method: "GET".to_string(),
@@ -443,6 +443,24 @@ pub enum Ineligible {
     Ranged,
 }
 
+/// RFC 9110 §5.3: repeated field lines are one comma-separated list. Empty
+/// lines add nothing. `HeaderMap::get` would keep only the first line.
+fn combined_list(headers: &HeaderMap, name: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for value in headers.get_all(name) {
+        let Ok(text) = value.to_str() else { continue };
+        let text = text.trim();
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
 /// Decide whether a response may be stored at all.
 pub fn cache_eligibility(
     enabled: bool,
@@ -458,16 +476,13 @@ pub fn cache_eligibility(
     if request_headers.contains_key("range") {
         return Some(Ineligible::Ranged);
     }
-    if let Some(cc) = response_headers.get("cache-control").and_then(|v| v.to_str().ok()) {
+    if let Some(cc) = combined_list(response_headers, "cache-control") {
         if cc.split(',').any(|d| d.trim().eq_ignore_ascii_case("private")) {
             return Some(Ineligible::MarkedPrivate);
         }
     }
-    if let Some(vary) = response_headers.get("vary").and_then(|v| v.to_str().ok()) {
-        let vary = vary.trim();
-        if !vary.is_empty() {
-            return Some(Ineligible::VariesOnRequestHeaders(vary.to_string()));
-        }
+    if let Some(vary) = combined_list(response_headers, "vary") {
+        return Some(Ineligible::VariesOnRequestHeaders(vary));
     }
     None
 }
@@ -478,13 +493,13 @@ const MAX_AGE_LIMIT_SECS: u64 = 1 << 31;
 
 /// Parse Cache-Control header to determine TTL.
 pub fn parse_cache_control(headers: &HeaderMap) -> Option<Duration> {
-    let cc = headers.get("cache-control")?.to_str().ok()?;
-    
+    let cc = combined_list(headers, "cache-control")?;
+
     // Check for no-store or no-cache
     if cc.contains("no-store") || cc.contains("no-cache") {
         return Some(Duration::ZERO);
     }
-    
+
     // Look for max-age
     for directive in cc.split(',') {
         let directive = directive.trim();
@@ -497,7 +512,7 @@ pub fn parse_cache_control(headers: &HeaderMap) -> Option<Duration> {
             }
         }
     }
-    
+
     None
 }
 
@@ -528,7 +543,7 @@ mod tests {
     #[test]
     fn test_cache_put_get() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/test.css").unwrap(), "https://example.com", true);
+        let key = CacheKey::new(&Url::parse("https://example.com/test.css").unwrap(), "https://example.com", None);
         
         let response = CachedResponse {
             status: StatusCode::OK,
@@ -553,7 +568,7 @@ mod tests {
     #[test]
     fn test_cache_expiration() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/expired.css").unwrap(), "https://example.com", true);
+        let key = CacheKey::new(&Url::parse("https://example.com/expired.css").unwrap(), "https://example.com", None);
         
         let response = CachedResponse {
             status: StatusCode::OK,
@@ -628,6 +643,43 @@ mod tests {
         // A perfectly good max-age does NOT rescue it — eligibility is decided
         // before freshness.
         assert!(parse_cache_control(&resp).is_some());
+    }
+
+    /// RFC 9110 §5.3: two Cache-Control lines are one list. A proxy that appends
+    /// `private` after the origin's `max-age` must still keep the response out of
+    /// the cache. Suite: `cargo test -p rustkit-net --lib`.
+    #[test]
+    fn a_private_directive_on_a_later_cache_control_line_is_not_cached() {
+        let mut resp = HeaderMap::new();
+        resp.append("cache-control", HeaderValue::from_static("max-age=600"));
+        resp.append("cache-control", HeaderValue::from_static("private"));
+        assert_eq!(
+            cache_eligibility(true, &HeaderMap::new(), &resp),
+            Some(Ineligible::MarkedPrivate)
+        );
+    }
+
+    /// `no-store` on a later Cache-Control line still forbids storing.
+    /// Suite: `cargo test -p rustkit-net --lib`.
+    #[test]
+    fn a_no_store_directive_on_a_later_cache_control_line_has_zero_ttl() {
+        let mut resp = HeaderMap::new();
+        resp.append("cache-control", HeaderValue::from_static("max-age=600"));
+        resp.append("cache-control", HeaderValue::from_static("no-store"));
+        assert_eq!(parse_cache_control(&resp), Some(Duration::ZERO));
+    }
+
+    /// A Vary on a later line still makes the response ineligible.
+    /// Suite: `cargo test -p rustkit-net --lib`.
+    #[test]
+    fn a_vary_on_a_later_line_is_not_cached() {
+        let mut resp = HeaderMap::new();
+        resp.append("vary", HeaderValue::from_static(""));
+        resp.append("vary", HeaderValue::from_static("Cookie"));
+        assert_eq!(
+            cache_eligibility(true, &HeaderMap::new(), &resp),
+            Some(Ineligible::VariesOnRequestHeaders("Cookie".into()))
+        );
     }
 
     #[test]
@@ -709,7 +761,7 @@ mod tests {
     #[test]
     fn test_cache_stats() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/stats.css").unwrap(), "https://example.com", true);
+        let key = CacheKey::new(&Url::parse("https://example.com/stats.css").unwrap(), "https://example.com", None);
         
         // Miss
         let _ = cache.get(&key);

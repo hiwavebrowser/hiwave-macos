@@ -24,6 +24,7 @@ import threading
 import time
 from pathlib import Path
 
+import openfiles
 import parse
 
 ALARM_WORDS = ("RED ", "STOP", "GATE DONE", "HELD", "INVALID", "NOTE-JUDGE")
@@ -125,6 +126,7 @@ class Ctx:
         self.prebuilt = frozenset()  # lanes only: the builds done before the lanes started (stages.py reads it)
         self._io = threading.Lock()  # one writer at a time on times.txt / timing.jsonl / state.json
         self.cut = False
+        openfiles.raise_limit()      # GATE-FD-LIMIT: what the run starts inherits it
 
     def for_lane(self, lane: str, cancel) -> "Ctx":
         """This run's Ctx for one lane: same run dir, store and locks; its own name and its own wait split."""
@@ -284,8 +286,11 @@ class Ctx:
                 signal_groups(groups | tree_groups(p.pid), signal.SIGKILL)
 
     def cargo(self, name: str, args: str, timeout_s: int = 3600, env: dict | None = None) -> int:
-        rc = self.sh(name, ["nice", "-n", "19", self.store.cargo, *shlex.split(args)], timeout_s=timeout_s,
-                     env={"CARGO_TARGET_DIR": str(self.target), "CARGO_BUILD_JOBS": str(self.store.cargo_jobs), **(env or {})})
+        with openfiles.Watch((env or {}).get("CARGO_TARGET_DIR", self.target)) as held:
+            rc = self.sh(name, ["nice", "-n", "19", self.store.cargo, *shlex.split(args)], timeout_s=timeout_s,
+                         env={"CARGO_TARGET_DIR": str(self.target), "CARGO_BUILD_JOBS": str(self.store.cargo_jobs), **(env or {})})
+        if held.line():
+            self.note("%s: %s" % (name, held.line()))
         cut = parse.cut_short(self.logtext(name)) if rc == 0 else []
         if cut:   # cargo calls a test program that ended with exit code 0 in the middle of its suite a success
             self.log("RED %s: %s" % (name, "; ".join(cut)))

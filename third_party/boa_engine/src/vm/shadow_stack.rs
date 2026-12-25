@@ -140,6 +140,14 @@ pub(crate) struct ShadowStack {
 }
 
 impl ShadowStack {
+    /// Frames currently on the shadow stack, oldest first.
+    ///
+    /// HIWAVE PATCH (function-caller): `Function.prototype.caller` walks this
+    /// to see native calls that do not push a `CallFrame`.
+    pub(crate) fn entries(&self) -> &[ShadowEntry] {
+        &self.stack
+    }
+
     pub(crate) fn push_native(
         &mut self,
         last_pc: u32,

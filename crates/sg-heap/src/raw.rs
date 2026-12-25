@@ -1,0 +1,92 @@
+//! Access by value, for a caller that keeps values outside handles: an interpreter's registers.
+//!
+//! Any bits may be passed in. A pointer is followed only if an object starts at its address and the value's tag is
+//! the one that object's kind gives, and every index is checked against the object. A stale value is therefore
+//! refused, unless another object of the same sort has taken its address since.
+
+use crate::{header_kind, header_slots, space, value_slots, Heap, Word, DATA, HEADER_WORDS};
+use std::rc::Rc;
+
+/// Roots the heap does not own.
+pub trait RootSource<W: Word> {
+    /// Calls `visit` with every value that must be kept, and stores what it returns in that value's place: a
+    /// collection moves objects. `visit` is all this may use of the heap or its scopes: allocating, collecting and
+    /// reading panic. So does `visit` itself for a pointer at no object or one with the wrong tag, and that panic,
+    /// inside the collector, ends the process.
+    fn visit(&self, visit: &mut dyn FnMut(W) -> W);
+}
+
+impl<W: Word> Heap<W> {
+    /// Makes `source` part of the roots from now on, in place of any before it.
+    pub fn set_root_source(&self, source: Rc<dyn RootSource<W>>) {
+        self.outside.replace(Some(source));
+    }
+
+    /// The address and header of the object `value` points at, if it points at one.
+    pub(crate) fn object_at(&self, value: W) -> Option<(u64, u64)> {
+        assert!(!self.collecting.get(), "the heap read during a collection");
+        let addr = value.addr()?;
+        let active = self.active.borrow();
+        if !active.is_start(addr) && !self.old.borrow().is_start(addr) {
+            return None;
+        }
+        // SAFETY: an object starts at `addr`, so its header is there.
+        let header = unsafe { space::read(addr) };
+        (W::pointer(header_kind(header), addr).bits() == value.bits()).then_some((addr, header))
+    }
+
+    /// The kind `object` was allocated with.
+    pub fn kind_of(&self, object: W) -> Option<u16> {
+        self.object_at(object).map(|(_, header)| header_kind(header))
+    }
+
+    /// How many slots, or words of a data object, `object` has.
+    pub fn slots_of(&self, object: W) -> Option<u32> {
+        self.object_at(object).map(|(_, header)| header_slots(header) as u32)
+    }
+
+    /// The value in a slot; a pointer read this way is stale after the next allocation.
+    pub fn read_slot(&self, object: W, index: u32) -> Option<W> {
+        let (addr, header) = self.object_at(object)?;
+        ((index as usize) < value_slots(header)).then(|| self.load_raw(addr, index))
+    }
+
+    /// Stores a value in a slot; `false`, and nothing is stored, if either is not what it should be.
+    pub fn write_slot(&self, object: W, index: u32, value: W) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        if index as usize >= value_slots(header) || (value.addr().is_some() && self.object_at(value).is_none()) {
+            return false;
+        }
+        self.store_raw(addr, index, value);
+        true
+    }
+
+    /// The address of word `index` of the data object `object` points at.
+    fn data_word(&self, object: W, index: u32) -> Option<u64> {
+        let (addr, header) = self.object_at(object)?;
+        let in_range = header & DATA != 0 && (index as usize) < header_slots(header);
+        in_range.then(|| addr + (HEADER_WORDS as u64 + u64::from(index)) * 8)
+    }
+
+    pub fn read_data(&self, object: W, index: u32) -> Option<u64> {
+        // SAFETY: `data_word` checked that the word is inside a data object.
+        self.data_word(object, index).map(|at| unsafe { space::read(at) })
+    }
+
+    pub fn write_data(&self, object: W, index: u32, word: u64) -> bool {
+        let at = self.data_word(object, index);
+        // SAFETY: `data_word` checked that the word is inside a data object.
+        at.inspect(|&at| unsafe { space::write(at, word) }).is_some()
+    }
+
+    pub fn shape_of(&self, object: W) -> Option<u64> {
+        // SAFETY: the second word of an object is its shape word.
+        self.object_at(object).map(|(addr, _)| unsafe { space::read(addr + 8) })
+    }
+
+    pub fn set_shape_of(&self, object: W, shape: u64) -> bool {
+        let at = self.object_at(object);
+        // SAFETY: as in `shape_of`.
+        at.inspect(|&(addr, _)| unsafe { space::write(addr + 8, shape) }).is_some()
+    }
+}

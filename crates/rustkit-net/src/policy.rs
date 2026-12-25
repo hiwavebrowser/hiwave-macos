@@ -12,8 +12,7 @@
 //! own origin sends and keeps cookies (unless it asked for `omit`); a
 //! cross-origin one carries none, whatever its `credentials`, though CORS is
 //! still checked as if the page had asked for credentials. Responses arrive
-//! whole (no streaming bodies), and `WebSocket`/`EventSource`/`sendBeacon`
-//! are out of scope.
+//! whole (no streaming bodies). `WebSocket` is `web_socket.rs`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -22,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method};
-use rustkit_http::{fetch_site, AddressPolicy};
+use rustkit_http::{fetch_site, AddressPolicy, CookieSite};
 use tokio::sync::Semaphore;
 use url::Url;
 
@@ -322,16 +321,19 @@ impl SlotWait {
 /// The policy for one page. Share it behind an `Arc`; it holds the page's
 /// request counters and preflight cache.
 pub struct FetchPolicy {
-    page_url: Url,
+    pub(crate) page_url: Url,
     /// The document whose security its requests are held to ([`FetchPolicy::held_to`]).
-    container: Url,
-    page_origin: Origin,
+    pub(crate) container: Url,
+    pub(crate) page_origin: Origin,
     csp: Option<ContentSecurityPolicy>,
     limits: FetchLimits,
     /// REQUEST-CAP: the request budget, a token bucket (`max_request_burst`,
     /// `request_refill_per_sec`): the tokens left, as of when.
     budget: Mutex<(f64, Instant)>,
-    cancel: tokio::sync::watch::Sender<bool>,
+    pub(crate) cancel: tokio::sync::watch::Sender<bool>,
+    /// The page's WebSockets, and the `connect-src` they are held to.
+    pub(crate) sockets: crate::web_socket::PageSockets,
+    pub(crate) connect_src: crate::web_socket::ConnectSrc,
     page_slots: Arc<Semaphore>,
     origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     preflight: Mutex<HashMap<String, PreflightEntry>>,
@@ -339,8 +341,10 @@ pub struct FetchPolicy {
     referrer_policy: Mutex<ReferrerPolicy>,
     /// [`Request::cache_site`] of every request: the page's own site.
     cache_site: Option<String>,
+    /// The document's place among its page's documents, for `SameSite` cookies.
+    pub(crate) cookie_site: CookieSite,
     #[cfg(test)]
-    address_override: Option<AddressPolicy>,
+    pub(crate) address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
     #[cfg(test)]
     skew: Mutex<Duration>,
@@ -478,7 +482,7 @@ fn check_integrity(integrity: &str, response: ScriptResponse) -> Result<ScriptRe
     Ok(response)
 }
 
-fn map_net_error(e: NetError) -> Denial {
+pub(crate) fn map_net_error(e: NetError) -> Denial {
     match e {
         NetError::Blocked(reason) => Denial::Shield(reason),
         NetError::MixedContent => Denial::MixedContent,
@@ -563,11 +567,14 @@ impl FetchPolicy {
             csp,
             budget: Mutex::new((limits.max_request_burst as f64, Instant::now())),
             cancel: tokio::sync::watch::channel(false).0,
+            sockets: Default::default(),
+            connect_src: Default::default(),
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),
             referrer_policy: Mutex::new(ReferrerPolicy::default()),
             cache_site: fetch_site::site(&page_url),
+            cookie_site: CookieSite::Unstated,
             limits,
             container: page_url.clone(),
             page_url,
@@ -587,6 +594,13 @@ impl FetchPolicy {
     /// ([`Request::cache_site`]).
     pub fn with_cache_site(mut self, site: Option<String>) -> Self {
         self.cache_site = site;
+        self
+    }
+
+    /// Say whose requests these are ([`CookieSite::of_documents`]); without it they send and keep only
+    /// `SameSite=None` cookies.
+    pub fn with_cookie_site(mut self, site: CookieSite) -> Self {
+        self.cookie_site = site;
         self
     }
 
@@ -631,7 +645,7 @@ impl FetchPolicy {
     /// One request's token from the page's budget, if it has one: the bucket refills at
     /// `request_refill_per_sec` up to `max_request_burst`. A runaway loop gets the burst at once and
     /// then the refill rate; a page that asks now and then is never refused, however long it lives.
-    fn take_request_token(&self) -> bool {
+    pub(crate) fn take_request_token(&self) -> bool {
         let mut budget = self.budget.lock().unwrap();
         // Read under the lock, so two takers can't store their times out of order.
         let now = self.now();
@@ -950,7 +964,7 @@ impl FetchPolicy {
         })
     }
 
-    fn address_policy(&self, url: &Url) -> AddressPolicy {
+    pub(crate) fn address_policy(&self, url: &Url) -> AddressPolicy {
         #[cfg(test)]
         if let Some(p) = &self.address_override {
             return p.clone();
@@ -1136,6 +1150,7 @@ impl FetchPolicy {
             _ if cross || hop.tainted => CredentialsMode::Omit,
             _ => CredentialsMode::SameOrigin,
         };
+        request.cookie_site = self.cookie_site.clone();
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
         request.container = Container::Document(Some(self.container.clone()));
@@ -1203,6 +1218,7 @@ impl FetchPolicy {
         request.destination = RequestDestination::Fetch;
         request.mode = Some(RequestMode::Cors);
         request.credentials = CredentialsMode::Omit;
+        request.cookie_site = self.cookie_site.clone();
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
         request.container = Container::Document(Some(self.container.clone()));

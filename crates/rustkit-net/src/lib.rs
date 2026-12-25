@@ -6,11 +6,10 @@
 //!
 //! 1. **Async HTTP**: Non-blocking network requests
 //! 2. **Request interception**: Filter/modify/block requests
-//! 3. **Download management**: Progress, pause, resume, cancel
+//! 3. **Downloads**: safe names, progress, cancel
 //! 4. **fetch() API**: JavaScript-compatible fetch interface
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,6 +26,7 @@ use url::Url;
 pub mod cache;
 pub mod document_type;
 pub mod download;
+pub mod download_name;
 pub mod encoding;
 pub mod fetch_metadata;
 pub mod frame_policy;
@@ -35,16 +35,22 @@ mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
 mod mixed_content;
+mod open_files;
 #[cfg(test)]
 mod redirect_intercept_tests;
 pub mod policy;
 pub mod security;
+pub mod web_socket;
 
+pub use open_files::open_file_limit;
+#[cfg(unix)]
+pub use open_files::raise_open_file_limit;
 pub use rustkit_common::integrity;
 pub use mixed_content::{mixed_content, Container, MixedContent};
-pub use rustkit_http::CookieJar;
+pub use rustkit_http::{CookieJar, CookieSite, SiteAccess};
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
-pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
+pub use rustkit_http::BodySink;
+pub use download::{DownloadEvent, DownloadId, DownloadJob, DownloadSource, OnDownloadEvent};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
 pub use security::{
     ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
@@ -377,6 +383,8 @@ pub enum RequestDestination {
     Audio,
     /// Anything else (unknown).
     Other,
+    /// A page's WebSocket ([`web_socket`]).
+    WebSocket,
     /// A script's `fetch()` call (governed by [`policy::FetchPolicy`]).
     Fetch,
     /// A script's `XMLHttpRequest` (governed by [`policy::FetchPolicy`]).
@@ -421,6 +429,9 @@ pub struct Request {
     /// What is behind a `blob:` URL: its bytes and content type. The page's blob store lives with its script, which the
     /// loader cannot reach, so whoever makes the request reads the store. A `blob:` request without it fails.
     pub blob: Option<(Bytes, String)>,
+    /// Who asks, for `SameSite` cookies. Apart from `referrer`, which a page may hide. A request that does not
+    /// say sends and keeps only `SameSite=None` cookies.
+    pub cookie_site: CookieSite,
 }
 
 impl Request {
@@ -444,6 +455,7 @@ impl Request {
             user_activation: false,
             cache_site: None,
             blob: None,
+            cookie_site: CookieSite::Unstated,
         }
     }
 
@@ -473,6 +485,7 @@ impl Request {
             user_activation: false,
             cache_site: None,
             blob: None,
+            cookie_site: CookieSite::Unstated,
         }
     }
 
@@ -510,6 +523,12 @@ impl Request {
     /// Tag what the fetched bytes are for (shield classification).
     pub fn destination(mut self, destination: RequestDestination) -> Self {
         self.destination = destination;
+        self
+    }
+
+    /// Say who asks ([`Self::cookie_site`]).
+    pub fn cookie_site(mut self, site: CookieSite) -> Self {
+        self.cookie_site = site;
         self
     }
 
@@ -797,51 +816,10 @@ impl Response {
         String::from_utf8(bytes.to_vec()).map_err(|e| NetError::RequestFailed(e.to_string()))
     }
 
-    /// The body of an HTML document as text, decoded by the HTML encoding
-    /// sniffing algorithm ([`encoding::decode_html`]): BOM, the Content-Type
-    /// charset, a `<meta>` in the first 1024 bytes, then a default. Never
-    /// fails on bytes that are not UTF-8; malformed sequences become U+FFFD,
-    /// as in every browser. Returns the text and the encoding's name.
-    pub async fn html_text(self) -> Result<(String, &'static str), NetError> {
-        let content_type = self
-            .headers
-            .get(http::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let bytes = self.bytes().await?;
-        let (text, enc) = encoding::decode_html(&bytes, content_type.as_deref());
-        Ok((text, enc.name()))
-    }
-
     /// Get the body as JSON.
     pub async fn json<T: serde::de::DeserializeOwned>(self) -> Result<T, NetError> {
         let bytes = self.bytes().await?;
         serde_json::from_slice(&bytes).map_err(|e| NetError::RequestFailed(e.to_string()))
-    }
-
-    /// Get a suggested filename from Content-Disposition or URL.
-    pub fn suggested_filename(&self) -> Option<String> {
-        // Try Content-Disposition header
-        if let Some(cd) = self.headers.get("content-disposition") {
-            if let Ok(cd_str) = cd.to_str() {
-                if let Some(start) = cd_str.find("filename=") {
-                    let start = start + 9;
-                    let filename = &cd_str[start..];
-                    let filename = filename.trim_matches('"').trim_matches('\'');
-                    if let Some(end) = filename.find(';') {
-                        return Some(filename[..end].to_string());
-                    }
-                    return Some(filename.to_string());
-                }
-            }
-        }
-
-        // Fall back to URL path
-        self.url
-            .path_segments()
-            .and_then(|mut segments| segments.next_back())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
     }
 }
 
@@ -860,6 +838,9 @@ pub struct LoaderConfig {
     pub cookies_enabled: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
+    /// A page may open a WebSocket to any port of this computer, past the shield and the address rules:
+    /// for test hosts, whose socket server is not the page's own. Never set by the app.
+    pub any_loopback_web_socket: bool,
     /// A cookie jar shared with other loaders (MULTI-VIEW-TABS: every tab's
     /// engine uses the app's one jar). `None`: the loader keeps a jar of its
     /// own. Ignored with cookies disabled.
@@ -875,6 +856,7 @@ impl Default for LoaderConfig {
             max_redirects: 10,
             cookies_enabled: true,
             replay_proxy: None,
+            any_loopback_web_socket: false,
             cookie_jar: None,
         }
     }
@@ -885,7 +867,6 @@ pub struct ResourceLoader {
     client: HttpClient,
     config: LoaderConfig,
     interceptor: Option<Interceptor>,
-    download_manager: Arc<DownloadManager>,
     cache: Arc<MemoryCache>,
 }
 
@@ -921,7 +902,6 @@ impl ResourceLoader {
             client,
             config,
             interceptor: interceptor.map(|i| Arc::new(RwLock::new(i))),
-            download_manager: Arc::new(DownloadManager::new()),
             cache: Arc::new(MemoryCache::new()),
         })
     }
@@ -957,11 +937,6 @@ impl ResourceLoader {
         self
     }
 
-    /// Get the download manager.
-    pub fn download_manager(&self) -> Arc<DownloadManager> {
-        Arc::clone(&self.download_manager)
-    }
-
     /// Get a reference to the HTTP client.
     pub fn client(&self) -> &HttpClient {
         &self.client
@@ -979,7 +954,7 @@ impl ResourceLoader {
 
     /// Fetch a URL.
     pub async fn fetch(&self, request: Request) -> Result<Response, NetError> {
-        self.fetch_limited(request, None).await
+        self.fetch_limited(request, None, None).await
     }
 
     /// Whether the request filter lets `request` through now: for a caller that would answer it from a store of
@@ -995,10 +970,22 @@ impl ResourceLoader {
     /// (after decoding) with [`rustkit_http::HttpError::BodyTooLarge`]: for a caller
     /// that must not hold an unbounded body (media, whose server may ignore `Range`).
     pub async fn fetch_capped(&self, request: Request, max_body: usize) -> Result<Response, NetError> {
-        self.fetch_limited(request, Some(max_body)).await
+        self.fetch_limited(request, Some(max_body), None).await
     }
 
-    async fn fetch_limited(&self, request: Request, max_body: Option<usize>) -> Result<Response, NetError> {
+    /// [`fetch`](Self::fetch), offering the body to `sink` as it arrives: a download, or a navigation
+    /// that may turn out to be one. A body the sink took is not in the response, and one answered from
+    /// the cache is not offered.
+    pub async fn fetch_to_sink(&self, request: Request, sink: Arc<dyn rustkit_http::BodySink>) -> Result<Response, NetError> {
+        self.fetch_limited(request, None, Some(sink)).await
+    }
+
+    async fn fetch_limited(
+        &self,
+        request: Request,
+        max_body: Option<usize>,
+        sink: Option<Arc<dyn rustkit_http::BodySink>>,
+    ) -> Result<Response, NetError> {
         // A subresource (anything with a document referrer that is not itself
         // the navigation) may not reach private addresses on behalf of a
         // public page, on any redirect hop. Navigations and referrer-less
@@ -1014,7 +1001,10 @@ impl ResourceLoader {
         };
         let cookies = sends_cookies(&request);
         if matches!(policy, rustkit_http::AddressPolicy::Any) && cookies && max_body.is_none() {
-            return self.fetch_with(request, &self.client, true).await;
+            return match sink {
+                None => self.fetch_with(request, &self.client, true).await,
+                Some(sink) => self.fetch_with(request, &self.client.clone().with_body_sink(sink), true).await,
+            };
         }
         // The shared cache is keyed by URL alone and would answer a private
         // URL without connecting.
@@ -1025,6 +1015,9 @@ impl ResourceLoader {
         }
         if let Some(max) = max_body {
             client = client.with_max_body(max);
+        }
+        if let Some(sink) = sink {
+            client = client.with_body_sink(sink);
         }
         self.fetch_with(request, &client, use_cache).await
     }
@@ -1176,6 +1169,8 @@ impl ResourceLoader {
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
+                    // `SameSite` too is judged against the original URL.
+                    req.cookie_site = CookieSite::Decided(current.cookie_site.access(&current.url, &current.method));
                     // Fetch Metadata against the original URL, as live: past this point `req.url` is the
                     // loopback proxy, and `apply` keeps what is set here.
                     fetch_metadata::apply(&current, &mut req.headers);
@@ -1268,6 +1263,7 @@ impl ResourceLoader {
                             current.id = request.id;
                             current.destination = request.destination;
                             current.mode = request.mode;
+                            current.cookie_site = request.cookie_site.clone();
                             current.referrer = request.referrer.clone();
                             current.container = request.container.clone();
                             current.referrer_policy = request.referrer_policy;
@@ -1301,7 +1297,10 @@ impl ResourceLoader {
         let cors = request.headers.contains_key(http::header::ORIGIN);
         let site = request.cache_site.as_deref().filter(|_| use_cache && !cors && request.method == Method::GET);
         let cache_key = if let Some(site) = site.filter(|_| self.cache.enabled()) {
-            let key = CacheKey::new(&request.url, site, sends_cookies(&request) && client.cookie_jar().is_some());
+            // Which cookies go out is part of the key: the same URL can answer otherwise to a page that sends more.
+            let cookies = (sends_cookies(&request) && client.cookie_jar().is_some())
+                .then(|| request.cookie_site.access(&request.url, &request.method));
+            let key = CacheKey::new(&request.url, site, cookies);
             // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
             // gets the redirect, and one that vets addresses connects.
             let hit = self.cache.get(&key).filter(|hit| {
@@ -1380,6 +1379,7 @@ impl ResourceLoader {
                     referer: rule,
                     check: hop_check(&request, self.interceptor.as_ref(), &refused),
                     cookies: cookies_per_hop(&request),
+                    site: request.cookie_site.clone(),
                     cors: fetch_metadata::mode(&request) == "cors",
                 },
             )
@@ -1416,7 +1416,9 @@ impl ResourceLoader {
         // URL would answer a request for the whole resource (`Ineligible::Ranged`
         // keeps every ranged request out; this also covers a server that sends 206
         // unasked).
-        if let Some(key) = cache_key {
+        // Nor a body a sink took: it is not here to keep.
+        let taken = http_response.body.is_empty() && http_response.encoded_body_size > 0;
+        if let Some(key) = cache_key.filter(|_| !taken) {
             // One whose redirects left the first URL's site is not kept: what the last site answered can depend on
             // who asked, which the key does not say.
             let one_site = http_response
@@ -1590,6 +1592,10 @@ impl Drop for FetchTrace {
         note_fetch(&self.method, &self.url, "-", "cancelled");
     }
 }
+
+#[cfg(test)]
+#[path = "same_site_recording_tests.rs"]
+mod same_site_recording_tests;
 
 #[cfg(test)]
 #[path = "cookie_rules_tests.rs"]
@@ -1826,8 +1832,8 @@ mod data_url_tests {
         assert!(Arc::ptr_eq(&a.cookie_jar().unwrap(), &jar));
         assert!(Arc::ptr_eq(&b.cookie_jar().unwrap(), &jar));
         let url = Url::parse("https://example.test/").unwrap();
-        a.cookie_jar().unwrap().set(&url, "sid=1; Path=/", rustkit_http::CookieSource::Http);
-        assert!(b.cookie_jar().unwrap().header_for(&url, false).is_some_and(|h| h.contains("sid=1")));
+        a.cookie_jar().unwrap().set(&url, "sid=1; Path=/", rustkit_http::CookieSource::Http, SiteAccess::SameSite);
+        assert!(b.cookie_jar().unwrap().header_for(&url, false, SiteAccess::SameSite).is_some_and(|h| h.contains("sid=1")));
 
         let own = ResourceLoader::new(LoaderConfig::default()).unwrap();
         assert!(!Arc::ptr_eq(&own.cookie_jar().unwrap(), &jar), "no jar given: a jar of its own");
@@ -2456,6 +2462,73 @@ mod unsafe_method_invalidates_cache_tests {
     }
 }
 
+/// A second Cache-Control line that says `private` or `no-store` must keep the
+/// response out of the cache, the same as if it were on the first line.
+/// Suite: `cargo test -p rustkit-net --lib`.
+#[cfg(test)]
+mod cache_control_later_line_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn run(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test);
+    }
+
+    async fn fetch_twice(cache_control: &[&str]) -> (bool, String, String) {
+        let server = MockServer::start().await;
+        let mut response = ResponseTemplate::new(200).set_body_string("secret");
+        for value in cache_control {
+            response = response.append_header("cache-control", *value);
+        }
+        Mock::given(method("GET")).and(path("/account")).respond_with(response).mount(&server).await;
+        let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+        let url = Url::parse(&format!("{}/account", server.uri())).unwrap();
+        let get = || Request::unprompted(url.clone()).cached_for("https://site.test");
+        let first = loader.fetch(get()).await.unwrap();
+        let seen: Vec<&str> = first
+            .headers
+            .get_all("cache-control")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(seen, cache_control, "the response must keep every Cache-Control line");
+        let second = loader.fetch(get()).await.unwrap();
+        (
+            second.from_cache,
+            first.text().await.unwrap(),
+            second.text().await.unwrap(),
+        )
+    }
+
+    #[test]
+    fn an_age_alone_is_kept() {
+        run(async {
+            assert!(fetch_twice(&["max-age=600"]).await.0, "the premise of the tests below");
+        });
+    }
+
+    #[test]
+    fn a_private_directive_on_a_later_cache_control_line_is_fetched_again() {
+        run(async {
+            let (from_cache, first, second) = fetch_twice(&["max-age=600", "private"]).await;
+            assert_eq!(first, "secret");
+            assert_eq!(second, "secret");
+            assert!(!from_cache, "a response marked private on a later Cache-Control line was served from the cache");
+        });
+    }
+
+    #[test]
+    fn a_no_store_directive_on_a_later_cache_control_line_is_fetched_again() {
+        run(async {
+            let (from_cache, first, second) = fetch_twice(&["max-age=600", "no-store"]).await;
+            assert_eq!(first, "secret");
+            assert_eq!(second, "secret");
+            assert!(!from_cache, "a response marked no-store on a later Cache-Control line was served from the cache");
+        });
+    }
+}
+
 #[cfg(test)]
 mod accept_language_tests {
     use super::*;
@@ -2656,6 +2729,25 @@ mod cache_partition_tests {
         for _ in 0..2 {
             assert!(!hit(&loader, Request::unprompted(url.clone())).await);
         }
+    }
+
+    /// A link from another site sends fewer cookies than an address the user types, so its answer is not the one
+    /// for the address; typed again, it is.
+    #[tokio::test]
+    async fn each_set_of_same_site_cookies_loads_for_itself() {
+        let (server, loader, url) = server().await;
+        let site = rustkit_http::fetch_site::site(&url).unwrap();
+        let load = |who: CookieSite| {
+            let mut request = Request::get(url.clone()).destination(RequestDestination::Document).cookie_site(who);
+            request.cache_site = Some(site.clone());
+            request
+        };
+        let link = || CookieSite::Navigation { from: Some(Url::parse("https://other.test/").unwrap()) };
+        assert!(!hit(&loader, load(link())).await);
+        assert!(!hit(&loader, load(CookieSite::User)).await, "the address typed after the link");
+        assert!(hit(&loader, load(CookieSite::User)).await, "typed again");
+        assert!(hit(&loader, load(link())).await, "the link again");
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -3036,13 +3128,14 @@ mod cookies_per_hop_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let page = Url::parse(&format!("{}/page", a.uri())).unwrap();
             // One host, two ports: the cookie goes to both origins (cookies ignore the port).
-            loader.cookie_jar().unwrap().set(&page, "sid=1; Path=/", rustkit_http::CookieSource::Http);
+            loader.cookie_jar().unwrap().set(&page, "sid=1; Path=/", rustkit_http::CookieSource::Http, SiteAccess::SameSite);
             let script = |credentials: CredentialsMode| {
                 let mut r = Request::unprompted(Url::parse(&format!("{}/redir", a.uri())).unwrap())
                     .header(http::header::ORIGIN, HeaderValue::from_str(&a.uri()).unwrap());
                 r.mode = Some(policy::RequestMode::Cors);
                 r.destination = RequestDestination::Script;
                 r.credentials = credentials;
+                r.cookie_site = CookieSite::of_documents([Some(&page)]);
                 // No referrer: a loopback page may reach only its own origin (`page_address_policy`), so the
                 // request is its own origin's (A), as a page's at A is.
                 r
@@ -3060,6 +3153,11 @@ mod cookies_per_hop_tests {
             loader.fetch(script(CredentialsMode::Include)).await.expect("use-credentials");
             assert_eq!(cookie(&a).await, ["sid=1", "sid=1"], "the first hop is the page's origin");
             assert_eq!(cookie(&b).await, ["-", "sid=1"], "anonymous: none past the redirect; use-credentials: sent");
+            // A request that does not say who asks sends no cookie of this kind (`CookieSite::Unstated`).
+            let mut unstated = script(CredentialsMode::Include);
+            unstated.cookie_site = CookieSite::default();
+            loader.fetch(unstated).await.expect("unstated");
+            assert_eq!((cookie(&a).await[2].as_str(), cookie(&b).await[2].as_str()), ("-", "-"));
         });
     }
 }

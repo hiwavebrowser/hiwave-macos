@@ -507,17 +507,30 @@ fn glyph_rows(list: &mut Vec<DisplayCommand>, rows: usize, size: f32, next: &mut
     }
 }
 
+/// A renderer with atlases of `atlas` px a side, for a frame that does not fit the usual ones.
+fn roomy(gpu: &Gpu, size: (u32, u32), atlas: u32) -> Renderer {
+    let mut r = case_renderer(gpu, size, Way::Deferred, false, (0.0, 0.0));
+    let layout = r.texture_bind_group_layout.clone();
+    r.glyph_cache = GlyphCache::sized(&gpu.device, &gpu.queue, layout, atlas).unwrap();
+    r
+}
+
+/// Bytes more than one level apart: a glyph elsewhere in an atlas of another size may round so.
+fn visibly_differing(a: &[u8], b: &[u8]) -> usize {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 1).count()
+}
+
 /// #992 R1: a frame whose glyphs do not fit the glyph atlas. Recorded into
 /// one encoder and submitted once, every pass samples the atlas as it is at
 /// the end of the frame, so all text recorded before the atlas last started
 /// over is drawn from the glyphs written over its own (1.7 M of 1.9 M
-/// pixels differed at 1600x1200). With a submit per pass, as develop drew
-/// it, a pass drew the atlas as it was when it was recorded. Such a frame
-/// is drawn as that path draws it, from the same (empty) atlas.
+/// pixels differed at 1600x1200). Such a frame is drawn a pass at a time,
+/// and what is batched is drawn before the atlas starts over.
 #[test]
-fn a_frame_past_the_glyph_atlas_matches_the_submit_per_pass_path() {
+fn a_frame_past_the_glyph_atlas_draws_every_glyph() {
     let Some(gpu) = gpu() else {
-        eprintln!("SKIP a_frame_past_the_glyph_atlas_matches_the_submit_per_pass_path: no GPU adapter");
+        eprintln!("SKIP a_frame_past_the_glyph_atlas_draws_every_glyph: no GPU adapter");
         return;
     };
     for (what, layers, sizes) in [
@@ -525,17 +538,16 @@ fn a_frame_past_the_glyph_atlas_matches_the_submit_per_pass_path() {
         ("three walls, past one atlas", 3, &[64.0][..]),
     ] {
         let list = glyph_walls(layers, sizes, 0x4E00);
-        let mut reference = case_renderer(&gpu, WALL, Way::SubmitPerPass, false, (0.0, 0.0));
+        let mut small = case_renderer(&gpu, WALL, Way::SubmitPerPass, false, (0.0, 0.0));
+        draw_frame(&gpu, &mut small, WALL, &list);
+        assert!(small.glyph_cache.resets() >= 1, "{what}: the case must fill the atlas");
+        let mut reference = roomy(&gpu, WALL, 4096);
         let want = draw_frame(&gpu, &mut reference, WALL, &list);
-        assert!(
-            reference.glyph_cache.resets() >= 1,
-            "{what}: the case must fill the atlas (resets {})",
-            reference.glyph_cache.resets()
-        );
+        assert_eq!(reference.glyph_cache.resets(), 0, "{what}: the reference must fit its atlas");
         let mut r = case_renderer(&gpu, WALL, Way::Deferred, false, (0.0, 0.0));
         let got = draw_frame(&gpu, &mut r, WALL, &list);
-        let diff = differing_bytes(&want, &got);
-        assert_eq!(diff, 0, "{what}: the one-submit frame differs from the submit-per-pass frame in {diff} bytes");
+        let diff = visibly_differing(&want, &got);
+        assert_eq!(diff, 0, "{what}: {diff} bytes differ from a frame whose glyphs all fit");
         // One retry at most: a walk that reset the atlas twice goes straight
         // to the pass-at-a-time walk (six walls); one that reset it once is
         // recorded again, and falls back when that walk resets it too
@@ -659,3 +671,130 @@ fn idle_layer_slots_are_dropped_and_come_back_alike() {
     assert_eq!(differing_bytes(&first, &back), 0, "the same frame after the slots came back");
 }
 
+/// Eight letters of about 1000 px, of which the atlas holds four: one heading at 500px on a Retina
+/// display. The frame ends, and every letter is the one a renderer that draws nothing else draws.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_heading_larger_than_the_glyph_atlas_draws_every_letter() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP a_heading_larger_than_the_glyph_atlas_draws_every_letter: no GPU adapter");
+        return;
+    };
+    const SIZE: (u32, u32) = (5760, 1200);
+    let mut style = rustkit_css::ComputedStyle::new();
+    style.font_family = "Arial".to_string();
+    style.font_size = rustkit_css::Length::Px(1000.0);
+    let run = rustkit_layout::shape_line_run("ABCDEFGH", &style, 1000.0, 0.0).expect("a Latin line has a run");
+    assert_eq!(run.glyphs.len(), 8);
+    let page = |runs: &[(f32, rustkit_layout::GlyphRun)]| {
+        let mut list = vec![fill(0.0, 0.0, SIZE.0 as f32, SIZE.1 as f32, c(255, 255, 255, 1.0))];
+        for (x, run) in runs {
+            let mut text = text_sized("", *x, 50.0, 1000.0, c(0, 0, 0, 1.0));
+            let DisplayCommand::Text { run: slot, ascent, .. } = &mut text else { unreachable!() };
+            (*slot, *ascent) = (Some(run.clone().into()), Some(run.ascent));
+            list.push(text);
+        }
+        list
+    };
+    let letters: Vec<_> = run
+        .pen_positions(10.0)
+        .into_iter()
+        .zip(&run.glyphs)
+        .map(|(x, glyph)| (x, rustkit_layout::GlyphRun { glyphs: vec![glyph.clone()], ..run.clone() }))
+        .collect();
+    let mut want = vec![255u8; (SIZE.0 * SIZE.1 * 4) as usize];
+    for letter in &letters {
+        let mut alone = case_renderer(&gpu, SIZE, Way::Deferred, false, (0.0, 0.0));
+        let drawn = draw_frame(&gpu, &mut alone, SIZE, &page(std::slice::from_ref(letter)));
+        assert!(drawn.iter().filter(|b| **b < 50).count() > 100_000, "a letter is mostly ink");
+        want.iter_mut().zip(drawn).for_each(|(w, d)| *w = (*w).min(d));
+    }
+    for (what, list) in [("one run", page(&[(10.0, run.clone())])), ("a run a letter", page(&letters))] {
+        let mut r = case_renderer(&gpu, SIZE, Way::Deferred, false, (0.0, 0.0));
+        for frame in 0..2 {
+            let start = std::time::Instant::now();
+            let got = draw_frame(&gpu, &mut r, SIZE, &list);
+            let took = start.elapsed();
+            let stats = r.last_frame_stats();
+            eprintln!("{what}, frame {frame}: {took:?} with the readback, {} resets so far, {stats:?}", r.glyph_cache.resets());
+            assert!(stats.per_pass && stats.rebuilds <= 2, "{what}: {stats:?}");
+            let diff = visibly_differing(&want, &got);
+            assert_eq!(diff, 0, "{what}, frame {frame}: {diff} bytes of the letters differ");
+        }
+        assert!(r.glyph_cache.resets() <= 24, "{what}: {} resets in two frames", r.glyph_cache.resets());
+    }
+}
+
+/// Two headings at 500px on a Retina display, sixteen letters of about 1000 px: within the frame's
+/// glyph budget, so every letter is there.
+#[cfg(target_os = "macos")]
+#[test]
+fn two_very_large_headings_lose_no_letter() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP two_very_large_headings_lose_no_letter: no GPU adapter");
+        return;
+    };
+    const SIZE: (u32, u32) = (5760, 2400);
+    let mut style = rustkit_css::ComputedStyle::new();
+    style.font_family = "Arial".to_string();
+    style.font_size = rustkit_css::Length::Px(1000.0);
+    let mut list = vec![fill(0.0, 0.0, SIZE.0 as f32, SIZE.1 as f32, c(255, 255, 255, 1.0))];
+    for (y, words) in [(50.0, "ABCDEFGH"), (1200.0, "JKLNPQRS")] {
+        let run = rustkit_layout::shape_line_run(words, &style, 1000.0, 0.0).expect("a Latin line has a run");
+        let mut text = text_sized("", 10.0, y, 1000.0, c(0, 0, 0, 1.0));
+        let DisplayCommand::Text { run: slot, ascent, .. } = &mut text else { unreachable!() };
+        (*slot, *ascent) = (Some(run.clone().into()), Some(run.ascent));
+        list.push(text);
+    }
+    let mut reference = roomy(&gpu, SIZE, 8192);
+    let want = draw_frame(&gpu, &mut reference, SIZE, &list);
+    assert_eq!(reference.glyph_cache.resets(), 0, "the reference must fit its atlas");
+    let mut r = case_renderer(&gpu, SIZE, Way::Deferred, false, (0.0, 0.0));
+    for frame in 0..2 {
+        let got = draw_frame(&gpu, &mut r, SIZE, &list);
+        let stats = r.last_frame_stats();
+        eprintln!("frame {frame}: {stats:?}");
+        assert!(stats.per_pass && !stats.glyphs_left_out, "{stats:?}");
+        assert_eq!(visibly_differing(&want, &got), 0, "frame {frame}");
+    }
+}
+
+/// One frame's glyph work has a budget: 300 different glyphs of 1000 px, as masks and in colour, a
+/// command each and all in one, write no more than it and one round of the atlases.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_frame_of_very_large_glyphs_stays_within_its_budget() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP a_frame_of_very_large_glyphs_stays_within_its_budget: no GPU adapter");
+        return;
+    };
+    let most = (256 + 2 * (4 + 16)) << 20;
+    let emoji = (0x1F300..0x1F700u32).filter(|c| !(0x1F3FB..=0x1F3FF).contains(c));
+    for (what, first) in [("masks", None), ("colour", Some(emoji))] {
+        let glyphs: String = match first {
+            None => (0x4E00..0x4E00 + 300u32).filter_map(char::from_u32).collect(),
+            Some(emoji) => emoji.filter_map(char::from_u32).take(300).collect(),
+        };
+        let mut one = vec![text_sized(&glyphs, 0.0, 0.0, 1000.0, c(0, 0, 0, 1.0))];
+        // All of them in view, one over the other.
+        let DisplayCommand::Text { advances, .. } = &mut one[0] else { unreachable!() };
+        *advances = Some(vec![1.0; 300]);
+        let each: Vec<_> = glyphs.chars().map(|g| text_sized(&g.to_string(), 0.0, 0.0, 1000.0, c(0, 0, 0, 1.0))).collect();
+        for (how, mut list) in [("a command each", each), ("one command", one)] {
+            // Ordinary text after them is drawn all the same.
+            list.push(fill(0.0, 0.0, WALL.0 as f32, WALL.1 as f32, c(255, 255, 255, 1.0)));
+            list.push(text_sized("Hamburg", 20.0, 20.0, 40.0, c(0, 0, 0, 1.0)));
+            let mut alone = case_renderer(&gpu, WALL, Way::Deferred, false, (0.0, 0.0));
+            let want = draw_frame(&gpu, &mut alone, WALL, &list[list.len() - 2..]);
+            let mut r = case_renderer(&gpu, WALL, Way::Deferred, false, (0.0, 0.0));
+            let start = std::time::Instant::now();
+            let got = draw_frame(&gpu, &mut r, WALL, &list);
+            let stats = r.last_frame_stats();
+            eprintln!("{what}, {how}: {} MB, {:?}, {stats:?}", stats.glyph_bytes >> 20, start.elapsed());
+            assert!(stats.glyph_bytes > 100 << 20, "{what}, {how}: the case must be a large one");
+            assert!(stats.glyph_bytes <= most, "{what}, {how}: {} MB", stats.glyph_bytes >> 20);
+            assert!(stats.glyphs_left_out, "{what}, {how}: {stats:?}");
+            assert_eq!(visibly_differing(&want, &got), 0, "{what}, {how}: the text after them");
+        }
+    }
+}

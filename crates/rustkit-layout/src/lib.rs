@@ -24,6 +24,10 @@ pub mod images;
 pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
+pub mod font_rule_order;
+mod font_stand_ins;
+#[cfg(target_os = "macos")]
+mod list_faces;
 pub mod margin_collapse;
 pub mod multicol;
 pub mod path_data;
@@ -33,7 +37,7 @@ mod pass_memo;
 mod retained_text;
 mod paint;
 pub use paint::{
-    background_tiles, Band, MAX_BACKGROUND_TILES, clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains,
+    background_tiles, Band, MAX_BACKGROUND_TILES, clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains, scale_command, scale_commands,
     tint_mask_commands, BackgroundRepeat, BackgroundSize, BorderRadius, CornerRadius,
     DisplayCommand, DisplayList, ImageDrawRect, ObjectFit, PathPaint, PathShape, TextDecorationStyleValue,
 };
@@ -54,7 +58,10 @@ mod block_sizing;
 #[allow(unused_imports)]
 pub(crate) use block_sizing::{auto_width_shrinks_to_fit, shrink_to_fit_content_width};
 mod inline_layout;
+mod line_edge_space;
 mod positioned;
+mod marker;
+pub use marker::{ListMarker, MarkerKind};
 mod replaced_forms;
 pub use replaced_forms::{
     key_has_no_ratio, preferred_ratio_sizes, ratio_cross_content_size, replaced_content_size,
@@ -75,7 +82,7 @@ pub use float_ctx::{FloatContext, FloatExclusion};
 #[cfg(test)]
 pub(crate) use float_ctx::rects_overlap;
 mod hit_test;
-pub use hit_test::{HitOverflowMark, HitTestAncestor, HitTestResult, ScrollerGap, StackEntry, StackGen, StackOrder, StackOrderCache};
+pub use hit_test::{inline_hit_walks, HitOverflowMark, HitTestAncestor, HitTestResult, ScrollerGap, StackEntry, StackGen, StackOrder, StackOrderCache};
 #[allow(unused_imports)]
 pub(crate) use hit_test::{apply_affine, invert_affine};
 mod text_measure;
@@ -124,6 +131,9 @@ mod flex_item_min_height_tests;
 
 #[cfg(test)]
 mod fit_content_width_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod font_list_tests;
 
 #[cfg(test)]
 mod emoji_cluster_tests;
@@ -284,13 +294,16 @@ pub struct PositionOffsets {
 /// the block's inline loop (CSS2 §9.4.2: an inline box is split across line
 /// boxes). `left` and `width` are the line box's absolute left edge and
 /// width, `line_top` its absolute top, and `pen` how far along it the inline
-/// starts. Lines after the first start at `left`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// starts. Lines after the first start at `left`, or where `floats` leave
+/// room for them.
+#[derive(Debug, Clone)]
 pub(crate) struct InlineFlow {
     pub left: f32,
     pub width: f32,
     pub line_top: f32,
     pub pen: f32,
+    /// The block's floats and its content box, when the line starts above the end of one.
+    pub floats: Option<std::sync::Arc<(FloatContext, Rect)>>,
 }
 
 
@@ -975,6 +988,17 @@ pub struct LayoutBox {
     /// box. A pseudo-element has no node of its own (`node_id` is `None`),
     /// so a paint-only animation frame finds its boxes by this.
     pub pseudo_animation_key: Option<usize>,
+    /// An inline box's own first and last collapsible space, taken from it because of what is
+    /// beside it on the line. A box the engine builds alone is given the same edges.
+    pub edge_spaces_taken: (bool, bool),
+    /// A text run that starts a line a soft wrap made: its first space is not on it. Set by the
+    /// inline loop around it just before the run is laid out.
+    pub(crate) starts_wrapped_line: bool,
+    /// css-lists-3: this list item's outside marker, painted beside its
+    /// first line, or the shape an inside marker's box draws.
+    pub list_marker: Option<Box<ListMarker>>,
+    /// The box of an inside marker, a list item's first child.
+    pub inside_marker: bool,
     /// The box is a flex or grid item: it establishes an independent
     /// formatting context whatever its own style says (css-flexbox-1 §3,
     /// css-grid-1 §6), so its auto height encloses its floats. Set by the
@@ -1061,6 +1085,10 @@ impl LayoutBox {
             scrollbar_overflows: std::cell::Cell::new((false, false)),
             scrollbar_thumb_hovered: std::cell::Cell::new(false),
             pseudo_animation_key: None,
+            edge_spaces_taken: (false, false),
+            starts_wrapped_line: false,
+            list_marker: None,
+            inside_marker: false,
             formatting_root: false,
             text_line_pitch: None,
             hit_overflow: HitOverflowMark::default(),

@@ -29,6 +29,43 @@ fn a_syntax_error_is_a_syntax_error() {
 }
 
 #[test]
+fn using_is_an_identifier_when_it_is_not_a_declaration() {
+    assert_eq!(
+        run("var using = [], x = 0; { using[x] = null; } print(using[0]);"),
+        "null\n# ok\n"
+    );
+    assert_eq!(
+        run("{\n  using\n  letv = \"x\";\n  print(typeof letv);\n  var using, letv;\n}"),
+        "string\n# ok\n"
+    );
+    assert_eq!(
+        run("var using, of = [[9], [8], [7]], result = []; for (using of of [0, 1, 2]) { result.push(using); } print(result.length, result[0]);"),
+        "1 7\n# ok\n"
+    );
+    assert_eq!(
+        run("for (using x in [1, 2, 3]) {}"),
+        "# throw SyntaxError\n"
+    );
+    assert_eq!(
+        run("for (using of = null; ; ) { break; } print(1);"),
+        "1\n# ok\n"
+    );
+}
+
+#[test]
+fn using_for_head_after_a_line_break_keeps_the_identifier() {
+    assert_eq!(
+        run("var using = 0; for (\nusing of [6]) print(using);"),
+        "6\n# ok\n"
+    );
+}
+
+#[test]
+fn using_declaration_in_a_classic_for_head_needs_an_initializer() {
+    assert_eq!(run("for (using of; ; ) break;"), "# throw SyntaxError\n");
+}
+
+#[test]
 fn object_rest_before_a_comma_is_a_syntax_error() {
     assert_eq!(run("var rest; 0, {...rest,} = {};"), "# throw SyntaxError\n");
     assert_eq!(run("var rest; for ({...rest,} in [{}]) ;"), "# throw SyntaxError\n");
@@ -368,5 +405,49 @@ fn error_prototype_stack_getter_returns_undefined_without_error_data() {
     assert_eq!(
         run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; print(String(get.call({})), String(get.call(Error.prototype)), typeof get.call(new Error('x')));"),
         "undefined undefined string\n# ok\n"
+    );
+}
+
+#[test]
+fn sloppy_arguments_callee_caller_is_the_calling_function() {
+    assert_eq!(
+        run("function test1(flag) { if (flag !== true) { test2(); } else { print('called'); } } function test2() { arguments.callee.caller(true); } test1();"),
+        "called\n# ok\n"
+    );
+    assert_eq!(
+        run("function test1(flag) { if (flag !== true) { test2(); } else { print('called'); } } function test2() { var explicit = arguments.callee.caller; explicit(true); } test1();"),
+        "called\n# ok\n"
+    );
+}
+
+#[test]
+fn function_prototype_caller_keeps_the_throw_type_error_accessor() {
+    assert_eq!(
+        run("var caller = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'); var args = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); print(caller.get === args.get, caller.set === args.set, caller.get === caller.set);"),
+        "true true true\n# ok\n"
+    );
+    assert_eq!(
+        run("function f() { print(f.caller === g); } function g() { f(); } g();"),
+        "true\n# ok\n"
+    );
+}
+
+#[test]
+fn caller_inside_a_generator_looks_no_further_than_its_frame() {
+    assert_eq!(
+        run("function g() {} function* gen() { yield g.caller; } function deep(n) { var a, b, c; return n ? deep(n - 1) : gen().next().value; } print(deep(40));"),
+        "null\n# ok\n"
+    );
+    assert_eq!(
+        run("function g() { return g.caller; } function* gen() { yield g(); } print(gen().next().value);"),
+        "null\n# ok\n"
+    );
+}
+
+#[test]
+fn sloppy_functions_share_one_caller_getter() {
+    assert_eq!(
+        run("function a() {} function b() {} print(Object.getOwnPropertyDescriptor(a, 'caller').get === Object.getOwnPropertyDescriptor(b, 'caller').get);"),
+        "true\n# ok\n"
     );
 }
