@@ -43,3 +43,11 @@ TypeError: undefined is not a function
 TypeError: Result of the Symbol.iterator method is not an object
 null{all: [1, 2, 11, 12, 21]}
 # ok
+==== sg-case 80a5dcea2f9f647e
+TypeError: Iterator value a is not an entry object
+{}
+null{h: ['h'], e: ['e'], l: ['l', 'l'], o: ['o']}
+null{1: ['a', '�', 'b'], 2: ['😀']}
+['a', 'b']
+null{a: ['a', 'a']}
+# ok

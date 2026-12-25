@@ -254,6 +254,8 @@ classes! {
     /// Slot 0 is the object iterated, `undefined` once it is finished; 1 the next index; 2 what it gives (keys 0,
     /// values 1, entries 2).
     ArrayIterator,
+    /// Slot 0 is the string, `undefined` once it is finished; 1 where its next character starts.
+    StringIterator,
 }
 
 impl Class {

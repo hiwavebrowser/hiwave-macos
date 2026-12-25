@@ -1,24 +1,17 @@
 //! What the library's errors say: V8's messages, which name a value of the program in a way of their own.
+use crate::string::text::{length, work, MAX_LENGTH};
 use crate::{absent, kept, Out};
 use sg_vm::{intrinsic, names, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
-
-/// The longest string there is, in units.
-const LONGEST: usize = 536_870_888;
 
 /// Whether a string can hold `name: message` of these lengths, or the one of them that is not empty.
 fn fits(name: usize, message: usize) -> bool {
     let between = if name == 0 || message == 0 { 0 } else { 2 };
-    name + message + between <= LONGEST
-}
-
-/// What copying so many units of a string costs, as a charge.
-fn work(units: usize) -> u32 {
-    u32::try_from(units / 64).unwrap_or(u32::MAX - 1) + 1
+    name + message + between <= MAX_LENGTH
 }
 
 /// The text of a string of the program, which may be long.
 fn text_of<S: Store>(cx: &Scope<'_, S>, string: Local) -> Result<Vec<u16>, Halt> {
-    cx.charge(work(cx.store().with_string(cx.peek(string), <[u16]>::len)))?;
+    cx.charge(work(length(cx, string)))?;
     Ok(cx.units(string))
 }
 
@@ -278,15 +271,15 @@ pub(crate) fn nearest<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Ke
 
 #[cfg(test)]
 mod tests {
-    use super::{fits, LONGEST};
+    use super::{fits, MAX_LENGTH};
 
     /// The lengths at which Chrome 148 changes from the text to `Invalid string length` or `<error>`.
     #[test]
     fn a_text_fits_up_to_the_longest_string() {
-        assert!(fits(LONGEST, 0) && fits(0, LONGEST));
-        assert!(!fits(LONGEST + 1, 0) && !fits(0, LONGEST + 1));
-        assert!(fits(LONGEST - 3, 1) && fits(1, LONGEST - 3));
-        assert!(!fits(LONGEST - 2, 1) && !fits(1, LONGEST - 2));
-        assert!(!fits(LONGEST - 1, 1));
+        assert!(fits(MAX_LENGTH, 0) && fits(0, MAX_LENGTH));
+        assert!(!fits(MAX_LENGTH + 1, 0) && !fits(0, MAX_LENGTH + 1));
+        assert!(fits(MAX_LENGTH - 3, 1) && fits(1, MAX_LENGTH - 3));
+        assert!(!fits(MAX_LENGTH - 2, 1) && !fits(1, MAX_LENGTH - 2));
+        assert!(!fits(MAX_LENGTH - 1, 1));
     }
 }
