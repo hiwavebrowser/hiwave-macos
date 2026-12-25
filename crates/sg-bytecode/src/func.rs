@@ -55,6 +55,9 @@ pub struct Flags {
     /// The last parameter is a rest parameter: the frame starts with an array of the arguments from its position
     /// on in its register.
     pub rest: bool,
+    /// The value of a key that is a number, and without a name. It may have been written `5: ..`, which names it, or
+    /// `[5]: ..`, which does not.
+    pub number_key: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses

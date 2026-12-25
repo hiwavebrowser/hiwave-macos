@@ -2,7 +2,7 @@
 use sg_bytecode::{compile, CompileError};
 use sg_engine_api::{End, Outcome};
 use sg_vm::model::Model;
-use sg_vm::{Halt, Vm};
+use sg_vm::{intrinsic, Attrs, Halt, NativeFn, Vm};
 
 /// Runs on a script thread (`rustkit_js::spawn_script_thread`), whose stack the parser counts on. It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
 pub struct SgEngine {
@@ -29,6 +29,13 @@ impl SgEngine {
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
         SgEngine { vm }
+    }
+
+    /// Gives programs `function` as a global.
+    pub fn add_function(&mut self, name: &str, length: u32, function: NativeFn<Model>) {
+        let cx = self.vm.scope();
+        let add = || cx.define(cx.at(intrinsic::GLOBAL), cx.key(name)?, cx.function(name, length, function)?, Attrs::HIDDEN);
+        assert!(add().is_ok(), "there is room before a program runs");
     }
 
     /// As `Engine::run`, or what the program needs that is not built yet.
