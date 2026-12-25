@@ -216,7 +216,7 @@ fn refused_assignment<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, leng
         let read_only = |key: Key| -> Result<Halt, Halt> {
             let mut before: Vec<u16> = of_length.encode_utf16().chain("Cannot assign to read only property '".encode_utf16()).collect();
             before.extend(key_text(cx, key)?);
-            before.extend("' of object '".encode_utf16());
+            before.extend(format!("' of {} '", cx.type_of(object)).encode_utf16());
             Ok(complain_after(cx, &before, object, "'"))
         };
         let holder = register(cx, object)?;
