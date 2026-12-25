@@ -110,6 +110,11 @@ pub(crate) fn wrong_receiver<S: Store>(cx: &Scope<'_, S>, this: Local, method: &
     complain(cx, &format!("Method {method} called on incompatible receiver "), this, "")
 }
 
+/// The error for a value that has no iterator, where a function of the library needs one.
+pub(crate) fn not_iterable<S: Store>(cx: &Scope<'_, S>, value: Local) -> Halt {
+    wrong_value(cx, value, " is not iterable (cannot read property Symbol(Symbol.iterator))")
+}
+
 /// An iterable as a function of the library goes through it: the iterator, and its `next` as it was at the start.
 /// Open it, take [`Iteration::step`] until that gives `None`, and hand what goes wrong with a value meanwhile to
 /// [`Iteration::close`]. An error from the iterator itself (opening it, or a step) is thrown as it is: an iterator
@@ -125,8 +130,14 @@ impl<'s> Iteration<'s> {
     pub(crate) fn open<S: Store>(cx: &'s Scope<'_, S>, value: Local) -> Result<Self, Halt> {
         let method = if cx.is_nullish(value) { cx.undefined() } else { cx.get(value, Key::ITERATOR)? };
         if !cx.is_callable(method) {
-            return Err(wrong_value(cx, value, " is not iterable (cannot read property Symbol(Symbol.iterator))"));
+            return Err(not_iterable(cx, value));
         }
+        Self::open_with(cx, value, method)
+    }
+
+    /// `GetIteratorFromMethod`: as [`Iteration::open`], for a caller that has read the value's `Symbol.iterator`
+    /// itself and found a function there.
+    pub(crate) fn open_with<S: Store>(cx: &'s Scope<'_, S>, value: Local, method: Local) -> Result<Self, Halt> {
         let iterator = cx.call(method, value, &[])?;
         if !cx.is_object(iterator) {
             return Err(cx.type_error("Result of the Symbol.iterator method is not an object"));

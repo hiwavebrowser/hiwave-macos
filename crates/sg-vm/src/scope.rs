@@ -410,6 +410,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.assign(self.cell(object)?, key, self.cell(value)?, true)
     }
 
+    /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
+    pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
+        self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
+    }
+
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
     /// builds: nothing is checked.
     pub fn define(&self, object: Local, key: Key, value: Local, attrs: Attrs) -> R<()> {

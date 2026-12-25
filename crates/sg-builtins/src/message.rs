@@ -1,15 +1,34 @@
 //! What the library's errors say: V8's messages, which name a value of the program in a way of their own.
 use crate::{absent, kept, Out};
-use sg_vm::{intrinsic, names, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
+use sg_vm::{intrinsic, names, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 
-/// Throws a `TypeError`. Without a message it is one whose `message` this engine cannot tell: the program goes on,
-/// and stops if it reads it.
-pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, message: Option<&[u16]>) -> Halt {
+/// The longest string there is, in units.
+const LONGEST: usize = 536_870_888;
+
+/// What copying so many units of a string costs, as a charge.
+fn work(units: usize) -> u32 {
+    u32::try_from(units / 64).unwrap_or(u32::MAX - 1) + 1
+}
+
+/// The text of a string of the program, which may be long.
+fn text_of<S: Store>(cx: &Scope<'_, S>, string: Local) -> Result<Vec<u16>, Halt> {
+    cx.charge(work(cx.store().with_string(cx.peek(string), <[u16]>::len)))?;
+    Ok(cx.units(string))
+}
+
+/// Throws an error of `kind`. Without a message it is one whose `message` this engine cannot tell: the program goes
+/// on, and stops if it reads it. A message longer than a string can be is `<error>`, as in V8.
+pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Option<&[u16]>) -> Halt {
     let scope = cx.child();
     let made = (|| {
-        let error = scope.error_object(scope.at(intrinsic::ERROR_PROTO + 1))?;
+        let proto = ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
+        let error = scope.error_object(scope.at(intrinsic::ERROR_PROTO + proto))?;
         match message {
-            Some(units) => scope.define(error, names::MESSAGE, scope.string_units(units)?, Attrs::HIDDEN)?,
+            Some(units) if units.len() > LONGEST => scope.define(error, names::MESSAGE, scope.string("<error>")?, Attrs::HIDDEN)?,
+            Some(units) => {
+                scope.charge(work(units.len()))?;
+                scope.define(error, names::MESSAGE, scope.string_units(units)?, Attrs::HIDDEN)?;
+            }
             None => absent(&scope, error, &["message"])?,
         }
         Ok(error)
@@ -20,22 +39,48 @@ pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, message: Option<&[u16]>) -> Ha
     }
 }
 
+/// A part of a message: text, what the program wrote, or a value to be named as [`shown`] does.
+pub(crate) enum Part<'a, 's> {
+    Text(&'a str),
+    Units(&'a [u16]),
+    Value(Local<'s>),
+}
+
+/// Throws an error of `kind` whose message is these parts in a row.
+pub(crate) fn tell<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, parts: &[Part]) -> Halt {
+    let mut text = Vec::new();
+    for part in parts {
+        match part {
+            Part::Text(s) => text.extend(s.encode_utf16()),
+            Part::Units(units) => text.extend_from_slice(units),
+            Part::Value(value) => match shown(cx, *value) {
+                Ok(Some(units)) => text.extend(units),
+                Ok(None) => return refuse(cx, kind, None),
+                Err(halt) => return halt,
+            },
+        }
+    }
+    refuse(cx, kind, Some(&text))
+}
+
 /// Throws a `TypeError` that names `value` between `before` and `after`.
 pub(crate) fn complain<S: Store>(cx: &Scope<'_, S>, before: &str, value: Local, after: &str) -> Halt {
-    complain_after(cx, before.encode_utf16().collect(), value, after)
+    tell(cx, ErrorKind::Type, &[Part::Text(before), Part::Value(value), Part::Text(after)])
 }
 
 /// As [`complain`], after text that may hold what the program wrote.
-pub(crate) fn complain_after<S: Store>(cx: &Scope<'_, S>, before: Vec<u16>, value: Local, after: &str) -> Halt {
-    match shown(cx, value) {
-        Ok(Some(units)) => {
-            let mut text = before;
-            text.extend(units);
-            text.extend(after.encode_utf16());
-            refuse(cx, Some(&text))
-        }
-        Ok(None) => refuse(cx, None),
-        Err(halt) => halt,
+pub(crate) fn complain_after<S: Store>(cx: &Scope<'_, S>, before: &[u16], value: Local, after: &str) -> Halt {
+    tell(cx, ErrorKind::Type, &[Part::Units(before), Part::Value(value), Part::Text(after)])
+}
+
+/// `Symbol(description)`, or the text of any other key.
+pub(crate) fn key_text<S: Store>(cx: &Scope<'_, S>, key: Key) -> Result<Vec<u16>, Halt> {
+    let scope = cx.child();
+    let value = scope.key_value(key)?;
+    if matches!(key, Key::Symbol(_)) {
+        symbol_text(&scope, value)
+    } else {
+        text_of(&scope, value)
     }
 }
 
@@ -45,7 +90,7 @@ fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, H
     let description = scope.symbol_description(symbol)?;
     let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
     if !scope.is_undefined(description) {
-        let units = scope.units(description);
+        let units = text_of(&scope, description)?;
         if units.len() > 128 {
             text.extend(&units[..56]);
             text.extend("...<omitted>...".encode_utf16());
@@ -65,6 +110,9 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
     let scope = cx.child();
     if scope.kind(value) == Kind::Symbol {
         return symbol_text(&scope, value).map(Some);
+    }
+    if scope.is_string(value) {
+        return text_of(&scope, value).map(Some);
     }
     if !scope.is_object(value) {
         return scope.to_units(value).map(Some);
@@ -97,7 +145,7 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
         }
     }
     let tag = plain(&scope, value, Key::TO_STRING_TAG)?;
-    let tag = if scope.is_string(tag) { scope.units(tag) } else { units(class_name(scope.class(value)).to_owned()) };
+    let tag = if scope.is_string(tag) { text_of(&scope, tag)? } else { units(class_name(scope.class(value)).to_owned()) };
     let mut text = units("[object ".to_owned());
     text.extend(tag);
     text.push(u16::from(b']'));
@@ -131,7 +179,10 @@ fn plain<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key) -> Out<'s>
 fn plain_text<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
     let value = plain(&scope, object, key)?;
-    Ok(if scope.is_string(value) { scope.units(value) } else { Vec::new() })
+    if !scope.is_string(value) {
+        return Ok(Vec::new());
+    }
+    text_of(&scope, value)
 }
 
 /// Throws the `TypeError` for a value that something else was expected of, as V8 words it where a built-in function
@@ -139,30 +190,32 @@ fn plain_text<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<Ve
 /// gives the first 100 units.
 pub(crate) fn wrong_value<S: Store>(cx: &Scope<'_, S>, value: Local, what: &str) -> Halt {
     let mut text: Vec<u16> = cx.type_of(value).encode_utf16().collect();
-    let quote = match cx.kind(value) {
-        Kind::String => Some("\""),
-        Kind::Null | Kind::Bool | Kind::Int32 | Kind::Double => Some(""),
-        _ => None,
-    };
-    if let Some(quote) = quote {
-        text.push(u16::from(b' '));
-        text.extend(quote.encode_utf16());
-        match cx.to_units(value) {
-            Ok(units) if units.len() > 100 && cx.is_string(value) => {
-                text.extend(&units[..100]);
-                text.extend("<...>".encode_utf16());
-            }
-            Ok(units) => text.extend(units),
-            Err(halt) => return halt,
+    match cx.kind(value) {
+        Kind::String => {
+            text.extend(" \"".encode_utf16());
+            cx.store().with_string(cx.peek(value), |units| {
+                text.extend(&units[..units.len().min(100)]);
+                if units.len() > 100 {
+                    text.extend("<...>".encode_utf16());
+                }
+            });
+            text.push(u16::from(b'"'));
         }
-        text.extend(quote.encode_utf16());
+        Kind::Null | Kind::Bool | Kind::Int32 | Kind::Double => {
+            text.push(u16::from(b' '));
+            match cx.to_units(value) {
+                Ok(units) => text.extend(units),
+                Err(halt) => return halt,
+            }
+        }
+        _ => {}
     }
     text.extend(what.encode_utf16());
-    refuse(cx, Some(&text))
+    refuse(cx, ErrorKind::Type, Some(&text))
 }
 
 /// `name: message`, or the one of them that is not empty.
-fn joined(name: Vec<u16>, message: Vec<u16>) -> Vec<u16> {
+pub(crate) fn joined(name: Vec<u16>, message: Vec<u16>) -> Vec<u16> {
     if name.is_empty() {
         message
     } else if message.is_empty() {
@@ -184,7 +237,7 @@ pub(crate) fn register<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local) -> Out
 
 /// Leaves in the register `at` the object with a property `key`: the one that is there, or the first it inherits
 /// from. The property's attributes, or `None` when there is no such object. No code of the program runs.
-fn nearest_in<S: Store>(cx: &Scope<'_, S>, at: Local, key: Key) -> Result<Option<Attrs>, Halt> {
+pub(crate) fn nearest_in<S: Store>(cx: &Scope<'_, S>, at: Local, key: Key) -> Result<Option<Attrs>, Halt> {
     loop {
         let each = cx.child();
         each.charge(1)?;
