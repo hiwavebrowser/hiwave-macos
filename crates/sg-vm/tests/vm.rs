@@ -206,6 +206,48 @@ fn a_symbols_number_and_description_outlive_every_collection() {
     assert_eq!(store.symbol_key(r[6].get()), Key::Symbol(3));
 }
 
+/// What `Store::with_elements` promises, of the store here: a value in the row is a plain element's, and any other
+/// element is a hole there or past its end.
+#[test]
+fn a_lent_row_has_the_plain_elements_and_holes_for_the_rest() {
+    use sg_vm::{Attrs, Class, Key};
+    let store = Model::new(64, 0);
+    store.set_top(8);
+    let r = store.registers();
+    r[0].set(Value::null());
+    r[1].set(Value::int32(5));
+    let make = |class: Class, indices: &[u32]| {
+        r[2].set(store.new_object(&r[0], class, 0).unwrap());
+        for &i in indices {
+            store.define_data(&r[2], Key::Index(i), Attrs::DATA, &r[1]).unwrap();
+        }
+        r[2].get()
+    };
+    let row = |object: Value| store.with_elements(object, <[Value]>::to_vec);
+    let (five, hole) = (Value::int32(5), Value::hole());
+    assert_eq!(row(make(Class::Array, &[0, 1])), None, "not before it is switched on");
+    store.lend_elements(true);
+    assert_eq!(row(make(Class::Array, &[])), Some(vec![]));
+    assert_eq!(row(make(Class::Ordinary, &[0, 1])), Some(vec![five, five]));
+    let a = make(Class::Array, &[0, 1, 2]);
+    store.remove(a, Key::Index(1));
+    store.set_length(a, 9);
+    assert_eq!(row(a), Some(vec![five, hole, five]), "a hole, and a length past the row");
+    // An index that is not in the row.
+    assert_eq!(row(make(Class::Array, &[0, 50])), Some(vec![five]));
+    for attrs in [Attrs::NONE, Attrs::ENUMERABLE, Attrs::HIDDEN] {
+        let a = make(Class::Array, &[0, 1, 2]);
+        store.define_data(&r[2], Key::Index(1), attrs, &r[1]).unwrap();
+        assert_eq!(row(a), Some(vec![five, hole, five]), "{attrs:?}");
+    }
+    let a = make(Class::Array, &[0, 1, 2]);
+    store.define_accessor(&r[2], Key::Index(0), Attrs::ACCESSOR.with(Attrs::ENUMERABLE), &r[0], &r[0]).unwrap();
+    assert_eq!(row(a), Some(vec![hole, five, five]));
+    // Those that answer for an index themselves.
+    assert_eq!(row(make(Class::String, &[])), None);
+    assert_eq!(row(make(Class::Arguments, &[0])), None);
+}
+
 /// A store keeps an object's class as its number and answers through `Class::from_u8`: every class is at its own
 /// number in `Class::ALL`, and the number after the last is none.
 #[test]
@@ -323,4 +365,20 @@ fn an_element_is_put_in_one_step_only_where_nothing_else_can_happen() {
             assert_eq!(state(), after, "{name}");
         }
     }
+}
+
+/// The longest string is `MAX_STRING_LENGTH` units: that many fit, one more does not, and neither does a length too
+/// long to count. The program that reaches the limit through the engine needs gigabytes; this is the same question.
+#[test]
+fn a_string_fits_up_to_the_longest_and_no_further() {
+    use sg_vm::{string_fits, MAX_STRING_LENGTH};
+    assert_eq!(MAX_STRING_LENGTH, 536_870_888);
+    assert!(string_fits(Some(0)));
+    assert!(string_fits(Some(MAX_STRING_LENGTH - 1)));
+    assert!(string_fits(Some(MAX_STRING_LENGTH)));
+    assert!(!string_fits(Some(MAX_STRING_LENGTH + 1)));
+    assert!(!string_fits((1usize << 28).checked_add(1 << 28)));
+    assert!(string_fits((1usize << 28).checked_add((1 << 28) - 24)));
+    assert!(!string_fits(usize::MAX.checked_add(1)));
+    assert!(!string_fits(None));
 }

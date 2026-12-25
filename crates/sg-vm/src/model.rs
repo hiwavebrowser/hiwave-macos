@@ -52,6 +52,7 @@ impl Word for Value {
             0xFFF5 => Kind::Hole,
             0xFFFA => Kind::String,
             0xFFFB => Kind::Symbol,
+            0xFFFC => Kind::BigInt,
             0xFFFD => Kind::Object,
             _ => Kind::Double,
         }
@@ -88,6 +89,7 @@ enum Code {
 enum SameKey {
     Text(Rc<[u16]>),
     Symbol(u32),
+    BigInt(bool, Rc<[u64]>),
     /// An object, by its `identity`.
     Object(u64),
     /// Any other value, by the bits of its one form.
@@ -141,6 +143,7 @@ impl Obj {
 
 enum Object {
     String(Rc<[u16]>),
+    BigInt { negative: bool, limbs: Rc<[u64]> },
     /// Its place in `Heap::symbols`, and the string it was made with or `undefined`.
     Symbol { number: u32, description: Value },
     Env { outer: Value, slots: Box<[Value]> },
@@ -187,10 +190,13 @@ pub struct Model {
     /// Objects made so far: the next one's `identity`.
     made: Cell<u64>,
     table_most: u32,
-    /// How many closures of `with_string` are running: none may allocate, though here it would do no harm.
+    /// How many closures of `with_string` and `with_bigint` are running: none may allocate, though here it would do no harm.
     lent: Cell<u32>,
     /// Whether `put_element` ever does it.
     puts_elements: Cell<bool>,
+    /// Whether `with_elements` answers.
+    lends_elements: Cell<bool>,
+    lookups: Cell<u64>,
 }
 
 impl Model {
@@ -206,6 +212,8 @@ impl Model {
             table_most: Room::MOST,
             lent: Cell::new(0),
             puts_elements: Cell::new(false),
+            lends_elements: Cell::new(false),
+            lookups: Cell::new(0),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = model.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -236,6 +244,16 @@ impl Model {
         self.heap.borrow().objects.len()
     }
 
+    /// Whether the store lends the rows of elements, or leaves every caller the general way. It does not to begin with.
+    pub fn lend_elements(&self, lends: bool) {
+        self.lends_elements.set(lends);
+    }
+
+    /// How many times an object was asked for a property of its own.
+    pub fn lookups(&self) -> u64 {
+        self.lookups.get()
+    }
+
     fn collect(&self) {
         let mut heap = self.heap.borrow_mut();
         let heap = &mut *heap;
@@ -247,7 +265,7 @@ impl Model {
         let mut new: Vec<Object> = Vec::new();
         let base = heap.base;
         let mut forward = |v: Value, new: &mut Vec<Object>| {
-            if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::Object) {
+            if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::BigInt | Kind::Object) {
                 return v;
             }
             let i = index(v, old_base, old.len());
@@ -293,7 +311,7 @@ impl Model {
                     }
                 }
                 Object::Symbol { description, .. } => *description = forward(*description, &mut new),
-                Object::String(_) | Object::Moved => {}
+                Object::String(_) | Object::BigInt { .. } | Object::Moved => {}
             }
             new[scanned] = object;
             scanned += 1;
@@ -304,7 +322,7 @@ impl Model {
 
     /// Makes room, collecting if it is time to. `make` runs after that, so it reads its cells' new values.
     fn alloc(&self, tag: u64, make: impl FnOnce(&Heap) -> Object) -> Result<Value, OutOfMemory> {
-        debug_assert_eq!(self.lent.get(), 0, "an allocation while a string is lent");
+        debug_assert_eq!(self.lent.get(), 0, "an allocation while a string or a bigint is lent");
         let due = {
             let mut heap = self.heap.borrow_mut();
             heap.allocations += 1;
@@ -325,7 +343,7 @@ impl Model {
 
     /// For a method that may allocate in another store: whoever keeps a value across it without a root is found here.
     fn collect_if_stressed(&self) {
-        debug_assert_eq!(self.lent.get(), 0, "an allocation while a string is lent");
+        debug_assert_eq!(self.lent.get(), 0, "an allocation while a string or a bigint is lent");
         if self.stress > 0 {
             self.collect();
         }
@@ -397,8 +415,10 @@ impl Heap {
                 _ => panic!("not a symbol"),
             },
             Kind::Object => SameKey::Object(self.obj(key).identity),
-            // Not by value, which is what the store has to do before `Scope::table_key` lets a bigint through.
-            Kind::BigInt => SameKey::Bits(key.bits()),
+            Kind::BigInt => match self.object(key) {
+                Object::BigInt { negative, limbs } => SameKey::BigInt(*negative, limbs.clone()),
+                _ => panic!("not a bigint"),
+            },
             Kind::Double | Kind::Int32 | Kind::Undefined | Kind::Null | Kind::Bool | Kind::Hole => SameKey::Bits(as_key(key).bits()),
         }
     }
@@ -510,10 +530,12 @@ fn as_key(key: Value) -> Value {
 
 const STRING: u64 = 0xFFFA;
 const SYMBOL: u64 = 0xFFFB;
+const BIGINT: u64 = 0xFFFC;
 const OBJECT: u64 = 0xFFFD;
 
 impl Store for Model {
     type V = Value;
+    const TABLES: bool = true;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.registers
@@ -541,6 +563,29 @@ impl Store for Model {
         let result = f(&units);
         self.lent.set(self.lent.get() - 1);
         result
+    }
+
+    fn new_bigint(&self, negative: bool, limbs: &[u64]) -> Result<Value, OutOfMemory> {
+        debug_assert!(limbs.last() != Some(&0) && !(negative && limbs.is_empty()), "not in the one form a bigint has");
+        self.alloc(BIGINT, |_| Object::BigInt { negative, limbs: limbs.into() })
+    }
+
+    fn with_bigint<R>(&self, bigint: Value, f: impl FnOnce(bool, &[u64]) -> R) -> R {
+        let (negative, limbs) = match self.heap.borrow().object(bigint) {
+            Object::BigInt { negative, limbs } => (*negative, limbs.clone()),
+            _ => panic!("not a bigint"),
+        };
+        self.lent.set(self.lent.get() + 1);
+        let result = f(negative, &limbs);
+        self.lent.set(self.lent.get() - 1);
+        result
+    }
+
+    fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory> {
+        let v = self.new_bigint(negative, limbs)?;
+        let mut heap = self.heap.borrow_mut();
+        heap.atoms.push(v);
+        Ok(heap.atoms.len() as u32 - 1)
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
@@ -675,6 +720,7 @@ impl Store for Model {
     }
 
     fn own(&self, object: Value, key: Key) -> Option<Own<Value>> {
+        self.lookups.set(self.lookups.get() + 1);
         let heap = self.heap.borrow();
         let o = heap.obj(object);
         if let Some(g) = heap.global_of(o, key) {
@@ -804,6 +850,22 @@ impl Store for Model {
 
     fn freeze_length(&self, array: Value) {
         self.heap.borrow_mut().obj_mut(array).length_writable = false;
+    }
+
+    /// The heap stays borrowed while the row is lent, so a closure that changes anything panics.
+    fn with_elements<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> {
+        if !self.lends_elements.get() {
+            return None;
+        }
+        let heap = self.heap.borrow();
+        let o = heap.obj(object);
+        if o.answers_for_indices() {
+            return None;
+        }
+        self.lent.set(self.lent.get() + 1);
+        let result = f(&o.elements);
+        self.lent.set(self.lent.get() - 1);
+        Some(result)
     }
 
     fn table_len(&self, table: Value) -> u32 {

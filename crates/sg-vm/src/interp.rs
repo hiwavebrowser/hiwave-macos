@@ -5,8 +5,9 @@
 //!
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
-use crate::convert::{number_to_string, string_to_number, to_int32};
+use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Host};
+use crate::numeric::{Operands, Operator};
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
@@ -187,6 +188,8 @@ pub struct Vm<S: Store> {
     interrupt: Option<(Arc<AtomicU64>, u64)>,
     /// What native code may spend before it looks at the interrupt word.
     pub(crate) fuel: Cell<u32>,
+    /// Where `+` puts two texts together: empty between two uses, and never held across a call.
+    pub(crate) joined: Cell<Vec<u16>>,
     /// Open scopes; only the innermost may root.
     pub(crate) scopes: Cell<u32>,
     /// How many private names classes have been given.
@@ -214,6 +217,7 @@ impl<S: Store> Vm<S> {
             functions: Functions::new(),
             interrupt: None,
             fuel: Cell::new(FUEL),
+            joined: Cell::default(),
             scopes: Cell::new(0),
             private_names: Cell::new(0),
             stack: Cell::new(0),
@@ -321,6 +325,7 @@ impl<S: Store> Vm<S> {
                     let atom = self.store.intern(s)?;
                     Loadable { atom, key: Key::of_units(s, |_| Ok(atom))?, global: u32::MAX }
                 }
+                Const::BigInt(limbs) => Loadable { atom: self.store.keep_bigint(false, limbs)?, key: Key::Index(0), global: u32::MAX },
                 Const::Double(_) => Loadable { atom: 0, key: Key::Index(0), global: u32::MAX },
             });
         }
@@ -776,9 +781,6 @@ impl<S: Store> Vm<S> {
                 let n = store.length(get!(o));
                 ok!(store.define_data(&r[usize::from(o)], Key::Index(n), Attrs::DATA, &r[usize::from(a)]));
             }
-            Op::Spread { o, a } => ok!(self.spread(&r[usize::from(o)], &r[usize::from(a)])),
-            Op::CopyProps { o, a } => ok!(self.copy_properties(&r[usize::from(o)], &r[usize::from(a)])),
-            Op::CallList { d, f, this, list } => set!(d, ok!(self.call_list(&r[usize::from(f)], &r[usize::from(this)], &r[usize::from(list)]))),
             Op::PushHole { o } => {
                 let array = get!(o);
                 store.set_length(array, store.length(array) + 1);
@@ -807,8 +809,6 @@ impl<S: Store> Vm<S> {
                 let v = get!(a);
                 set!(d, if v.is_object() { ok!(self.to_primitive(&r[usize::from(a)], Hint::String)) } else { v });
             }
-            Op::GetIterator { d, n, a } => ok!(self.get_iterator(&r[usize::from(a)], &r[usize::from(d)], &r[usize::from(n)])),
-            Op::IteratorClose { i, quiet } => ok!(self.iterator_close(&r[usize::from(i)], quiet != 0)),
             Op::ForInStart { d, a } => set!(d, ok!(self.for_in_start(&r[usize::from(a)]))),
             Op::MapArgument { a, env, index, slot } => {
                 let key = Key::Index(u32::from(index));
@@ -830,7 +830,7 @@ impl<S: Store> Vm<S> {
                     return Err(self.error(ErrorKind::Type, message));
                 }
             }
-            _ => unreachable!("an instruction the loop runs itself"),
+            _ => return self.iteration_op(op, r),
         }
         Ok(())
     }
@@ -933,7 +933,7 @@ impl<S: Store> Vm<S> {
                 }
                 // Arithmetic: `$int` answers for two int32s when it can, `$double` for two doubles.
                 macro_rules! arith {
-                    ($d:expr, $a:expr, $b:expr, $fb:expr, $int:expr, $double:expr) => {{
+                    ($op:ident, $d:expr, $a:expr, $b:expr, $fb:expr, $int:expr, $double:expr) => {{
                         let (a, b): (S::V, S::V) = ($a, $b);
                         let int = match (a.as_int32(), b.as_int32()) {
                             (Some(x), Some(y)) => $int(x, y),
@@ -948,26 +948,31 @@ impl<S: Store> Vm<S> {
                             } else if let (Some(x), Some(y)) = (as_number(a), as_number(b)) {
                                 set!($d, S::V::number($double(x, y)));
                             } else {
-                                let (x, y) = ok!(self.numbers(a, b));
-                                set!($d, S::V::number($double(x, y)));
+                                match ok!(self.operands(Operator::$op, a, b)) {
+                                    Operands::Numbers(x, y) => set!($d, S::V::number($double(x, y))),
+                                    Operands::Done(v) => set!($d, v),
+                                }
                             }
                         }
                     }};
                 }
                 macro_rules! bits {
-                    ($d:expr, $a:expr, $b:expr, $fb:expr, $f:expr) => {{
+                    ($op:ident, $d:expr, $a:expr, $b:expr, $fb:expr, $f:expr) => {{
                         let (a, b) = (get!($a), get!($b));
-                        let (x, y) = if let (Some(x), Some(y)) = (a.as_int32(), b.as_int32()) {
-                            (x, y)
+                        let v = if let (Some(x), Some(y)) = (a.as_int32(), b.as_int32()) {
+                            $f(x, y)
                         } else {
                             see!($fb, seen(a, b));
-                            let (x, y) = match (as_number(a), as_number(b)) {
-                                (Some(x), Some(y)) => (x, y),
-                                _ => ok!(self.numbers(a, b)),
+                            let operands = match (as_number(a), as_number(b)) {
+                                (Some(x), Some(y)) => Operands::Numbers(x, y),
+                                _ => ok!(self.operands(Operator::$op, a, b)),
                             };
-                            (to_int32(x), to_int32(y))
+                            match operands {
+                                Operands::Numbers(x, y) => $f(to_int32(x), to_int32(y)),
+                                Operands::Done(v) => v,
+                            }
                         };
-                        set!($d, $f(x, y));
+                        set!($d, v);
                     }};
                 }
                 macro_rules! compare {
@@ -1007,7 +1012,7 @@ impl<S: Store> Vm<S> {
                         d,
                         match at.f.consts[usize::from(k)] {
                             Const::Double(n) => S::V::from_f64(n),
-                            Const::Str(_) => store.atom(at.consts[usize::from(k)].atom),
+                            Const::Str(_) | Const::BigInt(_) => store.atom(at.consts[usize::from(k)].atom),
                         }
                     ),
                     Op::LoadImm { d, v } => set!(
@@ -1030,7 +1035,7 @@ impl<S: Store> Vm<S> {
                             see!(fb, if x.is_object() || y.is_object() { Seen::OTHER } else { Seen::STRING });
                             set!(d, ok!(self.add_values(x, y)));
                         } else {
-                            arith!(d, x, y, fb, i32::checked_add, |x: f64, y: f64| x + y);
+                            arith!(Add, d, x, y, fb, i32::checked_add, |x: f64, y: f64| x + y);
                         }
                     }
                     Op::AddInt { d, a, i, fb } => {
@@ -1039,47 +1044,59 @@ impl<S: Store> Vm<S> {
                             see!(fb, if x.is_object() { Seen::OTHER } else { Seen::STRING });
                             set!(d, ok!(self.add_values(x, S::V::int32(i.into()))));
                         } else {
-                            arith!(d, x, S::V::int32(i.into()), fb, i32::checked_add, |x: f64, y: f64| x + y);
+                            arith!(Add, d, x, S::V::int32(i.into()), fb, i32::checked_add, |x: f64, y: f64| x + y);
                         }
                     }
-                    Op::Sub { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, i32::checked_sub, |x: f64, y: f64| x - y),
-                    Op::SubInt { d, a, i, fb } => arith!(d, get!(a), S::V::int32(i.into()), fb, i32::checked_sub, |x: f64, y: f64| x - y),
-                    Op::Inc { d, a, fb } => arith!(d, get!(a), S::V::int32(1), fb, i32::checked_add, |x: f64, y: f64| x + y),
-                    Op::Dec { d, a, fb } => arith!(d, get!(a), S::V::int32(1), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::Sub { d, a, b, fb } => arith!(Sub, d, get!(a), get!(b), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::SubInt { d, a, i, fb } => arith!(Sub, d, get!(a), S::V::int32(i.into()), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::Inc { d, a, fb } => arith!(Inc, d, get!(a), S::V::int32(1), fb, i32::checked_add, |x: f64, y: f64| x + y),
+                    Op::Dec { d, a, fb } => arith!(Dec, d, get!(a), S::V::int32(1), fb, i32::checked_sub, |x: f64, y: f64| x - y),
                     // A zero may be `-0`, which is a double.
-                    Op::Mul { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, |x: i32, y: i32| x.checked_mul(y).filter(|p| *p != 0), |x: f64, y: f64| x * y),
+                    Op::Mul { d, a, b, fb } => arith!(Mul, d, get!(a), get!(b), fb, |x: i32, y: i32| x.checked_mul(y).filter(|p| *p != 0), |x: f64, y: f64| x * y),
                     Op::Div { d, a, b, fb } => {
                         let exact = |x: i32, y: i32| (y != 0 && x != 0).then(|| x.checked_div(y)).flatten().filter(|q| q.wrapping_mul(y) == x);
-                        arith!(d, get!(a), get!(b), fb, exact, |x: f64, y: f64| x / y)
+                        arith!(Div, d, get!(a), get!(b), fb, exact, |x: f64, y: f64| x / y)
                     }
                     Op::Mod { d, a, b, fb } => {
                         let int = |x: i32, y: i32| (x >= 0 && y > 0).then(|| x % y);
-                        arith!(d, get!(a), get!(b), fb, int, |x: f64, y: f64| x % y)
+                        arith!(Mod, d, get!(a), get!(b), fb, int, |x: f64, y: f64| x % y)
                     }
-                    Op::Exp { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, |_: i32, _: i32| None, power),
-                    Op::BitAnd { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x & y)),
-                    Op::BitOr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x | y)),
-                    Op::BitXor { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x ^ y)),
-                    Op::Shl { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shl(y as u32))),
-                    Op::Shr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shr(y as u32))),
-                    Op::Ushr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::number((x as u32).wrapping_shr(y as u32).into())),
-                    Op::BitNot { d, a, fb } => bits!(d, a, a, fb, |x: i32, _: i32| S::V::int32(!x)),
+                    Op::Exp { d, a, b, fb } => arith!(Exp, d, get!(a), get!(b), fb, |_: i32, _: i32| None, power),
+                    Op::BitAnd { d, a, b, fb } => bits!(BitAnd, d, a, b, fb, |x: i32, y: i32| S::V::int32(x & y)),
+                    Op::BitOr { d, a, b, fb } => bits!(BitOr, d, a, b, fb, |x: i32, y: i32| S::V::int32(x | y)),
+                    Op::BitXor { d, a, b, fb } => bits!(BitXor, d, a, b, fb, |x: i32, y: i32| S::V::int32(x ^ y)),
+                    Op::Shl { d, a, b, fb } => bits!(Shl, d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shl(y as u32))),
+                    Op::Shr { d, a, b, fb } => bits!(Shr, d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shr(y as u32))),
+                    Op::Ushr { d, a, b, fb } => bits!(Ushr, d, a, b, fb, |x: i32, y: i32| S::V::number((x as u32).wrapping_shr(y as u32).into())),
+                    Op::BitNot { d, a, fb } => {
+                        // Not through `bits!`, which would turn the one operand into a number twice.
+                        let a = get!(a);
+                        let v = if let Some(x) = a.as_int32() { S::V::int32(!x) } else {
+                            see!(fb, seen(a, a));
+                            if let Some(x) = a.as_f64() { S::V::int32(!to_int32(x)) } else { ok!(self.unary(Operator::BitNot, a)) }
+                        };
+                        set!(d, v);
+                    }
                     Op::Neg { d, a, fb } => {
                         let a = get!(a);
                         if let Some(i) = a.as_int32().filter(|i| *i != 0).and_then(i32::checked_neg) {
                             set!(d, S::V::int32(i));
                         } else {
                             see!(fb, seen(a, a));
-                            let x = match as_number(a) {
-                                Some(x) => x,
-                                None => ok!(self.number_of(a)),
+                            let v = match as_number(a) {
+                                Some(x) => S::V::from_f64(-x),
+                                None => ok!(self.unary(Operator::Neg, a)),
                             };
-                            set!(d, S::V::from_f64(-x));
+                            set!(d, v);
                         }
                     }
-                    Op::ToNumber { d, a } | Op::ToNumeric { d, a } => {
+                    Op::ToNumber { d, a } => {
                         let a = get!(a);
                         set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { S::V::number(ok!(self.number_of(a))) });
+                    }
+                    Op::ToNumeric { d, a } => {
+                        let a = get!(a);
+                        set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { ok!(self.numeric(a)) });
                     }
                     Op::ToStr { d, a } => {
                         let a = get!(a);
@@ -1247,7 +1264,8 @@ impl<S: Store> Vm<S> {
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
-                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
+                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
+                    | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
@@ -1304,7 +1322,7 @@ impl<S: Store> Vm<S> {
     fn error_named(&self, kind: ErrorKind, at: &Loaded, name: u16, what: &str) -> Halt {
         let name = match &at.f.consts[usize::from(name)] {
             Const::Str(s) => String::from_utf16_lossy(s),
-            Const::Double(_) => String::new(),
+            Const::Double(_) | Const::BigInt(_) => String::new(),
         };
         self.error(kind, &format!("{name} {what}"))
     }
@@ -1336,7 +1354,7 @@ impl<S: Store> Vm<S> {
         let attrs = match self.store.own(global.get(), key) {
             Some(p) if !p.attrs.configurable() => p.attrs,
             // A built-in that is not there yet is a data property in V8, and the function takes its place.
-            Some(p) if p.attrs.accessor() && self.same_value(p.value, self.store.registers()[intrinsic::NOT_BUILT].get()) => Attrs::DATA,
+            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => Attrs::DATA,
             Some(p) if p.attrs.accessor() => {
                 // V8 takes a getter or setter away before it puts the function there, so the name moves behind
                 // the others, where a program that lists them finds it.
@@ -1476,7 +1494,8 @@ pub(crate) fn truthy<S: Store>(store: &S, v: S::V) -> bool {
         Kind::Double => v.as_f64().is_some_and(|d| d != 0.0 && !d.is_nan()),
         Kind::Undefined | Kind::Null | Kind::Hole => false,
         Kind::String => store.with_string(v, |s| !s.is_empty()),
-        Kind::Symbol | Kind::BigInt | Kind::Object => true,
+        Kind::BigInt => store.with_bigint(v, |_, limbs| !limbs.is_empty()),
+        Kind::Symbol | Kind::Object => true,
     }
 }
 
@@ -1511,7 +1530,7 @@ pub(crate) fn primitive_units<S: Store>(store: &S, v: S::V) -> Option<Vec<u16>> 
     Some(match v.kind() {
         Kind::String => store.with_string(v, <[u16]>::to_vec),
         Kind::Int32 => utf16(&v.as_int32().unwrap_or(0).to_string()),
-        Kind::Double => utf16(&number_to_string(v.as_f64().unwrap_or(f64::NAN))),
+        Kind::Double => with_number_text(v.as_f64().unwrap_or(f64::NAN), |text| text.iter().map(|c| u16::from(*c)).collect()),
         Kind::Undefined | Kind::Hole => utf16("undefined"),
         Kind::Null => utf16("null"),
         Kind::Bool => utf16(if v.as_bool() == Some(true) { "true" } else { "false" }),

@@ -1,0 +1,86 @@
+==== sg-case 670bae3ea131023d
+## Symbol(Symbol.toStringTag)
+Iterator | 
+Iterator | 
+Iterator | 
+Iterator | 
+Iterator | 
+Iterator | 
+TypeError: set Iterator.prototype[Symbol.toStringTag] called on non-object | 
+TypeError: set Iterator.prototype[Symbol.toStringTag] called on non-object | 
+TypeError: set Iterator.prototype[Symbol.toStringTag] called on non-object | 
+TypeError: set Iterator.prototype[Symbol.toStringTag] called on non-object | 
+TypeError: set Iterator.prototype[Symbol.toStringTag] called on non-object | 
+TypeError: set Iterator.prototype[Symbol.toStringTag] called on non-object | 
+TypeError: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Object]' | 
+[undefined,{"value":"x","writable":true,"enumerable":true,"configurable":true}] | 
+[undefined,{"value":"x","writable":true,"enumerable":true,"configurable":true}] | 
+[undefined,{"value":"x","writable":true,"enumerable":false,"configurable":false}] | 
+TypeError: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '#<Object>' | 
+TypeError: Cannot define property Symbol(Symbol.toStringTag), object is not extensible | 
+[undefined,{"value":"x","writable":true,"enumerable":false,"configurable":false}] | 
+TypeError: Cannot set property Symbol(Symbol.toStringTag) of #<Object> which has only a getter | 
+undefined | own setter x true
+threw from the setter | 
+[undefined,{"value":"x","writable":true,"enumerable":true,"configurable":true}] | 
+[undefined,{"value":"x","writable":true,"enumerable":true,"configurable":true}] | 
+undefined | 
+{"writable":true,"enumerable":true,"configurable":true}true | 
+1 | 
+## constructor
+true | 
+true | 
+true | 
+true | 
+true | 
+true | 
+TypeError: set Iterator.prototype.constructor called on non-object | 
+TypeError: set Iterator.prototype.constructor called on non-object | 
+TypeError: set Iterator.prototype.constructor called on non-object | 
+TypeError: set Iterator.prototype.constructor called on non-object | 
+TypeError: set Iterator.prototype.constructor called on non-object | 
+TypeError: set Iterator.prototype.constructor called on non-object | 
+TypeError: Cannot assign to read only property 'constructor' of object '[object Object]' | 
+[undefined,{"value":"x","writable":true,"enumerable":true,"configurable":true}] | 
+[undefined,{"value":"x","writable":true,"enumerable":true,"configurable":true}] | 
+[undefined,{"value":"x","writable":true,"enumerable":false,"configurable":false}] | 
+TypeError: Cannot assign to read only property 'constructor' of object '[object Object]' | 
+TypeError: Cannot define property constructor, object is not extensible | 
+[undefined,{"value":"x","writable":true,"enumerable":false,"configurable":false}] | 
+TypeError: Cannot set property constructor of [object Object] which has only a getter | 
+undefined | own setter x true
+threw from the setter | 
+[undefined,{"value":"x","writable":true,"enumerable":true,"configurable":true}] | 
+[undefined,{"value":"x","writable":true,"enumerable":true,"configurable":true}] | 
+undefined | 
+{"writable":true,"enumerable":true,"configurable":true}true | 
+1 | 
+# ok
+==== sg-case cf3ffaca29719a6d
+## Symbol(Symbol.toStringTag)
+{"value":"mine","writable":true,"enumerable":true,"configurable":true}mine | 
+TypeError: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Object]' | 
+TypeError: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Object]' | 
+TypeError: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Object]' | 
+[true,{"value":1,"writable":true,"enumerable":true,"configurable":true}] | 
+[true,{"value":1,"writable":true,"enumerable":true,"configurable":true}] | 
+undefined[object Array Iterator] | 
+undefined[object Iterator Helper] | 
+{"value":"Iterator Helper","writable":false,"enumerable":false,"configurable":true} | 
+NaN | 
+{"value":"field","writable":true,"enumerable":true,"configurable":true} | 
+TypeError: Cannot define property Symbol(Symbol.toStringTag), object is not extensible | 
+## constructor
+{"value":"mine","writable":true,"enumerable":true,"configurable":true}mine | 
+TypeError: Cannot assign to read only property 'constructor' of object '[object Object]' | 
+TypeError: Cannot assign to read only property 'constructor' of object '[object Object]' | 
+TypeError: Cannot assign to read only property 'constructor' of object '[object Object]' | 
+[true,{"value":1,"writable":true,"enumerable":true,"configurable":true}] | 
+[true,{"value":1,"writable":true,"enumerable":true,"configurable":true}] | 
+{"value":"on it","writable":true,"enumerable":true,"configurable":true}[object Array Iterator] | 
+{"value":"on it","writable":true,"enumerable":true,"configurable":true}[object Iterator Helper] | 
+{"value":"on the prototype","writable":true,"enumerable":true,"configurable":true} | 
+{"writable":true,"enumerable":false,"configurable":true}undefined | 
+{"value":"field","writable":true,"enumerable":true,"configurable":true} | 
+TypeError: Cannot define property constructor, object is not extensible | 
+# ok

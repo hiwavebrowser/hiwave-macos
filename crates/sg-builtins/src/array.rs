@@ -1,17 +1,18 @@
 //! `Array` and `Array.prototype`.
 //!
-//! Every method here is the specification's generic algorithm: it reads and writes through the object's own
-//! `[[Get]]`, `[[Set]]`, `[[HasProperty]]` and `[[Delete]]`, so it is right for any object and fast for none. What
-//! they throw is worded as Chrome words it.
+//! Every method here is the specification's generic algorithm, right for any object. `elements.rs` has its steps on one
+//! element, and there is where a plain one is read with no property lookup. What the methods throw is worded as Chrome
+//! words it.
 use crate::iterator::{not_iterable, Iteration};
 use crate::map::species;
 use crate::message::{key_text, register, tell, wrong_value, Part};
 use crate::object::{about_key, is_length, is_writable, refused_assignment};
-use crate::string::text::MAX_LENGTH as LONGEST_STRING;
 use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
 
+mod elements;
 mod sorting;
+use elements::{find_at, get_at, seek, Answer};
 use sorting::{sort, to_sorted};
 
 /// `2^53 - 1`: the longest an array-like may be.
@@ -102,14 +103,6 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
 
 // ---- the pieces every method is made of ----
 
-fn get_at<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, index: u64) -> Out<'s> {
-    cx.get(object, element(cx, index)?)
-}
-
-fn has_at<S: Store>(cx: &Scope<'_, S>, object: Local, index: u64) -> Result<bool, Halt> {
-    cx.has(object, element(cx, index)?)
-}
-
 /// `Set(object, index, value, true)`.
 fn set_at<S: Store>(cx: &Scope<'_, S>, object: Local, index: u64, value: Local) -> Result<(), Halt> {
     let scope = cx.child();
@@ -191,24 +184,24 @@ fn array_of_length<'s, S: Store>(cx: &'s Scope<'_, S>, length: u64) -> Out<'s> {
 }
 
 /// `ArraySpeciesCreate`.
-fn species_create<'s, S: Store>(cx: &'s Scope<'_, S>, original: Local, length: u64) -> Out<'s> {
+fn species_create<'s, S: Store>(cx: &'s Scope<'_, S>, original: Local, length: u64) -> Result<Answer<'s>, Halt> {
     if !cx.is_array(original) {
-        return array_of_length(cx, length);
+        return Answer::plain(cx, length);
     }
     let mut c = cx.get(original, names::CONSTRUCTOR)?;
     if cx.is_object(c) {
         c = cx.get(c, Key::SPECIES)?;
         if cx.is_nullish(c) {
-            return array_of_length(cx, length);
+            return Answer::plain(cx, length);
         }
     }
     if cx.is_undefined(c) {
-        return array_of_length(cx, length);
+        return Answer::plain(cx, length);
     }
     if !cx.is_constructor(c) {
         return Err(cx.type_error("object.constructor[Symbol.species] is not a constructor"));
     }
-    cx.construct(c, &[cx.number(length as f64)])
+    Answer::made_by(cx, c, Some(length))
 }
 
 /// `ToObject(this)`, for the methods that name themselves when there is no object to be had.
@@ -230,8 +223,8 @@ fn callback<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s
 }
 
 /// `SameValueZero`.
-fn same_value_zero<S: Store>(cx: &Scope<'_, S>, a: Local, b: Local) -> bool {
-    cx.strict_equal(a, b) || (!cx.strict_equal(a, a) && !cx.strict_equal(b, b))
+fn same_value_zero<S: Store>(cx: &Scope<'_, S>, a: Local, b: Local) -> Result<bool, Halt> {
+    Ok(cx.strict_equal(a, b)? || (!cx.strict_equal(a, a)? && !cx.strict_equal(b, b)?))
 }
 
 // ---- Array ----
@@ -274,7 +267,7 @@ fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
                 "%Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function",
             ));
         }
-        let out = if cx.is_constructor(c) { cx.construct(c, &[])? } else { cx.array()? };
+        let out = Answer::made_by(cx, c, None)?;
         let iteration = Iteration::open_with(cx, items, method)?;
         let mut k = 0;
         loop {
@@ -283,43 +276,40 @@ fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             from_one(&each, &args, out, k, value).map_err(|halt| iteration.close(&each, halt))?;
             k += 1;
         }
-        set_length(cx, out, k)?;
-        return Ok(out);
+        set_length(cx, out.object, k)?;
+        return Ok(out.object);
     }
     let o = cx.to_object(items)?;
     let length = length_of(cx, o)?;
-    let out =
-        if cx.is_constructor(c) { cx.construct(c, &[cx.number(length as f64)])? } else { array_of_length(cx, length)? };
+    let out = Answer::made_by(cx, c, Some(length))?;
     for k in 0..length {
         let each = cx.child();
         each.charge(1)?;
         let value = get_at(&each, o, k)?;
         from_one(&each, &args, out, k, value)?;
     }
-    set_length(cx, out, length)?;
-    Ok(out)
+    set_length(cx, out.object, length)?;
+    Ok(out.object)
 }
 
 /// One element of `Array.from`: what the map function makes of `value`, when there is one, stored as element `k`.
-fn from_one<S: Store>(cx: &Scope<'_, S>, args: &Args, out: Local, k: u64, value: Local) -> Result<(), Halt> {
+fn from_one<S: Store>(cx: &Scope<'_, S>, args: &Args, out: Answer, k: u64, value: Local) -> Result<(), Halt> {
     let map = args.get(1);
     if cx.is_undefined(map) {
-        return create_at(cx, out, k, value);
+        return out.create(cx, k, value);
     }
     let mapped = cx.call(map, args.get(2), &[value, cx.number(k as f64)])?;
-    create_at(cx, out, k, mapped)
+    out.create(cx, k, mapped)
 }
 
 fn of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let length = args.len() as u64;
-    let c = args.this();
-    let array =
-        if cx.is_constructor(c) { cx.construct(c, &[cx.number(length as f64)])? } else { array_of_length(cx, length)? };
+    let out = Answer::made_by(cx, args.this(), Some(length))?;
     for (i, item) in args.iter().enumerate() {
-        create_at(cx, array, i as u64, item)?;
+        out.create(cx, i as u64, item)?;
     }
-    set_length(cx, array, length)?;
-    Ok(array)
+    set_length(cx, out.object, length)?;
+    Ok(out.object)
 }
 
 // ---- Array.prototype ----
@@ -358,9 +348,8 @@ fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             for k in 0..length {
                 let each = cx.child();
                 each.charge(1)?;
-                if has_at(&each, item, k)? {
-                    let v = get_at(&each, item, k)?;
-                    create_at(&each, out, n, v)?;
+                if let Some(v) = find_at(&each, item, k)? {
+                    out.create(&each, n, v)?;
                 }
                 n += 1;
             }
@@ -368,12 +357,12 @@ fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             if n >= MAX_LENGTH {
                 return Err(cx.type_error("Invalid array length"));
             }
-            create_at(cx, out, n, item)?;
+            out.create(cx, n, item)?;
             n += 1;
         }
     }
-    set_length(cx, out, n)?;
-    Ok(out)
+    set_length(cx, out.object, n)?;
+    Ok(out.object)
 }
 
 fn copy_within<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -407,16 +396,13 @@ fn each<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>, what: Each) -> Out<'
     let out = match what {
         Each::Map => species_create(cx, o, length)?,
         Each::Filter => species_create(cx, o, 0)?,
-        _ => cx.undefined(),
+        _ => Answer::none(cx),
     };
     let mut kept_count = 0;
     for k in 0..length {
         let scope = cx.child();
         scope.charge(1)?;
-        if !has_at(&scope, o, k)? {
-            continue;
-        }
-        let value = get_at(&scope, o, k)?;
+        let Some(value) = find_at(&scope, o, k)? else { continue };
         let answer = scope.call(f, this, &[value, scope.number(k as f64), o])?;
         match what {
             Each::Visit => {}
@@ -430,10 +416,10 @@ fn each<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>, what: Each) -> Out<'
                     return Ok(cx.boolean(true));
                 }
             }
-            Each::Map => create_at(&scope, out, k, answer)?,
+            Each::Map => out.create(&scope, k, answer)?,
             Each::Filter => {
                 if scope.to_boolean(answer) {
-                    create_at(&scope, out, kept_count, value)?;
+                    out.create(&scope, kept_count, value)?;
                     kept_count += 1;
                 }
             }
@@ -443,7 +429,7 @@ fn each<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>, what: Each) -> Out<'
         Each::Visit => cx.undefined(),
         Each::Every => cx.boolean(true),
         Each::Some => cx.boolean(false),
-        Each::Map | Each::Filter => out,
+        Each::Map | Each::Filter => out.object,
     })
 }
 
@@ -524,7 +510,7 @@ fn flat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let depth = if cx.is_undefined(args.get(0)) { 1.0 } else { cx.to_integer(args.get(0))? };
     let out = species_create(cx, o, 0)?;
     flatten(cx, out, o, length, depth, None)?;
-    Ok(out)
+    Ok(out.object)
 }
 
 fn flat_map<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -533,14 +519,14 @@ fn flat_map<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = callback(cx, &args)?;
     let out = species_create(cx, o, 0)?;
     flatten(cx, out, o, length, 1.0, Some((f, args.get(1))))?;
-    Ok(out)
+    Ok(out.object)
 }
 
 /// `FlattenIntoArray`: the elements of `source` go to the end of `out`, and in place of one that is an array, up to
 /// `depth` arrays down, its own do. `map` is the function `flatMap` calls on the elements of `source`, and its `this`.
 fn flatten<S: Store>(
     cx: &Scope<'_, S>,
-    out: Local,
+    out: Answer,
     source: Local,
     length: u64,
     depth: f64,
@@ -565,10 +551,7 @@ fn flatten<S: Store>(
         }
         let k = *next;
         *next += 1;
-        if !has_at(&scope, current, k)? {
-            continue;
-        }
-        let mut value = get_at(&scope, current, k)?;
+        let Some(mut value) = find_at(&scope, current, k)? else { continue };
         if let (Some((f, this)), 1) = (map, levels.len()) {
             value = scope.call(f, this, &[value, scope.number(k as f64), source])?;
         }
@@ -581,7 +564,7 @@ fn flatten<S: Store>(
             scope.assign(current, value);
             levels.push((0, inner));
         } else {
-            create_at(&scope, out, n, value)?;
+            out.create(&scope, n, value)?;
             n += 1;
         }
     }
@@ -595,15 +578,15 @@ fn includes<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Ok(cx.boolean(false));
     }
     let from = relative(cx, args.get(1), length)?;
-    for k in from..length {
-        let scope = cx.child();
-        scope.charge(1)?;
-        let value = get_at(&scope, o, k)?;
-        if same_value_zero(&scope, value, args.get(0)) {
-            return Ok(cx.boolean(true));
-        }
-    }
-    Ok(cx.boolean(false))
+    let nan = !cx.strict_equal(args.get(0), args.get(0))?;
+    let is_it = |v: S::V| -> Result<bool, Halt> {
+        Ok(cx.strict_equal_to(args.get(0), v)? || nan && v.as_f64().is_some_and(f64::is_nan))
+    };
+    let found = seek(cx, o, from, length, is_it, |scope, k| {
+        let value = get_at(scope, o, k)?;
+        same_value_zero(scope, value, args.get(0))
+    })?;
+    Ok(cx.boolean(found.is_some()))
 }
 
 fn index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -613,17 +596,18 @@ fn index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Ok(cx.int(-1));
     }
     let from = relative(cx, args.get(1), length)?;
-    for k in from..length {
-        let scope = cx.child();
-        scope.charge(1)?;
-        if has_at(&scope, o, k)? {
-            let value = get_at(&scope, o, k)?;
-            if scope.strict_equal(value, args.get(0)) {
-                return Ok(cx.number(k as f64));
-            }
-        }
-    }
-    Ok(cx.int(-1))
+    let found = seek(
+        cx,
+        o,
+        from,
+        length,
+        |v| cx.strict_equal_to(args.get(0), v),
+        |scope, k| match find_at(scope, o, k)? {
+            Some(value) => scope.strict_equal(value, args.get(0)),
+            None => Ok(false),
+        },
+    )?;
+    Ok(found.map_or(cx.int(-1), |k| cx.number(k as f64)))
 }
 
 fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -641,9 +625,8 @@ fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
     loop {
         let scope = cx.child();
         scope.charge(1)?;
-        if has_at(&scope, o, k)? {
-            let value = get_at(&scope, o, k)?;
-            if scope.strict_equal(value, args.get(0)) {
+        if let Some(value) = find_at(&scope, o, k)? {
+            if scope.strict_equal(value, args.get(0))? {
                 return Ok(cx.number(k as f64));
             }
         }
@@ -719,7 +702,8 @@ fn join_all<'s, S: Store>(
         if !scope.is_nullish(value) {
             text.extend(text_of(&scope, value)?);
         }
-        if text.len() > LONGEST_STRING {
+        // The longest string there can be: past it the result could not be made.
+        if !sg_vm::string_fits(Some(text.len())) {
             return Err(cx.range_error("Invalid string length"));
         }
     }
@@ -782,8 +766,7 @@ fn reduce_via<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, backwards: bo
         while i < length && !found {
             let scope = cx.child();
             scope.charge(1)?;
-            if has_at(&scope, o, at(i))? {
-                let value = get_at(&scope, o, at(i))?;
+            if let Some(value) = find_at(&scope, o, at(i))? {
                 scope.assign(accumulator, value);
                 found = true;
             }
@@ -797,8 +780,7 @@ fn reduce_via<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, backwards: bo
         let scope = cx.child();
         scope.charge(1)?;
         let k = at(i);
-        if has_at(&scope, o, k)? {
-            let value = get_at(&scope, o, k)?;
+        if let Some(value) = find_at(&scope, o, k)? {
             let answer = scope.call(f, scope.undefined(), &[accumulator, value, scope.number(k as f64), o])?;
             scope.assign(accumulator, answer);
         }
@@ -822,24 +804,22 @@ fn reverse<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         let upper = length - 1 - lower;
         let scope = cx.child();
         scope.charge(1)?;
-        let lower_there = has_at(&scope, o, lower)?;
-        let lower_value = if lower_there { get_at(&scope, o, lower)? } else { scope.undefined() };
-        let upper_there = has_at(&scope, o, upper)?;
-        let upper_value = if upper_there { get_at(&scope, o, upper)? } else { scope.undefined() };
-        match (lower_there, upper_there) {
-            (true, true) => {
+        let lower_value = find_at(&scope, o, lower)?;
+        let upper_value = find_at(&scope, o, upper)?;
+        match (lower_value, upper_value) {
+            (Some(lower_value), Some(upper_value)) => {
                 set_at(&scope, o, lower, upper_value)?;
                 set_at(&scope, o, upper, lower_value)?;
             }
-            (false, true) => {
+            (None, Some(upper_value)) => {
                 set_at(&scope, o, lower, upper_value)?;
                 delete_at(&scope, o, upper)?;
             }
-            (true, false) => {
+            (Some(lower_value), None) => {
                 delete_at(&scope, o, lower)?;
                 set_at(&scope, o, upper, lower_value)?;
             }
-            (false, false) => {}
+            (None, None) => {}
         }
     }
     Ok(o)
@@ -859,8 +839,7 @@ fn move_elements<S: Store>(
         let i = if backwards { count - 1 - i } else { i };
         let scope = cx.child();
         scope.charge(1)?;
-        if has_at(&scope, o, from + i)? {
-            let value = get_at(&scope, o, from + i)?;
+        if let Some(value) = find_at(&scope, o, from + i)? {
             set_at(&scope, o, to + i, value)?;
         } else {
             delete_at(&scope, o, to + i)?;
@@ -910,14 +889,13 @@ fn slice<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     for k in from..to {
         let scope = cx.child();
         scope.charge(1)?;
-        if has_at(&scope, o, k)? {
-            let value = get_at(&scope, o, k)?;
-            create_at(&scope, out, n, value)?;
+        if let Some(value) = find_at(&scope, o, k)? {
+            out.create(&scope, n, value)?;
         }
         n += 1;
     }
-    set_length(cx, out, n)?;
-    Ok(out)
+    set_length(cx, out.object, n)?;
+    Ok(out.object)
 }
 
 /// Where `splice` and `toSpliced` start, and how many elements they take out.
@@ -943,12 +921,11 @@ fn splice<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     for k in 0..delete {
         let scope = cx.child();
         scope.charge(1)?;
-        if has_at(&scope, o, start + k)? {
-            let value = get_at(&scope, o, start + k)?;
-            create_at(&scope, removed, k, value)?;
+        if let Some(value) = find_at(&scope, o, start + k)? {
+            removed.create(&scope, k, value)?;
         }
     }
-    set_length(cx, removed, delete)?;
+    set_length(cx, removed.object, delete)?;
     if items != delete {
         move_elements(cx, o, start + delete, start + items, length - start - delete, items > delete)?;
         // What the move left past the new end goes, last first.
@@ -963,7 +940,7 @@ fn splice<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         set_at(cx, o, start + i, args.get(2 + i as usize))?;
     }
     set_length(cx, o, length + items - delete)?;
-    Ok(removed)
+    Ok(removed.object)
 }
 
 // ---- the methods that leave the array alone and answer with a new one, which is always a plain array without holes ----
@@ -971,9 +948,9 @@ fn splice<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn to_reversed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
     let length = length_of(cx, o)?;
-    let out = array_of_length(cx, length)?;
+    let out = Answer::plain(cx, length)?;
     copy(cx, out, 0, length, |scope, k| get_at(scope, o, length - 1 - k))?;
-    Ok(out)
+    Ok(out.object)
 }
 
 fn to_spliced<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -985,13 +962,13 @@ fn to_spliced<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if total > MAX_LENGTH {
         return Err(cx.type_error("Invalid array length"));
     }
-    let out = array_of_length(cx, total)?;
+    let out = Answer::plain(cx, total)?;
     copy(cx, out, 0, start, |scope, k| get_at(scope, o, k))?;
     for (i, item) in args.iter().skip(2).enumerate() {
-        create_at(cx, out, start + i as u64, item)?;
+        out.create(cx, start + i as u64, item)?;
     }
     copy(cx, out, start + items, total, |scope, k| get_at(scope, o, k - items + skip))?;
-    Ok(out)
+    Ok(out.object)
 }
 
 fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -1003,17 +980,17 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Err(tell(cx, ErrorKind::Range, &[Part::Text("Invalid index : "), Part::Value(args.get(0))]));
     }
     let index = index as u64;
-    let out = array_of_length(cx, length)?;
+    let out = Answer::plain(cx, length)?;
     copy(cx, out, 0, index, |scope, k| get_at(scope, o, k))?;
-    create_at(cx, out, index, args.get(1))?;
+    out.create(cx, index, args.get(1))?;
     copy(cx, out, index + 1, length, |scope, k| get_at(scope, o, k))?;
-    Ok(out)
+    Ok(out.object)
 }
 
-/// Gives the array `out` the elements `from..to`, in that order, each as `value` finds it in a scope of its own.
+/// Gives `out` the elements `from..to`, in that order, each as `value` finds it in a scope of its own.
 fn copy<S: Store>(
     cx: &Scope<'_, S>,
-    out: Local,
+    out: Answer,
     from: u64,
     to: u64,
     value: impl for<'a> Fn(&'a Scope<'_, S>, u64) -> Out<'a>,
@@ -1021,7 +998,7 @@ fn copy<S: Store>(
     for k in from..to {
         let scope = cx.child();
         scope.charge(1)?;
-        create_at(&scope, out, k, value(&scope, k)?)?;
+        out.create(&scope, k, value(&scope, k)?)?;
     }
     Ok(())
 }

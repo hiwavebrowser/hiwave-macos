@@ -61,6 +61,12 @@ impl SgEngine {
         SgEngine { vm }
     }
 
+    /// Has the store lend its rows of elements to the library, which then reads arrays the short way.
+    pub fn lending_elements(self) -> Self {
+        self.vm.scope().store().lend_elements(true);
+        self
+    }
+
     /// Takes the clock and the time zone from `host` instead.
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.vm.set_host(host);

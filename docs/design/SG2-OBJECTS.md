@@ -1,7 +1,7 @@
 # SG2: shapes and objects (design)
 
-Status: the shape table is built (`crates/sg-object`, section 2). Sections 3 to 6 are decisions for the slices that
-follow; they answer the requests in section 7.1 of the interpreter's design note (`SG3-INTERPRETER.md`, which
+Status: the shape table, objects on the heap (`crates/sg-object`) and the interpreter's store on them (`crates/sg-store`)
+are built. What sections 3 to 6 say beyond that are decisions for the slices that follow; they answer the requests in section 7.1 of the interpreter's design note (`SG3-INTERPRETER.md`, which
 comes with the interpreter's own change and is not in the tree yet). Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
@@ -71,7 +71,14 @@ store needs a trigger of its own.
 - Elements kinds: packed and holey, each for int32, double and any value, then dictionary. A hole reads as the `hole`
   value of SG1 section 3 and the caller goes up the prototype chain. Built so far (`sg_object::object`): packed and
   holey of any value. An index more than 1,024 past the last element, or with attributes that are not an
-  assignment's, is kept in the object's dictionary instead.
+  assignment's, is kept in the object's dictionary instead. So is an index from 1,024 on that the array would have
+  to grow for while fewer than one in eight of the indices it would cover were there.
+
+## 6a. Open in the store (`sg-store`), before it is the default
+
+- Every read of a string copies its units; measure the cost once on a string-heavy program.
+- The prototype is an object slot. It moves into the shape, with validity cells, before any inline cache.
+- The shape table is never swept, and atoms are kept for good.
 
 ## 7. Order of work
 
