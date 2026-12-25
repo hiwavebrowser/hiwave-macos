@@ -14,6 +14,7 @@ mod numeric;
 mod runtime;
 mod scope;
 mod store;
+mod text_add;
 pub mod typed;
 
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
