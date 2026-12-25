@@ -3,6 +3,9 @@
 //! The interface itself (the contract, [`Engine`], [`Outcome`], [`End`]) lives in the leaf crate `sg-engine-api` and is
 //! re-exported here, so existing callers keep their paths.
 
+mod sg;
+
+pub use sg::SgEngine;
 pub use sg_engine_api::{End, Engine, Outcome};
 
 /// The Boa fork, through `rustkit-js`.

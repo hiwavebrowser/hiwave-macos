@@ -73,6 +73,7 @@ on a stale index or a `## Patch` section here.
 - [param-default-var](patches/param-default-var.md): a `var` named as a parameter starts with the parameter's value (`param-default-var`)
 - [paren-no-clone](patches/paren-no-clone.md): a parenthesized expression is moved, not copied (`paren-no-clone`)
 - [parse-count](patches/parse-count.md): a read of how many parses a context has begun (`parse-count`)
+- [parse-stack-budget](patches/parse-stack-budget.md): a caller can give one parse its own native-stack budget (`parse-stack-budget`)
 - [parseint-precision](patches/parseint-precision.md): `parseInt` of a long digit string is rounded once (`parseint-precision`)
 - [parser-binding-list-newline](patches/parser-binding-list-newline.md): `boa_parser` binding list across a newline (STR-5)
 - [private-symbols](patches/private-symbols.md): symbols no script can see (`private-symbols`)
