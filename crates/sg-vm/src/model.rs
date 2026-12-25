@@ -153,9 +153,8 @@ impl Bytes {
     }
 }
 
-/// The most bytes in one piece, and in all. And how much all maximums may come to: they take no memory here, but where
+/// The most bytes in all. And how much all maximums may come to: they take no memory here, but where
 /// each has its addresses set aside these run out, and a program can see it.
-const MOST_BYTES: u64 = 1 << 30;
 const ALL_BYTES: u64 = 4 << 30;
 const ALL_MAXIMUMS: u64 = 1 << 40;
 
@@ -580,7 +579,6 @@ const OBJECT: u64 = 0xFFFD;
 impl Store for Model {
     type V = Value;
     const TABLES: bool = true;
-    const BYTES: bool = true;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.registers

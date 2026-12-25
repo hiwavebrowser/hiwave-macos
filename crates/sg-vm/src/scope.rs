@@ -348,9 +348,6 @@ impl<'v, S: Store> Scope<'v, S> {
         if !S::TABLES && matches!(class, Class::Map | Class::Set) {
             return Err(Halt::Unsupported("a map or set on a store without tables"));
         }
-        if !S::BYTES && class == Class::ArrayBuffer {
-            return Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"));
-        }
         let v = self.store().new_object(self.cell(proto)?, class, slots).map_err(OutOfMemory::halt)?;
         self.root(v)
     }
