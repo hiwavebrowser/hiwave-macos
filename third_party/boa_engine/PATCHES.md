@@ -97,6 +97,7 @@ on a stale index or a `## Patch` section here.
 - [string-length-part-2](patches/string-length-part-2.md): the second set of string paths keeps to the maximum length (`string-length`, part 2)
 - [string-length](patches/string-length.md): strings are no longer than Chrome's maximum (`string-length`)
 - [super-set-receiver](patches/super-set-receiver.md): a name-write cache hit writes a data slot only for the receiver's own property (`super-set-receiver`)
+- [switch-default-once](patches/switch-default-once.md): a `switch` statement's `default` clause is walked once (`switch-default-once`)
 - [switch-tdz](patches/switch-tdz.md): a dead zone for `let`/`const`/`class` declared in a `switch` case (`switch-tdz`)
 - [tdz-assign](patches/tdz-assign.md): assigning a `let` or `const` in its temporal dead zone (`tdz-assign`)
 - [typed-array-conversion](patches/typed-array-conversion.md): typed array element conversion wraps (ToInt8 ... ToUint32) and rounds half to even (ToUint8Clamp)
