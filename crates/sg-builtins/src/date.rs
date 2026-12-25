@@ -126,7 +126,7 @@ fn parts(ms: i64) -> Parts {
     [year, month - 1, date, part(ms, HOURS), part(ms, MINUTES), part(ms, SECONDS), part(ms, MS)].map(|part| part as f64)
 }
 
-/// `MakeDate(MakeDay(..), MakeTime(..))`: the steps and their order are the standard's, since numbers this large round.
+/// `MakeDate(MakeDay(..), MakeTime(..))`. Numbers this large round, so the order of the steps is Chrome's.
 fn made(parts: Parts) -> f64 {
     if parts.iter().any(|part| !part.is_finite()) {
         return f64::NAN;
@@ -139,7 +139,8 @@ fn made(parts: Parts) -> f64 {
     let months = year as i64 * 12 + month as i64;
     let year = months.div_euclid(12);
     let first = day_number(year, months.rem_euclid(12) + 1, 1) + astray(year);
-    let day = first as f64 + date - 1.0;
+    // The 1 comes off before the date is added: with a date near 2^53 the other order rounds differently.
+    let day = (first - 1) as f64 + date;
     let time = hours * 3_600_000.0 + minutes * 60_000.0 + seconds * 1000.0 + ms;
     day * DAY as f64 + time
 }

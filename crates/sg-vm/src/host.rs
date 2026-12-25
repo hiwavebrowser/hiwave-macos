@@ -19,7 +19,9 @@ pub enum Side {
 pub struct Zone {
     /// Milliseconds the local clock is ahead of UTC.
     pub offset: i32,
-    /// The zone's long name in English at that time, as `Eastern Daylight Time`.
+    /// The zone's long name in English, as `Eastern Daylight Time`. In the zones measured Chrome has one name for
+    /// standard time and one for daylight time, and uses them for all of history: Knox in Indiana is on `Central
+    /// Standard Time` in January 1995, with the offset of Eastern time, which it kept then.
     pub name: Rc<str>,
     /// The answer is the same for every time in `from..until`, on the side that was asked. A host that does not know
     /// more gives the one millisecond.
