@@ -3,6 +3,7 @@
 //! A [`Local`] names a register above the running frames, so the collector keeps what it holds current. A [`Scope`]
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
+use crate::host::{Side, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
@@ -614,6 +615,18 @@ impl<'v, S: Store> Scope<'v, S> {
     /// the browser can stop it.
     pub fn charge(&self, units: u32) -> R<()> {
         self.vm.charge(units)
+    }
+
+    // ---- the world around ----
+
+    /// Whole milliseconds since 1970 began in UTC, by the host's clock.
+    pub fn now(&self) -> R<f64> {
+        self.vm.around.now()
+    }
+
+    /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
+    pub fn zone<T>(&self, at: i64, side: Side, read: impl FnOnce(&Zone) -> T) -> R<T> {
+        self.vm.around.zone(at, side, read)
     }
 
     // ---- conversions ----
