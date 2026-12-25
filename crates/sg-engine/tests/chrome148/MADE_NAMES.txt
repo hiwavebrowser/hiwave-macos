@@ -46,8 +46,8 @@ length,name,prototype length,name,prototype length,name,prototype
 #<bound decl> #<bound > #<bound bound decl> #<bound K> #<bound max> #<bound arrow> #<bound > #<bound >
 #<bound > bound c1 #<bound get g>
 # ok
-==== sg-case 15a59981cd4b3385
-#<Object> #<Array> #<TypeError> #<Function> #<max> #<toString> #<get __proto__> #<set __proto__> #<values> #<[Symbol.hasInstance]> #<get [Symbol.species]> [object Object]
+==== sg-case f0a974eab8e885a0
+#<Object> #<Array> #<TypeError> #<Function> #<max> #<toString> #<get __proto__> #<set __proto__> #<values> #<[Symbol.hasInstance]> [object Object]
 # ok
 ==== sg-case 2b2b6438019666c9
 renamed #<ren>
