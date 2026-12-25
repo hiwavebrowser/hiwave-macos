@@ -3088,6 +3088,7 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     } else {
         replay_proxy
     };
+    config.any_loopback_web_socket = args.wpt;
     config.inspector.keep_url_query = args.event_log_keep_query;
     config.inspector.keep_console_text = args.event_log_console_text;
     config.inspector.keep_error_text = args.event_log_error_text;

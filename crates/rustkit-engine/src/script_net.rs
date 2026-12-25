@@ -30,6 +30,7 @@ use tracing::debug;
 use url::Url;
 
 use crate::inspector::{self, FailureStage, Inspector, ResourceType};
+use crate::web_sockets::{self, Socket};
 
 /// What the page sees for every refusal and every failure.
 const NETWORK_ERROR: &str = "network error";
@@ -98,16 +99,24 @@ thread_local! {
     /// the horizon ran out (LOAD-WAITS-ON-TIMER-BEACONS). Still running: the load hands them to
     /// the live loop, which answers them as it does its own.
     static HANDED: std::cell::RefCell<Vec<LiveRequest>> = std::cell::RefCell::new(Vec::new());
+    /// WebSockets the load's scripts opened. Connected at once, and heard by the live loop: no load
+    /// waits for one.
+    static HANDED_SOCKETS: std::cell::RefCell<Vec<Socket>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn clear_parked_deliveries() {
     PARKED.with(|parked| parked.borrow_mut().clear());
     HANDED.with(|handed| handed.borrow_mut().clear());
+    HANDED_SOCKETS.with(|handed| handed.borrow_mut().clear());
 }
 
 /// The horizon's requests still out, for the view's live requests.
 pub(crate) fn take_handed_requests() -> Vec<LiveRequest> {
     HANDED.with(|handed| std::mem::take(&mut *handed.borrow_mut()))
+}
+
+pub(crate) fn take_handed_sockets() -> Vec<Socket> {
+    HANDED_SOCKETS.with(|handed| std::mem::take(&mut *handed.borrow_mut()))
 }
 
 pub(crate) fn take_parked_deliveries() -> Vec<(u64, NetDelivery)> {
@@ -185,6 +194,10 @@ async fn pump_with(
     for _ in 0..rounds {
         if tokio::time::Instant::now() >= deadline {
             break;
+        }
+        if let Some((policy, loader)) = live {
+            let commands = bindings.take_socket_commands();
+            HANDED_SOCKETS.with(|sockets| web_sockets::run_commands(commands, policy, loader, inspector, &mut sockets.borrow_mut()));
         }
         let Ok(requests) = catch_unwind(AssertUnwindSafe(|| bindings.take_net_requests())) else {
             out.poisoned = true;
@@ -419,6 +432,14 @@ where
         let _task = task;
         outcome.await.ok()
     }))
+}
+
+/// Runs a WebSocket's connection on the network runtime, on its own: it ends when its page side goes.
+/// Dropped without a runtime.
+pub(crate) fn spawn_socket(connection: impl Future<Output = ()> + Send + 'static) {
+    if let Some(net) = net_runtime() {
+        drop(net.spawn(DiagContext::new(connection)));
+    }
 }
 
 /// Runs `inner` with the page's diagnostic nav id (and, in tests, the

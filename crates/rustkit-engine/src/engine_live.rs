@@ -1505,6 +1505,7 @@ impl Engine {
         let document = view.doc.url.clone();
         let inspector = view.inspector.clone();
         let live_requests = &mut view.doc.live_requests;
+        let sockets = &mut view.doc.web_sockets;
         let live_modules = &mut view.doc.live_modules;
         let live_modules_started = &mut view.doc.live_modules_started;
         // A module supplied this turn can ask for more, or for the network:
@@ -1645,6 +1646,7 @@ impl Engine {
         if let Some(policy) = policy {
             // Start what the page has asked for since the last turn. No turn
             // waits for an answer: this thread is the window's.
+            web_sockets::run_commands(bindings.take_socket_commands(), &policy, &loader, &inspector, sockets);
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())) {
                 Ok(requests) => {
                     let deadline = tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT;
@@ -1718,6 +1720,34 @@ impl Engine {
                 script_net::log_live_handoff(&answer.1, "parked");
                 live_requests.insert(at, Box::pin(std::future::ready(answer)));
             }
+            // What the page's sockets have received: one task each, while there is budget.
+            let budget_left = !script_js_exhausted() && !script_js_resume_would_be_stopped();
+            let (heard, sockets_waiting) = web_sockets::deliver(sockets, budget_left, |socket, item| {
+                let (delivered, stopped) = with_script_js(bindings, || {
+                    let _job = rustkit_js::DiagJob::enter("websocket");
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.deliver_socket_item(socket, item)))
+                });
+                match delivered {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => {
+                        if stopped {
+                            unwound = Some(threw.len());
+                        }
+                        threw.push(("network", ScriptOutcome::Threw(e.to_string())));
+                    }
+                    Err(_) => {
+                        threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                        net_panicked = true;
+                    }
+                }
+                !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped()
+            });
+            if net_panicked {
+                retire_turn!();
+            }
+            out.requests += heard;
+            // What the listeners and the handlers of this turn sent leaves now.
+            web_sockets::run_commands(bindings.take_socket_commands(), &policy, &loader, &inspector, sockets);
             out.in_flight = live_requests.len();
             // A fetch queued while a response was delivered (a beacon in
             // the same task as `location.href` or `link.click()`) is not
@@ -1759,6 +1789,8 @@ impl Engine {
             if net_panicked {
                 retire_turn!();
             }
+            // An open socket with nothing to say is not work: only items still to deliver ask for a turn.
+            out.in_flight += usize::from(sockets_waiting);
             // The modules a dynamic `import()` asked for, the same way: an
             // answer that has come is supplied while the turn has budget,
             // and what the page asks for now is started, never waited for.

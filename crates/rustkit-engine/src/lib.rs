@@ -365,9 +365,13 @@ pub use inspector::{
 };
 pub use rustkit_bindings::MutationKind;
 mod script_net;
+mod web_sockets;
 mod module_prefetch;
 mod layout_ctx;
 mod svg_prepass;
+#[cfg(test)]
+#[path = "tests/web_socket_tests.rs"]
+mod web_socket_tests;
 #[cfg(test)]
 #[path = "tests/test_server.rs"]
 mod test_server;
@@ -2332,6 +2336,8 @@ struct DocState {
     /// Script requests the live loop has started for the current document
     /// and not yet delivered.
     live_requests: Vec<script_net::LiveRequest>,
+    /// The current document's WebSockets.
+    web_sockets: Vec<web_sockets::Socket>,
     /// Modules a dynamic `import()` asked for after the load that the live
     /// loop has started and not yet supplied, and how many it has started
     /// for the current document (the page's module cap).
@@ -2891,6 +2897,7 @@ impl ViewState {
         self.canvas_paints.clear();
         // The last document's requests are nobody's now.
         self.live_requests.clear();
+        self.web_sockets.clear();
         self.live_modules.clear();
         self.live_modules_started = 0;
         self.live_images.clear();
@@ -3042,6 +3049,8 @@ pub struct EngineConfig {
     pub frame_spares: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
+    /// See `rustkit_net::LoaderConfig::any_loopback_web_socket`: for test hosts only.
+    pub any_loopback_web_socket: bool,
     /// A cookie jar shared with other engines (MULTI-VIEW-TABS: the app's one
     /// jar for every tab). `None`: the engine's loader keeps a jar of its own.
     pub cookie_jar: Option<Arc<rustkit_net::CookieJar>>,
@@ -3142,6 +3151,7 @@ impl Default for EngineConfig {
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             frame_spares: true,
             replay_proxy: None,
+            any_loopback_web_socket: false,
             cookie_jar: None,
             interrupt_scripts_at_budget: false,
             live_turn_budget_ms: 5_000,
@@ -4384,6 +4394,7 @@ impl Engine {
             user_agent: config.user_agent.clone(),
             cookies_enabled: config.cookies_enabled,
             replay_proxy: config.replay_proxy.clone(),
+            any_loopback_web_socket: config.any_loopback_web_socket,
             cookie_jar: config.cookie_jar.clone(),
             ..Default::default()
         };
@@ -4503,6 +4514,7 @@ impl Engine {
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
+                web_sockets: Vec::new(),
                 live_modules: Vec::new(),
                 live_modules_started: 0,
                 live_images: Vec::new(),

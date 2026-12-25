@@ -97,6 +97,7 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_fetch.js"))?;
+        self.install_web_socket()?;
         Ok(())
     }
 
