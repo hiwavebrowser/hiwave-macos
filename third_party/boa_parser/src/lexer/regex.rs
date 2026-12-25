@@ -149,7 +149,8 @@ impl<R> Tokenizer<R> for RegexLiteral {
 
         // Only try to parse and validate, do not optimize/compile.
         drop(
-            regress::backends::try_parse(body.into_iter(), flags.into()).map_err(|error| {
+            // HIWAVE PATCH (regex-escapes): an iterator that is cheap to clone; the parser looks ahead with a clone.
+            regress::backends::try_parse(body.iter().copied(), flags.into()).map_err(|error| {
                 Error::syntax(
                     format!("Invalid regular expression literal: {error}"),
                     start_pos,

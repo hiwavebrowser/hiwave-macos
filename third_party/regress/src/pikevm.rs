@@ -223,23 +223,25 @@ fn try_match_state<Input: InputIndexer, Dir: Direction>(
             nextinsn_or_fail!(true)
         }
 
-        &Insn::BackRef {
-            group: group_idx,
-            icase,
-        } => {
-            let matched;
-            let group = &mut s.groups[group_idx as usize];
-            if let Some(orig_range) = group.as_range() {
-                if icase {
-                    matched = matchers::backref_icase(input, dir, orig_range, &mut s.pos);
-                } else {
-                    matched = matchers::backref(input, dir, orig_range, &mut s.pos)
+        Insn::BackRef { .. } | Insn::BackRefAny { .. } => {
+            let (range, icase) = match re.insns.iat(s.ip) {
+                &Insn::BackRef { group, icase } => (s.groups[group as usize].as_range(), icase),
+                // HIWAVE PATCH (regex-duplicate-names)
+                Insn::BackRefAny { groups, icase } => (
+                    groups.iter().find_map(|&group| s.groups[group as usize].as_range()),
+                    *icase,
+                ),
+                _ => unreachable!("matched above"),
+            };
+            let matched = match range {
+                Some(orig_range) if icase => {
+                    matchers::backref_icase(input, dir, orig_range, &mut s.pos)
                 }
-            } else {
+                Some(orig_range) => matchers::backref(input, dir, orig_range, &mut s.pos),
                 // This group has not been exited, and therefore the match succeeds
                 // (ES6 21.2.2.9).
-                matched = true;
-            }
+                None => true,
+            };
             nextinsn_or_fail!(matched)
         }
 
@@ -512,7 +514,7 @@ impl<Input: InputIndexer> exec::MatchProducer for PikeVMExecutor<'_, Input> {
                 pos,
                 ip: 0,
                 loop1_iters: 0,
-                loops: vec![LoopData::new(pos); re.loops as usize].into(),
+                loops: vec![LoopData::new(pos); re.loops.len()].into(),
                 groups: vec![GroupData::new(); re.groups as usize].into(),
             };
             if self
@@ -542,7 +544,7 @@ impl<Input: InputIndexer> exec::MatchProducer for PikeVMExecutor<'_, Input> {
             pos,
             ip: 0,
             loop1_iters: 0,
-            loops: vec![LoopData::new(pos); re.loops as usize].into(),
+            loops: vec![LoopData::new(pos); re.loops.len()].into(),
             groups: vec![GroupData::new(); re.groups as usize].into(),
         };
         loop {
