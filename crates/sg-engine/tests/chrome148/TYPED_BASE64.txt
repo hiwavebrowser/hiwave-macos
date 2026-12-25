@@ -1,4 +1,4 @@
-==== sg-case 5a1e27c6ec157f2f
+==== sg-case 8673e81906275caf
 fromBase64 1 fromBase64 undefined
 fromHex 1 fromHex undefined
 toBase64 0 toBase64
@@ -357,22 +357,6 @@ Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
 SyntaxError: Found a character that cannot be part of a valid base64 string. | 
 SyntaxError: Found a character that cannot be part of a valid base64 string. | 
 Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
-"Z===" undefined
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
-"Z===" {"lastChunkHandling":"strict"}
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
-"Z===" {"lastChunkHandling":"stop-before-partial"}
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
-"Z===" {"alphabet":"base64url"}
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
 "Zg===" undefined
 SyntaxError: Found a character that cannot be part of a valid base64 string. | 
 SyntaxError: Found a character that cannot be part of a valid base64 string. | 
@@ -565,22 +549,6 @@ Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
 SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
 SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
 Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
-"Z===" undefined
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
-"Z===" {"lastChunkHandling":"strict"}
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
-"Z===" {"lastChunkHandling":"stop-before-partial"}
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
-"Z===" {"alphabet":"base64url"}
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-SyntaxError: Found a character that cannot be part of a valid base64 string. | 
-Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
 " Zg==" undefined
 SyntaxError: Found a character that cannot be part of a valid base64 string. | 
 SyntaxError: Found a character that cannot be part of a valid base64 string. | 

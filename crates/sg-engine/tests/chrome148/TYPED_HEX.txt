@@ -243,23 +243,19 @@ TypeError: Cannot perform Uint8Array.prototype.setFromBase64 on a detached or ou
 0 | 
 SyntaxError: Input string must contain hex characters in even length | 
 # ok
-==== sg-case 490e28b5e3bcdf7a
+==== sg-case c962c4121fba0fb7
 TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
 TypeError: Method Map.prototype.get called on incompatible receiver [object Int8Array] | 
 TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver #<Map> | 
-TypeError: v is not a function | 
 TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
 TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8ClampedArray] | 
 TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver #<Map> | 
-TypeError: v is not a function | 
 TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
 TypeError: Method Map.prototype.get called on incompatible receiver [object Float64Array] | 
 TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver #<Map> | 
-TypeError: v is not a function | 
 TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
 TypeError: Method Map.prototype.get called on incompatible receiver [object Uint16Array] | 
 TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver #<Map> | 
-TypeError: v is not a function | 
 TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
 TypeError: Method Map.prototype.get called on incompatible receiver [object Int8Array] | 
 TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver #<Map> | 

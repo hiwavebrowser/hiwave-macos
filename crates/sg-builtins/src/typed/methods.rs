@@ -43,7 +43,8 @@ fn place_of<'s, S: Store>(cx: &'s Scope<'_, S>, array: Local, view: View, i: u64
 
 fn copy<S: Store>(cx: &Scope<'_, S>, from: (Local, u64), to: (Local, u64), count: u64) -> Result<(), Halt> {
     cx.charge(work(count as usize))?;
-    if cx.copy_bytes(from, to, count) {
+    // Where nothing is left to copy, the two places can be behind the end.
+    if count == 0 || cx.copy_bytes(from, to, count) {
         Ok(())
     } else {
         Err(Halt::Unsupported("a copy of a typed array that does not fit"))
