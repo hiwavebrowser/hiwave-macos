@@ -74,3 +74,17 @@ matchAll 1 'all' match flags matchAll
 ==== sg-case a27f610640ef042a
 string number number string string number string number string string number string string string string string string number number string number string string string number
 # ok
+==== sg-case 60e3782b65f4b042
+'<a name="1">abcdef</a>' this.s a.s
+'<big>abcdef</big>' this.s
+'ABCDEF' this.s
+# ok
+==== sg-case 8bad48c2a6733cfb
+anchor TypeError threw t threw a '<a name="1">abc</a>' TypeError / t a
+fontsize TypeError threw t threw a '<font size="1">abc</font>' TypeError / t a
+localeCompare TypeError threw t threw a stops TypeError / t a
+normalize TypeError threw t threw a RangeError TypeError / t a
+# ok
+==== sg-case 74f4c76f382262e7
+string string string string string string string string
+# ok
