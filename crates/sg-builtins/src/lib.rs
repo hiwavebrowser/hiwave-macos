@@ -9,6 +9,7 @@ mod array;
 pub mod bigint;
 mod boolean;
 mod error;
+mod fdlibm;
 mod function;
 mod glibc;
 mod math;
