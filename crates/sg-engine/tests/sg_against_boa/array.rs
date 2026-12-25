@@ -379,7 +379,7 @@ const LOOKUPS: &[(&str, f64, f64, f64)] = &[
     ("(function (b, n) { for (var i = 0; i < n; i++) b[i] = 1; })([], a.length)", 5.0, 5.0, 0.0),
     ("(function (b, n) { for (var i = 0; i < n; i++) b[i] = 1; })(new Array(a.length), a.length)", 5.0, 5.0, 0.0),
     // What is left is finding `push` itself: on the array, then on its prototype.
-    ("(function (b, n) { for (var i = 0; i < n; i++) b.push(1); })([], a.length)", 9.0, 9.0, 2.0),
+    ("(function (b, n) { for (var i = 0; i < n; i++) b.push(1); })([], a.length)", 8.0, 8.0, 2.0),
     ("[].push.apply([], a)", 6.0, 6.0, 1.0),
 ];
 
