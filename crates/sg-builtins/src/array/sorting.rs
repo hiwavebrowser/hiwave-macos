@@ -43,7 +43,7 @@ fn before<S: Store>(cx: &Scope<'_, S>, compare: Local, x: Local, y: Local) -> Re
 }
 
 /// The comparison function of `sort` and `toSorted`, asked for before anything else is.
-fn comparison<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s>, Halt> {
+pub(crate) fn comparison<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s>, Halt> {
     let compare = args.get(0);
     if cx.is_undefined(compare) || cx.is_callable(compare) {
         Ok(compare)
