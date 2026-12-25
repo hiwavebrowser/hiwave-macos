@@ -231,7 +231,7 @@ fn finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if !cx.is_callable(on_finally) {
         return invoke_then(cx, this, &[on_finally, on_finally]);
     }
-    let after = |function: NativeFn<S>| {
+    let after = |function: NativeFn<S>| -> Out<'s> {
         let f = cx.closure("", 1, function, false, 2)?;
         cx.set_slot(f, ON_FINALLY, on_finally);
         cx.set_slot(f, OF, c);
