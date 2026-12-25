@@ -465,7 +465,7 @@ fn next_index(i: u32) -> Result<Key, Halt> {
 }
 
 /// Where the values of a text stand in it, for the reviver.
-struct Log<'l> {
+pub(super) struct Log<'l> {
     /// The values as they were read, by their numbers in `records`.
     originals: Local<'l>,
     /// Every value after what it holds, so the whole text's is the last.
