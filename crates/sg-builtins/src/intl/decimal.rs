@@ -97,7 +97,7 @@ impl Decimal {
 }
 
 /// The number after an `e`. One too long to read is as good as any other that is out of reach.
-fn exponent(text: &[u8]) -> Option<i64> {
+pub(super) fn exponent(text: &[u8]) -> Option<i64> {
     let (sign, digits) = match text {
         [b'-', digits @ ..] => (-1, digits),
         [b'+', digits @ ..] | digits => (1, digits),

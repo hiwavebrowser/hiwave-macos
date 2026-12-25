@@ -2,7 +2,7 @@
 //!
 //! Built: the styles `decimal` and `percent`, the notations `standard` and `compact`, digits, grouping and signs. Other
 //! styles, notations and ways of rounding stop the program, once their options were read.
-use super::decimal::Decimal;
+use super::decimal::{exponent, Decimal};
 use super::{invalid, locale, within, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
@@ -314,6 +314,11 @@ impl Number {
             Some(digits) if near.is_finite() => {
                 if digits.magnitude() < -1000 {
                     return Err(Halt::Unsupported("a number this close to zero"));
+                }
+                // Zero with a very large exponent is an error in Chrome.
+                let after_e = text.split_once(['e', 'E']).and_then(|(_, after)| exponent(after.as_bytes()));
+                if digits.is_zero() && after_e.is_some_and(|e| e.abs() > 1000) {
+                    return Err(Halt::Unsupported("zero with such an exponent"));
                 }
                 Ok(Number { negative: text.starts_with('-'), size: Size::Finite(digits) })
             }
