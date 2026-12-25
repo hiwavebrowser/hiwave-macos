@@ -1790,7 +1790,8 @@ impl SourceTextModule {
             // 19. Let varDeclarations be the VarScopedDeclarations of code.
             let var_declarations = var_scoped_declarations(source);
             // 20. Let declaredVarNames be a new empty List.
-            let mut declared_var_names = Vec::new();
+            // HIWAVE PATCH (declaration-lists): a set.
+            let mut declared_var_names = rustc_hash::FxHashSet::default();
             // 21. For each element d of varDeclarations, do
             for var in var_declarations {
                 // a. For each element dn of the BoundNames of d, do
@@ -1798,7 +1799,8 @@ impl SourceTextModule {
                     let name = name.to_js_string(compiler.interner());
 
                     // i. If declaredVarNames does not contain dn, then
-                    if !declared_var_names.contains(&name) {
+                    // 3. Append dn to declaredVarNames.
+                    if declared_var_names.insert(name.clone()) {
                         // 1. Perform ! env.CreateMutableBinding(dn, false).
                         // 2. Perform ! env.InitializeBinding(dn, undefined).
                         let binding = env
@@ -1810,9 +1812,6 @@ impl SourceTextModule {
                             &index,
                             &CallFrame::undefined_register(),
                         );
-
-                        // 3. Append dn to declaredVarNames.
-                        declared_var_names.push(name);
                     }
                 }
             }

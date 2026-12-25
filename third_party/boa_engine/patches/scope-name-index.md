@@ -20,7 +20,7 @@ return the existing binding), so a position never changes and the map answers wh
 first binding of that name answered. Lookups go through the map; iteration, indices and flags are
 unchanged. The instantiation loops keep their lists (and their order) and test membership in an
 `FxHashSet` kept beside each list. The Annex B function checks and the declared-function-name checks
-stay linear scans: they are correct, and their lists are short (one entry per function declaration).
+are sets too since [declaration-lists](declaration-lists.md).
 
 **Re-applying on a Boa update.** Every write to a scope's bindings goes through `Bindings::push`,
 which keeps the index; a new upstream lookup by name must use `find_name` / `find_name_mut`, and any

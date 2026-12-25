@@ -87,7 +87,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
             f.lexical_decls(script.statements(), s);
         })?;
         if strict {
-            for d in &last_functions(var_scoped_declarations(&script))? {
+            for d in last_functions(var_scoped_declarations(&script))? {
                 let r = f.temp()?;
                 f.closure_of(d, r)?;
                 f.initialise(d.name().sym(), r)?;
@@ -101,7 +101,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
             for d in var_scoped_declarations(&script) {
                 match d {
                     VarScopedDeclaration::VariableDeclaration(d) => {
-                        for name in bound_names(&d) {
+                        for name in bound_names(d) {
                             if declared.insert(name) {
                                 let name = f.name(name)?;
                                 f.asm.emit(Op::DeclareVar { name });
@@ -111,7 +111,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                     VarScopedDeclaration::FunctionDeclaration(d) => {
                         declared.insert(d.name().sym());
                         let r = f.temp()?;
-                        f.closure_of(&d, r)?;
+                        f.closure_of(d, r)?;
                         let name = f.name(d.name().sym())?;
                         f.asm.emit(Op::DeclareFunction { name, a: r });
                         f.free(r);
@@ -126,7 +126,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
 }
 
 /// The functions to create on entry: for each name, the last declaration.
-fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<FunctionDeclaration>> {
+fn last_functions(declarations: Vec<VarScopedDeclaration<'_>>) -> R<Vec<&FunctionDeclaration>> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for d in declarations.into_iter().rev() {
@@ -1511,7 +1511,7 @@ impl<'a> Body<'a, '_> {
         }
         for d in functions {
             let t = self.temp()?;
-            self.closure_of(&d, t)?;
+            self.closure_of(d, t)?;
             self.initialise(d.name().sym(), t)?;
             self.free(t);
         }
