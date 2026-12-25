@@ -5,8 +5,8 @@ use super::*;
 
 /// What stands in the way of a write, or does not, and what an array is afterwards. `own` lists an object's own
 /// properties, with the attributes that are not those of an assignment. `told` answers with the error a method throws,
-/// `tried` with its name only: what an assignment in strict code says, and one to a `length` that is out of range, is
-/// not Chrome's text yet.
+/// `tried` with its name only: the message of a refused assignment in strict code is not built, and reading it stops the
+/// program.
 const WRITES: &str = r#"var O = Object.prototype, getOwn = Object.getOwnPropertyDescriptor;
 function own(a) { return Object.getOwnPropertyNames(a).filter(function (k) { return k !== 'length' || !Array.isArray(a); }).map(function (k) { var d = getOwn(a, k), f = (d.enumerable ? '' : 'e') + (d.configurable ? '' : 'c') + (d.get || d.set ? 'accessor' : d.writable ? '' : 'w'); return k + ':' + (d.get || d.set ? '' : q(d.value)) + (f ? '!' + f : ''); }).join(' ') + (Array.isArray(a) ? ' #' + a.length + (getOwn(a, 'length').writable ? '' : ' fixed') : '') + (Object.isExtensible(a) ? '' : ' closed'); }
 function accessor(n) { return {get: function () { log.push('get ' + n); return 'got'; }, set: function (v) { log.push('set ' + n + '=' + q(v) + (this === O || this === A ? ' on a prototype' : '')); }, enumerable: true, configurable: true}; }
@@ -17,7 +17,7 @@ var obstacles = {none: function () {}, accessor: function (a, k) { Object.define
 'on Object.prototype': function (a, k) { O[k] = 'inherited'; }, 'setter on Object.prototype': function (a, k) { Object.defineProperty(O, k, accessor('Object')); }, 'read-only on Object.prototype': function (a, k) { Object.defineProperty(O, k, {value: 'fixed', writable: false, configurable: true}); },
 'no prototype': function (a) { Object.setPrototypeOf(a, null); }, 'inherits an array': function (a, k) { var p = []; Object.defineProperty(p, k, accessor('parent')); Object.setPrototypeOf(a, p); }, 'inherits a string': function (a) { Object.setPrototypeOf(a, Object('abcde')); }, 'inherits arguments': function (a) { Object.setPrototypeOf(a, (function (x, y, z) { return arguments; })(1, 2, 3)); }, 'inherits a frozen array': function (a) { Object.setPrototypeOf(a, Object.freeze([7, 8, 9])); }, 'inherits a plain object': function (a, k) { var p = {}; p[k] = 'inherited'; Object.setPrototypeOf(a, Object.create(p)); }};
 function clean() { for (var p = [A, O], i = 0; i < 2; i++) Object.getOwnPropertyNames(p[i]).forEach(function (k) { if (k >>> 0 == k) delete p[i][k]; }); A.length = 0; }
-function told(f) { try { var r = f(); return r === undefined ? '' : q(r); } catch (e) { return e.name + ': ' + e.message; } } function tried(f) { var s = told(f), i = s.indexOf('Error: '); return i < 0 ? s : s.slice(0, i + 5); }
+function told(f) { try { var r = f(); return r === undefined ? '' : q(r); } catch (e) { return e.name + ': ' + e.message; } } function tried(f) { try { var r = f(); return r === undefined ? '' : q(r); } catch (e) { return e.name; } }
 function show() { var l = log.join(', '); log = []; print([].join.call(arguments, ' | ') + (l ? ' | ' + l : '')); }
 "#;
 

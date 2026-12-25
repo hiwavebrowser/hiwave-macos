@@ -1,4 +1,4 @@
-==== sg-case 39ec1d234f1fed26
+==== sg-case 75237e0c90354a68
 none | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
 none | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
 none | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
@@ -72,7 +72,7 @@ inherits a plain object | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
 inherits a plain object | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
 inherits a plain object | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
 # ok
-==== sg-case ec7cbccd4ca7d63f
+==== sg-case a2041d283cfab1a1
 value | push | 2 |  | 0:1 1:2 2:'v' 3:'x' #4
 value | push | 3 |  | 0:1 1:2 3:'v' #4
 value | push | next |  | 0:1 1:2 2:3 3:'v' #4
@@ -115,7 +115,7 @@ key | gone | 0:1 1:2 2:'v' #3 | value, key
 TypeError | key, value
 TypeError | key, value
 # ok
-==== sg-case a9baae164494bc77
+==== sg-case 854253bf58e64a2d
 before | [undefined, false, 4, undefined, undefined, 4, undefined, -1] |  #3 | 0:1 3:4 #4 |  |  #0
 P[1] | ['p', true, 4, 'p', 'p', 4, undefined, 1] | 1:'p' #3 | 0:1 3:4 #4 |  |  #0
 each its own | ['h', true, 4, 'o', 'd', 4, undefined, -1] | 1:'p' #3 | 0:1 1:'h' 3:4 #4 | 1:'o' | 1:'d' #2
@@ -130,7 +130,7 @@ TypeError
 0:'p0' 1:'p1' 2:'p2' #3 | 0:'p00' 1:'p11' 2:'p22' #3
 0:0 1:1 2:2 #3 | set late=3
 # ok
-==== sg-case ee3e5f1ac77a8b00
+==== sg-case b15628b75bd3935a
 A0 | true | 1:2 #2 | 1
 0:'mine' 1:2 #2 | A0
 A1 | 2
@@ -144,7 +144,7 @@ O0 | O1 |  #2
 late | 1:1!cw #2 fixed closed
 TypeError | TypeError | TypeError
 # ok
-==== sg-case b0cafa5410ee9b2a
+==== sg-case 51181197b81cd698
 setter | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
 setter | 2 | 5 | 0:0 1:1 2:2 3:'a' #5 | set Array='b'
 setter | 3 | 6 | 0:0 1:1 2:2 3:'a' 5:'c' #6 | set Array='b'
