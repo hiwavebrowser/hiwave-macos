@@ -6,7 +6,7 @@
 use crate::host::{Side, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
 use crate::runtime::Descriptor;
-use crate::store::{Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use crate::store::{Attrs, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -500,6 +500,54 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `[[OwnPropertyKeys]]`.
     pub fn own_keys(&self, object: Local) -> R<Vec<Key>> {
         self.vm.own_keys(self.cell(object)?)
+    }
+
+    // ---- the table of a map or set: see `Store` ----
+
+    /// How many entries it has.
+    pub fn table_len(&self, table: Local) -> u32 {
+        self.store().table_len(self.peek(table))
+    }
+
+    /// Every key on its way to a table comes through here. No store compares bigints by value yet, so one stops the
+    /// program.
+    fn table_key<'k>(&self, key: Local<'k>) -> R<Local<'k>> {
+        match self.kind(key) {
+            Kind::BigInt => Err(Halt::Unsupported("a bigint as the key of a map or set")),
+            _ => Ok(key),
+        }
+    }
+
+    /// The value stored with a key.
+    pub fn table_get(&self, table: Local, key: Local) -> R<Option<Local<'_>>> {
+        let key = self.peek(self.table_key(key)?);
+        self.store().table_get(self.peek(table), key).map(|value| self.root(value)).transpose()
+    }
+
+    pub fn table_has(&self, table: Local, key: Local) -> R<bool> {
+        let key = self.peek(self.table_key(key)?);
+        Ok(self.store().table_get(self.peek(table), key).is_some())
+    }
+
+    /// Stores `value` with `key`, in the entry that has the key or a new last one.
+    pub fn table_put(&self, table: Local, key: Local, value: Local) -> R<Put> {
+        self.store().table_put(self.cell(table)?, self.cell(self.table_key(key)?)?, self.cell(value)?).map_err(OutOfMemory::halt)
+    }
+
+    /// Deletes the entry with this key: whether there was one.
+    pub fn table_remove(&self, table: Local, key: Local) -> R<bool> {
+        Ok(self.store().table_remove(self.cell(table)?, self.cell(self.table_key(key)?)?))
+    }
+
+    pub fn table_clear(&self, table: Local) {
+        self.store().table_clear(self.peek(table));
+    }
+
+    /// The next entry from the cursor on, as its key and value, and the cursor for the one after it.
+    pub fn table_next(&self, table: Local, from: Cursor) -> R<Option<(Local<'_>, Local<'_>, Cursor)>> {
+        let Some((key, value, after)) = self.store().table_next(self.peek(table), from) else { return Ok(None) };
+        // Both are read before either is rooted, and rooting does not allocate.
+        Ok(Some((self.root(key)?, self.root(value)?, after)))
     }
 
     // ---- functions ----

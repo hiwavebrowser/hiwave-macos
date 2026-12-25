@@ -1,0 +1,110 @@
+==== sg-case b2bcd86a09601994
+TypeError: Constructor Map requires 'new'
+TypeError: Constructor Map requires 'new'
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Iterator value 5 is not an entry object
+TypeError: Iterator value ab is not an entry object
+TypeError: Iterator value 3 is not an entry object
+TypeError: Iterator value null is not an entry object
+TypeError: boolean true is not iterable (cannot read property Symbol(Symbol.iterator))
+0
+0
+TypeError: number 0 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Result of the Symbol.iterator method is not an object
+# ok
+==== sg-case 1bfb53ce7f90a3b3
+TypeError: Method Map.prototype.get called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.get called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.get called on incompatible receiver 5
+TypeError: Method Map.prototype.get called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.set called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.set called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.set called on incompatible receiver 5
+TypeError: Method Map.prototype.set called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.has called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.has called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.has called on incompatible receiver 5
+TypeError: Method Map.prototype.has called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.delete called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.delete called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.delete called on incompatible receiver 5
+TypeError: Method Map.prototype.delete called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.clear called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.clear called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.clear called on incompatible receiver 5
+TypeError: Method Map.prototype.clear called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.entries called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.entries called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.entries called on incompatible receiver 5
+TypeError: Method Map.prototype.entries called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.forEach called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.forEach called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.forEach called on incompatible receiver 5
+TypeError: Method Map.prototype.forEach called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.values called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.values called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.values called on incompatible receiver 5
+TypeError: Method Map.prototype.values called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.keys called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.keys called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.keys called on incompatible receiver 5
+TypeError: Method Map.prototype.keys called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.getOrInsert called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.getOrInsert called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.getOrInsert called on incompatible receiver 5
+TypeError: Method Map.prototype.getOrInsert called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.getOrInsertComputed called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.getOrInsertComputed called on incompatible receiver #<Set>
+TypeError: Method Map.prototype.getOrInsertComputed called on incompatible receiver 5
+TypeError: Method Map.prototype.getOrInsertComputed called on incompatible receiver #<Map>
+TypeError: Method get Map.prototype.size called on incompatible receiver #<Map>
+TypeError: Method get Map.prototype.size called on incompatible receiver 5
+TypeError: Method get Map.prototype.size called on incompatible receiver #<Set>
+1
+# ok
+==== sg-case 93a1ff36d9d62d43
+TypeError: undefined is not a function
+TypeError: object is not a function
+TypeError: string "s" is not a function
+TypeError: Method Map Iterator.prototype.next called on incompatible receiver #<Object>
+TypeError: Method Map Iterator.prototype.next called on incompatible receiver [object Set Iterator]
+TypeError: Method Map Iterator.prototype.next called on incompatible receiver undefined
+TypeError: Method Map Iterator.prototype.next called on incompatible receiver [object Array Iterator]
+TypeError: Map.prototype.getOrInsertComputed is not a function
+TypeError: Map.prototype.getOrInsertComputed is not a function
+TypeError: Map.prototype.getOrInsertComputed is not a function
+# ok
+==== sg-case 8044657044964cf4
+TypeError: '5' returned for property 'set' of object '#<Map>' is not a function
+0
+TypeError: '5' returned for property 'set' of object '#<Map>' is not a function
+TypeError: 'undefined' returned for property 'set' of object '#<Map>' is not a function
+TypeError: 'undefined' returned for property 'set' of object '#<Map>' is not a function
+TypeError: 'text' returned for property 'set' of object '#<Map>' is not a function
+TypeError: '#<Object>' returned for property 'set' of object '#<Map>' is not a function
+TypeError: 'undefined' returned for property 'set' of object '#<Map>' is not a function
+TypeError: 'Symbol(y)' returned for property 'set' of object '#<C>' is not a function
+TypeError: 'undefined' returned for property 'set' of object '#<Object>' is not a function
+thrown 'getter'
+# ok
+==== sg-case 51ffe554cdef125e
+TypeError: Method Map.prototype.get called on incompatible receiver [object Set]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Set Iterator]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Array Iterator]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Map Iterator]
+TypeError: Method Set.prototype.has called on incompatible receiver [object Map]
+TypeError: Method Set.prototype.has called on incompatible receiver #<Object>
+TypeError: Method Map.prototype.get called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.get called on incompatible receiver [object Set Iterator]
+TypeError: Method Map.prototype.get called on incompatible receiver [object String Iterator]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Map Iterator]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+TypeError: Method Map.prototype.get called on incompatible receiver #<Array>
+TypeError: Method Map.prototype.get called on incompatible receiver [object Map Iterator]
+TypeError: Method Set.prototype.has called on incompatible receiver #<A>
+'[object Object]'
+# ok
