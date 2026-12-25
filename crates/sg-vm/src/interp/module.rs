@@ -99,7 +99,7 @@ impl<S: Store> Vm<S> {
         if linked.iter().any(|l| l.imports.iter().any(|b| matches!(b, Binding::Namespace(_)))) {
             return Err(Halt::Unsupported("a module namespace object"));
         }
-        self.enter_native();
+        self.mark_stack();
         let cx = Scope::open(self);
         for l in &linked {
             self.make(&cx.child(), l.module)?;
@@ -150,7 +150,7 @@ impl<S: Store> Vm<S> {
             modules.running = true;
             modules.graph.walk(root)
         };
-        self.enter_native();
+        self.mark_stack();
         let end = loop {
             // Nothing is borrowed while a module's code runs.
             let step = self.modules.borrow_mut().graph.next(&mut walk);

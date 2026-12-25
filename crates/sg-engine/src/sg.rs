@@ -87,7 +87,23 @@ impl SgEngine {
             Err(Halt::Throw) => End::Threw(self.vm.thrown_name().unwrap_or_else(|| "Uncaught".to_owned())),
             Err(halt) => return Err(stopped(halt)),
         };
+        self.run_jobs()?;
         Ok(Outcome { lines: self.vm.output(), end })
+    }
+
+    /// Runs the jobs that wait, also when the program threw. What a job throws is the host's to report, and here is nobody
+    /// to report it to.
+    fn run_jobs(&self) -> Result<(), String> {
+        loop {
+            match self.vm.run_jobs() {
+                Ok(()) => return Ok(()),
+                Err(Halt::Throw) => {
+                    let cx = self.vm.scope();
+                    let _ = cx.caught();
+                }
+                Err(halt) => return Err(stopped(halt)),
+            }
+        }
     }
 
     /// Runs the module `files[0]`, with a name and a text for each; a specifier is `./` and a name. Returns what was
@@ -109,6 +125,7 @@ impl SgEngine {
             }
             Err(halt) => return Err(stopped(halt)),
         };
+        self.run_jobs()?;
         Ok(self.vm.output().into_iter().map(|line| line + "\n").collect::<String>() + &end)
     }
 
