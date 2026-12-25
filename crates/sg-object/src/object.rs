@@ -1,6 +1,7 @@
 //! An object on the heap (SG2 section 3).
 //!
-//! Its shape word holds the `ShapeId` in the low 32 bits and the elements kind above them. Its slots are the
+//! Its shape word holds the `ShapeId` in the low 32 bits, the elements kind above them and [`identity`] in the highest
+//! 24. Its slots are the
 //! shape's inline slots, then one for the overflow array, one for the elements array, then whatever the caller
 //! asked for. Indices that an assignment would make are elements; any other property, sparse and non-default
 //! indices included, is in the shape.
@@ -11,12 +12,16 @@
 use crate::{Attributes, PropertyKey, ShapeId, ShapeTable, SlotIndex};
 use sg_heap::{Local, OutOfMemory, Scope, OBJECT};
 use sg_value::Value;
+use std::cell::Cell;
 
 /// The layouts this crate allocates. A caller's own kinds start at `FIRST_FREE_KIND`.
 pub const OBJECT_KIND: u16 = OBJECT | 1;
 const SLOTS_KIND: u16 = OBJECT | 2;
 const PAIR_KIND: u16 = OBJECT | 3;
-pub const FIRST_FREE_KIND: u16 = OBJECT | 4;
+/// The first of four, for `table.rs`.
+pub(crate) const TABLE_KIND: u16 = OBJECT | 4;
+pub(crate) const BUCKETS_KIND: u16 = OBJECT | 8;
+pub const FIRST_FREE_KIND: u16 = OBJECT | 9;
 
 /// How far past the last element a new one may be and still be an element.
 const MAX_GAP: u32 = 1024;
@@ -37,6 +42,7 @@ pub struct Own {
 }
 
 const HOLEY: u64 = 1 << 32;
+const IDENTITY_AT: u32 = 40;
 
 /// An object with no properties, the shape `shape` and `extra` slots of `undefined` for the caller.
 pub fn new<'s>(
@@ -61,6 +67,19 @@ pub fn shape(scope: &Scope<Value>, object: Local) -> ShapeId {
 pub fn set_shape(scope: &Scope<Value>, object: Local, shape: ShapeId) {
     let kind = scope.shape(object) & !u64::from(u32::MAX);
     scope.set_shape(object, kind | u64::from(shape.to_bits()));
+}
+
+/// A number that stays with the object when it moves or changes, for hashing: given when first asked for, the one after
+/// `last`. Two objects can have the same one once 2^24 - 1 have been given.
+pub fn identity(scope: &Scope<Value>, object: Local, last: &Cell<u32>) -> u32 {
+    let word = scope.shape(object);
+    let mut identity = (word >> IDENTITY_AT) as u32;
+    if identity == 0 {
+        identity = last.get() % 0xFF_FFFF + 1;
+        last.set(identity);
+        scope.set_shape(object, word | u64::from(identity) << IDENTITY_AT);
+    }
+    identity
 }
 
 pub fn elements(scope: &Scope<Value>, object: Local) -> Elements {
