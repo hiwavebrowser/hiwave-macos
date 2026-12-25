@@ -167,6 +167,7 @@ fn class_name(class: Class) -> &'static str {
         Class::Symbol => "Symbol",
         Class::BigInt => "BigInt",
         Class::Arguments => "Arguments",
+        Class::Date => "Date",
         Class::Map => "Map",
         Class::Set => "Set",
         Class::MapIterator => "Map Iterator",

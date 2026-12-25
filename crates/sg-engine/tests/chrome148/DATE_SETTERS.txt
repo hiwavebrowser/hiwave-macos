@@ -1,0 +1,519 @@
+==== sg-case ee9570a7d9f9f2fd
+setUTCMilliseconds  true NaN
+setUTCMilliseconds  true NaN
+setUTCMilliseconds 1 true 1580473845001
+setUTCMilliseconds 1, true 1580473845001
+setUTCMilliseconds 1,2 true 1580473845001
+setUTCMilliseconds 1,2,3 true 1580473845001
+setUTCMilliseconds 1,2,3,4 true 1580473845001
+setUTCMilliseconds -1 true 1580473844999
+setUTCMilliseconds 1000,1000 true 1580473846000
+setUTCMilliseconds 1.9,-1.9 true 1580473845001
+setUTCMilliseconds  true 1580473845000
+setUTCMilliseconds 5,true true 1580473845005
+setUTCMilliseconds NaN true NaN
+setUTCMilliseconds Infinity true NaN
+setUTCMilliseconds 1,NaN true 1580473845001
+setUTCMilliseconds 1e+300 true NaN
+setUTCMilliseconds x true NaN
+setUTCSeconds  true NaN
+setUTCSeconds  true NaN
+setUTCSeconds 1 true 1580473801678
+setUTCSeconds 1, true NaN
+setUTCSeconds 1,2 true 1580473801002
+setUTCSeconds 1,2,3 true 1580473801002
+setUTCSeconds 1,2,3,4 true 1580473801002
+setUTCSeconds -1 true 1580473799678
+setUTCSeconds 1000,1000 true 1580474801000
+setUTCSeconds 1.9,-1.9 true 1580473800999
+setUTCSeconds  true 1580473800678
+setUTCSeconds 5,true true 1580473805001
+setUTCSeconds NaN true NaN
+setUTCSeconds Infinity true NaN
+setUTCSeconds 1,NaN true NaN
+setUTCSeconds 1e+300 true NaN
+setUTCSeconds x true NaN
+setUTCMinutes  true NaN
+setUTCMinutes  true NaN
+setUTCMinutes 1 true 1580472105678
+setUTCMinutes 1, true NaN
+setUTCMinutes 1,2 true 1580472062678
+setUTCMinutes 1,2,3 true 1580472062003
+setUTCMinutes 1,2,3,4 true 1580472062003
+setUTCMinutes -1 true 1580471985678
+setUTCMinutes 1000,1000 true 1580533000678
+setUTCMinutes 1.9,-1.9 true 1580472059678
+setUTCMinutes  true 1580472045678
+setUTCMinutes 5,true true 1580472301678
+setUTCMinutes NaN true NaN
+setUTCMinutes Infinity true NaN
+setUTCMinutes 1,NaN true NaN
+setUTCMinutes 1e+300 true NaN
+setUTCMinutes x true NaN
+setUTCHours  true NaN
+setUTCHours  true NaN
+setUTCHours 1 true 1580434245678
+setUTCHours 1, true NaN
+setUTCHours 1,2 true 1580432565678
+setUTCHours 1,2,3 true 1580432523678
+setUTCHours 1,2,3,4 true 1580432523004
+setUTCHours -1 true 1580427045678
+setUTCHours 1000,1000 true 1584088845678
+setUTCHours 1.9,-1.9 true 1580432385678
+setUTCHours  true 1580430645678
+setUTCHours 5,true true 1580446905678
+setUTCHours NaN true NaN
+setUTCHours Infinity true NaN
+setUTCHours 1,NaN true NaN
+setUTCHours 1e+300 true NaN
+setUTCHours x true NaN
+setUTCDate  true NaN
+setUTCDate  true NaN
+setUTCDate 1 true 1577881845678
+setUTCDate 1, true 1577881845678
+setUTCDate 1,2 true 1577881845678
+setUTCDate 1,2,3 true 1577881845678
+setUTCDate 1,2,3,4 true 1577881845678
+setUTCDate -1 true 1577709045678
+setUTCDate 1000,1000 true 1664195445678
+setUTCDate 1.9,-1.9 true 1577881845678
+setUTCDate  true 1577795445678
+setUTCDate 5,true true 1578227445678
+setUTCDate NaN true NaN
+setUTCDate Infinity true NaN
+setUTCDate 1,NaN true 1577881845678
+setUTCDate 1e+300 true NaN
+setUTCDate x true NaN
+setUTCMonth  true NaN
+setUTCMonth  true NaN
+setUTCMonth 1 true 1583152245678
+setUTCMonth 1, true NaN
+setUTCMonth 1,2 true 1580646645678
+setUTCMonth 1,2,3 true 1580646645678
+setUTCMonth 1,2,3,4 true 1580646645678
+setUTCMonth -1 true 1577795445678
+setUTCMonth 1000,1000 true 4293779445678
+setUTCMonth 1.9,-1.9 true 1580387445678
+setUTCMonth  true 1580473845678
+setUTCMonth 5,true true 1591014645678
+setUTCMonth NaN true NaN
+setUTCMonth Infinity true NaN
+setUTCMonth 1,NaN true NaN
+setUTCMonth 1e+300 true NaN
+setUTCMonth x true NaN
+setUTCFullYear  true NaN
+setUTCFullYear  true NaN
+setUTCFullYear 1 true -62132959754322
+setUTCFullYear 1, true NaN
+setUTCFullYear 1,2 true -62127862154322
+setUTCFullYear 1,2,3 true -62130281354322
+setUTCFullYear 1,2,3,4 true -62130281354322
+setUTCFullYear -1 true -62196118154322
+setUTCFullYear 1000,1000 true -27978002954322
+setUTCFullYear 1.9,-1.9 true -62135638154322
+setUTCFullYear  true -62164582154322
+setUTCFullYear 5,true true -62004050954322
+setUTCFullYear NaN true NaN
+setUTCFullYear Infinity true NaN
+setUTCFullYear 1,NaN true NaN
+setUTCFullYear 1e+300 true NaN
+setUTCFullYear x true NaN
+setMilliseconds  true NaN
+setMilliseconds  true NaN
+setMilliseconds 1 true 1580473845001
+setMilliseconds 1, true 1580473845001
+setMilliseconds 1,2 true 1580473845001
+setMilliseconds 1,2,3 true 1580473845001
+setMilliseconds 1,2,3,4 true 1580473845001
+setMilliseconds -1 true 1580473844999
+setMilliseconds 1000,1000 true 1580473846000
+setMilliseconds 1.9,-1.9 true 1580473845001
+setMilliseconds  true 1580473845000
+setMilliseconds 5,true true 1580473845005
+setMilliseconds NaN true NaN
+setMilliseconds Infinity true NaN
+setMilliseconds 1,NaN true 1580473845001
+setMilliseconds 1e+300 true NaN
+setMilliseconds x true NaN
+setSeconds  true NaN
+setSeconds  true NaN
+setSeconds 1 true 1580473801678
+setSeconds 1, true NaN
+setSeconds 1,2 true 1580473801002
+setSeconds 1,2,3 true 1580473801002
+setSeconds 1,2,3,4 true 1580473801002
+setSeconds -1 true 1580473799678
+setSeconds 1000,1000 true 1580474801000
+setSeconds 1.9,-1.9 true 1580473800999
+setSeconds  true 1580473800678
+setSeconds 5,true true 1580473805001
+setSeconds NaN true NaN
+setSeconds Infinity true NaN
+setSeconds 1,NaN true NaN
+setSeconds 1e+300 true NaN
+setSeconds x true NaN
+setMinutes  true NaN
+setMinutes  true NaN
+setMinutes 1 true 1580472105678
+setMinutes 1, true NaN
+setMinutes 1,2 true 1580472062678
+setMinutes 1,2,3 true 1580472062003
+setMinutes 1,2,3,4 true 1580472062003
+setMinutes -1 true 1580471985678
+setMinutes 1000,1000 true 1580533000678
+setMinutes 1.9,-1.9 true 1580472059678
+setMinutes  true 1580472045678
+setMinutes 5,true true 1580472301678
+setMinutes NaN true NaN
+setMinutes Infinity true NaN
+setMinutes 1,NaN true NaN
+setMinutes 1e+300 true NaN
+setMinutes x true NaN
+setHours  true NaN
+setHours  true NaN
+setHours 1 true 1580434245678
+setHours 1, true NaN
+setHours 1,2 true 1580432565678
+setHours 1,2,3 true 1580432523678
+setHours 1,2,3,4 true 1580432523004
+setHours -1 true 1580427045678
+setHours 1000,1000 true 1584088845678
+setHours 1.9,-1.9 true 1580432385678
+setHours  true 1580430645678
+setHours 5,true true 1580446905678
+setHours NaN true NaN
+setHours Infinity true NaN
+setHours 1,NaN true NaN
+setHours 1e+300 true NaN
+setHours x true NaN
+setDate  true NaN
+setDate  true NaN
+setDate 1 true 1577881845678
+setDate 1, true 1577881845678
+setDate 1,2 true 1577881845678
+setDate 1,2,3 true 1577881845678
+setDate 1,2,3,4 true 1577881845678
+setDate -1 true 1577709045678
+setDate 1000,1000 true 1664195445678
+setDate 1.9,-1.9 true 1577881845678
+setDate  true 1577795445678
+setDate 5,true true 1578227445678
+setDate NaN true NaN
+setDate Infinity true NaN
+setDate 1,NaN true 1577881845678
+setDate 1e+300 true NaN
+setDate x true NaN
+setMonth  true NaN
+setMonth  true NaN
+setMonth 1 true 1583152245678
+setMonth 1, true NaN
+setMonth 1,2 true 1580646645678
+setMonth 1,2,3 true 1580646645678
+setMonth 1,2,3,4 true 1580646645678
+setMonth -1 true 1577795445678
+setMonth 1000,1000 true 4293779445678
+setMonth 1.9,-1.9 true 1580387445678
+setMonth  true 1580473845678
+setMonth 5,true true 1591014645678
+setMonth NaN true NaN
+setMonth Infinity true NaN
+setMonth 1,NaN true NaN
+setMonth 1e+300 true NaN
+setMonth x true NaN
+setFullYear  true NaN
+setFullYear  true NaN
+setFullYear 1 true -62132959754322
+setFullYear 1, true NaN
+setFullYear 1,2 true -62127862154322
+setFullYear 1,2,3 true -62130281354322
+setFullYear 1,2,3,4 true -62130281354322
+setFullYear -1 true -62196118154322
+setFullYear 1000,1000 true -27978002954322
+setFullYear 1.9,-1.9 true -62135638154322
+setFullYear  true -62164582154322
+setFullYear 5,true true -62004050954322
+setFullYear NaN true NaN
+setFullYear Infinity true NaN
+setFullYear 1,NaN true NaN
+setFullYear 1e+300 true NaN
+setFullYear x true NaN
+setTime  true NaN
+setTime  true NaN
+setTime 1 true 1
+setTime 1, true 1
+setTime 1,2 true 1
+setTime 1,2,3 true 1
+setTime 1,2,3,4 true 1
+setTime -1 true -1
+setTime 1000,1000 true 1000
+setTime 1.9,-1.9 true 1
+setTime  true 0
+setTime 5,true true 5
+setTime NaN true NaN
+setTime Infinity true NaN
+setTime 1,NaN true 1
+setTime 1e+300 true NaN
+setTime x true NaN
+setYear  true NaN
+setYear  true NaN
+setYear 1 true -2174815754322
+setYear 1, true -2174815754322
+setYear 1,2 true -2174815754322
+setYear 1,2,3 true -2174815754322
+setYear 1,2,3,4 true -2174815754322
+setYear -1 true -62196118154322
+setYear 1000,1000 true -30607586954322
+setYear 1.9,-1.9 true -2174815754322
+setYear  true -2206351754322
+setYear 5,true true -2048585354322
+setYear NaN true NaN
+setYear Infinity true NaN
+setYear 1,NaN true -2174815754322
+setYear 1e+300 true NaN
+setYear x true NaN
+# ok
+==== sg-case a57e38d98b586351
+setMilliseconds NaN NaN a
+NaN NaN a
+setSeconds NaN NaN a,b
+NaN NaN a,b
+setMinutes NaN NaN a,b,c
+NaN NaN a,b,c
+setHours NaN NaN a,b,c,d
+NaN NaN a,b,c,d
+setDate NaN NaN a
+NaN NaN a
+setMonth NaN NaN a,b
+NaN NaN a,b
+setFullYear -62130326400000 -62130326400000 a,b,c
+NaN NaN a,b,c
+setTime 1 1 a
+NaN NaN a
+setYear -2177452800000 -2177452800000 a
+NaN NaN a
+setUTCMilliseconds NaN NaN a
+NaN NaN a
+setUTCSeconds NaN NaN a,b
+NaN NaN a,b
+setUTCMinutes NaN NaN a,b,c
+NaN NaN a,b,c
+setUTCHours NaN NaN a,b,c,d
+NaN NaN a,b,c,d
+setUTCDate NaN NaN a
+NaN NaN a
+setUTCMonth NaN NaN a,b
+NaN NaN a,b
+setUTCFullYear -62130326400000 -62130326400000 a,b,c
+NaN NaN a,b,c
+# ok
+==== sg-case c63110a5cd34aaa8
+setMilliseconds 1003 1003
+1003 1003
+NaN 3456000000
+x 5
+setSeconds 3000 3000
+3000 3000
+NaN 3456000000
+x 5
+setMinutes 181000 181000
+181000 181000
+NaN 3456000000
+x 5
+setHours 10801000 10801000
+10801000 10801000
+NaN 3456000000
+x 5
+setDate 172801000 172801000
+172801000 172801000
+NaN 3456000000
+x 5
+setMonth 7776001000 7776001000
+7776001000 7776001000
+NaN 3456000000
+x 5
+setFullYear -62069068800000 -62069068800000
+-62072524800000 -62072524800000
+-62069068800000 -62069068800000
+x 5
+setUTCMilliseconds 1003 1003
+1003 1003
+NaN 3456000000
+x 5
+setUTCSeconds 3000 3000
+3000 3000
+NaN 3456000000
+x 5
+setUTCMinutes 181000 181000
+181000 181000
+NaN 3456000000
+x 5
+setUTCHours 10801000 10801000
+10801000 10801000
+NaN 3456000000
+x 5
+setUTCDate 172801000 172801000
+172801000 172801000
+NaN 3456000000
+x 5
+setUTCMonth 7776001000 7776001000
+7776001000 7776001000
+NaN 3456000000
+x 5
+setUTCFullYear -62069068800000 -62069068800000
+-62072524800000 -62072524800000
+-62069068800000 -62069068800000
+x 5
+setYear -2110924800000 -2110924800000
+-2114380800000 -2114380800000
+-2110924800000 -2110924800000
+x 5
+setTime 3 3
+3 3
+3 3
+x 5
+# ok
+==== sg-case 88b9d4a8d709f6e1
+1577836800000 1577836800000
+1591401600000 1591401600000
+915148800000 915148800000
+5 5
+NaN NaN NaN NaN
+# ok
+==== sg-case 8b6e1ba626962612
+0 -2203887476996 0 1900 2 1
+5 -2046121076996 5 1905 2 1
+49 -657586676996 49 1949 2 1
+50 -626050676996 50 1950 2 1
+99 920250123004 99 1999 2 1
+99.9 920250123004 99 1999 2 1
+100 -59006357876996 -1800 100 2 1
+1999 920250123004 99 1999 2 1
+-1 -62193653876996 -1901 -1 2 1
+-0.9 -2203887476996 0 1900 2 1
+NaN NaN NaN NaN NaN NaN
+undefined NaN NaN NaN NaN NaN
+70 5101323004 70 1970 2 1
+null -2203887476996 0 1900 2 1
+275761 NaN NaN NaN NaN NaN
+# ok
+==== sg-case 30217f4be63f1769
+8640000000000000 NaN NaN
+-8640000000000000 NaN NaN
+NaN 0 Infinity 1 -1 12 1
+8640000000000000 NaN
+NaN NaN
+1583107200000 1580515200000 1614556800000 1614556800000 1709164800000
+# ok
+==== sg-case dfa4bac16a5bf09e
+TypeError: Cannot convert a Symbol value to a number TypeError: Cannot convert a Symbol value to a number
+# ok
+==== sg-case 760657464b48fa3d
+setFullYear 0 0 1044057600000 1044057600000
+setFullYear 0 1 1044057600000 1044057600000
+setFullYear 0 2 1044057600000 1044057600000
+setFullYear 0 3 1044057600000 1044057600000
+setFullYear 1 0 1044057601000 1044057601000
+setFullYear 1 1 1044057601000 1044057601000
+setFullYear 1 2 1044057600000 1044057600000
+setFullYear 1 3 1044057600000 1044057600000
+setFullYear 2 0 1044057601000 1044057601000
+setFullYear 2 1 1044057601000 1044057601000
+setFullYear 2 2 1044057600000 1044057600000
+setFullYear 2 3 1044057600000 1044057600000
+setUTCFullYear 0 0 1044057600000 1044057600000
+setUTCFullYear 0 1 1044057600000 1044057600000
+setUTCFullYear 0 2 1044057600000 1044057600000
+setUTCFullYear 0 3 1044057600000 1044057600000
+setUTCFullYear 1 0 1044057601000 1044057601000
+setUTCFullYear 1 1 1044057601000 1044057601000
+setUTCFullYear 1 2 1044057600000 1044057600000
+setUTCFullYear 1 3 1044057600000 1044057600000
+setUTCFullYear 2 0 1044057601000 1044057601000
+setUTCFullYear 2 1 1044057601000 1044057601000
+setUTCFullYear 2 2 1044057600000 1044057600000
+setUTCFullYear 2 3 1044057600000 1044057600000
+setYear 0 0 1044835200000 1044835200000
+setYear 0 1 1041379200000 1041379200000
+setYear 0 2 1044835200000 1044835200000
+setYear 0 3 1041379200000 1041379200000
+setYear 1 0 1041379201000 1041379201000
+setYear 1 1 1041379201000 1041379201000
+setYear 1 2 1041379200000 1041379200000
+setYear 1 3 1041379200000 1041379200000
+setYear 2 0 1041379201000 1041379201000
+setYear 2 1 1041379201000 1041379201000
+setYear 2 2 1041379200000 1041379200000
+setYear 2 3 1041379200000 1041379200000
+setMonth 0 0 7776001000 7776001000
+setMonth 0 1 7776001000 7776001000
+setMonth 0 2 NaN 3456000000
+setMonth 0 3 NaN NaN
+setMonth 1 0 7776001000 7776001000
+setMonth 1 1 7776001000 7776001000
+setMonth 1 2 NaN 3456000000
+setMonth 1 3 NaN NaN
+setMonth 2 0 7776001000 7776001000
+setMonth 2 1 7776001000 7776001000
+setMonth 2 2 NaN NaN
+setMonth 2 3 NaN NaN
+setUTCMonth 0 0 7776001000 7776001000
+setUTCMonth 0 1 7776001000 7776001000
+setUTCMonth 0 2 NaN 3456000000
+setUTCMonth 0 3 NaN NaN
+setUTCMonth 1 0 7776001000 7776001000
+setUTCMonth 1 1 7776001000 7776001000
+setUTCMonth 1 2 NaN 3456000000
+setUTCMonth 1 3 NaN NaN
+setUTCMonth 2 0 7776001000 7776001000
+setUTCMonth 2 1 7776001000 7776001000
+setUTCMonth 2 2 NaN NaN
+setUTCMonth 2 3 NaN NaN
+setDate 0 0 172801000 172801000
+setDate 0 1 172801000 172801000
+setDate 0 2 NaN 3456000000
+setDate 0 3 NaN NaN
+setDate 1 0 172801000 172801000
+setDate 1 1 172801000 172801000
+setDate 1 2 NaN NaN
+setDate 1 3 NaN NaN
+setDate 2 0 172801000 172801000
+setDate 2 1 172801000 172801000
+setDate 2 2 NaN NaN
+setDate 2 3 NaN NaN
+setHours 0 0 10861000 10861000
+setHours 0 1 10861000 10861000
+setHours 0 2 NaN 3456000000
+setHours 0 3 NaN NaN
+setHours 1 0 10861000 10861000
+setHours 1 1 10861000 10861000
+setHours 1 2 NaN 3456000000
+setHours 1 3 NaN NaN
+setHours 2 0 10861000 10861000
+setHours 2 1 10861000 10861000
+setHours 2 2 NaN 3456000000
+setHours 2 3 NaN NaN
+setUTCMinutes 0 0 181001 181001
+setUTCMinutes 0 1 181001 181001
+setUTCMinutes 0 2 NaN 3456000000
+setUTCMinutes 0 3 NaN NaN
+setUTCMinutes 1 0 181001 181001
+setUTCMinutes 1 1 181001 181001
+setUTCMinutes 1 2 NaN 3456000000
+setUTCMinutes 1 3 NaN NaN
+setUTCMinutes 2 0 181001 181001
+setUTCMinutes 2 1 181001 181001
+setUTCMinutes 2 2 NaN 3456000000
+setUTCMinutes 2 3 NaN NaN
+setMilliseconds 0 0 1003 1003
+setMilliseconds 0 1 1003 1003
+setMilliseconds 0 2 NaN 3456000000
+setMilliseconds 0 3 NaN NaN
+setMilliseconds 1 0 1003 1003
+setMilliseconds 1 1 1003 1003
+setMilliseconds 1 2 NaN NaN
+setMilliseconds 1 3 NaN NaN
+setMilliseconds 2 0 1003 1003
+setMilliseconds 2 1 1003 1003
+setMilliseconds 2 2 NaN NaN
+setMilliseconds 2 3 NaN NaN
+# ok

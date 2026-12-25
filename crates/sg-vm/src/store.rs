@@ -258,6 +258,8 @@ classes! {
     StringIterator,
     /// What `JSON.rawJSON` makes. No slots: the text is its own frozen property.
     RawJson,
+    /// Slot 0 is the time, a number.
+    Date,
     /// These two are more than a brand: the store keeps a table with them, see `Store::table_put`.
     Map,
     Set,

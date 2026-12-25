@@ -10,7 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod array;
-pub mod bigint;
+mod bigint;
 mod boolean;
 mod date;
 mod error;
@@ -58,7 +58,6 @@ mod kept {
     /// its registers takes the `allow` off its line. `Reflect` needed none: `LIBRARY + 28` and the next are free.
     #[allow(dead_code)]
     pub const BIGINT: usize = LIBRARY + 14;
-    #[allow(dead_code)]
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
