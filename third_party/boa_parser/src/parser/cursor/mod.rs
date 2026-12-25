@@ -258,6 +258,11 @@ where
         self.buffered_lexer.record_function_start(linear, pos);
     }
 
+    /// HIWAVE PATCH (regexp-by-caller): see `Parser::set_regexp_by_caller`.
+    pub(super) fn set_regexp_by_caller(&mut self) {
+        self.buffered_lexer.set_regexp_by_caller();
+    }
+
     /// Sets the strict mode to strict or non-strict.
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.buffered_lexer.set_strict(strict);

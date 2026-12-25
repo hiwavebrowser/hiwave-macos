@@ -1,0 +1,131 @@
+==== sg-case 3d6aa623afd2e35c
+0 "(?:)" "/(?:)/g" true
+1 "null" "/null/g" true
+2 "(?:)" "/(?:)/g" true
+3 "a" "/a/g" true
+4 "1" "/1/g" true
+5 "true" "/true/g" true
+6 "[object Object]" "/[object Object]/g" true
+7 "(?:)" "/(?:)/g" true
+8 "a,b" "/a,b/g" true
+9 "\\/" "/\\//g" true
+10 "\\/" "/\\//g" true
+11 "[/]" "/[/]/g" true
+12 "[\\]/]\\/" "/[\\]/]\\//g" true
+13 "\\n" "/\\n/g" true
+14 "\\n" "/\\n/g" true
+15 "\\r\\u2028\\u2029" "/\\r\\u2028\\u2029/g" true
+16 "\\u2028" "/\\u2028/g" true
+17 "a\\/b\\/c" "/a\\/b\\/c/g" true
+18 "\\\\\\/" "/\\\\\\//g" true
+19 "(?:)" "/(?:)/g" true
+20 "\ud83d" "/\ud83d/g" true
+# ok
+==== sg-case 2fb144878de9ccf7
+0 ",false,false,false,false,false,false,false,false"
+"m"
+1 SyntaxError: Invalid flags supplied to RegExp constructor 'null'
+SyntaxError: Invalid flags supplied to RegExp constructor 'null'
+2 ",false,false,false,false,false,false,false,false"
+""
+3 "g,true,false,false,false,false,false,false,false"
+"g"
+4 "dgimsuy,true,true,true,true,true,true,true,false"
+"dgimsuy"
+5 "dgimsuy,true,true,true,true,true,true,true,false"
+"dgimsuy"
+6 "v,false,false,false,false,false,false,false,true"
+"v"
+7 SyntaxError: Invalid flags supplied to RegExp constructor 'uv'
+SyntaxError: Invalid flags supplied to RegExp constructor 'uv'
+8 SyntaxError: Invalid flags supplied to RegExp constructor 'gg'
+SyntaxError: Invalid flags supplied to RegExp constructor 'gg'
+9 SyntaxError: Invalid flags supplied to RegExp constructor 'x'
+SyntaxError: Invalid flags supplied to RegExp constructor 'x'
+10 SyntaxError: Invalid flags supplied to RegExp constructor 'G'
+SyntaxError: Invalid flags supplied to RegExp constructor 'G'
+11 SyntaxError: Invalid flags supplied to RegExp constructor ' g'
+SyntaxError: Invalid flags supplied to RegExp constructor ' g'
+12 SyntaxError: Invalid flags supplied to RegExp constructor '1'
+SyntaxError: Invalid flags supplied to RegExp constructor '1'
+13 SyntaxError: Invalid flags supplied to RegExp constructor '[object Object]'
+SyntaxError: Invalid flags supplied to RegExp constructor '[object Object]'
+14 ",false,false,false,false,false,false,false,false"
+""
+15 "g,true,false,false,false,false,false,false,false"
+"g"
+16 "dgimsvy,true,true,true,true,false,true,true,true"
+"dgimsvy"
+17 SyntaxError: Invalid flags supplied to RegExp constructor 'ı'
+SyntaxError: Invalid flags supplied to RegExp constructor 'ı'
+# ok
+==== sg-case 07a0767a6b46c3da
+true false /x/gi 0 /x/m true /x/
+false /x/gi
+true /y/m /y/g
+false /z/
+/z/ /other/
+# ok
+==== sg-case 952938cefcc855c2
+/a/g p,f
+SyntaxError: Invalid flags supplied to RegExp constructor 'gg' p,f
+/s/i match,constructor,source,flags
+/s/m match,source
+TypeError: Cannot convert a Symbol value to a string TypeError: Cannot convert a Symbol value to a string
+# ok
+==== sg-case f66c77d0d8fbdd2c
+b+b+ 1 true true /b+/g bbb 4 lastIndex,own [object RegExp] true
+true
+proto,pattern true
+# ok
+==== sg-case e1ad51be7fc80628
+true /b/i 0 1
+/c/m TypeError: Cannot supply flags when constructing one RegExp from another /c/m
+/(?:)/ /(?:)/ /null/
+SyntaxError: Invalid regular expression: /(/: Unterminated group /null/
+TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' /q/
+"/y/"
+# ok
+==== sg-case a351e81c31ad8532
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\\t\\n\\v\\f\\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\\x20\\x21\\x22\\x23\\$\\x25\\x26\\x27\\(\\)\\*\\+\\x2c\\x2d\\.\\/0123456789\\x3a\\x3b\\x3c\\x3d\\x3e\\?\\x40ABCDEFGHIJKLMNOPQRSTUVWXYZ\\[\\\\\\]\\^_\\x60abcdefghijklmnopqrstuvwxyz\\{\\|\\}\\x7e"
+""
+"\\x61"
+"\\x5a"
+"\\x30"
+"\\x39"
+"_"
+"\\x2da"
+"\\xa0"
+"\\u2028x"
+"\\ufeff"
+"\\u3000"
+"\\ud83d"
+"\\udc38"
+"🐸"
+"🐸a"
+"\\x61\\ud83d"
+"\\x66oo\\.bar"
+"éa"
+"\\u1680"
+TypeError: input argument must be a string
+TypeError: input argument must be a string
+TypeError: input argument must be a string
+TypeError: input argument must be a string
+TypeError: input argument must be a string
+TypeError: input argument must be a string
+# ok
+==== sg-case 9895fe57694d134d
+SyntaxError: Invalid regular expression: /[/: Unterminated character class SyntaxError: Invalid regular expression: /a**/g: Nothing to repeat SyntaxError: Invalid regular expression: /(?<a>x)(?<a>y)/: Duplicate capture group name SyntaxError: Invalid regular expression: /\u{110000}/u: Invalid Unicode escape SyntaxError: Invalid regular expression: /a/b(/gi: Unterminated group SyntaxError: Invalid regular expression: /
+(/: Unterminated group SyntaxError: Invalid flags supplied to RegExp constructor 'xx' SyntaxError: Invalid flags supplied to RegExp constructor 'xx' SyntaxError: Invalid regular expression: /�(/u: Unterminated group
+true true
+# ok
+==== sg-case 18acfa13649e4d84
+1 g true /a/
+TypeError: Cannot set property source of [object Object] which has only a getter
+/a/zz true /a/b /null/1
+source,flags
+# ok
+==== sg-case 2c704beddada8f9e
+muv hasIndices,global,ignoreCase,multiline,dotAll,unicode,sticky,unicodeSets
+gy
+# ok

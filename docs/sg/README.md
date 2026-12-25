@@ -14,6 +14,7 @@ reference every sg result is compared with, and the engine pages run on until sg
 | `sg-bytecode` | SG3 | the instruction set and its compiler |
 | `sg-vm` | SG3 | the interpreter, feedback and inline caches |
 | `sg-bigint` | SG4 | BigInt arithmetic; a leaf crate with no dependencies |
+| `sg-regexp` | SG4 | the syntax of regular expressions with Chrome's messages, and the way to the vendored matcher |
 | `sg-builtins` | SG4 | the built-in objects |
 
 Rules for every sg change: counters decide and wall-clock only reports (opcodes, cache hits, allocations, collected bytes); results of

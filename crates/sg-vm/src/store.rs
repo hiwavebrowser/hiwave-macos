@@ -276,6 +276,8 @@ classes! {
     ArrayBuffer,
     /// Three slots, which `promise/state.rs` in sg-builtins describes.
     Promise,
+    /// Slot 0 is the pattern's text as it was given, 1 the flags as a number, 2 the library's.
+    RegExp,
 }
 
 impl Class {
@@ -288,6 +290,8 @@ impl Class {
 impl Class {
     /// The slots an error is made with.
     pub const ERROR_SLOTS: u8 = 3;
+    /// The slots of a regular expression.
+    pub const REGEXP_SLOTS: u8 = 3;
 }
 
 /// What calling an object runs.
@@ -344,6 +348,12 @@ names! {
     INPUT = "input",
     JOIN = "join",
     THEN = "then",
+    LAST_INDEX = "lastIndex",
+    EXEC = "exec",
+    SOURCE = "source",
+    FLAGS = "flags",
+    GROUPS = "groups",
+    INDICES = "indices",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says

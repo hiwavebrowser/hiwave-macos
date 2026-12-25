@@ -88,6 +88,23 @@ fn a_function_says_whether_it_has_an_arguments_object_and_which_kind() {
     assert_eq!((again.flags, again.to_string()), (of("sloppy").flags, text));
 }
 
+/// The parser takes a literal's pattern as it stands; what is wrong with it is said in Chrome's words, wherever it is.
+#[test]
+fn a_literal_s_pattern_is_checked_here() {
+    let error = |source: &str| compile(source, 1 << 20).err();
+    for source in ["/(/gi;", "function f() { return () => /(/gi; }", "if (0) { [`${/(/gi}`] }", "class A { a = /(/gi }"] {
+        let wrong = "Invalid regular expression: /(/gi: Unterminated group".to_owned();
+        assert_eq!(error(source), Some(CompileError::Syntax(wrong)), "{source}");
+    }
+    assert!(matches!(error("/a/gg"), Some(CompileError::Syntax(_))));
+    assert!(matches!(error("/a/uv"), Some(CompileError::Syntax(_))));
+    assert!(matches!(error("/a"), Some(CompileError::Syntax(_))));
+    let deep = format!("/{}{}/v", "[".repeat(1000), "]".repeat(1000));
+    assert_eq!(error(&deep), Some(CompileError::Unsupported("this regular expression")));
+    let text = main("/a\\/[/]/gy").to_string();
+    assert!(text.contains("RegExp r") && text.contains(", 130\n") && text.contains("a\\u005c/[/]"), "{text}");
+}
+
 #[test]
 fn errors_say_which_kind_they_are() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();

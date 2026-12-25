@@ -716,6 +716,7 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
                     Class::String => "String",
                     Class::Arguments => "Arguments",
                     Class::Date => "Date",
+                    Class::RegExp => "RegExp",
                     _ => "Object",
                 }
             }

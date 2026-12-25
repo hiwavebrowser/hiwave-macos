@@ -6379,6 +6379,7 @@ name = "sg-builtins"
 version = "0.1.0"
 dependencies = [
  "sg-bigint",
+ "sg-regexp",
  "sg-vm",
 ]
 
@@ -6389,6 +6390,7 @@ dependencies = [
  "boa_ast",
  "boa_interner",
  "boa_parser",
+ "sg-regexp",
 ]
 
 [[package]]
@@ -6421,6 +6423,13 @@ version = "0.1.0"
 dependencies = [
  "sg-heap",
  "sg-value",
+]
+
+[[package]]
+name = "sg-regexp"
+version = "0.1.0"
+dependencies = [
+ "regress",
 ]
 
 [[package]]

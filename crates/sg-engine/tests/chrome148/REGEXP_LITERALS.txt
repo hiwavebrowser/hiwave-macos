@@ -1,0 +1,33 @@
+==== sg-case 71010c65206c28aa
+a \/ [/] /a\/b/gi \u0061 \n (?:) /=/ /=/ / /g
+true 15 50
+# ok
+==== sg-case 1e60a015e0b37b5d
+/b/ a,/k/ /d/g /e/
+1 2
+object false false /a//b/ /c/ /b/
+/z/
+arrow false
+# ok
+==== sg-case 4988014581cda660
+4
+0 1 false
+/static/ /field/ /default/ false
+# ok
+==== sg-case 2d02e3e73576fba3
+false [object RegExp] 1
+yes
+0
+# ok
+==== sg-case dbe48a13d73e2aa3
+# throw SyntaxError
+==== sg-case d80c39e386751fed
+# throw SyntaxError
+==== sg-case af9faf6e9d6c2daa
+# throw SyntaxError
+==== sg-case 811d41a370cde3de
+# throw SyntaxError
+==== sg-case f6737c91182b1a0f
+# throw SyntaxError
+==== sg-case b9bc7e7efee6bc29
+# throw SyntaxError

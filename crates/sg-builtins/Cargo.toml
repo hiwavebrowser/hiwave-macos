@@ -8,4 +8,5 @@ license = "AGPL-3.0-or-later AND LGPL-2.1-or-later AND BSD-3-Clause"
 
 [dependencies]
 sg-bigint = { path = "../sg-bigint" }
+sg-regexp = { path = "../sg-regexp" }
 sg-vm = { path = "../sg-vm" }

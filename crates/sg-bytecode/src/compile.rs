@@ -34,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod iteration;
+mod regexp;
 use iteration::Bind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +64,8 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let mut interner = Interner::new();
     let mut parser = Parser::new(Source::from_bytes(source));
     parser.set_stack_budget(stack);
+    // `regexp::flags` checks them.
+    parser.set_regexp_by_caller();
     let (mut script, _) = parser
         .parse_script_unanalyzed(&mut interner)
         .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
@@ -2042,7 +2045,10 @@ impl<'a> Body<'a, '_> {
             Expression::Optional(o) => self.optional(o, d)?,
             Expression::ArrayLiteral(a) => self.array_literal(a, d)?,
             Expression::ObjectLiteral(o) => self.object_literal(o, d)?,
-            Expression::RegExpLiteral(_) => return unsupported("regular expression"),
+            Expression::RegExpLiteral(r) => {
+                let (source, flags) = (self.name(r.pattern())?, regexp::flags(self.unit.interner, r)?);
+                self.asm.emit(Op::RegExp { d, source, flags });
+            }
             Expression::ClassExpression(c) => self.class(&ClassParts::from(&**c), None, d)?,
             Expression::New(n) => {
                 let w = self.temp()?;

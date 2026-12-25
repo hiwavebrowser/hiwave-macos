@@ -1,0 +1,39 @@
+==== sg-case a0917c632ec969ce
+["","","","","","","","","","","","","",""]
+["abcde","abcde","bcd","bcd","d","d","a","a","e","e","c","d","",""]
+["abcde","abcde","bcd","bcd","d","d","a","a","e","e","c","d","",""]
+["1234567890","1234567890","1234567890","1234567890","","","","","","","1","2","3","9"] 8
+["q","q","q","q","","","","","","","","","",""]
+["a","a","a","a","","","","","","","a","","",""]
+# ok
+==== sg-case 94200f9abf851ff5
+["own","own","b","b","a"]
+["5","5","b","b","a"] string
+["5","5","b","b","a"]
+TypeError: Cannot convert a Symbol value to a string ["5","5","b","b","a"]
+["obj","obj","b","b","a"]
+["c","c","c","",""]
+# ok
+==== sg-case a216cf5c7d45e980
+input "axyb" "axyb" undefined
+$_ "z" "z" undefined
+lastMatch "xy" "xy" undefined
+$& "xy" "xy" undefined
+lastParen "x" "x" undefined
+$+ "x" "x" undefined
+leftContext "a" "a" undefined
+$` "a" "a" undefined
+rightContext "b" "b" undefined
+$' "b" "b" undefined
+$1 "x" "x" undefined
+$2 "" "" undefined
+y y x
+false false
+# ok
+==== sg-case d219682fe06f7ebd
+a
+a
+d x
+d
+true - +
+# ok

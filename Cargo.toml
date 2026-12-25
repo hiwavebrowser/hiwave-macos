@@ -37,6 +37,7 @@ members = [
     "crates/sg-bytecode",
     "crates/sg-vm",
     "crates/sg-builtins",
+    "crates/sg-regexp",
     "crates/sg-bench",
     "crates/rustkit-bindings",
     "crates/rustkit-net",

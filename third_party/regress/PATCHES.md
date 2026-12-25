@@ -100,3 +100,10 @@ All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs`: express
   refers to the one that took part; upstream tried each, and one that took no part always matches.
 - **`regex-surrogates`** (`src/indexing.rs`): with `u`, a back reference does not end inside a surrogate pair.
 - **`regex-syntax`** (`src/parse.rs`): `\b` and `\B` take no quantifier, and `{n,m}` counts to 2^31 - 1.
+
+## Patch: questions a syntax check asks (`regex-questions`)
+
+**What.** `src/unicode.rs`: `property_kind` says whether a Unicode property is there and whether it is one of strings, and
+`is_name_character` whether a group's name may have a character. The tables stay here, so there is one copy of them.
+
+**Tests.** `crates/sg-regexp/tests/chrome148.rs`.

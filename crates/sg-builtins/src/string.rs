@@ -2,13 +2,14 @@
 //!
 //! `this` stays the rooted string it is: a method reads its units where the store has them ([`text`]), gives the same
 //! string back where nothing changes, and fills a new one once, its length known. What needs data that is not here
-//! stops the program: a pattern of `RegExp`, `normalize` past where nothing can change, and a locale's own rules.
+//! stops the program: what a regular expression does with a string, `normalize` past where nothing can change, and a locale's own rules.
 mod case;
 pub(crate) mod search;
 pub(crate) mod text;
 
 use crate::iterator::{result, wrong_receiver};
 use crate::message::{tell, wrong_method, wrong_value, Part};
+use crate::regexp::is_regexp;
 use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 use text::{each, fill, length, lend, too_long, unit, work, Filler, Lent, Unit, MAX_LENGTH};
@@ -123,7 +124,7 @@ fn count<'s, S: Store>(cx: &'s Scope<'_, S>, n: usize) -> Local<'s> {
 }
 
 /// The units `from..to` of `text`: the string itself when that is all of it.
-fn cut<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, from: usize, to: usize) -> Out<'s> {
+pub(crate) fn cut<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, from: usize, to: usize) -> Out<'s> {
     if from == 0 && to == length(cx, text) {
         return Ok(text);
     }
@@ -542,12 +543,6 @@ fn pad_end<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 // ---- looking for a string ----
-
-/// Whether a value says it is a regular expression. None is one of itself yet: `RegExp` makes no objects.
-fn is_regexp<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<bool, Halt> {
-    let scope = cx.child();
-    Ok(scope.is_object(value) && scope.to_boolean(scope.get(value, Key::MATCH)?))
-}
 
 /// The first place at or after `from` where `needle` is in `text`.
 fn find<S: Store>(cx: &Scope<'_, S>, text: Local, needle: Local, from: usize) -> Result<Option<usize>, Halt> {

@@ -5,6 +5,7 @@
 //!
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
+use crate::attached::Attached;
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Host};
 use crate::jobs::{no_resume, Promises, Resume};
@@ -59,6 +60,8 @@ pub mod intrinsic {
     pub const ARRAY_VALUES: usize = 21;
     /// For the built-in library: its own objects that are not reachable from a global.
     pub const LIBRARY: usize = 22;
+    /// `RegExp.prototype`, one of the library's: what a literal makes has it. `undefined` in a realm without the library.
+    pub const REGEXP_PROTO: usize = LIBRARY + 30;
     /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
     pub const FIRST_JOB: usize = 94;
     pub const LAST_JOB: usize = 95;
@@ -208,6 +211,7 @@ pub struct Vm<S: Store> {
     pub(crate) promises: Cell<Promises<S>>,
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) running_jobs: Cell<bool>,
+    pub(crate) attached: Attached,
 }
 
 impl<S: Store> Vm<S> {
@@ -234,6 +238,7 @@ impl<S: Store> Vm<S> {
             promises: Cell::new(Promises::missing()),
             resume: Cell::new(no_resume),
             running_jobs: Cell::new(false),
+            attached: Attached::default(),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -696,6 +701,7 @@ impl<S: Store> Vm<S> {
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::NewArray { d } => set!(d, ok!(store.new_object(&registers[intrinsic::ARRAY_PROTO], Class::Array, 0))),
+            Op::RegExp { d, source, flags } => set!(d, ok!(self.regexp_literal(at.consts[usize::from(source)].atom, flags))),
             Op::GetProp { d, o, name, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;
                 set!(d, ok!(self.get(&r[usize::from(o)], key)));
@@ -1276,7 +1282,7 @@ impl<S: Store> Vm<S> {
                     }
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
-                    | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
+                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }

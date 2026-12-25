@@ -1,5 +1,6 @@
-use crate::codepointset::{CodePointSet, Interval};
+use crate::codepointset::{CodePointSet, Interval, interval_contains};
 use crate::unicodetables::{
+    id_continue_ranges, id_start_ranges,
     FOLDS, TO_UPPERCASE, binary_property_ranges, general_category_property_value_ranges,
     script_extensions_value_ranges, script_value_ranges, string_property_sets,
     unicode_property_binary_from_str, unicode_property_value_general_category_from_str,
@@ -480,6 +481,22 @@ pub(crate) fn unicode_property_from_str(
             ))
         }
     }
+}
+
+/// HIWAVE PATCH (regex-questions): whether `\p{name}` or `\p{name=value}` is there, for one who checks a pattern's syntax:
+/// `Some(true)` for a property of strings, which only `v` has.
+pub fn property_kind(name: &str, value: Option<&str>) -> Option<bool> {
+    let kind = match value {
+        Some(value) => unicode_property_from_str(value, Some(unicode_property_name_from_str(name)?), true),
+        None => unicode_property_from_str(name, None, true),
+    };
+    kind.map(|kind| matches!(kind, PropertyEscapeKind::StringSet(_)))
+}
+
+/// HIWAVE PATCH (regex-questions): whether a group's name may have `c`, as its first character or a later one.
+pub fn is_name_character(c: char, first: bool) -> bool {
+    let ranges = if first { id_start_ranges() } else { id_continue_ranges() };
+    matches!(c, '$' | '_') || (!first && matches!(c, '\u{200C}' | '\u{200D}')) || interval_contains(ranges, c.into())
 }
 
 #[cfg(test)]

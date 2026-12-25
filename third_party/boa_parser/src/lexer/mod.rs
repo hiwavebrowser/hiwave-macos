@@ -100,6 +100,11 @@ impl<R> Lexer<R> {
         self.cursor.record_function_start(linear, pos);
     }
 
+    /// HIWAVE PATCH (regexp-by-caller): see `Cursor::set_regexp_by_caller`.
+    pub(super) fn set_regexp_by_caller(&mut self) {
+        self.cursor.set_regexp_by_caller();
+    }
+
     /// Sets the current strict mode.
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.cursor.set_strict(strict);

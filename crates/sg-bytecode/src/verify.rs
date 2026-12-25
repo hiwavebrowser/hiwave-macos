@@ -144,6 +144,9 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
         let in_code = (0..f.code.len() as i64).contains(&target);
         need(in_code && forward != matches!(op, Op::Loop { .. }), Fault::Jump);
     }
+    if let Op::RegExp { flags, .. } = op {
+        need((0..=255).contains(&flags), Fault::Shape);
+    }
     if let Op::NameFunction { kind, .. } = op {
         need((0..=2).contains(&kind), Fault::Shape);
     }

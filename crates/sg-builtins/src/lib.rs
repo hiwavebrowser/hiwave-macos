@@ -57,7 +57,10 @@ mod kept {
     pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
     /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
     /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FIRST_JOB`. A part that uses
-    /// its registers takes the `allow` off its line. `BigInt` needed none: `LIBRARY + 14` and the next are free.
+    /// its registers takes the `allow` off its line.
+    /// The text of the last match, and what `RegExp.input` gives.
+    pub const REGEXP_SUBJECT: usize = LIBRARY + 14;
+    pub const REGEXP_INPUT: usize = LIBRARY + 15;
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
@@ -71,8 +74,9 @@ mod kept {
     /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
     pub const ITERATOR_HELPER_PROTO: usize = LIBRARY + 28;
     pub const WRAPPED_ITERATOR_PROTO: usize = LIBRARY + 29;
-    #[allow(dead_code)]
-    pub const REGEXP: usize = LIBRARY + 30;
+    /// `RegExp.prototype`, and its `exec` as the realm made it.
+    pub const REGEXP: usize = sg_vm::intrinsic::REGEXP_PROTO;
+    pub const REGEXP_EXEC: usize = REGEXP + 1;
     pub const SET: usize = LIBRARY + 32;
     pub const STRING: usize = LIBRARY + 34;
     /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
@@ -142,14 +146,20 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
 /// unsupported, and so does asking for its descriptor or redefining it ([`is_absent`]). Assigning to it does what
 /// assigning to the real one would, where that can be known.
 fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<(), Halt> {
+    let keys = names.iter().map(|name| cx.key(name)).collect::<Result<Vec<_>, _>>()?;
+    absent_keys(cx, object, &keys)
+}
+
+/// As [`absent`], for keys that may be symbols.
+fn absent_keys<S: Store>(cx: &Scope<'_, S>, object: Local, keys: &[Key]) -> Result<(), Halt> {
     let scope = cx.child();
     let getter = scope.at(intrinsic::NOT_BUILT);
-    for name in names {
+    for &key in keys {
         let each = scope.child();
         let setter = each.closure("", 1, absent_write::<S>, false, 2)?;
         each.set_slot(setter, 0, object);
-        each.set_slot(setter, 1, each.string(name)?);
-        each.define_accessor(object, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
+        each.set_slot(setter, 1, each.key_value(key)?);
+        each.define_accessor(object, key, getter, setter, Attrs::CONFIGURABLE)?;
     }
     Ok(())
 }
@@ -274,12 +284,16 @@ fn list_from<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, what: &str) -> Re
 /// The object a constructor called by `new` makes: its prototype is the `prototype` of what `new` was applied to
 /// when that is an object, and the realm's own otherwise (`OrdinaryCreateFromConstructor`).
 fn create_from<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, default: usize, class: sg_vm::Class, slots: u8) -> Out<'s> {
-    let mut proto = cx.at(default);
+    cx.object_with(proto_from(cx, args, default)?, class, slots)
+}
+
+/// The prototype [`create_from`] gives it.
+fn proto_from<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, default: usize) -> Out<'s> {
     if let Some(target) = args.new_target() {
         let own = cx.get(target, names::PROTOTYPE)?;
         if cx.is_object(own) {
-            proto = own;
+            return Ok(own);
         }
     }
-    cx.object_with(proto, class, slots)
+    Ok(cx.at(default))
 }

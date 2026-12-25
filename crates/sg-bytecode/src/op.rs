@@ -270,6 +270,8 @@ ops! {
     /// A new object whose prototype is `Object.prototype`.
     NewObject { d: W }
     NewArray { d: W }
+    /// A new regular expression: a literal's text and its flags, as `sg_regexp::Flags::bits` gives them.
+    RegExp { d: W, source: Name, flags: Int32 }
     GetProp { d: W, o: R, name: Name, fb: Fb }
     /// An assignment: prototypes are searched for setters and read-only properties. Strict code throws when it fails.
     SetProp { o: R, name: Name, a: R, fb: Fb }

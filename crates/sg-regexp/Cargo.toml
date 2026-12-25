@@ -1,0 +1,11 @@
+[package]
+name = "sg-regexp"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: regular expressions, their syntax and the way to the matcher (SG4)"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+# The vendored matcher, patched in the workspace.
+regress = { version = "0.12.0", features = ["utf16"] }

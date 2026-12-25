@@ -89,6 +89,7 @@ on a stale index or a `## Patch` section here.
 - [regex-memory](patches/regex-memory.md): a match that needs too much memory throws, as in Chrome (`regex-memory`)
 - [regex-steps](patches/regex-steps.md): a regular expression reads the interrupt word as it matches (`regex-steps`)
 - [regex-sticky](patches/regex-sticky.md): a sticky regex tries one position (`regex-sticky`)
+- [regexp-by-caller](patches/regexp-by-caller.md): a caller of the parser can check a literal's pattern itself (`regexp-by-caller`)
 - [regexp-legacy-statics](patches/regexp-legacy-statics.md): the legacy RegExp statics (`regexp-legacy-statics`)
 - [regexp-slash-escape](patches/regexp-slash-escape.md): regexp source keeps an identity-escaped slash (`regexp-slash-escape`)
 - [scope-name-index](patches/scope-name-index.md): name lookups in a scope and in declaration instantiation are not scans (`scope-name-index`)

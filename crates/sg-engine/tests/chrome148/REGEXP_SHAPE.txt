@@ -1,0 +1,184 @@
+==== sg-case dba170324c3a671d
+length number 0 0 1
+name string 0 0 1
+prototype object 0 0 0
+input get get input0 set set input1 0 0 1
+$_ get get $_0 set set $_1 0 0 1
+lastMatch get get lastMatch0 set set lastMatch1 0 0 1
+$& get get $&0 set set $&1 0 0 1
+lastParen get get lastParen0 set set lastParen1 0 0 1
+$+ get get $+0 set set $+1 0 0 1
+leftContext get get leftContext0 set set leftContext1 0 0 1
+$` get get $`0 set set $`1 0 0 1
+rightContext get get rightContext0 set set rightContext1 0 0 1
+$' get get $'0 set set $'1 0 0 1
+$1 get get $10 set set $11 0 0 1
+$2 get get $20 set set $21 0 0 1
+$3 get get $30 set set $31 0 0 1
+$4 get get $40 set set $41 0 0 1
+$5 get get $50 set set $51 0 0 1
+$6 get get $60 set set $61 0 0 1
+$7 get get $70 set set $71 0 0 1
+$8 get get $80 set set $81 0 0 1
+$9 get get $90 set set $91 0 0 1
+escape function escape 1 1 0 1
+get get [Symbol.species]0 set undefined 0 0 1 function RegExp 2 1 0 1 true true
+# ok
+==== sg-case 16357827cf216e0d
+constructor function RegExp 2 1 0 1
+exec function exec 1 1 0 1
+dotAll get get dotAll0 set undefined 0 0 1
+flags get get flags0 set undefined 0 0 1
+global get get global0 set undefined 0 0 1
+hasIndices get get hasIndices0 set undefined 0 0 1
+ignoreCase get get ignoreCase0 set undefined 0 0 1
+multiline get get multiline0 set undefined 0 0 1
+source get get source0 set undefined 0 0 1
+sticky get get sticky0 set undefined 0 0 1
+unicode get get unicode0 set undefined 0 0 1
+unicodeSets get get unicodeSets0 set undefined 0 0 1
+compile function compile 2 1 0 1
+toString function toString 0 1 0 1
+test function test 1 1 0 1
+true [object Object] [object RegExp] object true true
+# ok
+==== sg-case 933246b6eb070dcb
+lastIndex number 1 0 0 0 0 {} true true
+lastIndex,x
+TypeError: Cannot delete property 'lastIndex' of [object RegExp] 0
+x
+# ok
+==== sg-case 368c557da3bda427
+source 0 "(?:)"
+source 1 TypeError: RegExp.prototype.source getter called on non-RegExp object
+source 2 TypeError: RegExp.prototype.source getter called on non-RegExp object
+source 3 TypeError: RegExp.prototype.source getter called on non-RegExp object
+source 4 TypeError: RegExp.prototype.source getter called on non-RegExp object
+source 5 TypeError: RegExp.prototype.source getter called on non-RegExp object
+source 6 TypeError: RegExp.prototype.source getter called on non-RegExp object
+source 7 TypeError: RegExp.prototype.source getter called on non-RegExp object
+source 8 TypeError: RegExp.prototype.source getter called on non-RegExp object
+flags 0 ""
+flags 1 ""
+flags 2 TypeError: RegExp.prototype.flags getter called on non-object undefined
+flags 3 TypeError: RegExp.prototype.flags getter called on non-object 1
+flags 4 TypeError: RegExp.prototype.flags getter called on non-object x
+flags 5 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+flags 6 ""
+flags 7 TypeError: RegExp.prototype.flags getter called on non-object null
+flags 8 TypeError: RegExp.prototype.flags getter called on non-object Symbol(q)
+global 0 undefined
+global 1 TypeError: RegExp.prototype.global getter called on non-RegExp object
+global 2 TypeError: RegExp.prototype.global getter called on non-RegExp object
+global 3 TypeError: RegExp.prototype.global getter called on non-RegExp object
+global 4 TypeError: RegExp.prototype.global getter called on non-RegExp object
+global 5 TypeError: RegExp.prototype.global getter called on non-RegExp object
+global 6 TypeError: RegExp.prototype.global getter called on non-RegExp object
+global 7 TypeError: RegExp.prototype.global getter called on non-RegExp object
+global 8 TypeError: RegExp.prototype.global getter called on non-RegExp object
+hasIndices 0 undefined
+hasIndices 1 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+hasIndices 2 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+hasIndices 3 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+hasIndices 4 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+hasIndices 5 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+hasIndices 6 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+hasIndices 7 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+hasIndices 8 TypeError: RegExp.prototype.hasIndices getter called on non-RegExp object
+sticky 0 undefined
+sticky 1 TypeError: RegExp.prototype.sticky getter called on non-RegExp object
+sticky 2 TypeError: RegExp.prototype.sticky getter called on non-RegExp object
+sticky 3 TypeError: RegExp.prototype.sticky getter called on non-RegExp object
+sticky 4 TypeError: RegExp.prototype.sticky getter called on non-RegExp object
+sticky 5 TypeError: RegExp.prototype.sticky getter called on non-RegExp object
+sticky 6 TypeError: RegExp.prototype.sticky getter called on non-RegExp object
+sticky 7 TypeError: RegExp.prototype.sticky getter called on non-RegExp object
+sticky 8 TypeError: RegExp.prototype.sticky getter called on non-RegExp object
+unicodeSets 0 undefined
+unicodeSets 1 TypeError: RegExp.prototype.unicodeSets getter called on non-RegExp object
+unicodeSets 2 TypeError: RegExp.prototype.unicodeSets getter called on non-RegExp object
+unicodeSets 3 TypeError: RegExp.prototype.unicodeSets getter called on non-RegExp object
+unicodeSets 4 TypeError: RegExp.prototype.unicodeSets getter called on non-RegExp object
+unicodeSets 5 TypeError: RegExp.prototype.unicodeSets getter called on non-RegExp object
+unicodeSets 6 TypeError: RegExp.prototype.unicodeSets getter called on non-RegExp object
+unicodeSets 7 TypeError: RegExp.prototype.unicodeSets getter called on non-RegExp object
+unicodeSets 8 TypeError: RegExp.prototype.unicodeSets getter called on non-RegExp object
+ignoreCase 0 undefined
+ignoreCase 1 TypeError: RegExp.prototype.ignoreCase getter called on non-RegExp object
+ignoreCase 2 TypeError: RegExp.prototype.ignoreCase getter called on non-RegExp object
+ignoreCase 3 TypeError: RegExp.prototype.ignoreCase getter called on non-RegExp object
+ignoreCase 4 TypeError: RegExp.prototype.ignoreCase getter called on non-RegExp object
+ignoreCase 5 TypeError: RegExp.prototype.ignoreCase getter called on non-RegExp object
+ignoreCase 6 TypeError: RegExp.prototype.ignoreCase getter called on non-RegExp object
+ignoreCase 7 TypeError: RegExp.prototype.ignoreCase getter called on non-RegExp object
+ignoreCase 8 TypeError: RegExp.prototype.ignoreCase getter called on non-RegExp object
+multiline 0 undefined
+multiline 1 TypeError: RegExp.prototype.multiline getter called on non-RegExp object
+multiline 2 TypeError: RegExp.prototype.multiline getter called on non-RegExp object
+multiline 3 TypeError: RegExp.prototype.multiline getter called on non-RegExp object
+multiline 4 TypeError: RegExp.prototype.multiline getter called on non-RegExp object
+multiline 5 TypeError: RegExp.prototype.multiline getter called on non-RegExp object
+multiline 6 TypeError: RegExp.prototype.multiline getter called on non-RegExp object
+multiline 7 TypeError: RegExp.prototype.multiline getter called on non-RegExp object
+multiline 8 TypeError: RegExp.prototype.multiline getter called on non-RegExp object
+dotAll 0 undefined
+dotAll 1 TypeError: RegExp.prototype.dotAll getter called on non-RegExp object
+dotAll 2 TypeError: RegExp.prototype.dotAll getter called on non-RegExp object
+dotAll 3 TypeError: RegExp.prototype.dotAll getter called on non-RegExp object
+dotAll 4 TypeError: RegExp.prototype.dotAll getter called on non-RegExp object
+dotAll 5 TypeError: RegExp.prototype.dotAll getter called on non-RegExp object
+dotAll 6 TypeError: RegExp.prototype.dotAll getter called on non-RegExp object
+dotAll 7 TypeError: RegExp.prototype.dotAll getter called on non-RegExp object
+dotAll 8 TypeError: RegExp.prototype.dotAll getter called on non-RegExp object
+unicode 0 undefined
+unicode 1 TypeError: RegExp.prototype.unicode getter called on non-RegExp object
+unicode 2 TypeError: RegExp.prototype.unicode getter called on non-RegExp object
+unicode 3 TypeError: RegExp.prototype.unicode getter called on non-RegExp object
+unicode 4 TypeError: RegExp.prototype.unicode getter called on non-RegExp object
+unicode 5 TypeError: RegExp.prototype.unicode getter called on non-RegExp object
+unicode 6 TypeError: RegExp.prototype.unicode getter called on non-RegExp object
+unicode 7 TypeError: RegExp.prototype.unicode getter called on non-RegExp object
+unicode 8 TypeError: RegExp.prototype.unicode getter called on non-RegExp object
+# ok
+==== sg-case c5895f03a9793b27
+exec 0 TypeError: Method RegExp.prototype.exec called on incompatible receiver [object Object]
+exec 1 TypeError: Method RegExp.prototype.exec called on incompatible receiver #<Object>
+exec 2 TypeError: Method RegExp.prototype.exec called on incompatible receiver undefined
+exec 3 TypeError: Method RegExp.prototype.exec called on incompatible receiver 1
+exec 4 TypeError: Method RegExp.prototype.exec called on incompatible receiver x
+exec 5 TypeError: Method RegExp.prototype.exec called on incompatible receiver [object Object]
+exec 6 TypeError: Method RegExp.prototype.exec called on incompatible receiver [object Array]
+exec 7 TypeError: Method RegExp.prototype.exec called on incompatible receiver null
+exec 8 TypeError: Method RegExp.prototype.exec called on incompatible receiver Symbol(q)
+test 0 TypeError: Method RegExp.prototype.exec called on incompatible receiver [object Object]
+test 1 TypeError: Method RegExp.prototype.exec called on incompatible receiver #<Object>
+test 2 TypeError: Method RegExp.prototype.test called on incompatible receiver undefined
+test 3 TypeError: Method RegExp.prototype.test called on incompatible receiver 1
+test 4 TypeError: Method RegExp.prototype.test called on incompatible receiver x
+test 5 TypeError: Method RegExp.prototype.exec called on incompatible receiver [object Object]
+test 6 TypeError: Method RegExp.prototype.exec called on incompatible receiver [object Array]
+test 7 TypeError: Method RegExp.prototype.test called on incompatible receiver null
+test 8 TypeError: Method RegExp.prototype.test called on incompatible receiver Symbol(q)
+toString 0 "/(?:)/"
+toString 1 "/undefined/undefined"
+toString 2 TypeError: Method RegExp.prototype.toString called on incompatible receiver undefined
+toString 3 TypeError: Method RegExp.prototype.toString called on incompatible receiver 1
+toString 4 TypeError: Method RegExp.prototype.toString called on incompatible receiver x
+toString 5 TypeError: RegExp.prototype.source getter called on non-RegExp object
+toString 6 "/undefined/undefined"
+toString 7 TypeError: Method RegExp.prototype.toString called on incompatible receiver null
+toString 8 TypeError: Method RegExp.prototype.toString called on incompatible receiver Symbol(q)
+compile 0 TypeError: Method RegExp.prototype.compile called on incompatible receiver [object Object]
+compile 1 TypeError: Method RegExp.prototype.compile called on incompatible receiver #<Object>
+compile 2 TypeError: Method RegExp.prototype.compile called on incompatible receiver undefined
+compile 3 TypeError: Method RegExp.prototype.compile called on incompatible receiver 1
+compile 4 TypeError: Method RegExp.prototype.compile called on incompatible receiver x
+compile 5 TypeError: Method RegExp.prototype.compile called on incompatible receiver [object Object]
+compile 6 TypeError: Method RegExp.prototype.compile called on incompatible receiver [object Array]
+compile 7 TypeError: Method RegExp.prototype.compile called on incompatible receiver null
+compile 8 TypeError: Method RegExp.prototype.compile called on incompatible receiver Symbol(q)
+# ok
+==== sg-case d2363e8da06f76bf
+true true
+true (?:) undefined /(?:)/
+# ok
