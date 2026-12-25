@@ -34,6 +34,7 @@ The profile is isolated by setting HOME for the app only: it reads its data
 directory from $HOME, so the person's own tabs and vault are not touched.
 """
 import argparse
+import base64
 import datetime
 import hashlib
 import http.server
@@ -43,6 +44,7 @@ import pathlib
 import re
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -159,10 +161,45 @@ class Fixture:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def websocket(self):
+                """Echoes (short frames only), says 'push' once after an idle second, and notes how the page closed."""
+                self.close_connection = True
+                key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                  "Sec-WebSocket-Accept: %s\r\nSec-WebSocket-Protocol: w1\r\n\r\n"
+                                  % base64.b64encode(hashlib.sha1(key.encode()).digest()).decode()).encode())
+                self.connection.settimeout(1.0)
+                buf, pushed, how = b"", False, "lost"
+                while how == "lost":
+                    try:
+                        more = self.connection.recv(4096)
+                    except socket.timeout:
+                        if not pushed:
+                            self.connection.sendall(b"\x81\x04push")
+                        pushed = True
+                        continue
+                    except OSError:
+                        break
+                    if not more:
+                        break
+                    buf += more
+                    while len(buf) >= 6 and len(buf) >= 6 + (buf[1] & 127):
+                        first, key, end = buf[0], buf[2:6], 6 + (buf[1] & 127)
+                        data = bytes(b ^ key[i % 4] for i, b in enumerate(buf[6:end]))
+                        buf = buf[end:]
+                        if first == 0x88:
+                            how = str(int.from_bytes(data[:2], "big")) if data else "1005"
+                            break
+                        self.connection.sendall(bytes([first, len(data)]) + data)
+                with fixture.lock:
+                    fixture.requests.append((round(time.time() - fixture.t0, 3), "/ws-closed?" + how))
+
             def do_GET(self):
                 with fixture.lock:
                     fixture.requests.append((round(time.time() - fixture.t0, 3), self.path))
                 url = urllib.parse.urlparse(self.path)
+                if url.path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
+                    return self.websocket()
                 if url.path == "/beacon":
                     return self.send(200, "text/plain", fixture.reply)
                 if url.path == "/dl1_file":
@@ -1567,6 +1604,21 @@ class Driver:
         self.expect(c, "the saved tab holds the committed URL, not the one restored",
                     final in urls and start not in urls, "tab urls %s" % urls)
         self.expect(c, "the saved tab holds the page's title", "E9 final" in text)
+
+    def w1_websocket(self):
+        """WEBSOCKET: a page's socket echoes both ways, wakes an idle page, and is closed with 1001 when the page leaves."""
+        c = "w1_websocket"
+        if not self.open_page(c, "w1_websocket.html"):
+            return
+        self.expect(c, "the socket opened with its subprotocol", self.fixture.wait("beacon?w1-open-w1", 15, self.since))
+        self.expect(c, "text and bytes came back as sent", self.fixture.wait("beacon?w1-echo-ok", 5, self.since),
+                    str(self.fixture.seen("beacon?w1-", self.since)))
+        self.expect(c, "a message after an idle second reached the page", self.fixture.wait("beacon?w1-push", 5, self.since))
+        self.frame(c, "after the push", [GREEN, RED])
+        self.expect(c, "the page went on to the next one", self.fixture.wait("/e9_final.html", 8, self.since))
+        self.expect(c, "the server was told that the page left (1001)", self.fixture.wait("/ws-closed?1001", 5, self.since),
+                    str(self.fixture.seen("/ws-closed", self.since)))
+        self.expect(c, "the page heard no error", not self.fixture.seen("beacon?w1-error", self.since))
 
     A6_SECRET = "a6-secret-4Kp"
 
@@ -4415,7 +4467,7 @@ class Driver:
             beside.stop()
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
-              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
+              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "w1_websocket", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
               "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "dl1_links", "dl2_files", "dl2_ends", "dl3_direct", "a3_passthrough_click",
               "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",

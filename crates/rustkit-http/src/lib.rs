@@ -27,6 +27,7 @@ mod addr;
 pub mod cookies;
 pub mod same_site;
 pub mod fetch_site;
+pub mod websocket;
 #[cfg(test)]
 mod body_sink_tests;
 #[cfg(test)]
@@ -350,6 +351,14 @@ pub enum HttpError {
 
     #[error("Response headers exceed {0} bytes")]
     HeadersTooLarge(usize),
+}
+
+async fn tls_handshake(connector: &TlsConnector, host: &str, stream: TcpStream) -> Result<tokio_rustls::client::TlsStream<TcpStream>, HttpError> {
+    // A URL writes an IPv6 address in brackets; the certificate check takes the address alone.
+    let name = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let server_name = ServerName::try_from(name.to_string())
+        .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
+    connector.connect(server_name, stream).await.map_err(handshake_error)
 }
 
 /// A failed handshake as our error. rustls writes a name mismatch with the host asked for and every
@@ -745,23 +754,20 @@ impl Client {
         stream: tokio::net::TcpStream,
     ) -> Result<(tokio_rustls::client::TlsStream<tokio::net::TcpStream>, NegotiatedProtocol), HttpError>
     {
-        // A URL writes an IPv6 address in brackets; the certificate check takes the address alone.
-        let name = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
-        let server_name = ServerName::try_from(name.to_string())
-            .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
-
-        let tls_stream = self
-            .tls_connector()
-            .await?
-            .connect(server_name, stream)
-            .await
-            .map_err(handshake_error)?;
+        let tls_stream = tls_handshake(&self.tls_connector().await?, host, stream).await?;
 
         let negotiated = match tls_stream.get_ref().1.alpn_protocol() {
             Some(b"h2") => NegotiatedProtocol::H2,
             _ => NegotiatedProtocol::Http1,
         };
         Ok((tls_stream, negotiated))
+    }
+
+    /// TLS that offers HTTP/1.1 alone: an `Upgrade` has no meaning in HTTP/2.
+    async fn connect_tls_http1(&self, host: &str, stream: TcpStream) -> Result<tokio_rustls::client::TlsStream<TcpStream>, HttpError> {
+        let mut config = (**self.tls_connector().await?.config()).clone();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tls_handshake(&TlsConnector::from(Arc::new(config)), host, stream).await
     }
 
     /// Create a client builder.

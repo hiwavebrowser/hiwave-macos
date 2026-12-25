@@ -54,9 +54,11 @@ pub(crate) fn note_location(url: &str, replace: bool) {
     hook(url, replace);
 }
 mod net_bridge;
+mod web_socket;
 pub use broadcast_host::set_wake as set_broadcast_wake;
 pub use dom::editing::SharedEditStates;
 pub use net_bridge::{NetDelivery, NetRequest};
+pub use web_socket::{SocketCommand, SocketItem};
 pub use rustkit_js::{FetchedModule, ModuleHandle, ModuleState};
 #[cfg(test)]
 mod net_bridge_tests;
@@ -84,6 +86,8 @@ mod dnd_tests;
 mod web_beacon_tests;
 #[cfg(test)]
 mod web_blob_tests;
+#[cfg(test)]
+mod web_socket_tests;
 #[cfg(test)]
 mod web_utils_tests;
 #[cfg(test)]
@@ -662,7 +666,7 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "autofocus", "becomeFrame", "buildMediaControls", "builtins",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "autofocus", "becomeFrame", "blobRecord", "buildMediaControls", "builtins",
     "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
@@ -673,7 +677,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "nodeSlot", "now", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
-    "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
+    "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks", "ws",
     // STYLE-IN: the parsed CSS property list and the declarations' traps, shared with web_cssom.js.
     "parsedCssProperty", "styleTraps",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
@@ -2474,6 +2478,8 @@ pub struct DomBindings {
     /// This press's `pointerdown` activated the page: its compatibility `mousedown`
     /// does not activate it again (one press is one activation, R1 on #1850).
     press_activated: std::cell::Cell<bool>,
+    /// What the page asked of its WebSockets (see `web_socket`).
+    sockets: web_socket::SharedSocketQueue,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
     /// Above 0 while the document is being unloaded: no dialog is shown
@@ -3069,6 +3075,7 @@ impl DomBindings {
             open,
             downloads,
             press_activated: std::cell::Cell::new(false),
+            sockets: Default::default(),
             broadcast,
             unloading: Rc::new(std::cell::Cell::new(0)),
         })
