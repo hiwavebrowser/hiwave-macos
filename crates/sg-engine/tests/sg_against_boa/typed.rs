@@ -109,6 +109,13 @@ class D extends TA{}T(()=>new D());T(()=>new D(1));T(()=>Reflect.construct(TA,[]
 T(()=>{var u=new Uint8Array(3);u.foo=1;u[5]=1;return Reflect.ownKeys(u)});T(()=>{var u=new Uint8Array(2),r=0;u[0]=250;u[0]+=10;u[1]--;u[1]>>=1;return u});T(()=>{var u=new Int32Array(1);u[0]=2147483647;u[0]++;return u});T(()=>{var u=new Uint8Array(1);return [u[0]=300,u[0]]});T(()=>{var u=new Uint8Array(1);return [u[0]++,++u[0],u[5]++]})"#,
 ];
 
+/// Typed arrays given to `JSON` and to the methods of arrays, and as the prototype of an array with holes.
+const MIXED: &[&str] = &[r#"var u=new Uint8Array([7,8]);function up(o,p){return Object.setPrototypeOf(o,p)}
+T(()=>JSON.stringify([u,{a:u},[]]));T(()=>JSON.stringify(up([,1],u)));T(()=>JSON.stringify(up([,1,,],up([],u))));T(()=>JSON.stringify({a:up([,1],new Uint8Array(0))}));T(()=>JSON.stringify(up({},u)));T(()=>JSON.stringify(Object.assign(new Uint8Array(1),{x:1})));T(()=>JSON.stringify(up(new Uint8Array(1),null)));T(()=>JSON.stringify({b:new Uint8Array(2)},null,1));T(()=>JSON.stringify({0:1,1:2,a:3},new Uint8Array([1])));
+T(()=>JSON.stringify([1,2],(k,v)=>k==='1'?u:v));T(()=>JSON.parse('[1,2]',function(k,v){return k==='0'?u:v}));T(()=>{var a=up([,1],u);return [a[0],0 in a,a.indexOf(7),a.includes(7),a.join(),a.slice(),a.concat([]),[...a]]});T(()=>{var a=up([,1],u);var r=[];for(var k in a)r.push(k);return r});T(()=>{var a=up([,,3],u);a[0]=5;return [Object.keys(a),u[0],a[0]]});T(()=>{var a=up([],u);a[5]=1;return [a.length,Object.keys(a)]});T(()=>{var a=up([],u);a.push(9);return [a.length,Object.keys(a),u[0]]});
+T(()=>[].slice.call(u));T(()=>[].concat(u).length);T(()=>[].map.call(u,x=>x*2));T(()=>[].indexOf.call(u,8));T(()=>[].push.call(u,1));T(()=>[].pop.call(u));T(()=>[].splice.call(u,0,1));T(()=>[].sort.call(new Uint8Array([3,1,2])));T(()=>[].filter.call(u,x=>x>7));T(()=>[].flat.call([u]).length);T(()=>[].with.call(u,0,5));T(()=>[].copyWithin.call(new Uint8Array([1,2,3]),0,1));T(()=>[].shift.call(new Uint8Array(1)));
+T(()=>Math.max.apply(null,u));T(()=>Object.fromEntries(Object.entries(u)).a);T(()=>JSON.stringify({...u}));T(()=>{var [a,...b]=u;return [a,b]});T(()=>Reflect.apply(Math.max,null,u));T(()=>new Set(u).size);T(()=>JSON.stringify(Object.getOwnPropertyDescriptors(new Uint8Array([1]))));T(()=>Object.groupBy(u,x=>x).a);T(()=>Object.is(u.toString,[].toString))"#];
+
 fn check(list: &str, programs: &[&str]) {
     as_chrome(list, programs.iter().map(|p| format!("{PRELUDE}{p}")).collect());
 }
@@ -141,4 +148,9 @@ fn elements_are_properties_as_in_chrome() {
 #[test]
 fn going_through_one_is_as_in_chrome() {
     check("TYPED_ITERATE", ITERATE);
+}
+
+#[test]
+fn json_and_array_methods_take_them_as_in_chrome() {
+    check("TYPED_MIXED", MIXED);
 }
