@@ -105,7 +105,7 @@ const ASYNC_ERRORS: &[&str] = &[
 
 /// What needs a promise, and the declaration.
 const MUST_STOP: &[&str] = &[
-    "{ await using x = null; } print(1);",
+    "async function f() { await using x = null; } f(); print(1);",
     "{ using x = null; } print(1);",
 ];
 
