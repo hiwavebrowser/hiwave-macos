@@ -145,7 +145,7 @@
         'overflow': 'visible', 'overflow-wrap': 'normal', 'padding': '0px', 'padding-block': '0px',
         'padding-block-end': '0px', 'padding-block-start': '0px', 'padding-inline': '0px',
         'padding-inline-end': '0px', 'padding-inline-start': '0px', 'place-content': 'normal',
-        'place-items': 'normal', 'place-self': 'auto', 'rotate': 'none', 'row-gap': 'normal',
+        'place-items': 'normal', 'place-self': 'auto', 'quotes': 'auto', 'rotate': 'none', 'row-gap': 'normal',
         'scale': 'none', 'text-decoration': 'none', 'text-decoration-color': 'rgb(0, 0, 0)',
         'text-decoration-line': 'none', 'text-decoration-style': 'solid', 'text-overflow': 'clip',
         'transform': 'none', 'transition': 'all', 'transition-delay': '0s',

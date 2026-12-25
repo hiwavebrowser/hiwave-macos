@@ -1935,6 +1935,9 @@ impl LayoutBox {
                     cursor_y += Self::place_beside_floats(child, &floats, &self.dimensions);
                     shift
                 };
+                // `floats` are still those from before the child: its own come back below.
+                let beside = child.context_floats.is_some().then_some(&floats);
+                child.keep_marker_off_floats(beside, self.dimensions.content);
                 if let Some(f) = child.context_floats.take() {
                     floats = f.translated(-self.dimensions.content.x, -self.dimensions.content.y);
                 }
