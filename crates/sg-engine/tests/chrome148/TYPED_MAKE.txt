@@ -320,7 +320,7 @@ RangeError: Invalid typed array length: -3 |
 RangeError: Start offset -3 is outside the bounds of the buffer | proto
 RangeError: Invalid typed array length: -3 | proto
 # ok
-==== sg-case 600109104d2c28c9
+==== sg-case 40f0ca0140e8756f
 undefined | get it it get next n d v n d v n d v n d proto c0 c1 c2
 undefined | get it len proto 0 c
 undefined | proto a b
