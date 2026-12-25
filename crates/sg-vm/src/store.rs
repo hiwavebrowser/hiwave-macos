@@ -410,6 +410,10 @@ impl Room {
 pub trait Store {
     type V: Word;
 
+    /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
+    /// [`Class::Set`] stops the program, so its `table_` methods are never called.
+    const TABLES: bool;
+
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
     fn set_top(&self, top: usize);
