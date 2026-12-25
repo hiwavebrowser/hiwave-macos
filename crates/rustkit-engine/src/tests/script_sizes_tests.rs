@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::inspector_engine_tests::{inspected_engine, records, runtime, serve, Route, TestServer};
+use crate::relayout_cause_engine_tests::capture_lines;
 
 const LIMITS: ScriptSizeLimits = ScriptSizeLimits { script: 4096, page: 8192, large: 1024 };
 
@@ -182,35 +183,13 @@ fn a_pages_large_scripts_are_held_to_a_limit_together() {
     assert_eq!(page.log(4), "ran one, ran two, ran three, error g", "after the frame's");
 }
 
-#[derive(Clone, Default)]
-struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// A warning in the log for each script not run, without the query of its address.
 #[test]
 fn the_log_names_a_script_that_was_not_run() {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::WARN)
-        .with_writer(move || writer.clone())
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
+    let lines = capture_lines("Script not run", || {
         let routes = vec![Route::ok("/over.js", "text/javascript", script("over", 4097))];
         Page::load("<script src='/over.js?k=1'></script>", routes);
     });
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-    let lines: Vec<&str> = log.lines().filter(|line| line.contains("Script not run")).collect();
-    assert_eq!(lines.len(), 1, "{log}");
-    assert!(lines[0].contains("WARN") && lines[0].contains("/over.js has 4097 bytes") && !lines[0].contains("k=1"), "{log}");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("WARN") && lines[0].contains("/over.js has 4097 bytes") && !lines[0].contains("k=1"), "{lines:?}");
 }
