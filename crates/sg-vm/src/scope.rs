@@ -526,25 +526,37 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.native_name(self.peek(value))
     }
 
-    /// The name a function was written with: the one in the source, also that of what an anonymous function is
-    /// assigned to there, or the one a function in native code was made with. A computed key gives none, and a bound
-    /// function has its target's after `bound `. `None` for a function without a name, and for what is no function.
-    /// Where Chrome's messages call an object `#<Name>` this is its constructor's, whatever `name` holds. (The
-    /// message of `JSON.stringify` on a cycle goes by another rule, which reads `name`.)
-    pub fn written_name(&self, function: Local) -> R<Option<Vec<u16>>> {
-        let (store, mut at, mut name) = (self.store(), self.peek(function), Vec::new());
+    /// The name a function was made with, a string, found without running any of the program's code or reading `name`:
+    /// - a program's function: the one the source gives it, also by what an anonymous function is the value of;
+    /// - one in native code: the one it was installed under;
+    /// - a bound function: `bound ` and its target's, which can be none.
+    ///
+    /// `None` for no function, and for one without such a name: with a computed key, only `name` has it. Where
+    /// Chrome's messages call an object `#<Name>` this is its constructor's name, and an object whose constructor has
+    /// none is called as one without a constructor. (The message of `JSON.stringify` on a cycle has rules of its own.)
+    pub fn made_name(&self, function: Local) -> R<Option<Local<'_>>> {
+        let (store, mut at, mut bound) = (self.store(), self.peek(function), 0);
         // Nothing here allocates, so `at` stays good.
         while let Some(target) = self.vm.stands_for(at) {
             self.vm.charge(1)?;
-            name.extend("bound ".encode_utf16());
             at = target;
+            bound += 1;
         }
-        match store.callable(at) {
-            Some(Callable::Script { code, .. }) => store.with_string(store.atom(self.vm.loaded(code).name), |units| name.extend_from_slice(units)),
-            Some(Callable::Native(_)) => name.extend(self.vm.native_name(at).unwrap_or_default().encode_utf16()),
-            None => {}
+        let name = match store.callable(at) {
+            None => return Ok(None),
+            Some(Callable::Script { code, .. }) => {
+                let name = store.atom(self.vm.loaded(code).name);
+                if bound == 0 {
+                    return Ok(if store.with_string(name, <[u16]>::is_empty) { None } else { Some(self.root(name)?) });
+                }
+                store.with_string(name, <[u16]>::to_vec)
+            }
+            Some(Callable::Native(_)) => utf16(&self.vm.native_name(at).unwrap_or_default()),
+        };
+        if bound == 0 && name.is_empty() {
+            return Ok(None);
         }
-        Ok((!name.is_empty()).then_some(name))
+        self.string_units(&[utf16("bound ").repeat(bound), name].concat()).map(Some)
     }
 
     /// `IsConstructor`.

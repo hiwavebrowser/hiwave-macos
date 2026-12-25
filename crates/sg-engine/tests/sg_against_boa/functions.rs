@@ -50,11 +50,11 @@ fn new_target_answers_as_chrome_does() {
 }
 
 /// Defines `S`, which says what Chrome's messages call an object whose `constructor` is `f`. The test gives its
-/// engines a `shown` that answers from `Scope::written_name`; Chrome has none and reads a message of its own.
+/// engines a `shown` that answers from `Scope::made_name`; Chrome has none and reads a message of its own.
 const SHOWN: &str = "var S = typeof shown === 'function' ? shown : function (f) { var o = {}; Object.defineProperty(o, 'constructor', {value: f}); try { Date.prototype.toString.call(o); } catch (e) { return e.message.slice(63); } }; ";
 
-/// The name a function was written with, for functions of every kind; `name` is printed where it is another.
-const WRITTEN_NAMES: &[&str] = &[
+/// The name a function was made with, for functions of every kind; `name` is printed where it is another.
+const MADE_NAMES: &[&str] = &[
     "function decl() {} print(S(decl), S(function ne() {}), S(function () {}), S(() => 0)); var va = function () {}; var aa = () => 0; let la = function () {}; const pa = (function () {}); var other = function own() {}; print(S(va), S(aa), S(la), S(pa), S(other)); var asg; asg = function () {}; print(S(asg)); asg = () => 0; print(S(asg)); var lo; lo ??= function () {}; print(S(lo)); lo = null; lo ||= () => 0; print(S(lo)); (function (q = function () {}, r = () => 0) { print(S(q), S(r)); })(); for (var w = function () {}; ;) { print(S(w)); break; }",
     "var o = {p: function () {}, a: () => 0, m() {}, get g() { return 1; }, set g(v) {}, 5: function () {}, 6() {}, 1e3() {}, .5: function () {}, 'x y'() {}, 'q r': function () {}, '': function () {}, C: class {}, n: function own() {}, i: {b: function () {}}}; print(S(o.p), S(o.a), S(o.m), S(o[5]), S(o[6]), S(o[1000]), S(o[0.5]), S(o['x y']), S(o['q r']), S(o['']), S(o.C), S(o.n), S(o.i.b)); var d = Object.getOwnPropertyDescriptor(o, 'g'); print(S(d.get), S(d.set)); print(S(Object.getPrototypeOf({__proto__: function () {}})));",
     "var s = Symbol('s'); var o = {['c' + 1]: function () {}, ['d' + 1]() {}, ['e' + 1]: () => 0, get ['g' + 1]() { return 1; }, [s]: function () {}, ['h']: class {}, ['own']: function own() {}, ['C']: class D {}}; print(S(o.c1), S(o.d1), S(o.e1), S(o[s]), S(o.h), S(o.own), S(o.C)); print(o.c1.name, o.d1.name, o.e1.name, o[s].name, o.h.name); print(S(Object.getOwnPropertyDescriptor(o, 'g1').get));",
@@ -72,17 +72,17 @@ const WRITTEN_NAMES: &[&str] = &[
 
 /// `S` for an engine: Chrome shows an object by its constructor's name, or as any other when that has none.
 fn shown<'s>(cx: &'s Scope<'_, Model>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(name) = cx.written_name(args.get(0))? else { return cx.string("[object Object]") };
+    let Some(name) = cx.made_name(args.get(0))? else { return cx.string("[object Object]") };
     let mut text: Vec<u16> = "#<".encode_utf16().collect();
-    text.extend(name);
+    text.extend(cx.units(name));
     text.push(u16::from(b'>'));
     cx.string_units(&text)
 }
 
 #[test]
-fn a_function_is_shown_by_the_name_it_was_written_with() {
-    let programs = WRITTEN_NAMES.iter().map(|p| format!("{SHOWN}{p}")).collect();
-    as_chrome_in("WRITTEN_NAMES", programs, |stress| {
+fn a_function_is_shown_by_the_name_it_was_made_with() {
+    let programs = MADE_NAMES.iter().map(|p| format!("{SHOWN}{p}")).collect();
+    as_chrome_in("MADE_NAMES", programs, |stress| {
         let mut engine = SgEngine::with_stress(stress);
         engine.add_function("shown", 1, shown);
         engine
