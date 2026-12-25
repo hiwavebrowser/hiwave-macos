@@ -3,17 +3,17 @@
 //!
 //! Every object is an `sg_object` object with [`FIXED`] slots of the store's own after its properties (the
 //! prototype and what a function or an array carries), then its internal slots. Strings are data objects and
-//! environments are plain slot objects. Each method opens the outermost scope and closes it before it returns.
+//! environments are plain slot objects, as are symbols (a description and a number). Each method opens the outermost scope and closes it before it returns.
 //!
-//! Not built yet: the prototype is a slot and not part of the shape, the shape table is never swept, and atoms are
-//! kept for good.
+//! Not built yet: the prototype is a slot and not part of the shape, the shape table is never swept, and atoms and
+//! symbols are kept for good.
 #![forbid(unsafe_code)]
 
 mod value;
 
 pub use value::Value;
 
-use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, STRING};
+use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, STRING, SYMBOL};
 use sg_object::{object, Attributes, PropertyKey, Root, ShapeTable};
 use sg_value::Value as Raw;
 use sg_vm::{names, Attrs, Callable, Class, Key, Kind, OutOfMemory, Own, Store, Word};
@@ -23,6 +23,11 @@ use std::rc::Rc;
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
 const STRING_KIND: u16 = STRING | 1;
+const SYMBOL_KIND: u16 = SYMBOL | 1;
+
+// A symbol's slots.
+const DESCRIPTION: u32 = 0;
+const NUMBER: u32 = 1;
 
 /// Properties kept in the object itself.
 const INLINE: u8 = 4;
@@ -75,6 +80,8 @@ struct Roots {
     top: Cell<usize>,
     pending: Cell<Value>,
     atoms: RefCell<Vec<Raw>>,
+    /// Every symbol ever made, by its number. A key may be held where no store sees it, so none is let go.
+    symbols: RefCell<Vec<Raw>>,
     globals: RefCell<Vec<Global>>,
 }
 
@@ -83,7 +90,7 @@ impl RootSource<Raw> for Roots {
         for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
             cell.set(Value(visit(cell.get().0)));
         }
-        for atom in self.atoms.borrow_mut().iter_mut() {
+        for atom in self.atoms.borrow_mut().iter_mut().chain(self.symbols.borrow_mut().iter_mut()) {
             *atom = visit(*atom);
         }
         for global in self.globals.borrow_mut().iter_mut() {
@@ -149,6 +156,7 @@ impl HeapStore {
             top: Cell::new(0),
             pending: Cell::new(Value::undefined()),
             atoms: RefCell::default(),
+            symbols: RefCell::default(),
             globals: RefCell::default(),
         });
         let heap = Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() });
@@ -321,6 +329,33 @@ impl Store for HeapStore {
             units.push((word(1 + (i / 4) as u32) >> (16 * (i % 4))) as u16);
         }
         f(&units)
+    }
+
+    fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        let number = u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?;
+        let scope = self.heap.scope();
+        let description = handle(&scope, description.get().0);
+        let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
+        scope.store(symbol, DESCRIPTION, description);
+        scope.store(symbol, NUMBER, handle(&scope, Raw::int32(number as i32)));
+        self.roots.symbols.borrow_mut().push(scope.get(symbol));
+        Ok(Value(scope.get(symbol)))
+    }
+
+    fn symbol_key(&self, symbol: Value) -> Key {
+        assert_eq!(self.heap.kind_of(symbol.0), Some(SYMBOL_KIND), "not a symbol");
+        let number = self.heap.read_slot(symbol.0, NUMBER).and_then(|n| n.as_int32());
+        Key::Symbol(number.expect("a symbol's number") as u32)
+    }
+
+    fn key_symbol(&self, key: Key) -> Value {
+        let Key::Symbol(number) = key else { panic!("not a symbol's key") };
+        Value(self.roots.symbols.borrow()[number as usize])
+    }
+
+    fn symbol_description(&self, symbol: Value) -> Value {
+        assert_eq!(self.heap.kind_of(symbol.0), Some(SYMBOL_KIND), "not a symbol");
+        Value(self.heap.read_slot(symbol.0, DESCRIPTION).expect("a symbol's description"))
     }
 
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory> {

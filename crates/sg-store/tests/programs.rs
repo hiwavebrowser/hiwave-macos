@@ -35,6 +35,11 @@ const PROGRAMS: &[&str] = &[
     "var g = 1; h = 2; globalThis.i = 3; print(g + h + i, delete globalThis.h, delete globalThis.g, typeof h, globalThis.g, Object.keys(globalThis));",
     // A throw that nothing catches.
     "var o = null; o.x;",
+    // Symbols: descriptions, keys that outlive every other hold on their symbol, the registry.
+    "var o = {}; for (var i = 0; i < 40; i++) o[Symbol('k' + i)] = i; var s = Object.getOwnPropertySymbols(o); \
+     print(s.length, s[39].description, o[s[17]], Symbol.for('a') === Symbol.for('a'), Symbol.keyFor(Symbol.for('b')));",
+    "var s = Symbol(); var w = Object(s); var o = {}; o[w] = 1; var f = { [Symbol.iterator]() {} }; \
+     print(typeof w, o[s], f[Symbol.iterator].name, String(s === w.valueOf()), Symbol.iterator.description);",
     "var keep = []; for (var i = 0; i < 300; i++) keep.push({ n: i, s: 'item ' + i }); print(keep[299].s);",
 ];
 
