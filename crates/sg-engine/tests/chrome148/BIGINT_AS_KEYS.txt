@@ -1,0 +1,24 @@
+==== sg-case 24087a6d5af3fe11
+3 'big' 'big' 'one' 'text' undefined true false
+'huge' 'z' undefined false 5
+5 'again' true false false 'one' 4
+1 'one'
+'1' 'text'
+1606938044258990275541962092341162602522202993782792835301376n 'huge'
+0n 'z'
+# ok
+==== sg-case 7c0cb0de1f44d4d9
+6
+1n
+1
+'1'
+18446744073709551616n
+0n
+0
+104 true false false
+# ok
+==== sg-case 2334fa2610d69e2c
+4 2 1 2 false false true 2
+2 '1,3,5' '2,4' undefined
+false false '1,2'
+# ok

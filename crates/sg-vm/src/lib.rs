@@ -11,9 +11,11 @@ mod interp;
 mod iterate;
 mod jobs;
 pub mod model;
+mod numeric;
 mod runtime;
 mod scope;
 mod store;
+mod text_add;
 
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
 pub use host::{Host, Side, Zone};
@@ -28,3 +30,4 @@ pub static FAULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::n
 pub fn fault(n: u32) -> bool {
     FAULT.load(std::sync::atomic::Ordering::Relaxed) == n
 }
+pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};

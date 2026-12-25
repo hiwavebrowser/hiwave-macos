@@ -78,7 +78,7 @@ TypeError: #<Object> is not a constructor
 TypeError: #<Object> is not a constructor
 TypeError: #<Object> is not a constructor
 # ok
-==== sg-case 1145099c0bd6e6c5
+==== sg-case 9411297c0ba3f7f6
 undefined
 undefined
 undefined

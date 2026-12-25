@@ -100,8 +100,9 @@ struct Pass<'r, 'a, 'v, S: Store> {
     under: Vec<Under<S::V>>,
     keys: Vec<Key>,
     out: Vec<u16>,
-    /// The last prototype found to have no `toJSON`, itself or above it. Nothing changes while the pass runs.
-    clean: Option<S::V>,
+    /// The last two prototypes found to have no `toJSON`, themselves or above them: arrays and objects take turns in
+    /// most values. Nothing changes while the pass runs.
+    clean: [Option<S::V>; 2],
     /// The depth at which to look for a circle next.
     look: usize,
     deepest: usize,
@@ -116,7 +117,7 @@ struct Pass<'r, 'a, 'v, S: Store> {
 ///
 /// Its values are held without roots, so nothing in it may allocate in the heap. [`Reading`] is all it is given.
 pub(super) fn plain<S: Store>(read: &Reading<'_, '_, S>, root: S::V, to_json: Key, limit: usize) -> Result<Option<Vec<u16>>, Left> {
-    let mut pass = Pass { read, to_json, limit, under: Vec::new(), keys: Vec::new(), out: Vec::new(), clean: None, look: 64, deepest: 0, limited: false };
+    let mut pass = Pass { read, to_json, limit, under: Vec::new(), keys: Vec::new(), out: Vec::new(), clean: [None; 2], look: 64, deepest: 0, limited: false };
     if !pass.property(None, root)? {
         return Ok(None);
     }
@@ -184,17 +185,17 @@ impl<S: Store> Pass<'_, '_, '_, S> {
         Ok(())
     }
 
-    /// Leaves unless `object` has no `toJSON` anywhere.
-    fn no_to_json(&mut self, object: S::V) -> Result<(), Left> {
+    /// The prototype of `object`. Leaves unless there is no `toJSON` anywhere.
+    fn no_to_json(&mut self, object: S::V) -> Result<S::V, Left> {
         if self.read.own(object, self.to_json).is_some() {
             return Err(Left::NotPlain);
         }
         let proto = self.read.proto(object);
-        if self.clean.is_none_or(|clean| clean.bits() != proto.bits()) {
+        if !self.clean.iter().flatten().any(|clean| clean.bits() == proto.bits()) {
             self.nothing_above(object, self.to_json)?;
-            self.clean = Some(proto);
+            self.clean = [Some(proto), self.clean[0]];
         }
-        Ok(())
+        Ok(proto)
     }
 
     /// The comma and an object's name, before a value.
@@ -238,7 +239,7 @@ impl<S: Store> Pass<'_, '_, '_, S> {
     }
 
     fn object(&mut self, key: Option<Key>, object: S::V) -> Result<bool, Left> {
-        self.no_to_json(object)?;
+        let proto = self.no_to_json(object)?;
         if self.read.callable(object) {
             self.limited = true;
             return Ok(false);
@@ -254,7 +255,7 @@ impl<S: Store> Pass<'_, '_, '_, S> {
             Class::Ordinary | Class::Error => intrinsic::OBJECT_PROTO,
             _ => return Err(Left::NotPlain),
         };
-        self.limited |= class == Class::Error || self.read.proto(object).bits() != self.read.intrinsic(usual).bits();
+        self.limited |= class == Class::Error || proto.bits() != self.read.intrinsic(usual).bits();
         self.begin(key)?;
         let array = class == Class::Array;
         let keys = self.keys.len();
