@@ -449,3 +449,24 @@ fn a_job_waits_only_once() {
         assert_eq!((twice(false), twice(true)), (false, true), "{queued:?} {again:?}");
     }
 }
+
+/// 100,000 trees; only a hash of each 500 is kept.
+#[test]
+fn many_random_trees_run_as_in_chrome() {
+    let want: Vec<&str> = include_str!("../chrome148/MANY.txt").lines().collect();
+    let bad = on_script_thread(move || {
+        let mut bad = Vec::new();
+        for (program, want) in trees(10_000, 110_000, 500).iter().zip(&want) {
+            let got = SgEngine::with_stress(0).try_run(program).map(|o| o.render());
+            if !got.as_deref().is_ok_and(|got| format!("{:016x}", fnv64(got)) == **want) {
+                bad.push(program[program.rfind("trees(").unwrap()..].to_owned() + &format!("{:?}", got.err()));
+            }
+        }
+        bad
+    });
+    assert_eq!((want_len(), bad), (200, Vec::<String>::new()));
+}
+
+fn want_len() -> usize {
+    include_str!("../chrome148/MANY.txt").lines().count()
+}
