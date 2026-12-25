@@ -1,0 +1,163 @@
+//! The in-tree engine against what Chrome for Testing 148.0.7778.216 printed for the same programs, recorded in
+//! `tests/chrome148/` by `tools/sg/oracle/record.py`: written programs, then generated ones. The Boa fork is still
+//! the measure of what must stop, and of generated programs nobody recorded.
+//! Run by `cargo test -p sg-engine --test sg_against_boa`.
+//!
+//! One file per family of lists, each with its programs and tests; a new family adds its file and one `mod` line
+//! here, in alphabetical order. This file has what they share.
+use sg_engine::{BoaEngine, Engine, SgEngine};
+
+mod arguments;
+mod builtins;
+mod classes;
+mod errors;
+mod for_in;
+mod functions;
+mod generated;
+mod limits;
+mod math;
+mod names;
+mod not_built;
+mod objects;
+mod programs;
+mod reviewed;
+mod symbols;
+
+fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    rustkit_js::spawn_script_thread("sg-against-boa", f).expect("thread").join().expect("engine panicked")
+}
+
+/// Every engine's answer must be the fork's, with the heap moving never and at every allocation. Only the generated
+/// programs of a seed nobody recorded go this way: a place where both engines are wrong passes it.
+fn same(programs: Vec<String>) {
+    let bad = on_script_thread(move || {
+        let mut bad = Vec::new();
+        for source in programs {
+            let want = BoaEngine::new().expect("engine").run(&source).render();
+            for stress in [0, 1] {
+                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
+                if got.as_deref() != Ok(&want) {
+                    bad.push(format!("--- stress {stress}\n{source}\n--- boa\n{want}--- sg\n{got:?}\n"));
+                }
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}
+
+/// The line that starts a recorded answer: the FNV-1a hash of the program it answers.
+const CASE: &str = "==== sg-case ";
+
+fn fnv64(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// What Chrome for Testing 148.0.7778.216 printed for each program of `list`, from `tests/chrome148/<list>.txt`, which
+/// `tools/sg/oracle/record.py` writes. An entry is for one source: a program that changed has to be recorded again.
+fn recorded(list: &str) -> Vec<(u64, String)> {
+    let path = format!("{}/tests/chrome148/{list}.txt", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}; run tools/sg/oracle/record.py"));
+    let mut cases: Vec<(u64, String)> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        match line.strip_prefix(CASE) {
+            Some(hash) => cases.push((u64::from_str_radix(hash.trim_end(), 16).expect("a hash"), String::new())),
+            None => cases.last_mut().expect("a case line first").1.push_str(line),
+        }
+    }
+    cases
+}
+
+/// The engine's answer must be Chrome's, with the heap moving never and at every allocation. With `SG_CORPUS_DIR`
+/// set the programs are written there instead, for the recorder.
+fn as_chrome(list: &str, programs: Vec<String>) {
+    against_chrome(list, programs, |want, got| want == got);
+}
+
+/// Whether `got` is `want` but for the last digits of its numbers: the same words, and where two differ both are
+/// finite numbers of one sign (a zero and a negative zero are not) within a few units in the last place of each
+/// other. An infinity or a NaN agrees only with its own text.
+fn near(want: &str, got: &str) -> bool {
+    let (want, got): (Vec<&str>, Vec<&str>) = (want.split([' ', '\n']).collect(), got.split([' ', '\n']).collect());
+    want.len() == got.len()
+        && want.iter().zip(&got).all(|(a, b)| {
+            a == b
+                || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(x), Ok(y))
+                    if x.is_finite() && y.is_finite() && x.is_sign_negative() == y.is_sign_negative() && (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs()))
+        })
+}
+
+#[test]
+fn near_takes_last_digits_and_nothing_else() {
+    assert!(near("sin 0.5984721441039564 x", "sin 0.5984721441039565 x"));
+    assert!(near("Infinity -Infinity NaN -0 0", "Infinity -Infinity NaN -0 0"));
+    for (want, got) in [
+        ("Infinity", "1.5"),
+        ("1.5", "Infinity"),
+        ("-Infinity", "-1e300"),
+        ("-1e300", "-Infinity"),
+        ("Infinity", "-Infinity"),
+        ("0", "-0"),
+        ("-0", "0"),
+        ("NaN", "1"),
+        ("1", "NaN"),
+        ("NaN", "Infinity"),
+        ("1", "1.0000001"),
+        ("1", "-1"),
+        ("1 2", "1"),
+        ("a", "1"),
+    ] {
+        assert!(!near(want, got), "{want} against {got}");
+    }
+}
+
+/// As [`as_chrome`], with `agree` to say whether an answer is as good as the recorded one.
+fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
+    if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
+        let json = serde_json::to_string(&programs).expect("json");
+        std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
+        return;
+    }
+    let cases = recorded(list);
+    assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
+    let name = list.to_owned();
+    let bad = on_script_thread(move || {
+        let mut bad = Vec::new();
+        for (source, (hash, want)) in programs.into_iter().zip(cases) {
+            if fnv64(&source) != hash {
+                bad.push(format!("--- changed since it was recorded; run tools/sg/oracle/record.py {name}\n{source}\n"));
+                continue;
+            }
+            for stress in [0, 1] {
+                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
+                if !got.as_deref().is_ok_and(|got| agree(&want, got)) {
+                    bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
+                }
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}
+
+/// Each of `programs` must stop as unsupported, with the heap moving never and at every allocation: an answer is a
+/// failure, whatever it says. The fork must run the program, or it is not a fair example of what is missing. A
+/// family with programs that must stop keeps them in a list of its own and hands it here from a test.
+fn must_stop(programs: &'static [&'static str]) {
+    let bad = on_script_thread(move || {
+        let mut bad = Vec::new();
+        for source in programs {
+            let fork = BoaEngine::new().expect("engine").run(source).render();
+            if !fork.ends_with("# ok\n") {
+                bad.push(format!("the fork does not run this, so it is not a fair example:\n{source}\n{fork}"));
+            }
+            for stress in [0, 1] {
+                if let Ok(outcome) = SgEngine::with_stress(stress).try_run(source) {
+                    bad.push(format!("--- stress {stress}: answered\n{source}\n--- boa\n{fork}--- sg\n{}", outcome.render()));
+                }
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{} answered; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}

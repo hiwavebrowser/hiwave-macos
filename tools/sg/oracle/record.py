@@ -4,7 +4,7 @@
     python3 tools/sg/oracle/record.py            # every list
     python3 tools/sg/oracle/record.py OBJECTS  # one list
 
-The tests in crates/sg-engine/tests/sg_against_boa.rs write their programs out when SG_CORPUS_DIR is set
+The tests in crates/sg-engine/tests/sg_against_boa/ write their programs out when SG_CORPUS_DIR is set
 (one JSON array per list). Each list is then run in Chrome for Testing by chrome_contract.mjs, under the
 rules of sg-engine-api, and the answers go to crates/sg-engine/tests/chrome148/<LIST>.txt: for each
 program a line `==== sg-case <fnv-1a 64 of the source>`, then what Chrome printed. The tests compare
