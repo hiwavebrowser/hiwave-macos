@@ -67,6 +67,9 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   finds what to throw after `Scope::set_as` answered `false`.
 - **`number 5 is not a function`**, the other way Chrome names a value: `message::wrong_value`. Which of the two a
   function uses is measured, not guessed.
+- **Reading many elements**: `array::elements` has `get_at` and `find_at`, which read a plain one with no property lookup
+  (`Scope::element`), and `seek` for a loop that runs none of the program's code. The rules for a row the store lends
+  are at `Store::with_elements`.
 - **A property without running a getter**: `message::nearest` finds it on the object or what it inherits from.
 
 ## What runs the tests

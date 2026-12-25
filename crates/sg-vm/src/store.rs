@@ -410,6 +410,25 @@ pub trait Store {
     fn length_writable(&self, array: Self::V) -> bool;
     fn freeze_length(&self, array: Self::V);
 
+    /// Lends the row an object keeps its elements in, so that many can be read with no property lookup for each:
+    /// `row[i]` is the value of its own property `i`, a data property that is writable, enumerable and configurable,
+    /// or the hole where it has none. It has none past the end of the row either, whatever `length` says.
+    ///
+    /// `None` when the row would not say all there is to know about the object's own index properties: one of them is
+    /// an accessor, is not writable, enumerable and configurable (a frozen or sealed array), or is kept elsewhere; or
+    /// the object answers for them itself (a string wrapper, an arguments object that shares its parameters, a typed
+    /// array, a proxy). A store may always answer `None`, as this body does.
+    ///
+    /// What a caller keeps to:
+    ///
+    /// - `f` neither allocates in the store, nor changes anything in it, nor runs the program's code. The row is gone
+    ///   when `f` returns.
+    /// - A hole and an index past the end are looked up the general way: a prototype may have the property.
+    /// - After any code of the program has run (a callback, a getter), the row is asked for again.
+    fn with_elements<R>(&self, _object: Self::V, _f: impl FnOnce(&[Self::V]) -> R) -> Option<R> {
+        None
+    }
+
     /// The number of the global named by this interned string; its value is the hole until something defines it.
     fn global(&self, atom: u32) -> u32;
     /// The value, or the hole when the global is missing or is not a plain data property.

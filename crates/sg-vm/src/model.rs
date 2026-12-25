@@ -145,6 +145,9 @@ pub struct Model {
     stress: u32,
     /// How many closures of `with_string` are running: none may allocate, though here it would do no harm.
     lent: Cell<u32>,
+    /// Whether `with_elements` answers.
+    lends_elements: Cell<bool>,
+    lookups: Cell<u64>,
 }
 
 impl Model {
@@ -157,6 +160,8 @@ impl Model {
             heap: RefCell::new(Heap { limit: 1 << 16, ..Heap::default() }),
             stress,
             lent: Cell::new(0),
+            lends_elements: Cell::new(false),
+            lookups: Cell::new(0),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = model.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -175,6 +180,16 @@ impl Model {
 
     pub fn live(&self) -> usize {
         self.heap.borrow().objects.len()
+    }
+
+    /// Whether the store lends the rows of elements, or leaves every caller the general way. It does not to begin with.
+    pub fn lend_elements(&self, lends: bool) {
+        self.lends_elements.set(lends);
+    }
+
+    /// How many times an object was asked for a property of its own.
+    pub fn lookups(&self) -> u64 {
+        self.lookups.get()
     }
 
     fn collect(&self) {
@@ -550,6 +565,7 @@ impl Store for Model {
     }
 
     fn own(&self, object: Value, key: Key) -> Option<Own<Value>> {
+        self.lookups.set(self.lookups.get() + 1);
         let heap = self.heap.borrow();
         let o = heap.obj(object);
         if let Some(g) = heap.global_of(o, key) {
@@ -656,6 +672,23 @@ impl Store for Model {
 
     fn freeze_length(&self, array: Value) {
         self.heap.borrow_mut().obj_mut(array).length_writable = false;
+    }
+
+    /// The heap stays borrowed while the row is lent, so a closure that changes anything panics.
+    fn with_elements<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> {
+        if !self.lends_elements.get() {
+            return None;
+        }
+        let heap = self.heap.borrow();
+        let o = heap.obj(object);
+        let answers_itself = matches!(o.class, Class::String | Class::Arguments);
+        if answers_itself || o.props.iter().any(|p| matches!(p.key, Key::Index(_))) {
+            return None;
+        }
+        self.lent.set(self.lent.get() + 1);
+        let result = f(&o.elements);
+        self.lent.set(self.lent.get() - 1);
+        Some(result)
     }
 
     fn global(&self, atom: u32) -> u32 {

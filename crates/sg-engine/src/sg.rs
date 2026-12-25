@@ -31,6 +31,12 @@ impl SgEngine {
         SgEngine { vm }
     }
 
+    /// Has the store lend its rows of elements to the library, which then reads arrays the short way.
+    pub fn lending_elements(self) -> Self {
+        self.vm.scope().store().lend_elements(true);
+        self
+    }
+
     /// Gives programs `function` as a global.
     pub fn add_function(&mut self, name: &str, length: u32, function: NativeFn<Model>) {
         let cx = self.vm.scope();

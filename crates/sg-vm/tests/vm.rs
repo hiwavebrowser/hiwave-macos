@@ -205,6 +205,48 @@ fn a_symbols_number_and_description_outlive_every_collection() {
     assert_eq!(store.symbol_key(r[6].get()), Key::Symbol(3));
 }
 
+/// What `Store::with_elements` promises, of the store here: the row is all there is to know of an object's elements, or
+/// there is none.
+#[test]
+fn a_row_of_elements_is_lent_only_when_it_says_everything() {
+    use sg_vm::{Attrs, Class, Key};
+    let store = Model::new(64, 0);
+    store.set_top(8);
+    let r = store.registers();
+    r[0].set(Value::null());
+    r[1].set(Value::int32(5));
+    let make = |class: Class, indices: &[u32]| {
+        r[2].set(store.new_object(&r[0], class, 0).unwrap());
+        for &i in indices {
+            store.define_data(&r[2], Key::Index(i), Attrs::DATA, &r[1]).unwrap();
+        }
+        r[2].get()
+    };
+    let row = |object: Value| store.with_elements(object, <[Value]>::to_vec);
+    let (five, hole) = (Value::int32(5), Value::hole());
+    assert_eq!(row(make(Class::Array, &[0, 1])), None, "not before it is switched on");
+    store.lend_elements(true);
+    assert_eq!(row(make(Class::Array, &[])), Some(vec![]));
+    assert_eq!(row(make(Class::Ordinary, &[0, 1])), Some(vec![five, five]));
+    let a = make(Class::Array, &[0, 1, 2]);
+    store.remove(a, Key::Index(1));
+    store.set_length(a, 9);
+    assert_eq!(row(a), Some(vec![five, hole, five]), "a hole, and a length past the row");
+    // An index that is not in the row.
+    assert_eq!(row(make(Class::Array, &[0, 50])), None);
+    for attrs in [Attrs::NONE, Attrs::ENUMERABLE, Attrs::HIDDEN] {
+        let a = make(Class::Array, &[0, 1]);
+        store.define_data(&r[2], Key::Index(1), attrs, &r[1]).unwrap();
+        assert_eq!(row(a), None, "{attrs:?}");
+    }
+    let a = make(Class::Array, &[0, 1]);
+    store.define_accessor(&r[2], Key::Index(0), Attrs::ACCESSOR.with(Attrs::ENUMERABLE), &r[0], &r[0]).unwrap();
+    assert_eq!(row(a), None);
+    // Those that answer for an index themselves.
+    assert_eq!(row(make(Class::String, &[])), None);
+    assert_eq!(row(make(Class::Arguments, &[0])), None);
+}
+
 /// A store keeps an object's class as its number and answers through `Class::from_u8`: every class is at its own
 /// number in `Class::ALL`, and the number after the last is none.
 #[test]
