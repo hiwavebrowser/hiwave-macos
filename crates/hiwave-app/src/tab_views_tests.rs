@@ -1482,8 +1482,9 @@ fn a_page_closes_its_tab_from_its_first_script() {
 }
 
 /// WINDOW-CLOSE (R1 on #2417): the chrome runs the close script later, so it acts on the tab as
-/// the chrome then shows it: the opener is selected only if the tab is still shown, and a tab
-/// the person closed meanwhile is left alone. Run by
+/// the chrome then shows it: the opener is selected only if the tab is still shown. The tab is
+/// closed even when the strip does not hold it: another workspace's, or one closed already
+/// (R2 on #2453). Run by
 /// `cargo test -p hiwave-app --features rustkit --bin hiwave a_page_closes`.
 #[test]
 fn a_page_closes_its_tab_as_the_chrome_shows_it_then() {
@@ -1498,17 +1499,38 @@ fn a_page_closes_its_tab_as_the_chrome_shows_it_then() {
     state.lock().unwrap().opened_from.insert(b, a);
     let opened = rustkit_engine::CloseRights { opened_by_page: true, one_document: true };
     let Answer::Close(script) = answer(&state, b, opened) else { panic!("tab b stays") };
-    let (a, b) = (a.0, b.0);
-    for (strip, want) in [
-        (format!("<div class='tab' data-id='{a}'></div><div class='tab active' data-id='{b}'></div>"), format!("activate_tab:{a},close_tab:{b}")),
-        (format!("<div class='tab active' data-id='{a}'></div><div class='tab' data-id='{b}'></div>"), format!("close_tab:{b}")),
-        (format!("<div class='tab active' data-id='{a}'></div>"), String::new()),
+    // Tabs c and d in another workspace, d opened by c's page: the strip does not hold them.
+    let more = |url: &str| {
+        let _ = crate::ipc::commands::handle_message(&state, crate::ipc::IpcMessage::CreateTab { url: Some(url.to_string()) });
+        state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("a tab")
+    };
+    let (c, d) = (more("https://c.test/"), more("https://d.test/"));
+    {
+        let mut s = state.lock().unwrap();
+        let other = s.shell.create_workspace("other".into());
+        for tab in [c, d] {
+            s.shell.move_tab_to_workspace(tab, other).expect("moved");
+        }
+        s.opened_from.insert(d, c);
+    }
+    let Answer::Close(other) = answer(&state, d, opened) else { panic!("tab d stays") };
+    let (a, b, d) = (a.0, b.0, d.0);
+    for (strip, script, want) in [
+        (format!("<div class='tab' data-id='{a}'></div><div class='tab active' data-id='{b}'></div>"), &script, format!("activate_tab:{a},close_tab:{b}")),
+        (format!("<div class='tab active' data-id='{a}'></div><div class='tab' data-id='{b}'></div>"), &script, format!("close_tab:{b}")),
+        // Closed by the person already: closing it again does nothing.
+        (format!("<div class='tab active' data-id='{a}'></div>"), &script, format!("close_tab:{b}")),
+        (format!("<div class='tab active' data-id='{a}'></div><div class='tab' data-id='{b}'></div>"), &other, format!("close_tab:{d}")),
     ] {
         let chrome = make(Mode::Inline);
         load(&chrome, &format!("<body>{strip}<script>var calls = []; function sendIpc(c, m) {{ calls.push(c + ':' + m.id); }}</script>"));
-        let _ = rk(&chrome).read_for_test(&script);
+        let _ = rk(&chrome).read_for_test(script);
         assert_eq!(read(&chrome, "calls.join()"), want, "{strip}");
     }
+    // And the shell closes it in its workspace.
+    let closed = crate::ipc::commands::handle_message(&state, crate::ipc::IpcMessage::CloseTab { id: d.to_string() });
+    assert!(matches!(closed, crate::ipc::IpcResponse::Success { .. }));
+    assert!(state.lock().unwrap().shell.get_tab(hiwave_core::types::TabId(d)).is_none(), "tab d is gone");
 }
 
 /// WINDOW-CLOSE (`tools/parity_oracle/window_close_cases.json`, Chrome for Testing
