@@ -1,5 +1,6 @@
 //! `String` and its prototype.
 use super::*;
+use sg_vm::{Host, Side, Zone};
 
 /// What the programs below print with. `U` shows a value's code units, so that a lone half of a pair can be told from
 /// what `print` makes of it; `S` prints values so; `T` is a call's value or the kind of its error; `E` prints the
@@ -210,7 +211,12 @@ const MUST_STOP: &[&str] = &[
     r#"print('a'.localeCompare('b'));"#,
     r#"print('2026-12-24'.localeCompare('2026-1-1'));"#,
     r#"print('1a'.localeCompare('2a'));"#,
-    r#"print('1'.localeCompare('2', 'en'));"#,
+    r#"print('1'.localeCompare('2', 'de'));"#,
+    r#"print('a'.localeCompare('b', ['en']));"#,
+    r#"print('a'.localeCompare('b', 'en', {}));"#,
+    r#"print('a'.localeCompare('\u00e4', 'en'));"#,
+    r#"print('a'.localeCompare('a\u0301', 'en'));"#,
+    r#"print('a'.localeCompare('a\0', 'en'));"#,
     r#"print('10'.localeCompare('9', undefined, {numeric: true}));"#,
     r#"print('\u0100'.normalize());"#,
     r#"print('\u00c0'.normalize('NFD'));"#,
@@ -225,9 +231,56 @@ const MUST_STOP: &[&str] = &[
     r#"print(String.raw`a\n`);"#,
 ];
 
+/// The order of texts in English: every pair of the ASCII characters that count, words, and what a locale may be.
+const STRING_ENGLISH: &[&str] = &[
+    r#"var c = []; for (var i = 0; i < 128; i++) if (i > 31 && i < 127 || i > 8 && i < 14) c.push(String.fromCharCode(i)); for (var a of c) print(a.charCodeAt(0), c.map((b) => '<=>'[a.localeCompare(b, 'en') + 1]).join(''));"#,
+    r#"var c = []; for (var i = 0; i < 128; i++) if (i > 31 && i < 127 || i > 8 && i < 14) c.push(String.fromCharCode(i)); for (var a of c) print(a.charCodeAt(0), c.map((b) => '<=>'[('x' + a + 'y').localeCompare('x' + b + 'Y', 'en-US') + 1]).join(''));"#,
+    r#"var c = []; for (var i = 0; i < 128; i++) if (i > 31 && i < 127 || i > 8 && i < 14) c.push(String.fromCharCode(i)); var seed = 9; function rnd(n) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; } function word(set) { var s = '', n = 1 + rnd(9); while (n--) s += set[rnd(set.length)]; return s; } for (var set of [c, [...'aAbB'], [...'eEtT oO019-']]) { var w = []; for (var i = 0; i < 1000; i++) w.push(word(set)); w.sort((a, b) => a.localeCompare(b, 'en')); print(JSON.stringify(w)); }"#,
+    r#"var w = 'resume Resume RESUME re-sume re sume resumes coop co-op co_op CO-OP Coop item1 item10 item2 Item2 item 2 a.b a-b a/b a@b.c A@B.C #tag $5 5 50 5a don\'t dont do Do DO'.split(' '); w.push('', ' ', 'co op', 'new york', 'New York', 'newark'); print(w.slice().sort((a, b) => a.localeCompare(b, 'en')).join('|')); print(w.sort((a, b) => b.localeCompare(a, 'en-US')).join('|')); print('a'.localeCompare('b', 'en', undefined), Object.is('a'.localeCompare('a', 'en'), 0), 'é日'.localeCompare('é日', 'en'), 'nul'.localeCompare(null, 'en'), 'undefined'.localeCompare(undefined, 'en'));"#,
+    r#"var long = 'ab '.repeat(5000); print((long + 'x').localeCompare(long + 'X', 'en'), long.localeCompare(long + ' ', 'en'), (long + 'Z').localeCompare(long + 'a', 'en'), ''.localeCompare(long, 'en'));"#,
+];
+
+/// The same without naming a locale, for a host that has one.
+const STRING_HERE: &[&str] = &[
+    r#"var c = []; for (var i = 0; i < 128; i++) if (i > 31 && i < 127 || i > 8 && i < 14) c.push(String.fromCharCode(i)); for (var a of c) print(a.charCodeAt(0), c.map((b) => '<=>'[a.localeCompare(b) + 1]).join(''));"#,
+    r#"var c = []; for (var i = 0; i < 128; i++) if (i > 31 && i < 127 || i > 8 && i < 14) c.push(String.fromCharCode(i)); var seed = 9; function rnd(n) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; } function word(set) { var s = '', n = 1 + rnd(9); while (n--) s += set[rnd(set.length)]; return s; } for (var set of [c, [...'aAbB'], [...'eEtT oO019-']]) { var w = []; for (var i = 0; i < 1000; i++) w.push(word(set)); w.sort((a, b) => a.localeCompare(b)); print(JSON.stringify(w)); }"#,
+    r#"var w = 'resume Resume RESUME re-sume re sume resumes coop co-op co_op CO-OP Coop item1 item10 item2 Item2 item 2 a.b a-b a/b a@b.c A@B.C #tag $5 5 50 5a don\'t dont do Do DO'.split(' '); w.push('', ' ', 'co op', 'new york', 'New York', 'newark'); print(w.slice().sort((a, b) => a.localeCompare(b)).join('|')); print(w.sort((a, b) => b.localeCompare(a)).join('|')); print('a'.localeCompare('b', 'en', undefined), Object.is('a'.localeCompare('a'), 0), 'é日'.localeCompare('é日'), 'nul'.localeCompare(null), 'undefined'.localeCompare(undefined));"#,
+];
+
 /// A list's programs with `HELP` before each.
 fn with_help(programs: &[&str]) -> Vec<String> {
     programs.iter().map(|p| format!("{HELP}{p}")).collect()
+}
+
+#[test]
+fn texts_are_in_the_order_of_chromes_english() {
+    as_chrome_unmoved("STRING_ENGLISH", with_help(STRING_ENGLISH));
+}
+
+/// Knows its locale and nothing else.
+struct English;
+
+impl Host for English {
+    fn now(&self) -> f64 {
+        0.0
+    }
+
+    fn zone(&self, _: i64, _: Side) -> Option<Zone> {
+        None
+    }
+
+    fn locale(&self) -> Option<&str> {
+        Some("en-US")
+    }
+}
+
+#[test]
+fn a_program_that_names_no_locale_gets_the_hosts() {
+    as_chrome_in("STRING_HERE", with_help(STRING_HERE), |_| {
+        let mut engine = SgEngine::with_stress(0);
+        engine.set_host(Box::new(English));
+        engine
+    });
 }
 
 #[test]
@@ -320,6 +373,38 @@ fn one_call_on_a_long_string_stops_at_the_interrupt_word() {
         let program = load(&vm, work);
         assert_eq!(matches!(vm.run(program), Err(Halt::Interrupted)), long, "{work}");
     }
+}
+
+/// `+` with a text: what an empty side leaves out is the copy, not the other side's conversion or its errors.
+const STRING_ADDED: &[&str] = &[
+    r#"var v = ['', 'a', 0, -0, 1.5, NaN, 1e21, true, null, undefined, [], [1, 2], {}, new String(''), new String('ab'), new Number(7), Object(Symbol.iterator)]; function t(f) { try { var r = f(); return typeof r + ':' + r; } catch (e) { return e.name + ': ' + e.message; } } for (var i = 0; i < v.length; i++) print(t(function () { return '' + v[i]; }), '|', t(function () { return v[i] + ''; }), '|', t(function () { return 'x' + v[i]; }), '|', t(function () { return v[i] + 'x'; }), '|', t(function () { return new String('') + v[i]; }), '|', t(function () { return v[i] + new String(''); }));"#,
+    r#"var log = []; function V(n, v, s) { return {valueOf: function () { log.push(n + '.v'); return v; }, toString: function () { log.push(n + '.s'); return s; }}; } function t(f) { log = []; var r; try { r = f(); r = typeof r + ':' + r; } catch (e) { r = e.name + ': ' + e.message; } print(r, log.join(' ')); } t(function () { return V('a', '', 'A') + V('b', 1, 'B'); }); t(function () { return V('a', 1, 'A') + V('b', '', 'B'); }); t(function () { return V('a', {}, '') + V('b', {}, 'B'); }); t(function () { return '' + V('b', {}, {}); }); t(function () { return V('a', '', 'A') + Symbol(); }); t(function () { return Symbol() + V('b', '', 'B'); }); t(function () { return '' + Symbol(); }); t(function () { return Symbol() + ''; }); t(function () { return V('a', Symbol(), 'A') + V('b', '', 'B'); }); t(function () { return V('a', '', 'A') + {valueOf: function () { log.push('stop'); throw new RangeError('mine'); }}; }); t(function () { return {valueOf: function () { log.push('stop'); throw new RangeError('mine'); }} + V('b', '', 'B'); }); var h = {}; h[Symbol.toPrimitive] = function (hint) { log.push(hint); return ''; }; t(function () { return h + 5; }); t(function () { return 5 + h; }); t(function () { return h + h; });"#,
+    r#"var o = new String('ab'), r = '' + o; print(typeof r, r === 'ab', r === o, r == o, r.length); o.valueOf = function () { return ''; }; print(typeof (o + ''), (o + '').length, (o + 1)); o.toString = function () { return 'other'; }; print(o + '', String(o), `${o}`); var s = 'keep', u = s + ''; s += 'x'; print(s, u); var e = ''; for (var i = 0; i < 5; i++) e += ''; print(e === '', e.length); var w = '\ud83d' + ''; print(w.length, (w + '\ude00').length, w + '\ude00' === '\ud83d\ude00', '' + '\u4e2d');"#,
+    r#"var a = 'start', old = [a]; for (var i = 0; i < 40; i++) { a += i % 3 ? '-' + i : ''; old.push(a); } print(a); print(old[1], old[7], old[20].length, old[40] === a); var b = old[10] + 'B', c = old[10] + 'C'; print(b.slice(-4), c.slice(-4), old[10] + 'B' === b, old[11].indexOf(old[10])); var d = a; d += d; d += d; print(d.length, d.lastIndexOf('start')); var p = ''; for (i = 0; i < 30; i++) p = i + p; print(p); print(1 + 2 + '' + 1 + 2, '' + 1 + 2, 1 + (2 + ''), 'a' + null + undefined + true);"#,
+];
+
+#[test]
+fn adding_to_a_text_answers_as_in_chrome() {
+    as_chrome("STRING_ADDED", with_help(STRING_ADDED));
+}
+
+/// An addition is counted even when it copies nothing: no loop runs here, so nothing else comes to the interrupt word.
+#[test]
+fn additions_that_copy_nothing_stop_at_the_interrupt_word() {
+    use sg_vm::{model::Model, Halt, Vm, FUEL};
+    use std::sync::{atomic::AtomicU64, Arc};
+    let program = format!("var s = 'a', e = ''; {} s", "s = s + e; s = e + s;".repeat(FUEL as usize / 2 + 1));
+    let run = |interrupted: bool| {
+        let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
+        assert!(sg_builtins::install(&vm).is_ok());
+        if interrupted {
+            vm.set_interrupt(Arc::new(AtomicU64::new(7)), 7);
+        }
+        let program = vm.load(&sg_bytecode::compile(&program, 1 << 20).expect("compiles")).expect("verifies");
+        matches!(vm.run(program), Err(Halt::Interrupted))
+    };
+    assert!(!run(false));
+    assert!(run(true));
 }
 
 // ---- lists of the library's part ----

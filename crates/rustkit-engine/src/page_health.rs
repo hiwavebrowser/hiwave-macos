@@ -73,6 +73,12 @@ impl Progress {
         self.idle.store(idle, Ordering::Release);
     }
 
+    /// As if what the page last noted were `by` older.
+    #[cfg(test)]
+    pub(crate) fn age(&self, by: Duration) {
+        self.at.fetch_sub(by.as_millis() as u64, Ordering::AcqRel);
+    }
+
     /// The page waits for the person (a dialog) until the answer is dropped.
     pub(crate) fn wait(&self) -> Waiting<'_> {
         self.idle(true);

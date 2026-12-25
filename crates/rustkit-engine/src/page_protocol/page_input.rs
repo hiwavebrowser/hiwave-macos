@@ -62,6 +62,7 @@ impl PageInput {
             PageInput::LinkAt { .. }
             | PageInput::TakeNavigation { .. }
             | PageInput::TakeOpenRequests { .. }
+            | PageInput::TakeCloseRequest { .. }
             | PageInput::HasFocus { .. }
             | PageInput::HasTextFocus { .. }
             | PageInput::TabFocus { .. } => false,

@@ -55,6 +55,12 @@ impl SgEngine {
         SgEngine { vm }
     }
 
+    /// Has the store lend its rows of elements to the library, which then reads arrays the short way.
+    pub fn lending_elements(self) -> Self {
+        self.vm.scope().store().lend_elements(true);
+        self
+    }
+
     /// Takes the clock and the time zone from `host` instead.
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.vm.set_host(host);
@@ -84,6 +90,19 @@ impl SgEngine {
             Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
             Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
         };
+        // The jobs run also when the program threw. What a job throws is the host's to report, and here is nobody to
+        // report it to.
+        loop {
+            match self.vm.run_jobs() {
+                Ok(()) => break,
+                Err(Halt::Throw) => {
+                    let cx = self.vm.scope();
+                    let _ = cx.caught();
+                }
+                Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
+                Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
+            }
+        }
         Ok(Outcome { lines: self.vm.output(), end })
     }
 }

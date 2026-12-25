@@ -12,6 +12,7 @@
 mod array;
 mod bigint;
 mod boolean;
+mod buffer;
 mod date;
 mod error;
 mod fdlibm;
@@ -33,6 +34,7 @@ mod sort;
 mod string;
 mod symbol;
 
+pub use promise::{announce, end_of_turn, late_handlers};
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.
@@ -54,10 +56,8 @@ mod kept {
     pub const SYMBOL_BY_KEY: usize = LIBRARY + 12;
     pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
     /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
-    /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FLOOR`. A part that uses
-    /// its registers takes the `allow` off its line.
-    #[allow(dead_code)]
-    pub const BIGINT: usize = LIBRARY + 14;
+    /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FIRST_JOB`. A part that uses
+    /// its registers takes the `allow` off its line. `BigInt` needed none: `LIBRARY + 14` and the next are free.
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
@@ -66,7 +66,7 @@ mod kept {
     pub const MAP: usize = LIBRARY + 22;
     #[allow(dead_code)]
     pub const NUMBER: usize = LIBRARY + 24;
-    #[allow(dead_code)]
+    /// `Promise.prototype` and `Promise`.
     pub const PROMISE: usize = LIBRARY + 26;
     /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
     pub const ITERATOR_HELPER_PROTO: usize = LIBRARY + 28;
@@ -81,6 +81,9 @@ mod kept {
     /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
     pub const ERROR_TO_STRING: usize = LIBRARY + 38;
     pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
+    pub const BUFFER: usize = LIBRARY + 40;
+    /// The lists of rejected promises, see `promise/rejected.rs`.
+    pub const REJECTED: usize = LIBRARY + 45;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -120,6 +123,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     math::install(&cx)?;
     // The rest have no order among themselves.
     bigint::install(&cx)?;
+    buffer::install(&cx)?;
     date::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;

@@ -158,6 +158,61 @@ class PathMap(unittest.TestCase):
                     "packages": [{"name": n, "id": n + " 0.1", "dependencies": [], "targets": [{"name": n, "kind": ["lib"]}]} for n in names]}
             self.assertEqual([s["crate"] for s in paths.plan(files, repo, metadata=meta)["suites"]], ["rustkit-dom", "rustkit-text"])
 
+    def test_a_lock_or_a_crates_own_manifest_takes_only_the_crates_it_reaches(self):
+        import subprocess
+        import tempfile
+        meta = {"workspace_members": [n + " 0.1" for n in ("sg-vm", "sg-engine", "rustkit-js", "rustkit-net")],
+                "packages": [pkg("sg-vm"), pkg("sg-engine", deps=("sg-vm",)), pkg("rustkit-js"), pkg("rustkit-net")]}
+        reg = 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+
+        def entry(name, version="0.1.0", deps=(), source=""):
+            return '[[package]]\nname = "%s"\nversion = "%s"\n%sdependencies = [%s]\n\n' % (name, version, source, ", ".join('"%s"' % d for d in deps))
+
+        def lock(vm=(), ryu="1.0.3", itoa=("1.0.0",), head="version = 4\n\n"):
+            twice = len(itoa) > 1   # cargo then writes the version into every edge
+            return head + entry("boa", deps=("ryu-js",)) + "".join(entry("itoa", v, source=reg) for v in itoa) \
+                + entry("rustkit-js", deps=("boa",)) + entry("rustkit-net", deps=("itoa 1.0.0" if twice else "itoa",) + (("itoa 2.0.0",) if twice else ())) \
+                + entry("ryu-js", ryu, source=reg) + entry("sg-engine", deps=("sg-vm",)) + entry("sg-vm", deps=vm)
+
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d).resolve()
+            g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+            g("init", "-q", "-b", "develop")
+            whole = {"sg-vm", "sg-engine", "rustkit-js", "rustkit-net"}
+            manifest = lambda name, deps="": '[package]\nname = "%s"\n[dependencies]\n%s' % (name, deps)
+            base = {"Cargo.lock": lock(), "Cargo.toml": "[workspace]\n", **{"crates/%s/Cargo.toml" % n: manifest(n) for n in whole}}
+            sg = {"sg-vm", "sg-engine"}
+            for what, files, want in (
+                    ("an edge to a version already locked", {"Cargo.lock": lock(vm=("ryu-js",)), "crates/sg-vm/Cargo.toml": manifest("sg-vm", 'ryu-js = "1.0.3"\n')}, sg),
+                    ("a crate's own manifest alone", {"crates/sg-engine/Cargo.toml": manifest("sg-engine", "a = '1'\n")}, {"sg-engine"}),
+                    ("another version, used through a crate outside the workspace", {"Cargo.lock": lock(ryu="1.0.4")}, {"rustkit-js"}),
+                    ("a second version: the longer edges are no change of their own", {"Cargo.lock": lock(itoa=("1.0.0", "2.0.0"))}, {"rustkit-net"}),
+                    ("the lock's format", {"Cargo.lock": lock(head="version = 3\n\n")}, whole),
+                    ("a format and an edge", {"Cargo.lock": lock(vm=("ryu-js",), head="version = 3\n\n")}, whole),
+                    ("only the text", {"Cargo.lock": "# by hand\n" + lock()}, whole),
+                    ("an edge to nothing", {"Cargo.lock": lock(vm=("gone",))}, whole),
+                    ("no lock file at all", {"Cargo.lock": None}, whole),
+                    ("not a lock file", {"Cargo.lock": "<<<<<<<"}, whole),
+                    ("the workspace's own manifest too", {"Cargo.lock": lock(vm=("ryu-js",)), "Cargo.toml": "[workspace]\n[profile.dev]\n"}, whole),
+                    ("a new manifest", {"crates/new/Cargo.toml": manifest("new")}, whole),
+                    ("a manifest outside the workspace", {"third_party/boa/Cargo.toml": manifest("boa", "a = '1'\n")}, whole)):
+                for name, text in {**base, "third_party/boa/Cargo.toml": manifest("boa")}.items():
+                    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                    (repo / name).write_text(text)
+                g("add", "-A")
+                g("commit", "-q", "--allow-empty", "-m", "base")
+                old = g("rev-parse", "HEAD")
+                for name, text in files.items():
+                    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                    (repo / name).write_text(text) if text is not None else (repo / name).unlink()
+                g("add", "-A")
+                g("commit", "-q", "-m", what)
+                p = paths.plan(paths.changed(repo, old, "HEAD"), repo, metadata=meta, revs=paths.span(repo, old, "HEAD"))
+                self.assertEqual({s["crate"] for s in p["suites"]}, want, what)
+                self.assertEqual(p["workspace"], want == whole, what)
+                self.assertEqual(set(p["stages"]) - {"ci"}, set(paths.ALL), what)   # the stages stay all of them
+                (repo / "crates/new/Cargo.toml").unlink(missing_ok=True)
+
     def test_suites_run_the_touched_crate_and_its_workspace_reverse_dependencies(self):
         p = plan("crates/rustkit-layout/src/flex.rs", metadata=META)
         self.assertEqual([s["crate"] for s in p["suites"]], ["hiwave-app", "parity-capture", "rustkit-engine", "rustkit-layout"])

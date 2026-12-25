@@ -947,9 +947,8 @@ pub(crate) struct LoadedImages {
     /// like one in the document; it leaves the list once it has heard, and
     /// comes back if its `src` is written again.
     pub(crate) detached: Vec<usize>,
-    /// The URLs the engine gave up on (an image's budget ran out, or it got
-    /// no slot within its pass's cap) and which `<img>` elements were told
-    /// so, by [`Self::key`]. Not a failure: no event fires, and the element
+    /// The URLs the engine gave up on (`FetchedImages::gave_up`) and which
+    /// `<img>` elements were told so, by [`Self::key`]. Not a failure: no event fires, and the element
     /// reads as loading, but a `decode()` waiting on it resolves (E54 R1).
     /// A pass that asks for such a URL again takes it out.
     pub(crate) gave_up: std::collections::HashSet<String>,
@@ -979,13 +978,12 @@ impl LoadedImages {
 /// The current document's failed image loads ([`ViewLayout::failed_images`]).
 ///
 /// A URL is in `urls` only once its load has failed: an error status, a
-/// failed connection, bytes that do not decode (`FetchedImages::failed`).
+/// failed connection, a server that fell silent, bytes that do not decode
+/// (`FetchedImages::failed`).
 /// A request that is still out is not in here, however long it has been
 /// out, nor is one the load stopped waiting for (that one goes on as live
-/// work). Nor is one the engine gave up on, its own budget spent or no slot
-/// within the pass's cap (`FetchedImages::gave_up`): that image was slow,
-/// not broken, Chrome would still load it, and its element keeps what it
-/// paints and hears nothing. A pass that asks for a failed URL again takes
+/// work). Nor is one the engine gave up on (`FetchedImages::gave_up`): its
+/// element keeps what it paints and hears nothing. A pass that asks for a failed URL again takes
 /// it out when it starts the request.
 ///
 /// `error` goes to the `<img>` elements in the document and to those

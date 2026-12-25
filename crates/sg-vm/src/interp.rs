@@ -7,6 +7,8 @@
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Host};
+use crate::jobs::{no_resume, Promises, Resume};
+use crate::numeric::{Operands, Operator};
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
@@ -57,8 +59,11 @@ pub mod intrinsic {
     pub const ARRAY_VALUES: usize = 21;
     /// For the built-in library: its own objects that are not reachable from a global.
     pub const LIBRARY: usize = 22;
+    /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
+    pub const FIRST_JOB: usize = 94;
+    pub const LAST_JOB: usize = 95;
     /// Where the first frame starts.
-    pub const FLOOR: usize = 64;
+    pub const FLOOR: usize = 96;
 }
 
 /// Why a run ended early.
@@ -187,6 +192,8 @@ pub struct Vm<S: Store> {
     interrupt: Option<(Arc<AtomicU64>, u64)>,
     /// What native code may spend before it looks at the interrupt word.
     pub(crate) fuel: Cell<u32>,
+    /// Where `+` puts two texts together: empty between two uses, and never held across a call.
+    pub(crate) joined: Cell<Vec<u16>>,
     /// Open scopes; only the innermost may root.
     pub(crate) scopes: Cell<u32>,
     /// How many private names classes have been given.
@@ -198,6 +205,9 @@ pub struct Vm<S: Store> {
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
     pub(crate) around: Around,
+    pub(crate) promises: Cell<Promises<S>>,
+    pub(crate) resume: Cell<Resume<S>>,
+    pub(crate) running_jobs: Cell<bool>,
 }
 
 impl<S: Store> Vm<S> {
@@ -214,12 +224,16 @@ impl<S: Store> Vm<S> {
             functions: Functions::new(),
             interrupt: None,
             fuel: Cell::new(FUEL),
+            joined: Cell::default(),
             scopes: Cell::new(0),
             private_names: Cell::new(0),
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
             around: Around::default(),
+            promises: Cell::new(Promises::missing()),
+            resume: Cell::new(no_resume),
+            running_jobs: Cell::new(false),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -321,6 +335,7 @@ impl<S: Store> Vm<S> {
                     let atom = self.store.intern(s)?;
                     Loadable { atom, key: Key::of_units(s, |_| Ok(atom))?, global: u32::MAX }
                 }
+                Const::BigInt(limbs) => Loadable { atom: self.store.keep_bigint(false, limbs)?, key: Key::Index(0), global: u32::MAX },
                 Const::Double(_) => Loadable { atom: 0, key: Key::Index(0), global: u32::MAX },
             });
         }
@@ -373,12 +388,18 @@ impl<S: Store> Vm<S> {
         registers[base].set(S::V::undefined());
         registers[base + 1].set(registers[intrinsic::GLOBAL].get());
         self.store.set_top(base + 2);
-        if self.stack.get() == 0 {
-            self.stack.set(stack_address());
-        }
+        self.mark_stack();
         let result = self.execute(self.loaded(main), None, base, 0, false);
         self.store.set_top(base);
         result
+    }
+
+    /// Remembers where the native stack was when the host first came in.
+    #[inline(always)]
+    pub(crate) fn mark_stack(&self) {
+        if self.stack.get() == 0 {
+            self.stack.set(stack_address());
+        }
     }
 
     /// As `run`, counting every instruction from now on.
@@ -398,7 +419,7 @@ impl<S: Store> Vm<S> {
         match self.store.callable(self.store.registers()[base].get()) {
             Some(Callable::Script { code, this }) => self.execute(self.loaded(code), this, base, argc, construct),
             Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
-            None => Err(self.error(ErrorKind::Type, "not a function")),
+            None => Err(self.unworded(ErrorKind::Type, "not a function")),
         }
     }
 
@@ -418,7 +439,7 @@ impl<S: Store> Vm<S> {
             (native.function, native.constructor)
         };
         if construct && !constructor {
-            return Err(self.error(ErrorKind::Type, "not a constructor"));
+            return Err(self.unworded(ErrorKind::Type, "not a constructor"));
         }
         let scope = Scope::open(self);
         let result = function(&scope, Args::new(window, argc, construct))?;
@@ -506,7 +527,7 @@ impl<S: Store> Vm<S> {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
         if f.flags.class && !construct {
-            return Err(self.error(ErrorKind::Type, "Class constructor cannot be invoked without 'new'"));
+            return Err(self.unworded(ErrorKind::Type, "Class constructor cannot be invoked without 'new'"));
         }
         if construct {
             // `new.target` came in the window's `this` register, which is about to hold the new object.
@@ -668,7 +689,7 @@ impl<S: Store> Vm<S> {
                     Some(p) => p.attrs.configurable() || p.attrs == Attrs::WRITABLE.with(Attrs::ENUMERABLE),
                 };
                 if !fits {
-                    return Err(self.error_named(ErrorKind::Type, &at, name, "cannot be redefined"));
+                    return Err(self.unworded(ErrorKind::Type, "cannot be redefined"));
                 }
                 ok!(self.declare(global, k.key, Some(&r[usize::from(a)])));
             }
@@ -723,17 +744,17 @@ impl<S: Store> Vm<S> {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 let base = get!(o);
                 if !base.is_object() {
-                    return Err(self.error(ErrorKind::Type, "Cannot read properties of null"));
+                    return Err(self.unworded(ErrorKind::Type, "Cannot read properties of null"));
                 }
                 set!(d, ok!(self.get_from(base, key, &r[usize::from(this)])));
             }
             Op::SetWith { o, k, a, this } => {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 if !get!(o).is_object() {
-                    return Err(self.error(ErrorKind::Type, "Cannot set properties of null"));
+                    return Err(self.unworded(ErrorKind::Type, "Cannot set properties of null"));
                 }
                 if !ok!(self.set(&r[usize::from(o)], key, &r[usize::from(a)], &r[usize::from(this)])) {
-                    return Err(self.error(ErrorKind::Type, "Cannot assign to read only property"));
+                    return Err(self.unworded(ErrorKind::Type, "Cannot assign to read only property"));
                 }
             }
             Op::ConstructList { d, f, t, list } => set!(d, ok!(self.construct_list(&r[usize::from(f)], &r[usize::from(t)], &r[usize::from(list)]))),
@@ -794,7 +815,7 @@ impl<S: Store> Vm<S> {
             }
             Op::In { d, k, o } => {
                 if !get!(o).is_object() {
-                    return Err(self.error(ErrorKind::Type, "Cannot use 'in' operator to search in a value that is not an object"));
+                    return Err(self.unworded(ErrorKind::Type, "Cannot use 'in' operator to search in a value that is not an object"));
                 }
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 set!(d, S::V::bool(ok!(self.has(get!(o), key))));
@@ -822,7 +843,7 @@ impl<S: Store> Vm<S> {
                 let v = get!(a);
                 if v.is_nullish() {
                     let message = if v.kind() == Kind::Null { "Cannot read properties of null" } else { "Cannot read properties of undefined" };
-                    return Err(self.error(ErrorKind::Type, message));
+                    return Err(self.unworded(ErrorKind::Type, message));
                 }
             }
             _ => return self.iteration_op(op, r),
@@ -838,7 +859,7 @@ impl<S: Store> Vm<S> {
         let this = &registers[from + 1];
         if construct {
             if f.flags.arrow || f.flags.method {
-                return Err(self.error(ErrorKind::Type, "not a constructor"));
+                return Err(self.unworded(ErrorKind::Type, "not a constructor"));
             }
             // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
             // which for a function is its own data property.
@@ -928,7 +949,7 @@ impl<S: Store> Vm<S> {
                 }
                 // Arithmetic: `$int` answers for two int32s when it can, `$double` for two doubles.
                 macro_rules! arith {
-                    ($d:expr, $a:expr, $b:expr, $fb:expr, $int:expr, $double:expr) => {{
+                    ($op:ident, $d:expr, $a:expr, $b:expr, $fb:expr, $int:expr, $double:expr) => {{
                         let (a, b): (S::V, S::V) = ($a, $b);
                         let int = match (a.as_int32(), b.as_int32()) {
                             (Some(x), Some(y)) => $int(x, y),
@@ -943,26 +964,31 @@ impl<S: Store> Vm<S> {
                             } else if let (Some(x), Some(y)) = (as_number(a), as_number(b)) {
                                 set!($d, S::V::number($double(x, y)));
                             } else {
-                                let (x, y) = ok!(self.numbers(a, b));
-                                set!($d, S::V::number($double(x, y)));
+                                match ok!(self.operands(Operator::$op, a, b)) {
+                                    Operands::Numbers(x, y) => set!($d, S::V::number($double(x, y))),
+                                    Operands::Done(v) => set!($d, v),
+                                }
                             }
                         }
                     }};
                 }
                 macro_rules! bits {
-                    ($d:expr, $a:expr, $b:expr, $fb:expr, $f:expr) => {{
+                    ($op:ident, $d:expr, $a:expr, $b:expr, $fb:expr, $f:expr) => {{
                         let (a, b) = (get!($a), get!($b));
-                        let (x, y) = if let (Some(x), Some(y)) = (a.as_int32(), b.as_int32()) {
-                            (x, y)
+                        let v = if let (Some(x), Some(y)) = (a.as_int32(), b.as_int32()) {
+                            $f(x, y)
                         } else {
                             see!($fb, seen(a, b));
-                            let (x, y) = match (as_number(a), as_number(b)) {
-                                (Some(x), Some(y)) => (x, y),
-                                _ => ok!(self.numbers(a, b)),
+                            let operands = match (as_number(a), as_number(b)) {
+                                (Some(x), Some(y)) => Operands::Numbers(x, y),
+                                _ => ok!(self.operands(Operator::$op, a, b)),
                             };
-                            (to_int32(x), to_int32(y))
+                            match operands {
+                                Operands::Numbers(x, y) => $f(to_int32(x), to_int32(y)),
+                                Operands::Done(v) => v,
+                            }
                         };
-                        set!($d, $f(x, y));
+                        set!($d, v);
                     }};
                 }
                 macro_rules! compare {
@@ -1002,7 +1028,7 @@ impl<S: Store> Vm<S> {
                         d,
                         match at.f.consts[usize::from(k)] {
                             Const::Double(n) => S::V::from_f64(n),
-                            Const::Str(_) => store.atom(at.consts[usize::from(k)].atom),
+                            Const::Str(_) | Const::BigInt(_) => store.atom(at.consts[usize::from(k)].atom),
                         }
                     ),
                     Op::LoadImm { d, v } => set!(
@@ -1025,7 +1051,7 @@ impl<S: Store> Vm<S> {
                             see!(fb, if x.is_object() || y.is_object() { Seen::OTHER } else { Seen::STRING });
                             set!(d, ok!(self.add_values(x, y)));
                         } else {
-                            arith!(d, x, y, fb, i32::checked_add, |x: f64, y: f64| x + y);
+                            arith!(Add, d, x, y, fb, i32::checked_add, |x: f64, y: f64| x + y);
                         }
                     }
                     Op::AddInt { d, a, i, fb } => {
@@ -1034,38 +1060,38 @@ impl<S: Store> Vm<S> {
                             see!(fb, if x.is_object() { Seen::OTHER } else { Seen::STRING });
                             set!(d, ok!(self.add_values(x, S::V::int32(i.into()))));
                         } else {
-                            arith!(d, x, S::V::int32(i.into()), fb, i32::checked_add, |x: f64, y: f64| x + y);
+                            arith!(Add, d, x, S::V::int32(i.into()), fb, i32::checked_add, |x: f64, y: f64| x + y);
                         }
                     }
-                    Op::Sub { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, i32::checked_sub, |x: f64, y: f64| x - y),
-                    Op::SubInt { d, a, i, fb } => arith!(d, get!(a), S::V::int32(i.into()), fb, i32::checked_sub, |x: f64, y: f64| x - y),
-                    Op::Inc { d, a, fb } => arith!(d, get!(a), S::V::int32(1), fb, i32::checked_add, |x: f64, y: f64| x + y),
-                    Op::Dec { d, a, fb } => arith!(d, get!(a), S::V::int32(1), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::Sub { d, a, b, fb } => arith!(Sub, d, get!(a), get!(b), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::SubInt { d, a, i, fb } => arith!(Sub, d, get!(a), S::V::int32(i.into()), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::Inc { d, a, fb } => arith!(Inc, d, get!(a), S::V::int32(1), fb, i32::checked_add, |x: f64, y: f64| x + y),
+                    Op::Dec { d, a, fb } => arith!(Dec, d, get!(a), S::V::int32(1), fb, i32::checked_sub, |x: f64, y: f64| x - y),
                     // A zero may be `-0`, which is a double.
-                    Op::Mul { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, |x: i32, y: i32| x.checked_mul(y).filter(|p| *p != 0), |x: f64, y: f64| x * y),
+                    Op::Mul { d, a, b, fb } => arith!(Mul, d, get!(a), get!(b), fb, |x: i32, y: i32| x.checked_mul(y).filter(|p| *p != 0), |x: f64, y: f64| x * y),
                     Op::Div { d, a, b, fb } => {
                         let exact = |x: i32, y: i32| (y != 0 && x != 0).then(|| x.checked_div(y)).flatten().filter(|q| q.wrapping_mul(y) == x);
-                        arith!(d, get!(a), get!(b), fb, exact, |x: f64, y: f64| x / y)
+                        arith!(Div, d, get!(a), get!(b), fb, exact, |x: f64, y: f64| x / y)
                     }
                     Op::Mod { d, a, b, fb } => {
                         let int = |x: i32, y: i32| (x >= 0 && y > 0).then(|| x % y);
-                        arith!(d, get!(a), get!(b), fb, int, |x: f64, y: f64| x % y)
+                        arith!(Mod, d, get!(a), get!(b), fb, int, |x: f64, y: f64| x % y)
                     }
-                    Op::Exp { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, |_: i32, _: i32| None, power),
-                    Op::BitAnd { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x & y)),
-                    Op::BitOr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x | y)),
-                    Op::BitXor { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x ^ y)),
-                    Op::Shl { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shl(y as u32))),
-                    Op::Shr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shr(y as u32))),
-                    Op::Ushr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::number((x as u32).wrapping_shr(y as u32).into())),
+                    Op::Exp { d, a, b, fb } => arith!(Exp, d, get!(a), get!(b), fb, |_: i32, _: i32| None, power),
+                    Op::BitAnd { d, a, b, fb } => bits!(BitAnd, d, a, b, fb, |x: i32, y: i32| S::V::int32(x & y)),
+                    Op::BitOr { d, a, b, fb } => bits!(BitOr, d, a, b, fb, |x: i32, y: i32| S::V::int32(x | y)),
+                    Op::BitXor { d, a, b, fb } => bits!(BitXor, d, a, b, fb, |x: i32, y: i32| S::V::int32(x ^ y)),
+                    Op::Shl { d, a, b, fb } => bits!(Shl, d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shl(y as u32))),
+                    Op::Shr { d, a, b, fb } => bits!(Shr, d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shr(y as u32))),
+                    Op::Ushr { d, a, b, fb } => bits!(Ushr, d, a, b, fb, |x: i32, y: i32| S::V::number((x as u32).wrapping_shr(y as u32).into())),
                     Op::BitNot { d, a, fb } => {
                         // Not through `bits!`, which would turn the one operand into a number twice.
                         let a = get!(a);
-                        let x = if let Some(x) = a.as_int32() { x } else {
+                        let v = if let Some(x) = a.as_int32() { S::V::int32(!x) } else {
                             see!(fb, seen(a, a));
-                            to_int32(if let Some(x) = a.as_f64() { x } else { ok!(self.number_of(a)) })
+                            if let Some(x) = a.as_f64() { S::V::int32(!to_int32(x)) } else { ok!(self.unary(Operator::BitNot, a)) }
                         };
-                        set!(d, S::V::int32(!x));
+                        set!(d, v);
                     }
                     Op::Neg { d, a, fb } => {
                         let a = get!(a);
@@ -1073,16 +1099,20 @@ impl<S: Store> Vm<S> {
                             set!(d, S::V::int32(i));
                         } else {
                             see!(fb, seen(a, a));
-                            let x = match as_number(a) {
-                                Some(x) => x,
-                                None => ok!(self.number_of(a)),
+                            let v = match as_number(a) {
+                                Some(x) => S::V::from_f64(-x),
+                                None => ok!(self.unary(Operator::Neg, a)),
                             };
-                            set!(d, S::V::from_f64(-x));
+                            set!(d, v);
                         }
                     }
-                    Op::ToNumber { d, a } | Op::ToNumeric { d, a } => {
+                    Op::ToNumber { d, a } => {
                         let a = get!(a);
                         set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { S::V::number(ok!(self.number_of(a))) });
+                    }
+                    Op::ToNumeric { d, a } => {
+                        let a = get!(a);
+                        set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { ok!(self.numeric(a)) });
                     }
                     Op::ToStr { d, a } => {
                         let a = get!(a);
@@ -1175,7 +1205,7 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => set!(d, ok!(self.call_native(n, from, usize::from(argc), construct))),
-                            None => break 'op self.error(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
+                            None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
                         }
                     }
                     Op::Return { .. } | Op::ReturnUndefined {} | Op::ReturnDerived { .. } => {
@@ -1190,7 +1220,7 @@ impl<S: Store> Vm<S> {
                             } else if !v.is_undefined() {
                                 refused = Some((ErrorKind::Type, "Derived constructors may only return object or undefined"));
                             } else if get!(this).kind() == Kind::Hole {
-                                refused = Some((ErrorKind::Reference, "Must call super constructor before returning from derived constructor"));
+                                refused = Some((ErrorKind::Reference, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"));
                             } else {
                                 v = get!(this);
                             }
@@ -1219,10 +1249,10 @@ impl<S: Store> Vm<S> {
                         store.set_pending(get!(a));
                         break 'op Halt::Throw;
                     }
-                    Op::ThrowConst { name } => break 'op self.error_named(ErrorKind::Type, &at, name, "is constant"),
+                    Op::ThrowConst { .. } => break 'op self.error(ErrorKind::Type, "Assignment to constant variable."),
                     Op::CheckHole { a, name } => {
                         if get!(a).kind() == Kind::Hole {
-                            break 'op self.error_named(ErrorKind::Reference, &at, name, "is not initialized");
+                            break 'op self.not_initialised(&at, name);
                         }
                     }
 
@@ -1285,14 +1315,37 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    /// A new error object of `kind`, as the pending exception.
+    /// Throws an error of `kind` whose message is `message`: Chrome's text for this place, word for word, with a
+    /// program in a recorded list that shows it.
     #[cold]
     pub(crate) fn error(&self, kind: ErrorKind, message: &str) -> Halt {
+        self.raise(kind, Some(message))
+    }
+
+    /// Throws an error of `kind` whose message is not built: Chrome's text for this place has parts the interpreter
+    /// cannot give yet (the key, the callee as written), or no recorded program shows it. The error is caught, tested
+    /// and named as any other; reading its `message` stops the program as unsupported. `ours` says what it is about,
+    /// for whoever reads the code.
+    #[cold]
+    pub(crate) fn unworded(&self, kind: ErrorKind, ours: &str) -> Halt {
+        let _ = ours;
+        self.raise(kind, None)
+    }
+
+    /// A new error object of `kind`, as the pending exception, with `message` or with the marker of what is not built.
+    #[cold]
+    fn raise(&self, kind: ErrorKind, message: Option<&str>) -> Halt {
         let cx = Scope::open(self);
         let made = (|| {
             let proto = cx.at(intrinsic::ERROR_PROTO + ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
             let error = cx.error_object(proto)?;
-            cx.define(error, names::MESSAGE, cx.string(message)?, Attrs::HIDDEN)?;
+            match message {
+                Some(message) => cx.define(error, names::MESSAGE, cx.string(message)?, Attrs::HIDDEN)?,
+                None => {
+                    let absent = cx.at(intrinsic::NOT_BUILT);
+                    cx.define_accessor(error, names::MESSAGE, absent, absent, Attrs::CONFIGURABLE)?;
+                }
+            }
             Ok(error)
         })();
         match made {
@@ -1306,11 +1359,24 @@ impl<S: Store> Vm<S> {
 
     #[cold]
     fn error_named(&self, kind: ErrorKind, at: &Loaded, name: u16, what: &str) -> Halt {
-        let name = match &at.f.consts[usize::from(name)] {
+        self.error(kind, &format!("{} {what}", Self::name_at(at, name)))
+    }
+
+    fn name_at(at: &Loaded, name: u16) -> String {
+        match &at.f.consts[usize::from(name)] {
             Const::Str(s) => String::from_utf16_lossy(s),
-            Const::Double(_) => String::new(),
+            Const::Double(_) | Const::BigInt(_) => String::new(),
+        }
+    }
+
+    /// A name read before its declaration ran, or `this` before `super()` returned.
+    #[cold]
+    fn not_initialised(&self, at: &Loaded, name: u16) -> Halt {
+        let message = match Self::name_at(at, name).as_str() {
+            "this" => "Must call super constructor in derived class before accessing 'this' or returning from derived constructor".to_owned(),
+            name => format!("Cannot access '{name}' before initialization"),
         };
-        self.error(kind, &format!("{name} {what}"))
+        self.error(ErrorKind::Reference, &message)
     }
 
     /// A new function's own properties: `length`, `name` and, if it can construct, `prototype`.
@@ -1340,7 +1406,7 @@ impl<S: Store> Vm<S> {
         let attrs = match self.store.own(global.get(), key) {
             Some(p) if !p.attrs.configurable() => p.attrs,
             // A built-in that is not there yet is a data property in V8, and the function takes its place.
-            Some(p) if p.attrs.accessor() && self.same_value(p.value, self.store.registers()[intrinsic::NOT_BUILT].get()) => Attrs::DATA,
+            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => Attrs::DATA,
             Some(p) if p.attrs.accessor() => {
                 // V8 takes a getter or setter away before it puts the function there, so the name moves behind
                 // the others, where a program that lists them finds it.
@@ -1378,7 +1444,7 @@ fn throw_type_error<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Resul
     if !args.is_empty() {
         return Err(Halt::Unsupported("assigning to a strict function's arguments.callee"));
     }
-    Err(cx.type_error("'caller', 'callee' and 'arguments' may not be used here"))
+    Err(cx.type_error("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
 }
 
 /// `print(...args)` of the engine contract.
@@ -1480,7 +1546,8 @@ pub(crate) fn truthy<S: Store>(store: &S, v: S::V) -> bool {
         Kind::Double => v.as_f64().is_some_and(|d| d != 0.0 && !d.is_nan()),
         Kind::Undefined | Kind::Null | Kind::Hole => false,
         Kind::String => store.with_string(v, |s| !s.is_empty()),
-        Kind::Symbol | Kind::BigInt | Kind::Object => true,
+        Kind::BigInt => store.with_bigint(v, |_, limbs| !limbs.is_empty()),
+        Kind::Symbol | Kind::Object => true,
     }
 }
 
