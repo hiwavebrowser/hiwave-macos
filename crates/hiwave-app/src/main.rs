@@ -2887,6 +2887,7 @@ fn window_key_to_vk(key: &tao::keyboard::Key) -> (u32, String) {
         Key::Delete => 0x2E,
         Key::Enter => 0x0D,
         Key::Character(c) => return (0, c.to_string()),
+        Key::Space => return (0, " ".to_string()),
         _ => 0,
     };
     (vk, String::new())
