@@ -1,8 +1,9 @@
 //! The in-tree engine, as far as it goes: numbers, strings, functions, objects and control flow.
-use sg_bytecode::{compile, CompileError};
+use sg_bytecode::{compile, compile_module, CompileError};
 use sg_engine_api::{End, Outcome};
 use sg_vm::model::Model;
-use sg_vm::{intrinsic, Attrs, Halt, Host, NativeFn, Side, Vm, Zone};
+use sg_vm::{intrinsic, Attrs, Halt, Host, ModuleId, NativeFn, Side, Vm, Zone};
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Runs on a script thread (`rustkit_js::spawn_script_thread`), whose stack the parser counts on. It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
@@ -78,18 +79,79 @@ impl SgEngine {
         let main = match compile(source, rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2) {
             Ok(main) => main,
             Err(CompileError::Syntax(_)) => return Ok(Outcome { lines: Vec::new(), end: End::Threw("SyntaxError".to_owned()) }),
-            // How deep the parser can go is this build's limit, not the language's, so there is no answer to give.
-            Err(CompileError::TooDeep) => return Err("a program nested this deep".to_owned()),
-            Err(CompileError::Unsupported(what)) => return Err(what.to_owned()),
-            Err(CompileError::TooLarge) => return Err("a function this large".to_owned()),
+            Err(other) => return Err(not_compiled(other)),
         };
         let program = self.vm.load(&main).map_err(|e| format!("bad bytecode: {e:?}"))?;
         let end = match self.vm.run(program) {
             Ok(_) => End::Normal,
             Err(Halt::Throw) => End::Threw(self.vm.thrown_name().unwrap_or_else(|| "Uncaught".to_owned())),
-            Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
-            Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
+            Err(halt) => return Err(stopped(halt)),
         };
         Ok(Outcome { lines: self.vm.output(), end })
+    }
+
+    /// Runs the module `files[0]`, with a name and a text for each; a specifier is `./` and a name. Returns what was
+    /// printed and the end as [`Outcome::render`] writes them, with the error's message too.
+    pub fn try_run_modules(&self, files: &[(&str, &str)]) -> Result<String, String> {
+        let end = match self.modules(files)? {
+            Ok(()) => "# ok\n".to_owned(),
+            Err(Halt::Throw) => {
+                let cx = self.vm.scope();
+                let text = || -> Result<Option<String>, Halt> {
+                    let error = cx.caught()?;
+                    if !cx.is_object(error) {
+                        return Ok(None);
+                    }
+                    let (name, message) = (cx.get(error, cx.key("name")?)?, cx.get(error, cx.key("message")?)?);
+                    Ok(cx.is_string(name).then(|| format!("{}: {}", String::from_utf16_lossy(&cx.units(name)), String::from_utf16_lossy(&cx.units(message)))))
+                };
+                format!("# throw {}\n", text().map_err(stopped)?.unwrap_or_else(|| "Uncaught".to_owned()))
+            }
+            Err(halt) => return Err(stopped(halt)),
+        };
+        Ok(self.vm.output().into_iter().map(|line| line + "\n").collect::<String>() + &end)
+    }
+
+    fn modules(&self, files: &[(&str, &str)]) -> Result<Result<(), Halt>, String> {
+        let mut made: HashMap<&str, ModuleId> = HashMap::new();
+        let mut add = |name: &str| -> Result<(ModuleId, bool), String> {
+            let (name, text) = files.iter().find(|(n, _)| *n == name).ok_or("a file that is not there")?;
+            if let Some(id) = made.get(name) {
+                return Ok((*id, false));
+            }
+            let code = compile_module(text, rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2).map_err(not_compiled)?;
+            let id = self.vm.add_module(code, &format!("https://modules.test/{name}")).map_err(|e| format!("bad bytecode: {e:?}"))?;
+            made.insert(name, id);
+            Ok((id, true))
+        };
+        let (root, _) = add(files.first().ok_or("no files")?.0)?;
+        let mut waiting = vec![root];
+        while let Some(module) = waiting.pop() {
+            for (n, specifier) in self.vm.module_requests(module).iter().enumerate() {
+                let specifier = String::from_utf16_lossy(specifier);
+                let (target, new) = add(specifier.strip_prefix("./").ok_or("a specifier without ./")?)?;
+                self.vm.set_module(module, n, target);
+                waiting.extend(new.then_some(target));
+            }
+        }
+        Ok(self.vm.link(root).and_then(|()| self.vm.evaluate(root)))
+    }
+}
+
+fn not_compiled(error: CompileError) -> String {
+    match error {
+        CompileError::Syntax(what) => format!("a syntax error: {what}"),
+        // How deep the parser can go is this build's limit, not the language's, so there is no answer to give.
+        CompileError::TooDeep => "a program nested this deep".to_owned(),
+        CompileError::Unsupported(what) => what.to_owned(),
+        CompileError::TooLarge => "a function this large".to_owned(),
+    }
+}
+
+fn stopped(halt: Halt) -> String {
+    match halt {
+        Halt::Interrupted => "interrupted".to_owned(),
+        Halt::Unsupported(what) => what.to_owned(),
+        Halt::Throw => "an exception while the end was read".to_owned(),
     }
 }

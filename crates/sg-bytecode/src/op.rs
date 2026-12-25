@@ -227,6 +227,12 @@ ops! {
     CopyEnv { d: W, a: R }
     LoadEnv { d: W, env: R, depth: Depth, slot: Slot }
     StoreEnv { env: R, depth: Depth, slot: Slot, a: R }
+    /// A module's import, whose [`crate::Module::IMPORT_SLOTS`] slots begin at `slot`. The first has the value, or the hole
+    /// while the exporting module may still change it: then it is read there, and one that has none yet throws a
+    /// ReferenceError with `name`.
+    LoadImport { d: W, env: R, depth: Depth, slot: Slot, name: Name }
+    /// `import.meta`, which `slot` keeps once it is made.
+    ImportMeta { d: W, env: R, depth: Depth, slot: Slot }
     /// What a `for (key in a)` loop keeps between turns. `undefined` for `null` and `undefined`, which have no
     /// keys.
     ForInStart { d: W, a: R }

@@ -1,0 +1,5043 @@
+==== 0
+//// m.js
+import {default as w} from './a.js';
+import {y as v} from './m.js';
+import './b.js';
+import './d.js';
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+export {y as default} from './d.js';
+import {y as p} from './d.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+export * from './d.js';
+import {y as r} from './m.js';
+import {y as u} from './m.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+//// c.js
+export * from './m.js';
+export {z as y} from './a.js';
+export * from './m.js';
+import './m.js';
+print('run ./c.js');
+export let x = './c.jsx';
+export let z = './c.jsz';
+//// d.js
+print('run ./d.js');
+export let y = './d.jsy';
+export let z = './d.jsz';
+export default './d.jsdefault';
+==== 1
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+export * from './d.js';
+import {default as t} from './b.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+//// b.js
+export * from './m.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+export * from './d.js';
+import {default as q} from './b.js';
+export {q as x};
+import './b.js';
+import {z as r} from './m.js';
+export {r as default};
+print('run ./c.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './c.jsy';
+//// d.js
+export * from './b.js';
+export {z as x} from './d.js';
+print('run ./d.js');
+export let y = './d.jsy';
+export let z = './d.jsz';
+export default './d.jsdefault';
+==== 2
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+import {y as w} from './a.js';
+export {w as x};
+export * from './a.js';
+export * from './a.js';
+export {y as default} from './a.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+throw {name: 'E', message: './a.js'};
+export let z = './a.jsz';
+==== 3
+//// m.js
+import {z as s} from './a.js';
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+export * from './m.js';
+import {x as q} from './c.js';
+export {q as x};
+export * from './b.js';
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export default './a.jsdefault';
+//// b.js
+import {z as u} from './b.js';
+export {u as default};
+import {default as v} from './c.js';
+import {y as p} from './c.js';
+print('run ./b.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+//// c.js
+import {default as p} from './a.js';
+export * from './b.js';
+import {z as s} from './m.js';
+print('run ./c.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+==== 4
+//// m.js
+import {default as t} from './m.js';
+import {x as p} from './a.js';
+import './a.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 5
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+//// b.js
+import {z as v} from './a.js';
+export * from './b.js';
+export * from './b.js';
+export * from './a.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export default './b.jsdefault';
+//// c.js
+import {default as r} from './b.js';
+print('run ./c.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './c.jsy';
+==== 6
+//// m.js
+export * from './m.js';
+import './a.js';
+import './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {z as v} from './m.js';
+export {v as y};
+import {default as u} from './m.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+==== 7
+//// m.js
+import {x as v} from './m.js';
+export {z as x} from './m.js';
+print('run ./m.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export {z as y} from './m.js';
+export {default as default} from './a.js';
+export * from './a.js';
+export * from './a.js';
+print('run ./a.js');
+==== 8
+//// m.js
+print('run ./m.js');
+//// a.js
+export * from './a.js';
+import {z as t} from './b.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+export * from './a.js';
+print('run ./b.js');
+==== 9
+//// m.js
+export {z as default} from './b.js';
+import {y as w} from './c.js';
+export {w as x};
+export * from './c.js';
+import {x as v} from './m.js';
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+//// a.js
+export * from './b.js';
+export {default as default} from './b.js';
+export * from './c.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+export * from './b.js';
+export * from './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+import {default as w} from './c.js';
+import './m.js';
+print('run ./c.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+export let y = './c.jsy';
+export default './c.jsdefault';
+==== 10
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+import './a.js';
+export * from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+==== 11
+//// m.js
+print('run ./m.js');
+//// a.js
+export * from './a.js';
+export * from './a.js';
+export * from './m.js';
+import './m.js';
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+==== 12
+//// m.js
+export * from './b.js';
+export {default as default} from './b.js';
+import {z as s} from './b.js';
+import {x as t} from './m.js';
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {z as r} from './b.js';
+export {r as x};
+export {y as y} from './b.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+//// b.js
+export {x as x} from './m.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 13
+//// m.js
+import {y as r} from './a.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import './a.js';
+export * from './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 14
+//// m.js
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+import {default as q} from './a.js';
+export {q as z};
+export * from './m.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+==== 15
+//// m.js
+export * from './a.js';
+export * from './m.js';
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+export {default as x} from './m.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+==== 16
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import './m.js';
+export * from './a.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 17
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+export * from './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+//// b.js
+export * from './c.js';
+export * from './m.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+export * from './c.js';
+import './c.js';
+export * from './a.js';
+export * from './c.js';
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 18
+//// m.js
+export * from './b.js';
+export * from './b.js';
+import {default as u} from './b.js';
+import {y as t} from './m.js';
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import './b.js';
+export {y as default} from './a.js';
+import './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+//// c.js
+export * from './b.js';
+print('run ./c.js');
+export let x = './c.jsx';
+export let z = './c.jsz';
+==== 19
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export * from './d.js';
+export * from './d.js';
+export {y as z} from './c.js';
+print('run ./a.js');
+export let y = './a.jsy';
+//// b.js
+import './a.js';
+import {z as w} from './m.js';
+import {default as v} from './b.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+//// c.js
+print('run ./c.js');
+export let y = './c.jsy';
+//// d.js
+export * from './c.js';
+export * from './d.js';
+print('run ./d.js');
+export let x = './d.jsx';
+==== 20
+//// m.js
+export * from './m.js';
+import './a.js';
+import './m.js';
+print('run ./m.js');
+export let z = './m.jsz';
+//// a.js
+import {x as u} from './a.js';
+export {u as z};
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 21
+//// m.js
+print('run ./m.js');
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export {x as default} from './a.js';
+export * from './a.js';
+import {z as t} from './a.js';
+import {y as p} from './a.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 22
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+==== 23
+//// m.js
+import './m.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+export {default as z} from './m.js';
+export {y as default} from './a.js';
+export {y as y} from './a.js';
+print('run ./a.js');
+==== 24
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 25
+//// m.js
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+==== 26
+//// m.js
+import './c.js';
+import {x as r} from './a.js';
+import './c.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export * from './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+import {default as u} from './a.js';
+export {u as x};
+export * from './b.js';
+print('run ./b.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+import {y as p} from './b.js';
+import './c.js';
+import './b.js';
+print('run ./c.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+export let y = './c.jsy';
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 27
+//// m.js
+export * from './c.js';
+import {y as w} from './a.js';
+export {w as y};
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+import './m.js';
+export * from './b.js';
+import './a.js';
+export {y as y} from './b.js';
+print('run ./a.js');
+export let z = './a.jsz';
+//// b.js
+export {default as y} from './a.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+//// c.js
+export * from './a.js';
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 28
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export * from './a.js';
+export * from './m.js';
+export * from './c.js';
+import {y as v} from './b.js';
+export {v as x};
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+//// b.js
+import {default as w} from './b.js';
+import './a.js';
+import {default as q} from './a.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let y = './c.jsy';
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 29
+//// m.js
+import './a.js';
+print('run ./m.js');
+//// a.js
+import {y as q} from './b.js';
+export * from './m.js';
+export * from './b.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+==== 30
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+export * from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 31
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+import './m.js';
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+export let y = './a.jsy';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+import './m.js';
+export * from './a.js';
+print('run ./c.js');
+==== 32
+//// m.js
+export * from './d.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import './b.js';
+import {default as u} from './d.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+//// c.js
+import {z as q} from './c.js';
+export {x as default} from './b.js';
+export * from './a.js';
+print('run ./c.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+export let z = './c.jsz';
+//// d.js
+import {y as t} from './m.js';
+export {t as x};
+export * from './a.js';
+print('run ./d.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let y = './d.jsy';
+export default './d.jsdefault';
+==== 33
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import {x as v} from './m.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+==== 34
+//// m.js
+import {x as q} from './c.js';
+import './c.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export * from './a.js';
+export * from './b.js';
+print('run ./a.js');
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+export * from './c.js';
+export * from './d.js';
+print('run ./c.js');
+export let x = './c.jsx';
+export default './c.jsdefault';
+//// d.js
+print('run ./d.js');
+export let x = './d.jsx';
+==== 35
+//// m.js
+import {default as u} from './m.js';
+export {u as x};
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 36
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export {z as default} from './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+import {x as t} from './m.js';
+import {y as u} from './c.js';
+export {u as z};
+export * from './m.js';
+print('run ./b.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+//// d.js
+import {default as u} from './d.js';
+import './a.js';
+import {y as r} from './b.js';
+print('run ./d.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let z = './d.jsz';
+==== 37
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import './m.js';
+export {x as y} from './a.js';
+import {z as v} from './m.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+==== 38
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export * from './a.js';
+import {z as q} from './a.js';
+export {q as default};
+import {default as s} from './c.js';
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+//// c.js
+import {y as r} from './b.js';
+import './m.js';
+import './b.js';
+print('run ./c.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+//// d.js
+import {z as v} from './m.js';
+print('run ./d.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './d.jsx';
+export let y = './d.jsy';
+export let z = './d.jsz';
+==== 39
+//// m.js
+export * from './b.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export * from './m.js';
+export * from './a.js';
+print('run ./a.js');
+export default './a.jsdefault';
+//// b.js
+import {z as w} from './m.js';
+import './c.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+import './a.js';
+import {z as r} from './a.js';
+export {r as y};
+export {default as z} from './m.js';
+print('run ./c.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export default './c.jsdefault';
+==== 40
+//// m.js
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+//// b.js
+export * from './a.js';
+export * from './a.js';
+export {default as y} from './a.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 41
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+import {x as w} from './m.js';
+import './c.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+import './b.js';
+export {y as y} from './a.js';
+export * from './a.js';
+print('run ./b.js');
+//// c.js
+export * from './c.js';
+export {y as x} from './c.js';
+export * from './c.js';
+print('run ./c.js');
+export default './c.jsdefault';
+==== 42
+//// m.js
+export * from './c.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export * from './m.js';
+print('run ./a.js');
+export default './a.jsdefault';
+//// b.js
+import {y as t} from './a.js';
+export {t as y};
+import './m.js';
+export * from './m.js';
+print('run ./b.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+//// c.js
+print('run ./c.js');
+==== 43
+//// m.js
+import {z as s} from './c.js';
+export {s as y};
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+//// b.js
+import {default as v} from './m.js';
+export * from './m.js';
+import {default as s} from './d.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+//// c.js
+export * from './m.js';
+import {x as r} from './d.js';
+print('run ./c.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './c.jsy';
+export let z = './c.jsz';
+export default './c.jsdefault';
+//// d.js
+print('run ./d.js');
+export let x = './d.jsx';
+export let y = './d.jsy';
+export let z = './d.jsz';
+==== 44
+//// m.js
+export {default as z} from './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export * from './a.js';
+import {x as s} from './m.js';
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+==== 45
+//// m.js
+export * from './m.js';
+import './a.js';
+export * from './a.js';
+print('run ./m.js');
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {x as p} from './m.js';
+export * from './m.js';
+import './m.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 46
+//// m.js
+export * from './m.js';
+import './a.js';
+export * from './m.js';
+import './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import {x as v} from './a.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 47
+//// m.js
+import {default as r} from './b.js';
+export * from './a.js';
+export * from './m.js';
+import {default as v} from './m.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export {z as default} from './b.js';
+export * from './b.js';
+import {z as v} from './b.js';
+export {v as y};
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+//// c.js
+import {y as p} from './c.js';
+export * from './a.js';
+import {default as q} from './a.js';
+print('run ./c.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 48
+//// m.js
+export * from './b.js';
+import './m.js';
+export * from './a.js';
+export * from './a.js';
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export * from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+import {z as t} from './m.js';
+export {t as y};
+import {z as s} from './a.js';
+import './m.js';
+print('run ./b.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let z = './b.jsz';
+==== 49
+//// m.js
+import {x as r} from './b.js';
+import {y as s} from './b.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+//// a.js
+import {x as r} from './c.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export default './a.jsdefault';
+//// b.js
+export * from './c.js';
+import {z as u} from './c.js';
+print('run ./b.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+//// c.js
+export {x as z} from './m.js';
+print('run ./c.js');
+export let x = './c.jsx';
+==== 50
+//// m.js
+print('run ./m.js');
+export let z = './m.jsz';
+//// a.js
+export {z as default} from './m.js';
+print('run ./a.js');
+//// b.js
+export * from './m.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+==== 51
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import './b.js';
+export {default as x} from './a.js';
+import './b.js';
+export * from './m.js';
+print('run ./a.js');
+export let z = './a.jsz';
+//// b.js
+import {default as v} from './b.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 52
+//// m.js
+import {x as r} from './b.js';
+export {x as default} from './a.js';
+export {default as z} from './m.js';
+export * from './m.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+//// a.js
+export * from './a.js';
+export {y as x} from './m.js';
+export * from './b.js';
+import {x as p} from './m.js';
+export {p as z};
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export default './a.jsdefault';
+//// b.js
+import {default as p} from './m.js';
+export {p as x};
+import {default as s} from './b.js';
+export {s as default};
+import './b.js';
+print('run ./b.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+==== 53
+//// m.js
+export * from './m.js';
+export {z as default} from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+export {x as z} from './a.js';
+import './a.js';
+export * from './a.js';
+print('run ./a.js');
+==== 54
+//// m.js
+export {z as default} from './b.js';
+export {z as y} from './m.js';
+import './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export {default as y} from './b.js';
+import './m.js';
+print('run ./b.js');
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 55
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export default './a.jsdefault';
+//// b.js
+import {z as q} from './c.js';
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+import {x as t} from './a.js';
+export {t as y};
+export * from './m.js';
+print('run ./c.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+==== 56
+//// m.js
+import './c.js';
+import {y as v} from './a.js';
+export {v as z};
+print('run ./m.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+export * from './a.js';
+export * from './a.js';
+export {y as x} from './b.js';
+import './c.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+import {y as u} from './a.js';
+import {y as s} from './a.js';
+export {s as x};
+import {default as r} from './b.js';
+print('run ./b.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+//// c.js
+import './c.js';
+print('run ./c.js');
+export let x = './c.jsx';
+==== 57
+//// m.js
+import {x as w} from './m.js';
+import {default as p} from './m.js';
+export {p as default};
+export * from './m.js';
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import './b.js';
+export {y as z} from './a.js';
+print('run ./b.js');
+==== 58
+//// m.js
+export {x as x} from './a.js';
+print('run ./m.js');
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+==== 59
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export {y as default} from './b.js';
+print('run ./a.js');
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+==== 60
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+export {default as y} from './m.js';
+export {x as default} from './a.js';
+import {default as u} from './m.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+==== 61
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export {x as z} from './a.js';
+import './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 62
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {default as s} from './a.js';
+export {y as x} from './m.js';
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+throw {name: 'E', message: './a.js'};
+==== 63
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+export {default as default} from './a.js';
+print('run ./a.js');
+//// b.js
+export {z as y} from './a.js';
+print('run ./b.js');
+//// c.js
+import './d.js';
+print('run ./c.js');
+export let y = './c.jsy';
+export default './c.jsdefault';
+//// d.js
+import {y as v} from './c.js';
+export {v as x};
+export * from './d.js';
+import './m.js';
+print('run ./d.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let z = './d.jsz';
+==== 64
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export {z as default} from './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+throw {name: 'E', message: './b.js'};
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+export {y as x} from './c.js';
+export * from './a.js';
+import {default as t} from './b.js';
+print('run ./c.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export default './c.jsdefault';
+==== 65
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+export * from './b.js';
+export * from './d.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+export {y as default} from './m.js';
+print('run ./b.js');
+export let z = './b.jsz';
+//// c.js
+print('run ./c.js');
+export let y = './c.jsy';
+export default './c.jsdefault';
+//// d.js
+print('run ./d.js');
+export let x = './d.jsx';
+export let y = './d.jsy';
+==== 66
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {y as t} from './m.js';
+import {default as v} from './a.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export default './a.jsdefault';
+==== 67
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {x as t} from './m.js';
+export * from './m.js';
+import './b.js';
+import {y as s} from './a.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import {y as s} from './m.js';
+print('run ./b.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export * from './m.js';
+export {z as y} from './a.js';
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 68
+//// m.js
+export {z as z} from './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export {default as z} from './m.js';
+export * from './a.js';
+export * from './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+==== 69
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export * from './m.js';
+import './b.js';
+export * from './m.js';
+export * from './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+//// b.js
+import {x as q} from './b.js';
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+throw {name: 'E', message: './b.js'};
+==== 70
+//// m.js
+export {default as y} from './a.js';
+import './c.js';
+export {x as z} from './c.js';
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+export {default as x} from './c.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+export * from './a.js';
+export * from './a.js';
+export * from './a.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let y = './c.jsy';
+export default './c.jsdefault';
+==== 71
+//// m.js
+export {x as z} from './c.js';
+import './b.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+export * from './b.js';
+import './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+export {z as z} from './c.js';
+export * from './d.js';
+print('run ./b.js');
+//// c.js
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+//// d.js
+export * from './m.js';
+import {default as t} from './c.js';
+export {t as default};
+import {y as v} from './d.js';
+import './m.js';
+print('run ./d.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './d.jsy';
+export let z = './d.jsz';
+==== 72
+//// m.js
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+//// a.js
+export * from './m.js';
+export {y as z} from './m.js';
+export * from './a.js';
+import {default as p} from './a.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+==== 73
+//// m.js
+export {x as default} from './b.js';
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+import {y as p} from './m.js';
+export * from './b.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+//// b.js
+export * from './m.js';
+print('run ./b.js');
+export default './b.jsdefault';
+//// c.js
+export {x as y} from './c.js';
+import {z as t} from './a.js';
+export {t as default};
+print('run ./c.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+export let z = './c.jsz';
+==== 74
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+export * from './a.js';
+import './b.js';
+print('run ./a.js');
+//// b.js
+export {y as x} from './m.js';
+import {z as q} from './a.js';
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+==== 75
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+export * from './m.js';
+print('run ./a.js');
+export let y = './a.jsy';
+//// b.js
+export * from './m.js';
+import './a.js';
+export * from './c.js';
+print('run ./b.js');
+export let y = './b.jsy';
+//// c.js
+export * from './m.js';
+print('run ./c.js');
+export let x = './c.jsx';
+export let z = './c.jsz';
+==== 76
+//// m.js
+export * from './a.js';
+import {z as p} from './m.js';
+print('run ./m.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export {default as y} from './m.js';
+export {default as default} from './m.js';
+export * from './a.js';
+print('run ./b.js');
+export let x = './b.jsx';
+==== 77
+//// m.js
+export * from './c.js';
+export * from './b.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+import './b.js';
+import {default as u} from './c.js';
+export {u as z};
+import './d.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+//// d.js
+export {z as x} from './a.js';
+import {y as v} from './a.js';
+export {v as default};
+print('run ./d.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+==== 78
+//// m.js
+export * from './m.js';
+import {default as p} from './m.js';
+import {x as u} from './m.js';
+export {y as default} from './a.js';
+print('run ./m.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+export {z as y} from './m.js';
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+==== 79
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+==== 80
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import {y as v} from './b.js';
+export * from './m.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+import {y as s} from './c.js';
+print('run ./b.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+//// c.js
+import './a.js';
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 81
+//// m.js
+export * from './b.js';
+print('run ./m.js');
+//// a.js
+export * from './c.js';
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import {x as q} from './a.js';
+export {q as z};
+import {x as r} from './c.js';
+export {r as y};
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+//// c.js
+import {z as s} from './b.js';
+export * from './m.js';
+import {default as t} from './a.js';
+export {t as x};
+print('run ./c.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+throw {name: 'E', message: './c.js'};
+export default './c.jsdefault';
+==== 82
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import './m.js';
+export * from './m.js';
+import {x as v} from './a.js';
+export {v as x};
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+//// b.js
+print('run ./b.js');
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export * from './d.js';
+print('run ./c.js');
+throw {name: 'E', message: './c.js'};
+export default './c.jsdefault';
+//// d.js
+export {x as z} from './d.js';
+import {x as p} from './d.js';
+import './d.js';
+print('run ./d.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './d.jsx';
+export default './d.jsdefault';
+==== 83
+//// m.js
+import {z as q} from './m.js';
+export {q as y};
+import './m.js';
+export {x as default} from './c.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let z = './m.jsz';
+//// a.js
+export * from './b.js';
+print('run ./a.js');
+export let y = './a.jsy';
+//// b.js
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+import './b.js';
+export * from './b.js';
+export * from './c.js';
+print('run ./c.js');
+export let x = './c.jsx';
+//// d.js
+export * from './m.js';
+export * from './d.js';
+export * from './c.js';
+print('run ./d.js');
+export let z = './d.jsz';
+==== 84
+//// m.js
+print('run ./m.js');
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+==== 85
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+import './m.js';
+export * from './a.js';
+print('run ./a.js');
+==== 86
+//// m.js
+export * from './c.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export {x as default} from './b.js';
+import './c.js';
+import './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+print('run ./c.js');
+export let y = './c.jsy';
+export default './c.jsdefault';
+==== 87
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+export * from './m.js';
+export * from './m.js';
+import './b.js';
+print('run ./b.js');
+export default './b.jsdefault';
+//// c.js
+import {z as w} from './b.js';
+import {y as t} from './c.js';
+print('run ./c.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+export let y = './c.jsy';
+export default './c.jsdefault';
+==== 88
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export {z as z} from './a.js';
+import './m.js';
+print('run ./b.js');
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let y = './c.jsy';
+export default './c.jsdefault';
+//// d.js
+import {x as q} from './m.js';
+import {z as u} from './b.js';
+export {u as x};
+export * from './a.js';
+print('run ./d.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export default './d.jsdefault';
+==== 89
+//// m.js
+import './b.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {z as u} from './m.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+export * from './m.js';
+import {y as q} from './b.js';
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 90
+//// m.js
+import {y as q} from './m.js';
+export {q as default};
+export * from './b.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export {x as y} from './a.js';
+import {x as t} from './m.js';
+export {t as default};
+export * from './b.js';
+import './b.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+import {y as p} from './c.js';
+print('run ./b.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let y = './c.jsy';
+export let z = './c.jsz';
+==== 91
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export * from './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+import {x as v} from './a.js';
+import {default as r} from './b.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+==== 92
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export * from './b.js';
+export {y as x} from './m.js';
+print('run ./a.js');
+//// b.js
+export * from './a.js';
+export * from './a.js';
+import {default as w} from './m.js';
+export {w as z};
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export default './b.jsdefault';
+==== 93
+//// m.js
+export {z as default} from './b.js';
+import './a.js';
+export * from './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import './a.js';
+export * from './a.js';
+export * from './m.js';
+export * from './b.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+==== 94
+//// m.js
+export * from './b.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+//// b.js
+import './b.js';
+export * from './m.js';
+export * from './a.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+print('run ./c.js');
+throw {name: 'E', message: './c.js'};
+export let x = './c.jsx';
+export let z = './c.jsz';
+//// d.js
+export * from './c.js';
+print('run ./d.js');
+export default './d.jsdefault';
+==== 95
+//// m.js
+import './m.js';
+import {x as s} from './m.js';
+export {s as default};
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+import './m.js';
+export {z as x} from './c.js';
+print('run ./a.js');
+//// b.js
+import {x as r} from './d.js';
+export {r as x};
+import {x as w} from './m.js';
+import {default as t} from './a.js';
+export {t as z};
+export * from './d.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let z = './c.jsz';
+export default './c.jsdefault';
+//// d.js
+export * from './a.js';
+import {z as q} from './m.js';
+export {q as default};
+print('run ./d.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let y = './d.jsy';
+==== 96
+//// m.js
+import './m.js';
+import {z as t} from './m.js';
+export {y as default} from './b.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export * from './d.js';
+import {default as p} from './m.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export * from './c.js';
+import {default as p} from './c.js';
+export {p as z};
+print('run ./b.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+//// c.js
+print('run ./c.js');
+export default './c.jsdefault';
+//// d.js
+import {x as q} from './d.js';
+import {z as v} from './c.js';
+export {z as z} from './b.js';
+import {y as s} from './c.js';
+print('run ./d.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './d.jsx';
+export default './d.jsdefault';
+==== 97
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export {y as default} from './a.js';
+export * from './c.js';
+export * from './m.js';
+export * from './d.js';
+print('run ./a.js');
+//// b.js
+export * from './d.js';
+export * from './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export default './b.jsdefault';
+//// c.js
+import {x as s} from './d.js';
+print('run ./c.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export default './c.jsdefault';
+//// d.js
+import {y as t} from './a.js';
+import {z as v} from './d.js';
+print('run ./d.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './d.jsy';
+export let z = './d.jsz';
+export default './d.jsdefault';
+==== 98
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {x as p} from './m.js';
+export {default as default} from './a.js';
+export * from './a.js';
+import {y as r} from './m.js';
+export {r as x};
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export let z = './a.jsz';
+==== 99
+//// m.js
+export {z as y} from './m.js';
+import './m.js';
+print('run ./m.js');
+export let z = './m.jsz';
+//// a.js
+export * from './a.js';
+import {z as s} from './m.js';
+export {s as x};
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+==== 100
+//// m.js
+print('run ./m.js');
+export let z = './m.jsz';
+//// a.js
+import {y as w} from './m.js';
+export * from './m.js';
+import {z as t} from './a.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export default './a.jsdefault';
+==== 101
+//// m.js
+print('run ./m.js');
+//// a.js
+export * from './m.js';
+import {x as s} from './a.js';
+export {z as y} from './m.js';
+import './a.js';
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+==== 102
+//// m.js
+import {default as q} from './c.js';
+export {q as z};
+import './a.js';
+export * from './m.js';
+export * from './b.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+//// b.js
+export * from './a.js';
+import {default as r} from './m.js';
+export * from './b.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+throw {name: 'E', message: './b.js'};
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export * from './c.js';
+export {x as y} from './a.js';
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 103
+//// m.js
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export {y as default} from './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+==== 104
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export * from './c.js';
+import {y as p} from './m.js';
+export {p as y};
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+//// b.js
+export * from './c.js';
+export * from './m.js';
+import './a.js';
+import {default as r} from './b.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+import {y as r} from './b.js';
+export {x as default} from './m.js';
+print('run ./c.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+throw {name: 'E', message: './c.js'};
+export let x = './c.jsx';
+//// d.js
+import {z as s} from './a.js';
+import {x as v} from './c.js';
+export {default as x} from './a.js';
+import {z as p} from './c.js';
+print('run ./d.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './d.jsy';
+export let z = './d.jsz';
+==== 105
+//// m.js
+export * from './m.js';
+import './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+import {z as w} from './m.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+//// b.js
+import './a.js';
+export {z as x} from './a.js';
+import {default as s} from './m.js';
+print('run ./b.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+==== 106
+//// m.js
+export * from './b.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export * from './a.js';
+import {x as v} from './b.js';
+export {v as x};
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+//// b.js
+import './m.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+==== 107
+//// m.js
+import {z as u} from './a.js';
+import {z as p} from './b.js';
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+export {y as default} from './m.js';
+export * from './b.js';
+import './a.js';
+export * from './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 108
+//// m.js
+export * from './c.js';
+import {y as u} from './b.js';
+export {u as y};
+import {y as r} from './d.js';
+export * from './a.js';
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {default as u} from './c.js';
+import {z as q} from './m.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+import {default as p} from './b.js';
+export {p as z};
+export {x as x} from './c.js';
+print('run ./b.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+//// c.js
+import {default as t} from './a.js';
+import {y as p} from './m.js';
+export {p as x};
+print('run ./c.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+//// d.js
+import './d.js';
+export {default as y} from './b.js';
+import {z as q} from './m.js';
+export * from './a.js';
+print('run ./d.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './d.jsx';
+export let z = './d.jsz';
+export default './d.jsdefault';
+==== 109
+//// m.js
+import './m.js';
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+import {default as s} from './a.js';
+export {s as z};
+import {z as q} from './a.js';
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+==== 110
+//// m.js
+export {x as default} from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export {z as y} from './b.js';
+import {default as q} from './m.js';
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export * from './m.js';
+export {x as z} from './m.js';
+print('run ./b.js');
+export default './b.jsdefault';
+==== 111
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+//// b.js
+import './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+==== 112
+//// m.js
+export * from './b.js';
+import './a.js';
+export * from './c.js';
+print('run ./m.js');
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+export * from './m.js';
+print('run ./b.js');
+export default './b.jsdefault';
+//// c.js
+import './a.js';
+print('run ./c.js');
+export let y = './c.jsy';
+export let z = './c.jsz';
+//// d.js
+export * from './m.js';
+export * from './d.js';
+print('run ./d.js');
+export default './d.jsdefault';
+==== 113
+//// m.js
+import {z as t} from './b.js';
+export * from './b.js';
+import {default as w} from './a.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+import './m.js';
+export * from './m.js';
+import {z as q} from './b.js';
+export {q as default};
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export * from './a.js';
+export * from './b.js';
+export * from './c.js';
+export {y as x} from './m.js';
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 114
+//// m.js
+export * from './b.js';
+export {x as y} from './m.js';
+export {z as z} from './b.js';
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export * from './a.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+==== 115
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 116
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+import {z as r} from './a.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+//// c.js
+export * from './m.js';
+import {y as t} from './b.js';
+export {t as y};
+import {y as q} from './c.js';
+print('run ./c.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 117
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import './m.js';
+export * from './a.js';
+export * from './m.js';
+export * from './a.js';
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+export default './a.jsdefault';
+==== 118
+//// m.js
+export * from './b.js';
+export {x as default} from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+import {x as w} from './a.js';
+import {z as s} from './b.js';
+export {s as y};
+export {x as z} from './b.js';
+export * from './b.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+//// b.js
+import {z as w} from './b.js';
+export {default as x} from './a.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+throw {name: 'E', message: './b.js'};
+export default './b.jsdefault';
+==== 119
+//// m.js
+export * from './b.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+//// b.js
+import {x as v} from './m.js';
+export {v as x};
+import './a.js';
+export * from './a.js';
+import {y as u} from './a.js';
+export {u as y};
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+==== 120
+//// m.js
+import {z as t} from './a.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+==== 121
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+==== 122
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+export * from './b.js';
+export {default as y} from './c.js';
+import {z as u} from './m.js';
+export {u as z};
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+//// b.js
+import {x as v} from './m.js';
+import {x as p} from './c.js';
+export * from './b.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+//// c.js
+print('run ./c.js');
+export let y = './c.jsy';
+export default './c.jsdefault';
+==== 123
+//// m.js
+export * from './a.js';
+import {x as v} from './m.js';
+export {v as z};
+import './a.js';
+import {default as s} from './a.js';
+print('run ./m.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 124
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import './m.js';
+export * from './m.js';
+import {default as w} from './m.js';
+export * from './b.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+//// b.js
+export {default as x} from './b.js';
+export * from './b.js';
+print('run ./b.js');
+throw {name: 'E', message: './b.js'};
+export let y = './b.jsy';
+export default './b.jsdefault';
+==== 125
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+import {z as q} from './m.js';
+export {z as x} from './a.js';
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+==== 126
+//// m.js
+export {x as y} from './m.js';
+import {z as u} from './a.js';
+export * from './m.js';
+export * from './a.js';
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+import {x as v} from './m.js';
+export {v as z};
+import './m.js';
+import {x as r} from './a.js';
+import './m.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+==== 127
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+import {x as w} from './m.js';
+import {y as q} from './a.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export default './a.jsdefault';
+==== 128
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export * from './m.js';
+print('run ./a.js');
+==== 129
+//// m.js
+print('run ./m.js');
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+import './m.js';
+export * from './a.js';
+print('run ./c.js');
+export default './c.jsdefault';
+//// d.js
+import {y as s} from './b.js';
+print('run ./d.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './d.jsx';
+export default './d.jsdefault';
+==== 130
+//// m.js
+import {y as r} from './m.js';
+import './m.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let z = './m.jsz';
+//// a.js
+import './m.js';
+export {y as z} from './c.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+//// b.js
+import {z as s} from './a.js';
+print('run ./b.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export default './b.jsdefault';
+//// c.js
+import {z as q} from './d.js';
+export {q as default};
+print('run ./c.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+export let y = './c.jsy';
+export let z = './c.jsz';
+//// d.js
+export * from './c.js';
+export * from './a.js';
+import './b.js';
+export * from './c.js';
+print('run ./d.js');
+throw {name: 'E', message: './d.js'};
+export let x = './d.jsx';
+export let z = './d.jsz';
+export default './d.jsdefault';
+==== 131
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+import {x as s} from './a.js';
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+export * from './b.js';
+export * from './m.js';
+export * from './a.js';
+print('run ./b.js');
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export {x as y} from './c.js';
+import {z as v} from './a.js';
+export * from './m.js';
+import {y as p} from './c.js';
+export {p as x};
+print('run ./c.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+==== 132
+//// m.js
+export * from './m.js';
+import {y as p} from './a.js';
+export {p as default};
+print('run ./m.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {x as t} from './b.js';
+import {y as s} from './a.js';
+export * from './m.js';
+import './a.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+throw {name: 'E', message: './a.js'};
+export default './a.jsdefault';
+//// b.js
+export * from './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export default './b.jsdefault';
+==== 133
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {default as r} from './a.js';
+export {r as x};
+import {z as t} from './m.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export default './a.jsdefault';
+==== 134
+//// m.js
+import './a.js';
+import './a.js';
+import {z as p} from './a.js';
+print('run ./m.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+export * from './m.js';
+import './m.js';
+import {x as u} from './m.js';
+export {u as x};
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export default './a.jsdefault';
+==== 135
+//// m.js
+print('run ./m.js');
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {y as u} from './a.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 136
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export {z as y} from './m.js';
+export {x as default} from './m.js';
+export * from './m.js';
+import './a.js';
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+export let z = './a.jsz';
+==== 137
+//// m.js
+export * from './m.js';
+import {x as u} from './m.js';
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+export * from './m.js';
+export * from './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+==== 138
+//// m.js
+export * from './m.js';
+export {default as x} from './d.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import './d.js';
+export * from './m.js';
+export * from './a.js';
+export * from './m.js';
+print('run ./a.js');
+export default './a.jsdefault';
+//// b.js
+export * from './c.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+//// d.js
+import './c.js';
+export {y as default} from './d.js';
+print('run ./d.js');
+export let y = './d.jsy';
+export let z = './d.jsz';
+==== 139
+//// m.js
+import './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+import './b.js';
+export {default as z} from './b.js';
+print('run ./a.js');
+//// b.js
+export {x as x} from './c.js';
+export * from './a.js';
+export * from './c.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+export {default as y} from './b.js';
+print('run ./c.js');
+export let x = './c.jsx';
+export let z = './c.jsz';
+==== 140
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+//// b.js
+export * from './m.js';
+import {z as u} from './a.js';
+print('run ./b.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+//// c.js
+import {z as r} from './a.js';
+export {z as default} from './a.js';
+import {x as w} from './b.js';
+print('run ./c.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let z = './c.jsz';
+==== 141
+//// m.js
+import {default as t} from './a.js';
+import {default as w} from './m.js';
+export {w as z};
+export {x as y} from './b.js';
+import './m.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+export * from './b.js';
+export * from './b.js';
+export {default as y} from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import './m.js';
+export * from './m.js';
+export * from './a.js';
+print('run ./b.js');
+export let x = './b.jsx';
+==== 142
+//// m.js
+export {default as z} from './m.js';
+export * from './a.js';
+import './a.js';
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+export let y = './b.jsy';
+==== 143
+//// m.js
+export * from './a.js';
+import {y as t} from './m.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {y as p} from './a.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+==== 144
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+print('run ./a.js');
+//// b.js
+import './a.js';
+print('run ./b.js');
+throw {name: 'E', message: './b.js'};
+export let x = './b.jsx';
+export let y = './b.jsy';
+==== 145
+//// m.js
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+export let y = './b.jsy';
+export default './b.jsdefault';
+==== 146
+//// m.js
+export * from './a.js';
+export {z as z} from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+export {x as x} from './a.js';
+import {z as u} from './m.js';
+import './a.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+==== 147
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+==== 148
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import './b.js';
+export {y as default} from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+import {z as w} from './m.js';
+import './a.js';
+export * from './d.js';
+export * from './m.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+import {default as u} from './c.js';
+export {z as default} from './m.js';
+print('run ./c.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let y = './c.jsy';
+//// d.js
+import './a.js';
+print('run ./d.js');
+==== 149
+//// m.js
+export * from './m.js';
+export * from './m.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+import {default as v} from './a.js';
+import {z as u} from './a.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+//// b.js
+import {y as v} from './b.js';
+export {v as x};
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 150
+//// m.js
+export * from './m.js';
+import './a.js';
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export * from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+==== 151
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export {y as y} from './a.js';
+import {default as p} from './a.js';
+export {p as default};
+print('run ./b.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+throw {name: 'E', message: './b.js'};
+==== 152
+//// m.js
+export {z as y} from './a.js';
+import {default as u} from './a.js';
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+throw {name: 'E', message: './m.js'};
+//// a.js
+import {default as r} from './m.js';
+export * from './b.js';
+export {default as z} from './a.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+//// b.js
+import {z as r} from './m.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+//// c.js
+export * from './a.js';
+export * from './a.js';
+export {default as z} from './m.js';
+print('run ./c.js');
+==== 153
+//// m.js
+export * from './c.js';
+import './c.js';
+export {z as x} from './m.js';
+import './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+import './m.js';
+import {default as t} from './c.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+export * from './c.js';
+import './c.js';
+export {y as default} from './a.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+//// c.js
+export {x as x} from './b.js';
+import './b.js';
+print('run ./c.js');
+export let y = './c.jsy';
+==== 154
+//// m.js
+import {default as r} from './m.js';
+export * from './b.js';
+export * from './b.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let z = './m.jsz';
+//// a.js
+export * from './b.js';
+export {y as x} from './a.js';
+print('run ./a.js');
+export let y = './a.jsy';
+//// b.js
+export * from './b.js';
+export * from './m.js';
+export * from './a.js';
+print('run ./b.js');
+==== 155
+//// m.js
+export * from './c.js';
+export * from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {y as q} from './b.js';
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export * from './c.js';
+export * from './b.js';
+print('run ./b.js');
+export let y = './b.jsy';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let y = './c.jsy';
+export let z = './c.jsz';
+==== 156
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let x = './m.jsx';
+//// a.js
+print('run ./a.js');
+export default './a.jsdefault';
+//// b.js
+export {x as x} from './a.js';
+import {z as r} from './a.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+//// c.js
+export {z as x} from './m.js';
+export * from './c.js';
+export * from './b.js';
+export {default as default} from './a.js';
+print('run ./c.js');
+export let y = './c.jsy';
+==== 157
+//// m.js
+import {z as t} from './a.js';
+export {y as default} from './a.js';
+export * from './a.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+==== 158
+//// m.js
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export default './m.jsdefault';
+//// a.js
+import {y as u} from './a.js';
+export {u as x};
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import {y as q} from './m.js';
+export {q as x};
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+==== 159
+//// m.js
+export * from './a.js';
+import './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export * from './m.js';
+export * from './a.js';
+print('run ./a.js');
+export default './a.jsdefault';
+==== 160
+//// m.js
+import './b.js';
+import {z as w} from './m.js';
+export {w as y};
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+export * from './a.js';
+export * from './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import {default as w} from './b.js';
+export {w as z};
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+==== 161
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {x as u} from './a.js';
+import './b.js';
+import {z as p} from './b.js';
+export {p as x};
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+import {x as u} from './m.js';
+import './m.js';
+print('run ./b.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+==== 162
+//// m.js
+export * from './m.js';
+import './a.js';
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+export * from './m.js';
+export {x as y} from './b.js';
+import {x as w} from './c.js';
+export {w as default};
+export {z as x} from './b.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+//// b.js
+export * from './a.js';
+import {x as t} from './b.js';
+print('run ./b.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+export * from './m.js';
+export * from './c.js';
+export {default as y} from './c.js';
+print('run ./c.js');
+export let z = './c.jsz';
+export default './c.jsdefault';
+==== 163
+//// m.js
+import './c.js';
+export {z as z} from './m.js';
+export {x as default} from './m.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+export * from './m.js';
+export * from './c.js';
+import {default as w} from './m.js';
+export {z as y} from './m.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+throw {name: 'E', message: './a.js'};
+//// b.js
+import {x as v} from './c.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+export {y as x} from './m.js';
+print('run ./c.js');
+export let y = './c.jsy';
+export let z = './c.jsz';
+==== 164
+//// m.js
+import {x as t} from './m.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+//// a.js
+export * from './a.js';
+export * from './b.js';
+export * from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+export * from './a.js';
+import {y as w} from './m.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 165
+//// m.js
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let z = './m.jsz';
+//// a.js
+export {x as default} from './c.js';
+import {x as r} from './d.js';
+export {r as y};
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+import './a.js';
+export * from './a.js';
+print('run ./b.js');
+export let y = './b.jsy';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export default './c.jsdefault';
+//// d.js
+import './b.js';
+print('run ./d.js');
+export let y = './d.jsy';
+export let z = './d.jsz';
+export default './d.jsdefault';
+==== 166
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+//// a.js
+print('run ./a.js');
+//// b.js
+export * from './b.js';
+export * from './a.js';
+import {x as q} from './a.js';
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export default './b.jsdefault';
+==== 167
+//// m.js
+import './m.js';
+export {default as z} from './m.js';
+export {default as default} from './m.js';
+print('run ./m.js');
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+==== 168
+//// m.js
+export * from './m.js';
+import './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+import {default as r} from './b.js';
+export * from './m.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+export default './b.jsdefault';
+==== 169
+//// m.js
+export {y as z} from './m.js';
+export {z as x} from './m.js';
+print('run ./m.js');
+//// a.js
+export {y as x} from './a.js';
+export * from './m.js';
+print('run ./a.js');
+export let y = './a.jsy';
+==== 170
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+export * from './c.js';
+export * from './d.js';
+import {x as t} from './b.js';
+import './b.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+import {z as s} from './d.js';
+export {s as x};
+import './m.js';
+print('run ./b.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+import {y as s} from './a.js';
+export {s as x};
+import './c.js';
+import {y as t} from './a.js';
+export {t as z};
+export {x as default} from './c.js';
+print('run ./c.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+//// d.js
+import './b.js';
+import {default as p} from './c.js';
+export {x as default} from './c.js';
+import {z as s} from './d.js';
+print('run ./d.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+==== 171
+//// m.js
+export {x as x} from './b.js';
+import {z as r} from './b.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+throw {name: 'E', message: './b.js'};
+export let x = './b.jsx';
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export default './c.jsdefault';
+==== 172
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export {y as z} from './m.js';
+import {z as r} from './b.js';
+import './m.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+==== 173
+//// m.js
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+//// a.js
+export * from './a.js';
+export {z as z} from './c.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+import {y as s} from './a.js';
+export {s as y};
+print('run ./b.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+//// c.js
+import {y as t} from './d.js';
+import {default as w} from './c.js';
+print('run ./c.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './c.jsy';
+export let z = './c.jsz';
+//// d.js
+print('run ./d.js');
+export default './d.jsdefault';
+==== 174
+//// m.js
+import {z as w} from './b.js';
+export * from './a.js';
+export * from './c.js';
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import './b.js';
+import './a.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export * from './b.js';
+print('run ./c.js');
+export default './c.jsdefault';
+==== 175
+//// m.js
+import {x as t} from './m.js';
+import {x as s} from './b.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {x as v} from './a.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+import {y as p} from './a.js';
+export {p as default};
+export * from './a.js';
+import './a.js';
+import './a.js';
+print('run ./b.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './b.jsx';
+export let y = './b.jsy';
+==== 176
+//// m.js
+export {default as y} from './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+import './m.js';
+import {y as p} from './m.js';
+export * from './a.js';
+import {default as u} from './a.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+//// b.js
+print('run ./b.js');
+==== 177
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+import {x as v} from './m.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+==== 178
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+==== 179
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+import {z as u} from './m.js';
+export * from './a.js';
+import './a.js';
+import './a.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+==== 180
+//// m.js
+export * from './b.js';
+export * from './c.js';
+print('run ./m.js');
+export let z = './m.jsz';
+//// a.js
+export * from './a.js';
+export {x as y} from './c.js';
+import './b.js';
+export * from './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+export * from './m.js';
+print('run ./b.js');
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let y = './c.jsy';
+export default './c.jsdefault';
+==== 181
+//// m.js
+export * from './m.js';
+import {default as t} from './a.js';
+print('run ./m.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export {default as z} from './m.js';
+export * from './m.js';
+import './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 182
+//// m.js
+export {y as x} from './b.js';
+print('run ./m.js');
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+export {x as x} from './m.js';
+import './m.js';
+print('run ./b.js');
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let z = './c.jsz';
+==== 183
+//// m.js
+print('run ./m.js');
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+import './b.js';
+import {x as r} from './m.js';
+export {r as z};
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+==== 184
+//// m.js
+import {default as s} from './b.js';
+import {z as r} from './a.js';
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+export {x as default} from './m.js';
+export {x as z} from './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+==== 185
+//// m.js
+import './a.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+//// b.js
+export * from './b.js';
+import {x as w} from './m.js';
+export {default as default} from './m.js';
+export * from './a.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+==== 186
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+//// b.js
+import {y as r} from './a.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+export let z = './b.jsz';
+==== 187
+//// m.js
+import './d.js';
+import './a.js';
+export * from './a.js';
+export * from './d.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export {x as y} from './d.js';
+export * from './a.js';
+import './c.js';
+import {y as r} from './d.js';
+print('run ./c.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+throw {name: 'E', message: './c.js'};
+export let x = './c.jsx';
+export let z = './c.jsz';
+//// d.js
+import {z as r} from './a.js';
+print('run ./d.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+==== 188
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import {z as v} from './m.js';
+import {y as u} from './a.js';
+import {y as p} from './a.js';
+import {default as t} from './m.js';
+print('run ./a.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+throw {name: 'E', message: './a.js'};
+export let z = './a.jsz';
+==== 189
+//// m.js
+import {z as q} from './b.js';
+import {x as u} from './a.js';
+export {u as default};
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+//// a.js
+import './b.js';
+import './a.js';
+export * from './m.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export {x as x} from './b.js';
+import {default as p} from './m.js';
+print('run ./b.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+throw {name: 'E', message: './b.js'};
+export let z = './b.jsz';
+==== 190
+//// m.js
+export {default as x} from './a.js';
+export * from './b.js';
+export * from './m.js';
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export * from './m.js';
+print('run ./b.js');
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export * from './m.js';
+print('run ./c.js');
+throw {name: 'E', message: './c.js'};
+export let y = './c.jsy';
+export let z = './c.jsz';
+==== 191
+//// m.js
+import {x as v} from './a.js';
+export * from './m.js';
+export * from './m.js';
+print('run ./m.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export {z as z} from './d.js';
+print('run ./a.js');
+export default './a.jsdefault';
+//// b.js
+export {z as x} from './c.js';
+import {y as q} from './a.js';
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+//// c.js
+export * from './b.js';
+import './b.js';
+import {default as q} from './d.js';
+export {q as x};
+import {default as v} from './d.js';
+export {v as y};
+print('run ./c.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export default './c.jsdefault';
+//// d.js
+import './c.js';
+import './b.js';
+print('run ./d.js');
+==== 192
+//// m.js
+export * from './b.js';
+import {z as s} from './b.js';
+export {s as default};
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export * from './b.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let y = './c.jsy';
+export default './c.jsdefault';
+//// d.js
+import {y as v} from './b.js';
+print('run ./d.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './d.jsx';
+export default './d.jsdefault';
+==== 193
+//// m.js
+export * from './a.js';
+export {y as z} from './m.js';
+import {y as q} from './a.js';
+import {default as v} from './a.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+import {z as u} from './m.js';
+import './m.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 194
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export default './a.jsdefault';
+==== 195
+//// m.js
+import {x as u} from './a.js';
+export * from './m.js';
+export {z as default} from './a.js';
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export * from './a.js';
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+==== 196
+//// m.js
+import {default as p} from './b.js';
+export {p as y};
+export * from './b.js';
+export * from './a.js';
+import {y as w} from './m.js';
+print('run ./m.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+//// a.js
+export * from './a.js';
+export * from './c.js';
+import {default as t} from './c.js';
+export {x as z} from './c.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+export {default as z} from './m.js';
+print('run ./b.js');
+//// c.js
+import {y as u} from './m.js';
+export {default as x} from './a.js';
+print('run ./c.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let z = './c.jsz';
+==== 197
+//// m.js
+import {x as v} from './b.js';
+export {z as default} from './b.js';
+import {default as r} from './a.js';
+export {r as z};
+print('run ./m.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+//// a.js
+import {x as t} from './a.js';
+export * from './m.js';
+export {z as z} from './b.js';
+import {default as w} from './a.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+//// b.js
+export {x as x} from './m.js';
+export * from './m.js';
+export * from './a.js';
+import './m.js';
+print('run ./b.js');
+export default './b.jsdefault';
+==== 198
+//// m.js
+import {y as u} from './m.js';
+import {x as r} from './a.js';
+import {y as w} from './m.js';
+print('run ./m.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export * from './a.js';
+import './a.js';
+export * from './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+==== 199
+//// m.js
+import {default as w} from './m.js';
+export {w as x};
+export * from './m.js';
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+//// b.js
+import './c.js';
+export * from './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+import {x as t} from './m.js';
+print('run ./c.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let z = './c.jsz';
+export default './c.jsdefault';
+//// d.js
+print('run ./d.js');
+throw {name: 'E', message: './d.js'};
+export let x = './d.jsx';
+export let y = './d.jsy';
+==== 200
+//// m.js
+import './m.js';
+import './a.js';
+import './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+//// b.js
+export * from './m.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+==== 201
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+//// a.js
+import {y as r} from './m.js';
+export {default as y} from './m.js';
+export {z as default} from './m.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+//// b.js
+import './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+==== 202
+//// m.js
+export {z as default} from './m.js';
+import {z as w} from './a.js';
+export {y as z} from './m.js';
+export * from './m.js';
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+//// a.js
+import {x as p} from './b.js';
+import {default as s} from './b.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+import {y as q} from './a.js';
+export {q as y};
+export * from './a.js';
+print('run ./b.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+==== 203
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export * from './m.js';
+export {default as z} from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 204
+//// m.js
+export {z as default} from './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+export {default as x} from './m.js';
+export * from './a.js';
+import './a.js';
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+==== 205
+//// m.js
+import {z as q} from './a.js';
+export {q as z};
+import {z as p} from './m.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+import {y as w} from './b.js';
+export * from './m.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import {default as t} from './m.js';
+export {default as z} from './m.js';
+import {z as r} from './a.js';
+export {r as y};
+print('run ./b.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+==== 206
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+import {y as p} from './a.js';
+import {y as w} from './m.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+==== 207
+//// m.js
+import './d.js';
+import {z as s} from './c.js';
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+//// a.js
+export * from './m.js';
+export * from './c.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+export {default as default} from './m.js';
+import {x as w} from './b.js';
+export {x as z} from './c.js';
+import {default as p} from './d.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let y = './b.jsy';
+//// c.js
+export * from './d.js';
+import {y as r} from './d.js';
+import './m.js';
+print('run ./c.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './c.jsy';
+export let z = './c.jsz';
+//// d.js
+print('run ./d.js');
+==== 208
+//// m.js
+import {default as q} from './m.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+export * from './b.js';
+import './m.js';
+import {y as s} from './c.js';
+export {s as y};
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+//// b.js
+export * from './c.js';
+export {x as y} from './b.js';
+import './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+throw {name: 'E', message: './c.js'};
+export default './c.jsdefault';
+==== 209
+//// m.js
+import {x as r} from './m.js';
+export {r as y};
+import {default as q} from './c.js';
+export {q as z};
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+import {y as s} from './c.js';
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+//// b.js
+print('run ./b.js');
+//// c.js
+print('run ./c.js');
+export let x = './c.jsx';
+export let y = './c.jsy';
+==== 210
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let z = './m.jsz';
+//// a.js
+export * from './m.js';
+export * from './m.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+export {x as z} from './m.js';
+print('run ./b.js');
+==== 211
+//// m.js
+export * from './m.js';
+export {default as z} from './m.js';
+import './m.js';
+export * from './b.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+export * from './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export default './b.jsdefault';
+==== 212
+//// m.js
+import {y as q} from './a.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export default './m.jsdefault';
+//// a.js
+export * from './m.js';
+import {x as w} from './m.js';
+import './m.js';
+print('run ./a.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 213
+//// m.js
+export {y as z} from './a.js';
+export {z as default} from './m.js';
+print('run ./m.js');
+throw {name: 'E', message: './m.js'};
+export let y = './m.jsy';
+//// a.js
+export * from './m.js';
+import {z as r} from './m.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+==== 214
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+export {y as x} from './m.js';
+print('run ./b.js');
+export let y = './b.jsy';
+//// c.js
+print('run ./c.js');
+export let z = './c.jsz';
+//// d.js
+export {y as x} from './m.js';
+export * from './b.js';
+print('run ./d.js');
+export let z = './d.jsz';
+==== 215
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export {y as default} from './a.js';
+export {x as y} from './d.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+export * from './c.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+export * from './c.js';
+export * from './a.js';
+import {x as w} from './a.js';
+export {y as y} from './a.js';
+print('run ./c.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let z = './c.jsz';
+export default './c.jsdefault';
+//// d.js
+print('run ./d.js');
+export let z = './d.jsz';
+==== 216
+//// m.js
+import './m.js';
+export * from './b.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+//// b.js
+export * from './a.js';
+export * from './b.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 217
+//// m.js
+export * from './m.js';
+import './a.js';
+import {default as r} from './a.js';
+export {z as x} from './a.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 218
+//// m.js
+export {x as x} from './m.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+print('run ./a.js');
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+//// c.js
+export {z as x} from './m.js';
+import {default as q} from './c.js';
+export * from './b.js';
+print('run ./c.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+==== 219
+//// m.js
+export {z as x} from './m.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export {default as x} from './a.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+==== 220
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export * from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+==== 221
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export * from './m.js';
+export * from './a.js';
+print('run ./a.js');
+throw {name: 'E', message: './a.js'};
+export let x = './a.jsx';
+export let z = './a.jsz';
+==== 222
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+export {z as default} from './c.js';
+export {default as x} from './m.js';
+import {y as q} from './m.js';
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+//// b.js
+export * from './c.js';
+import './c.js';
+export * from './m.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+export * from './m.js';
+export * from './m.js';
+print('run ./c.js');
+export default './c.jsdefault';
+==== 223
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {x as t} from './a.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 224
+//// m.js
+import './a.js';
+import {default as v} from './c.js';
+export {v as z};
+export * from './m.js';
+export * from './m.js';
+print('run ./m.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+export * from './m.js';
+import {default as r} from './a.js';
+import {x as w} from './b.js';
+print('run ./b.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export let y = './c.jsy';
+export default './c.jsdefault';
+==== 225
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export * from './a.js';
+import './a.js';
+export * from './m.js';
+import {z as p} from './m.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export default './a.jsdefault';
+==== 226
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import './c.js';
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import {default as v} from './d.js';
+import {default as p} from './c.js';
+export * from './c.js';
+export {y as z} from './c.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+throw {name: 'E', message: './b.js'};
+export let y = './b.jsy';
+//// c.js
+print('run ./c.js');
+export let y = './c.jsy';
+//// d.js
+export * from './a.js';
+export * from './c.js';
+export * from './m.js';
+export * from './a.js';
+print('run ./d.js');
+export let x = './d.jsx';
+==== 227
+//// m.js
+import {y as v} from './a.js';
+export {v as x};
+import {x as s} from './m.js';
+export * from './b.js';
+import './m.js';
+print('run ./m.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+export {z as y} from './m.js';
+export * from './a.js';
+print('run ./a.js');
+//// b.js
+import './b.js';
+import './a.js';
+print('run ./b.js');
+throw {name: 'E', message: './b.js'};
+export let y = './b.jsy';
+export default './b.jsdefault';
+==== 228
+//// m.js
+export * from './m.js';
+export {x as default} from './b.js';
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+export * from './m.js';
+print('run ./a.js');
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+throw {name: 'E', message: './b.js'};
+export let x = './b.jsx';
+export let y = './b.jsy';
+export default './b.jsdefault';
+==== 229
+//// m.js
+export * from './b.js';
+import {z as s} from './a.js';
+import {z as r} from './c.js';
+export * from './a.js';
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+//// a.js
+import './c.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+print('run ./b.js');
+throw {name: 'E', message: './b.js'};
+export let y = './b.jsy';
+export default './b.jsdefault';
+//// c.js
+import './a.js';
+print('run ./c.js');
+export default './c.jsdefault';
+==== 230
+//// m.js
+print('run ./m.js');
+export let y = './m.jsy';
+//// a.js
+export * from './b.js';
+import './d.js';
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export {z as default} from './b.js';
+import {x as w} from './c.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+//// c.js
+export {default as default} from './c.js';
+print('run ./c.js');
+export let y = './c.jsy';
+//// d.js
+export {x as z} from './d.js';
+print('run ./d.js');
+export default './d.jsdefault';
+==== 231
+//// m.js
+export {y as z} from './a.js';
+import {x as v} from './b.js';
+import './a.js';
+export * from './m.js';
+print('run ./m.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+//// a.js
+print('run ./a.js');
+export let x = './a.jsx';
+export let z = './a.jsz';
+//// b.js
+import './a.js';
+import './b.js';
+export {y as x} from './a.js';
+export * from './a.js';
+print('run ./b.js');
+export let y = './b.jsy';
+==== 232
+//// m.js
+import {y as w} from './b.js';
+import {x as t} from './b.js';
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export * from './a.js';
+export * from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+==== 233
+//// m.js
+export * from './m.js';
+import {y as s} from './a.js';
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+import './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+//// b.js
+import {x as v} from './a.js';
+print('run ./b.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export default './b.jsdefault';
+==== 234
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+print('run ./a.js');
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+export * from './a.js';
+export * from './b.js';
+import './b.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+==== 235
+//// m.js
+import {z as r} from './a.js';
+import {default as s} from './a.js';
+export {s as default};
+export * from './a.js';
+print('run ./m.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+import {x as t} from './m.js';
+export {y as default} from './m.js';
+export {x as y} from './m.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+==== 236
+//// m.js
+export * from './b.js';
+import {x as s} from './a.js';
+import './b.js';
+export * from './a.js';
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import {z as r} from './b.js';
+export {r as x};
+export {y as y} from './b.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+//// b.js
+export {default as default} from './m.js';
+print('run ./b.js');
+export let z = './b.jsz';
+==== 237
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+//// a.js
+export * from './m.js';
+print('run ./a.js');
+export let y = './a.jsy';
+==== 238
+//// m.js
+print('run ./m.js');
+export default './m.jsdefault';
+//// a.js
+export {y as x} from './m.js';
+export * from './a.js';
+print('run ./a.js');
+export default './a.jsdefault';
+==== 239
+//// m.js
+export {x as y} from './a.js';
+import './m.js';
+import {y as w} from './m.js';
+export {w as z};
+export * from './m.js';
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+//// a.js
+import {z as p} from './m.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+==== 240
+//// m.js
+import {y as q} from './c.js';
+import {z as w} from './m.js';
+export {w as z};
+import './c.js';
+print('run ./m.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+//// a.js
+print('run ./a.js');
+//// b.js
+print('run ./b.js');
+export let z = './b.jsz';
+//// c.js
+export {y as x} from './c.js';
+export {default as y} from './b.js';
+export * from './m.js';
+import './d.js';
+print('run ./c.js');
+//// d.js
+export * from './c.js';
+print('run ./d.js');
+export let y = './d.jsy';
+export let z = './d.jsz';
+==== 241
+//// m.js
+export * from './b.js';
+import './m.js';
+export * from './m.js';
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+export default './m.jsdefault';
+//// a.js
+import {z as q} from './m.js';
+export * from './c.js';
+print('run ./a.js');
+try { print('q', typeof q === 'object' ? 'object' : q); } catch (e) { print(e.message); }
+export let x = './a.jsx';
+export let y = './a.jsy';
+export default './a.jsdefault';
+//// b.js
+export {default as x} from './a.js';
+print('run ./b.js');
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+import './b.js';
+import {default as t} from './m.js';
+import {z as s} from './c.js';
+print('run ./c.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export default './c.jsdefault';
+==== 242
+//// m.js
+import {default as s} from './m.js';
+export {s as z};
+import {y as v} from './m.js';
+print('run ./m.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import {z as u} from './m.js';
+export * from './a.js';
+export * from './a.js';
+print('run ./a.js');
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+throw {name: 'E', message: './a.js'};
+==== 243
+//// m.js
+import './b.js';
+import {z as w} from './m.js';
+export {w as z};
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+//// a.js
+export {default as default} from './b.js';
+import './b.js';
+export {z as z} from './a.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+//// b.js
+export {y as z} from './m.js';
+import {default as t} from './m.js';
+export * from './b.js';
+export {default as x} from './m.js';
+print('run ./b.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+==== 244
+//// m.js
+import {x as p} from './a.js';
+export {p as x};
+export * from './a.js';
+print('run ./m.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+export let z = './m.jsz';
+//// a.js
+import './m.js';
+print('run ./a.js');
+export let x = './a.jsx';
+//// b.js
+import {z as p} from './m.js';
+export {p as default};
+export {z as z} from './a.js';
+print('run ./b.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+==== 245
+//// m.js
+print('run ./m.js');
+export let x = './m.jsx';
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import {x as r} from './m.js';
+export * from './m.js';
+print('run ./a.js');
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+export let y = './a.jsy';
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import './m.js';
+print('run ./b.js');
+export let x = './b.jsx';
+export let z = './b.jsz';
+export default './b.jsdefault';
+==== 246
+//// m.js
+import {y as p} from './c.js';
+import {z as v} from './b.js';
+import {default as s} from './d.js';
+import './m.js';
+print('run ./m.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './m.jsx';
+export let y = './m.jsy';
+export let z = './m.jsz';
+//// a.js
+export {x as x} from './b.js';
+import {x as p} from './a.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+//// b.js
+print('run ./b.js');
+export let x = './b.jsx';
+export let y = './b.jsy';
+export let z = './b.jsz';
+//// c.js
+import {z as v} from './b.js';
+export {v as default};
+import {default as r} from './d.js';
+import {y as s} from './c.js';
+print('run ./c.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+try { print('r', typeof r === 'object' ? 'object' : r); } catch (e) { print(e.message); }
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let x = './c.jsx';
+export let z = './c.jsz';
+//// d.js
+print('run ./d.js');
+export let y = './d.jsy';
+export let z = './d.jsz';
+==== 247
+//// m.js
+export {y as default} from './c.js';
+export * from './m.js';
+import {y as w} from './c.js';
+export {w as z};
+print('run ./m.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export let y = './m.jsy';
+//// a.js
+import './b.js';
+print('run ./a.js');
+export let x = './a.jsx';
+export let y = './a.jsy';
+export let z = './a.jsz';
+//// b.js
+import './b.js';
+print('run ./b.js');
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+import {default as v} from './c.js';
+export {v as x};
+print('run ./c.js');
+try { print('v', typeof v === 'object' ? 'object' : v); } catch (e) { print(e.message); }
+export let y = './c.jsy';
+//// d.js
+print('run ./d.js');
+export let x = './d.jsx';
+export default './d.jsdefault';
+==== 248
+//// m.js
+export * from './m.js';
+import './a.js';
+export * from './a.js';
+print('run ./m.js');
+export let y = './m.jsy';
+export default './m.jsdefault';
+//// a.js
+import {y as s} from './b.js';
+export {s as y};
+export * from './a.js';
+import './m.js';
+print('run ./a.js');
+try { print('s', typeof s === 'object' ? 'object' : s); } catch (e) { print(e.message); }
+export let z = './a.jsz';
+export default './a.jsdefault';
+//// b.js
+import {y as w} from './b.js';
+print('run ./b.js');
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+==== 249
+//// m.js
+print('run ./m.js');
+export let z = './m.jsz';
+//// a.js
+import {default as p} from './b.js';
+import './m.js';
+import {y as w} from './a.js';
+print('run ./a.js');
+try { print('p', typeof p === 'object' ? 'object' : p); } catch (e) { print(e.message); }
+try { print('w', typeof w === 'object' ? 'object' : w); } catch (e) { print(e.message); }
+export default './a.jsdefault';
+//// b.js
+export {x as y} from './b.js';
+import {y as t} from './a.js';
+import {default as u} from './b.js';
+import './c.js';
+print('run ./b.js');
+try { print('t', typeof t === 'object' ? 'object' : t); } catch (e) { print(e.message); }
+try { print('u', typeof u === 'object' ? 'object' : u); } catch (e) { print(e.message); }
+export let z = './b.jsz';
+export default './b.jsdefault';
+//// c.js
+print('run ./c.js');
+export default './c.jsdefault';

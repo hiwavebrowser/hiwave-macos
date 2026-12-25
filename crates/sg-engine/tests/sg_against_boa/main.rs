@@ -26,6 +26,7 @@ mod json;
 mod limits;
 mod map;
 mod math;
+mod modules;
 mod names;
 mod not_built;
 mod number;

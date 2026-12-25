@@ -1,0 +1,114 @@
+//! Modules: what they import and export, the order they run in, and what ends them.
+//!
+//! The programs are in `modules.txt` and, made at random, in `modules_generated.txt`: a line `==== <what it is about>`
+//! before each, then its files, each after a line `//// <name>`. The first one is loaded.
+use super::*;
+use sg_vm::{model::Model, Halt, Vm};
+use std::sync::{atomic::AtomicU64, Arc};
+
+fn programs(text: &str) -> Vec<String> {
+    text.split("==== ").skip(1).map(|program| program.split_once('\n').expect("a line of its own").1.to_owned()).collect()
+}
+
+fn files(program: &str) -> Vec<(&str, &str)> {
+    program.split("//// ").skip(1).map(|file| file.split_once('\n').expect("a name")).collect()
+}
+
+/// As `as_chrome`, for programs of several files.
+fn modules_as_chrome(list: &'static str, programs: Vec<String>) {
+    if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
+        std::fs::write(format!("{dir}/{list}.json"), serde_json::to_string(&programs).expect("json")).expect("the corpus directory");
+        return;
+    }
+    let cases = recorded(list);
+    assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
+    let bad = on_script_thread(move || {
+        let mut bad = Vec::new();
+        for (source, (hash, want)) in programs.iter().zip(cases) {
+            assert_eq!(fnv64(source), hash, "changed since it was recorded; run tools/sg/oracle/record.py {list}\n{source}");
+            for stress in [0, 1] {
+                let got = SgEngine::with_stress(stress).try_run_modules(&files(source));
+                if got.as_ref() != Ok(&want) {
+                    bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
+                }
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}
+
+#[test]
+fn modules_answer_as_chrome_does() {
+    modules_as_chrome("MODULES", programs(include_str!("modules.txt")));
+}
+
+#[test]
+fn modules_made_at_random_answer_as_chrome_does() {
+    modules_as_chrome("MODULES_GENERATED", programs(include_str!("modules_generated.txt")));
+}
+
+/// More imports, exports and variables than registers, and than one byte counts.
+#[test]
+fn a_module_with_many_names() {
+    let each = |f: fn(usize) -> String| (0..700).map(f).collect::<String>();
+    let main = each(|i| format!("import {{x{i}, set{i} as s{i}}} from './a.js'; "))
+        + &each(|i| format!("let y{i} = x{i}; s{i}(x{i} + 1); if (x{i} !== y{i} + 1) print('wrong', {i}); "))
+        + "print(x0, x699, y699, (() => x300 + y300)());";
+    let other = each(|i| format!("export let x{i} = {i}; export function set{i}(v) {{ x{i} = v; }} "));
+    let got = on_script_thread(move || SgEngine::with_stress(0).try_run_modules(&[("m.js", &main), ("a.js", &other)]));
+    assert_eq!(got.as_deref(), Ok("1 700 699 601\n# ok\n"));
+}
+
+/// What must stop, for what it lacks, instead of answering.
+#[test]
+fn what_modules_lack_stops_the_program() {
+    let cases = [
+        ("//// m.js\nimport {a, run} from './a.js'; run(); print(a);\n//// a.js\nexport let a = 1; export function run() { eval('a = 2'); }", "direct eval"),
+        ("//// m.js\nimport {a} from './a.js'; print(a);\n//// a.js\nexport let a = 1; eval('a = 2');", "direct eval"),
+        ("//// m.js\nimport * as a from './a.js'; print(a.x);\n//// a.js\nexport let x = 1;", "import * as"),
+        ("//// m.js\nimport {a} from './a.js'; print(a.x);\n//// a.js\nexport * as a from './a.js'; export let x = 1;", "a module namespace object"),
+        ("//// m.js\nimport a from './a.js' with {type: 'json'}; print(a);\n//// a.js\n1", "import attributes"),
+        ("//// m.js\nexport default async function () {}", "async function"),
+        ("//// m.js\nexport default function* () {}", "generator"),
+    ];
+    on_script_thread(move || {
+        for (program, why) in cases {
+            for stress in [0, 1] {
+                assert_eq!(SgEngine::with_stress(stress).try_run_modules(&files(program)), Err(why.to_owned()), "{program}");
+            }
+        }
+        for program in ["//// m.js\nimport.meta.resolve('./a.js');", "//// m.js\nawait 1;", "//// m.js\nimport('./m.js');"] {
+            let got = SgEngine::with_stress(0).try_run_modules(&files(program));
+            assert!(got.is_err(), "{program}: {got:?}");
+        }
+    });
+}
+
+/// A module that was stopped has not run, and nothing may take it for one that has: not a second evaluation, and not
+/// a module that needs it.
+#[test]
+fn a_module_stopped_by_the_interrupt_word_stays_stopped() {
+    on_script_thread(|| {
+        let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
+        assert!(sg_builtins::install(&vm).is_ok());
+        let add = |vm: &Vm<Model>, source: &str| vm.add_module(sg_bytecode::compile_module(source, 1 << 20).expect("compiles"), "").expect("verifies");
+        let long = add(&vm, "import './b.js'; export let n = 0; globalThis.runs = (globalThis.runs || 0) + 1; for (;;) n++;");
+        let cycle = add(&vm, "import './a.js'; globalThis.b = 1;");
+        let user = add(&vm, "import {n} from './a.js'; globalThis.user = n;");
+        vm.set_module(long, 0, cycle);
+        vm.set_module(cycle, 0, long);
+        vm.set_module(user, 0, long);
+        assert_eq!(vm.link(user), Ok(()));
+        let word = Arc::new(AtomicU64::new(7));
+        vm.set_interrupt(word.clone(), 7);
+        assert_eq!(vm.evaluate(user), Err(Halt::Interrupted));
+        word.store(0, std::sync::atomic::Ordering::Relaxed);
+        for module in [user, long, cycle] {
+            assert_eq!(vm.evaluate(module), Err(Halt::Interrupted));
+        }
+        let check = vm.load(&sg_bytecode::compile("print(runs, b, typeof user);", 1 << 20).expect("compiles")).expect("verifies");
+        assert!(vm.run(check).is_ok());
+        assert_eq!(vm.output(), ["1 1 undefined"]);
+    });
+}

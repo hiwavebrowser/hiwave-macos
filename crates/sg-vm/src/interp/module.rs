@@ -1,0 +1,210 @@
+//! Modules. The host finds them, gives them here and says which one each request is; it calls [`Vm::link`] when it has
+//! all a module needs, and then [`Vm::evaluate`].
+mod graph;
+
+use super::*;
+pub use graph::ModuleId;
+use graph::{Binding, Fault, Graph, Step};
+use sg_bytecode::{Module, Name};
+
+/// How the evaluation of a module ended that did not finish.
+#[derive(Clone, Copy)]
+enum Ended {
+    /// With an exception, which is kept with this module.
+    Threw(ModuleId),
+    Stopped(Halt),
+}
+
+struct Made {
+    /// The number of its `setup`.
+    setup: u32,
+    url: Rc<str>,
+}
+
+pub(super) struct Modules {
+    graph: Graph<Ended>,
+    made: Vec<Made>,
+    /// An evaluation is under way.
+    running: bool,
+}
+
+impl Modules {
+    pub(super) fn new() -> Self {
+        Modules { graph: Graph::new(), made: Vec::new(), running: false }
+    }
+}
+
+/// What [`intrinsic::MODULES`] keeps of each module: its `setup`, which stands for the environment of its imports, its
+/// code, which stands for that of its own bindings, and the exception its evaluation ended with.
+#[derive(Clone, Copy)]
+enum Kept {
+    Setup,
+    Code,
+    Error,
+}
+
+impl Kept {
+    const ALL: [Kept; 3] = [Kept::Setup, Kept::Code, Kept::Error];
+
+    fn of(self, module: ModuleId) -> Key {
+        Key::Index(module.0 * 3 + self as u32)
+    }
+}
+
+impl<S: Store> Vm<S> {
+    /// A new module, which nothing has linked. Two with the same code and `url` are two modules. `Err(None)` is out of
+    /// memory.
+    pub fn add_module(&self, code: Rc<Module>, url: &str) -> Result<ModuleId, Option<VerifyError>> {
+        let setup = self.load(&code.setup)?;
+        let id = self.modules.borrow_mut().graph.add(code).filter(|id| id.0 < u32::MAX / 4).ok_or(None)?;
+        self.modules.borrow_mut().made.push(Made { setup, url: url.into() });
+        let cx = Scope::open(self);
+        let room = || {
+            if !cx.is_object(cx.at(intrinsic::MODULES)) {
+                self.store.registers()[intrinsic::MODULES].set(cx.peek(cx.array()?));
+            }
+            Kept::ALL.iter().try_for_each(|kept| cx.define(cx.at(intrinsic::MODULES), kept.of(id), cx.undefined(), Attrs::DATA))
+        };
+        room().map_err(|_| None)?;
+        Ok(id)
+    }
+
+    /// The specifiers of the modules it needs. Request `n` is the `n`th of them.
+    pub fn module_requests(&self, module: ModuleId) -> Vec<Name> {
+        self.modules.borrow().graph.code(module).requests.clone()
+    }
+
+    /// Says which module request `n` of `module` is. Not after it has been linked.
+    pub fn set_module(&self, module: ModuleId, n: usize, target: ModuleId) {
+        self.modules.borrow_mut().graph.set_target(module, n, target);
+    }
+
+    fn kept(&self, module: ModuleId, kept: Kept) -> Result<S::V, Halt> {
+        let all = self.store.registers()[intrinsic::MODULES].get();
+        self.store.own(all, kept.of(module)).map(|own| own.value).ok_or(Halt::Unsupported("a module that was not kept"))
+    }
+
+    /// Connects the imports of `root` and of all it needs. What cannot be connected is a `SyntaxError`, and then none of
+    /// these modules is linked. No code of theirs has run.
+    pub fn link(&self, root: ModuleId) -> Result<(), Halt> {
+        let linked = self.modules.borrow_mut().graph.link(root);
+        let linked = match linked {
+            Ok(linked) => linked,
+            Err(Fault::NotGiven(_)) => return Err(Halt::Unsupported("a module the host has not given")),
+            Err(fault) => {
+                let text = fault.message().and_then(|text| String::from_utf16(&text).ok());
+                return Err(text.map_or(Halt::Unsupported("a message with half a character"), |text| self.error(ErrorKind::Syntax, &text)));
+            }
+        };
+        if linked.iter().any(|l| l.imports.iter().any(|b| matches!(b, Binding::Namespace(_)))) {
+            return Err(Halt::Unsupported("a module namespace object"));
+        }
+        self.enter_native();
+        let cx = Scope::open(self);
+        for l in &linked {
+            self.make(&cx.child(), l.module)?;
+        }
+        // Every environment is there now, so in a cycle too each import finds the one it is in.
+        for l in &linked {
+            let imports = self.kept(l.module, Kept::Setup)?;
+            for (i, binding) in l.imports.iter().enumerate() {
+                let Binding::Slot { module, slot, fixed } = *binding else { continue };
+                let at = i as u16 * Module::IMPORT_SLOTS;
+                self.store.env_set(imports, 0, at + 1, self.kept(module, Kept::Code)?);
+                self.store.env_set(imports, 0, at + 2, S::V::int32(i32::from(slot) * 2 + i32::from(fixed)));
+            }
+        }
+        self.modules.borrow_mut().graph.linked(&linked);
+        Ok(())
+    }
+
+    /// Makes a module's two environments and its code.
+    fn make(&self, cx: &Scope<'_, S>, module: ModuleId) -> Result<(), Halt> {
+        let (number, slots) = {
+            let modules = self.modules.borrow();
+            (modules.made[module.0 as usize].setup, modules.graph.code(module).slots())
+        };
+        let nothing = cx.root(S::V::undefined())?;
+        let env = cx.root(self.store.new_env(cx.cell(nothing)?, slots).map_err(Failure::halt)?)?;
+        self.store.env_set(cx.peek(env), 0, slots - 1, S::V::int32(module.0 as i32));
+        let proto = &self.store.registers()[intrinsic::FUNCTION_PROTO];
+        let setup = cx.root(self.store.new_function(number, cx.cell(env)?, None, proto).map_err(Failure::halt)?)?;
+        let code = cx.call(setup, nothing, &[])?;
+        for (kept, value) in [(Kept::Setup, setup), (Kept::Code, code)] {
+            cx.define(cx.at(intrinsic::MODULES), kept.of(module), value, Attrs::DATA)?;
+        }
+        Ok(())
+    }
+
+    /// Runs what has not run yet of `root` and of all it needs, dependencies first. A module that failed fails again the
+    /// same way without running: with the same exception, or stopped as it was.
+    pub fn evaluate(&self, root: ModuleId) -> Result<(), Halt> {
+        let mut walk = {
+            let mut modules = self.modules.borrow_mut();
+            if modules.running {
+                return Err(Halt::Unsupported("evaluating a module while another is evaluated"));
+            }
+            if !modules.graph.is_linked(root) {
+                return Err(Halt::Unsupported("evaluating a module that is not linked"));
+            }
+            modules.running = true;
+            modules.graph.walk(root)
+        };
+        self.enter_native();
+        let end = loop {
+            // Nothing is borrowed while a module's code runs.
+            let step = self.modules.borrow_mut().graph.next(&mut walk);
+            match step {
+                Step::Run(module) => {
+                    let end = self.run_module(module);
+                    self.modules.borrow_mut().graph.ran(&mut walk, end);
+                }
+                Step::End(end) => break end,
+            }
+        };
+        self.modules.borrow_mut().running = false;
+        end.map_err(|ended| match ended {
+            Ended::Stopped(halt) => halt,
+            Ended::Threw(module) => match self.kept(module, Kept::Error) {
+                Ok(error) => {
+                    self.store.set_pending(error);
+                    Halt::Throw
+                }
+                Err(halt) => halt,
+            },
+        })
+    }
+
+    fn run_module(&self, module: ModuleId) -> Result<(), Ended> {
+        let cx = Scope::open(self);
+        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(Ended::Stopped)?;
+        match cx.call(code, cx.undefined(), &[]) {
+            Ok(_) => Ok(()),
+            Err(Halt::Throw) => {
+                let kept = cx.caught().and_then(|error| cx.define(cx.at(intrinsic::MODULES), Kept::Error.of(module), error, Attrs::DATA));
+                Err(kept.map_or_else(Ended::Stopped, |()| Ended::Threw(module)))
+            }
+            Err(halt) => Err(Ended::Stopped(halt)),
+        }
+    }
+
+    /// `import.meta`, whose slot is `slot` of the environment `depth` outwards from `env`: made when it is first read, and
+    /// the same object ever after.
+    #[cold]
+    pub(super) fn import_meta(&self, env: &Cell<S::V>, depth: u8, slot: u16) -> Result<S::V, Halt> {
+        let made = self.store.env_get(env.get(), depth, slot);
+        if made.kind() != Kind::Hole {
+            return Ok(made);
+        }
+        let number = self.store.env_get(env.get(), depth, slot + 1).as_int32();
+        let url = number.and_then(|n| self.modules.borrow().made.get(n as usize).map(|made| made.url.clone()));
+        let Some(url) = url else { return Err(Halt::Unsupported("import.meta outside a module")) };
+        let cx = Scope::open(self);
+        let meta = cx.object_with(cx.null(), Class::Ordinary, 0)?;
+        // The host's function is not there yet: a program that reads it stops.
+        cx.define_accessor(meta, cx.key("resolve")?, cx.at(intrinsic::NOT_BUILT), cx.undefined(), Attrs::ENUMERABLE.with(Attrs::CONFIGURABLE))?;
+        cx.define(meta, cx.key("url")?, cx.string(&url)?, Attrs::DATA)?;
+        self.store.env_set(env.get(), depth, slot, cx.peek(meta));
+        Ok(cx.peek(meta))
+    }
+}

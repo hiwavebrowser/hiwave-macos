@@ -16,6 +16,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod module;
+pub use module::ModuleId;
+
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
 /// Frames in one run of the loop before a call is a `RangeError`.
@@ -201,6 +204,7 @@ pub struct Vm<S: Store> {
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
     pub(crate) around: Around,
+    modules: RefCell<module::Modules>,
 }
 
 impl<S: Store> Vm<S> {
@@ -224,6 +228,7 @@ impl<S: Store> Vm<S> {
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
             around: Around::default(),
+            modules: RefCell::new(module::Modules::new()),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -378,12 +383,17 @@ impl<S: Store> Vm<S> {
         registers[base].set(S::V::undefined());
         registers[base + 1].set(registers[intrinsic::GLOBAL].get());
         self.store.set_top(base + 2);
-        if self.stack.get() == 0 {
-            self.stack.set(stack_address());
-        }
+        self.enter_native();
         let result = self.execute(self.loaded(main), None, base, 0, false);
         self.store.set_top(base);
         result
+    }
+
+    /// Notes where the thread's stack is when the first code runs.
+    fn enter_native(&self) {
+        if self.stack.get() == 0 {
+            self.stack.set(stack_address());
+        }
     }
 
     /// As `run`, counting every instruction from now on.
@@ -823,6 +833,7 @@ impl<S: Store> Vm<S> {
                     store.set_slot(get!(a), 0, get!(env));
                 }
             }
+            Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
             Op::CheckObject { a } => {
                 let v = get!(a);
                 if v.is_nullish() {
@@ -1244,6 +1255,21 @@ impl<S: Store> Vm<S> {
                     Op::CopyEnv { d, a } => set!(d, ok!(store.copy_env(&r[usize::from(a)]))),
                     Op::LoadEnv { d, env, depth, slot } => set!(d, store.env_get(get!(env), depth, slot)),
                     Op::StoreEnv { env, depth, slot, a } => store.env_set(get!(env), depth, slot, get!(a)),
+                    Op::LoadImport { d, env, depth, slot, name } => {
+                        let mut v = store.env_get(get!(env), depth, slot);
+                        if v.kind() == Kind::Hole {
+                            let place = store.env_get(get!(env), depth, slot + 2).as_int32().unwrap_or(0);
+                            v = store.env_get(store.env_get(get!(env), depth, slot + 1), 0, (place >> 1) as u16);
+                            if v.kind() == Kind::Hole {
+                                break 'op self.error_named(ErrorKind::Reference, &at, name, "is not initialized");
+                            }
+                            // Nothing assigns this binding after its declaration, which has run: it keeps the value.
+                            if place & 1 == 1 {
+                                store.env_set(get!(env), depth, slot, v);
+                            }
+                        }
+                        set!(d, v);
+                    }
 
                     Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
                         let v = store.global_get(at.consts[usize::from(name)].global);
@@ -1267,7 +1293,7 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                 }
                 continue 'run;

@@ -1,0 +1,188 @@
+==== sg-case 7e1b07a48de99654
+the default 1 2 f1 2 text text true
+# ok
+==== sg-case 1793c0ccc50b9aba
+default,default,default,named,Named,default,own,h
+1 2 3 function function 5
+# ok
+==== sg-case 2411f0e9ad44f06f
+1 1
+1 5
+before
+after
+# ok
+==== sg-case 6baff477676298f2
+0 0 0,0,one
+1 1 1,1,one
+31 31 31,0,two
+1
+35
+# ok
+==== sg-case 6dc301f7411a9bb2
+3 0 c 2 6 2 object 2 y 3
+5 -1 c 7 7 3 object 2 y 3
+7 -2 c 8 12 4 object 2 y 3
+# ok
+==== sg-case f3db813b3a67f1c3
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+1
+TypeError: Assignment to constant variable.
+1 1
+# ok
+==== sg-case 76eb8f3ee1872f5c
+ReferenceError: Cannot access 'x' before initialization
+ReferenceError: Cannot access 'y' before initialization
+ReferenceError: Cannot access 'C' before initialization
+ReferenceError: Cannot access 'd' before initialization
+undefined
+undefined
+ReferenceError: Cannot access 'x' before initialization
+TypeError: Assignment to constant variable.
+ReferenceError: Cannot access 'x' before initialization
+TypeError: Assignment to constant variable.
+b
+m
+# ok
+==== sg-case 7197fe4d876dfaa2
+b b a
+a 1
+m b a
+# ok
+==== sg-case 1c2c11f5209fa78a
+Cannot access 'b' before initialization
+Cannot access 'later' before initialization
+m bc abcc
+# ok
+==== sg-case 0e87e35537e21445
+c
+a
+d
+b
+m
+# ok
+==== sg-case 55c06fefa13b178e
+a runs
+first A
+second A
+# ok
+==== sg-case 8a8c68f1cfcf0b6b
+m my mmy aayaay undefined undefined 1
+# ok
+==== sg-case 59c081844e5a039a
+undefined undefined undefined undefined
+ReferenceError: nothing is not defined
+TypeError
+1
+true
+# ok
+==== sg-case f760768e1295c2ff
+1 function
+2
+2
+# ok
+==== sg-case 07371dd9bfb451e3
+x q r not by a star 1 2
+# ok
+==== sg-case e88a4468c33fe586
+seen 0 0
+1 1
+2 2
+# ok
+==== sg-case 15d01a381bb0512f
+one
+# ok
+==== sg-case 79b0ef32c1221882
+# throw SyntaxError: The requested module './a.js' contains conflicting star exports for name 'x'
+==== sg-case f7a6832feae7fa7b
+c
+y
+# ok
+==== sg-case df111bb07d66a882
+b
+own
+# ok
+==== sg-case 6fdfe56ca7b7b762
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'x'
+==== sg-case 6da7bc9dfe6755fa
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'default'
+==== sg-case 0b178b1018ae68da
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'x'
+==== sg-case 071b9e5cefef6636
+# throw SyntaxError: Detected cycle while resolving name 'x' in './b.js'
+==== sg-case 1b3d024113afb08b
+x y
+# ok
+==== sg-case 768aba0daeae4888
+Cannot access 'b' before initialization
+1 1 true
+2 2
+Cannot access 'self' before initialization
+7
+# ok
+==== sg-case eca314c300de2172
+a
+# throw RangeError: from a
+==== sg-case a39371bdd8fc3cd1
+a
+# throw Uncaught
+==== sg-case cab08653156a2603
+1
+# throw TypeError: Cannot read properties of null (reading 'x')
+==== sg-case 8938a0a4432a92ec
+block 10
+111 10 10
+innerk
+20
+# ok
+==== sg-case 970e7363b7fcc943
+ab|2 ab 3 abab ab 2 string abab NaN abab true true
+# ok
+==== sg-case b6d61f071673d3f7
+undefined true undefined 1 true
+# ok
+==== sg-case 896df450d17d0204
+https://modules.test/m.js https://modules.test/a.js true false object null
+5 undefined
+# ok
+==== sg-case f121e78cc16126c9
+inner
+5 0,2,6
+17
+17
+# ok
+==== sg-case aa1456a8720c46e8
+1 B 2,3 4 0
+# ok
+==== sg-case b81747ffbde3ca5e
+Cannot access 'w' before initialization
+Cannot access 'w' before initialization
+1
+undefined 1
+# ok
+==== sg-case 86561025a267d17f
+Cannot access 'b' before initialization
+f
+1
+# ok
+==== sg-case eb28b24ae9aaa7b8
+1 2 3 4 5 5
+# ok
+==== sg-case f7ab65b7cee180b3
+true 1
+# ok
+==== sg-case 24578c3312157323
+# ok
+==== sg-case 00ef734cfd69824b
+a
+b
+# ok
+==== sg-case 187c95a6200e66c3
+a
+# throw ReferenceError: Cannot access 'late' before initialization

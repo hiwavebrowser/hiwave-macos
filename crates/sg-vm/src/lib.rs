@@ -18,6 +18,6 @@ mod text_add;
 
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
 pub use host::{Host, Side, Zone};
-pub use interp::{intrinsic, Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};
+pub use interp::{intrinsic, Counts, Halt, Hint, ModuleId, NativeFn, Seen, Vm, FUEL};
 pub use scope::{Args, Local, Property, Scope};
 pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};

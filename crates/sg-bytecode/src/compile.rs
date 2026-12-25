@@ -30,11 +30,14 @@ use boa_ast::statement::{Block, ForLoop, LabelledItem, Switch, Try};
 use boa_ast::{Declaration, Expression, Spanned, Statement, StatementList, StatementListItem};
 use boa_interner::{Interner, Sym};
 use boa_parser::{Parser, Source};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod iteration;
+mod module;
 use iteration::Bind;
+pub use module::compile_module;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
@@ -66,22 +69,12 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let (mut script, _) = parser
         .parse_script_unanalyzed(&mut interner)
         .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
-    // No identifier can be spelt this way, so these names are free for bindings of the compiler's own.
-    let own = Own {
-        new_target: interner.get_or_intern("%new.target"),
-        fields: interner.get_or_intern("%fields"),
-        keys: interner.get_or_intern("%keys"),
-        this: interner.get_or_intern("%this"),
-        class: interner.get_or_intern("%class"),
-        home: interner.get_or_intern("%home"),
-        methods: interner.get_or_intern("%methods"),
-    };
+    let unit = Unit::new(&mut interner);
     let global = Scope::new_global();
     let lexical = Scope::new(global.clone(), script.strict());
     let strict = script.strict();
     let vars = if strict { &lexical } else { &global };
-    script.analyze_scope_eval(strict, vars, &lexical, &[], &interner).map_err(syntax)?;
-    let unit = Unit { interner: &interner, own };
+    script.analyze_scope_eval(strict, vars, &lexical, &[], unit.interner).map_err(syntax)?;
     let mut chain = Vec::new();
     unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
         f.enter(&[&lexical], |f, s| {
@@ -159,6 +152,8 @@ enum Kind {
     SelfName,
     /// A class's private name (`#x`), by its description: kept apart from the variables, which it cannot clash with.
     Private,
+    /// A module's import: another module's variable, or its `import.meta`.
+    Import,
 }
 
 #[derive(Clone, Copy)]
@@ -240,6 +235,8 @@ struct Own {
     home: Sym,
     /// In a class: an array of its private methods and accessors, made once, which each new object is given.
     methods: Sym,
+    /// In a module: `import.meta`. It is no binding a scope declares, so [`Own::has`] does not know it.
+    meta: Sym,
 }
 
 impl Own {
@@ -271,6 +268,8 @@ struct Context {
 struct Unit<'a> {
     interner: &'a Interner,
     own: Own,
+    /// In a module: the names of its bindings that something assigns to after their declaration.
+    assigned: RefCell<HashSet<Sym>>,
 }
 
 /// A class declaration or expression.
@@ -334,6 +333,8 @@ struct Body<'a, 'b> {
     derived: bool,
     /// Set for the function or class compiled next: [`Flags::number_key`].
     number_key: bool,
+    /// The code of a module: the bindings of the function around it are its own.
+    module: bool,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -355,6 +356,21 @@ impl From<AsmError> for CompileError {
 }
 
 impl<'a> Unit<'a> {
+    fn new(interner: &'a mut Interner) -> Self {
+        // No identifier can be spelt this way, so these names are free for bindings of the compiler's own.
+        let own = Own {
+            new_target: interner.get_or_intern("%new.target"),
+            fields: interner.get_or_intern("%fields"),
+            keys: interner.get_or_intern("%keys"),
+            this: interner.get_or_intern("%this"),
+            class: interner.get_or_intern("%class"),
+            home: interner.get_or_intern("%home"),
+            methods: interner.get_or_intern("%methods"),
+            meta: interner.get_or_intern("%meta"),
+        };
+        Unit { interner, own, assigned: RefCell::default() }
+    }
+
     fn function(
         &'a self, chain: &mut Vec<ScopeRec>, name: String, flags: Flags, params: u8, length: u32,
         body: impl for<'b> Fn(&mut Body<'a, 'b>) -> R,
@@ -366,7 +382,7 @@ impl<'a> Unit<'a> {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
                 jumped_over: false, uses_this: false, fields_first: false,
-                ctx: Context::default(), derived: false, number_key: false,
+                ctx: Context::default(), derived: false, number_key: false, module: false,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
@@ -509,8 +525,6 @@ impl<'a> Body<'a, '_> {
 
     /// Opens a scope. `analysed` are the parser's scopes for it: a name is captured if the first that has it says so.
     fn enter(&mut self, analysed: &[&Scope], declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
-        let mut decls = Vec::new();
-        declare(self, &mut decls);
         let (interner, own) = (self.unit.interner, self.unit.own);
         // The parser's scopes say which names a function inside uses. They know nothing of the compiler's own
         // bindings, which are kept in the environment in case a function inside reads them.
@@ -520,6 +534,13 @@ impl<'a> Body<'a, '_> {
                 analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
             }
         };
+        self.enter_with(&captured, declare)
+    }
+
+    /// As [`Body::enter`], where `captured` says which names a function inside uses.
+    fn enter_with(&mut self, captured: &dyn Fn(Sym) -> bool, declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
+        let mut decls = Vec::new();
+        declare(self, &mut decls);
         let mut names: HashMap<Sym, Bound> = HashMap::new();
         let mut slots = 0u16;
         let mut start: Vec<(&Decl, bool)> = Vec::new();
@@ -639,11 +660,14 @@ impl<'a> Body<'a, '_> {
 
     /// Whether an access to this binding here can find it uninitialised.
     fn may_be_hole(&mut self, i: usize, name: Sym, b: Bound) -> R<bool> {
+        let s = &self.chain[i];
+        if s.function != self.depth && !matches!(b.place, Place::Slot(_)) {
+            return unsupported("another function's register");
+        }
         if !matches!(b.kind, Kind::Let | Kind::Const) {
             return Ok(false);
         }
-        let s = &self.chain[i];
-        if s.function == self.depth && b.ready {
+        if (s.function == self.depth || self.module && s.function + 1 == self.depth) && b.ready {
             return Ok(false);
         }
         if !matches!(b.place, Place::Slot(_)) && self.try_.holes.insert((s.id, name)) {
@@ -664,6 +688,9 @@ impl<'a> Body<'a, '_> {
             }
             return Ok(d);
         };
+        if let (Kind::Import, Place::Slot(slot)) = (b.kind, b.place) {
+            return self.load_import(i, slot, name, d);
+        }
         let check = self.may_be_hole(i, name, b)?;
         // A hole is checked before it can reach a variable.
         let r = match b.place {
@@ -713,6 +740,10 @@ impl<'a> Body<'a, '_> {
             self.asm.emit(if self.flags.strict { Op::StoreGlobalStrict { name, a, fb } } else { Op::StoreGlobal { name, a, fb } });
             return Ok(());
         };
+        // In a module that is where its own bindings are, after the imports.
+        if i == 1 {
+            self.unit.assigned.borrow_mut().insert(name);
+        }
         if self.may_be_hole(i, name, b)? {
             let r = self.temp()?;
             self.get(i, b.place, r)?;
@@ -722,7 +753,7 @@ impl<'a> Body<'a, '_> {
         }
         match b.kind {
             Kind::SelfName if !self.flags.strict => return Ok(()),
-            Kind::SelfName | Kind::Const => {
+            Kind::SelfName | Kind::Const | Kind::Import => {
                 let name = self.name(name)?;
                 self.asm.emit(Op::ThrowConst { name });
                 return Ok(());
@@ -742,8 +773,13 @@ impl<'a> Body<'a, '_> {
     /// Runs `name`'s declaration: stores `a` without a check, and code from here on may skip its own.
     fn initialise(&mut self, name: Sym, a: u8) -> R {
         let Some((i, b)) = self.find(name) else { return self.write(name, a) };
-        let env = self.chain[i].env;
-        self.put(env, b.place, a);
+        if self.chain[i].function == self.depth {
+            self.put(self.chain[i].env, b.place, a);
+        } else {
+            let Place::Slot(slot) = b.place else { return unsupported("another function's register") };
+            let (env, depth) = self.reach(i)?;
+            self.asm.emit(Op::StoreEnv { env, depth, slot, a });
+        }
         self.ready(name);
         Ok(())
     }
@@ -1593,23 +1629,33 @@ impl<'a> Body<'a, '_> {
     // ---- statements ----
 
     fn statements(&mut self, list: &StatementList) -> R {
-        list.statements().iter().try_for_each(|item| match item {
+        list.statements().iter().try_for_each(|item| self.item(item))
+    }
+
+    fn item(&mut self, item: &StatementListItem) -> R {
+        match item {
             StatementListItem::Statement(s) => self.statement(s),
-            StatementListItem::Declaration(d) => match &**d {
-                // Created on entry to the function or block.
-                Declaration::FunctionDeclaration(_) => Ok(()),
-                Declaration::Lexical(d) => self.lexical(d),
-                Declaration::ClassDeclaration(c) => {
-                    let t = self.temp()?;
-                    self.class(&ClassParts::from(&**c), None, t)?;
-                    self.initialise(c.name().sym(), t)?;
-                    self.free(t);
-                    Ok(())
-                }
-                Declaration::GeneratorDeclaration(_) => unsupported("generator"),
-                _ => unsupported("async function"),
-            },
-        })
+            StatementListItem::Declaration(d) => self.declaration(d),
+        }
+    }
+
+    fn declaration(&mut self, d: &Declaration) -> R {
+        match d {
+            // Created on entry to the function or block.
+            Declaration::FunctionDeclaration(_) => Ok(()),
+            Declaration::Lexical(d) => self.lexical(d),
+            Declaration::ClassDeclaration(c) => self.class_declaration(c),
+            Declaration::GeneratorDeclaration(_) => unsupported("generator"),
+            _ => unsupported("async function"),
+        }
+    }
+
+    fn class_declaration(&mut self, c: &ClassDeclaration) -> R {
+        let t = self.temp()?;
+        self.class(&ClassParts::from(c), None, t)?;
+        self.initialise(c.name().sym(), t)?;
+        self.free(t);
+        Ok(())
     }
 
     fn lexical(&mut self, d: &LexicalDeclaration) -> R {
@@ -2066,6 +2112,7 @@ impl<'a> Body<'a, '_> {
                 let Some((i, b)) = self.find(self.unit.own.new_target) else { return unsupported("new.target") };
                 self.get(i, b.place, d)?;
             }
+            Expression::ImportMeta(_) => self.import_meta(d)?,
             Expression::GeneratorExpression(_) | Expression::Yield(_) => return unsupported("generator"),
             _ => return unsupported("expression"),
         }

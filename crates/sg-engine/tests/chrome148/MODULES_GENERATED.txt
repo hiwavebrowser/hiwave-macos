@@ -1,0 +1,835 @@
+==== sg-case 6e9e88be8c3dbc17
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'y'
+==== sg-case 777e41be658b0450
+run ./m.js
+# ok
+==== sg-case 03d81c7b30a97891
+run ./m.js
+# ok
+==== sg-case b617bbadc95752e2
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'y'
+==== sg-case dd893e02c3bc269b
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case 56e307aff2746d15
+run ./m.js
+# ok
+==== sg-case 76fc98e1c910abd4
+run ./a.js
+Cannot access 'v' before initialization
+Cannot access 'u' before initialization
+run ./m.js
+# ok
+==== sg-case e8109a1314ff3b98
+run ./m.js
+Cannot access 'v' before initialization
+# ok
+==== sg-case 9aa1b0beb138d86f
+run ./m.js
+# ok
+==== sg-case c064dcc410c749c3
+run ./b.js
+run ./c.js
+Cannot access 'w' before initialization
+run ./m.js
+w ./c.jsy
+v ./c.jsy
+# ok
+==== sg-case 15a2a3a8aa3dea5a
+run ./m.js
+# ok
+==== sg-case 24923c4da430852e
+run ./m.js
+# ok
+==== sg-case 5c9aca990358c29b
+run ./b.js
+run ./m.js
+s ./b.jsz
+Cannot access 't' before initialization
+# ok
+==== sg-case 5ec1f66d77acab79
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'y'
+==== sg-case 88ca26ca4e3c39d4
+run ./m.js
+# ok
+==== sg-case 9c50d9c1b0b49970
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 5aec3b041ddc265e
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 02a68c3f1ee13e38
+run ./m.js
+# ok
+==== sg-case d083cec46d3f494a
+run ./a.js
+run ./b.js
+run ./m.js
+u ./a.jsy
+Cannot access 't' before initialization
+# ok
+==== sg-case a306c31c9d746b49
+run ./m.js
+# ok
+==== sg-case 9adbd5fca4b489f7
+run ./a.js
+Cannot access 'u' before initialization
+run ./m.js
+# ok
+==== sg-case f4c71178e38d2fb3
+run ./m.js
+# ok
+==== sg-case aa2a75835dc6748b
+run ./m.js
+# ok
+==== sg-case 42d2829dfcc47b89
+run ./m.js
+# ok
+==== sg-case 59f970a5f71433c7
+run ./m.js
+# ok
+==== sg-case e537902f03eb6792
+run ./m.js
+# throw E: ./m.js
+==== sg-case 4c48067768bc9cdb
+run ./a.js
+run ./b.js
+u ./a.jsdefault
+run ./c.js
+p ./b.jsy
+run ./m.js
+r ./a.jsx
+# ok
+==== sg-case f6fbd00d72f97e9d
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'default'
+==== sg-case ffe5251c5145c962
+run ./m.js
+# ok
+==== sg-case f924659905a11a94
+run ./b.js
+run ./a.js
+q ./b.jsy
+run ./m.js
+# ok
+==== sg-case 49d7bc9acced0543
+run ./m.js
+# ok
+==== sg-case a30aceaa53428851
+run ./m.js
+# ok
+==== sg-case d62086f97262f5ad
+run ./b.js
+run ./a.js
+Cannot access 'u' before initialization
+run ./d.js
+Cannot access 't' before initialization
+run ./m.js
+# ok
+==== sg-case e528bcb6c9e1ace1
+run ./m.js
+# ok
+==== sg-case a14c5d4fb8cab608
+run ./d.js
+run ./c.js
+run ./m.js
+q ./c.jsx
+# ok
+==== sg-case 0672f5b4583a11c4
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case 0a4f5cda9aeb7ea1
+run ./m.js
+# ok
+==== sg-case efb74313b3c3b166
+run ./m.js
+# ok
+==== sg-case 5ec612f103787f1d
+run ./a.js
+run ./m.js
+# ok
+==== sg-case baea3eac2d9d4d05
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case eed4ac59be648325
+run ./m.js
+# ok
+==== sg-case d08672a3ca57a0ed
+run ./m.js
+# ok
+==== sg-case d5ebe320219e8e04
+run ./c.js
+run ./m.js
+# ok
+==== sg-case 6a120f44085da3c1
+run ./d.js
+run ./c.js
+r ./d.jsx
+run ./m.js
+s ./c.jsz
+# ok
+==== sg-case 2372b4bfb43f267a
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'default'
+==== sg-case f7d4122dac48f061
+run ./a.js
+Cannot access 'p' before initialization
+run ./m.js
+# ok
+==== sg-case d379c4c517d05cd9
+run ./a.js
+Cannot access 'v' before initialization
+run ./m.js
+# ok
+==== sg-case 06e1d66ac48c90a3
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'z'
+==== sg-case 9bfdb44e8783566c
+run ./a.js
+run ./b.js
+Cannot access 't' before initialization
+s ./a.jsz
+run ./m.js
+# throw E: ./m.js
+==== sg-case 41346b52be05eaf0
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'x'
+==== sg-case f893e8dea7a32cbb
+run ./m.js
+# ok
+==== sg-case 5e5c2c388c57d554
+run ./m.js
+# ok
+==== sg-case 7bf67f00d7a2681f
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'y'
+==== sg-case b7c4dcd5ab6198e1
+run ./m.js
+# ok
+==== sg-case 7dbbc46e3e0166e2
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'z'
+==== sg-case af03ddf79c65fc42
+run ./m.js
+# ok
+==== sg-case 66af1358abcb54b7
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'y'
+==== sg-case ebc7f35cd99af964
+# throw SyntaxError: Detected cycle while resolving name 'default' in './m.js'
+==== sg-case d7fd101200d42257
+run ./a.js
+run ./m.js
+# ok
+==== sg-case b26e175af3ad5e9c
+run ./m.js
+# ok
+==== sg-case bbf2d4159f89acef
+run ./m.js
+# ok
+==== sg-case 842ce85418aeabde
+run ./m.js
+# ok
+==== sg-case 6adc0036d6c2c480
+run ./m.js
+# ok
+==== sg-case c8e39ae37acee1ec
+run ./m.js
+# ok
+==== sg-case 34b828329a824e37
+run ./m.js
+# ok
+==== sg-case b502b537e314aca7
+run ./m.js
+# ok
+==== sg-case 02345c6d1ef82631
+run ./m.js
+# ok
+==== sg-case b7e00f42513d91df
+run ./m.js
+# ok
+==== sg-case bb874aa5f499d6b8
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 9fa0ba06c1410ce7
+run ./m.js
+# ok
+==== sg-case 14451c37a88882eb
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'x'
+==== sg-case 3b1cc91d88882b54
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'x'
+==== sg-case 9581a5c746a86158
+run ./m.js
+# throw E: ./m.js
+==== sg-case dee11b5bd2b6c899
+run ./b.js
+run ./m.js
+# ok
+==== sg-case c46ce668e029706a
+run ./m.js
+# ok
+==== sg-case a2e61ccfce141bc5
+run ./m.js
+# ok
+==== sg-case 9dec22e716521452
+run ./a.js
+# throw E: ./a.js
+==== sg-case fca2ec737aa1e280
+run ./c.js
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 159f165c1eeac5e9
+run ./a.js
+run ./m.js
+Cannot access 'p' before initialization
+Cannot access 'u' before initialization
+# ok
+==== sg-case c00737f03b49783f
+run ./m.js
+# ok
+==== sg-case 4ff2deb53afcc33c
+run ./m.js
+# ok
+==== sg-case fe908cfec8575bbd
+run ./c.js
+Cannot access 's' before initialization
+Cannot access 't' before initialization
+# throw E: ./c.js
+==== sg-case cf22021044efd3f2
+run ./m.js
+# ok
+==== sg-case d08c873bb3a3104e
+run ./b.js
+run ./c.js
+run ./m.js
+Cannot access 'q' before initialization
+# ok
+==== sg-case 05591f3fbfd8fb6d
+run ./m.js
+# ok
+==== sg-case b86f86e529a3d929
+run ./m.js
+# throw E: ./m.js
+==== sg-case c8f2ae207816c269
+run ./c.js
+run ./m.js
+# ok
+==== sg-case b5d967a5e482d664
+run ./m.js
+# ok
+==== sg-case 2ad2e6ffb2ab9318
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 3ddecc0b16b53a78
+run ./b.js
+Cannot access 'q' before initialization
+run ./m.js
+# ok
+==== sg-case 603eaf84dcc64ebc
+run ./c.js
+run ./b.js
+p ./c.jsy
+run ./m.js
+Cannot access 'q' before initialization
+# ok
+==== sg-case 0081c3c10d6434e5
+run ./m.js
+# ok
+==== sg-case 5eb4ae0c06b0c465
+run ./m.js
+# ok
+==== sg-case 198d6c3a577bfac9
+run ./a.js
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 8eab2ee0e4c0fc89
+run ./a.js
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 94d32ab614aa0d8f
+run ./m.js
+Cannot access 's' before initialization
+# ok
+==== sg-case 0260f716bf679f48
+run ./c.js
+run ./b.js
+p ./c.jsdefault
+run ./m.js
+Cannot access 't' before initialization
+# ok
+==== sg-case c597aca1de5d4305
+run ./m.js
+# ok
+==== sg-case 515a751d9f726be1
+run ./m.js
+# ok
+==== sg-case fef8ff0aa38e2d55
+run ./m.js
+# ok
+==== sg-case e6de354ed6658e74
+run ./m.js
+# ok
+==== sg-case 5a5cab7bcdb3d569
+run ./m.js
+# ok
+==== sg-case 00b2c89e6bcc112e
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'x'
+==== sg-case f6b457590debd718
+run ./m.js
+# throw E: ./m.js
+==== sg-case ba3d87f66386a0f2
+run ./m.js
+# ok
+==== sg-case a99dcd08e7ce5f72
+run ./m.js
+# ok
+==== sg-case 41d4c1ff1a199508
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 5559f2d5a80a5f95
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'y'
+==== sg-case e33cc39b3556610b
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'default'
+==== sg-case 332530a45fd1efec
+run ./m.js
+# throw E: ./m.js
+==== sg-case 0d9d8f13de3fd081
+run ./m.js
+# ok
+==== sg-case 970f27f82ef26f11
+run ./m.js
+# ok
+==== sg-case d2c0432e4a962230
+run ./b.js
+run ./a.js
+run ./c.js
+run ./m.js
+# ok
+==== sg-case 6aacc8389b93d453
+run ./b.js
+run ./a.js
+q ./b.jsz
+run ./m.js
+t ./b.jsz
+w ./b.jsz
+# ok
+==== sg-case 238e6f8d2862d58f
+run ./a.js
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 46729bb6f6b32dc1
+run ./m.js
+# ok
+==== sg-case d785d7f3b0df85b3
+run ./m.js
+# ok
+==== sg-case 56d8d67a69317d79
+run ./m.js
+# ok
+==== sg-case 0a89cc522559d4c7
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'z'
+==== sg-case a1680f81d0e89a52
+run ./a.js
+run ./b.js
+Cannot access 'v' before initialization
+u ./a.jsy
+run ./m.js
+# ok
+==== sg-case 9f7ae9a213a02306
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'z'
+==== sg-case 2be3457124aa2661
+run ./m.js
+# ok
+==== sg-case 982ba552832dd0ab
+run ./m.js
+# ok
+==== sg-case 7e28a703a027e4ae
+run ./a.js
+run ./m.js
+v ./a.jsx
+s ./a.jsdefault
+# ok
+==== sg-case 4f017564c12b41d6
+run ./m.js
+# ok
+==== sg-case e37a4d2ba6a19f71
+run ./m.js
+# ok
+==== sg-case 8d379ff836283677
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'x'
+==== sg-case 79764e38b45cd7d2
+run ./m.js
+# ok
+==== sg-case 08257f1a3c49b1b5
+run ./a.js
+run ./m.js
+# ok
+==== sg-case d3a78e916de4a79a
+run ./m.js
+# ok
+==== sg-case a1a20e86b8927fdd
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'y'
+==== sg-case a813f8e3e60135a5
+run ./m.js
+# ok
+==== sg-case aa7181af231eedd1
+run ./b.js
+run ./a.js
+t ./b.jsx
+Cannot access 's' before initialization
+# throw E: ./a.js
+==== sg-case 1f7030ade41cf025
+run ./m.js
+# ok
+==== sg-case cb1ea42a2fb7c77a
+run ./a.js
+Cannot access 'u' before initialization
+run ./m.js
+Cannot access 'p' before initialization
+# ok
+==== sg-case 53ba27d905841c27
+run ./m.js
+# ok
+==== sg-case 934e3295236b8a1c
+run ./m.js
+# throw E: ./m.js
+==== sg-case 929827241abbd6ab
+run ./m.js
+Cannot access 'u' before initialization
+# ok
+==== sg-case 664a234e77047d7a
+run ./c.js
+run ./d.js
+run ./m.js
+# ok
+==== sg-case d24fc2533986b671
+run ./m.js
+# ok
+==== sg-case b332a03a15c4d1ea
+run ./m.js
+# ok
+==== sg-case 75ba96fa1cdf3da1
+run ./b.js
+run ./a.js
+run ./m.js
+t ./a.jsdefault
+Cannot access 'w' before initialization
+# ok
+==== sg-case 09a395042d5ade46
+run ./a.js
+# throw E: ./a.js
+==== sg-case 916d1de41b1b8751
+run ./a.js
+Cannot access 'p' before initialization
+run ./m.js
+Cannot access 't' before initialization
+# ok
+==== sg-case 80437bf18f53be1d
+run ./m.js
+# ok
+==== sg-case 2e7febbb9ef2a973
+run ./m.js
+# throw E: ./m.js
+==== sg-case c40f1a5a8d6f6642
+# throw SyntaxError: Detected cycle while resolving name 'z' in './m.js'
+==== sg-case 99f510c31abcaa6b
+run ./m.js
+# ok
+==== sg-case 4a35d7046a9ab6b4
+run ./m.js
+# ok
+==== sg-case b271d339daa568a8
+run ./m.js
+# ok
+==== sg-case f0a2533ef08401f1
+run ./a.js
+run ./m.js
+# throw E: ./m.js
+==== sg-case 488be0f3ac015f01
+run ./m.js
+# ok
+==== sg-case 34adcb98b58fd2cc
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'z'
+==== sg-case 89a41d1c73300453
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'default'
+==== sg-case ef02ed0354caa764
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case b3e161a45ede3e13
+run ./c.js
+run ./m.js
+# ok
+==== sg-case 1456112aa351e35a
+run ./a.js
+run ./m.js
+# throw E: ./m.js
+==== sg-case 3df9c70e37c07469
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'y'
+==== sg-case 7be2514cf80ff548
+run ./m.js
+# throw E: ./m.js
+==== sg-case 429a8505ae386e04
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 47f3243900ab679f
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'default'
+==== sg-case 648a99084837c8be
+run ./m.js
+# ok
+==== sg-case c0a3344bb14caa8d
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'x'
+==== sg-case 2e9bfb712902d51b
+# throw SyntaxError: Detected cycle while resolving name 'z' in './m.js'
+==== sg-case b2fd939c65f25b14
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'x'
+==== sg-case cc8d59e6a62c5ad0
+run ./m.js
+# throw E: ./m.js
+==== sg-case c07d6bf3b130da9d
+run ./a.js
+run ./m.js
+# ok
+==== sg-case ddd39242f2c720b9
+# throw SyntaxError: Detected cycle while resolving name 'default' in './m.js'
+==== sg-case cac9113004847e26
+run ./m.js
+# ok
+==== sg-case 2a2f3954b971bfeb
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'y'
+==== sg-case 70a7fdf65303b1de
+run ./m.js
+# ok
+==== sg-case 11ed8535034a0f34
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'z'
+==== sg-case cf4fdd0257064b91
+run ./m.js
+# ok
+==== sg-case 26d48204d154f09c
+run ./m.js
+# throw E: ./m.js
+==== sg-case 2f1f6b2ac8685265
+run ./b.js
+run ./a.js
+run ./c.js
+run ./m.js
+w ./b.jsz
+# ok
+==== sg-case 243be47ff87fb944
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'x'
+==== sg-case 47c3844d255e8c13
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'default'
+==== sg-case a50e5dafd3573467
+run ./m.js
+# ok
+==== sg-case edb434e8b1798a9f
+run ./m.js
+# ok
+==== sg-case ad04a57fe8e8ac9b
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'z'
+==== sg-case b172b8c80c62f88c
+run ./b.js
+run ./c.js
+run ./m.js
+# ok
+==== sg-case 8f42af06bf56add0
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case 10f3847bc527da27
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'y'
+==== sg-case cda028021e046c66
+run ./m.js
+# ok
+==== sg-case ea82d41e9ca95174
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'x'
+==== sg-case 0391d940aaa126d5
+run ./a.js
+# throw E: ./a.js
+==== sg-case 10c2ca151ccdfc77
+run ./m.js
+# ok
+==== sg-case 1e69900c65a9977e
+run ./a.js
+run ./d.js
+r ./a.jsz
+run ./m.js
+# ok
+==== sg-case 9055bb9677f5c995
+run ./m.js
+# ok
+==== sg-case 7edc293cf1f2f636
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'x'
+==== sg-case 340daa1dc92288d4
+run ./a.js
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 74a1462c117aa9ae
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'y'
+==== sg-case 182c37489a8f8448
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'z'
+==== sg-case afdedbf19d7174c7
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'default'
+==== sg-case d44fd858efbadb47
+run ./m.js
+# ok
+==== sg-case 5e9b0796c91a33b1
+run ./a.js
+# throw E: ./a.js
+==== sg-case ade65bb470c4a53f
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case 9140c3141b5d7add
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'x'
+==== sg-case 1214129b70d118b4
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'y'
+==== sg-case 09412f0038fd65ce
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case 8591064762124825
+run ./a.js
+run ./m.js
+# ok
+==== sg-case ff192a28e9b39c8d
+run ./m.js
+# ok
+==== sg-case e46dea78dea10ec6
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'x'
+==== sg-case c34be98ee0ac80d0
+run ./m.js
+# ok
+==== sg-case 525b2725ef6b540c
+run ./a.js
+run ./m.js
+# ok
+==== sg-case f9fe046c15e88247
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case ce80400483e47dff
+run ./m.js
+# ok
+==== sg-case 8b8d1854db84abcc
+# throw SyntaxError: The requested module './d.js' does not provide an export named 'y'
+==== sg-case 17aefa62e7d6197f
+run ./m.js
+Cannot access 'q' before initialization
+# ok
+==== sg-case f4d43070ab51b717
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'default'
+==== sg-case e023385539f39f60
+run ./m.js
+# ok
+==== sg-case 0ee1388372d40670
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case 82e277fadd5a8f73
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'x'
+==== sg-case 8b8fa4d53bea30c8
+run ./a.js
+Cannot access 'r' before initialization
+run ./m.js
+# throw E: ./m.js
+==== sg-case 7e3ceed11e4df209
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 8b16b6808ff7d6f4
+run ./m.js
+# ok
+==== sg-case 922e720f654c2e50
+run ./a.js
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 114721fdb0dd7af7
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'z'
+==== sg-case 8198651893d3c922
+# throw SyntaxError: Detected cycle while resolving name 'x' in './m.js'
+==== sg-case 8c5e9fc6525c41f2
+run ./m.js
+# ok
+==== sg-case 5a2cd637df5e2e05
+run ./m.js
+# ok
+==== sg-case 9f7bf71fd8675228
+run ./a.js
+# throw E: ./a.js
+==== sg-case 6a74c7870631063a
+run ./m.js
+# ok
+==== sg-case 3bce8c7400916ffd
+run ./m.js
+# ok
+==== sg-case 0cb55e1f4672b5ed
+run ./a.js
+run ./c.js
+run ./m.js
+v ./c.jsdefault
+# ok
+==== sg-case 011da7a4a10e0ef4
+run ./m.js
+# ok
+==== sg-case dcfeef7a60137b37
+run ./m.js
+# ok
+==== sg-case 5d5765b27320c77e
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'z'
+==== sg-case 12a781272c343d95
+run ./b.js
+# throw E: ./b.js
+==== sg-case 3a4d4b64004669ac
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'z'
+==== sg-case 66140b31d9d0df72
+run ./m.js
+# ok
+==== sg-case a3b09b3d4bfd8784
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'y'
+==== sg-case ecae40fde6493e8d
+run ./b.js
+run ./m.js
+w ./b.jsy
+t ./b.jsx
+# ok
+==== sg-case 9837b53a82858ef7
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'y'
+==== sg-case bb388f9a3ed404eb
+run ./m.js
+# ok
+==== sg-case 233bbd6d25f155da
+run ./a.js
+Cannot access 't' before initialization
+run ./m.js
+r ./a.jsz
+Cannot access 's' before initialization
+# ok
+==== sg-case 6d32852f90640e51
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'y'
+==== sg-case a4471a92649b6517
+run ./m.js
+# ok
+==== sg-case df7b4d80268d418c
+run ./m.js
+# ok
+==== sg-case 258017b5c1a04dbe
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'x'
+==== sg-case 4c9f4af595711d23
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'default'
+==== sg-case 9be102b802c95249
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'z'
+==== sg-case 9dbe2c0280d65784
+run ./m.js
+Cannot access 's' before initialization
+Cannot access 'v' before initialization
+# ok
+==== sg-case c4c2e7203977cd7b
+# throw SyntaxError: The requested module './m.js' does not provide an export named 'default'
+==== sg-case c37f48d863d75818
+run ./a.js
+run ./m.js
+p ./a.jsx
+# ok
+==== sg-case 62e20ccebc4cd85a
+run ./m.js
+# ok
+==== sg-case 35275fa59f97bded
+# throw SyntaxError: The requested module './d.js' does not provide an export named 'default'
+==== sg-case 1ca5816ec8c18441
+# throw SyntaxError: The requested module './c.js' does not provide an export named 'default'
+==== sg-case 18e08bdafefa4fbd
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'y'
+==== sg-case 937350c94b87a6f1
+run ./m.js
+# ok
