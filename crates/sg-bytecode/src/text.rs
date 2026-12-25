@@ -6,10 +6,12 @@
 //!   1: Return r4
 //! k0: "text"
 //! k1: 1.5
+//! t0: k0/k0 -/k2
 //! handler 0..1 -> 1 r4
 //! ```
 //! Jumps are written as the instruction they reach (`@12`). Nested functions are named by index and not written.
-use crate::func::{Const, Function, Handler};
+//! A tagged template (`t0`) is its parts: the constant of the string, or `-`, and that of how it was written.
+use crate::func::{Const, Function, Handler, Part};
 use crate::op::{Imm, Op, Operand};
 use std::fmt::{self, Write as _};
 
@@ -39,6 +41,7 @@ pub(crate) fn write(f: &Function, out: &mut fmt::Formatter<'_>) -> fmt::Result {
                 Operand::Imm(v) => write!(line, "{}", v.name()),
                 Operand::K(k) | Operand::Name(k) => write!(line, "k{k}"),
                 Operand::Fun(k) => write!(line, "f{k}"),
+                Operand::Tpl(t) => write!(line, "t{t}"),
                 Operand::Slot(n) => write!(line, "{n}"),
                 Operand::Far(n) => write!(line, "far{n}"),
                 Operand::Fb(n) => write!(line, "fb{n}"),
@@ -62,6 +65,16 @@ pub(crate) fn write(f: &Function, out: &mut fmt::Formatter<'_>) -> fmt::Result {
                 writeln!(out, "\"")?;
             }
         }
+    }
+    for (i, t) in f.templates.iter().enumerate() {
+        write!(out, "t{i}:")?;
+        for part in t {
+            match part.cooked {
+                Some(k) => write!(out, " k{k}/k{}", part.raw)?,
+                None => write!(out, " -/k{}", part.raw)?,
+            }
+        }
+        writeln!(out)?;
     }
     for h in &f.handlers {
         writeln!(out, "handler {}..{} -> {} r{}", h.start, h.end, h.target, h.value)?;
@@ -133,6 +146,13 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
         });
         return Some(());
     }
+    if let Some(t) = head.strip_prefix('t') {
+        if t.parse() != Ok(f.templates.len()) {
+            return None;
+        }
+        f.templates.push(rest.split_whitespace().map(parse_part).collect::<Option<_>>()?);
+        return Some(());
+    }
     let pc = f.code.len();
     if head.parse() != Ok(pc) {
         return None;
@@ -145,6 +165,12 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
     }
     f.code.push(op);
     Some(())
+}
+
+fn parse_part(s: &str) -> Option<Part> {
+    let constant = |s: &str| -> Option<u16> { s.strip_prefix('k')?.parse().ok() };
+    let (cooked, raw) = s.split_once('/')?;
+    Some(Part { cooked: if cooked == "-" { None } else { Some(constant(cooked)?) }, raw: constant(raw)? })
 }
 
 fn parse_operand(role: &str, s: &str, pc: usize) -> Option<Operand> {
@@ -163,6 +189,7 @@ fn parse_operand(role: &str, s: &str, pc: usize) -> Option<Operand> {
         "K" => Operand::K(num(s, "k")?),
         "Name" => Operand::Name(num(s, "k")?),
         "Fun" => Operand::Fun(num(s, "f")?),
+        "Tpl" => Operand::Tpl(num(s, "t")?),
         "Slot" => Operand::Slot(num(s, "")?),
         "Far" => Operand::Far(num(s, "far")?),
         "Fb" => Operand::Fb(num(s, "fb")?),

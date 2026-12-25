@@ -57,6 +57,8 @@ pub mod intrinsic {
     pub const ARRAY_VALUES: usize = 21;
     /// For the built-in library: its own objects that are not reachable from a global.
     pub const LIBRARY: usize = 22;
+    /// An array of the arrays that tagged templates give their functions, once there is one.
+    pub const TEMPLATES: usize = 63;
     /// Where the first frame starts.
     pub const FLOOR: usize = 64;
 }
@@ -95,6 +97,8 @@ pub(crate) struct Loaded {
     nested: Vec<u32>,
     consts: Vec<Loadable>,
     feedback: Vec<Cell<u8>>,
+    /// Where in [`intrinsic::TEMPLATES`] each tagged template's array is, once it has been made.
+    templates: Vec<Cell<Option<u32>>>,
     /// The function's name, interned.
     pub(crate) name: u32,
 }
@@ -338,8 +342,9 @@ impl<S: Store> Vm<S> {
         }
         let name = self.store.intern(&utf16(&f.name))?;
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
+        let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g)).collect::<Result<Vec<_>, _>>()?;
-        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, name })
+        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name })
     }
 
     #[inline(always)]
@@ -674,6 +679,7 @@ impl<S: Store> Vm<S> {
             }
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
+            Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
             Op::NewArray { d } => set!(d, ok!(store.new_object(&registers[intrinsic::ARRAY_PROTO], Class::Array, 0))),
             Op::GetProp { d, o, name, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;
@@ -1246,7 +1252,7 @@ impl<S: Store> Vm<S> {
                     }
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
-                    | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
+                    | Op::NewArray { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }

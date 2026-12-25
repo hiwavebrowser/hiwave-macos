@@ -11,6 +11,14 @@ pub enum Const {
     Str(Rc<[u16]>),
 }
 
+/// One string of a tagged template: the constants that hold it as the language reads it, `None` when it has an escape
+/// the language does not know, and as it was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub cooked: Option<u16>,
+    pub raw: u16,
+}
+
 /// A protected range. When something throws at `start <= pc < end`, the exception goes to register `value` and
 /// control to `target`. Two ranges are apart, or one is inside the other and comes first in the list; `verify`
 /// refuses anything else.
@@ -79,6 +87,8 @@ pub struct Function {
     pub code: Vec<Op>,
     pub consts: Vec<Const>,
     pub functions: Vec<Rc<Function>>,
+    /// The strings of each tagged template in the function ([`Op::LoadTemplate`]).
+    pub templates: Vec<Box<[Part]>>,
     pub handlers: Vec<Handler>,
     pub positions: Vec<Position>,
 }
