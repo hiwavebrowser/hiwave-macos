@@ -29,7 +29,7 @@ var n = new Intl.NumberFormat('en', o), r = []; for (var j = 0; j < 6; j++) { va
 
 /// What is taken for a number: texts keep all their digits.
 const NUMBER_FORMAT_VALUES: &[&str] = &[
-    "var n = new Intl.NumberFormat('en', {maximumFractionDigits: 40}), m = new Intl.NumberFormat('en', {maximumSignificantDigits: 3}); ['', '  ', '12', '  12.50  ', '-0', '-0.0', '+5', '1e3', '1E+3', '1e-2', '.5', '5.', '.', '0b101', '0o17', '0xff', '0x1e5', '-0xff', 'Infinity', '-Infinity', '+Infinity', 'infinity', '1_000', '1,000', '00012', '12abc', '1e', '\\n7\\t', '\\ufeff5\\u2003', '5\\u0000', '1n', '9007199254740993', '123456789012345678901234567890', '0.1234567890123456789012345', '123.456e2', '123456e-3', '1e-0', '--5', '+-5', '0e5', '0e99999999999999999999'].forEach((x) => t(() => x + ' ' + n.format(x) + ' ' + m.format(x)));",
+    "var n = new Intl.NumberFormat('en', {maximumFractionDigits: 40}), m = new Intl.NumberFormat('en', {maximumSignificantDigits: 3}); ['', '  ', '12', '  12.50  ', '-0', '-0.0', '+5', '1e3', '1E+3', '1e-2', '.5', '5.', '.', '0b101', '0o17', '0xff', '0x1e5', '-0xff', 'Infinity', '-Infinity', '+Infinity', 'infinity', '1_000', '1,000', '00012', '12abc', '1e', '\\n7\\t', '\\ufeff5\\u2003', '5\\u0000', '1n', '9007199254740993', '123456789012345678901234567890', '0.1234567890123456789012345', '123.456e2', '123456e-3', '1e-0', '--5', '+-5', '0e5', '0E-1000'].forEach((x) => t(() => x + ' ' + n.format(x) + ' ' + m.format(x)));",
     "var n = new Intl.NumberFormat('en', {maximumFractionDigits: 40}), m = new Intl.NumberFormat('en', {maximumSignificantDigits: 3}); ['1e400', '-1e400', '1e5000', '1e99999999999999999999', '1.7976931348623158e308', '1.79769313486231580000001e308', '1.7976931348623159e308', '1e-400', '-1e-400', '2e-324', '1' + '0'.repeat(308), '1' + '0'.repeat(309), '0'.repeat(400) + '7', '0.' + '0'.repeat(330) + '1'].forEach((x) => t(() => n.format(x) + ' ' + m.format(x)));",
     "var n = new Intl.NumberFormat('en'); [null, undefined, true, [], [5], {}, new Date(5), {valueOf() { return 10n; }}, {valueOf() { return '77.77777'; }}, {[Symbol.toPrimitive](h) { return h; }}, 12345678901234567890n, -5n, 0n, 1n << 200n, 5e-324, 1.7976931348623157e308, 1000000000000000.3, 0.1 + 0.2].forEach((v) => t(() => n.format(v))); print(n.format()); t(() => n.format(Symbol())); t(() => n.format({valueOf() { throw new RangeError('mine'); }})); t(() => n.formatToParts(Symbol()));",
 ];
@@ -62,6 +62,8 @@ const MUST_STOP: &[&str] = &[
     "print(typeof Intl.NumberFormat.supportedLocalesOf);",
     "print(typeof Intl.NumberFormat.prototype.formatRange);",
     "print(new Intl.NumberFormat().format(5));",
+    "print(new Intl.NumberFormat('en').format('0e99999999999999999999'));",
+    "print(new Intl.NumberFormat('en').format('1e-5000'));",
     "print((5).toLocaleString('de'));",
     "print((5).toLocaleString('en-GB'));",
     "print((5).toLocaleString(['de', 'en']));",
