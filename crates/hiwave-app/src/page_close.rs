@@ -58,8 +58,10 @@ pub(crate) fn turn(
     state: &Arc<Mutex<AppState>>,
 ) -> Option<String> {
     let tab = TabId(tab?);
+    // Taken first: the events it harvests may bring the tab a new history entry.
+    let asked = view.take_close_request();
     let rights = view.set_close_rights(views.borrow().opened_by_page(tab));
-    if !view.take_close_request() {
+    if !asked {
         return None;
     }
     match answer(state, tab, rights) {
