@@ -1,0 +1,130 @@
+==== sg-case 42c233cc653f6e15
+[1, undefined, 3]
+[]
+['a', undefined, 'c']
+[10, 21, 32]
+[0, 1, 4]
+[1, 2]
+[[0, 1], [1, 2]]
+# ok
+==== sg-case 54b5c141f772167b
+TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: number 5 is not a function
+[]
+[]
+[]
+[]
+[undefined, undefined]
+[]
+[]
+[undefined, undefined]
+[]
+# ok
+==== sg-case 61c3afe3eb047a5b
+0 TypeError: number 5 is not a function
+0 TypeError: number 5 is not a function
+1 TypeError: object null is not a function
+1 TypeError: object null is not a function
+2 TypeError: string "x" is not a function
+2 TypeError: string "x" is not a function
+3 TypeError: object is not a function
+3 TypeError: object is not a function
+4 TypeError: object is not a function
+4 TypeError: object is not a function
+5 TypeError: symbol is not a function
+5 TypeError: symbol is not a function
+6 TypeError: boolean true is not a function
+6 TypeError: boolean true is not a function
+7 TypeError: number 0 is not a function
+7 TypeError: number 0 is not a function
+8 TypeError: number 1.5 is not a function
+8 TypeError: number 1.5 is not a function
+[1]
+TypeError: number 5 is not a function
+# ok
+==== sg-case 26375c347b5e7ba3
+0 TypeError: %Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function
+1 TypeError: %Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function
+2 TypeError: %Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function
+3 TypeError: %Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function
+4 ['a', undefined]
+5 ['a', undefined]
+returns 0 TypeError: Result of the Symbol.iterator method is not an object
+returns 1 TypeError: Result of the Symbol.iterator method is not an object
+returns 2 TypeError: Result of the Symbol.iterator method is not an object
+returns 3 TypeError: Result of the Symbol.iterator method is not an object
+returns 4 TypeError: undefined is not a function
+returns 5 TypeError: number 5 is not a function
+returns 6 TypeError: Iterator result 5 is not an object
+returns 7 TypeError: Iterator result null is not an object
+returns 8 TypeError: Iterator result abc is not an object
+returns 9 []
+# ok
+==== sg-case e54834bea357b0bc
+[0, 1, 2]
+next next next next
+Error: map failed
+next map 0 next map 1 return 0
+thrown 'first'
+next return 0
+thrown 'first'
+next return 0
+Error: made
+
+TypeError: Cannot define property 0, object is not extensible
+next return 0
+TypeError: Cannot redefine property: 1
+next next return 0
+# ok
+==== sg-case 578e8467e6f4a7af
+{0: 7, 1: 8, args: 0, first: undefined, length: 2}
+{0: 'x', 1: undefined, args: 1, first: 2, length: 2}
+true
+[1]
+[1]
+{0: 1, 1: 2, length: 2}
+[1, 2]
+[undefined, undefined, undefined, undefined, undefined]
+true 2 true
+true [4, 4, 4]
+# ok
+==== sg-case c643ede802bf77a9
+2
+get length new 1 get 0 map a0 get 1 map b1 set length=2 get length
+2
+new 0 set length=2 get length
+[2]
+get iterator get length valueOf map
+TypeError: number 5 is not a function
+
+# ok
+==== sg-case d34d53a422344f38
+[false, false]
+[true]
+['object']
+['number']
+[2]
+[1, 2, 3, 9]
+['a', undefined, 'changed']
+# ok
+==== sg-case 8515799afd460f65
+RangeError: Invalid array length
+RangeError: Invalid array length
+TypeError: Cannot assign to read only property 'length' of object '#<Object>'
+TypeError: Cannot define property 0, object is not extensible
+TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+Error: length 2
+TypeError: Cannot set property length of #<Object> which has only a getter
+TypeError: Cannot define property 0, object is not extensible
+TypeError: Cannot add property length, object is not extensible
+{0: 1, 1: 2, 2: 3, n: 3, length: 3}
+# ok
+==== sg-case 0f4428b2b75fc275
+[1, 2]
+3
+[7, 8, 9]
+[1, undefined, 2]
+0
+[5, 6] [6, 7]
+# ok

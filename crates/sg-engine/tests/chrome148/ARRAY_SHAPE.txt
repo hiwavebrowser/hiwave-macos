@@ -1,0 +1,126 @@
+==== sg-case fab2415c69729c4d
+length name prototype isArray from fromAsync of
+length constructor at concat copyWithin fill find findIndex findLast findLastIndex lastIndexOf pop push reverse shift unshift slice sort splice includes indexOf join keys entries values forEach filter flat flatMap map every some reduce reduceRight toReversed toSorted toSpliced with toLocaleString toString
+Symbol(Symbol.species) Symbol(Symbol.iterator) Symbol(Symbol.unscopables)
+# ok
+==== sg-case 6405592cb7b815aa
+at at 1 true false true false true length,name
+concat concat 1 true false true false true length,name
+copyWithin copyWithin 2 true false true false true length,name
+fill fill 1 true false true false true length,name
+find find 1 true false true false true length,name
+findIndex findIndex 1 true false true false true length,name
+findLast findLast 1 true false true false true length,name
+findLastIndex findLastIndex 1 true false true false true length,name
+lastIndexOf lastIndexOf 1 true false true false true length,name
+pop pop 0 true false true false true length,name
+push push 1 true false true false true length,name
+reverse reverse 0 true false true false true length,name
+shift shift 0 true false true false true length,name
+unshift unshift 1 true false true false true length,name
+slice slice 2 true false true false true length,name
+sort sort 1 true false true false true length,name
+splice splice 2 true false true false true length,name
+includes includes 1 true false true false true length,name
+indexOf indexOf 1 true false true false true length,name
+join join 1 true false true false true length,name
+keys keys 0 true false true false true length,name
+entries entries 0 true false true false true length,name
+values values 0 true false true false true length,name
+forEach forEach 1 true false true false true length,name
+filter filter 1 true false true false true length,name
+flat flat 0 true false true false true length,name
+flatMap flatMap 1 true false true false true length,name
+map map 1 true false true false true length,name
+every every 1 true false true false true length,name
+some some 1 true false true false true length,name
+reduce reduce 1 true false true false true length,name
+reduceRight reduceRight 1 true false true false true length,name
+toReversed toReversed 0 true false true false true length,name
+toSorted toSorted 1 true false true false true length,name
+toSpliced toSpliced 2 true false true false true length,name
+with with 2 true false true false true length,name
+toLocaleString toLocaleString 0 true false true false true length,name
+toString toString 0 true false true false true length,name
+# ok
+==== sg-case 41f8460b766fdf64
+isArray isArray 1 true false true false
+TypeError
+from from 1 true false true false
+TypeError
+of of 0 true false true false
+TypeError
+# ok
+==== sg-case 7c18d1ad10b66ca1
+at TypeError
+concat TypeError
+copyWithin TypeError
+fill TypeError
+find TypeError
+findIndex TypeError
+findLast TypeError
+findLastIndex TypeError
+lastIndexOf TypeError
+pop TypeError
+push TypeError
+reverse TypeError
+shift TypeError
+unshift TypeError
+slice TypeError
+sort TypeError
+splice TypeError
+includes TypeError
+indexOf TypeError
+join TypeError
+keys TypeError
+entries TypeError
+values TypeError
+forEach TypeError
+filter TypeError
+flat TypeError
+flatMap TypeError
+map TypeError
+every TypeError
+some TypeError
+reduce TypeError
+reduceRight TypeError
+toReversed TypeError
+toSorted TypeError
+toSpliced TypeError
+with TypeError
+toLocaleString TypeError
+toString TypeError
+# ok
+==== sg-case 5c7e5eae0f188a96
+function undefined false true get [Symbol.species] 0 5 true
+true
+true
+TypeError
+# ok
+==== sg-case 0de04d9c95190f21
+false false true null true true
+at true true true true
+copyWithin true true true true
+entries true true true true
+fill true true true true
+find true true true true
+findIndex true true true true
+findLast true true true true
+findLastIndex true true true true
+flat true true true true
+flatMap true true true true
+includes true true true true
+keys true true true true
+toReversed true true true true
+toSorted true true true true
+toSpliced true true true true
+values true true true true
+0 false false
+# ok
+==== sg-case 2d964b9fa5be68be
+false false true flat with from
+1 0
+false
+2
+true false
+# ok

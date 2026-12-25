@@ -1,0 +1,281 @@
+==== sg-case dd3ec7b57c3ea59c
+frozen push TypeError: Cannot add property 3, object is not extensible
+[3, 1, 2] 3
+frozen pop TypeError: Cannot delete property '2' of [object Array]
+[3, 1, 2] 3
+frozen shift TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[3, 1, 2] 3
+frozen unshift TypeError: Cannot add property 3, object is not extensible
+[3, 1, 2] 3
+frozen splice TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[3, 1, 2] 3
+frozen reverse TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[3, 1, 2] 3
+frozen sort TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[3, 1, 2] 3
+frozen fill TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[3, 1, 2] 3
+frozen copyWithin TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[3, 1, 2] 3
+sealed push TypeError: Cannot add property 3, object is not extensible
+[3, 1, 2] 3
+sealed pop TypeError: Cannot delete property '2' of [object Array]
+[3, 1, 2] 3
+sealed shift TypeError: Cannot delete property '2' of [object Array]
+[1, 2, 2] 3
+sealed unshift TypeError: Cannot add property 3, object is not extensible
+[3, 1, 2] 3
+sealed splice TypeError: Cannot delete property '2' of [object Array]
+[1, 2, 2] 3
+sealed reverse 'itself'
+[2, 1, 3] 3
+sealed sort 'itself'
+[1, 2, 3] 3
+sealed fill 'itself'
+[0, 0, 0] 3
+sealed copyWithin 'itself'
+[1, 2, 2] 3
+not extensible push TypeError: Cannot add property 3, object is not extensible
+[3, -, 2] 3
+not extensible pop 'other'
+[3, -] 2
+not extensible shift TypeError: Cannot add property 1, object is not extensible
+[-, -, 2] 3
+not extensible unshift TypeError: Cannot add property 3, object is not extensible
+[3, -, 2] 3
+not extensible splice TypeError: Cannot add property 1, object is not extensible
+[-, -, 2] 3
+not extensible reverse 'itself'
+[2, -, 3] 3
+not extensible sort TypeError: Cannot add property 1, object is not extensible
+[2, -, 2] 3
+not extensible fill TypeError: Cannot add property 1, object is not extensible
+[0, -, 2] 3
+not extensible copyWithin TypeError: Cannot add property 1, object is not extensible
+[-, -, 2] 3
+length push TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+[3, -, 2] 3
+length pop TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+[3, -, -] 3
+length shift TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+[-, 2, -] 3
+length unshift TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+[3, -, 2] 3
+length splice TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+[-, 2, -] 3
+length reverse 'itself'
+[2, -, 3] 3
+length sort 'itself'
+[2, 3, -] 3
+length fill 'itself'
+[0, 0, 0] 3
+length copyWithin 'itself'
+[-, 2, 2] 3
+# ok
+==== sg-case 90defed8143a92c2
+frozen object push TypeError: Cannot add property 3, object is not extensible
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object pop TypeError: Cannot delete property '2' of #<Object>
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object shift TypeError: Cannot assign to read only property '0' of object '#<Object>'
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object unshift TypeError: Cannot add property 3, object is not extensible
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object splice TypeError: Cannot assign to read only property '0' of object '#<Object>'
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object splice2 TypeError: Cannot add property 4, object is not extensible
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object reverse TypeError: Cannot assign to read only property '0' of object '#<Object>'
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object sort TypeError: Cannot assign to read only property '0' of object '#<Object>'
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object fill TypeError: Cannot assign to read only property '0' of object '#<Object>'
+{0: 3, 1: 1, 2: 2, length: 3} 3
+frozen object copyWithin TypeError: Cannot assign to read only property '0' of object '#<Object>'
+{0: 3, 1: 1, 2: 2, length: 3} 3
+sealed object push TypeError: Cannot add property 3, object is not extensible
+{0: 3, 1: 1, 2: 2, length: 3} 3
+sealed object pop TypeError: Cannot delete property '2' of #<Object>
+{0: 3, 1: 1, 2: 2, length: 3} 3
+sealed object shift TypeError: Cannot delete property '2' of #<Object>
+{0: 1, 1: 2, 2: 2, length: 3} 3
+sealed object unshift TypeError: Cannot add property 3, object is not extensible
+{0: 3, 1: 1, 2: 2, length: 3} 3
+sealed object splice TypeError: Cannot delete property '2' of #<Object>
+{0: 1, 1: 2, 2: 2, length: 3} 3
+sealed object splice2 TypeError: Cannot add property 4, object is not extensible
+{0: 3, 1: 1, 2: 2, length: 3} 3
+sealed object reverse 'itself'
+{0: 2, 1: 1, 2: 3, length: 3} 3
+sealed object sort 'itself'
+{0: 1, 1: 2, 2: 3, length: 3} 3
+sealed object fill 'itself'
+{0: 0, 1: 0, 2: 0, length: 3} 3
+sealed object copyWithin 'itself'
+{0: 1, 1: 2, 2: 2, length: 3} 3
+object push TypeError: Cannot add property 3, object is not extensible
+{0: 3, 2: 2, length: 3} 3
+object pop 'other'
+{0: 3, length: 2} 2
+object shift TypeError: Cannot add property 1, object is not extensible
+{2: 2, length: 3} 3
+object unshift TypeError: Cannot add property 3, object is not extensible
+{0: 3, 2: 2, length: 3} 3
+object splice TypeError: Cannot add property 1, object is not extensible
+{2: 2, length: 3} 3
+object splice2 TypeError: Cannot add property 4, object is not extensible
+{0: 3, 2: 2, length: 3} 3
+object reverse 'itself'
+{0: 2, 2: 3, length: 3} 3
+object sort TypeError: Cannot add property 1, object is not extensible
+{0: 2, 2: 2, length: 3} 3
+object fill TypeError: Cannot add property 1, object is not extensible
+{0: 0, 2: 2, length: 3} 3
+object copyWithin TypeError: Cannot add property 1, object is not extensible
+{2: 2, length: 3} 3
+no length push TypeError: Cannot add property length, object is not extensible
+{0: 1} undefined
+no length pop TypeError: Cannot add property length, object is not extensible
+{0: 1} undefined
+no length shift TypeError: Cannot add property length, object is not extensible
+{0: 1} undefined
+no length unshift TypeError: Cannot add property length, object is not extensible
+{0: 0} undefined
+no length splice TypeError: Cannot add property length, object is not extensible
+{0: 1} undefined
+no length splice2 TypeError: Cannot add property 1, object is not extensible
+{0: 'a'} undefined
+no length reverse 'itself'
+{0: 1} undefined
+no length sort 'itself'
+{0: 1} undefined
+no length fill 'itself'
+{0: 1} undefined
+no length copyWithin 'itself'
+{0: 1} undefined
+one fixed push 'other'
+[3, 'fixed', 2, 1] 4
+one fixed pop 'other'
+[3, 'fixed'] 2
+one fixed shift TypeError: Cannot assign to read only property '1' of object '[object Array]'
+['fixed', 'fixed', 2] 3
+one fixed unshift TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[3, 'fixed', 'fixed', 2] 4
+one fixed splice TypeError: Cannot assign to read only property '1' of object '[object Array]'
+['fixed', 'fixed', 2] 3
+one fixed splice2 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[3, 'fixed', 2, 'fixed', 2] 5
+one fixed reverse 'itself'
+[2, 'fixed', 3] 3
+one fixed sort TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[2, 'fixed', 2] 3
+one fixed fill TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[0, 'fixed', 2] 3
+one fixed copyWithin TypeError: Cannot assign to read only property '1' of object '[object Array]'
+['fixed', 'fixed', 2] 3
+one read-only push 'other'
+[3, 'fixed', 2, 1] 4
+one read-only pop 'other'
+[3, 'fixed'] 2
+one read-only shift TypeError: Cannot assign to read only property '1' of object '[object Array]'
+['fixed', 'fixed', 2] 3
+one read-only unshift TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[3, 'fixed', 'fixed', 2] 4
+one read-only splice TypeError: Cannot assign to read only property '1' of object '[object Array]'
+['fixed', 'fixed', 2] 3
+one read-only splice2 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[3, 'fixed', 2, 'fixed', 2] 5
+one read-only reverse 'itself'
+[2, 'fixed', 3] 3
+one read-only sort TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[2, 'fixed', 2] 3
+one read-only fill TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[0, 'fixed', 2] 3
+one read-only copyWithin TypeError: Cannot assign to read only property '1' of object '[object Array]'
+['fixed', 'fixed', 2] 3
+one kept push 'other'
+[3, 1, 2, 1] 4
+one kept pop TypeError: Cannot delete property '2' of [object Array]
+[3, 1, 2] 3
+one kept shift TypeError: Cannot delete property '2' of [object Array]
+[1, 2, 2] 3
+one kept unshift 'other'
+[0, 3, 1, 2] 4
+one kept splice TypeError: Cannot delete property '2' of [object Array]
+[1, 2, 2] 3
+one kept splice2 'other'
+[3, 'a', 'b', 1, 2] 5
+one kept reverse 'itself'
+[2, 1, 3] 3
+one kept sort 'itself'
+[1, 2, 3] 3
+one kept fill 'itself'
+[0, 0, 0] 3
+one kept copyWithin 'itself'
+[1, 2, 2] 3
+getter only push 'other'
+[3, 'g', 2, 1] 4
+getter only pop 'other'
+[3, 'g'] 2
+getter only shift TypeError: Cannot set property 1 of [object Array] which has only a getter
+['g', 'g', 2] 3
+getter only unshift TypeError: Cannot set property 1 of [object Array] which has only a getter
+[3, 'g', 'g', 2] 4
+getter only splice TypeError: Cannot set property 1 of [object Array] which has only a getter
+['g', 'g', 2] 3
+getter only splice2 TypeError: Cannot set property 1 of [object Array] which has only a getter
+[3, 'g', 2, 'g', 2] 5
+getter only reverse 'itself'
+[2, 'g', 3] 3
+getter only sort TypeError: Cannot set property 1 of [object Array] which has only a getter
+[2, 'g', 2] 3
+getter only fill TypeError: Cannot set property 1 of [object Array] which has only a getter
+[0, 'g', 2] 3
+getter only copyWithin TypeError: Cannot set property 1 of [object Array] which has only a getter
+['g', 'g', 2] 3
+# ok
+==== sg-case 604cd526884e834d
+0 push 'number'
+0 pop 'undefined'
+0 shift 'undefined'
+0 unshift 'number'
+0 splice 'object'
+0 reverse 'object'
+0 sort 'object'
+0 fill 'object'
+0 copyWithin 'object'
+1 push TypeError: Cannot assign to read only property 'length' of object '[object String]'
+1 pop TypeError: Cannot delete property '1' of [object String]
+1 shift TypeError: Cannot assign to read only property '0' of object '[object String]'
+1 unshift TypeError: Cannot assign to read only property '1' of object '[object String]'
+1 splice TypeError: Cannot assign to read only property '0' of object '[object String]'
+1 reverse TypeError: Cannot assign to read only property '0' of object '[object String]'
+1 sort TypeError: Cannot assign to read only property '0' of object '[object String]'
+1 fill TypeError: Cannot assign to read only property '0' of object '[object String]'
+1 copyWithin TypeError: Cannot assign to read only property '0' of object '[object String]'
+2 push 'number'
+2 pop 'undefined'
+2 shift 'undefined'
+2 unshift 'number'
+2 splice 'object'
+2 reverse 'object'
+2 sort 'object'
+2 fill 'object'
+2 copyWithin 'object'
+TypeError: Cannot assign to read only property 'length' of function 'function max() { [native code] }'
+TypeError: Cannot assign to read only property 'length' of function 'function max() { [native code] }'
+TypeError
+TypeError: Cannot set property length of #<Object> which has only a getter
+thrown 'set 1'
+TypeError: Cannot assign to read only property 'length' of object '#<Object>'
+TypeError: Cannot assign to read only property 'length' of object '#<Object>'
+TypeError: Cannot add property 0, object is not extensible
+TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+1
+1
+TypeError: Cannot assign to read only property '0' of object '[object Array]'
+1
+# ok
