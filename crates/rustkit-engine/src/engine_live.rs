@@ -177,6 +177,7 @@ impl Engine {
             &referrer,
             &inspector,
             &inserted,
+            &view.script_sizes,
             !script_js_exhausted(),
         );
         let poisoned = self.note_tail_pump(id, found);
@@ -829,7 +830,11 @@ impl Engine {
                 child.set_view_control(Some(control));
             }
             self.attach_editing(fid, &child);
+            let page = self.views.get(&id).map(|view| (view.inspector.clone(), Rc::new(view.script_sizes.for_frame(&view.inspector))));
             if let Some(frame) = self.views.get_mut(&fid) {
+                if let Some((_, sizes)) = &page {
+                    frame.doc.script_sizes = sizes.clone();
+                }
                 frame.framed = true;
                 frame.framed_in = Some(frame_site);
                 frame.canvases = Some(child.canvas_source());
@@ -882,6 +887,18 @@ impl Engine {
                 Ok(rustkit_js::JsValue::String(json)) => serde_json::from_str(&json).unwrap_or_default(),
                 _ => Vec::new(),
             };
+            // Their elements, in the same order, for the `error` of one that is too large.
+            let mut elements = Vec::new();
+            if let Some(document) = self.views.get(&fid).and_then(|v| v.document.clone()).filter(|_| !scripts.is_empty()) {
+                document.traverse(|node| {
+                    if node.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case("script")) {
+                        elements.push(node.id.raw());
+                    }
+                });
+            }
+            if elements.len() != scripts.len() {
+                elements.clear();
+            }
             // The frame's own import maps and integrity rules, before any of its modules.
             child.set_module_base(target.as_str());
             for (src, text, kind, _) in &scripts {
@@ -908,6 +925,7 @@ impl Engine {
                     continue;
                 }
                 let is_module = kind == "module";
+                let external = src.is_some();
                 let (source, name) = match src {
                     Some(src) => {
                         let Ok(url) = target.join(&src) else { continue };
@@ -937,6 +955,14 @@ impl Engine {
                         (text, name)
                     }
                 };
+                if let Some((inspector, sizes)) = &page {
+                    if sizes.admit(source.len(), &name, &child, inspector).is_err() {
+                        if let Some(&element) = elements.get(index).filter(|_| external) {
+                            let _ = child.fire_script_event(element, "error");
+                        }
+                        continue;
+                    }
+                }
                 if is_module {
                     modules.push((name, source));
                     continue;
@@ -1876,7 +1902,7 @@ impl Engine {
             //             only enqueues.
             // The open tail already ran its one script for this turn.
             if view.doc.load_tail.is_none() {
-                let inserted = view.doc.live_inserted.clone();
+                let (inserted, sizes) = (view.doc.live_inserted.clone(), view.doc.script_sizes.clone());
                 let execute = !script_js_exhausted();
                 let found = script_net::drive_inserted_scripts(
                     bindings,
@@ -1884,6 +1910,7 @@ impl Engine {
                     &referrer,
                     &inspector,
                     &inserted,
+                    &sizes,
                     tokio::time::Instant::now(),
                     execute,
                 )

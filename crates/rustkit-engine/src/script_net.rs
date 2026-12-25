@@ -1570,6 +1570,7 @@ pub(crate) fn drive_at_most_one(
     referrer: &crate::SubresourceReferrer,
     inspector: &Arc<Inspector>,
     scripts: &InsertedScripts,
+    sizes: &crate::script_sizes::ScriptSizes,
     execute: bool,
 ) -> Pump {
     let mut out = Pump::default();
@@ -1582,7 +1583,7 @@ pub(crate) fn drive_at_most_one(
         return out;
     }
     out.rounds += 1;
-    if run_inserted(bindings, inspector, scripts, &mut out) {
+    if run_inserted(bindings, inspector, scripts, sizes, &mut out) {
         scripts.abandon();
         return out;
     }
@@ -1614,6 +1615,7 @@ pub(crate) async fn drive_inserted_scripts(
     referrer: &crate::SubresourceReferrer,
     inspector: &Arc<Inspector>,
     scripts: &InsertedScripts,
+    sizes: &crate::script_sizes::ScriptSizes,
     deadline: tokio::time::Instant,
     execute: bool,
 ) -> Pump {
@@ -1636,7 +1638,7 @@ pub(crate) async fn drive_inserted_scripts(
         if scripts.has_ready() {
             ran += 1;
             out.rounds += 1;
-            if run_inserted(bindings, inspector, scripts, &mut out) {
+            if run_inserted(bindings, inspector, scripts, sizes, &mut out) {
                 scripts.abandon();
                 return out;
             }
@@ -2018,6 +2020,7 @@ fn run_inserted(
     bindings: &DomBindings,
     inspector: &Arc<Inspector>,
     scripts: &InsertedScripts,
+    sizes: &crate::script_sizes::ScriptSizes,
     out: &mut Pump,
 ) -> bool {
     use crate::{EngineFailure, FetchFailure, ScriptOutcome, ScriptRecord};
@@ -2042,11 +2045,8 @@ fn run_inserted(
     let mut record = ScriptRecord { source: job.url, bytes: 0, elapsed_ms: 0, outcome: ScriptOutcome::Ran };
     let mut without_detail = true;
     let text = match fetched {
-        FetchedInserted::Source(source) if source.text.len() > crate::MAX_PAGE_SCRIPT_BYTES => {
-            record.bytes = source.text.len();
-            Err(ScriptOutcome::Skipped("too large to run inside the script budget"))
-        }
         FetchedInserted::Source(source) => {
+            record.bytes = source.text.len();
             // What this script's `error` events may say: a blob the page
             // made is the page's own; a fetched one is reported in full
             // only if it was the document's origin all the way.
@@ -2057,26 +2057,19 @@ fn run_inserted(
                     crate::script_error_detail::without_detail(bindings.document_url().as_ref(), redirects.iter(), landed)
                 }
             };
-            Ok(source.text)
+            sizes.admit(source.text.len(), &record.source, bindings, inspector).map(|()| source.text)
         }
         FetchedInserted::Http(http) => Err(ScriptOutcome::FetchFailed(FetchFailure::Status(http.status))),
         FetchedInserted::Transport { detail, .. } => Err(ScriptOutcome::FetchFailed(FetchFailure::Transport(detail))),
     };
     let event = match text {
         Err(outcome) => {
-            // Too large is not a network failure, but `error` is still the
-            // one event that element gets: a loader waiting on it hears that
-            // it will not run.
-            let event = match outcome {
-                ScriptOutcome::FetchFailed(_) => Some("error"),
-                ScriptOutcome::Skipped(reason) if reason.starts_with("too large") => Some("error"),
-                _ => None,
-            };
+            // Not fetched, or too large: `error` is the one event that element
+            // gets, so a loader waiting on it hears that it will not run.
             record.outcome = outcome;
-            event
+            Some("error")
         }
         Ok(text) => {
-            record.bytes = text.len();
             // Named like a parser-inserted external script, not by its URL
             // (which would become its imports' base).
             let name = format!("inserted#{}", job.node);
