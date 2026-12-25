@@ -123,40 +123,37 @@ fn settle_run(boxes: &mut [LayoutBox], edge: Beside) -> bool {
     went
 }
 
+/// Whether `b` goes: a text nothing is left of, or an inline box that held only those.
+fn is_emptied(b: &mut LayoutBox, dropped: &mut Vec<LayoutBox>) -> bool {
+    if !shares_lines(b) {
+        return matches!(&b.box_type, BoxType::Text(t) if t.is_empty());
+    }
+    let had = (b.children.len(), dropped.len());
+    drop_emptied(&mut b.children, dropped);
+    (b.children.len(), dropped.len()) != had && !Engine::has_content_children(b)
+        && !Engine::has_visible_styling(&b.style)
+        && !holds_a_space(b)
+        && !b.only_anchors()
+}
+
 /// Take out the texts nothing is left of, and the inline boxes that held only those, which join
 /// `dropped`. What such an inline positioned out of the flow stays, as for any dropped inline; so
 /// does a positioned inline that is left with only such boxes: it is their containing block.
 fn drop_emptied(boxes: &mut Vec<LayoutBox>, dropped: &mut Vec<LayoutBox>) {
-    let mut at = 0;
-    while at < boxes.len() {
-        let b = &mut boxes[at];
-        let goes = if shares_lines(b) {
-            let had = (b.children.len(), dropped.len());
-            drop_emptied(&mut b.children, dropped);
-            (b.children.len(), dropped.len()) != had && !Engine::has_content_children(b)
-                && !Engine::has_visible_styling(&b.style)
-                && !holds_a_space(b)
-                && !b.only_anchors()
-        } else {
-            matches!(&b.box_type, BoxType::Text(t) if t.is_empty())
-        };
-        if !goes {
-            at += 1;
-            continue;
+    let Some(first) = boxes.iter_mut().position(|b| is_emptied(b, dropped)) else {
+        return;
+    };
+    // One pass over the rest: a list has a space to take out between any two of its items.
+    for (i, mut b) in boxes.split_off(first).into_iter().enumerate() {
+        if i > 0 && !is_emptied(&mut b, dropped) {
+            boxes.push(b);
+        } else if !matches!(b.box_type, BoxType::Text(_)) {
+            boxes.extend(std::mem::take(&mut b.children).into_iter().filter(|child| {
+                matches!(child.position, rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed)
+                    || child.only_anchors()
+            }));
+            dropped.push(b);
         }
-        let mut gone = boxes.remove(at);
-        if matches!(gone.box_type, BoxType::Text(_)) {
-            continue;
-        }
-        for child in std::mem::take(&mut gone.children) {
-            if matches!(child.position, rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed)
-                || child.only_anchors()
-            {
-                boxes.insert(at, child);
-                at += 1;
-            }
-        }
-        dropped.push(gone);
     }
 }
 
