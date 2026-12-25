@@ -113,7 +113,8 @@ fn each<S: Store>(
         if let Err(halt) = wait() {
             return Err(items.close(&turn, halt));
         }
-        index += 1;
+        // `race` has no limit and does not use it.
+        index = index.saturating_add(1);
     }
     if kind == Kind::Race || count(&cx, shared, -1)? > 0 {
         return Ok(());
