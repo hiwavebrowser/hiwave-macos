@@ -1,0 +1,240 @@
+==== sg-case a324f89121687338
+1 [""] [""] <>
+1 ["a"] ["a"] <>
+2 ["a","b"] ["a","b"] <number 1>
+3 ["","",""] ["","",""] <number 1|number 2>
+2 ["",""] ["",""] <number 1>
+6 ["a","b","c","d","e",""] ["a","b","c","d","e",""] <number 1|string x|object null|undefined undefined|boolean true>
+3 [""," "," "] [""," "," "] <object 1,2|object [object Object]>
+2 ["deep",""] ["deep",""] <number 2>
+3 [" "," ",""] [" "," ",""] <string in1ner|number 2>
+2 ["{}$ $ {1} $","$"] ["{}$ $ {1} $","$"] <number 3>
+1 ["'\"/* no comment */ // nor this"] ["'\"/* no comment */ // nor this"] <>
+# ok
+==== sg-case 3dbe5aeb2d18db4c
+2 ["one\ntwo","\n\tthree\n"] ["one\ntwo","\n\tthree\n"] <number 1>
+1 ["\n"] ["\n"] <>
+1 ["a b c"] ["a b c"] <>
+1 ["é日😀"] ["é日😀"] <>
+# ok
+==== sg-case 809778998a552087
+1 ["c"] ["c"] <>
+2 ["",""] ["",""] <number 1>
+1 ["f"] ["f"] <>
+3 ["","",""] ["","",""] <number 2|number 1>
+2 ["a","b"] ["a","b"] <number 0>
+2 ["x","y"] ["x","y"] <number 1>
+2 ["x","y"] ["x","y"] <number 1>
+a,b,c x,y xx,yy
+k l
+m
+n
+# ok
+==== sg-case 942a08ad90d14871
+object false xy x x 1 true true true undefined
+b,c
+k,n v
+true
+# ok
+==== sg-case 568ad9225d067342
+101 101 99
+1-2+z  \n0\t
+# ok
+==== sg-case 3058bc462c88fd37
+0 "a" false true false
+1 "\n" false true false
+length 2 false false false
+raw ["a","\\n"] false false false
+0 0,1 true true false true true [object Array]
+0 "a" false true false
+1 "\\n" false true false
+length 2 false false false
+0 0,1 true true false true true [object Array]
+false true
+0,1
+# ok
+==== sg-case 0fe65b8ce7e31556
+a,b 2 undefined
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+gave undefined
+TypeError
+a,b
+a,b 2 undefined
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+gave undefined
+TypeError
+a,b
+object
+TypeError
+# ok
+==== sg-case b62e2b6cc56cd3bb
+a undefined a \q\x true true
+z
+# ok
+==== sg-case 90494d1dc7572737
+e 1 true true
+# ok
+==== sg-case bf594f3886f3927c
+true true false false
+true true
+true true false
+# ok
+==== sg-case 67bdbdc262106962
+false true true
+true
+true true true true true false t
+true
+# ok
+==== sg-case b7e75df2cf503e2e
+true true true false
+true
+true true true
+10 true true
+# ok
+==== sg-case 397d8d162780b6d5
+1:3:c,0:2:1,0:2:2,0:2:3
+1:3:c,0:2:4
+2 2:2:1 2:2:2 3
+a,
+# ok
+==== sg-case 539b26b8c560b670
+6 true true true true false
+false
+true
+# ok
+==== sg-case 7b85a56dfa9a4fbf
+1 ["\n\t\r\b\f\u000b\u0000"] ["\\n\\t\\r\\b\\f\\v\\0"] <>
+1 ["ABC😀D😀"] ["\\x41\\u0042\\u{43}\\u{1F600}\\u{000000000044}\\ud83d\\ude00"] <>
+1 ["`${\\'\"aq/"] ["\\`\\$\\{\\\\\\'\\\"\\a\\q\\/"] <>
+1 ["${1}${2}"] ["$\\{1}\\${2}"] <>
+1 ["\ud800"] ["\\ud800"] <>
+2 2 0 2
+# ok
+==== sg-case 89d4097c2be0e8c4
+undefined ["\\x"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\xg0"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\x4"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\x4g"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u1"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u12"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u123"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u00g0"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u{"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u{}"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u{110000}"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u{ffffffffffff}"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u{g}"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u{ 41}"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u{41"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+undefined ["\\u{4_1}"] true 1 {"writable":false,"enumerable":true,"configurable":false}
+# ok
+==== sg-case bfa36e4c18680373
+undefined ["\\1"]
+undefined ["\\7"]
+undefined ["\\8"]
+undefined ["\\9"]
+undefined ["\\00"]
+undefined ["\\01"]
+undefined ["\\08"]
+undefined ["\\09"]
+undefined ["\\0\\1"]
+undefined,string,undefined,string ["a\\1b","ok","\\u","\\n"]
+undefined ["\\x41\\x"]
+undefined ["\\unicode and \\xerxes and \\01"]
+undefined,string ["\\u","{41}"]
+undefined,string ["\\x",""]
+undefined,undefined ["\\1","\\8"]
+2 ["",null] ["","\\1"] <string A>
+# ok
+==== sg-case 5c89a08af0c71016
+1 ["ab"] ["a\\\nb"] <>
+1 ["."] ["\\ \\ ."] <>
+1 ["a\nb\nc\n\nd"] ["a\nb\nc\n\nd"] <>
+1 ["abc"] ["a\\\nb\\\nc"] <>
+5
+# ok
+==== sg-case 1023ee6681dbaf81
+C:\new\table\x\u1\${2}\`1 \u00zzobj\n  123 null undefined 0 1,2 \\6
+TypeError
+\n1
+# ok
+==== sg-case d67f9d899dcd1cbd
+false true true true true false in true false false false true in in
+# ok
+==== sg-case 5e12021bb4f19a7f
+true true true function abcx,y1 2 1+2 -1
+object
+string
+# ok
+==== sg-case 2eec08e88dfacc92
+Bnx,y1nzundefined Bnx,y1nzundefined sttrue nq,n n#prn#qr truest Bnx,y1nzundefined
+# ok
+==== sg-case b46ab9fed96eae9d
+x
+x- xz x- y- function true
+a,b*,c,d,e
+fe ar 3 cl el ob
+true iife
+# ok
+==== sg-case a5c5aec8246b74e1
+next line
+string com
+# ok
+==== sg-case e0ae4ff33264ab04
+3 o,get,1,2,call
+a f,v
+TypeError
+TypeError
+TypeError
+ReferenceError
+TypeError
+TypeError
+ReferenceError
+1,2,5,6,7
+# ok
+==== sg-case 2969221815d4a101
+true
+P1 Q2
+P1 Q2
+5
+PbQb
+P1
+ReferenceError
+ReferenceError
+# ok
+==== sg-case 04f6705cd741daf9
+TypeError
+gave 2
+undefined
+t u
+base constructor,a\b 2 D
+0,k,l
+# ok
+==== sg-case 2b96b01e2ec65b7f
+200
+RangeError
+RangeError
+RangeError
+1000
+# ok
