@@ -134,17 +134,26 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
-    against_recorded_at(list, file, programs, agree, &[0, 1]);
+    against_recorded_at(list, file, programs, agree, &[0, 1], SgEngine::with_stress);
 }
 
 /// As [`as_chrome`], with the heap moving never only: for a list whose programs are too long to run with a
 /// collection at every allocation (long strings). Such a list says less; keep it for what cannot be said shorter.
 fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
-    against_recorded_at(list, list, programs, |want, got| want == got, &[0]);
+    against_recorded_at(list, list, programs, |want, got| want == got, &[0], SgEngine::with_stress);
 }
 
-/// As [`against_recorded`], at each of `stresses`: 0 never moves the heap, 1 moves it at every allocation.
-fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32]) {
+/// As [`as_chrome`], in the engines `engine` makes, told how often the heap is to move.
+fn as_chrome_in(list: &str, programs: Vec<String>, engine: impl Fn(u32) -> SgEngine + Send + 'static) {
+    against_recorded_at(list, list, programs, |want, got| want == got, &[0, 1], engine);
+}
+
+/// As [`against_recorded`], at each of `stresses`: 0 never moves the heap, 1 moves it at every allocation. `engine`
+/// makes an engine for one of them.
+fn against_recorded_at(
+    list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32],
+    engine: impl Fn(u32) -> SgEngine + Send + 'static,
+) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         let json = serde_json::to_string(&programs).expect("json");
         std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
@@ -161,7 +170,7 @@ fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(
                 continue;
             }
             for &stress in stresses {
-                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
+                let got = engine(stress).try_run(&source).map(|o| o.render());
                 if !got.as_deref().is_ok_and(|got| agree(&want, got)) {
                     bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
                 }

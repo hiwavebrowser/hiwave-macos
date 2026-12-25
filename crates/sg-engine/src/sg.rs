@@ -2,7 +2,7 @@
 use sg_bytecode::{compile, CompileError};
 use sg_engine_api::{End, Outcome};
 use sg_vm::model::Model;
-use sg_vm::{Halt, Host, Side, Vm, Zone};
+use sg_vm::{intrinsic, Attrs, Halt, Host, NativeFn, Side, Vm, Zone};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Runs on a script thread (`rustkit_js::spawn_script_thread`), whose stack the parser counts on. It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
@@ -49,6 +49,13 @@ impl SgEngine {
     /// Takes the clock and the time zone from `host` instead.
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.vm.set_host(host);
+    }
+
+    /// Gives programs `function` as a global.
+    pub fn add_function(&mut self, name: &str, length: u32, function: NativeFn<Model>) {
+        let cx = self.vm.scope();
+        let add = || cx.define(cx.at(intrinsic::GLOBAL), cx.key(name)?, cx.function(name, length, function)?, Attrs::HIDDEN);
+        assert!(add().is_ok(), "there is room before a program runs");
     }
 
     /// As `Engine::run`, or what the program needs that is not built yet.
