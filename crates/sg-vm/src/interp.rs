@@ -386,7 +386,7 @@ impl<S: Store> Vm<S> {
         match self.store.callable(self.store.registers()[base].get()) {
             Some(Callable::Script { code, this }) => self.execute(self.loaded(code), this, base, argc, construct),
             Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
-            None => Err(self.error(ErrorKind::Type, "not a function")),
+            None => Err(self.unworded(ErrorKind::Type, "not a function")),
         }
     }
 
@@ -406,7 +406,7 @@ impl<S: Store> Vm<S> {
             (native.function, native.constructor)
         };
         if construct && !constructor {
-            return Err(self.error(ErrorKind::Type, "not a constructor"));
+            return Err(self.unworded(ErrorKind::Type, "not a constructor"));
         }
         let scope = Scope::open(self);
         let result = function(&scope, Args::new(window, argc, construct))?;
@@ -494,7 +494,7 @@ impl<S: Store> Vm<S> {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
         if f.flags.class && !construct {
-            return Err(self.error(ErrorKind::Type, "Class constructor cannot be invoked without 'new'"));
+            return Err(self.unworded(ErrorKind::Type, "Class constructor cannot be invoked without 'new'"));
         }
         if construct {
             // `new.target` came in the window's `this` register, which is about to hold the new object.
@@ -656,7 +656,7 @@ impl<S: Store> Vm<S> {
                     Some(p) => p.attrs.configurable() || p.attrs == Attrs::WRITABLE.with(Attrs::ENUMERABLE),
                 };
                 if !fits {
-                    return Err(self.error_named(ErrorKind::Type, &at, name, "cannot be redefined"));
+                    return Err(self.unworded(ErrorKind::Type, "cannot be redefined"));
                 }
                 ok!(self.declare(global, k.key, Some(&r[usize::from(a)])));
             }
@@ -712,17 +712,17 @@ impl<S: Store> Vm<S> {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 let base = get!(o);
                 if !base.is_object() {
-                    return Err(self.error(ErrorKind::Type, "Cannot read properties of null"));
+                    return Err(self.unworded(ErrorKind::Type, "Cannot read properties of null"));
                 }
                 set!(d, ok!(self.get_from(base, key, &r[usize::from(this)])));
             }
             Op::SetWith { o, k, a, this } => {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 if !get!(o).is_object() {
-                    return Err(self.error(ErrorKind::Type, "Cannot set properties of null"));
+                    return Err(self.unworded(ErrorKind::Type, "Cannot set properties of null"));
                 }
                 if !ok!(self.set(&r[usize::from(o)], key, &r[usize::from(a)], &r[usize::from(this)])) {
-                    return Err(self.error(ErrorKind::Type, "Cannot assign to read only property"));
+                    return Err(self.unworded(ErrorKind::Type, "Cannot assign to read only property"));
                 }
             }
             Op::ConstructList { d, f, t, list } => set!(d, ok!(self.construct_list(&r[usize::from(f)], &r[usize::from(t)], &r[usize::from(list)]))),
@@ -783,7 +783,7 @@ impl<S: Store> Vm<S> {
             }
             Op::In { d, k, o } => {
                 if !get!(o).is_object() {
-                    return Err(self.error(ErrorKind::Type, "Cannot use 'in' operator to search in a value that is not an object"));
+                    return Err(self.unworded(ErrorKind::Type, "Cannot use 'in' operator to search in a value that is not an object"));
                 }
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 set!(d, S::V::bool(ok!(self.has(get!(o), key))));
@@ -811,7 +811,7 @@ impl<S: Store> Vm<S> {
                 let v = get!(a);
                 if v.is_nullish() {
                     let message = if v.kind() == Kind::Null { "Cannot read properties of null" } else { "Cannot read properties of undefined" };
-                    return Err(self.error(ErrorKind::Type, message));
+                    return Err(self.unworded(ErrorKind::Type, message));
                 }
             }
             _ => return self.iteration_op(op, r),
@@ -827,7 +827,7 @@ impl<S: Store> Vm<S> {
         let this = &registers[from + 1];
         if construct {
             if f.flags.arrow || f.flags.method {
-                return Err(self.error(ErrorKind::Type, "not a constructor"));
+                return Err(self.unworded(ErrorKind::Type, "not a constructor"));
             }
             // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
             // which for a function is its own data property.
@@ -1173,7 +1173,7 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => set!(d, ok!(self.call_native(n, from, usize::from(argc), construct))),
-                            None => break 'op self.error(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
+                            None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
                         }
                     }
                     Op::Return { .. } | Op::ReturnUndefined {} | Op::ReturnDerived { .. } => {
@@ -1188,7 +1188,7 @@ impl<S: Store> Vm<S> {
                             } else if !v.is_undefined() {
                                 refused = Some((ErrorKind::Type, "Derived constructors may only return object or undefined"));
                             } else if get!(this).kind() == Kind::Hole {
-                                refused = Some((ErrorKind::Reference, "Must call super constructor before returning from derived constructor"));
+                                refused = Some((ErrorKind::Reference, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"));
                             } else {
                                 v = get!(this);
                             }
@@ -1217,10 +1217,10 @@ impl<S: Store> Vm<S> {
                         store.set_pending(get!(a));
                         break 'op Halt::Throw;
                     }
-                    Op::ThrowConst { name } => break 'op self.error_named(ErrorKind::Type, &at, name, "is constant"),
+                    Op::ThrowConst { .. } => break 'op self.error(ErrorKind::Type, "Assignment to constant variable."),
                     Op::CheckHole { a, name } => {
                         if get!(a).kind() == Kind::Hole {
-                            break 'op self.error_named(ErrorKind::Reference, &at, name, "is not initialized");
+                            break 'op self.not_initialised(&at, name);
                         }
                     }
 
@@ -1283,14 +1283,37 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    /// A new error object of `kind`, as the pending exception.
+    /// Throws an error of `kind` whose message is `message`: Chrome's text for this place, word for word, with a
+    /// program in a recorded list that shows it.
     #[cold]
     pub(crate) fn error(&self, kind: ErrorKind, message: &str) -> Halt {
+        self.raise(kind, Some(message))
+    }
+
+    /// Throws an error of `kind` whose message is not built: Chrome's text for this place has parts the interpreter
+    /// cannot give yet (the key, the callee as written), or no recorded program shows it. The error is caught, tested
+    /// and named as any other; reading its `message` stops the program as unsupported. `ours` says what it is about,
+    /// for whoever reads the code.
+    #[cold]
+    pub(crate) fn unworded(&self, kind: ErrorKind, ours: &str) -> Halt {
+        let _ = ours;
+        self.raise(kind, None)
+    }
+
+    /// A new error object of `kind`, as the pending exception, with `message` or with the marker of what is not built.
+    #[cold]
+    fn raise(&self, kind: ErrorKind, message: Option<&str>) -> Halt {
         let cx = Scope::open(self);
         let made = (|| {
             let proto = cx.at(intrinsic::ERROR_PROTO + ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
             let error = cx.error_object(proto)?;
-            cx.define(error, names::MESSAGE, cx.string(message)?, Attrs::HIDDEN)?;
+            match message {
+                Some(message) => cx.define(error, names::MESSAGE, cx.string(message)?, Attrs::HIDDEN)?,
+                None => {
+                    let absent = cx.at(intrinsic::NOT_BUILT);
+                    cx.define_accessor(error, names::MESSAGE, absent, absent, Attrs::CONFIGURABLE)?;
+                }
+            }
             Ok(error)
         })();
         match made {
@@ -1304,11 +1327,24 @@ impl<S: Store> Vm<S> {
 
     #[cold]
     fn error_named(&self, kind: ErrorKind, at: &Loaded, name: u16, what: &str) -> Halt {
-        let name = match &at.f.consts[usize::from(name)] {
+        self.error(kind, &format!("{} {what}", Self::name_at(at, name)))
+    }
+
+    fn name_at(at: &Loaded, name: u16) -> String {
+        match &at.f.consts[usize::from(name)] {
             Const::Str(s) => String::from_utf16_lossy(s),
             Const::Double(_) | Const::BigInt(_) => String::new(),
+        }
+    }
+
+    /// A name read before its declaration ran, or `this` before `super()` returned.
+    #[cold]
+    fn not_initialised(&self, at: &Loaded, name: u16) -> Halt {
+        let message = match Self::name_at(at, name).as_str() {
+            "this" => "Must call super constructor in derived class before accessing 'this' or returning from derived constructor".to_owned(),
+            name => format!("Cannot access '{name}' before initialization"),
         };
-        self.error(kind, &format!("{name} {what}"))
+        self.error(ErrorKind::Reference, &message)
     }
 
     /// A new function's own properties: `length`, `name` and, if it can construct, `prototype`.
@@ -1376,7 +1412,7 @@ fn throw_type_error<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Resul
     if !args.is_empty() {
         return Err(Halt::Unsupported("assigning to a strict function's arguments.callee"));
     }
-    Err(cx.type_error("'caller', 'callee' and 'arguments' may not be used here"))
+    Err(cx.type_error("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
 }
 
 /// `print(...args)` of the engine contract.
