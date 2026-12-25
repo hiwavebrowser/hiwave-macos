@@ -315,6 +315,7 @@ impl Numbering {
             None => b.pseudo_animation_key.is_some() && !matches!(b.box_type, BoxType::Text(_)),
         };
         if element {
+            self.leave_siblings(scope);
             self.count(b, scope);
         } else if b.node_id.is_none() && b.pseudo_animation_key.is_none() {
             // An anonymous box: its children are its parent's.
@@ -323,7 +324,8 @@ impl Numbering {
             }
             return;
         }
-        if let Some(content) = b.style.content_counters.clone() {
+        // On an element `content` shows nothing (CSS Content 3 §2, but for an image).
+        if let Some(content) = b.style.content_counters.clone().filter(|_| b.node_id.is_none()) {
             let text = self.content(&content.1);
             for run in &mut b.children {
                 if let BoxType::Text(shown) = &mut run.box_type {
@@ -409,6 +411,16 @@ impl Numbering {
                         None => *shown = text.clone(),
                     }
                 }
+            }
+        }
+    }
+
+    /// An element takes an earlier sibling's counter only where no ancestor has one of that name
+    /// (css-lists-3 §4.4.1): past the sibling, the ancestor's is back.
+    fn leave_siblings(&mut self, scope: usize) {
+        for stack in self.counters.values_mut() {
+            if stack.len() > 1 && stack.last().is_some_and(|c| c.scope == scope) {
+                stack.pop();
             }
         }
     }
