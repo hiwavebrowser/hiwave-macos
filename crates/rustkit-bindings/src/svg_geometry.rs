@@ -448,6 +448,7 @@ struct Chord {
     seg: usize,
 }
 
+// Adapted from Skia `src/core/SkContourMeasure.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 fn far(a: P, b: P) -> bool {
     (a.0 - b.0).abs().max((a.1 - b.1).abs()) > TOLERANCE
 }
@@ -474,6 +475,7 @@ impl Measure {
         }
     }
 
+    // Adapted from Skia `src/core/SkContourMeasure.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     fn quad(&mut self, a: P, c: P, b: P, min: u32, max: u32, seg: usize) {
         // Half the control point's offset from the chord's midpoint.
         let middle = (a.0 / 4.0 + b.0 / 4.0, a.1 / 4.0 + b.1 / 4.0);
@@ -488,6 +490,7 @@ impl Measure {
         }
     }
 
+    // Adapted from Skia `src/core/SkContourMeasure.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     fn conic(&mut self, curve: &Seg, min: u32, from: P, max: u32, to: P, seg: usize) {
         let half = (min + max) >> 1;
         let mid = eval(curve, scalar(half));
@@ -502,6 +505,7 @@ impl Measure {
         }
     }
 
+    // Adapted from Skia `src/core/SkContourMeasure.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     fn cubic(&mut self, p: [P; 4], min: u32, max: u32, seg: usize) {
         let curvy = far(p[1], lerp(p[0], p[3], 1.0 / 3.0)) || far(p[2], lerp(p[0], p[3], 2.0 / 3.0));
         if span_is_wide(max - min) && curvy {

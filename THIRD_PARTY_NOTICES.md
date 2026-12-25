@@ -17,7 +17,7 @@ checked is in section 7 and in `docs/GATES.md`.
 
 1. Licences with source or file-level obligations (MPL-2.0)
 2. Works that are not Cargo crates (Chart.js, Unicode CLDR data, SQLite, the Rust standard library)
-3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd; regress)
+3. Vendored and modified source (`third_party/`: Boa, with code ported from V8, atoi_simd and Go; regress), and code adapted from Chromium and Skia in HiWave's own crates
 4. Rust crates in the dependency closure of the `hiwave` binary (421 crates), by licence, with each licence text once
 5. Crates under more than one licence at once, and licence files reproduced in full
 6. What is in the repository but does not ship
@@ -214,6 +214,16 @@ insertion to match Chrome's measured behaviour. <https://github.com/v8/v8>
 The "join stack" change described in `PATCHES.md` matches V8's observable
 behaviour and ports no V8 code.
 
+Two other HiWave patches to the vendored Boa follow V8 files (V8 14.8, the
+revision in Chromium 148.0.7778.216). Both files: "Copyright 2011 the V8 project
+authors. All rights reserved." BSD-3-Clause, V8's `LICENSE.v8`, section 5.
+
+- `third_party/boa_engine/src/builtins/date/formats.rs` follows V8's
+  `src/date/dateparser-inl.h`, `dateparser.h` and `dateparser.cc`.
+- `third_party/boa_engine/src/builtins/number/globals.rs`: the last loop of
+  `from_js_str_radix`, for the radixes that may be approximated, follows
+  `src/numbers/conversions.cc`.
+
 ### Code Boa itself copied
 
 `third_party/boa_engine/src/builtins/date/utils.rs` (`mod fast_atoi`, present
@@ -221,6 +231,71 @@ in upstream Boa) says it is copied from `atoi_simd`'s `src/fallback.rs`.
 atoi_simd is `MIT OR Apache-2.0`: Copyright (c) 2022 Dmitry Rodionov (upstream
 `LICENSE-MIT`). <https://github.com/RoDmitry/atoi_simd>. Used under MIT, text
 in section 4.
+
+`third_party/boa_engine/src/builtins/number/mod.rs` (present in upstream Boa)
+names the sources of two functions:
+
+- `to_js_string_radix`: V8's `src/numbers/conversions.cc`. "Copyright 2011 the V8
+  project authors. All rights reserved." BSD-3-Clause, V8's `LICENSE.v8`,
+  section 5.
+- `next_after`: Go's `src/math/nextafter.go`. "Copyright 2010 The Go Authors. All
+  rights reserved." BSD-3-Clause, Go's `LICENSE`, section 5.
+
+### Code adapted from Chromium and Skia in HiWave's own crates
+
+These parts of HiWave's files follow a file of Chromium 148.0.7778.216 or of the
+Skia revision it is built from (`03c3234e64f9fbbbcf6a7b9c79e94059df49dbfe`),
+rewritten in Rust (the alias names also in JavaScript). Blink paths are below
+`third_party/blink/renderer/`. `docs/CHROME-DERIVED-CODE.md` says what each part
+does and why it was adapted. <https://chromium.googlesource.com/chromium/src>,
+<https://skia.googlesource.com/skia>
+
+Skia, BSD-3-Clause (Skia's `LICENSE`, section 5):
+
+- `crates/rustkit-bindings/src/svg_geometry.rs` (the length of shapes other than
+  `path`): `src/core/SkContourMeasure.cpp`. Copyright 2018 Google LLC.
+- `crates/rustkit-renderer/src/glyph.rs` (the coverage law of text):
+  `src/core/SkMaskGamma.cpp`, Copyright 2012 Google Inc.;
+  `src/core/SkPaintPriv.cpp`, Copyright 2013 Google Inc.;
+  `src/ports/SkTypeface_mac_ct.cpp`, Copyright 2006 The Android Open Source
+  Project.
+- `crates/rustkit-text/src/macos.rs` (the smoothing probe and the glyph mask):
+  `src/utils/mac/SkCTFont.cpp`, Copyright 2020 Google LLC;
+  `src/ports/SkScalerContext_mac_ct.cpp`, Copyright 2006 The Android Open Source
+  Project.
+- `crates/rustkit-canvas/src/raster.rs` (`unpremultiply`):
+  `src/core/SkUnPreMultiply.h`, Copyright 2008 The Android Open Source Project;
+  `src/core/SkUnPreMultiply.cpp`, Copyright 2011 Google Inc.
+
+Chromium, BSD-3-Clause (Chromium's `LICENSE`, section 5):
+
+- `crates/rustkit-layout/src/marker.rs` (list bullets and triangles): Blink
+  `core/layout/list/list_marker.cc`, Copyright 2020 The Chromium Authors;
+  `core/paint/text_fragment_painter.cc`, Copyright 2017 The Chromium Authors.
+- `crates/rustkit-layout/src/scroll.rs` (`thumb_length`):
+  `cc/input/scroll_utils.cc`. Copyright 2020 The Chromium Authors.
+- `crates/rustkit-cssparser/src/property_alias.rs` and
+  `crates/rustkit-bindings/src/dom/js/06_inline_style.js` (the alias names): Blink
+  `core/css/css_properties.json5`. Copyright 2017 The Chromium Authors.
+
+Blink, BSD-3-Clause (text in section 4; "the copyright holder" in clause 3 is
+Google Inc.):
+
+- `crates/rustkit-layout/src/paint/border_outline.rs` (`border_dash_pattern`):
+  `platform/graphics/styled_stroke_data.cc`. Copyright (C) 2013 Google Inc. All
+  rights reserved.
+- `crates/rustkit-text/src/win.rs` (`blink_block_fallback`; Windows builds only):
+  `platform/fonts/win/font_fallback_win.cc`. Copyright (c) 2006, 2007, 2008, 2009,
+  2010, 2012 Google Inc. All rights reserved.
+
+Blink, under Apple's own wording of the BSD licences (both notices in section 5):
+
+- `crates/rustkit-text/src/macos.rs` (`blink_ascent`):
+  `platform/fonts/font_metrics.cc`. Copyright (C) 2005, 2008, 2010 Apple Inc. All
+  rights reserved. Copyright (C) 2006 Alexey Proskuryakov. Three clauses.
+- `crates/rustkit-layout/src/scroll.rs` (`thumb_position`):
+  `core/scroll/scrollbar_theme.cc`. Copyright (C) 2011 Apple Inc. All Rights
+  Reserved. Two clauses.
 
 ## 4. Rust crates in the dependency closure of the `hiwave` binary
 
@@ -1637,6 +1712,8 @@ Also reproduced in full below:
   - `libsqlite3-sys 0.30.1`: `sqlcipher/LICENSE`. SQLCipher is built only with the `sqlcipher` features, which HiWave does not enable.
   - `ring 0.17.14`: `src/polyfill/once_cell/LICENSE-APACHE` is the Apache-2.0 text, which is in section 4; the once_cell code is used under MIT.
 - **V8's licences**, for the code ported into the vendored Boa (section 3).
+- **Chromium's, Skia's and Go's licences and two of Blink's notices**, for the
+  code adapted from them (section 3).
 
 #### dpi 0.1.2: `LICENSE-LIBM-MIT`
 
@@ -3080,8 +3157,10 @@ SOFTWARE.
 #### V8: `LICENSE.v8`
 
 For the typed-array sort ported from `src/builtins/typed-array-sort.tq` (section 3).
-Also for the mathematics translated from `src/base/ieee754.cc` and
-`src/builtins/math.tq` into `crates/sg-builtins/src/fdlibm/` (section 6).
+Also for the code that follows `src/date/dateparser*` and
+`src/numbers/conversions.cc` (section 3), and for the mathematics translated from
+`src/base/ieee754.cc` and `src/builtins/math.tq` into
+`crates/sg-builtins/src/fdlibm/` (section 6).
 
 ````text
 Copyright 2006-2011, the V8 project authors. All rights reserved.
@@ -3114,7 +3193,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #### V8: `third_party/v8/builtins/LICENSE` (Python Software Foundation licence stack)
 
-For the array sort ported from `third_party/v8/builtins/array-sort.tq` (section 3).
+For the array sorts ported from `third_party/v8/builtins/array-sort.tq` (sections 3 and 6).
 
 ````text
 A. HISTORY OF THE SOFTWARE
@@ -3373,6 +3452,162 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ````
 
+#### Chromium: `LICENSE`
+
+````text
+Copyright 2015 The Chromium Authors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### Skia: `LICENSE`
+
+````text
+Copyright (c) 2011 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### Blink: the notice of `platform/fonts/font_metrics.cc`
+
+````text
+Copyright (C) 2005, 2008, 2010 Apple Inc. All rights reserved.
+Copyright (C) 2006 Alexey Proskuryakov
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1.  Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+2.  Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+3.  Neither the name of Apple Computer, Inc. ("Apple") nor the names of
+    its contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY APPLE AND ITS CONTRIBUTORS "AS IS" AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL APPLE OR ITS CONTRIBUTORS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### Blink: the notice of `core/scroll/scrollbar_theme.cc`
+
+````text
+Copyright (C) 2011 Apple Inc. All Rights Reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### Go: `LICENSE`
+
+````text
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
 ## 6. In the repository, not in the shipped binary
 
 Listed so the next inventory does not have to rediscover them. None of these
@@ -3424,6 +3659,14 @@ is compiled into `hiwave` or copied into an app bundle.
     2026-12-24 (docs/GATES.md sends an LGPL component to the owner). Before an
     `sg-*` crate enters the binary, this entry moves to section 3 and the
     statement at the top of this file about LGPL components changes with it.
+- **Array sort translated into the `sg-builtins` crate**
+  (`crates/sg-builtins/src/sort.rs`): V8 14.8's
+  `third_party/v8/builtins/array-sort.tq`, itself from CPython's
+  `Objects/listobject.c`. "Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007,
+  2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018 Python Software
+  Foundation; All Rights Reserved". Python Software Foundation licence stack,
+  section 5. Changes: rewritten in Rust for the crate's own values, with insertion
+  alone below eight elements.
 - **Filter lists** (EasyList, EasyPrivacy): not bundled. A running HiWave
   downloads them from `easylist.to` into the user's cache
   (`crates/hiwave-shield/src/filter_lists.rs`).
