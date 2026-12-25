@@ -375,10 +375,7 @@ impl<S: Store> Vm<S> {
         if !r.is_object() {
             return Ok(false);
         }
-        if self.is_string_index(r, key) {
-            return Ok(false);
-        }
-        if self.is_element_key(self.store.class(r), key) {
+        if self.is_string_index(r, key) || self.is_element_key(self.store.class(r), key) {
             return self.create_data(receiver, key, value);
         }
         match self.own_stored(r, key) {
@@ -408,11 +405,7 @@ impl<S: Store> Vm<S> {
             return Ok(false);
         }
         if self.is_element_key(self.store.class(o), key) {
-            if self.element_at(o, key).is_none() {
-                return Ok(false);
-            }
-            self.put_element_at(object, key, value)?;
-            return Ok(true);
+            return self.create_element(object, key, value);
         }
         match self.own_stored(o, key) {
             Some(p) if !p.attrs.configurable() => return Ok(false),

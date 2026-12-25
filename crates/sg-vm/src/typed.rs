@@ -222,6 +222,15 @@ impl<S: Store> Vm<S> {
         Ok(self.element_at(o, key).is_none())
     }
 
+    /// `CreateDataProperty`.
+    pub(crate) fn create_element(&self, array: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> Result<bool, Halt> {
+        if self.element_at(array.get(), key).is_none() {
+            return Ok(false);
+        }
+        self.put_element_at(array, key, value)?;
+        Ok(true)
+    }
+
     /// `[[DefineOwnProperty]]`.
     pub(crate) fn define_element(&self, array: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> Result<bool, Halt> {
         let refused = [desc.configurable, desc.enumerable, desc.writable].contains(&Some(false));
