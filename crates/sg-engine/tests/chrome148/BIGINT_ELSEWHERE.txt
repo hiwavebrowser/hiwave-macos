@@ -79,3 +79,13 @@ TypeError: Failed to set the 'length' property on 'Array': Cannot convert a Symb
 0
 RangeError: mine
 # ok
+==== sg-case c3ebb5081c905787
+2,4,6 3 1 true 5 1,2
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Iterator.from called on non-object
+TypeError: Iterator.prototype.flatMap called on non-object
+TypeError: Type of 'Iterator value' must be 'number', found 'bigint'
+TypeError: [object BigInt] is not iterable
+TypeError: Type of 'Iterator value' must be 'number', found 'bigint'
+# ok
