@@ -137,10 +137,7 @@ fn from_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, (attrs, value, setter): (
 /// `DefinePropertyOrThrow`.
 fn define_or_throw<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, property: &Property) -> Result<(), Halt> {
     // The fields a descriptor leaves out are taken from the property that is there, and the real one is not.
-    // Taking away `configurable` and nothing else, as sealing and freezing do, leaves the real property the same answers.
-    let Property { value, getter, setter, writable, enumerable, configurable } = property;
-    let closes = value.is_none() && getter.is_none() && setter.is_none() && writable.is_none() && enumerable.is_none() && *configurable == Some(false);
-    if !closes && is_absent(cx, object, key)? {
+    if is_absent(cx, object, key)? {
         return Err(Halt::Unsupported("redefining a built-in that is not there yet"));
     }
     if cx.define_own(object, key, property)? {

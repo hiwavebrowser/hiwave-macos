@@ -30,7 +30,6 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     Ok(())
 }
 
-/// `Function.prototype[Symbol.hasInstance]`: what `instanceof` asks when the function has no other answer.
 /// `f.caller` and `f.arguments`, read or assigned: in V8 `null` for a sloppy function that is not running, the
 /// caller or the arguments for one that is, and a `TypeError` for the rest. None of that is kept here.
 fn caller_or_arguments<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {

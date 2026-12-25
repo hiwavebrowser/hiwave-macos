@@ -50,7 +50,10 @@ pub mod intrinsic {
     /// program's own.
     pub const NOT_BUILT: usize = 20;
     /// For the built-in library: its own objects that are not reachable from a global.
-    pub const LIBRARY: usize = 21;
+    /// `Array.prototype.values`, which every arguments object has as its `Symbol.iterator`. Until the library has
+    /// array iterators it is a function with the right name and length that stops the program when it is called.
+    pub const ARRAY_VALUES: usize = 21;
+    pub const LIBRARY: usize = 22;
     /// Where the first frame starts.
     pub const FLOOR: usize = 64;
 }
@@ -251,6 +254,8 @@ impl<S: Store> Vm<S> {
         registers[STACK_SETTER].set(cx.peek(setter));
         let absent = cx.function_with("", 0, not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[NOT_BUILT].set(cx.peek(absent));
+        let values = cx.function_with("values", 0, values_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
+        registers[ARRAY_VALUES].set(cx.peek(values));
         for (at, class) in [(GLOBAL, Class::Global), (ARRAY_PROTO, Class::Array), (SYMBOL_PROTO, Class::Ordinary), (BIGINT_PROTO, Class::Ordinary)] {
             registers[at].set(self.store.new_object(&registers[OBJECT_PROTO], class, 0).map_err(oom)?);
         }
@@ -544,10 +549,7 @@ impl<S: Store> Vm<S> {
             let thrower = cx.at(intrinsic::THROW_TYPE_ERROR);
             cx.define_accessor(object, names::CALLEE, thrower, thrower, Attrs::NONE)?;
         }
-        // `Array.prototype.values` when there are iterators. Until then reading it stops the program, as it does
-        // on `Array.prototype`.
-        let lacking = cx.at(intrinsic::NOT_BUILT);
-        cx.define_accessor(object, Key::ITERATOR, lacking, lacking, Attrs::CONFIGURABLE)?;
+        cx.define(object, Key::ITERATOR, cx.at(intrinsic::ARRAY_VALUES), Attrs::HIDDEN)?;
         Ok(cx.peek(object))
     }
 
@@ -1278,6 +1280,11 @@ impl<S: Store> Vm<S> {
     }
 
     /// A program's `var` (as `undefined`) or function on the global object. An indirect `eval`'s can be deleted.
+    ///
+    /// Whether the global object takes new keys is not asked (`CanDeclareGlobalVar`, `CanDeclareGlobalFunction`).
+    /// No program can tell today: a realm runs one program, and its declarations are made before any of its code.
+    /// The change that lets a second program run in a realm (an indirect `eval` is one) must add the check, for
+    /// every name before any is made, with cases recorded in Chrome.
     #[inline(never)]
     fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>) -> Result<(), Halt> {
         let attrs = match self.store.own(global.get(), key) {
@@ -1300,6 +1307,10 @@ impl<S: Store> Vm<S> {
 
 fn nothing<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     Ok(cx.undefined())
+}
+
+fn values_not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Err(Halt::Unsupported("Array.prototype.values"))
 }
 
 fn not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
