@@ -10,6 +10,7 @@ use sg_engine::{BoaEngine, Engine, SgEngine};
 mod arguments;
 mod array;
 mod bigint;
+mod buffer;
 mod builtins;
 mod classes;
 mod date;

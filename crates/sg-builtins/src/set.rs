@@ -2,7 +2,7 @@
 use crate::iterator::Iteration;
 use crate::map::{add, advance, charge_key, construct_with, finish, iterator, receiver, size_getter, species, visit, Collection, ENTRIES, KEYS};
 use crate::{built, constructor, kept, link, members, Out};
-use sg_vm::{names, Args, Attrs, Class, Cursor, Halt, Key, Local, Scope, Store};
+use sg_vm::{names, Args, Attrs, Class, Cursor, Halt, Local, Scope, Store};
 
 const SET: Collection = Collection { name: "Set", class: Class::Set, iterator: Class::SetIterator, proto: kept::SET, adder: "add", pairs: false };
 

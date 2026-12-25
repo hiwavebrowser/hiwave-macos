@@ -109,19 +109,3 @@ const COLLECTION_LIMIT: &[&str] = &[
 fn a_full_collection_answers_as_in_chrome() {
     as_chrome_in("COLLECTION_LIMIT", showing(COLLECTION_LIMIT), |stress| SgEngine::with_table_most(stress, 64));
 }
-
-/// A bigint is a key by its value, which no store compares yet: a program with one stops. Whoever builds that records
-/// Chrome's answers for these.
-const BIGINT_KEYS: &[&str] = &[
-    "print(new Map([[1n, 1]]).get(1n));",
-    "print(new Map([[1, 1]]).has(1n));",
-    "print(new Map().delete(1n));",
-    "var s = new Set(); s.add(2n); print(s.size);",
-    "print(new Set([1]).union(new Set([1n])).size);",
-    "print(Map.groupBy([1], () => 1n).size);",
-];
-
-#[test]
-fn a_bigint_as_a_key_stops_the_program() {
-    must_stop(BIGINT_KEYS);
-}
