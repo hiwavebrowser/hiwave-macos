@@ -405,6 +405,7 @@ fn substr<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     cut(cx, text, from, from + units)
 }
 
+/// White space and line ends, as the language has them. All are single units.
 fn is_space(unit: u16) -> bool {
     char::from_u32(u32::from(unit)).is_some_and(sg_vm::is_space)
 }
@@ -717,16 +718,21 @@ fn replaced<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, all
     if calls {
         return replaced_by_calls(cx, text, needle, by, first, all);
     }
-    // Once to know the length, and once to write.
+    // Once to know the length, and once to write. The error for one that is too long is made after the count: while the
+    // store lends the texts nothing may be allocated, so there any halt ends it.
     let mut len = 0;
-    expand(cx, text, needle, by, first, all, |piece| {
+    let counted = expand(cx, text, needle, by, first, all, |piece| {
         len += piece.len();
         if len > MAX_LENGTH {
-            Err(too_long(cx))
+            Err(Halt::Interrupted)
         } else {
             Ok(())
         }
-    })?;
+    });
+    if len > MAX_LENGTH {
+        return Err(too_long(cx));
+    }
+    counted?;
     let wide = lend(cx, text, |t| t.wide()) || lend(cx, by, |t| t.wide());
     fill(cx, len, wide, |out: &mut Filler| {
         expand(cx, text, needle, by, first, all, |piece| {
