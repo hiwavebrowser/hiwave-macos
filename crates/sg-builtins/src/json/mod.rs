@@ -1,7 +1,7 @@
 //! `JSON`.
 //!
 //! Neither direction recurses: a text or a value nested a million deep takes memory, not stack. What is open at a
-//! moment is kept by [`Open`]: the outer levels in registers, the rest in an array on the heap.
+//! moment is kept by [`Open`]: the outer levels in registers while there are enough, the rest in an array on the heap.
 //!
 //! `parse.rs` has one way through and some shortcuts on it (`read`'s `FAST`). `stringify.rs` first tries the pass in
 //! `plain.rs`, which only reads, and starts again with its general way when that meets anything a program could
@@ -48,13 +48,16 @@ fn register<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
 /// How many open containers have a register each. More than the pages we know nest, and few enough to be nothing to
 /// the collector, which goes through all registers in use.
 const NEAR: usize = 128;
+/// The registers that must be free for a container to be given one. Native code is promised far fewer than `NEAR`, and
+/// may be called where recursion has all but filled the stack; so many are left for the calls made from here.
+const ROOM: usize = 320;
 
 /// The containers under way round the innermost, by depth. The registers are made when a depth is first come to, so
 /// a flat value costs none.
 struct Open<'s> {
     near: Vec<Local<'s>>,
     limit: usize,
-    /// An array of those from depth `limit` on.
+    /// An array of the others. Once it is there no more registers are made.
     far: Option<Local<'s>>,
 }
 
@@ -70,7 +73,8 @@ impl<'s> Open<'s> {
             cx.assign(*there, container);
             return Ok(());
         }
-        if depth < self.limit {
+        let store = cx.store();
+        if self.far.is_none() && depth < self.limit && store.registers().len() - store.top() > ROOM {
             let there = register(cx)?;
             cx.assign(there, container);
             self.near.push(there);
@@ -105,7 +109,7 @@ impl<'s> Open<'s> {
     }
 
     fn place(&self, depth: usize) -> Key {
-        Key::Index((depth - self.limit) as u32)
+        Key::Index((depth - self.near.len()) as u32)
     }
 }
 
