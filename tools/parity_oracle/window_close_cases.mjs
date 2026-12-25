@@ -128,7 +128,8 @@ try {
   await context.close();
   context = await chromium.launchPersistentContext(dir, { ...options, headless: true, args: [...(options.args || []), '--restore-last-session'] });
   await new Promise((r) => setTimeout(r, 2000));
-  const restored = context.pages().filter((p) => p.url().startsWith(base));
+  // In path order: Chrome restores them in either order.
+  const restored = context.pages().filter((p) => p.url().startsWith(base)).sort((x, y) => x.url().localeCompare(y.url()));
   if (!restored.length) cases.push({ name: 'restored from the session', restored: false, urls: context.pages().map((p) => p.url()) });
   for (const p of restored) {
     await p.waitForLoadState('load');

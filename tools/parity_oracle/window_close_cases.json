@@ -18,6 +18,26 @@
    ]
   },
   {
+   "name": "new tab, then typed, 1 entry",
+   "start": "chrome://new-tab-page/",
+   "history_length": 2,
+   "closed_in_turn": false,
+   "gone": false,
+   "console": [
+    "Scripts may close only the windows that were opened by them."
+   ]
+  },
+  {
+   "name": "new tab, then typed, 2 entries",
+   "start": "chrome://new-tab-page/",
+   "history_length": 3,
+   "closed_in_turn": false,
+   "gone": false,
+   "console": [
+    "Scripts may close only the windows that were opened by them."
+   ]
+  },
+  {
    "name": "window.open, 1 entry",
    "history_length": 1,
    "closed_in_turn": true,
@@ -90,6 +110,13 @@
    ]
   },
   {
+   "name": "restored from the session, /p/one",
+   "history_length": 1,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
    "name": "restored from the session, /p/two-b",
    "history_length": 2,
    "closed_in_turn": false,
@@ -97,13 +124,6 @@
    "console": [
     "Scripts may close only the windows that were opened by them."
    ]
-  },
-  {
-   "name": "restored from the session, /p/one",
-   "history_length": 1,
-   "closed_in_turn": true,
-   "gone": true,
-   "console": []
   }
  ]
 }
