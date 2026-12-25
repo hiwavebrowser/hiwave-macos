@@ -68,6 +68,11 @@ fn for_key<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn key_for<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let symbol = args.get(0);
     if cx.kind(symbol) != Kind::Symbol {
+        // Chrome names the value in its message without running any of the program's code. So does this for a
+        // primitive; an object's own `toString` is the program's code, and is not asked.
+        if cx.is_object(symbol) {
+            return Err(cx.type_error("the argument is not a symbol"));
+        }
         let shown = String::from_utf16_lossy(&cx.to_units(symbol)?);
         return Err(cx.type_error(&format!("{shown} is not a symbol")));
     }

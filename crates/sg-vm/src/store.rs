@@ -311,12 +311,17 @@ pub trait Store {
     fn with_string<R>(&self, string: Self::V, f: impl FnOnce(&[u16]) -> R) -> R;
     /// A symbol that is the same as no other. `description` holds a string or `undefined`. Symbols are numbered from
     /// 0 in the order they are made, going up by one, so the order the realm makes the well-known ones in fixes
-    /// their keys ([`Key::ITERATOR`] and the rest). A number is never given to a second symbol while a value or a
-    /// property key with it exists. `OutOfMemory` also when the numbers run out.
+    /// their keys ([`Key::ITERATOR`] and the rest). `OutOfMemory` also when the numbers run out.
+    ///
+    /// A number is never given to a second symbol. A [`Key`] is plain data that callers keep where no store sees
+    /// it (a list of an object's keys while a getter runs, the key of a symbol that only a `@@toPrimitive`
+    /// returned), so a key in a caller's hands counts as a use of its number like any value or property does.
     fn new_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// The key a symbol is as a property's name: the same for the life of the symbol.
     fn symbol_key(&self, symbol: Self::V) -> Key;
-    /// The symbol a [`Key::Symbol`] names. Only for a number that has been made; it may panic for another.
+    /// The symbol a [`Key::Symbol`] names: for every number `new_symbol` has given, the well-known ones included,
+    /// however long ago and whether or not anything else still holds the symbol. It may panic for a number that
+    /// was never given.
     fn key_symbol(&self, key: Key) -> Self::V;
     /// The string a symbol was made with, or `undefined`.
     fn symbol_description(&self, symbol: Self::V) -> Self::V;

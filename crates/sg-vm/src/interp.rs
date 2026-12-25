@@ -193,6 +193,8 @@ pub struct Vm<S: Store> {
     stack: Cell<usize>,
     /// How far below it native code may still call back in.
     native_stack: usize,
+    /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
+    pub(crate) has_instance: Cell<u32>,
 }
 
 impl<S: Store> Vm<S> {
@@ -213,6 +215,7 @@ impl<S: Store> Vm<S> {
             private_names: Cell::new(0),
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
+            has_instance: Cell::new(u32::MAX),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -541,7 +544,10 @@ impl<S: Store> Vm<S> {
             let thrower = cx.at(intrinsic::THROW_TYPE_ERROR);
             cx.define_accessor(object, names::CALLEE, thrower, thrower, Attrs::NONE)?;
         }
-        cx.define(object, Key::ITERATOR, cx.undefined(), Attrs::HIDDEN)?;
+        // `Array.prototype.values` when there are iterators. Until then reading it stops the program, as it does
+        // on `Array.prototype`.
+        let lacking = cx.at(intrinsic::NOT_BUILT);
+        cx.define_accessor(object, Key::ITERATOR, lacking, lacking, Attrs::CONFIGURABLE)?;
         Ok(cx.peek(object))
     }
 

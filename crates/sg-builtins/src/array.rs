@@ -210,8 +210,12 @@ fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let mut n: u64 = 0;
     for i in 0..=args.len() {
         let item = if i == 0 { o } else { args.get(i - 1) };
-        // `IsConcatSpreadable` reads `Symbol.isConcatSpreadable` first; no object can have one yet.
-        if cx.is_array(item) {
+        // `IsConcatSpreadable`: what the item says of itself, and an array when it says nothing.
+        let spreads = cx.is_object(item) && {
+            let says = cx.get(item, Key::IS_CONCAT_SPREADABLE)?;
+            if cx.is_undefined(says) { cx.is_array(item) } else { cx.to_boolean(says) }
+        };
+        if spreads {
             let length = length_of(cx, item)?;
             if n + length > MAX_LENGTH {
                 return Err(cx.type_error("Invalid array length"));

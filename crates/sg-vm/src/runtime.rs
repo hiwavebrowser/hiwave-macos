@@ -5,7 +5,7 @@
 //! rooted first.
 use crate::interp::{intrinsic, primitive_number, primitive_units, Failure, Halt, Hint, Relation, Vm, RESERVE};
 use crate::scope::Scope;
-use crate::store::{index_of, names, Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
+use crate::store::{index_of, names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
 use std::cell::Cell;
 
 type R<T> = Result<T, Halt>;
@@ -1087,38 +1087,57 @@ impl<S: Store> Vm<S> {
         Ok(primitive_number(&self.store, a) == primitive_number(&self.store, b))
     }
 
-    /// `a instanceof b`.
+    /// `a instanceof b` (`InstanceofOperator`).
+    ///
+    /// A bound function hands the question to the function it stands for, which is asked from the start: for its
+    /// own `@@hasInstance` first. That is a loop here, so a long chain of binds costs no stack. Where the method
+    /// found is the realm's `Function.prototype[@@hasInstance]`, what it would do is done in place.
     #[inline(never)]
     pub(crate) fn instance_of(&self, a: &Cell<S::V>, b: &Cell<S::V>) -> R<bool> {
-        if !b.get().is_object() {
-            return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not an object"));
+        let cx = Scope::open(self);
+        let b = cx.cell(cx.root(b.get())?)?;
+        loop {
+            if !b.get().is_object() {
+                return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not an object"));
+            }
+            let method = self.get(b, Key::HAS_INSTANCE)?;
+            let ordinary = matches!(self.store.callable(method), Some(Callable::Native(n)) if n == self.has_instance.get());
+            if !method.is_nullish() && !ordinary {
+                let result = self.call(method, b, &[a])?;
+                return Ok(crate::interp::truthy(&self.store, result));
+            }
+            if self.store.callable(b.get()).is_none() {
+                if ordinary {
+                    return Ok(false);
+                }
+                return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not callable"));
+            }
+            match self.stands_for(b.get()) {
+                Some(target) => {
+                    cx.charge(1)?;
+                    b.set(target);
+                }
+                None => return self.in_prototype_chain(b, a),
+            }
         }
-        let method = self.get(b, Key::HAS_INSTANCE)?;
-        if !method.is_nullish() {
-            let result = self.call(method, b, &[a])?;
-            return Ok(crate::interp::truthy(&self.store, result));
-        }
-        if self.store.callable(b.get()).is_none() {
-            return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not callable"));
-        }
-        self.ordinary_has_instance(b, a)
     }
 
     /// `OrdinaryHasInstance(constructor, value)`.
     pub(crate) fn ordinary_has_instance(&self, constructor: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
-        if self.store.callable(constructor.get()).is_none() || !value.get().is_object() {
+        if self.store.callable(constructor.get()).is_none() {
             return Ok(false);
         }
-        // A bound function has no `prototype`: the question goes to the function it stands for, however many
-        // times that one was bound in turn. Each step is a function made earlier, so the walk ends.
-        let cx = Scope::open(self);
-        let mut constructor = constructor;
-        if let Some(mut target) = self.stands_for(constructor.get()) {
-            while let Some(next) = self.stands_for(target) {
-                cx.charge(1)?;
-                target = next;
-            }
-            constructor = cx.cell(cx.root(target)?)?;
+        if let Some(target) = self.stands_for(constructor.get()) {
+            let cx = Scope::open(self);
+            return self.instance_of(value, cx.cell(cx.root(target)?)?);
+        }
+        self.in_prototype_chain(constructor, value)
+    }
+
+    /// The end of `OrdinaryHasInstance`, for a function that stands for no other.
+    fn in_prototype_chain(&self, constructor: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
+        if !value.get().is_object() {
+            return Ok(false);
         }
         let proto = self.get(constructor, names::PROTOTYPE)?;
         if !proto.is_object() {

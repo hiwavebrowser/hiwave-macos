@@ -549,6 +549,18 @@ impl<'v, S: Store> Scope<'v, S> {
         scope.define(object, scope.key(name)?, f, Attrs::HIDDEN)
     }
 
+    /// `Function.prototype[@@hasInstance]`. A realm has one, and `instanceof` knows it from any other method.
+    pub fn has_instance_function(&self) -> R<Local<'_>> {
+        fn has_instance<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> R<Local<'s>> {
+            Ok(cx.boolean(cx.ordinary_has_instance(args.this(), args.get(0))?))
+        }
+        let f = self.function("[Symbol.hasInstance]", 1, has_instance::<S>)?;
+        if let Some(crate::store::Callable::Native(n)) = self.store().callable(self.peek(f)) {
+            self.vm.has_instance.set(n);
+        }
+        Ok(f)
+    }
+
     /// `OrdinaryHasInstance(constructor, value)`.
     pub fn ordinary_has_instance(&self, constructor: Local, value: Local) -> R<bool> {
         self.vm.ordinary_has_instance(self.cell(constructor)?, self.cell(value)?)
