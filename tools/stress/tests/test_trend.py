@@ -92,3 +92,32 @@ def test_runs_on_one_landing_are_one_point_their_median(tmp_path):
             trend.append(p, {"landing": lid, "suite": "speedometer", "value": v, "lower_is_better": False})
     out = trend.check(p, {}, None)
     assert out == ["speedometer: B 10 (+0.00% vs A) (report-only)"]
+
+
+def framed(landing, value, viewport):
+    size = {"box": [900, 600], "viewport": viewport, "canvas": None}
+    wrong = None if viewport == [900, 600] else "frame %dx%d, not 900x600: Suits" % tuple(viewport)
+    return {"suite": "motionmark", "status": "ok", "score": value, "frame_sizes": {"Suits": size}, "not_comparable": wrong}
+
+
+def test_a_motionmark_series_starts_again_where_its_frame_changes_size(tmp_path):
+    old = [630, 628, 631, 629, 630]             # from before the runner read the size
+    new = [512, 511, 513, 512, 512]
+    p = series(tmp_path, old + new, suite="motionmark")
+    assert trends(trend.check(p, {}, None)), "without the size this is a fall"
+    p.unlink()
+    p = series(tmp_path, old, suite="motionmark")
+    for i, v in enumerate(new):
+        rec = tmp_path / "r.json"
+        rec.write_text(json.dumps(framed("N%d" % i, v, [900, 600])))
+        assert trend.main(["add-record", str(p), str(rec), "--landing", "N%d" % i]) == 0
+    out = trend.check(p, {}, None)
+    assert trends(out) == []
+    assert "motionmark: frame 900x600 since N0 (not read before): earlier rows are not compared" in out
+
+
+def test_a_score_from_another_frame_size_is_not_added(tmp_path, capsys):
+    rec, p = tmp_path / "r.json", tmp_path / "s.jsonl"
+    rec.write_text(json.dumps(framed("L1", 630, [300, 150])))
+    assert trend.main(["add-record", str(p), str(rec), "--landing", "L1"]) == 0
+    assert not p.exists() and "not comparable: frame 300x150, not 900x600" in capsys.readouterr().out

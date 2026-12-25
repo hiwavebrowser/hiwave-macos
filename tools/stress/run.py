@@ -1552,6 +1552,30 @@ def frames_by_test(progress):
     return {str(p.get("test")): p["frames"] for p in progress if p.get("event") == "test-done" and p.get("frames")}
 
 
+# The frame MotionMark draws in, in our 1280 px wide window (its `body.medium`: motionmark.js picks by the window's
+# width). Another size is another amount of work.
+MOTIONMARK_FRAME = [900, 600]
+
+
+def frame_sizes(progress):
+    """The test frame's box, viewport and canvas as reporter.js read them, by the test they were read at."""
+    return {str(p.get("test")): p.get("size") for p in progress if p.get("event") == "frame-size"}
+
+
+def not_comparable(suite, progress):
+    """Why this MotionMark score can't be compared with others: a test whose frame did not have the expected size, or
+    whose size was not read. None = every finished test drew in MOTIONMARK_FRAME, or another suite."""
+    if suite != "motionmark":
+        return None
+    sizes = frame_sizes(progress)
+    wrong = {}
+    for test in [str(p.get("test")) for p in progress if p.get("event") == "test-done"]:
+        seen = (sizes.get(test) or {}).get("viewport")
+        if seen != MOTIONMARK_FRAME:
+            wrong.setdefault("%sx%s" % tuple(seen) if seen else "not read", []).append(test)
+    return "; ".join("frame %s, not %dx%d: %s" % (size, *MOTIONMARK_FRAME, ", ".join(tests)) for size, tests in wrong.items()) or None
+
+
 def headless_events(path):
     """From parity-capture's event log: request hosts and script errors."""
     hosts, errors, unsupported = {}, [], {}
@@ -2181,6 +2205,8 @@ def main():
         "engine_errors_refused": log_console_refused(work / "app.log") if handle is not None else 0,
         # MotionMark: frames by complexity for each finished test.
         "frames": frames_by_test(record.progress),
+        "frame_sizes": frame_sizes(record.progress),
+        "not_comparable": not_comparable(args.suite, record.progress),
         "rss_by_test": rss_growth(record.progress),
         "off_machine": left,
         "discarded_score": discarded_score,
