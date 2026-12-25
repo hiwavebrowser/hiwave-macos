@@ -1,7 +1,7 @@
 //! `Promise`: its lists.
 use super::*;
-use sg_builtins::{announce, end_of_turn, late_handlers};
-use sg_vm::{intrinsic, model::Model, Attrs, Halt, Local, Scope, Vm};
+use sg_builtins::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
+use sg_vm::{intrinsic, model::Model, Args, Attrs, Halt, Local, Scope, Store, Vm};
 use std::cell::RefCell;
 use std::sync::{atomic::AtomicU64, Arc};
 
@@ -225,6 +225,53 @@ fn the_four_that_take_many_look_as_in_chrome() {
 #[test]
 fn the_four_take_as_many_elements_as_in_chrome() {
     as_chrome_unmoved("PROMISE_MOST", showing(PROMISE_MOST));
+}
+
+/// `queueMicrotask`: itself, what it refuses, how it calls, and its place among the jobs of promises.
+const MICROTASKS: &[&str] = &[
+    "print(queueMicrotask.length, queueMicrotask.name, 'prototype' in queueMicrotask, queueMicrotask(() => 5)); t(() => new queueMicrotask(() => 0));",
+    "t(() => queueMicrotask()); [undefined, null, 5, 'f', {}, [], Symbol()].forEach((v) => t(() => queueMicrotask(v))); t(() => queueMicrotask.call(undefined, () => print('called with undefined'))); t(() => queueMicrotask.call(null, () => print('called with null')));",
+    "queueMicrotask(function () { 'use strict'; print(this, arguments.length); }); queueMicrotask(function () { print(this === globalThis, arguments.length); }); queueMicrotask(class {}.constructor); queueMicrotask(print.bind(null, 'bound', 1), 'ignored');",
+    "print('start'); queueMicrotask(() => { print('a'); queueMicrotask(() => { print('c'); Promise.resolve().then(() => print('e')); queueMicrotask(() => print('f')); }); }); Promise.resolve().then(() => print('b')).then(() => print('d')); print('end');",
+    "Promise.reject(1).catch(() => print('caught')); queueMicrotask(() => print('one')); Promise.resolve({ then(f) { print('then'); f(); } }).then(() => print('after')); queueMicrotask(() => print('two'));",
+    "var n = 0; function more() { if (++n < 100000) queueMicrotask(more); else print(n); } more(); var f = () => { n; }; for (var i = 0; i < 1000; i++) queueMicrotask(f); queueMicrotask(() => print('the same function a thousand times'));",
+];
+
+#[test]
+fn microtasks_run_when_they_do_in_chrome() {
+    as_chrome_in("MICROTASKS", showing(MICROTASKS), |stress| {
+        // It is the browser's and not the language's, so the engine does not bring it itself.
+        let mut engine = SgEngine::with_stress(stress);
+        engine.add_function("queueMicrotask", 1, queue_microtask);
+        engine
+    });
+}
+
+/// The host puts a function of its own in the queue, with something the function keeps. What one throws the host gets.
+#[test]
+fn the_host_may_queue_a_call() {
+    on_script_thread(|| {
+        let vm = realm(1);
+        let cx = vm.scope();
+        run(&vm, "var said = []; Promise.resolve().then(() => said.push('promise'));").unwrap();
+        for word in ["one", "two"] {
+            let call = cx.closure("", 0, says_and_throws, false, 1).unwrap();
+            cx.set_slot(call, 0, cx.string(word).unwrap());
+            queue_call(&cx, call).unwrap();
+        }
+        run(&vm, "Promise.resolve().then(() => said.push('last'));").unwrap();
+        for word in ["one", "two"] {
+            assert_eq!(vm.run_jobs(), Err(Halt::Throw));
+            assert_eq!(text(&cx, cx.caught().unwrap()), word);
+        }
+        assert_eq!(vm.run_jobs(), Ok(()));
+        run(&vm, "print(said.join());").unwrap();
+        assert_eq!(vm.output(), ["promise,last"]);
+    });
+}
+
+fn says_and_throws<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    Err(cx.throw(cx.slot(args.callee(), 0)?))
 }
 
 #[test]
