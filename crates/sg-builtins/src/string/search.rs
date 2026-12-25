@@ -7,7 +7,7 @@ use sg_vm::{Halt, Scope, Store};
 type Found = Result<Option<usize>, Halt>;
 
 /// The first place at or after `from` where `needle` is.
-pub(super) fn first<S: Store>(cx: &Scope<'_, S>, text: Lent, needle: Lent, from: usize) -> Found {
+pub(crate) fn first<S: Store>(cx: &Scope<'_, S>, text: Lent, needle: Lent, from: usize) -> Found {
     if from > text.len() || needle.len() > text.len() - from {
         return Ok(None);
     }
@@ -18,7 +18,7 @@ pub(super) fn first<S: Store>(cx: &Scope<'_, S>, text: Lent, needle: Lent, from:
 }
 
 /// The last place at or before `from` where `needle` is.
-pub(super) fn last<S: Store>(cx: &Scope<'_, S>, text: Lent, needle: Lent, from: usize) -> Found {
+pub(crate) fn last<S: Store>(cx: &Scope<'_, S>, text: Lent, needle: Lent, from: usize) -> Found {
     if needle.len() > text.len() {
         return Ok(None);
     }

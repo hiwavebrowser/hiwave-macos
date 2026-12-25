@@ -52,6 +52,7 @@ var o = {}; Object.defineProperty(o, Symbol.iterator, {get: function () { log.pu
     r#"t(function () { return Array.from({length: 4294967296}); }); t(function () { return Array.from({length: Infinity}); }); t(function () { return Array.from.call(function () { return Object.freeze({length: 0}); }, {length: 0}); }); t(function () { return Array.from.call(function () { return Object.freeze([]); }, {length: 1}); }); t(function () { return Array.from.call(function () { return Object.defineProperty([], 'length', {writable: false}); }, [1]); }); t(function () { return Array.from.call(function () { return {set length(v) { throw new Error('length ' + v); }}; }, [1, 2]); }); t(function () { return Array.from.call(function () { return {get length() { return 1; }}; }, [1, 2]); });
 t(function () { return Array.of.call(function () { return Object.freeze([]); }, 1); }); t(function () { return Array.of.call(function () { return Object.freeze({}); }); }); t(function () { return Array.of.call(function (n) { this.n = n; }, 1, 2, 3); });"#,
     r#"var AIP = Object.getPrototypeOf([].values()), next = AIP.next, calls = 0; AIP.next = function () { calls++; return next.call(this); }; t(function () { return Array.from([1, 2]); }); print(calls); AIP.next = next; var a = [1, 2]; a[Symbol.iterator] = function () { return [7, 8, 9].values(); }; t(function () { return Array.from(a); }); var saved = A[Symbol.iterator]; A[Symbol.iterator] = undefined; t(function () { return Array.from([1, , 2]); }); A[Symbol.iterator] = saved; (function () { t(function () { return 0; }); print(q(Array.from(arguments)), q(Array.from(arguments, function (v) { return v + 1; }))); })(5, 6);"#,
+    r#"t(function () { return Array.from('ab'); }); t(function () { return Array.from(''); }); t(function () { return Array.from('a\ud83d\ude00b\ud83d').map(function (c) { return c.length + ':' + c.charCodeAt(0); }); }); t(function () { return Array.from(new String('xy'), function (c, i) { return c + i; }); }); t(function () { return Array.from('ab', 'c'); }); t(function () { return Array.from.call(function () { this.n = arguments.length; }, 'ab'); }); String.prototype[Symbol.iterator] = function () { 'use strict'; log.push(typeof this); return [1, 2][Symbol.iterator](); }; t(function () { return Array.from('zzz'); }); said(); String.prototype[Symbol.iterator] = undefined; t(function () { return Array.from('zzz'); }); String.prototype[Symbol.iterator] = 5; t(function () { return Array.from('zzz'); });"#,
 ];
 
 const ARRAY_FROM_ORDER: &[&str] = &[
@@ -213,8 +214,6 @@ fn random_programs(seeds: std::ops::RangeInclusive<u32>) -> Vec<String> {
 const MUST_STOP: &[&str] = &[
     "print(typeof Array.fromAsync);",
     "print([1.5].toLocaleString());",
-    // A string has no iterator yet.
-    "print(Array.from('ab').length);",
     // The text of a program's own function, and the name one was made with, are not kept.
     "function K() {} try { [1].sort(new K()); } catch (e) { print(e.message); }",
     "function K() { this.length = 1; this[0] = 1; } try { Array.prototype.pop.call(Object.freeze(new K())); } catch (e) { print(e.message); }",

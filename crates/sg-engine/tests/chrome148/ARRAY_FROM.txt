@@ -128,3 +128,15 @@ TypeError: Cannot add property length, object is not extensible
 0
 [5, 6] [6, 7]
 # ok
+==== sg-case 9b30a8787179b710
+['a', 'b']
+[]
+['1:97', '2:55357', '1:98', '1:55357']
+['x0', 'y1']
+TypeError: string "c" is not a function
+{0: 'a', 1: 'b', n: 0, length: 2}
+[1, 2]
+string
+['z', 'z', 'z']
+TypeError: %Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function
+# ok

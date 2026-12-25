@@ -9,7 +9,6 @@ const NOT_BUILT: &[&str] = &[
     "print(Object.getOwnPropertyNames(globalThis).length);",
     "print(typeof Object.getOwnPropertyDescriptors(globalThis));",
     "print(Math.sumPrecise([1, 2]));",
-    "try { print(Object.fromEntries('ab')); } catch (e) { print(e.name); }",
     "print(typeof Object.groupBy);",
     "print('sumPrecise' in Math && typeof Math.sumPrecise);",
     "print(typeof Object.getOwnPropertyDescriptors(Math).sumPrecise.value);",
