@@ -1012,8 +1012,21 @@ impl<S: Store> Vm<S> {
             let x = self.to_number(a)?;
             return Ok(S::V::number(x + self.to_number(b)?));
         }
+        // Two strings are measured before either is copied.
+        if a.get().kind() == Kind::String && b.get().kind() == Kind::String {
+            let lengths = self.store.with_string(a.get(), <[u16]>::len).checked_add(self.store.with_string(b.get(), <[u16]>::len));
+            if !crate::convert::string_fits(lengths) {
+                return Err(self.error(ErrorKind::Range, "Invalid string length"));
+            }
+        }
         let mut units = self.to_units(a)?;
-        units.extend(self.to_units(b)?);
+        let more = self.to_units(b)?;
+        if !crate::convert::string_fits(units.len().checked_add(more.len())) {
+            return Err(self.error(ErrorKind::Range, "Invalid string length"));
+        }
+        // The copy is work a long loop of small additions never shows otherwise.
+        self.charge(1 + ((units.len() + more.len()) >> 6) as u32)?;
+        units.extend(more);
         self.store.new_string(&units).map_err(OutOfMemory::halt)
     }
 

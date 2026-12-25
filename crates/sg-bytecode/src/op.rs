@@ -243,6 +243,14 @@ ops! {
     /// `quiet` 0 the loop is leaving in good order: what the call throws is thrown, and so is a `TypeError` if it
     /// does not give an object. With `quiet` 1 the loop is already throwing: whatever the call does is dropped.
     IteratorClose { i: R, quiet: Int8 }
+    /// One element of an array pattern. `done` says the iterator is finished, or threw: then `d` is `undefined`
+    /// and nothing is asked. Otherwise `done` is true while `next` runs, and false again when it gave a value.
+    IteratorNext { d: W, i: R, n: R, done: R }
+    /// The rest element of an array pattern: an array of every value still to come.
+    IteratorRest { d: W, i: R, n: R, done: R }
+    /// The rest property of an object pattern: a new object with the enumerable properties `a` has of its own,
+    /// but for the keys in array `keys`.
+    CopyRest { d: W, a: R, keys: R }
 
     /// Element `index` of the arguments object in `a`, if it was passed, is from now on slot `slot` of the
     /// environment in `env`: the parameter's variable.

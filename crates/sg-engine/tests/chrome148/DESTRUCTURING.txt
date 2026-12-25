@@ -1,0 +1,127 @@
+==== sg-case 37647f17bbc96381
+1 2
+3 5 6 4 undefined undefined
+1 x,y 5
+3
+# ok
+==== sg-case 8e5711689dfae546
+1 2
+3 4 9
+7 1
+m,n
+ok
+# ok
+==== sg-case 09518913dc70cadc
+1 2
+zero one 2
+sym
+10 20
+# ok
+==== sg-case 44c276e64295b261
+1 2 get a | default a | get b
+# ok
+==== sg-case ed347e62fc0d5360
+1 2
+key p | target p | get p | key q | target q | get q
+# ok
+==== sg-case 7fdd405cbf7e6e2b
+true
+true
+true
+undefined
+ok
+3
+ok
+true
+true
+true
+# ok
+==== sg-case d7eeb096ea8690f1
+5,b 3 1
+own undefined undefined true
+# ok
+==== sg-case 9a918d1df7a033dd
+2 b,a,c a,c
+1 true true true undefined
+# ok
+==== sg-case 27ae1e164061416a
+1,2,3,4,, 1,9,8,7,6,5 1
+3
+true
+dflt 1 2
+# ok
+==== sg-case f0be4e561715b664
+5 1
+true
+true
+true
+3
+# ok
+==== sg-case 2c585202e4d33008
+a b c e named
+g h
+x y
+# ok
+==== sg-case 8b7f741bc1dc7556
+true
+true
+true
+true
+1 1
+# ok
+==== sg-case 61d10a57e06acf14
+1:B,2:3
+1:B,2:3,p1
+last
+1:B,2:3,p1,3,2
+7 w
+# ok
+==== sg-case 2abaec602cc9888f
+0,1,2
+3
+0 1
+# ok
+==== sg-case dbbd530de5a6a7d2
+3 1 2
+1 1
+2,2,1
+x,y 2
+8 9 6 5
+# ok
+==== sg-case 949f87c68ab4f3ab
+true 1 undefined
+5 undefined
+value
+set
+object empty pattern
+# ok
+==== sg-case 30cf85701d5eca3f
+true
+true
+undefined
+fn 2
+Array
+null
+dflt
+proto
+# ok
+==== sg-case 45170d04c2e48b48
+true target
+true rest
+true 
+true 
+true one
+no error target,default
+true 
+true 
+# ok
+==== sg-case 1adff93c3ca29456
+1,0,-1,dd,true,,,2,2 0,1,-1,dd,true,,,3,2
+x,,0,1,2 1,2,2,,2
+# ok
+==== sg-case d141c9b5c1b2adbf
+2 2 0 2 1 5
+# ok
+==== sg-case 2e2457f519104349
+a c,e,h,1,2,
+# ok
