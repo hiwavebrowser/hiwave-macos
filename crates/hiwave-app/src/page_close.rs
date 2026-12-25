@@ -49,11 +49,12 @@ pub(crate) fn answer(state: &Arc<Mutex<AppState>>, tab: TabId, rights: rustkit_e
     // Chrome shows the opener again when the tab it opened closes while shown.
     let back = state.opened_from.get(&tab).copied().filter(|from| state.shell.get_tab(*from).is_some());
     let back = back
-        .map(|from| format!("if (t.classList.contains('active')) sendIpc('activate_tab', {{ id: '{}' }}); ", from.0))
+        .map(|from| format!("if (t && t.classList.contains('active')) sendIpc('activate_tab', {{ id: '{}' }}); ", from.0))
         .unwrap_or_default();
-    // The chrome runs it later: by then the person may have closed the tab or shown another.
+    // The chrome runs it later: by then the person may have shown another tab. The strip holds the
+    // shown workspace's tabs only; closing a tab already gone does nothing.
     Answer::Close(format!(
-        "(function () {{ var t = document.querySelector('.tab[data-id=\"{id}\"]'); if (!t) return; {back}sendIpc('close_tab', {{ id: '{id}' }}); }})();",
+        "(function () {{ var t = document.querySelector('.tab[data-id=\"{id}\"]'); {back}sendIpc('close_tab', {{ id: '{id}' }}); }})();",
         id = tab.0
     ))
 }

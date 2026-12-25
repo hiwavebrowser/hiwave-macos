@@ -2348,6 +2348,10 @@ fn on_open_request(
     let tab = open_page_tab(state, &open.url);
     if let Some(tab) = tab {
         rustkit_engine::note_opened_tab(tab.0, &open.url, open.from.as_ref());
+        // WINDOW-CLOSE: its page may close it. Not a tab from another app's link (`open_external_url`).
+        if let Ok(mut s) = state.lock() {
+            s.opened_by_page.insert(tab);
+        }
     }
     views.borrow_mut().note_open_request(opener, open, tab);
     tab
@@ -3151,11 +3155,8 @@ fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core:
             .map(hiwave_core::types::TabId),
         _ => None,
     }?;
-    if let Ok(mut s) = state.lock() {
-        s.opened_by_page.insert(tab);
-        if let Some(before) = before {
-            s.opened_from.insert(tab, before);
-        }
+    if let (Some(before), Ok(mut s)) = (before, state.lock()) {
+        s.opened_from.insert(tab, before);
     }
     Some(tab)
 }
