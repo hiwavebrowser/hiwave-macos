@@ -1,0 +1,94 @@
+==== sg-case 10ccba739de34074
+true true false
+[] 0 [] 1 false length,name length,name
+true false true false false
+TypeError
+# ok
+==== sg-case 7c8107451c75cbb5
+true undefined
+3 undefined message
+# ok
+==== sg-case cc361421281274b6
+4 4 
+4
+8 
+# ok
+==== sg-case 7d00f8ef82c10451
+undefined undefined
+null
+1
+mine Error: b [object Error]
+# ok
+==== sg-case 851ab8857aa8d7ba
+A
+A C
+# ok
+==== sg-case 74e3acc2254f6cae
+function true
+1 stack,message
+# ok
+==== sg-case 1c4953b76a650583
+stack,message true
+2
+stack,message,x
+# ok
+==== sg-case efe609008aa4e4b8
+stack 1
+1 9
+# ok
+==== sg-case 6553a4c2dca0f52d
+
+stack,message true
+q
+# ok
+==== sg-case 73d6bbdd3e2b1618
+stack,message,cause
+stack,cause
+stack,message
+a true false true
+# ok
+==== sg-case 0276df16154284ca
+undefined undefined  undefined
+undefined undefined undefined undefined undefined undefined
+# ok
+==== sg-case e9758d59fb8ce8db
+true true
+5
+1 1 false false true
+9
+# ok
+==== sg-case 9d410aeb084471ab
+ false true true true
+
+stack,message
+# ok
+==== sg-case 2e54b1cc2b6641b9
+false false undefined undefined constructor,name,message,toString constructor,name,message length,name,prototype,captureStackTrace,isError,stackTraceLimit
+# ok
+==== sg-case b2f4a6dbf73dd50b
+stack,message
+RangeError stack,message
+ReferenceError stack,message
+TypeError stack,message 
+# ok
+==== sg-case 923555ca2a26228e
+false undefined
+# ok
+==== sg-case eb8e4c5a84b4a552
+undefined
+# ok
+==== sg-case fbe009d9d2f874ad
+true
+# ok
+==== sg-case 674142e843f94822
+true
+# ok
+==== sg-case 8c71445ecdce8fd5
+stack,message
+# ok
+==== sg-case 131f8f6ef57fe515
+[object Object]
+# ok
+==== sg-case 49094546fc270729
+object
+# ok

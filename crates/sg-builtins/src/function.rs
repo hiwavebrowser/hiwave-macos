@@ -1,5 +1,5 @@
 //! `Function` and `Function.prototype`.
-use crate::{built, constructor, kept, link, list_from, members, names_last, Out};
+use crate::{built, constructor, kept, link, list_from, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Kind, Local, Scope, Store};
 
 /// A bound function's own values: what it calls, the `this` it passes, and an array of the arguments it passes first.
@@ -14,22 +14,18 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     cx.keep(kept::FUNCTION, function);
     let on_prototype =
         [built("apply", 2, apply::<S>), built("bind", 1, bind::<S>), built("call", 1, call::<S>), built("toString", 0, to_string::<S>)];
-    // The prototype is a function itself.
+    // The prototype is a function itself, so it has a `length` and a `name` already.
     // V8's are four functions of their own, and what they answer depends on the function asked about and on the
     // calls under way.
-    let mut accessors = Vec::new();
-    for name in ["caller", "arguments"] {
-        let getter = cx.function(&format!("get {name}"), 0, caller_or_arguments::<S>)?;
-        let setter = cx.function(&format!("set {name}"), 1, caller_or_arguments::<S>)?;
-        accessors.push((cx.key(name)?, getter, setter));
+    link(&cx, proto, function)?;
+    members(&cx, proto, &on_prototype)?;
+    for name in ["arguments", "caller"] {
+        let each = cx.child();
+        let getter = each.function(&format!("get {name}"), 0, caller_or_arguments::<S>)?;
+        let setter = each.function(&format!("set {name}"), 1, caller_or_arguments::<S>)?;
+        each.define_accessor(proto, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
     }
-    names_last(&cx, proto, || {
-        members(&cx, proto, &on_prototype)?;
-        for (key, getter, setter) in accessors {
-            cx.define_accessor(proto, key, getter, setter, Attrs::CONFIGURABLE)?;
-        }
-        link(&cx, proto, function)
-    })
+    Ok(())
 }
 
 /// `f.caller` and `f.arguments`, read or assigned: in V8 `null` for a sloppy function that is not running, the

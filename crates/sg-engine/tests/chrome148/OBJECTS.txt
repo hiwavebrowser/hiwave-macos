@@ -1,0 +1,292 @@
+==== sg-case 2cda0df1d559e5f6
+1 2 three three two undefined object number
+# ok
+==== sg-case b160fb8348289afe
+7 4 9 7 6 5 NaN NaN
+# ok
+==== sg-case e31501f0c58c37c9
+abc d z z big half undefined n n undefined undefined 1 1
+# ok
+==== sg-case a2ec0c15ed58994c
+3 true true true undefined
+# ok
+==== sg-case 630f6f8c8b4799e5
+1 2 3 dyn
+# ok
+==== sg-case 1831d01af7c832f3
+2 3 5
+5
+# ok
+==== sg-case d91f2668b842484c
+1 two 1two function c 0 undefined
+# ok
+==== sg-case 4a6cfba51b3bc82a
+1234 k2 k4
+# ok
+==== sg-case 54a285ff11c6e948
+4 1 undefined 4 undefined false true true true false
+7 undefined
+2 undefined 2
+# ok
+==== sg-case cbe092d77c411a11
+9900 100 198 198 undefined undefined undefined
+# ok
+==== sg-case 31830dc17da1c3be
+13 3 2 4 true object
+# ok
+==== sg-case 486a7868931ecc61
+0 undefined
+3 false undefined
+6
+6 9
+2 undefined
+# ok
+==== sg-case c4c7ebcb1dbcb9b0
+RangeError
+RangeError
+3 1
+# throw RangeError
+==== sg-case 7083a41d6fc09bb5
+4294967295 2 1 undefined
+1 undefined 2
+# ok
+==== sg-case ffd18aae31182e59
+4 false true undefined
+11 false true
+100000 undefined 3
+8 9 true undefined 100000
+# ok
+==== sg-case 590b2d02f494b2ec
+true 3 undefined false false 3 true true
+5 3
+# ok
+==== sg-case 1b0233f314d65e26
+90000
+# ok
+==== sg-case 69cc821decfc31ed
+5 h é undefined l 3 0 string undefined undefined true 2
+# ok
+==== sg-case 84695e62eb206e9f
+undefined undefined undefined undefined undefined
+undefined
+abc 3 undefined
+# ok
+==== sg-case a049aa3d623d764b
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+true true
+# ok
+==== sg-case e3533f4d953f77b5
+false false true true
+# ok
+==== sg-case 8ddc2cf1b93d0591
+true true true true true true true
+# ok
+==== sg-case a0c9522f76bb921c
+undefined true undefined
+undefined 0 f true
+# ok
+==== sg-case 100896bf4d60a1f2
+1 1
+undefined object
+# ok
+==== sg-case 83cb32267508ba2c
+7 true true
+# ok
+==== sg-case b3bf0d7ed4aec055
+1 true
+# ok
+==== sg-case a11c1b99d88f7227
+true true true object
+# ok
+==== sg-case d4e3fb8846a6d8d5
+3 true true true object true 1 undefined NaN
+# ok
+==== sg-case 668fdd76a4ee390e
+undefined 2 1 false true object true 2
+# ok
+==== sg-case 13443d24b3153643
+1 2 true true true
+10 1 1
+1 true
+# ok
+==== sg-case b32bb01bd056597e
+false true undefined 1 false
+undefined object
+TypeError
+false false
+# ok
+==== sg-case 50b576a4f96596e1
+# throw SyntaxError
+==== sg-case 7b82d965e72eed2f
+TypeError
+TypeError
+TypeError
+arg
+TypeError
+TypeError
+# ok
+==== sg-case 817ccbe02e4bf72f
+2 f 1 g named anon object undefined true
+1 true true undefined
+f 2 true true false true
+# ok
+==== sg-case 8e45e2327eb22eba
+TypeError
+1 function object false
+# ok
+==== sg-case 2db1ddec0d9bd411
+46 46 sgsgsg
+2 46 2 sgsgsgsg
+# ok
+==== sg-case 985b060001e911af
+1
+TypeError
+undefined 4 4 true
+# ok
+==== sg-case e56ad51c79fe7fd3
+o p 1 undefined true true o
+# ok
+==== sg-case 3addfa5a1cabdc22
+true undefined false
+both
+# ok
+==== sg-case 67e1ad98f8b814e1
+43 84 str1 str true true true 8 -42 false str42 40 true true false 7 str
+# ok
+==== sg-case 1672037aef86676b
+TypeError
+TypeError
+1 <unprintable> 2
+TypeError
+# throw TypeError
+==== sg-case e312f5c2bcc97e32
+3 true true 2 true true xy abcdefghijk
+# ok
+==== sg-case 19bc77f694f558b4
+ts1 true
+vo vo
+2 2 1 false true
+# ok
+==== sg-case e6b201cdb7b7d245
+4 a b c d b undefinedd
+# ok
+==== sg-case 28637f3f6f5d5a8f
+9,5
+18
+# ok
+==== sg-case f3ae83a506d19be9
+1,2
+11
+# ok
+==== sg-case dc7e7250cc685595
+undefined,3,y
+6
+# ok
+==== sg-case 88524ca5968b514a
+3,3 7,5 NaN,NaN NaN,NaN
+# ok
+==== sg-case 259cd020e97e9c16
+key
+TypeError
+k2
+v
+TypeError
+v2
+TypeError
+TypeError
+TypeError
+# ok
+==== sg-case 524089457fb57e8b
+TypeError string object
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+key
+# throw TypeError
+==== sg-case bdf3ac678185e810
+ReferenceError true true Renamed Renamed
+# throw Renamed
+==== sg-case f10f7aa10677ef0a
+1
+v
+v
+50
+# throw Mine
+==== sg-case d2389d989c95d5ca
+# throw Uncaught
+==== sg-case 77be49904b90adb6
+# throw Uncaught
+==== sg-case 9726158e41df6eaa
+# throw Uncaught
+==== sg-case eff50043814e0da3
+# throw Inherited
+==== sg-case c0cee604870894c1
+# throw Uncaught
+==== sg-case 21ab384a8494c2b9
+# throw TypeError
+==== sg-case 696e1c763a2d382b
+true true
+# throw TypeError
+==== sg-case 9b81a2c9f3466b55
+1 undefined undefined 1 undefined undefined 1 undefined 1 1
+# throw TypeError
+==== sg-case 0a1bec490ec08257
+# throw TypeError
+==== sg-case 3a0448649e4901a8
+1 2 2 undefined 2 undefined 3
+# ok
+==== sg-case a1a5e511d2181c30
+1 true true true
+2 undefined
+3 true undefined true undefined
+function true undefined
+# ok
+==== sg-case 4644ebdbacecb96a
+undefined NaN false false false true Infinity
+# ok
+==== sg-case 7d0b91584724ef84
+2
+3 3 3
+ReferenceError
+4
+5
+# ok
+==== sg-case 8efcf2c7a325f8c6
+2
+ReferenceError
+undefined false
+# ok
+==== sg-case fe122df708ef9dfe
+function true true
+5 number
+undefined
+# ok
+==== sg-case 663a5f7e21330e6e
+1124250 1500
+# ok
+==== sg-case 50240e1db6e7319e
+500 1000 2500 true
+# ok
+==== sg-case 2fb5efb1804cf55b
+255 6 null
+# ok
+==== sg-case 201cccf58c30927c
+v0v37v74v111v148v185 false true v199 undefined
+# ok
+==== sg-case b93d687864d5bf1a
+43 42 undefined
+# ok
+==== sg-case bd439b821a694f33
+true true true true true true true true
+undefined undefined undefined
+true true true
+# ok
