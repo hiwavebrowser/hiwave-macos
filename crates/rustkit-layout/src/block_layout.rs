@@ -1575,13 +1575,15 @@ impl LayoutBox {
 
                 // Check if child fits on current line (nowrap/pre never soft-wrap)
                 // An inline that started here and wrapped in flow is already
-                // split across the lines (INLINE-MID-LINE).
-                if container_allows_wrap
-                    && cursor_x > 0.0
-                    && cursor_x + child_width > line_avail
-                    && cursor_x + child_width - child.edge_space(true) > line_avail
-                    && child.inline_flow_end.is_none()
-                {
+                // split across the lines (INLINE-MID-LINE), unless this line took nothing of it.
+                let moves_down = match child.inline_flow_end {
+                    Some(_) => Self::first_line_took_nothing(child),
+                    None => {
+                        cursor_x + child_width > line_avail
+                            && cursor_x + child_width - child.edge_space(true) > line_avail
+                    }
+                };
+                if container_allows_wrap && cursor_x > 0.0 && moves_down {
                     // Record completed line for text-align
                     if let Some(start) = line_start_index {
                         lines.push((
@@ -1615,12 +1617,10 @@ impl LayoutBox {
                     );
                     cb.content.x = self.dimensions.content.x + line_left;
                     cb.content.y = self.dimensions.content.y + cursor_y;
-                    // An inline too long for the new line wraps too.
+                    // It may be too long for the new line as well.
                     if inline_flows
                         && splits_across_lines
                         && child.style.display == rustkit_css::Display::Inline
-                        // The space it starts with is not on the new line.
-                        && child_width - child.edge_space(false) > line_avail
                     {
                         let block = Rect { width: container_width, ..self.dimensions.content };
                         child.inline_flow = Some(InlineFlow::at(&floats, block, cursor_y, (line_left, line_avail), 0.0));
