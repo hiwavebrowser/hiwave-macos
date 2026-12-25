@@ -97,8 +97,8 @@ document.getElementById('p').addEventListener('click', function () {{ {SPIN} }})
     assert_eq!(engine.execute_script(view, "document.title = 'x'; window.started === true").unwrap(), "Boolean(true)");
 }
 
-/// SCROLL-LISTENER-TURN: the `scroll` event of a user's scroll, of the window or of an element, ran with no
-/// limit: the only input event whose listeners had none.
+/// SCROLL-LISTENER-TURN: listeners of a user's scroll, of the window or of an element, have the limit of the
+/// other input listeners.
 #[test]
 fn a_scroll_listener_still_running_at_the_turn_budget_is_stopped() {
     for scroller in ["document", "document.getElementById('box')"] {
