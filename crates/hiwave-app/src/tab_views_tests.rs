@@ -1499,7 +1499,8 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             let views1 = std::cell::RefCell::new(TabViews::new(per_tab, Some(one), make(mode)));
             let shown = crate::reconcile_tab_views(&views1, &state1, || Some(make(mode)), &chrome);
             crate::on_navigate(&views1, format!("{base}/one"), NavInitiator::Page, &state1, &*shown, &chrome);
-            titled(&shown, "/one", &what, &|_: &UnifiedContentWebView| {});
+            // Its reports are taken (the content thread's load state comes with them) and dropped.
+            titled(&shown, "/one", &what, &|v: &UnifiedContentWebView| drop(rk(v).take_chrome_updates()));
             let tab = rk(&shown).page_tab();
             let _ = crate::page_close::turn(rk(&shown), tab, &views1, &state1);
             assert_eq!(read(&shown, "(window.close(), window.closed)"), "true", "{what}: one entry may close");
