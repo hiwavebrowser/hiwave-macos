@@ -84,6 +84,8 @@ mod kept {
     pub const BUFFER: usize = LIBRARY + 40;
     /// The prototypes of the ten typed arrays, in the order of `typed::KINDS`.
     pub const TYPED: usize = LIBRARY + 41;
+    /// `%ArrayIteratorPrototype%.next` as the realm made it.
+    pub const ARRAY_ITERATOR_NEXT: usize = LIBRARY + 51;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built

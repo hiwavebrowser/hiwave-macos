@@ -170,7 +170,8 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
         return Ok(array);
     }
     let iterator = cx.get(first, Key::ITERATOR)?;
-    let source = if cx.is_nullish(iterator) {
+    let late = iterates_unseen(cx, first, iterator)?;
+    let source = if cx.is_nullish(iterator) || late {
         first
     } else if cx.is_callable(iterator) {
         list(cx, first, iterator)?
@@ -182,6 +183,7 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
     let length = length_of(cx, source)?;
     let array = create()?;
     allocate(cx, array, length, cx.number(length as f64))?;
+    let source = if late { elements(cx, source, length)? } else { source };
     // Nothing else has the array yet, so its buffer stays as it is.
     for i in 0..length {
         let each = cx.child();
@@ -190,6 +192,47 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
         each.put_number(array, i as u32, each.to_number(value)?);
     }
     Ok(array)
+}
+
+/// Whether `source` is an array and going through it with `iterator` would run no code of the program. V8 does not
+/// iterate then: it takes the length now and the elements once the new array is made, which a getter for the constructor's
+/// `prototype` can tell.
+fn iterates_unseen<S: Store>(cx: &Scope<'_, S>, source: Local, iterator: Local) -> Result<bool, Halt> {
+    if cx.class(source) != Class::Array || !cx.same(iterator, cx.at(intrinsic::ARRAY_VALUES)) {
+        return Ok(false);
+    }
+    let next = cx.own(cx.at(kept::ARRAY_ITERATOR_PROTO), names::NEXT)?;
+    if !next.is_some_and(|(attrs, next, _)| !attrs.accessor() && cx.same(next, cx.at(kept::ARRAY_ITERATOR_NEXT))) {
+        return Ok(false);
+    }
+    for i in 0..length_of(cx, source)? {
+        let each = cx.child();
+        each.charge(1)?;
+        if each.element(source, i as u32)?.is_some() {
+            continue;
+        }
+        let key = element(&each, i)?;
+        let plain = match each.own(source, key)? {
+            Some((attrs, ..)) => !attrs.accessor(),
+            None => !each.has(source, key)?,
+        };
+        if !plain {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The first `length` elements of `source`, in a new array.
+fn elements<'s, S: Store>(cx: &'s Scope<'_, S>, source: Local, length: u64) -> Out<'s> {
+    let list = cx.array()?;
+    for i in 0..length {
+        let each = cx.child();
+        each.charge(1)?;
+        let key = element(&each, i)?;
+        each.define(list, key, each.get(source, key)?, Attrs::DATA)?;
+    }
+    Ok(list)
 }
 
 /// Every value `iterable` gives, in an array.

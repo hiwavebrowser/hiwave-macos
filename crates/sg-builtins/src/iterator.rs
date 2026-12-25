@@ -22,6 +22,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let proto = cx.object_with(cx.at(kept::ITERATOR_PROTO), Class::Ordinary, 0)?;
     cx.keep(kept::ARRAY_ITERATOR_PROTO, proto);
     cx.method(proto, "next", 0, next::<S>)?;
+    cx.keep(kept::ARRAY_ITERATOR_NEXT, cx.get_named(proto, "next")?);
     cx.define(proto, Key::TO_STRING_TAG, cx.string("Array Iterator")?, Attrs::CONFIGURABLE)?;
     let array_proto = cx.at(intrinsic::ARRAY_PROTO);
     cx.method(array_proto, "keys", 0, keys::<S>)?;
