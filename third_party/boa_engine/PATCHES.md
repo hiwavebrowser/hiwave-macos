@@ -47,6 +47,7 @@ on a stale index or a `## Patch` section here.
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
 - [expression-depth](patches/expression-depth.md): one bound for total expression depth (`expression-depth`)
 - [func-env-alloc](patches/func-env-alloc.md): a function environment holds its eval-added lists only when a direct eval added a slot (`func-env-alloc`)
+- [function-caller](patches/function-caller.md): sloppy `Function.prototype.caller` returns the calling function (`function-caller`)
 - [gc-external-bytes](patches/gc-external-bytes.md): compiled code and source text are charged to the collector (`gc-external-bytes`)
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
 - [ic-add-transition](patches/ic-add-transition.md): a property add is cached behind a prototype-chain guard (`chain-guard`, `ic-add-transition`)
@@ -103,6 +104,7 @@ on a stale index or a `## Patch` section here.
 - [typed-array-conversion](patches/typed-array-conversion.md): typed array element conversion wraps (ToInt8 ... ToUint32) and rounds half to even (ToUint8Clamp)
 - [uint8array-base64](patches/uint8array-base64.md): `Uint8Array` base64 and hex (`uint8array-base64`)
 - [update-conversion](patches/update-conversion.md): `++`/`--` convert their operand, and a throwing conversion keeps it (`update-conversion`)
+- [using-as-identifier](patches/using-as-identifier.md): `using` is an identifier when it is not a declaration (`using-as-identifier`)
 - [using-bindings](patches/using-bindings.md): `using` declarations outside a block are bound (`using-bindings`)
 - [using-runtime](patches/using-runtime.md): `using` declarations dispose their resources (`using-runtime`)
 - [value-drop-inline](patches/value-drop-inline.md): a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
