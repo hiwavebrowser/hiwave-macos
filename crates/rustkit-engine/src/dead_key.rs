@@ -1,5 +1,6 @@
-//! A dead key with nothing editable focused (Option+e on a US layout): `keydown` and `keyup` with `key` "Dead", as in
-//! Chrome. It types nothing, so there is no `keypress` and no default action, whatever has the focus by now.
+//! A dead key with no text field to compose in (Option+e on a US layout): `keydown` and `keyup` with `key` "Dead", as in
+//! Chrome. It types nothing, so there is no `keypress` and no default action, whatever has the focus by now. That can be
+//! an editor: a `contenteditable` has no input method here yet, and its page hears Chrome's keyCode 229 (`__rk.fireKey`).
 
 use crate::{Engine, EngineViewId};
 

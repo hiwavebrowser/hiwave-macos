@@ -486,7 +486,9 @@
             if (type === 'keypress') {
                 init.keyCode = init.charCode = init.key === 'Enter' ? 13 : (init.key.codePointAt(0) || 0);
             } else {
-                init.keyCode = virtualKey(init.key === 'Dead' ? usKey(init.code) : init.key);
+                init.keyCode = init.key !== 'Dead' ? virtualKey(init.key)
+                    : type === 'keydown' && editsText(target.ownerDocument || g.document, target, 0) ? 229
+                    : virtualKey(usKey(init.code));
                 init.charCode = 0;
             }
             var ev = make('KeyboardEvent', type, init);
@@ -503,6 +505,32 @@
         ';': 186, ':': 186, '=': 187, '+': 187, ',': 188, '<': 188, '-': 189, '_': 189, '.': 190, '>': 190,
         '/': 191, '?': 191, '`': 192, '~': 192, '[': 219, '{': 219, '\\': 220, '|': 220, ']': 221, '}': 221,
         "'": 222, '"': 222 };
+    // Whether text is edited at `el`, what has the focus in `doc`. A dead key's press says 229 there ("the input method
+    // has it"), so that an editor does not take the start of an accent for its Alt+E command (Chrome 148). An editor in
+    // a frame counts when the frame has the focus, or nothing has: a click into a frame does not tell this page.
+    var NO_TEXT_INPUT = /^(button|submit|reset|checkbox|radio|file|image|range|color|hidden|date|month|week|time|datetime-local)$/i;
+    function editsText(doc, el, depth) {
+        try {
+            if (String(doc.designMode).toLowerCase() === 'on') return true;
+            if (!el || depth > 8) return false;
+            if (el.localName === 'iframe') return editsFrame(el, depth);
+            if (el.localName === 'textarea' || el.localName === 'input') {
+                return !el.hasAttribute('readonly') && !(el.localName === 'input' && NO_TEXT_INPUT.test(el.getAttribute('type') || ''));
+            }
+            for (var n = el; n && n.nodeType === 1; n = n.parentNode) {
+                var v = n.getAttribute('contenteditable');
+                if (v !== null && /^(|true|plaintext-only)$/i.test(v)) return true;
+                if (v !== null && /^false$/i.test(v)) return false;
+            }
+            var frames = el === doc.body ? doc.querySelectorAll('iframe') : [];
+            for (var i = 0; i < frames.length; i++) if (editsFrame(frames[i], depth)) return true;
+        } catch (e) { /* a page's own getter threw */ }
+        return false;
+    }
+    function editsFrame(el, depth) {
+        var doc = el.contentDocument;
+        return !!doc && editsText(doc, doc.activeElement, depth + 1);
+    }
     // What a US keyboard writes at a place that is a dead key here.
     var US_MARKS = { Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
         Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/' };
