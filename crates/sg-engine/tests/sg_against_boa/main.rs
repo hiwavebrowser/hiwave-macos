@@ -19,6 +19,7 @@ mod errors;
 mod for_in;
 mod functions;
 mod generated;
+mod generators;
 mod global;
 mod iteration;
 mod iterator;
