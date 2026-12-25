@@ -8,7 +8,7 @@ use crate::map::species;
 use crate::message::{complain, tell, wrong_value, Part};
 use crate::string::text::work;
 use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
-use sg_vm::typed::{BUFFER, BYTES, LENGTH, OFFSET};
+use sg_vm::typed::slots::{BUFFER, BYTES, LENGTH, OFFSET};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Local, NativeFn, Scope, Store};
 
 /// The kinds, each at the number its constructor and the register of its prototype go by.

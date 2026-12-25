@@ -469,7 +469,7 @@ fn test_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> R
     }
     // V8 goes by the length a typed array was made with, also when its buffer is detached, and asks only whether it is
     // frozen: one that is not extensible counts as sealed, though its elements are configurable.
-    if frozen && cx.class(object).element_size().is_some() && cx.to_number(cx.slot(object, sg_vm::typed::LENGTH)?)? > 0.0 {
+    if frozen && cx.class(object).element_size().is_some() && cx.to_number(cx.slot(object, sg_vm::typed::slots::LENGTH)?)? > 0.0 {
         return Ok(false);
     }
     for key in cx.own_keys(object)? {
