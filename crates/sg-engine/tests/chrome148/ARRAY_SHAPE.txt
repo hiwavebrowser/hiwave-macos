@@ -130,6 +130,11 @@ true 0
 TypeError
 TypeError
 # ok
+==== sg-case 0a540818a9c34e49
+undefined undefined function function
+true 1 true 2 true 2
+3 function
+# ok
 ==== sg-case 8e497206c132ac76
 1 true 0
 # ok
