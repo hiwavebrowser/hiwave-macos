@@ -232,6 +232,21 @@ fn a_letter_and_its_marks_come_from_one_face() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A letter and its marks are walked a fixed number of times, however many marks there are: where
+/// the run's own face lacks the marks, and where the letter's lookup finds no face (an emoji).
+#[test]
+fn a_letters_marks_are_looked_up_once() {
+    let faces = [face("A", include_bytes!("../../rustkit-text/tests/fixtures/MarkA.ttf"), &[])];
+    for (tag, letter) in [("list-marks-own", "a"), ("list-marks-none", "\u{1F44D}")] {
+        let text = format!("{letter}{}", "\u{361}".repeat(10_000));
+        let before = crate::list_faces::walked();
+        let run = shape(tag, &faces, "A", &text);
+        let walked = crate::list_faces::walked() - before;
+        assert_eq!(run.glyphs.len(), 10_001);
+        assert!((10_001..=80_000).contains(&walked), "{letter}: walked {walked} characters");
+    }
+}
+
 /// A character drawn from a later family has the element's axis settings there too. `d` in VarProbe
 /// is 1.5em wider at `wdth` 200 than at 50.
 #[test]
