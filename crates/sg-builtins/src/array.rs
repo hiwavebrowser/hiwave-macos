@@ -157,13 +157,13 @@ fn create_at<S: Store>(cx: &Scope<'_, S>, object: Local, index: u64, value: Loca
 }
 
 /// An index argument counted from the end when negative, kept within `0..=length`.
-fn relative<S: Store>(cx: &Scope<'_, S>, value: Local, length: u64) -> Result<u64, Halt> {
+pub(crate) fn relative<S: Store>(cx: &Scope<'_, S>, value: Local, length: u64) -> Result<u64, Halt> {
     let n = cx.to_integer(value)?;
     Ok(if n < 0.0 { (length as f64 + n).max(0.0) as u64 } else { n.min(length as f64) as u64 })
 }
 
 /// As `relative`, for an argument that means `length` when it is `undefined`.
-fn relative_end<S: Store>(cx: &Scope<'_, S>, value: Local, length: u64) -> Result<u64, Halt> {
+pub(crate) fn relative_end<S: Store>(cx: &Scope<'_, S>, value: Local, length: u64) -> Result<u64, Halt> {
     if cx.is_undefined(value) {
         Ok(length)
     } else {
