@@ -10,7 +10,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("getOwnPropertyDescriptor", 2, get_own_property_descriptor::<S>),
         built("getOwnPropertyDescriptors", 1, get_own_property_descriptors::<S>),
         built("getOwnPropertyNames", 1, get_own_property_names::<S>),
-        lacking("getOwnPropertySymbols"),
+        built("getOwnPropertySymbols", 1, get_own_property_symbols::<S>),
         built("hasOwn", 2, has_own::<S>),
         built("is", 2, is::<S>),
         built("preventExtensions", 1, prevent_extensions::<S>),
@@ -389,6 +389,24 @@ fn get_own_property_names<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) ->
         each.charge(1)?;
         let name = each.key_value(key)?;
         each.define(out, Key::Index(n), name, Attrs::DATA)?;
+        n += 1;
+    }
+    Ok(out)
+}
+
+fn get_own_property_symbols<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let object = cx.to_object(args.get(0))?;
+    let keys = cx.own_keys(object)?;
+    let out = cx.array()?;
+    let mut n = 0;
+    for key in keys {
+        if !matches!(key, Key::Symbol(_)) {
+            continue;
+        }
+        let each = cx.child();
+        each.charge(1)?;
+        let symbol = each.key_value(key)?;
+        each.define(out, Key::Index(n), symbol, Attrs::DATA)?;
         n += 1;
     }
     Ok(out)

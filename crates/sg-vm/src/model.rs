@@ -51,6 +51,7 @@ impl Word for Value {
             0xFFF4 => Kind::Bool,
             0xFFF5 => Kind::Hole,
             0xFFFA => Kind::String,
+            0xFFFB => Kind::Symbol,
             0xFFFD => Kind::Object,
             _ => Kind::Double,
         }
@@ -99,6 +100,8 @@ struct Obj {
 
 enum Object {
     String(Rc<[u16]>),
+    /// Its place in `Heap::symbols`, and the string it was made with or `undefined`.
+    Symbol { number: u32, description: Value },
     Env { outer: Value, slots: Box<[Value]> },
     Obj(Box<Obj>),
     /// Taken by the collector.
@@ -122,6 +125,8 @@ struct Heap {
     /// The address of `objects[0]`.
     base: u64,
     atoms: Vec<Value>,
+    /// Every symbol ever made, by its number: none is freed, so a key keeps meaning the same symbol.
+    symbols: Vec<Value>,
     atom_numbers: HashMap<Rc<[u16]>, u32>,
     globals: Vec<Global>,
     global_numbers: HashMap<u32, u32>,
@@ -180,7 +185,7 @@ impl Model {
         let mut new: Vec<Object> = Vec::new();
         let base = heap.base;
         let mut forward = |v: Value, new: &mut Vec<Object>| {
-            if !matches!(v.kind(), Kind::String | Kind::Object) {
+            if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::Object) {
                 return v;
             }
             let i = index(v, old_base, old.len());
@@ -193,7 +198,7 @@ impl Model {
         for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
             cell.set(forward(cell.get(), &mut new));
         }
-        for v in &mut heap.atoms {
+        for v in heap.atoms.iter_mut().chain(&mut heap.symbols) {
             *v = forward(*v, &mut new);
         }
         for g in &mut heap.globals {
@@ -220,6 +225,7 @@ impl Model {
                         *this = this.map(|v| forward(v, &mut new));
                     }
                 }
+                Object::Symbol { description, .. } => *description = forward(*description, &mut new),
                 Object::String(_) | Object::Moved => {}
             }
             new[scanned] = object;
@@ -374,6 +380,7 @@ impl Heap {
 }
 
 const STRING: u64 = 0xFFFA;
+const SYMBOL: u64 = 0xFFFB;
 const OBJECT: u64 = 0xFFFD;
 
 impl Store for Model {
@@ -402,6 +409,36 @@ impl Store for Model {
             _ => panic!("not a string"),
         };
         f(&units)
+    }
+
+    fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        if self.heap.borrow().symbols.len() >= u32::MAX as usize {
+            return Err(OutOfMemory);
+        }
+        let symbol = self.alloc(SYMBOL, |heap| Object::Symbol { number: heap.symbols.len() as u32, description: description.get() })?;
+        self.heap.borrow_mut().symbols.push(symbol);
+        Ok(symbol)
+    }
+
+    fn symbol_key(&self, symbol: Value) -> Key {
+        match self.heap.borrow().object(symbol) {
+            Object::Symbol { number, .. } => Key::Symbol(*number),
+            _ => panic!("not a symbol"),
+        }
+    }
+
+    fn key_symbol(&self, key: Key) -> Value {
+        match key {
+            Key::Symbol(number) => self.heap.borrow().symbols[number as usize],
+            _ => panic!("not a symbol's key"),
+        }
+    }
+
+    fn symbol_description(&self, symbol: Value) -> Value {
+        match self.heap.borrow().object(symbol) {
+            Object::Symbol { description, .. } => *description,
+            _ => panic!("not a symbol"),
+        }
     }
 
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory> {
