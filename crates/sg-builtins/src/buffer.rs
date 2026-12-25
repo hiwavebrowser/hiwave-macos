@@ -99,7 +99,7 @@ fn bytes_of<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, method: &str) -> O
     cx.slot(value, 0)
 }
 
-fn is_detached<S: Store>(cx: &Scope<'_, S>, method: &str) -> Halt {
+fn detached_error<S: Store>(cx: &Scope<'_, S>, method: &str) -> Halt {
     cx.type_error(&format!("Cannot perform {method} on a detached ArrayBuffer"))
 }
 

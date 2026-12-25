@@ -89,7 +89,7 @@ fn against_vectors<S: Store>(store: &S, seed: u64, steps: u32) {
                 }
             }
             _ => {
-                let value = u64::from(step) * 0x0123_4567_89AB_CDEF;
+                let value = u64::from(step).wrapping_mul(0x0123_4567_89AB_CDEF);
                 let fits = plain[i].holds(at, 8);
                 assert_eq!(store.write_bytes(cell.get(), at, value.to_le_bytes()), fits, "step {step}");
                 if fits {
