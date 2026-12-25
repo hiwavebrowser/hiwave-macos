@@ -8,6 +8,7 @@
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Host};
 use crate::numeric::{Operands, Operator};
+pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
@@ -27,44 +28,6 @@ const MAX_FRAMES: usize = 10_000;
 pub(crate) const RESERVE: usize = 64;
 /// Native stack a run of the loop may start in, until the host says how much its thread has.
 const NATIVE_STACK: usize = 1 << 20;
-
-/// The registers below every frame: the realm's own objects, which are therefore always rooted.
-pub mod intrinsic {
-    pub const GLOBAL: usize = 0;
-    pub const OBJECT_PROTO: usize = 1;
-    pub const FUNCTION_PROTO: usize = 2;
-    pub const ARRAY_PROTO: usize = 3;
-    pub const STRING_PROTO: usize = 4;
-    pub const NUMBER_PROTO: usize = 5;
-    pub const BOOLEAN_PROTO: usize = 6;
-    pub const SYMBOL_PROTO: usize = 7;
-    pub const BIGINT_PROTO: usize = 8;
-    /// The first of the error prototypes, in the order of `ErrorKind::ALL`.
-    pub const ERROR_PROTO: usize = 9;
-    /// `%ThrowTypeError%`: the one function behind every property that code may not use (`callee` of a strict
-    /// function's arguments, `caller` and `arguments` of `Function.prototype`).
-    pub const THROW_TYPE_ERROR: usize = 16;
-    /// Where a call keeps `new.target` while it makes the frame's objects.
-    pub const SCRATCH: usize = 17;
-    /// The getter and the setter of the `stack` every error has: one pair for the realm. The library puts its
-    /// functions here ([`crate::Scope::keep`]); in a realm without the library each stops the program.
-    pub const STACK_GETTER: usize = 18;
-    pub const STACK_SETTER: usize = 19;
-    /// The getter of every property that stands for a built-in that is not there yet: reading one stops the program
-    /// as unsupported. The library puts them there; a program's declaration has to know one from a getter of the
-    /// program's own.
-    pub const NOT_BUILT: usize = 20;
-    /// `Array.prototype.values`: every arguments object has it as its `Symbol.iterator`. The library puts its
-    /// function here ([`crate::Scope::keep`]); in a realm without the library it is a function with the right name
-    /// and length that stops the program when it is called.
-    pub const ARRAY_VALUES: usize = 21;
-    /// For the built-in library: its own objects that are not reachable from a global.
-    pub const LIBRARY: usize = 22;
-    /// An array of the arrays that tagged templates give their functions, once there is one.
-    pub const TEMPLATES: usize = 63;
-    /// Where the first frame starts.
-    pub const FLOOR: usize = 64;
-}
 
 /// Why a run ended early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
