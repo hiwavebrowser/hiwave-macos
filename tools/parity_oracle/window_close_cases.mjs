@@ -1,6 +1,7 @@
 // Which tabs Chrome lets their own page close with window.close() (WINDOW-CLOSE), with its popup
-// blocker on and real clicks. Each case opens a tab one way (typed, window.open with and without
-// noopener, a target=_blank link, a middle click, restored from the session), gives it one or two
+// blocker on and real clicks. Each case opens a tab one way (typed, New Tab and then a typed address,
+// window.open with and without noopener, a target=_blank link, a middle click, restored from the
+// session), gives it one or two
 // history entries, then calls window.close() in it and records:
 //   closed_in_turn  window.closed straight after the call
 //   gone            whether the tab closed within 1.5 s
@@ -63,8 +64,22 @@ async function typedTab(context, path) {
   await p.waitForLoadState('load');
   return p;
 }
+// New Tab (Cmd+T) and then an address typed in it: a tab made at the New Tab page, then a navigation
+// the browser starts (CDP Page.navigate, as typing does). `start` says which page it began at.
+async function newTabThenTyped(context) {
+  const helper = context.pages()[0] || await context.newPage();
+  const cdp = await context.newCDPSession(helper);
+  const next = context.waitForEvent('page');
+  await cdp.send('Target.createTarget', { url: 'chrome://newtab/' });
+  const p = await next;
+  await p.waitForLoadState('load').catch(() => {});
+  p.start = p.url();
+  await p.goto(`${base}/p/a`, { waitUntil: 'load' });
+  return p;
+}
 const OPEN = {
   typed: async (context) => typedTab(context, '/p/a'),
+  'new tab, then typed': newTabThenTyped,
   ...Object.fromEntries([
     ['window.open', '#open', {}],
     ['window.open noopener', '#noopener', {}],
@@ -90,7 +105,8 @@ for (const kind of Object.keys(OPEN)) {
     const context = await chromium.launchPersistentContext(profile + kind.replace(/\W/g, '') + entries, {
       ...options, headless: true, ignoreDefaultArgs: ['--disable-popup-blocking'] });
     const page = await OPEN[kind](context);
-    cases.push({ name: `${kind}, ${entries} entr${entries === 1 ? 'y' : 'ies'}`, ...(await closeIn(page, entries)) });
+    const start = page.start ? { start: page.start } : {};
+    cases.push({ name: `${kind}, ${entries} entr${entries === 1 ? 'y' : 'ies'}`, ...start, ...(await closeIn(page, entries)) });
     await context.close();
     rmSync(profile + kind.replace(/\W/g, '') + entries, { recursive: true, force: true });
   }
