@@ -403,6 +403,9 @@ mod window_error_event_tests;
 #[path = "tests/focus_shown_tests.rs"]
 mod focus_shown_tests;
 #[cfg(test)]
+#[path = "tests/autofocus_tests.rs"]
+mod autofocus_tests;
+#[cfg(test)]
 #[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
 #[cfg(test)]

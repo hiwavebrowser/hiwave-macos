@@ -1350,6 +1350,7 @@ impl Engine {
         }
         self.scroll_to_loaded_fragment(id);
 
+        self.flush_autofocus(id);
         // A resize observation held for a frame gets that frame now: no turn may follow.
         if let Err(e) = self.run_held_observation_frame(id) {
             debug!(?id, ?e, "Held resize observation frame failed");
@@ -1652,6 +1653,7 @@ impl Engine {
         }
         self.flush_script_dom_writes(id, None)?;
 
+        self.flush_autofocus(id);
         // A resize observation held for a frame gets that frame now: no turn may follow.
         if let Err(e) = self.run_held_observation_frame(id) {
             debug!(?id, ?e, "Held resize observation frame failed");

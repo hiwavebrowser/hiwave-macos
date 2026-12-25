@@ -1437,6 +1437,18 @@ impl Engine {
                 }
                 self.refresh_layout_for_script(id, bindings);
             }
+            // The page's own scripts have run, and may have put the focus somewhere.
+            if let Some(turn) = (index == 1).then(|| self.autofocus_turn(id)).flatten() {
+                let record = run(bindings, "event:focus".to_string(), 0, &|_| {
+                    bindings.host_turn(&turn, &[]).map(|_| ()).map_err(strip)
+                });
+                if record.outcome != ScriptOutcome::Ran {
+                    inspector_glue::log_script(log, &inspector, record);
+                }
+                if poisoned.get() {
+                    return;
+                }
+            }
             info!(%source, "Running page lifecycle step");
             load_phase(source);
             inspector.lifecycle(if index == 0 { "DOMContentLoaded" } else { "load" });

@@ -36,6 +36,7 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::GoBack => handle_go_back(state),
         IpcMessage::GoForward => handle_go_forward(state),
         IpcMessage::Reload => handle_reload(state),
+        IpcMessage::FocusPage { .. } => IpcResponse::success(serde_json::json!({ "action": "focus_page" })),
         IpcMessage::Stop => handle_stop(state),
 
         // Tab commands

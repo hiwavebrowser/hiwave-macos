@@ -832,6 +832,16 @@ pub struct ContentShield {
     pub exceptions: hiwave_shield::SiteExceptions,
 }
 
+thread_local! {
+    static KEYBOARD_MOVES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How often the app gave the keyboard to a view of its window: a click, a shortcut, a load. An answer that comes late
+/// compares it.
+pub(crate) fn keyboard_moves() -> u64 {
+    KEYBOARD_MOVES.with(std::cell::Cell::get)
+}
+
 impl RustKitView {
     /// An app-owned page's view (chrome, shelf, Inspector, settings): no
     /// shield, no shared cookie jar.
@@ -1333,8 +1343,10 @@ impl RustKitView {
         self.page_tab.get()
     }
 
-    /// Route OS keyboard delivery to the content view (first responder).
+    /// Route OS keyboard delivery to the content view (first responder). Away from the chrome, the address bar must let
+    /// go of the focus too (`address_bar::bar_lets_go`).
     pub fn grab_keyboard(&self) {
+        KEYBOARD_MOVES.with(|n| n.set(n.get() + 1));
         if let Some(surface) = &self.surface {
             surface.borrow().grab_keyboard();
             return;

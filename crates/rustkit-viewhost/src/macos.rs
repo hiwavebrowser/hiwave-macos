@@ -648,7 +648,9 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
                 let flags: u64 = msg_send![event, modifierFlags];
                 let repeat: bool = msg_send![event, isARepeat];
                 if !repeat {
-                    crate::tab_pressed(msg_send![event, keyCode]);
+                    let keycode: u16 = msg_send![event, keyCode];
+                    crate::tab_pressed(keycode);
+                    crate::key_pressed_in(keycode, view_id_of(this));
                 }
                 if flags & (1 << 20) != 0 {
                     // A Cmd chord no menu item took (performKeyEquivalent:
@@ -693,6 +695,9 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
             let keycode: u16 = unsafe { msg_send![event, keyCode] };
             if crate::take_tab_up(keycode) {
                 return; // a claimed Ctrl+Tab's release: not the page's
+            }
+            if !crate::key_released_in(keycode, view_id_of(this)) {
+                return;
             }
             record_key(this, event, true, None);
         }

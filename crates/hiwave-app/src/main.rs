@@ -81,7 +81,9 @@ mod tab_views;
 mod address_bar;
 use address_bar::claim_view;
 #[cfg(target_os = "macos")]
-use address_bar::{on_history_step, on_tab_page_update, page_update_events, show_document_url, uses_page};
+use address_bar::{on_step_event, on_tab_page_update, page_update_events, show_document_url, uses_page, HistoryStep};
+#[cfg(all(test, target_os = "macos"))]
+use address_bar::on_history_step;
 mod external_urls;
 
 use content_webview_trait::{ContentWebViewOps, Rect};
@@ -225,6 +227,8 @@ enum UserEvent {
     GoBack,
     GoForward,
     Reload,
+    /// The chrome's page: the address bar does not have the keyboard, so the page takes it.
+    FocusPage(u64),
     Stop,
     NewTab,
     UpdateTitle(String),
@@ -871,7 +875,7 @@ fn chrome_html_with_bridge() -> String {
 const FOCUS_ADDRESS_BAR_JS: &str =
     "document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();";
 
-/// What a tab switch to a page runs in the chrome: the address bar drops
+/// What a tab switch to a page, or the person's own navigation, runs in the chrome: the address bar drops
 /// what was typed and lets go of the focus, and shows the page's URL (the
 /// state this turn sent, `updateUrl`, which a focused, edited bar skips).
 const RELEASE_ADDRESS_BAR_JS: &str = "(function () { var u = document.getElementById('urlInput'); \
@@ -1176,6 +1180,7 @@ fn pump_rustkit_panel(
     handle: &mut dyn FnMut(&str),
     devtools: &mut devtools_panel::Devtools,
     inspector: &dyn ChromeUi,
+    chrome: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
     dialog_wake: &Arc<dyn Fn() + Send + Sync>,
 ) -> Option<rustkit_viewhost::ViewId> {
@@ -1187,7 +1192,7 @@ fn pump_rustkit_panel(
     if let Some(id) = view.input_view() {
         for event in rustkit_viewhost::drain_input_view(id) {
             view.note_input(&event);
-            dispatch_view_input(view, InputTarget::Panel, event.kind, devtools, inspector, click_proxy);
+            dispatch_view_input(view, InputTarget::Panel, event.kind, devtools, inspector, chrome, click_proxy);
         }
     }
     for body in view.take_ipc_messages() {
@@ -1216,9 +1221,10 @@ fn pump_rustkit_panel(
 /// A RustKit panel that closed gives the keyboard back to the page (CH3.A4).
 /// A WebKit panel: nothing, as before.
 #[cfg(target_os = "macos")]
-fn panel_closed(panel: &LazyPanel, content: &UnifiedContentWebView) {
+fn panel_closed(panel: &LazyPanel, content: &UnifiedContentWebView, chrome: &impl ChromeUi) {
     if let (Some(PanelView::RustKit(_)), UnifiedContentWebView::RustKit(page)) = (panel.get(), content) {
         page.grab_keyboard();
+        address_bar::bar_lets_go(chrome);
     }
 }
 
@@ -1380,6 +1386,9 @@ fn handle_chrome_ipc(
             }
             IpcMessage::Reload => {
                 let _ = chrome_proxy.send_event(UserEvent::Reload);
+            }
+            IpcMessage::FocusPage { moves } => {
+                let _ = chrome_proxy.send_event(UserEvent::FocusPage(*moves));
             }
             IpcMessage::Stop => {
                 let _ = chrome_proxy.send_event(UserEvent::Stop);
@@ -2252,6 +2261,24 @@ fn on_navigate(
     navigate_content(url, initiator, state, content, chrome)
 }
 
+/// [`on_navigate`] for `UserEvent::Navigate`. Where the person sent the tab themselves (Return in the address bar, a
+/// bookmark), the page takes the keyboard, as in Chrome: what they type next is for it. Not on the start page, whose
+/// address bar has it.
+#[cfg(target_os = "macos")]
+fn on_navigate_event(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    url: String,
+    initiator: NavInitiator,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) {
+    let to_page = initiator == NavInitiator::Browser && !is_new_tab_url(&url);
+    if on_navigate(views, url, initiator, state, content, chrome) == NavOutcome::Followed && to_page {
+        address_bar::page_takes_keyboard(content, chrome);
+    }
+}
+
 /// WINDOW-OPEN, as the event loop handles a page's `open` request: the tab it makes, if any, and
 /// the form's POST that tab owns from here (`TabViews::note_open_request`).
 #[cfg(target_os = "macos")]
@@ -2382,8 +2409,7 @@ pub(crate) fn show_selected_tab_view(
         let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
         chrome.take_keyboard();
     } else {
-        let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
-        content.take_keyboard();
+        address_bar::page_takes_keyboard(content, chrome);
     }
 }
 
@@ -2526,6 +2552,7 @@ fn dispatch_view_input(
     kind: rustkit_viewhost::InputKind,
     devtools: &mut devtools_panel::Devtools,
     inspector_for_events: &dyn ChromeUi,
+    chrome: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
     // Any input to any view counts as activity for focus mode's idle clock.
@@ -2596,7 +2623,7 @@ fn dispatch_view_input(
             // the URL bar". Any click on the page takes the
             // keyboard, focused element or not: the page's own
             // shortcuts are keys with nothing focused.
-            view.grab_keyboard();
+            address_bar::click_takes_keyboard(view, target == InputTarget::Chrome, chrome);
             if let Some(tag) = outcome.focused {
                 info!(tag = tag_for_log(&tag), "Focused content element");
                 view.relayout();
@@ -4084,6 +4111,10 @@ fn main() {
         let (ChromeView::RustKit(ref chrome), UnifiedContentWebView::RustKit(ref page)) =
             (&**chrome_webview, &*content_webview);
         rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), page.host_view_raw());
+        // The first page has the keyboard from the start, before a person can have typed in the address bar.
+        if !is_new_tab_url(&initial_url) {
+            page.grab_keyboard();
+        }
         // CH3.A3c: a transparent surface, so its shadows, rounded corners
         // and the find modal's dimming layer reach the page; the region
         // below is then its hit region only.
@@ -4573,6 +4604,7 @@ fn main() {
                                 event.kind,
                                 &mut devtools,
                                 &inspector_for_events,
+                                &chrome_for_events,
                                 &click_proxy,
                             );
                         }
@@ -4622,6 +4654,7 @@ fn main() {
                         },
                         &mut devtools,
                         &*inspector_for_events,
+                        &chrome_for_events,
                         &click_proxy,
                         &dialog_wake,
                     )),
@@ -4631,6 +4664,7 @@ fn main() {
                         &mut |body| handle_inspector_ipc(body, &chrome_ipc_proxy),
                         &mut devtools,
                         &*inspector_for_events,
+                        &chrome_for_events,
                         &click_proxy,
                         &dialog_wake,
                     )),
@@ -4641,6 +4675,7 @@ fn main() {
                             &mut |body| handle_settings_ipc(body, &chrome_ipc_proxy),
                             &mut devtools,
                             &*inspector_for_events,
+                            &chrome_for_events,
                             &click_proxy,
                             &dialog_wake,
                         ),
@@ -4696,6 +4731,7 @@ fn main() {
                                         event.kind,
                                         &mut devtools,
                                         &*inspector_for_events,
+                                        &chrome_for_events,
                                         &click_proxy,
                                     );
                                 }
@@ -4710,6 +4746,7 @@ fn main() {
                                     event.kind,
                                     &mut devtools,
                                     &inspector_for_events,
+                                    &chrome_for_events,
                                     &click_proxy,
                                 );
                                 continue;
@@ -4737,7 +4774,7 @@ fn main() {
                             if uses_page(&event.kind) {
                                 show_document_url(&state_for_events, &*chrome_for_events, view.page_tab());
                             }
-                            dispatch_view_input(view, InputTarget::Page, event.kind, &mut devtools, &inspector_for_events, &click_proxy);
+                            dispatch_view_input(view, InputTarget::Page, event.kind, &mut devtools, &inspector_for_events, &chrome_for_events, &click_proxy);
                         }
                         // Timers that came due, late fetches, and what the
                         // input above started; then sleep until the next timer.
@@ -4875,7 +4912,7 @@ fn main() {
                     }
                     UserEvent::Navigate(url, initiator) => {
                         #[cfg(target_os = "macos")]
-                        on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        on_navigate_event(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                         #[cfg(not(target_os = "macos"))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
@@ -4923,13 +4960,10 @@ fn main() {
                         }
                     }
                     UserEvent::GoBack => {
-                        info!("Going back");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_back()) {
-                                info!("GoBack: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Back);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -4937,13 +4971,10 @@ fn main() {
                         }
                     }
                     UserEvent::GoForward => {
-                        info!("Going forward");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_forward()) {
-                                info!("GoForward: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Forward);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -4951,19 +4982,20 @@ fn main() {
                         }
                     }
                     UserEvent::Reload => {
-                        info!("Reloading");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_reload()) {
-                                info!("Reload: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Reload);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
                             let _ = content_for_events.evaluate_script("location.reload();");
                         }
                     }
+                    #[cfg(target_os = "macos")]
+                    UserEvent::FocusPage(moves) => address_bar::on_focus_page(&*content_for_events, moves),
+                    #[cfg(not(target_os = "macos"))]
+                    UserEvent::FocusPage(_) => {}
                     UserEvent::Stop => {
                         info!("Stopping load");
                         #[cfg(target_os = "macos")]
@@ -5233,6 +5265,7 @@ fn main() {
                         "#);
                         // The RustKit shelf takes the keyboard (CH3.A4).
                         shelf_for_events.take_keyboard();
+                        address_bar::bar_lets_go(&chrome_for_events);
                     }
                     UserEvent::CollapseShelf => {
                         let ch = *chrome_height_for_events.lock().unwrap();
@@ -5257,7 +5290,7 @@ fn main() {
                         );
                         // The RustKit shelf gives the keyboard back to the page (CH3.A4).
                         #[cfg(target_os = "macos")]
-                        panel_closed(&shelf_for_events, &content_for_events);
+                        panel_closed(&shelf_for_events, &content_for_events, &chrome_for_events);
                     }
                     UserEvent::SetSidebarOpen(open) => {
                         // Get current width or use default when opening
@@ -6734,6 +6767,7 @@ fn main() {
                         // shelf does: its console without a click first
                         // (#910 R1 nit 6).
                         inspector_for_events.take_keyboard();
+                        address_bar::bar_lets_go(&chrome_for_events);
                         if with_rustkit_content!(content_for_events, view => devtools.open(view, &inspector_for_events)) {
                             return;
                         }
@@ -6778,7 +6812,7 @@ fn main() {
                         );
                         // The RustKit Inspector gives the keyboard back to the page (CH3.A4).
                         #[cfg(target_os = "macos")]
-                        panel_closed(&inspector_for_events, &content_for_events);
+                        panel_closed(&inspector_for_events, &content_for_events, &chrome_for_events);
                         if with_rustkit_content!(content_for_events, view => devtools.close(view, &inspector_for_events)) {
                             return;
                         }
