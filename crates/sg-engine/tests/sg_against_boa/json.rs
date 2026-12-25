@@ -175,6 +175,11 @@ const JSON_CYCLES: &[&str] = &[
     r#"class N { constructor(c) { this.child = c; } } class Q { constructor() { this.list = []; } } var q = new Q(); q.list.push(1, new N(new N(q))); C(q); C({top: q}); var deep = new Q(); var at = deep; for (var i = 0; i < 12; i++) { at = at['n' + i] = new N(null); } at.back = deep; C(deep);"#,
     r#"var e; try { var o = {}; o.o = o; JSON.stringify(o); } catch (x) { e = x; } print(e.name, e instanceof TypeError, Object.getOwnPropertyNames(e).join()); var a = {}, b = {a: a}; a.b = b; a.a = a; C(a); C(b); var s = {}; print(JSON.stringify([s, s, [s]])); try { JSON.stringify(o); } catch (x) {} print(JSON.stringify({fine: 1}));"#,
     r#"var root = {name: 'r', items: [{id: 1}, {id: 2}, {id: 3}]}; root.items[1].parent = root; C(root); root.items[0].next = root.items; C(root); var x = [[], [[], []]]; x[1][0][0] = x[1]; C(x);"#,
+    r#"var a = [1]; a[0] = a; Object.defineProperty(Array, 'name', {value: 'Arr'}); C(a);"#,
+    r#"var a = [1]; a[0] = a; Object.defineProperty(Array, 'name', {get: function () { print('ran'); return 'G'; }}); C(a); delete Array.name; C(a); Object.defineProperty(Array, 'name', {value: 5}); C(a);"#,
+    r#"var a = [1]; a[0] = a; (function () { arguments[0] = arguments; Object.defineProperty(Object, 'name', {value: 'Obj'}); C(arguments); })(1); C(a);"#,
+    r#"var a = [1]; a[0] = a; Array.prototype.constructor = function K1() {}; C(a); delete Array.prototype.constructor; C(a); Array.prototype[Symbol.toStringTag] = 'Tag'; C(a);"#,
+    r#"var a = [1]; a[0] = a; a.constructor = function K2() {}; C(a); a = [1]; a[0] = a; a[Symbol.toStringTag] = 'own'; C(a); (function () { arguments[0] = arguments; arguments.constructor = function K3() {}; C(arguments); })(1); class L extends Array {} a = new L(); Object.setPrototypeOf(a, Array.prototype); a[0] = a; C(a);"#,
 ];
 
 #[test]

@@ -335,3 +335,52 @@ TypeError: Converting circular structure to JSON
     |     index 0 -> object with constructor 'Array'
     --- index 0 closes the circle
 # ok
+==== sg-case 618c75cff62d41f1
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arr'
+    --- index 0 closes the circle
+# ok
+==== sg-case bf34d089b6cbf013
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+# ok
+==== sg-case 253288845abbcadb
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- property '0' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+# ok
+==== sg-case c52f66cfbc5c911e
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+# ok
+==== sg-case 839fcf86611199c1
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- property '0' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+# ok
