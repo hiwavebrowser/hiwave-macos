@@ -1,0 +1,70 @@
+==== sg-case 99b2510adfb377c2
+0! a z
+0! z
+0! z
+0! z
+0! z
+0! z
+0! y z
+0! y z
+0! z
+0! z
+0! z
+0! z
+0! y z
+0! y z
+0! y z
+0! y z
+0! z
+0! z
+0! a z
+0! y z
+0! y z
+t.toStringTag t.toPrimitive t.toString t.toString() z
+b.toPrimitive b.toString z
+0! a z
+0! 0! y z
+0! 1! y z
+t.toStringTag t.toPrimitive t.toString t.toString() z
+a t.toStringTag t.toPrimitive t.toString t.toString() z
+0! t.toStringTag t.toPrimitive t.toString t.toString() z
+0! b.toPrimitive b.toString z
+y z
+0! y z
+0! y z
+0! a z
+# ok
+==== sg-case fe8266767b5aadc9
+timeLog TypeError: Cannot convert a Symbol value to a string | 
+time TypeError: Cannot convert a Symbol value to a string | 
+timeLog undefined | d.tag
+timeLog TypeError: Cannot convert a Symbol value to a string | 
+timeLog undefined | a.tag c.tag
+timeLog undefined | a.tag
+timeLog undefined | 
+time TypeError: Cannot convert a Symbol value to a string | 
+timeEnd TypeError: Cannot convert a Symbol value to a string | 
+timeLog undefined | 
+count TypeError: Cannot convert a Symbol value to a string | 
+countReset TypeError: Cannot convert a Symbol value to a string | 
+countReset TypeError: Cannot convert a Symbol value to a string | 
+timeStamp TypeError: Cannot convert a Symbol value to a string | 
+profile TypeError: Cannot convert a Symbol value to a string | 
+profileEnd TypeError: Cannot convert a Symbol value to a string | 
+timeLog threw boom | B
+time threw boom | B
+timeLog undefined | d.tag
+timeLog threw boom | B
+timeLog undefined | B a.tag c.tag
+timeLog undefined | B a.tag
+timeLog undefined | B
+time threw boom | B
+timeEnd threw boom | B
+timeLog undefined | 
+count threw boom | B
+countReset threw boom | B
+countReset threw boom | B
+timeStamp threw boom | B
+profile threw boom | B
+profileEnd threw boom | B
+# ok

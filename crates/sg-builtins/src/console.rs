@@ -1,7 +1,7 @@
 //! `console`. What becomes of a message is the host's ([`sg_vm::Host::console`]); here is what a program can notice
 //! of making it: which properties of the values are read, in which order, and which errors come through.
 //!
-//! As in V8 the text of a message is made of every value, and an error while a value is read ends that value only.
+//! As in V8 the text of a message is made of every value, and an error while a value is read costs that value only.
 //! Before that some methods look for specifiers (`%s`) in the first value, and there an error does come through.
 use crate::message::{symbol_text, wrong_method, wrong_value};
 use crate::string::text::{length, work};
@@ -161,11 +161,39 @@ fn assert<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 // ---- labels ----
 
 /// The label a method is called with, as text and as the key it has among the labels.
-fn label<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>) -> Result<(Vec<u16>, Key), Halt> {
-    let label = if cx.is_undefined(args.get(0)) { cx.string("default")? } else { cx.to_string(args.get(0))? };
+struct Label<'s> {
+    text: Vec<u16>,
+    key: Key,
+    /// What converting the argument threw.
+    error: Option<Local<'s>>,
+}
+
+/// As in V8 an argument that cannot be converted means `default`: the method does what it does for that label, and
+/// the error is thrown after it.
+fn label<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>) -> Result<Label<'s>, Halt> {
+    let (mut label, mut error) = (None, None);
+    if !cx.is_undefined(args.get(0)) {
+        match cx.to_string(args.get(0)) {
+            Ok(text) => label = Some(text),
+            Err(Halt::Throw) => error = Some(cx.caught()?),
+            Err(halt) => return Err(halt),
+        }
+    }
+    let label = match label {
+        Some(label) => label,
+        None => cx.string("default")?,
+    };
     let mut text = Vec::new();
     push(cx, label, &mut text)?;
-    Ok((text, cx.to_key(label)?))
+    Ok(Label { text, key: cx.to_key(label)?, error })
+}
+
+/// The end of a method with a label.
+fn done<'s, S: Store>(cx: &'s Scope<'_, S>, error: Option<Local<'s>>) -> Out<'s> {
+    match error {
+        Some(error) => Err(cx.throw(error)),
+        None => Ok(cx.undefined()),
+    }
 }
 
 /// What is known of the label `key`, a number.
@@ -186,29 +214,29 @@ fn labels<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, slot: u8) -> Out<
 }
 
 fn labelled<'s, const WHICH: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let (label, _) = label(cx, &args)?;
-    cx.console(LABELLED[WHICH], &label);
-    Ok(cx.undefined())
+    let Label { text, error, .. } = label(cx, &args)?;
+    cx.console(LABELLED[WHICH], &text);
+    done(cx, error)
 }
 
 fn count<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let (label, key) = label(cx, &args)?;
+    let Label { text: label, key, error } = label(cx, &args)?;
     let counts = labels(cx, &args, COUNTS)?;
     let now = known(cx, counts, key)?.unwrap_or(0.0) + 1.0;
     cx.define(counts, key, cx.number(now), Attrs::DATA)?;
     cx.console("count", &around("", &label, &format!(": {now}")));
-    Ok(cx.undefined())
+    done(cx, error)
 }
 
 fn count_reset<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let (label, key) = label(cx, &args)?;
+    let Label { text: label, key, error } = label(cx, &args)?;
     let counts = labels(cx, &args, COUNTS)?;
     if known(cx, counts, key)?.is_some() {
         cx.define(counts, key, cx.int(0), Attrs::DATA)?;
     } else {
         cx.console("countReset", &around("Count for '", &label, "' does not exist"));
     }
-    Ok(cx.undefined())
+    done(cx, error)
 }
 
 /// The host's clock, or a clock that stands still where there is no host: then nobody is told the time either.
@@ -217,36 +245,38 @@ fn clock<S: Store>(cx: &Scope<'_, S>) -> f64 {
 }
 
 fn time<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let (label, key) = label(cx, &args)?;
+    let Label { text: label, key, error } = label(cx, &args)?;
     let timers = labels(cx, &args, TIMERS)?;
     if known(cx, timers, key)?.is_some() {
         cx.console("time", &around("Timer '", &label, "' already exists"));
     } else {
         cx.define(timers, key, cx.number(clock(cx)), Attrs::DATA)?;
     }
-    Ok(cx.undefined())
+    done(cx, error)
 }
 
 /// `timeLog`: the values after the label are read only when there is such a timer.
 fn time_log<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let (label, key) = label(cx, &args)?;
+    let Label { text: label, key, mut error } = label(cx, &args)?;
     let timers = labels(cx, &args, TIMERS)?;
     let Some(began) = known(cx, timers, key)? else {
         cx.console("timeLog", &around("Timer '", &label, "' does not exist"));
-        return Ok(cx.undefined());
+        return done(cx, error);
     };
     let mut text = around("", &label, &format!(": {} ms", clock(cx) - began));
     if args.len() > 1 {
         text.push(u16::from(b' '));
         let values: Vec<Local> = args.iter().skip(1).collect();
         message(cx, cx.slot(args.callee(), 0)?, &values, &mut text)?;
+        // In V8 the label's error is lost with those of the values.
+        error = None;
     }
     cx.console("timeLog", &text);
-    Ok(cx.undefined())
+    done(cx, error)
 }
 
 fn time_end<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let (label, key) = label(cx, &args)?;
+    let Label { text: label, key, error } = label(cx, &args)?;
     let timers = labels(cx, &args, TIMERS)?;
     let text = match known(cx, timers, key)? {
         Some(began) => {
@@ -256,7 +286,7 @@ fn time_end<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         None => around("Timer '", &label, "' does not exist"),
     };
     cx.console("timeEnd", &text);
-    Ok(cx.undefined())
+    done(cx, error)
 }
 
 // ---- tasks ----
@@ -374,12 +404,12 @@ fn message<S: Store>(cx: &Scope<'_, S>, state: Local, values: &[Local], text: &m
             put(text, &[u16::from(b' ')]);
         }
         let start = text.len();
-        let mut shown = Shown { state, text: &mut *text, left: MOST_ELEMENTS, over: false };
+        let mut shown = Shown { state, text: &mut *text, left: MOST_ELEMENTS, failed: false };
         let whole = if each.is_nullish(value) {
             put(shown.text, &units(if each.is_undefined(value) { "undefined" } else { "null" }));
             true
         } else {
-            shown.add(&each, value, None)?
+            shown.add(&each, value, None)? && !shown.failed
         };
         if !whole {
             text.truncate(start);
@@ -400,34 +430,35 @@ struct Shown<'t> {
     text: &'t mut Vec<u16>,
     /// How many more elements may be read.
     left: u32,
-    /// There were too many, or too deep: nothing more is read.
-    over: bool,
+    /// There was an error, and so the value will have no text.
+    failed: bool,
 }
 
 impl Shown<'_> {
-    /// Adds what is not `undefined` or `null`. `false` when there was an error, and then the whole value has no text;
-    /// the rest of it is still read.
+    /// Adds what is not `undefined` or `null`. `false` ends the whole value, which has no text then. As in V8 an error
+    /// does not do that by itself: the next text to add does, after what it is made of was read.
     fn add<'s, S: Store>(&mut self, cx: &'s Scope<'_, S>, value: Local<'s>, inside: Option<&Inside>) -> Result<bool, Halt> {
         if !cx.is_object(value) {
-            self.primitive(cx, value)?;
-            return Ok(true);
+            return self.primitive(cx, value);
         }
         match cx.class(value) {
             Class::Array => self.array(cx, value, inside),
             Class::Boolean | Class::Number | Class::String | Class::Symbol | Class::BigInt => {
-                self.primitive(cx, cx.slot(value, 0)?)?;
-                Ok(true)
+                self.primitive(cx, cx.slot(value, 0)?)
             }
             Class::Error | Class::Date => self.converted(cx, value),
             _ if cx.is_callable(value) => self.converted(cx, value),
             _ => match caught(cx, cx.call(cx.at(kept::OBJECT_TO_STRING), value, &[]))? {
-                Some(tagged) => push(cx, tagged, self.text).map(|()| true),
-                None => self.converted(cx, value),
+                Some(tagged) => push(cx, tagged, self.text).map(|()| !self.failed),
+                None => {
+                    self.failed = true;
+                    self.converted(cx, value)
+                }
             },
         }
     }
 
-    fn primitive<'s, S: Store>(&mut self, cx: &'s Scope<'_, S>, value: Local<'s>) -> Result<(), Halt> {
+    fn primitive<'s, S: Store>(&mut self, cx: &'s Scope<'_, S>, value: Local<'s>) -> Result<bool, Halt> {
         match cx.kind(value) {
             Kind::Symbol => put(self.text, &symbol_text(cx, value)?),
             Kind::BigInt => {
@@ -436,16 +467,16 @@ impl Shown<'_> {
             }
             _ => push(cx, cx.to_string(value)?, self.text)?,
         }
-        Ok(())
+        Ok(!self.failed)
     }
 
     fn converted<'s, S: Store>(&mut self, cx: &'s Scope<'_, S>, value: Local<'s>) -> Result<bool, Halt> {
         match caught(cx, text_of(cx, self.state, value, false))? {
             Some(Some(text)) => push(cx, text, self.text)?,
             Some(None) => put(self.text, &units(UNKNOWN)),
-            None => return Ok(false),
+            None => self.failed = true,
         }
-        Ok(true)
+        Ok(!self.failed)
     }
 
     fn array<S: Store>(&mut self, cx: &Scope<'_, S>, array: Local, inside: Option<&Inside>) -> Result<bool, Halt> {
@@ -460,11 +491,9 @@ impl Shown<'_> {
         }
         let length = cx.array_length(array);
         if length > self.left || depth == MOST_ARRAYS {
-            self.over = true;
             return Ok(false);
         }
         self.left -= length;
-        let mut whole = true;
         // The length is the one there was before the elements' getters ran.
         for i in 0..length {
             let each = cx.child();
@@ -474,14 +503,15 @@ impl Shown<'_> {
             }
             match caught(&each, each.get(array, Key::Index(i)))? {
                 Some(element) if each.is_nullish(element) => {}
-                Some(element) => whole &= self.add(&each, element, Some(&Inside { array, outer: inside }))?,
-                None => whole = false,
-            }
-            if self.over {
-                return Ok(false);
+                Some(element) => {
+                    if !self.add(&each, element, Some(&Inside { array, outer: inside }))? {
+                        return Ok(false);
+                    }
+                }
+                None => self.failed = true,
             }
         }
-        Ok(whole)
+        Ok(true)
     }
 }
 

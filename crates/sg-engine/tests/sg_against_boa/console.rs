@@ -53,6 +53,14 @@ const CONSOLE_ARRAYS: &[&str] = &[
     r#"function nest(n) { var o = [G('d' + n)]; for (var i = n - 1; i >= 0; i--) o = [G('d' + i), o, G('e' + i)]; return o; } L(nest(3)); L(nest(31)); L(nest(32)); L(nest(33)); L(nest(34), G('after')); var sp = []; sp[4000000000] = G('far'); L(sp, G('x')); sp = new Array(10000); sp[3] = G('s3'); L(sp);"#,
 ];
 
+/// What is still read of a value after an error, and whose label an error leaves.
+const CONSOLE_ERRORS: &[&str] = &[
+    // `X` stands for an element whose getter throws.
+    r#"function X() {} function row() { var a = [], v = [].slice.call(arguments); v.forEach(function (e, i) { if (e === X) Object.defineProperty(a, i, {get: function () { log.push(i + '!'); throw 1; }}); else a[i] = e; }); return a; } function N() { L(row.apply(null, arguments), G('z')); } function tag() { return A('t', {}, Symbol.toStringTag); } function bad() { return A('b', new Error('e'), 'toString'); } var f = function () {}; N(X, G('a'), f, G('y')); [1, 's', '', Object(1), Symbol('q'), undefined, null, 1n, new Error('e'), new Date(0), f, [], new Array(3), [[]], [undefined], Object('s'), [1]].forEach(function (v) { N(X, v, G('y')); }); N(row(X, G('a')), G('y')); N(row(X), G('y')); N(row(row(X)), G('y')); N(row(tag(), G('a')), G('y')); N(row(bad(), G('a')), G('y')); N(X, row(G('a'), G('b')), G('y')); N(X, row(X), G('y')); N(X, X, G('y'), X, G('w')); L(tag(), G('z')); N(G('a'), tag(), G('y')); N(X, tag(), G('y')); N(X, bad(), G('y')); N(f, G('y')); var c = row(X, 0, G('y')); c[1] = c; L(c, G('z')); c[1] = [c]; L(c, G('z')); c = [G('a')]; c.push(c); N(X, c, G('y'));"#,
+    // A label that cannot be converted is `default`, and `timeLog` forgets the error once it has read values.
+    r#"var b = {toString: function () { log.push('B'); throw 'boom'; }}; [Symbol('q'), b].forEach(function (l) { C('timeLog', l, O('a')); C('time', l); C('timeLog', 'default', O('d')); C('timeLog', l); C('timeLog', l, O('a'), O('c')); C('timeLog', l, '%s', O('a')); C('timeLog', l, undefined); C('time', l); C('timeEnd', l); C('timeLog', 'default', O('d')); ['count', 'countReset', 'countReset', 'timeStamp', 'profile', 'profileEnd'].forEach(function (m) { C(m, l); }); });"#,
+];
+
 /// The specifiers of the first text and of every text a `%s` puts in.
 const CONSOLE_FORMAT: &[&str] = &[
     r#"var hit, yes = []; function H(n) { return {toString: function () { hit += n; return n; }}; } for (var i = 0; i < 300; i++) { hit = ''; console.log('%' + String.fromCharCode(i) + '%s', H('a'), H('b')); if (hit !== 'a') yes.push(i + ':' + hit); } print(yes.join(' '));"#,
@@ -94,6 +102,11 @@ fn a_message_reads_of_a_value_what_chromes_does() {
 #[test]
 fn a_message_reads_of_an_array_what_chromes_does() {
     check("CONSOLE_ARRAYS", CONSOLE_ARRAYS);
+}
+
+#[test]
+fn errors_end_what_they_do_in_chrome() {
+    check("CONSOLE_ERRORS", CONSOLE_ERRORS);
 }
 
 #[test]
@@ -149,7 +162,8 @@ console.log({[Symbol.toStringTag]: 'TT'}); console.log(Object.defineProperty({},
 var a = [1]; a.push(a, 2); console.log(a); console.log([a, a]); console.log(NaN, Infinity, 1e21, 0.1); console.log('%d', '12.7px'); console.log('%f', '12.7px'); console.log('%d', 1e21); console.log('%i', -0.5); console.log('%d', {}); console.log('%s', Symbol('q'));
 var b = []; for (var i = 0; i < 10001; i++) b.push(0); console.log('over', b, 'then'); console.dir(); console.dir({}); console.trace(); console.trace('tr'); console.group(); console.groupEnd();
 console.count(); console.count(undefined); console.count('lab'); console.countReset('nope'); console.countReset('lab'); console.count('lab'); console.assert(true, 'no'); console.assert(false); console.assert(false, 'why %s', 1, {});
-console.time('t'); console.time('t'); console.timeLog('t', 'x', {}); console.timeEnd('t'); console.timeEnd('t'); console.timeLog('zz');"#,
+console.time('t'); console.time('t'); console.timeLog('t', 'x', {}); console.timeEnd('t'); console.timeEnd('t'); console.timeLog('zz');
+try { console.count(Symbol()); } catch (e) {} try { console.time(Symbol()); } catch (e) {} console.timeLog(Symbol(), 'v'); try { console.timeEnd(Symbol()); } catch (e) {} console.log(Object.defineProperty([0, 1], 0, {get: function () { throw 1; }}), 'e');"#,
             )
             .expect("it is all built");
         let told = told.borrow().clone();
@@ -164,6 +178,7 @@ console.time('t'); console.time('t'); console.timeLog('t', 'x', {}); console.tim
         "log: over  then", "dir: [object Object]", "trace: console.trace", "trace: tr", "group: console.group", "groupEnd: console.groupEnd",
         "count: default: 1", "count: default: 2", "count: lab: 1", "countReset: Count for 'nope' does not exist", "count: lab: 1", "assert: console.assert", "assert: why %s 1 [object Object]",
         "time: Timer 't' already exists", "timeLog: t: 5 ms x [object Object]", "timeEnd: t: 10 ms", "timeEnd: Timer 't' does not exist", "timeLog: Timer 'zz' does not exist",
+        "count: default: 3", "timeLog: default: 5 ms v", "timeEnd: default: 10 ms", "log:  e",
     ];
     assert_eq!(told, want);
 }
