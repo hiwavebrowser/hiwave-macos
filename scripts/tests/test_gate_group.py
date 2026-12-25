@@ -51,6 +51,27 @@ class Finished(unittest.TestCase):
         for kv in ({"isDraft": True}, {"state": "MERGED"}, {"baseRefName": "master"}, {"isCrossRepository": True}):
             self.assertIn("not an open", ok(**kv))
 
+    def test_only_the_newest_pr_suites_run_counts(self):
+        def look(*runs, taken=()):
+            """runs: (name, conclusion or None while it runs, minute it started)"""
+            p = on_github("a")
+            p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"] += [
+                {"name": n, "conclusion": c, "status": "COMPLETED" if c else "IN_PROGRESS", "startedAt": "2026-12-24T17:%02d:00Z" % at if at else None,
+                 "checkSuite": {"workflowRun": {"workflow": {"name": "PR suites"}}}} for n, c, at in runs]
+            return group.unfinished(p, "full", taken)
+        red, job = ("pr-suites", "FAILURE", 10), "suites / linux-1 rustkit-engine"
+        nobody_asked = [("choose suites", "SKIPPED", 30), ("no suites asked", "SKIPPED", 30)]
+        self.assertEqual(look(*nobody_asked), "")
+        self.assertEqual(look(red, (job, "FAILURE", 5), (job, "SUCCESS", 15), ("pr-suites", "SUCCESS", 20), *nobody_asked), "")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 20), red), "")   # in whatever order GitHub lists them
+        for runs in ((red, *nobody_asked), (red, ("pr-suites", "SUCCESS", 5))):
+            self.assertIn("red on a hosted machine: pr-suites (--hosted-red-ok", look(*runs))
+            self.assertEqual(look(*runs, taken=["pr-suites"]), "")   # with a reason, as a hosted suite
+        self.assertEqual(look(red, (job, None, 15), taken=["pr-suites"]), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, None, 15)), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, None, None)), "CI not green: pr-suites (PENDING)")
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, "SUCCESS", 15)), "CI not green: pr-suites (PENDING)")   # between two jobs
+        self.assertEqual(look(("pr-suites", "SUCCESS", 10), (job, "CANCELLED", 15)), "CI not green: pr-suites (CANCELLED)")
 
     def test_the_r2_that_counts_is_ours_and_names_this_head(self):
         head = "82cd7f8715b7879024043b0c701d401c090a998b"
@@ -97,6 +118,7 @@ class Search(unittest.TestCase):
         self.assertLessEqual(len({tuple(a) for a in self.asked}), 8)   # each set of members is built once (find keeps the answers)
         self.assertEqual(sorted(self.look(lambda s: "fail" if s & {2, 6} else "ok")[0]), [2, 6])
         self.assertEqual(sorted(self.look(lambda s: "fail" if s else "ok")[0]), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(group.search([7], lambda prs: "fail" if prs else "ok"), ([7], ""))   # a group of one
 
     def test_it_names_nobody_when_no_single_member_explains_it(self):
         for fails, why in ((lambda s: "ok", "passes on the second run"), (lambda s: "fail", "fails on develop too"),
@@ -346,6 +368,8 @@ class OnTop(Bed):
                 self.assertEqual(d["base"], self.g(self.src, "rev-parse", "develop"))
                 self.assertEqual(d["on"], {"name": "g7", "tree": seven["tree"], "members": [{"pr": n, "head": self.heads[n]} for n in (1, 2)]})
                 self.assertEqual((d["files"], [m["pr"] for m in d["members"]]), (["4.rs", "5.rs"], [4, 5]))
+                ran = {r["step"][5:]: r["tests"] for r in json.loads((self.tmp / "smokeg8-0123abcd/smoke.json").read_text())["results"] if r["step"].startswith("test-") and r["tests"]}
+                self.assertEqual((d["suites"], "suites_from" in d), (ran, False))   # what ran here, nothing of g7's
                 self.assertRegex(self.last()[4][1], r"^g8 tree %s 4@\w+ 5@\w+; on g7; 9 tests" % d["tree"][:8])
                 self.merge(1, 2)
                 self.assertEqual(self.g(self.src, "rev-parse", "develop^{tree}"), d["on"]["tree"])
@@ -518,7 +542,7 @@ class OnTop(Bed):
         self.heads[8] = self.pr(8, "lib.rs", "eight")   # no conflict with PR 1 or 2
         self.github[8] = on_github(self.heads[8])
         with mock.patch.object(group, "HERE", self.wt / "a/b"):
-            cut = lambda **kv: group.cut(types.SimpleNamespace(**{**dict(name="g8", members=["4", "8"], window=True, on="g7", after=None, share=[], hosted_red_ok=[], queue=True, post=True), **kv}))
+            cut = lambda **kv: group.cut(types.SimpleNamespace(**{**dict(name="g8", members=["4", "8"], window=True, on="g7", after=None, share=[], hosted_red_ok=[], subject=None, queue=True, post=True), **kv}))
             self.assertEqual(cut(), 2)   # there is no g7
             self.ends(self.check("g7", [1, 2])[1])
             self.assertEqual(cut(), 0)
@@ -769,6 +793,7 @@ class After(Bed):
         self.assertEqual({k: d["after"][k] for k in ("name", "tree", "log", "red", "delta", "tests_only", "again", "suites")}, {
             "name": "g7", "tree": old["tree"], "log": str(self.tmp / "smokeg7-0123abcd/logs"), "red": ["one"], "delta": ["crates/one/tests/pixels.rs"],
             "tests_only": True, "again": ["one"], "suites": {"two": 2, "three": 2}})
+        self.assertEqual((d["suites"], d["suites_from"]), ({"one": 2, "two": 2, "three": 2}, {"two": "g7", "three": "g7"}))
         self.assertEqual((d["base"], [m["head"] for m in d["members"]]), (old["base"], [self.heads[n] for n in (1, 2, 3)]))
         self.assertNotEqual(d["tree"], old["tree"])
         for n in (1, 2, 3):
@@ -958,7 +983,7 @@ class Cut(Bed):
     def cut(self, *members, **kv):
         self.said = []
         with mock.patch.object(group, "HERE", self.wt / "a/b"), mock.patch("builtins.print", lambda *a, **k: self.said.append(" ".join(map(str, a)))):
-            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, on=None, after=None, share=[], hosted_red_ok=[], queue=True, post=True), **kv}))
+            return group.cut(types.SimpleNamespace(**{**dict(name="g7", members=[str(m) for m in members], window=False, on=None, after=None, share=[], hosted_red_ok=[], subject=None, queue=True, post=True), **kv}))
 
     def test_a_member_with_a_red_hosted_suite_needs_a_reason_and_the_records_keep_it(self):
         self.github[2] = on_github(self.heads[2], checks={"hosted rustkit-engine": "FAILURE"})
@@ -995,7 +1020,7 @@ class Cut(Bed):
         self.assertEqual({s for s, _ in self.last().values()}, {"pending"})
         self.assertEqual(self.cut(1, 4), 2)   # the name is taken
 
-    def test_the_same_file_a_running_check_and_a_seventh_member_stay_out(self):
+    def test_the_same_file_a_running_check_and_a_sixth_member_stay_out(self):
         self.heads[8] = self.pr(8, "1.rs", "x")
         self.heads[7] = self.pr(7, "7.rs")
         self.github.update({n: on_github(self.heads[n]) for n in (7, 8)})
@@ -1005,7 +1030,16 @@ class Cut(Bed):
         self.assertIn("OUT  #2 its own check is running", self.said)
         (self.lanes / "running" / self.own_check(2).name).unlink()
         self.assertEqual(self.cut(*range(1, 8)), 0)
-        self.assertIn("OUT  #7 the group is full (6)", self.said)
+        self.assertIn("OUT  #6 the group is full (5)", self.said)
+
+    def test_one_alone_is_a_group_when_it_was_asked_for_alone(self):
+        self.assertEqual(self.cut(1, subject="network and privacy"), 0)
+        self.assertEqual(len([q for q in self.queued() if q.startswith("smk-g7-")]), 1)
+        spec = json.loads((self.tmp / "state/groups/g7.json").read_text())
+        self.assertEqual(([m["pr"] for m in spec["members"]], spec["subject"]), ([1], "network and privacy"))
+        (self.lanes / "running" / self.own_check(2).name).write_text("")
+        self.assertEqual(self.cut(2, name="g8"), 1)
+        self.assertEqual(self.said[-1], "no group")
 
     def test_whatever_stops_the_queueing_leaves_the_queue_as_it_was(self):
         own = [self.own_check(n).name for n in (1, 2)]

@@ -1,0 +1,11 @@
+# WPT values that got worse for a known reason. The tip gate (tip.py accepted_values) takes them from the commit under test,
+# so an entry comes in through a PR only. Exactly from -> to passes, any other value is red; an entry goes out once a base with
+# the new value is banked, or when the defect behind it is repaired.
+#   case, from, to (% of pixels as in wpt.json), merge (the PR that caused it), why (the GitHub comment with the reason)
+
+[[value]]
+case = "css-masking/clip-path/clip-path-document-element-will-change"
+from = 68.8542
+to = 98.4375
+merge = 2239
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2239#issuecomment-8048861779"

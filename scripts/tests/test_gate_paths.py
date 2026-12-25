@@ -1146,6 +1146,7 @@ class RepairedTests(unittest.TestCase):
         self.fails = {"shard": self.log_of(["m::slow"], cargo=False, total=2)}
         self.assertEqual(finish(), ((2, ["x-s0 rc 101"]), []))
 
+    # the waiter's line of heads before #2369 (smoke.HELD_UP); since then no test fails waiting
     GUARD = "GPU test guard: waited 120s for `%s` to finish with the GPU; that test is hung or kept a GPU engine alive while waiting on a helper thread"
 
     def shard_log(self, slow, held, other=(), slow_failed=True, guard=None, total=60):
@@ -1238,10 +1239,34 @@ class RepairedTests(unittest.TestCase):
             self.assertRegex(" ".join(r[1:]), r"^\w+(::\w+)* [0-9a-f]{40} #\d+( [23])?$")
         self.assertEqual(len({tuple(r[:2]) for r in rows}), len(rows))
 
-    def test_the_guards_line_is_still_the_one_the_engine_writes(self):
+    def hung_line(self, test="m::stuck"):
+        """The line the engine's GPU guard writes for a holder past its limit, from its format string in tests/test_gpu.rs."""
         import re
         src = re.sub(r"\\\n\s*", "", (REPO / "crates/rustkit-engine/src/tests/test_gpu.rs").read_text())
-        self.assertIn(self.GUARD.replace("120s", "{}s") % "{other}", src)
+        said = re.findall(r'"(GPU test guard: `\{name\}` has held the GPU for [^"]*)"', src)
+        self.assertEqual(len(said), 1, "the guard's line in test_gpu.rs")
+        return said[0].replace("{name}", test).replace("{:.1}", "612.3", 1).replace("{:.1}", "600.0")
+
+    def test_the_guards_line_is_still_the_one_the_engine_writes(self):
+        self.assertEqual(self.smoke.hung_on_gpu("x\n%s\ny\n" % self.hung_line()), ["m::stuck"])
+
+    def hung_log(self, cargo=False):
+        """A shard's log when the guard ends the run (#2369): one listed test failed first, then a holder hung."""
+        log = ("running 60 tests\ntest m::slow ... FAILED\ntest m::stuck has been running for over 60 seconds\n%s\n" % self.hung_line())
+        return ("     Running unittests src/lib.rs (target/debug/deps/e-1)\n" + log + "error: test failed, to rerun pass `-p one --lib`\n"
+                "\nCaused by:\n  process didn't exit successfully: `e-1` (exit status: 101)\nerror: 1 target failed:\n    `-p one --lib`\n") if cargo else log
+
+    def test_a_hung_gpu_is_red_and_named_and_nothing_runs_again(self):
+        bad, settled = self.shard(self.hung_log(), {"m::slow": [0], "m::stuck": [0]})
+        self.assertEqual((bad, settled, self.ran[1:]), (["x-s0 rc 101 (stuck held the GPU past its limit; the run ended)"], [], []))
+
+    def test_a_hung_gpu_explains_no_failure_so_no_rerun_can_pass_it(self):
+        """flaky.rerun, the tip's reruns and the smoke's own read the failures through these: none is a list to run again."""
+        import parse
+        for cargo in (False, True):
+            self.assertEqual(self.smoke.failed_tests(self.hung_log(cargo), cargo), [], cargo)
+            self.assertTrue(parse.cut_short(self.hung_log(cargo)), cargo)
+        self.assertFalse(self.smoke.may_be_settled({("one", "m::slow"): ("#1", 1)}, "one", [], {}))
 
 
 class TipReportWorkflow(unittest.TestCase):

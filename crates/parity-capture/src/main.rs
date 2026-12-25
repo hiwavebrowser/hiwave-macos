@@ -2650,6 +2650,8 @@ fn script_log_json(log: &[ScriptRecord]) -> serde_json::Value {
 ///    and must win ties here too.
 /// 3. Inline local image files as `data:` URLs (`inline_local_images`).
 fn preprocess_html(html: &str, html_path: &Path) -> String {
+    // The decoder takes a leading byte-order mark off a page from the network.
+    let html = html.strip_prefix('\u{feff}').unwrap_or(html);
     let base_dir = html_path.parent().unwrap_or_else(|| Path::new("."));
     let mut out = inline_local_images(&inline_stylesheet_links(html, base_dir), base_dir);
 
@@ -3097,6 +3099,14 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// A leading byte-order mark is no text of the page; one further on is.
+    #[test]
+    fn a_leading_byte_order_mark_is_not_part_of_the_page() {
+        let page = "<!doctype html><title>t</title><p>a\u{feff}b</p>";
+        assert_eq!(preprocess_html(&format!("\u{feff}{page}"), Path::new("page.html")), page);
+        assert_eq!(preprocess_html(page, Path::new("page.html")), page);
+    }
 
     /// #799 review (3): `--run-inline-scripts` fails a capture only on a
     /// script that threw, failed the engine or ran out of budget. An external

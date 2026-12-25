@@ -306,7 +306,7 @@ impl Engine {
         }
         view.title = title.clone();
         // A frame's document has a view of its own; only the page's names the tab.
-        if self.is_frame_view(id) {
+        if view.framed {
             return;
         }
         let _ = self.event_tx.send(EngineEvent::TitleChanged {
@@ -666,7 +666,7 @@ impl Engine {
                     &mut lay.checked_states.borrow_mut(),
                     writes,
                 );
-                lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+                lctx.install_web_fonts_for(&building.font_site);
                 lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
                 lctx.svg_paint_transitions(&lay, &document);
                 lctx.note_svg_paint(&lay, &document);
@@ -729,7 +729,7 @@ impl Engine {
                 &mut lay.checked_states.borrow_mut(),
                 writes,
             );
-            lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+            lctx.install_web_fonts_for(&building.font_site);
             lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
             lctx.svg_paint_transitions(&lay, &document);
             lctx.note_svg_paint(&lay, &document);

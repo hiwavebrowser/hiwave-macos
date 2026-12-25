@@ -228,6 +228,83 @@ pub fn parse(d: &str) -> Vec<PathCommand> {
 /// so no point of it strays more than `tolerance` (in the path's own units)
 /// from the flattened outline. A closed subpath ends on its start point.
 pub fn flatten(commands: &[PathCommand], tolerance: f32) -> Vec<Vec<(f32, f32)>> {
+    trace(commands, |p| p, |curve| match curve {
+        Curve::Quad(p0, c, p) => quad_bezier_points(p0, c, p, tolerance),
+        Curve::Cubic(p0, c1, c2, p) => cubic_bezier_points(p0, c1, c2, p, tolerance),
+        Curve::Arc { from, radii, angle, large_arc, sweep, to } => {
+            arc_points(from, radii.0, radii.1, angle, large_arc, sweep, to, tolerance)
+        }
+    })
+}
+
+/// `commands` with every curve kept, one contour per subpath; each starts with the `Line` to its first point.
+pub fn outline(commands: &[PathCommand]) -> Vec<Vec<Segment>> {
+    trace(commands, Segment::Line, |curve| match curve {
+        Curve::Quad(_, c, p) => vec![Segment::Quad(c, p)],
+        Curve::Cubic(_, c1, c2, p) => vec![Segment::Cubic(c1, c2, p)],
+        Curve::Arc { from, radii, angle, large_arc, sweep, to } => match arc_center(from, radii, angle, large_arc, sweep, to) {
+            Some(arc) => arc.cubics(to),
+            None if from == to => Vec::new(),
+            None => vec![Segment::Line(to)],
+        },
+    })
+}
+
+/// One piece of an outline, from the point before it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Segment {
+    Line((f32, f32)),
+    Quad((f32, f32), (f32, f32)),
+    Cubic((f32, f32), (f32, f32), (f32, f32)),
+}
+
+impl Segment {
+    /// The points, the last where the segment ends.
+    pub fn points(&self) -> impl Iterator<Item = (f32, f32)> {
+        let (points, n) = match *self {
+            Segment::Line(p) => ([p; 3], 1),
+            Segment::Quad(c, p) => ([c, p, p], 2),
+            Segment::Cubic(c1, c2, p) => ([c1, c2, p], 3),
+        };
+        points.into_iter().take(n)
+    }
+
+    pub fn map(self, f: impl Fn((f32, f32)) -> (f32, f32)) -> Self {
+        match self {
+            Segment::Line(p) => Segment::Line(f(p)),
+            Segment::Quad(c, p) => Segment::Quad(f(c), f(p)),
+            Segment::Cubic(c1, c2, p) => Segment::Cubic(f(c1), f(c2), f(p)),
+        }
+    }
+}
+
+/// A curve met by [`trace`], from its start point.
+enum Curve {
+    Quad((f32, f32), (f32, f32), (f32, f32)),
+    Cubic((f32, f32), (f32, f32), (f32, f32), (f32, f32)),
+    Arc { from: (f32, f32), radii: (f32, f32), angle: f32, large_arc: bool, sweep: bool, to: (f32, f32) },
+}
+
+/// Where a move or a straight line from `from` ends; `from` for any other command.
+fn straight_to(command: &PathCommand, from: (f32, f32)) -> (f32, f32) {
+    match *command {
+        PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => (x, y),
+        PathCommand::MoveToRel(dx, dy) | PathCommand::LineToRel(dx, dy) => (from.0 + dx, from.1 + dy),
+        PathCommand::HorizontalTo(x) => (x, from.1),
+        PathCommand::HorizontalToRel(dx) => (from.0 + dx, from.1),
+        PathCommand::VerticalTo(y) => (from.0, y),
+        PathCommand::VerticalToRel(dy) => (from.0, from.1 + dy),
+        _ => from,
+    }
+}
+
+/// The subpaths of `commands` with every coordinate absolute: `line` makes the item for a straight line to a
+/// point (and for a subpath's first point), `curve` the items for a curve.
+fn trace<T>(
+    commands: &[PathCommand],
+    line: impl Fn((f32, f32)) -> T,
+    curve: impl Fn(Curve) -> Vec<T>,
+) -> Vec<Vec<T>> {
     let mut segments = Vec::new();
     let mut current_segment = Vec::new();
     let mut current_pos = (0.0_f32, 0.0_f32);
@@ -238,71 +315,35 @@ pub fn flatten(commands: &[PathCommand], tolerance: f32) -> Vec<Vec<(f32, f32)>>
     let mut last_quad = None::<(f32, f32)>;
 
     for cmd in commands {
+        // Drawing on after a `Z` starts a subpath where the closed one started.
+        let moves = matches!(cmd, PathCommand::MoveTo(..) | PathCommand::MoveToRel(..) | PathCommand::Close);
+        if current_segment.is_empty() && !moves {
+            current_segment.push(line(current_pos));
+        }
         match cmd {
-            PathCommand::MoveTo(x, y) => {
+            PathCommand::MoveTo(..) | PathCommand::MoveToRel(..) => {
                 if !current_segment.is_empty() {
                     segments.push(std::mem::take(&mut current_segment));
                 }
-                current_pos = (*x, *y);
+                current_pos = straight_to(cmd, current_pos);
                 start_pos = current_pos;
-                current_segment.push(current_pos);
+                current_segment.push(line(current_pos));
                 last_cubic = None;
                 last_quad = None;
             }
-            PathCommand::MoveToRel(dx, dy) => {
-                if !current_segment.is_empty() {
-                    segments.push(std::mem::take(&mut current_segment));
-                }
-                current_pos = (current_pos.0 + dx, current_pos.1 + dy);
-                start_pos = current_pos;
-                current_segment.push(current_pos);
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::LineTo(x, y) => {
-                current_pos = (*x, *y);
-                current_segment.push(current_pos);
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::LineToRel(dx, dy) => {
-                current_pos = (current_pos.0 + dx, current_pos.1 + dy);
-                current_segment.push(current_pos);
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::HorizontalTo(x) => {
-                current_pos = (*x, current_pos.1);
-                current_segment.push(current_pos);
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::HorizontalToRel(dx) => {
-                current_pos = (current_pos.0 + dx, current_pos.1);
-                current_segment.push(current_pos);
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::VerticalTo(y) => {
-                current_pos = (current_pos.0, *y);
-                current_segment.push(current_pos);
-                last_cubic = None;
-                last_quad = None;
-            }
-            PathCommand::VerticalToRel(dy) => {
-                current_pos = (current_pos.0, current_pos.1 + dy);
-                current_segment.push(current_pos);
+            PathCommand::LineTo(..)
+            | PathCommand::LineToRel(..)
+            | PathCommand::HorizontalTo(..)
+            | PathCommand::HorizontalToRel(..)
+            | PathCommand::VerticalTo(..)
+            | PathCommand::VerticalToRel(..) => {
+                current_pos = straight_to(cmd, current_pos);
+                current_segment.push(line(current_pos));
                 last_cubic = None;
                 last_quad = None;
             }
             PathCommand::CubicTo(x1, y1, x2, y2, x, y) => {
-                let points = cubic_bezier_points(
-                    current_pos,
-                    (*x1, *y1),
-                    (*x2, *y2),
-                    (*x, *y),
-                    tolerance,
-                );
+                let points = curve(Curve::Cubic(current_pos, (*x1, *y1), (*x2, *y2), (*x, *y)));
                 current_segment.extend(points);
                 current_pos = (*x, *y);
                 last_cubic = Some((*x2, *y2));
@@ -313,14 +354,14 @@ pub fn flatten(commands: &[PathCommand], tolerance: f32) -> Vec<Vec<(f32, f32)>>
                 let (x2, y2) = (current_pos.0 + dx2, current_pos.1 + dy2);
                 let (x, y) = (current_pos.0 + dx, current_pos.1 + dy);
                 let points =
-                    cubic_bezier_points(current_pos, (x1, y1), (x2, y2), (x, y), tolerance);
+                    curve(Curve::Cubic(current_pos, (x1, y1), (x2, y2), (x, y)));
                 current_segment.extend(points);
                 current_pos = (x, y);
                 last_cubic = Some((x2, y2));
                 last_quad = None;
             }
             PathCommand::QuadTo(x1, y1, x, y) => {
-                let points = quad_bezier_points(current_pos, (*x1, *y1), (*x, *y), tolerance);
+                let points = curve(Curve::Quad(current_pos, (*x1, *y1), (*x, *y)));
                 current_segment.extend(points);
                 current_pos = (*x, *y);
                 last_quad = Some((*x1, *y1));
@@ -329,7 +370,7 @@ pub fn flatten(commands: &[PathCommand], tolerance: f32) -> Vec<Vec<(f32, f32)>>
             PathCommand::QuadToRel(dx1, dy1, dx, dy) => {
                 let (x1, y1) = (current_pos.0 + dx1, current_pos.1 + dy1);
                 let (x, y) = (current_pos.0 + dx, current_pos.1 + dy);
-                let points = quad_bezier_points(current_pos, (x1, y1), (x, y), tolerance);
+                let points = curve(Curve::Quad(current_pos, (x1, y1), (x, y)));
                 current_segment.extend(points);
                 current_pos = (x, y);
                 last_quad = Some((x1, y1));
@@ -337,7 +378,7 @@ pub fn flatten(commands: &[PathCommand], tolerance: f32) -> Vec<Vec<(f32, f32)>>
             }
             PathCommand::Close => {
                 if current_pos != start_pos {
-                    current_segment.push(start_pos);
+                    current_segment.push(line(start_pos));
                 }
                 current_pos = start_pos;
                 if !current_segment.is_empty() {
@@ -361,13 +402,7 @@ pub fn flatten(commands: &[PathCommand], tolerance: f32) -> Vec<Vec<(f32, f32)>>
                     _ => unreachable!(),
                 };
                 let c1 = reflect(last_cubic, current_pos);
-                current_segment.extend(cubic_bezier_points(
-                    current_pos,
-                    c1,
-                    (x2, y2),
-                    (x, y),
-                    tolerance,
-                ));
+                current_segment.extend(curve(Curve::Cubic(current_pos, c1, (x2, y2), (x, y))));
                 current_pos = (x, y);
                 last_cubic = Some((x2, y2));
                 last_quad = None;
@@ -379,7 +414,7 @@ pub fn flatten(commands: &[PathCommand], tolerance: f32) -> Vec<Vec<(f32, f32)>>
                     _ => unreachable!(),
                 };
                 let c1 = reflect(last_quad, current_pos);
-                current_segment.extend(quad_bezier_points(current_pos, c1, (x, y), tolerance));
+                current_segment.extend(curve(Curve::Quad(current_pos, c1, (x, y))));
                 current_pos = (x, y);
                 last_quad = Some(c1);
                 last_cubic = None;
@@ -392,16 +427,7 @@ pub fn flatten(commands: &[PathCommand], tolerance: f32) -> Vec<Vec<(f32, f32)>>
                     }
                     _ => unreachable!(),
                 };
-                current_segment.extend(arc_points(
-                    current_pos,
-                    rx,
-                    ry,
-                    angle,
-                    large_arc,
-                    sweep,
-                    (x, y),
-                    tolerance,
-                ));
+                current_segment.extend(curve(Curve::Arc { from: current_pos, radii: (rx, ry), angle, large_arc, sweep, to: (x, y) }));
                 current_pos = (x, y);
                 last_cubic = None;
                 last_quad = None;
@@ -546,12 +572,83 @@ fn arc_points(
     p1: (f32, f32),
     tolerance: f32,
 ) -> Vec<(f32, f32)> {
-    if p0 == p1 {
-        return Vec::new();
+    let Some(ArcCenter { center: (cx, cy), radii: (rx, ry), rotation: (sin_phi, cos_phi), theta1, delta }) =
+        arc_center(p0, (rx, ry), x_axis_rotation_deg, large_arc, sweep, p1)
+    else {
+        return if p0 == p1 { Vec::new() } else { vec![p1] };
+    };
+
+    // Each step's chord sags r * (1 - cos(step / 2)) from the arc; keep
+    // that within `tolerance` of the larger radius.
+    let sag = (f64::from(tolerance) / rx.max(ry)).min(1.0);
+    let step = 2.0 * (1.0 - sag).acos();
+    let steps = (delta.abs() / step).ceil();
+    let steps = if steps.is_finite() {
+        (steps as usize).clamp(2, MAX_CURVE_STEPS)
+    } else if steps.is_nan() {
+        2
+    } else {
+        MAX_CURVE_STEPS
+    };
+    let mut points = Vec::with_capacity(steps);
+    for i in 1..steps {
+        let (sin_t, cos_t) = (theta1 + delta * i as f64 / steps as f64).sin_cos();
+        points.push((
+            (cx + rx * cos_phi * cos_t - ry * sin_phi * sin_t) as f32,
+            (cy + rx * sin_phi * cos_t + ry * cos_phi * sin_t) as f32,
+        ));
     }
-    let (mut rx, mut ry) = (f64::from(rx.abs()), f64::from(ry.abs()));
+    points.push(p1);
+    points
+}
+
+/// An elliptical arc by its centre: the points at `theta1` to `theta1 + delta` of the turned ellipse.
+struct ArcCenter {
+    center: (f64, f64),
+    radii: (f64, f64),
+    /// The sine and cosine of the ellipse's rotation.
+    rotation: (f64, f64),
+    theta1: f64,
+    delta: f64,
+}
+
+impl ArcCenter {
+    /// As cubics of at most an eighth of a turn (within 5 millionths of the radius), ending exactly on `to`.
+    fn cubics(&self, to: (f32, f32)) -> Vec<Segment> {
+        let (sin_phi, cos_phi) = self.rotation;
+        let place = |x: f64, y: f64| {
+            let (x, y) = (x * self.radii.0, y * self.radii.1);
+            ((self.center.0 + cos_phi * x - sin_phi * y) as f32, (self.center.1 + sin_phi * x + cos_phi * y) as f32)
+        };
+        let n = (self.delta.abs() / std::f64::consts::FRAC_PI_4 - 1e-6).ceil().clamp(1.0, 8.0);
+        let step = self.delta / n;
+        let k = 4.0 / 3.0 * (step / 4.0).tan();
+        (0..n as usize)
+            .map(|i| {
+                let ((s0, c0), (s1, c1)) =
+                    ((self.theta1 + step * i as f64).sin_cos(), (self.theta1 + step * (i + 1) as f64).sin_cos());
+                let end = if i + 1 == n as usize { to } else { place(c1, s1) };
+                Segment::Cubic(place(c0 - k * s0, s0 + k * c0), place(c1 + k * s1, s1 - k * c1), end)
+            })
+            .collect()
+    }
+}
+
+/// The centre form of an SVG arc (appendix F.6); `None` for one that is a straight line or nothing.
+fn arc_center(
+    p0: (f32, f32),
+    radii: (f32, f32),
+    x_axis_rotation_deg: f32,
+    large_arc: bool,
+    sweep: bool,
+    p1: (f32, f32),
+) -> Option<ArcCenter> {
+    if p0 == p1 {
+        return None;
+    }
+    let (mut rx, mut ry) = (f64::from(radii.0.abs()), f64::from(radii.1.abs()));
     if rx == 0.0 || ry == 0.0 {
-        return vec![p1];
+        return None;
     }
     let (x0, y0) = (f64::from(p0.0), f64::from(p0.1));
     let (x1, y1) = (f64::from(p1.0), f64::from(p1.1));
@@ -596,29 +693,20 @@ fn arc_points(
     } else if sweep && delta < 0.0 {
         delta += std::f64::consts::TAU;
     }
+    Some(ArcCenter { center: (cx, cy), radii: (rx, ry), rotation: (sin_phi, cos_phi), theta1, delta })
+}
 
-    // Each step's chord sags r * (1 - cos(step / 2)) from the arc; keep
-    // that within `tolerance` of the larger radius.
-    let sag = (f64::from(tolerance) / rx.max(ry)).min(1.0);
-    let step = 2.0 * (1.0 - sag).acos();
-    let steps = (delta.abs() / step).ceil();
-    let steps = if steps.is_finite() {
-        (steps as usize).clamp(2, MAX_CURVE_STEPS)
-    } else if steps.is_nan() {
-        2
-    } else {
-        MAX_CURVE_STEPS
+/// A whole ellipse as one closed contour.
+pub fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<Segment> {
+    let arc = ArcCenter {
+        center: (cx.into(), cy.into()),
+        radii: (rx.into(), ry.into()),
+        rotation: (0.0, 1.0),
+        theta1: 0.0,
+        delta: std::f64::consts::TAU,
     };
-    let mut points = Vec::with_capacity(steps);
-    for i in 1..steps {
-        let (sin_t, cos_t) = (theta1 + delta * i as f64 / steps as f64).sin_cos();
-        points.push((
-            (cx + rx * cos_phi * cos_t - ry * sin_phi * sin_t) as f32,
-            (cy + rx * sin_phi * cos_t + ry * cos_phi * sin_t) as f32,
-        ));
-    }
-    points.push(p1);
-    points
+    let start = (cx + rx, cy);
+    std::iter::once(Segment::Line(start)).chain(arc.cubics(start)).collect()
 }
 
 /// Generate points along a quadratic bezier curve, within `tolerance` of it.

@@ -1,0 +1,43 @@
+{"input":"<?\r","output":[["Comment","?\n"]]}
+{"input":"<?\r\n","output":[["Comment","?\n"]]}
+{"input":"<?\r\n\n","output":[["Comment","?\n\n"]]}
+{"doubleEscaped":true,"initialStates":["RCDATA state","RAWTEXT state","PLAINTEXT state","Script data state"],"input":"\\u0000","output":[["Character","\\uFFFD"]]}
+{"doubleEscaped":true,"initialStates":["CDATA section state"],"input":"\\u0000]]>","output":[["Character","\\u0000"]]}
+{"doubleEscaped":true,"initialStates":["Script data state"],"input":"<!--test\\u0000--><!--test-\\u0000--><!--test--\\u0000-->","output":[["Character","<!--test\\uFFFD--><!--test-\\uFFFD--><!--test--\\uFFFD-->"]]}
+{"doubleEscaped":true,"initialStates":["Script data state"],"input":"<!--<script>\\u0000--><!--<script>-\\u0000--><!--<script>--\\u0000-->","output":[["Character","<!--<script>\\uFFFD--><!--<script>-\\uFFFD--><!--<script>--\\uFFFD-->"]]}
+{"initialStates":["Script data state"],"input":"<!--test","output":[["Character","<!--test"]]}
+{"initialStates":["Script data state"],"input":"<!--test-","output":[["Character","<!--test-"]]}
+{"initialStates":["Script data state"],"input":"<!--test--","output":[["Character","<!--test--"]]}
+{"initialStates":["Script data state"],"input":"<!--<script>-","output":[["Character","<!--<script>-"]]}
+{"initialStates":["Script data state"],"input":"<!--<script>--","output":[["Character","<!--<script>--"]]}
+{"initialStates":["Script data state"],"input":"<!--<script>","output":[["Character","<!--<script>"]]}
+{"initialStates":["Script data state"],"input":"<!-- - -->","output":[["Character","<!-- - -->"]]}
+{"initialStates":["Script data state"],"input":"<!-- -< -->","output":[["Character","<!-- -< -->"]]}
+{"initialStates":["Script data state"],"input":"<!--test--->","output":[["Character","<!--test--->"]]}
+{"initialStates":["Script data state"],"lastStartTag":"script","input":"<!-- </script> --></script>","output":[["Character","<!-- "],["EndTag","script"],["Character"," -->"],["EndTag","script"]]}
+{"initialStates":["Script data state"],"lastStartTag":"script","input":"<!-- <script></script> --></script>","output":[["Character","<!-- <script></script> -->"],["EndTag","script"]]}
+{"initialStates":["Script data state"],"lastStartTag":"script","input":"<!-- <script><script></script></script> --></script>","output":[["Character","<!-- <script><script></script>"],["EndTag","script"],["Character"," -->"],["EndTag","script"]]}
+{"initialStates":["Script data state"],"lastStartTag":"script","input":"<!-- <script>--></script> --></script>","output":[["Character","<!-- <script>-->"],["EndTag","script"],["Character"," -->"],["EndTag","script"]]}
+{"initialStates":["Script data state"],"lastStartTag":"script","input":"<!--<scrip></script>-->","output":[["Character","<!--<scrip>"],["EndTag","script"],["Character","-->"]]}
+{"initialStates":["Script data state"],"lastStartTag":"script","input":"<!--<script</script>-->","output":[["Character","<!--<script"],["EndTag","script"],["Character","-->"]]}
+{"initialStates":["Script data state"],"lastStartTag":"script","input":"<!--<script></scrip>-->","output":[["Character","<!--<script></scrip>-->"]]}
+{"initialStates":["Script data state"],"lastStartTag":"script","input":"<!--<script></script-->","output":[["Character","<!--<script></script-->"]]}
+{"initialStates":["Data state","RCDATA state","RAWTEXT state","Script data state"],"doubleEscaped":true,"input":"\\uFEFFfoo\\uFEFFbar","output":[["Character","\\uFEFFfoo\\uFEFFbar"]]}
+{"initialStates":["RCDATA state"],"input":"&NotEqualTilde;","output":[["Character","\u2242\u0338"]]}
+{"initialStates":["RCDATA state"],"input":"&NotEqualTild;","output":[["Character","&NotEqualTild;"]]}
+{"initialStates":["RCDATA state","RAWTEXT state","Script data state"],"lastStartTag":"xmp","input":"</XMP>","output":[["EndTag","xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state","Script data state"],"lastStartTag":"xmp","input":"</ XMP>","output":[["Character","</ XMP>"]]}
+{"initialStates":["RCDATA state","RAWTEXT state","Script data state"],"lastStartTag":"xmp","input":"</xm>","output":[["Character","</xm>"]]}
+{"initialStates":["RCDATA state","RAWTEXT state","Script data state"],"lastStartTag":"xmp","input":"</xm ","output":[["Character","</xm "]]}
+{"initialStates":["RCDATA state","RAWTEXT state","Script data state"],"lastStartTag":"xmp","input":"</xm/","output":[["Character","</xm/"]]}
+{"input":"<p id=\"&NotEqualTilde;\">","output":[["StartTag","p",{"id":"\u2242\u0338"}]]}
+{"doubleEscaped":true,"input":"<!----!\\u0000-->","output":[["Comment","--!\\uFFFD"]]}
+{"input":"<!DOCTYPE html ","output":[["DOCTYPE","html",null,null,false]]}
+{"input":"<![CDATA[foo]]>","output":[["Comment","[CDATA[foo]]"]]}
+{"input":"foo&#32;]]>","initialStates":["CDATA section state"],"output":[["Character","foo&#32;"]]}
+{"input":"foo&#32;]]>&#32;","initialStates":["CDATA section state"],"output":[["Character","foo&#32; "]]}
+{"input":"foo]]]>","initialStates":["CDATA section state"],"output":[["Character","foo]"]]}
+{"input":"foo","initialStates":["CDATA section state"],"output":[["Character","foo"]]}
+{"input":"foo]","initialStates":["CDATA section state"],"output":[["Character","foo]"]]}
+{"input":"foo]]","initialStates":["CDATA section state"],"output":[["Character","foo]]"]]}
+{"input":"<b>hello world</b>","initialStates":["Script data state"],"output":[["Character","<b>hello world</b>"]]}

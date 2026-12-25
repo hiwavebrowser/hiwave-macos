@@ -869,6 +869,7 @@ impl Engine {
         // to parse in the paint path — `Invalid URL for image`, once per
         // image per frame. Rewriting here means the renderer only ever
         // sees keys that match what the loader stored.
+        let page = self.images_of(id);
         let mut expanded = Vec::with_capacity(dl.commands.len());
         // The canvases' paints from the last list; what this list does not
         // reuse or repaint is dropped with it.
@@ -952,21 +953,18 @@ impl Engine {
                 rustkit_layout::DisplayCommand::Image {
                     url,
                     dest_rect,
+                    content_box,
                     current_color,
                     ..
                 } => {
-                    if let Some(svg) = self.lctx.svg_cache.borrow().get(url) {
+                    let (shared, fetched) = (self.lctx.svg_cache.borrow(), page.svgs());
+                    if let Some(svg) = shared.get(url).or_else(|| fetched.get(url)) {
+                        let rect = svg_image_rect(url, *dest_rect, *content_box);
                         // The box's CSS color is what `currentColor`
                         // resolves to inside an inline <svg>; an <img>'s
                         // color is the initial black either way, so the
                         // raster lane is unaffected by passing it through.
-                        append_svg_paint(&mut expanded, svg.render_with_color(
-                            dest_rect.x,
-                            dest_rect.y,
-                            dest_rect.width,
-                            dest_rect.height,
-                            *current_color,
-                        ));
+                        expanded.extend(svg.render_onto((dest_rect.width, dest_rect.height), rect, *current_color));
                         continue;
                     }
                 }
@@ -978,7 +976,8 @@ impl Engine {
                     offset,
                     repeat,
                 } => {
-                    if let Some(svg) = self.lctx.svg_cache.borrow().get(url) {
+                    let (shared, fetched) = (self.lctx.svg_cache.borrow(), page.svgs());
+                    if let Some(svg) = shared.get(url).or_else(|| fetched.get(url)) {
                         expanded.extend(svg_background_commands(svg, *rect, size, *position, *offset, *repeat));
                         continue;
                     }
@@ -996,7 +995,8 @@ impl Engine {
                     offset,
                     repeat,
                 } => {
-                    if let Some(svg) = self.lctx.svg_cache.borrow().get(url) {
+                    let (shared, fetched) = (self.lctx.svg_cache.borrow(), page.svgs());
+                    if let Some(svg) = shared.get(url).or_else(|| fetched.get(url)) {
                         let mut cmds =
                             svg_background_commands(svg, *rect, size, *position, *offset, *repeat);
                         rustkit_layout::tint_mask_commands(&mut cmds, *color);
@@ -1286,10 +1286,10 @@ impl Engine {
             let _build_time = time_stage(Stage::Build);
             self.build_layout_for_view(id, document, external_stylesheets)
         };
-        let images = self.lctx.image_generation();
         let Some(view) = self.views.get_mut(&id) else {
             return Ok(false);
         };
+        let images = self.lctx.image_generation(&view.lay);
         let kept = view.lay.script_unlaid.borrow_mut().take();
         view.lay.forced_splice_stamp.borrow_mut().take();
         let published = !view.lay.script_unlaid_unpublished.replace(false);
@@ -1881,6 +1881,7 @@ impl Engine {
             id,
             lay: view.map(|v| v.lay.clone()),
             url: view.and_then(|v| v.url.clone()),
+            font_site: self.font_site(id),
             base_url: view.and_then(|v| v.base_url()),
             viewport: self.view_viewport(id),
             dpr: self.config.device_pixel_ratio,

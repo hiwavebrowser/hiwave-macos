@@ -7,7 +7,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 use std::time::{Duration, Instant};
 
 fn serve_page(body: &str) -> u16 {

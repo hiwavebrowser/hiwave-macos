@@ -46,7 +46,7 @@ fn painted(html: &str) -> (Vec<(u8, u8, u8, u8)>, Vec<(u8, u8, u8)>) {
         for c in doc.render(0.0, 0.0, 100.0, 100.0) {
             match c {
                 rustkit_layout::DisplayCommand::FillRect { color, .. }
-                | rustkit_layout::DisplayCommand::FillPolygon { color, .. } => {
+                | rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => {
                     fills.push((color.r, color.g, color.b, (color.a * 100.0).round() as u8))
                 }
                 rustkit_layout::DisplayCommand::StrokeRect { color, .. }

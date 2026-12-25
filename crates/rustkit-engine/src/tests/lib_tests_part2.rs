@@ -697,7 +697,7 @@ fn test_author_css_paints_inline_svg_children() {
         .iter()
         .filter_map(|c| match c {
             rustkit_layout::DisplayCommand::FillRect { color, .. }
-            | rustkit_layout::DisplayCommand::FillPolygon { color, .. } => {
+            | rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => {
                 Some((color.r, color.g, color.b))
             }
             _ => None,
@@ -756,7 +756,7 @@ fn author_svg_paints(html: &str) -> Vec<String> {
         for c in doc.render(0.0, 0.0, 10.0, 10.0) {
             match c {
                 rustkit_layout::DisplayCommand::FillRect { color, .. }
-                | rustkit_layout::DisplayCommand::FillPolygon { color, .. } => {
+                | rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => {
                     out.push(format!("rgb({},{},{})", color.r, color.g, color.b))
                 }
                 other if format!("{other:?}").contains("Gradient") => out.push("gradient".to_string()),

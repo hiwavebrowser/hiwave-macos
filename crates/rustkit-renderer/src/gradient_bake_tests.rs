@@ -336,6 +336,35 @@ fn gradient_bake_gradients_that_touch_share_a_pass() {
     assert!(past == 0, "{past} pixels differ from the quads' frame");
 }
 
+/// Filled outlines are drawn between the colours and the images, where gradients are: each lands on the one before it,
+/// as a plain rect in its place does.
+#[test]
+fn gradient_bake_and_filled_outlines_keep_list_order() {
+    use rustkit_layout::{path_data::Segment, PathPaint, PathShape};
+    let gpu = gpu_or_skip!();
+    let outline = |x: f32, y: f32, side: f32, color: Color| {
+        let corners = [(x, y), (x + side, y), (x + side, y + side), (x, y + side)];
+        let shape = PathShape::new(vec![corners.map(Segment::Line).to_vec()], false, true).expect("a shape");
+        DisplayCommand::FillPath { shape: Arc::new(shape), paint: PathPaint::Color(color) }
+    };
+    let plain = |x: f32, y: f32, side: f32, color: Color| fill(x, y, side, side, color);
+    let list = |square: &dyn Fn(f32, f32, f32, Color) -> DisplayCommand| {
+        vec![
+            square(20.0, 20.0, 100.0, c(200, 10, 10, 1.0)),
+            lin(Rect::new(60.0, 60.0, 100.0, 100.0), 90.0, opaque(), false, 0.0),
+            square(120.0, 120.0, 100.0, c(10, 10, 200, 1.0)),
+            fill(140.0, 140.0, 60.0, 60.0, c(10, 200, 10, 1.0)),
+            square(150.0, 150.0, 40.0, c(250, 250, 10, 1.0)),
+            lin(Rect::new(160.0, 160.0, 90.0, 20.0), 180.0, opaque(), false, 0.0),
+        ]
+    };
+    let want = draw(&gpu, &mut renderer(&gpu, false), &list(&plain), (0.0, 0.0));
+    for quads in [false, true] {
+        let got = draw(&gpu, &mut renderer(&gpu, quads), &list(&outline), (0.0, 0.0));
+        assert_eq!(past(&want, &got, 1), 0, "pixels differ, gradients as quads: {quads}");
+    }
+}
+
 // ---- 4. The bake does not depend on the scroll offset; long thin gradients tile ----
 
 #[test]

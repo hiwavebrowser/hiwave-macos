@@ -6,7 +6,7 @@
 use super::*;
 use crate::inspector::{scrub_url, CollectingSink, MAX_MESSAGE_CHARS};
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
@@ -401,7 +401,7 @@ fn a_new_navigation_starts_a_new_page_in_the_same_log() {
 fn a_document_that_cannot_be_fetched_ends_the_load_early() {
     // A port nobody listens on.
     let closed = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
     };
     let (mut engine, view) = inspected_engine(EngineConfig::default());

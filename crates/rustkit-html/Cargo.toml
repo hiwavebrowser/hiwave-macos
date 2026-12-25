@@ -6,15 +6,9 @@ description = "HTML5 parser for RustKit browser engine"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
-# Error handling
-thiserror = "1"
-
-# Logging
-tracing = "0.1"
-
 # Lazy static for entity table
 lazy_static = "1.4"
 
 [dev-dependencies]
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde_json = { workspace = true }
 

@@ -109,6 +109,8 @@ def mins(s: float) -> str:
 
 
 def save(out: Path, st: dict) -> None:
+    if GROUP and "group" in st:   # for the green file: which crates' suites ran here
+        st["group"]["ran"] = GROUP["ran"] = {r["step"][len("test-"):]: r["tests"] for r in st["results"] if r["step"].startswith("test-") and r["tests"]}
     (out / "smoke.json").write_text(json.dumps(st, indent=1))
 
 
@@ -146,6 +148,16 @@ def failed_tests(text: str, cargo: bool) -> list[str]:
 HELD_UP = re.compile(r"^thread '(\S+)'(?: \(\d+\))? panicked at \S*test_gpu\.rs:\d+:\d+:\nGPU test guard: waited \d+s for `(\S+)` to finish with the "
                      r"GPU; that test is hung or kept a GPU engine alive while waiting on a helper thread$", re.M)
 HELD_UP_MAX = 40   # more than this is a hung GPU, not one slow test
+# The guard since #2369 makes no test wait-and-fail: HELD_UP is the line of heads before it. A holder past its limit ends
+# the test program with exit 101 and this line, before the program's result.
+GPU_HUNG = re.compile(r"^GPU test guard: `(\S+)` has held the GPU for \d+\.\d s, past its limit of \d+\.\d s: it is hung, or keeps a "
+                      r"GPU engine alive while waiting on a helper thread\. Ending the test run\.$", re.M)
+
+
+def hung_on_gpu(text: str) -> list[str]:
+    """The tests the engine's GPU guard ended the run for. Their program has no result, so failed_tests is [] and nothing
+    runs again or is settled (here, in flaky.rerun, or on the tip); this names them, and a hang is red even if read alone."""
+    return sorted(set(GPU_HUNG.findall(text)))
 
 
 def held_up(text: str) -> dict[str, str]:
@@ -284,8 +296,8 @@ class Reds:
                     continue
                 left.remove(n)
                 tests = failed_tests(text, cargo=False)
-                if m[1] != "0" and not may_be_settled(open_, h["crate"], tests, held_up(text)):   # a repaired test runs again by itself first
-                    self.say(n, tests)
+                if m[1] != "0" and (hung_on_gpu(text) or not may_be_settled(open_, h["crate"], tests, held_up(text))):   # a repaired test runs again by itself first
+                    self.say(n, tests or ["%s held the GPU past its limit" % t for t in hung_on_gpu(text)])
 
     def end(self) -> None:
         with self.lock:   # whoever posts the result does so after the last "pending"
@@ -699,7 +711,9 @@ def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float, repaired:
                 f.write_text(h["script"](to.stem, "one", [t]))
                 return run(["bash", str(f)], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]
             text = (out / "logs" / (name + ".log")).read_text(errors="replace")
-            why = repaired.settle(crate, failed_tests(text, cargo=False), alone, held_up(text)) if repaired and rc == 101 and got == want else ""
+            hung = hung_on_gpu(text)
+            why = (" (%s held the GPU past its limit; the run ended)" % ", ".join(t.rsplit("::", 1)[-1][:50] for t in hung) if hung else
+                   repaired.settle(crate, failed_tests(text, cargo=False), alone, held_up(text)) if repaired and rc == 101 and got == want else "")
             if why is not None:
                 bad.append("%s rc %d%s" % (name, rc, why))
         elif got != want:

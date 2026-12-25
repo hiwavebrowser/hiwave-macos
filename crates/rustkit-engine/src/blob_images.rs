@@ -79,7 +79,7 @@ impl Engine {
             blobs.asked.insert(*node, (url.to_string(), had));
             if had {
                 blobs.had.insert(url.to_string());
-                changed += usize::from(self.loaded_image_size(url).is_some());
+                changed += usize::from(self.loaded_image_size(id, url).is_some());
             } else {
                 nothing.push(*node);
                 changed += usize::from(view.lay.shown_images.borrow().get(node).is_some_and(|image| image.shown.is_some()));

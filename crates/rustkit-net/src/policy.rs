@@ -339,6 +339,8 @@ pub struct FetchPolicy {
     preflight: Mutex<HashMap<String, PreflightEntry>>,
     /// The page's referrer policy, for the requests that set none of their own.
     referrer_policy: Mutex<ReferrerPolicy>,
+    /// [`Request::cache_site`] of every request: the page's own site.
+    cache_site: Option<String>,
     #[cfg(test)]
     pub(crate) address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
@@ -569,6 +571,7 @@ impl FetchPolicy {
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),
             referrer_policy: Mutex::new(ReferrerPolicy::default()),
+            cache_site: fetch_site::site(&page_url),
             limits,
             container: page_url.clone(),
             page_url,
@@ -577,6 +580,18 @@ impl FetchPolicy {
             #[cfg(test)]
             skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// What its requests are cached under.
+    pub fn cache_site(&self) -> Option<&str> {
+        self.cache_site.as_deref()
+    }
+
+    /// For a frame's policy: `site`, the top-level page's (`fetch_site::framed_site`), in place of the frame's own
+    /// ([`Request::cache_site`]).
+    pub fn with_cache_site(mut self, site: Option<String>) -> Self {
+        self.cache_site = site;
+        self
     }
 
     /// Hold the page's requests to the mixed content rules of `document`: for a frame inside an https page, that
@@ -1129,6 +1144,7 @@ impl FetchPolicy {
         request.referrer = hop.referrer.clone();
         request.container = Container::Document(Some(self.container.clone()));
         request.referrer_policy = hop.referrer_policy;
+        request.cache_site = self.cache_site.clone();
         // The shared cache is keyed by URL alone, so only a same-origin GET
         // may be served from it: a CORS response varies by `Origin`, and a
         // cross-origin hit would skip the address vet.
@@ -2761,7 +2777,7 @@ mod tests {
         let s = serve(|_| resp(200, &[("Cache-Control", "max-age=600")], b"private body")).await;
         let l = loader();
         let url = s.url("/cached.css");
-        let nav = Request::unprompted(url.clone()).destination(RequestDestination::Document);
+        let nav = Request::unprompted(url.clone()).destination(RequestDestination::Document).cached_for("http://127.0.0.1");
         l.fetch(nav).await.expect("navigation caches it");
         assert!(denied(l.fetch(sub(&url, "http://example.com/", RequestDestination::Style)).await));
         assert_eq!(s.hits(), 1, "second request must not connect, and must not be served from cache");

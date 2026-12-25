@@ -657,7 +657,7 @@ impl Engine {
                     i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
                 })
             });
-        let request = match armed {
+        let mut request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
                 if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
@@ -684,6 +684,7 @@ impl Engine {
             },
         }
         .destination(RequestDestination::Document);
+        request.cache_site = rustkit_http::fetch_site::site(&url);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let guard = view
             .inspector
@@ -956,6 +957,7 @@ impl Engine {
         // The tab shows the new page's title from here, not once its load ends. Empty: it has none yet.
         let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title: title.unwrap_or_default() });
         let inspector = view.inspector.clone();
+        self.settle_page_images(id);
 
         // Initialize JavaScript if enabled
         let mut script_policy: Option<Arc<FetchPolicy>> = None;
@@ -980,6 +982,14 @@ impl Engine {
             }
             if bench_hook {
                 bindings.evaluate(work_counters::BENCH_HOOK_JS).map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
+            // VT2: a document made while its tab is hidden is hidden from its first script.
+            if self.views.get(&id).is_some_and(|view| view.page_hidden) {
+                let _ = bindings.set_page_hidden(true, false);
+            }
+            // New bindings have heard no sound yet.
+            if let Some(view) = self.views.get_mut(&id) {
+                view.page_audible = false;
             }
             // navigator reports the identity this engine's requests send
             // (docs/NETWORK_IDENTITY.md); the profile is already installed.
@@ -1009,7 +1019,7 @@ impl Engine {
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
-                self.lctx.image_manager.clone(),
+                &self.images_of(id),
                 self.lctx.canvas_svgs.clone(),
                 self.views.get(&id).map(|view| view.lay.clone()),
             )));
@@ -1083,6 +1093,7 @@ impl Engine {
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
             let page_policy = FetchPolicy::for_page(url.clone(), None)
+                .with_cache_site(self.cache_site(id))
                 .held_to(self.subresource_referrer(id).document)
                 .with_connect_src(web_sockets::connect_src(&csp_headers, Some(&document)));
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
@@ -1520,6 +1531,7 @@ impl Engine {
         console_log::doc("navigation-commit", "url=about:blank status=-");
         view.inspector.emit(InspectorEvent::NavigationCommit { url: None, status: None });
         let inspector = view.inspector.clone();
+        self.settle_page_images(id);
 
         // Initialize JavaScript if enabled
         if self.config.javascript_enabled {
@@ -1543,6 +1555,14 @@ impl Engine {
                 DomBindings::new(js_runtime)
             }
             .map_err(|e| EngineError::JsError(e.to_string()))?;
+            // VT2: a document made while its tab is hidden is hidden from its first script.
+            if self.views.get(&id).is_some_and(|view| view.page_hidden) {
+                let _ = bindings.set_page_hidden(true, false);
+            }
+            // New bindings have heard no sound yet.
+            if let Some(view) = self.views.get_mut(&id) {
+                view.page_audible = false;
+            }
             // navigator reports the identity this engine's requests send
             // (docs/NETWORK_IDENTITY.md); the profile is already installed.
             if self.config.user_agent != identity::user_agent() {
@@ -1570,7 +1590,7 @@ impl Engine {
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
-                self.lctx.image_manager.clone(),
+                &self.images_of(id),
                 self.lctx.canvas_svgs.clone(),
                 self.views.get(&id).map(|view| view.lay.clone()),
             )));
