@@ -8,9 +8,12 @@ thread_local! {
     /// Memo for [`normal_line_height`]: shaping a probe glyph per box per layout
     /// pass showed up as real time, and the answer only depends on the font.
     /// HASHER-SWAP: keyed by a font family string, so seeded.
-    static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<
+    /// With the web-font generation it was filled at: a family name is another font once its
+    /// `@font-face` arrives, or in another document.
+    static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<(
+        u64,
         crate::hashers::SeededMap<(String, u32, u16, u8), f32>,
-    > = std::cell::RefCell::new(crate::hashers::SeededMap::default());
+    )> = std::cell::RefCell::new((0, crate::hashers::SeededMap::default()));
 }
 
 /// The font's own `line-height: normal`, in px, matching Blink's model:
@@ -50,12 +53,22 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
         style.font_weight.0,
         style.font_style as u8,
     );
-    if let Some(px) = NORMAL_LINE_HEIGHT_CACHE.with(|c| c.borrow().get(&key).copied()) {
+    let generation = rustkit_text::webfonts::generation();
+    let known = NORMAL_LINE_HEIGHT_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 != generation {
+            *c = (generation, Default::default());
+        }
+        c.1.get(&key).copied()
+    });
+    if let Some(px) = known {
         return px;
     }
 
+    // U+0020 picks the run's own face (the first available font, CSS Fonts 4 §5.4), and that face
+    // always draws it: another character may be another family's, or be missing from this one.
     let m = measure_text_advanced(
-        "x",
+        " ",
         &style.font_family,
         font_size,
         style.font_weight,
@@ -67,7 +80,7 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
         font_size * rustkit_css::NORMAL_LINE_HEIGHT_FALLBACK_RATIO
     };
 
-    NORMAL_LINE_HEIGHT_CACHE.with(|c| c.borrow_mut().insert(key, px));
+    NORMAL_LINE_HEIGHT_CACHE.with(|c| c.borrow_mut().1.insert(key, px));
     px
 }
 
