@@ -308,8 +308,8 @@ RangeError: text
 TypeError: Cannot convert object to primitive value
 1 1 9007199254740994 9007199254740992 Infinity -0 100000 0.00001
 # ok
-==== sg-case 5c59d49a416fa8e6
-00010010000100001001110 11100001111010010110001 true false true true ab
+==== sg-case 07411d537c9e5dbb
+0001001000010000100110 1110000111101001011001 true false true true ab
 TypeError: Cannot convert a Symbol value to a number
 TypeError: Cannot convert a Symbol value to a number
 RangeError: mine
