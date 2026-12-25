@@ -56,14 +56,15 @@ fn as_chrome(list: &str, programs: Vec<String>) {
 }
 
 /// Whether `got` is `want` but for the last digits of its numbers: the same words, and where two differ both are
-/// numbers of one sign (a zero and a negative zero are not) within a few units in the last place of each other.
+/// finite numbers of one sign (a zero and a negative zero are not) within a few units in the last place of each
+/// other. An infinity or a NaN agrees only with its own text.
 fn near(want: &str, got: &str) -> bool {
     let (want, got): (Vec<&str>, Vec<&str>) = (want.split([' ', '\n']).collect(), got.split([' ', '\n']).collect());
     want.len() == got.len()
         && want.iter().zip(&got).all(|(a, b)| {
             a == b
                 || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(x), Ok(y))
-                    if x.is_sign_negative() == y.is_sign_negative() && (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs()))
+                    if x.is_finite() && y.is_finite() && x.is_sign_negative() == y.is_sign_negative() && (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs()))
         })
 }
 
