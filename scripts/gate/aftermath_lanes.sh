@@ -86,6 +86,13 @@ export_limits() {   # the shared limits (limits.env) into every job's environmen
   [ "$err" = "${LIMITS_SAID:-}" ] || { [ -z "$err" ] || log "$err"; LIMITS_SAID=$err; }
 }
 
+guard() {   # job_guard.py: ends a job that holds too much memory, names a silent one; a complaint of its own is logged once
+  local line err
+  while IFS= read -r line; do log "$line"; done < <(python3 "$HERE/job_guard.py" "$R" "$D" 2>"$Q/guard.err")
+  err=$(tail -1 "$Q/guard.err" 2>/dev/null)
+  [ "$err" = "${GUARD_SAID:-}" ] || { [ -z "$err" ] || log "guard: $err"; GUARD_SAID=$err; }
+}
+
 timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)
   local m p
   for m in busy handed smoke; do
@@ -156,7 +163,7 @@ ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit 
 
 finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
   local s=$1 rc=$2 n=${NAME_OF[$1]}
-  rm -f "$R/$n.rc" "$R/$n.cut" "$R/$n.requeued"
+  rm -f "$R/$n.rc" "$R/$n.cut" "$R/$n.requeued" "$R/$n.quiet"
   local began; began=$(date -r "$R/$n.pid" +%s 2>/dev/null || date +%s)
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
   mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
@@ -200,7 +207,7 @@ requeue() {   # name: a job the machine's restart ended runs again from the star
   log "requeued $1: the machine restarted while it ran"
   mv -f "$D/$1.log" "$D/$1.before-restart.log" 2>/dev/null
   : > "$R/$1.requeued"
-  rm -f "$R/$1.pid" "$R/$1.rc" "$R/$1.cut"; mv -f "$R/$1.cmd" "$Q/$1.cmd"
+  rm -f "$R/$1.pid" "$R/$1.rc" "$R/$1.cut" "$R/$1.quiet"; mv -f "$R/$1.cmd" "$Q/$1.cmd"
 }
 
 adopt() {   # after a restart: keep the slot of a job an earlier runner started, or close it out if it is gone
@@ -315,6 +322,7 @@ while :; do
   legacy_queue_check
   reap
   export_limits
+  guard
   mark_full
   next=$(next_job)
   [ -z "$next" ] && why=$(all_wait) && [ -n "$why" ] && [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
