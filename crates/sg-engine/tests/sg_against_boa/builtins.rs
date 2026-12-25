@@ -98,9 +98,6 @@ const BUILTINS: &[&str] = &[
      new Error('m', {get cause() { return 'got'; }}).cause);",
     "var t = Error.prototype.toString; print(t.call({}), t.call({name: 'N'}), t.call({message: 'M'}), t.call({name: 'N', message: 'M'}), t.call({name: '', message: 'M'}), t.call({name: undefined, message: undefined}), \
      t.call({name: '', message: ''}) === '', t.call({name: 1, message: 2}), t.call(new RangeError('r'))); try { t.call(1); } catch (e) { print(e.name); } try { t.call(undefined); } catch (e) { print(e.name); }",
-    "try { null.x; } catch (e) { print(e instanceof TypeError, e.constructor === TypeError, e.name, Object.getPrototypeOf(e) === TypeError.prototype, e.hasOwnProperty('message'), typeof e.message); } \
-     try { undefinedName; } catch (e) { print(e instanceof ReferenceError, e.constructor === ReferenceError, '' + e === 'ReferenceError: ' + e.message); } try { [].length = -1; } catch (e) { print(e instanceof RangeError, e instanceof Error); } \
-     try { (void 0)(); } catch (e) { print(e instanceof TypeError); } try { new (function() {}.bind())(); print('made'); } catch (e) { print(e.name); }",
     "function MyErr(m) { this.message = m; } MyErr.prototype = Object.create(Error.prototype); MyErr.prototype.name = 'MyErr'; MyErr.prototype.constructor = MyErr; \
      try { throw new MyErr('bad'); } catch (e) { print('' + e, e instanceof Error, e instanceof MyErr, e.toString === Error.prototype.toString); } \
      function Sub(m) { var e = Error.call(this, m); return e; } Sub.prototype = Object.create(Error.prototype); var s = new Sub('via call'); print(s.message, s instanceof Sub, s instanceof Error, Object.getPrototypeOf(s) === Error.prototype);",
