@@ -710,11 +710,14 @@ fn observe_app_hiding(changed: impl Fn() + 'static) {
         let changed = changed.clone();
         let block = block::ConcreteBlock::new(move |_note: id| changed()).copy();
         // SAFETY: plain Foundation calls on the main thread; the centre copies the block and keeps
-        // it with the observer token, which is never removed.
+        // it with the observer token, which is never removed. `name` is ours (alloc/init) and is
+        // released once the centre has it.
         unsafe {
             let name = NSString::alloc(nil).init_str(name);
             let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
             let _token: id = msg_send![center, addObserverForName: name object: nil queue: nil usingBlock: &*block];
+            // The centre keeps its own copy of the name.
+            let _: () = msg_send![name, release];
         }
     }
 }

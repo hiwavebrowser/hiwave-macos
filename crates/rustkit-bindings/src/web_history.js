@@ -212,11 +212,12 @@
         }
         setLocation(url);
     }
-    // Traversal is queued, so the delta is applied when the task runs.
+    // Traversal is queued, so the delta is applied when the task runs: a task, not the page's
+    // setTimeout, which a hidden page's timer alignment holds (VT2) and a page may replace.
     function traverse(delta) {
         delta = Number(delta) || 0;
         if (delta === 0) return;
-        setTimeout(function () {
+        __rk.queueTask(function () {
             var to = index + delta;
             if (to < 0 || to >= entries.length) return;
             var oldURL = loc.href;
@@ -226,7 +227,7 @@
             if (new URL(oldURL).hash !== loc.hash) {
                 g.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: oldURL, newURL: loc.href }));
             }
-        }, 0);
+        });
     }
 
     // The engine followed a link to a fragment of this document (HTML

@@ -147,12 +147,22 @@ impl Engine {
     /// or shown. `document.visibilityState` follows and the document hears `visibilitychange`, in
     /// a live turn as `resize` is. Told once per change.
     pub fn set_page_hidden(&mut self, id: EngineViewId, hidden: bool) {
-        // The page's frames are hidden and shown with it (their own `document.hidden`).
-        let frames: Vec<EngineViewId> =
-            self.views.get(&id).map(|v| v.frames.values().map(|f| f.view).collect()).unwrap_or_default();
+        self.set_document_hidden(id, hidden);
+        // Then its frames, in tree order as HTML updates a traversable's documents, each its own
+        // `document.hidden`. Only the current document's: a left page's frames wait for
+        // `drive_frames` to clear them (`frames_nav`, as in `script_tree`).
+        let frames: Vec<EngineViewId> = self
+            .views
+            .get(&id)
+            .filter(|v| v.frames_nav == v.nav_id)
+            .map(|v| v.frames.values().map(|f| f.view).collect())
+            .unwrap_or_default();
         for frame in frames {
             self.set_page_hidden(frame, hidden);
         }
+    }
+
+    fn set_document_hidden(&mut self, id: EngineViewId, hidden: bool) {
         let config = &self.config;
         let Some(view) = self.views.get_mut(&id) else {
             return;

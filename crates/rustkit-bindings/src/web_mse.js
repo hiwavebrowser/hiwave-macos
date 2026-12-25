@@ -5,8 +5,9 @@
 // only to what RustKit demuxes and decodes. A MediaSource opens when the engine attaches
 // it (`__rk.mseOpen`). Its SourceBuffers' coded frames live in rustkit_media::mse
 // (`mse*` ops), freed with the MediaSource's native handle. Every event the MSE spec
-// queues runs from its own setTimeout(0) task, in Chrome 148's order
-// (docs/diagnostics/2026-12-07/media_mse_cft148.json).
+// queues runs as its own task, in Chrome 148's order
+// (docs/diagnostics/2026-12-07/media_mse_cft148.json); a task, not a timer, so a hidden
+// page's timer alignment never holds a player's buffering (VT2).
 (function (g) {
     'use strict';
     var call = __rk.mediaCall;
@@ -14,8 +15,7 @@
     delete g.__rustkit_mse_handle;
     var timeRanges = __rk.timeRanges;
     var binary = __rk.binaryDecode;
-    var post = g.setTimeout;
-    function task(f) { post(f, 0); }
+    function task(f) { __rk.queueTask(f); }
     var ET = g.EventTarget;
     var KEY = {};
     var STATE = new WeakMap();
