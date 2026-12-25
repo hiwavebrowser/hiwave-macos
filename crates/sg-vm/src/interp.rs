@@ -699,14 +699,7 @@ impl<S: Store> Vm<S> {
                 });
             }
             Op::SetElem { o, k, a, fb: _ } => {
-                let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
-                let direct = match key.get().as_int32() {
-                    Some(i) if i >= 0 && object.get().is_object() => ok!(self.put_element(object, i as u32, value)),
-                    _ => false,
-                };
-                if !direct {
-                    ok!(self.set_element(object, key, value, at.f.flags.strict));
-                }
+                ok!(self.write_element(&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)], at.f.flags.strict));
             }
             Op::DefineProp { o, name, a, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;
