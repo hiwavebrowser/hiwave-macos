@@ -11,43 +11,52 @@
 //
 // This file follows V8 14.8's `src/base/ieee754.cc`, fdlibm as modified by the V8 project authors.
 
-//! The approximated functions of `Math`. For now each one calls the platform's mathematics; the tests beside this
-//! file hold Chrome's bits for them.
+//! The approximated functions of `Math`, computed the way V8 computes them, so that every result has the same bits
+//! as Chrome's on every platform.
+//!
+//! Each function keeps the constants and the order of operations of the C it follows: no step is rearranged and
+//! nothing is fused. `sin`, `cos`, `tanh` and `pow` are not here: Chrome takes those from elsewhere.
 
+mod cbrt;
+mod exp;
+mod hyperbolic;
+mod hypot;
+mod inverse;
+mod log;
+mod rem_pio2;
+mod tan;
 #[cfg(test)]
 mod tests;
 
-macro_rules! platform {
-    ($($name:ident: $with:expr;)*) => {$(
-        pub(crate) fn $name(x: f64) -> f64 {
-            $with(x)
-        }
-    )*};
+pub(crate) use cbrt::cbrt;
+pub(crate) use exp::{exp, expm1};
+pub(crate) use hyperbolic::{acosh, asinh, atanh, cosh, sinh};
+pub(crate) use hypot::hypot;
+pub(crate) use inverse::{acos, asin, atan, atan2};
+pub(crate) use log::{log, log10, log1p, log2};
+pub(crate) use tan::tan;
+
+/// The more significant 32 bits of a double, signed as the C reads them.
+fn high(x: f64) -> i32 {
+    (x.to_bits() >> 32) as i32
 }
 
-platform! {
-    acos: f64::acos;
-    acosh: f64::acosh;
-    asin: f64::asin;
-    asinh: f64::asinh;
-    atan: f64::atan;
-    atanh: f64::atanh;
-    cbrt: f64::cbrt;
-    cosh: f64::cosh;
-    exp: f64::exp;
-    expm1: f64::exp_m1;
-    log: f64::ln;
-    log10: f64::log10;
-    log1p: f64::ln_1p;
-    log2: f64::log2;
-    sinh: f64::sinh;
-    tan: f64::tan;
+/// The less significant 32 bits of a double.
+fn low(x: f64) -> u32 {
+    x.to_bits() as u32
 }
 
-pub(crate) fn atan2(y: f64, x: f64) -> f64 {
-    y.atan2(x)
+/// A double from its two 32-bit halves.
+fn from_words(high: i32, low: u32) -> f64 {
+    f64::from_bits(u64::from(high as u32) << 32 | u64::from(low))
 }
 
-pub(crate) fn hypot(values: &[f64]) -> f64 {
-    values.iter().fold(0.0, |sum: f64, value| sum.hypot(*value))
+/// `x` with its more significant 32 bits replaced.
+fn with_high(x: f64, high: i32) -> f64 {
+    from_words(high, low(x))
+}
+
+/// `x` with its less significant 32 bits replaced.
+fn with_low(x: f64, low: u32) -> f64 {
+    from_words(high(x), low)
 }
