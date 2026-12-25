@@ -94,8 +94,15 @@ fn a_bigint_reads_back_as_it_was_made() {
     let store = HeapStore::new(4, 1);
     store.set_top(1);
     let long: Vec<u64> = (1..=3000).map(|i| u64::MAX / i).collect();
-    let values: [(bool, &[u64]); 7] =
-        [(false, &[]), (false, &[1]), (true, &[1]), (false, &[0, 1]), (true, &[u64::MAX, 0, 7]), (false, &long), (true, &long)];
+    let values: [(bool, &[u64]); 7] = [
+        (false, &[]),
+        (false, &[1]),
+        (true, &[1]),
+        (false, &[0, 1]),
+        (true, &[u64::MAX, 0, 7]),
+        (false, &long),
+        (true, &long),
+    ];
     let read = |v, (negative, limbs): (bool, &[u64])| store.with_bigint(v, |n, l| n == negative && l == limbs);
     let kept = values.map(|(negative, limbs)| store.keep_bigint(negative, limbs).expect("room"));
     for value in values {
@@ -133,7 +140,11 @@ fn a_map_or_set_stops_the_program() {
 /// Nor does it keep the bytes of a buffer.
 #[test]
 fn a_buffer_stops_the_program() {
-    for source in ["new ArrayBuffer();", "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');", "class B extends ArrayBuffer {} new B(1);"] {
+    for source in [
+        "new ArrayBuffer();",
+        "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');",
+        "class B extends ArrayBuffer {} new B(1);",
+    ] {
         let mut vm = Vm::new(HeapStore::new(1 << 14, 0)).expect("an empty heap has room");
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
         vm.set_native_stack(1 << 20);
@@ -143,4 +154,20 @@ fn a_buffer_stops_the_program() {
         assert!(matches!(end, Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"))), "{end:?}: {source}");
         assert!(vm.output().is_empty(), "{source}");
     }
+}
+
+/// A string is read where it is: two readings at once see one and the same memory.
+#[test]
+fn a_string_is_read_in_place() {
+    let store = HeapStore::new(1 << 14, 0);
+    let units: Vec<u16> = (0..1000).collect();
+    let string = store.new_string(&units).expect("an empty heap has room");
+    store.with_string(string, |first| {
+        store.with_string(string, |second| {
+            assert_eq!((first, second), (&units[..], &units[..]));
+            assert_eq!(first.as_ptr(), second.as_ptr());
+        });
+    });
+    let empty = store.new_string(&[]).expect("there is room");
+    assert_eq!(store.with_string(empty, <[u16]>::len), 0);
 }
