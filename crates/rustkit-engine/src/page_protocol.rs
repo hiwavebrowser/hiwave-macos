@@ -117,6 +117,12 @@ pub enum PageCmd {
     SetVisible {
         visible: bool,
     },
+    /// WINDOW-CLOSE: what the app knows about the view's tab, which decides whether its page's
+    /// `window.close()` may close it ([`crate::Engine::set_close_rights`]).
+    SetCloseRights(crate::CloseRights),
+    /// WINDOW-CLOSE: the app keeps the tab open after the page asked to close it; the page's
+    /// console says why ([`crate::Engine::close_refused`]).
+    CloseRefused(String),
     /// Forget every cookie the engine holds (clearing browsing data).
     ClearCookies,
     /// #1839 R2: the view shows the app's tab `tab` from its next document
@@ -322,6 +328,7 @@ impl PageInput {
             | PageInput::FormSubmit { .. }
             | PageInput::TakeNavigation { .. }
             | PageInput::TakeOpenRequests { .. }
+            | PageInput::TakeCloseRequest { .. }
             | PageInput::HasFocus { .. }
             | PageInput::HasTextFocus { .. }
             | PageInput::CommandKey { .. }
@@ -421,6 +428,11 @@ pub enum PageInput {
     TakeOpenRequests {
         reply: oneshot::Sender<Vec<crate::OpenRequest>>,
     },
+    /// WINDOW-CLOSE: whether the page asked to close its tab since the last ask: the
+    /// same-thread window's pull; the content thread sends `PageEvent::CloseRequested`.
+    TakeCloseRequest {
+        reply: oneshot::Sender<bool>,
+    },
     HasFocus {
         reply: oneshot::Sender<bool>,
     },
@@ -494,6 +506,11 @@ pub enum PageEvent {
         post: Option<crate::OpenPost>,
         /// The page that asked (`OpenRequest::from`), already armed on this view.
         from: Option<Url>,
+        nav_id: u64,
+    },
+    /// WINDOW-CLOSE: the page's `window.close()` asks the window to close its tab, which the
+    /// tab's rights allowed; the window may still keep it ([`PageCmd::CloseRefused`]).
+    CloseRequested {
         nav_id: u64,
     },
     /// The page has a file to save: a link with `download`, or a navigation answered with one.
@@ -895,6 +912,8 @@ impl EndpointSide {
                     self.publish_commit(engine);
                 }
             }
+            PageCmd::SetCloseRights(rights) => engine.set_close_rights(self.view, rights),
+            PageCmd::CloseRefused(why) => engine.close_refused(self.view, &why),
             PageCmd::ClearCookies => {
                 engine.clear_cookies();
             }
@@ -1199,6 +1218,9 @@ impl EndpointSide {
             }
             PageInput::TakeOpenRequests { reply } => {
                 let _ = reply.send(engine.take_open_requests(view));
+            }
+            PageInput::TakeCloseRequest { reply } => {
+                let _ = reply.send(engine.take_close_request(view));
             }
             PageInput::TakeNavigation { reply } => {
                 let taken = engine.take_script_navigation_detail(view);
@@ -1578,6 +1600,10 @@ impl EndpointSide {
             for r in opened {
                 self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, post: r.post, from: r.from, nav_id });
             }
+        }
+        if engine.take_close_request(self.view) {
+            let nav_id = engine.nav_id(self.view).unwrap_or(0);
+            self.emit(PageEvent::CloseRequested { nav_id });
         }
         let Some(nav) = engine.take_script_navigation_detail(self.view) else {
             return;
@@ -2341,6 +2367,8 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Eval { .. }
         | PageCmd::DevtoolsEval { .. }
         | PageCmd::SetVisible { .. }
+        | PageCmd::SetCloseRights(_)
+        | PageCmd::CloseRefused(_)
         | PageCmd::ClearCookies
         | PageCmd::Render { .. }
         | PageCmd::NoteInput { .. }

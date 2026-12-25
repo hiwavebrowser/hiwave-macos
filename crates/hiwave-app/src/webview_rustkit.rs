@@ -161,6 +161,10 @@ pub struct RustKitView {
     /// The tabs the page asked to open, harvested on the content-thread path with the
     /// navigation id they came from, until taken (WINDOW-OPEN).
     open_requests: RefCell<Vec<(rustkit_engine::OpenRequest, u64)>>,
+    /// WINDOW-CLOSE: the page asked to close its tab, harvested on the content-thread path
+    /// until taken; and the tab rights last sent to the page.
+    close_asked: Cell<bool>,
+    close_rights: Cell<Option<rustkit_engine::CloseRights>>,
     /// The files the page asked to save, until taken.
     downloads: RefCell<Vec<rustkit_engine::PageDownload>>,
     /// The initiator of the navigation `script_nav` holds, until it is taken.
@@ -1023,6 +1027,8 @@ impl RustKitView {
             script_nav: RefCell::new(None),
             script_nav_initiator: RefCell::new(String::new()),
             open_requests: RefCell::new(Vec::new()),
+            close_asked: Cell::new(false),
+            close_rights: Cell::new(None),
             downloads: RefCell::default(),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
@@ -1697,6 +1703,32 @@ impl RustKitView {
         }
         self.ask(|reply| PageCmd::Input(PageInput::TakeOpenRequests { reply }))
             .unwrap_or_default()
+    }
+
+    /// WINDOW-CLOSE: what the page may do with its tab's `window.close()`: `opened_by_page`, and
+    /// whether the tab has been on one document only (its history here). Sent when it changes.
+    pub fn set_close_rights(&self, opened_by_page: bool) -> rustkit_engine::CloseRights {
+        let one_document = self.history.borrow().shown.len() <= 1;
+        let rights = rustkit_engine::CloseRights { opened_by_page, one_document };
+        if self.close_rights.get() != Some(rights) && self.is_open() {
+            self.close_rights.set(Some(rights));
+            self.submit_queued(PageCmd::SetCloseRights(rights));
+        }
+        rights
+    }
+
+    /// WINDOW-CLOSE: whether the page asked to close its tab since the last call.
+    pub fn take_close_request(&self) -> bool {
+        if self.content.is_some() {
+            self.harvest();
+            return self.close_asked.replace(false);
+        }
+        self.ask(|reply| PageCmd::Input(PageInput::TakeCloseRequest { reply })).unwrap_or(false)
+    }
+
+    /// WINDOW-CLOSE: the tab stays open after its page asked to close it; the page's console says `why`.
+    pub fn close_refused(&self, why: &str) {
+        self.submit_queued(PageCmd::CloseRefused(why.to_string()));
     }
 
     /// What asked for the navigation [`Self::take_script_navigation`] last
@@ -2632,6 +2664,7 @@ impl RustKitView {
                         .borrow_mut()
                         .push((rustkit_engine::OpenRequest { url, opener, initiator, post, from }, nav_id));
                 }
+                PageEvent::CloseRequested { .. } => self.close_asked.set(true),
                 PageEvent::Download(file) => self.downloads.borrow_mut().push(file),
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
@@ -2997,6 +3030,7 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::LoadState { nav_id, .. }
         | PageEvent::NavigateRequested { nav_id, .. }
         | PageEvent::OpenTab { nav_id, .. }
+        | PageEvent::CloseRequested { nav_id }
         | PageEvent::Ipc { nav_id, .. }
         | PageEvent::InternalRead { nav_id, .. } => *nav_id,
         PageEvent::Commit(commit) => commit.nav_generation,
