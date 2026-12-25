@@ -9,10 +9,12 @@ use sg_engine::{BoaEngine, Engine, SgEngine};
 
 mod arguments;
 mod array;
+mod atomics;
 mod bigint;
 mod buffer;
 mod builtins;
 mod classes;
+mod dataview;
 mod date;
 mod destructuring;
 mod errors;

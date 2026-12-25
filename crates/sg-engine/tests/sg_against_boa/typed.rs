@@ -3,7 +3,7 @@ use super::*;
 
 /// Stands before each program. `T` prints what a function returns or throws and what was written down in `L`
 /// meanwhile; `N` makes an object that writes its name down when it is converted.
-const PRELUDE: &str = r#"var L = [], TA = Object.getPrototypeOf(Uint8Array);
+pub(super) const PRELUDE: &str = r#"var L = [], TA = Object.getPrototypeOf(Uint8Array);
 var K = [Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, Uint8ClampedArray, Float32Array, Float64Array, Float16Array];
 function show(r) { return r === null || typeof r !== 'object' ? (Object.is(r, -0) ? '-0' : String(r)) : r instanceof ArrayBuffer ? 'AB(' + r.byteLength + ')' : r instanceof TA ? r[Symbol.toStringTag] + '[' + Array.prototype.join.call(r) + ']@' + r.byteOffset + '/' + r.byteLength : Array.isArray(r) ? '[' + r.map(show).join() + ']' : Object.prototype.toString.call(r); }
 function T(f) { var r; try { r = show(f()); } catch (e) { r = e && e.name ? e.name + ': ' + e.message : 'threw ' + e; } print(r, '|', L.join(' ')); L = []; }
