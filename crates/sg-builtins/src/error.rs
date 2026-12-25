@@ -1,6 +1,6 @@
 //! `Error`, the other error constructors and `Error.prototype`, and an error's `stack`.
 use crate::iterator::Iteration;
-use crate::message::{complain, joined, nearest, register};
+use crate::message::{complain, joined_string, nearest, register};
 use crate::{built, constructor, kept, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, NativeFn, Property, Scope, Store};
 
@@ -128,7 +128,7 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let name = text_of(cx, error, names::NAME, "Error")?;
     let message = text_of(cx, error, names::MESSAGE, "")?;
-    cx.string_units(&joined(name, message))
+    cx.string_units(&joined_string(cx, name, message)?)
 }
 
 // ---- stack ----
@@ -234,12 +234,13 @@ fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
                 if cx.class(thrown) != Class::Error {
                     return Err(Halt::Unsupported("the stack of an error whose name throws an object"));
                 }
-                let name = text_of(cx, thrown, names::NAME, "Error");
-                let (Ok(name), Ok(message)) = (name, text_of(cx, thrown, names::MESSAGE, "")) else {
-                    return Err(Halt::Unsupported("the stack of an error whose name throws, twice"));
-                };
+                let text = || joined_string(cx, text_of(cx, thrown, names::NAME, "Error")?, text_of(cx, thrown, names::MESSAGE, "")?);
+                let text = text().map_err(|halt| match halt {
+                    Halt::Throw => Halt::Unsupported("the stack of an error whose name throws, twice"),
+                    other => other,
+                })?;
                 units.extend(": ".encode_utf16());
-                units.extend(joined(name, message));
+                units.extend(text);
             }
             units.push(u16::from(b'>'));
             units
@@ -268,7 +269,7 @@ fn first_line<S: Store>(cx: &Scope<'_, S>, owner: Local, slots: Local) -> Result
     } else {
         text_of(&scope, owner, names::MESSAGE, "")?
     };
-    Ok(joined(name, message))
+    joined_string(cx, name, message)
 }
 
 /// The setter that goes with [`stack`]: the object keeps the value, whatever has become of its property.

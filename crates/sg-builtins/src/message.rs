@@ -214,8 +214,18 @@ pub(crate) fn wrong_value<S: Store>(cx: &Scope<'_, S>, value: Local, what: &str)
     refuse(cx, ErrorKind::Type, Some(&text))
 }
 
+/// [`joined`] as a string of the program, which has to be able to hold it.
+pub(crate) fn joined_string<S: Store>(cx: &Scope<'_, S>, name: Vec<u16>, message: Vec<u16>) -> Result<Vec<u16>, Halt> {
+    let units = name.len() + message.len();
+    cx.charge(work(units))?;
+    if !name.is_empty() && !message.is_empty() && units + 2 > LONGEST {
+        return Err(cx.range_error("Invalid string length"));
+    }
+    Ok(joined(name, message))
+}
+
 /// `name: message`, or the one of them that is not empty.
-pub(crate) fn joined(name: Vec<u16>, message: Vec<u16>) -> Vec<u16> {
+fn joined(name: Vec<u16>, message: Vec<u16>) -> Vec<u16> {
     if name.is_empty() {
         message
     } else if message.is_empty() {
