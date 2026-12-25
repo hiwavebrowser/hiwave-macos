@@ -167,12 +167,13 @@ fn what_bigint_lacks_stops_the_program() {
     must_stop(MUST_STOP);
 }
 
-/// Work on a long BigInt is work, wherever it is done: in an operator, a comparison, a conversion or a table's key.
+/// Work on a long BigInt is work, wherever it is done: in an operator, a comparison, a conversion or a table's key. That
+/// a comparison was stopped is never an answer, in a row of elements the store lends either.
 #[test]
 fn one_operation_on_a_long_bigint_stops_at_the_interrupt_word() {
     use sg_vm::{model::Model, Halt, Vm};
     use std::sync::{atomic::AtomicU64, Arc};
-    for (work, long) in [
+    let cases = [
         ("typeof x; x ? 1 : 2; x == 1; x < 1.5; x === 1n", false),
         ("x + y", true),
         ("x * y", true),
@@ -186,18 +187,23 @@ fn one_operation_on_a_long_bigint_stops_at_the_interrupt_word() {
         ("Object.is(x, y)", true),
         ("[x].includes(y)", true),
         ("[x].indexOf(y)", true),
+        ("[1, 2n, x, 3].indexOf(y)", true),
+        ("[x].lastIndexOf(y)", true),
+        ("[1, 2n, 'x', , 3].indexOf(y)", false),
         ("Object.defineProperty(Object.freeze({x: x}), 'x', {value: y})", true),
         ("String(x)", true),
         ("BigInt.asIntN(90000000, x)", true),
         ("new Set([x])", true),
-    ] {
+    ];
+    for ((work, long), lends) in cases.iter().flat_map(|&case| [(case, false), (case, true)]) {
         let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
+        vm.scope().store().lend_elements(lends);
         assert!(sg_builtins::install(&vm).is_ok());
         let load = |vm: &Vm<Model>, source: &str| vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies");
         let make = load(&vm, "var x = 1n << 80000000n, y = 1n << 80000000n;");
         assert!(vm.run(make).is_ok(), "nothing interrupts this one");
         vm.set_interrupt(Arc::new(AtomicU64::new(7)), 7);
         let program = load(&vm, work);
-        assert_eq!(matches!(vm.run(program), Err(Halt::Interrupted)), long, "{work}");
+        assert_eq!(matches!(vm.run(program), Err(Halt::Interrupted)), long, "{work}, lent: {lends}");
     }
 }

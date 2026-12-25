@@ -12,6 +12,7 @@
 mod array;
 mod bigint;
 mod boolean;
+mod buffer;
 mod date;
 mod error;
 mod fdlibm;
@@ -79,6 +80,7 @@ mod kept {
     /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
     pub const ERROR_TO_STRING: usize = LIBRARY + 38;
     pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
+    pub const BUFFER: usize = LIBRARY + 40;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -118,6 +120,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     math::install(&cx)?;
     // The rest have no order among themselves.
     bigint::install(&cx)?;
+    buffer::install(&cx)?;
     date::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;
