@@ -1234,19 +1234,8 @@ impl<S: Store> Vm<S> {
                     Op::LoadEnv { d, env, depth, slot } => set!(d, store.env_get(get!(env), depth, slot)),
                     Op::StoreEnv { env, depth, slot, a } => store.env_set(get!(env), depth, slot, get!(a)),
                     Op::LoadImport { d, env, depth, slot, name } => {
-                        let mut v = store.env_get(get!(env), depth, slot);
-                        if v.kind() == Kind::Hole {
-                            let place = store.env_get(get!(env), depth, slot + 2).as_int32().unwrap_or(0);
-                            v = store.env_get(store.env_get(get!(env), depth, slot + 1), 0, (place >> 1) as u16);
-                            if v.kind() == Kind::Hole {
-                                break 'op self.not_initialised(&at, name);
-                            }
-                            // Nothing assigns this binding after its declaration, which has run: it keeps the value.
-                            if place & 1 == 1 {
-                                store.env_set(get!(env), depth, slot, v);
-                            }
-                        }
-                        set!(d, v);
+                        let v = store.env_get(get!(env), depth, slot);
+                        set!(d, if v.kind() == Kind::Hole { ok!(self.read_import(get!(env), depth, slot, &at, name)) } else { v });
                     }
 
                     Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {

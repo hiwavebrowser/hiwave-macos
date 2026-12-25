@@ -188,6 +188,20 @@ impl<S: Store> Vm<S> {
         }
     }
 
+    /// An import whose own slot is still the hole, read where the exporting module has it: see [`Module::IMPORT_SLOTS`].
+    pub(super) fn read_import(&self, env: S::V, depth: u8, slot: u16, at: &Loaded, name: u16) -> Result<S::V, Halt> {
+        let place = self.store.env_get(env, depth, slot + 2).as_int32().unwrap_or(0);
+        let value = self.store.env_get(self.store.env_get(env, depth, slot + 1), 0, (place >> 1) as u16);
+        if value.kind() == Kind::Hole {
+            return Err(self.not_initialised(at, name));
+        }
+        // Nothing assigns this binding after its declaration, which has run: it keeps the value.
+        if place & 1 == 1 {
+            self.store.env_set(env, depth, slot, value);
+        }
+        Ok(value)
+    }
+
     /// `import.meta`, whose slot is `slot` of the environment `depth` outwards from `env`: made when it is first read, and
     /// the same object ever after.
     #[cold]
