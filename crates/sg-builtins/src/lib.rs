@@ -241,6 +241,10 @@ fn link<S: Store>(cx: &Scope<'_, S>, proto: Local, constructor: Local) -> Result
 
 /// `LengthOfArrayLike`.
 fn length_of<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<u64, Halt> {
+    if cx.store().class(cx.peek(object)) == sg_vm::Class::Array {
+        // Its own property, always a number, and nothing can take its place.
+        return Ok(cx.store().length(cx.peek(object)).into());
+    }
     let scope = cx.child();
     let length = scope.get(object, names::LENGTH)?;
     scope.to_length(length)

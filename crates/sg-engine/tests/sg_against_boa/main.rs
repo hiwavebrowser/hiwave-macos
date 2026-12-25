@@ -18,6 +18,7 @@ mod for_in;
 mod functions;
 mod generated;
 mod global;
+mod index_writes;
 mod iteration;
 mod json;
 mod limits;

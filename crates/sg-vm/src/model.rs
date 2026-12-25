@@ -128,6 +128,17 @@ struct Obj {
     length_writable: bool,
 }
 
+impl Obj {
+    fn answers_for_indices(&self) -> bool {
+        matches!(self.class, Class::String | Class::Arguments)
+    }
+
+    /// Whether an index is kept among the other properties.
+    fn lists_an_index(&self) -> bool {
+        self.props.iter().any(|p| matches!(p.key, Key::Index(_)))
+    }
+}
+
 enum Object {
     String(Rc<[u16]>),
     /// Its place in `Heap::symbols`, and the string it was made with or `undefined`.
@@ -178,6 +189,8 @@ pub struct Model {
     table_most: u32,
     /// How many closures of `with_string` are running: none may allocate, though here it would do no harm.
     lent: Cell<u32>,
+    /// Whether `put_element` ever does it.
+    puts_elements: Cell<bool>,
 }
 
 impl Model {
@@ -192,6 +205,7 @@ impl Model {
             made: Cell::new(0),
             table_most: Room::MOST,
             lent: Cell::new(0),
+            puts_elements: Cell::new(false),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = model.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -203,6 +217,11 @@ impl Model {
     /// Lets no table have more than `most` places (a power of two), so that a test can fill one.
     pub fn with_table_most(self, most: u32) -> Self {
         Model { table_most: most, ..self }
+    }
+
+    /// Lets `put_element` do what its contract allows. It is off at first, so that a test can run a program both ways.
+    pub fn put_elements(&self, puts: bool) {
+        self.puts_elements.set(puts);
     }
 
     pub fn collections(&self) -> u64 {
@@ -421,6 +440,25 @@ impl Heap {
         self.globals.push(Global { atom, present: false, attrs: Attrs::NONE, value: Value::hole(), setter: Value::undefined(), stamp: 0 });
         self.global_numbers.insert(atom, g);
         g
+    }
+
+    /// Whether an assignment gives this object, which has no element `index`, a new plain one and does nothing else.
+    fn takes_new_element(&self, o: &Obj, index: u32) -> bool {
+        let fits = index < o.length || index == o.length && o.length_writable && index != u32::MAX;
+        // How far past the last element a new one may be.
+        let near = index as usize <= o.elements.len() + 1024;
+        if o.class != Class::Array || !o.extensible || !fits || !near || o.lists_an_index() {
+            return false;
+        }
+        let mut proto = o.proto;
+        while proto.kind() == Kind::Object {
+            let p = self.obj(proto);
+            if p.answers_for_indices() || !p.elements.is_empty() || p.lists_an_index() {
+                return false;
+            }
+            proto = p.proto;
+        }
+        true
     }
 
     fn define(&mut self, object: Value, key: Key, attrs: Attrs, value: Value, setter: Value) {
@@ -681,6 +719,29 @@ impl Store for Model {
             }
         }
         o.props.iter_mut().find(|p| p.key == key).expect("put is for a property the object has").value = value;
+    }
+
+    fn put_element(&self, object: &Cell<Value>, index: u32, value: &Cell<Value>) -> Result<bool, OutOfMemory> {
+        if !self.puts_elements.get() {
+            return Ok(false);
+        }
+        self.collect_if_stressed();
+        let mut heap = self.heap.borrow_mut();
+        let i = index as usize;
+        let o = heap.obj(object.get());
+        let there = o.elements.get(i).is_some_and(|v| v.kind() != Kind::Hole);
+        if o.answers_for_indices() || !there && !heap.takes_new_element(o, index) {
+            return Ok(false);
+        }
+        let o = heap.obj_mut(object.get());
+        if i >= o.elements.len() {
+            o.elements.resize(i + 1, Value::hole());
+        }
+        o.elements[i] = value.get();
+        if o.class == Class::Array {
+            o.length = o.length.max(index + 1);
+        }
+        Ok(true)
     }
 
     fn remove(&self, object: Value, key: Key) {

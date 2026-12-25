@@ -471,6 +471,28 @@ pub trait Store {
     fn define_accessor(&self, object: &Cell<Self::V>, key: Key, attrs: Attrs, getter: &Cell<Self::V>, setter: &Cell<Self::V>) -> Result<(), OutOfMemory>;
     /// Changes the value of a data property the object has.
     fn put(&self, object: Self::V, key: Key, value: Self::V);
+    /// `object[index] = value`, for the receiver itself, where a look at the object and at what it inherits from shows
+    /// that nothing but the store of one plain element comes of it. `true` when that is done. `false` when it is not
+    /// so, or the store did not find out: then nothing has changed, and the caller goes the general way. A store may
+    /// always answer `false`, as this body does.
+    ///
+    /// It may answer `true` in two cases only:
+    ///
+    /// - The object has `index` as a data property that is writable, enumerable and configurable. Its value is
+    ///   replaced; what the object inherits is not asked.
+    /// - The object is an array without a property `index`, and `index` is below its `length` or equal to it. The new
+    ///   element gets the attributes an assignment gives, and `length` becomes `index + 1` if it was `index`. For this
+    ///   the array is extensible, its `length` is writable if it has to change, and no object it inherits from has a
+    ///   property `index` or answers for its indices itself. `index` is less than 2^32 - 1.
+    ///
+    /// An object that answers for its indices itself always gets `false`: a string wrapper, an arguments object that
+    /// shares its parameters, a typed array, a proxy.
+    ///
+    /// It may collect whatever it answers. None of the program's code runs, and apart from making room for the elements
+    /// the work does not depend on how many there are.
+    fn put_element(&self, _object: &Cell<Self::V>, _index: u32, _value: &Cell<Self::V>) -> Result<bool, OutOfMemory> {
+        Ok(false)
+    }
     fn remove(&self, object: Self::V, key: Key);
     /// Indices in order, then names and then symbols, each as they were added.
     fn own_keys(&self, object: Self::V, out: &mut Vec<Key>);

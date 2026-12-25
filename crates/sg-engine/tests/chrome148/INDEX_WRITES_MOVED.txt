@@ -1,0 +1,199 @@
+==== sg-case b3737401f722830c
+none | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+none | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+none | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+accessor | empty |  | 0:0 1:1 2:2 3:3 4:4 5:!accessor 6:6 7:7 8:8 #9 | set own=5
+accessor | holes |  | 0:0 1:1 2:2 3:3 4:4 5:!accessor 6:6 7:7 8:8 #9 | set own=5
+accessor | full |  | 0:0 1:1 2:2 3:3 4:4 5:!accessor 6:6 7:7 8:8 #9 | set own=5
+getter only | empty | TypeError | 0:0 1:1 2:2 3:3 4:4 5:!eaccessor #6
+getter only | holes | TypeError | 0:0 1:1 2:2 3:3 4:4 5:!eaccessor #8
+getter only | full | TypeError | 0:0 1:1 2:2 3:3 4:4 5:!accessor 6:0 7:0 #8
+read-only | empty | TypeError | 0:0 1:1 2:2 3:3 4:4 5:'fixed'!ecw #6
+read-only | holes | TypeError | 0:0 1:1 2:2 3:3 4:4 5:'fixed'!ecw #8
+read-only | full | TypeError | 0:0 1:1 2:2 3:3 4:4 5:'fixed'!w 6:0 7:0 #8
+hidden | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5!e 6:6 7:7 8:8 #9
+hidden | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5!e 6:6 7:7 8:8 #9
+hidden | full |  | 0:0 1:1 2:2 3:3 4:4 5:5!e 6:6 7:7 8:8 #9
+frozen | empty | TypeError | 0:0!cw 1:1!cw 2:2!cw 3:3!cw #4 fixed closed
+frozen | holes | TypeError | 0:0!cw 1:1!cw 2:2!cw 3:3!cw #8 fixed closed
+frozen | full | TypeError | 0:0!cw 1:1!cw 2:2!cw 3:3!cw 4:0!cw 5:0!cw 6:0!cw 7:0!cw #8 fixed closed
+sealed | empty | TypeError | 0:0!c 1:1!c 2:2!c 3:3!c #4 closed
+sealed | holes | TypeError | 0:0!c 1:1!c 2:2!c 3:3!c #8 closed
+sealed | full | TypeError | 0:0!c 1:1!c 2:2!c 3:3!c 4:4!c 5:5!c 6:6!c 7:7!c #8 closed
+closed | empty | TypeError | 0:0 1:1 2:2 3:3 #4 closed
+closed | holes | TypeError | 0:0 1:1 2:2 3:3 #8 closed
+closed | full | TypeError | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 #8 closed
+length fixed | empty | TypeError | 0:0 1:1 2:2 3:3 #4 fixed
+length fixed | holes | TypeError | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 #8 fixed
+length fixed | full | TypeError | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 #8 fixed
+far | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 7000:'far' #7001
+far | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 7000:'far' #7001
+far | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 7000:'far' #7001
+named | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 name:'n' -1:'m' #9
+named | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 name:'n' -1:'m' #9
+named | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 name:'n' -1:'m' #9
+gone | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+gone | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+gone | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+on Array.prototype | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+on Array.prototype | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+on Array.prototype | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+setter on Array.prototype | empty |  | 0:0 1:1 2:2 3:3 4:4 6:6 7:7 8:8 #9 | set Array=5
+setter on Array.prototype | holes |  | 0:0 1:1 2:2 3:3 4:4 6:6 7:7 8:8 #9 | set Array=5
+setter on Array.prototype | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+read-only on Array.prototype | empty | TypeError | 0:0 1:1 2:2 3:3 4:4 #5
+read-only on Array.prototype | holes | TypeError | 0:0 1:1 2:2 3:3 4:4 #8
+read-only on Array.prototype | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+on Object.prototype | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+on Object.prototype | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+on Object.prototype | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+setter on Object.prototype | empty |  | 0:0 1:1 2:2 3:3 4:4 6:6 7:7 8:8 #9 | set Object=5
+setter on Object.prototype | holes |  | 0:0 1:1 2:2 3:3 4:4 6:6 7:7 8:8 #9 | set Object=5
+setter on Object.prototype | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+read-only on Object.prototype | empty | TypeError | 0:0 1:1 2:2 3:3 4:4 #5
+read-only on Object.prototype | holes | TypeError | 0:0 1:1 2:2 3:3 4:4 #8
+read-only on Object.prototype | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+no prototype | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+no prototype | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+no prototype | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits an array | empty |  | 0:0 1:1 2:2 3:3 4:4 6:6 7:7 8:8 #9 | set parent=5
+inherits an array | holes |  | 0:0 1:1 2:2 3:3 4:4 6:6 7:7 8:8 #9 | set parent=5
+inherits an array | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits a string | empty | TypeError | 0:0 1:1 2:2 3:3 #4
+inherits a string | holes | TypeError | 0:0 1:1 2:2 3:3 #8
+inherits a string | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits arguments | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits arguments | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits arguments | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits a frozen array | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits a frozen array | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits a frozen array | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits a plain object | empty |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits a plain object | holes |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+inherits a plain object | full |  | 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 #9
+# ok
+==== sg-case d319a23ef6cdf87d
+value | push | 2 |  | 0:1 1:2 2:'v' 3:'x' #4
+value | push | 3 |  | 0:1 1:2 3:'v' #4
+value | push | next |  | 0:1 1:2 2:3 3:'v' #4
+key | push | 0:1 1:2 2:'v' 3:'x' #4 | value, key
+value | cut | 2 |  | 0:1 2:'v' #3
+value | cut | 3 |  | 0:1 3:'v' #4
+value | cut | next |  | 0:1 3:'v' #4
+key | cut | 0:1 2:'v' #3 | value, key
+value | longer | 2 |  | 0:1 1:2 2:'v' #9
+value | longer | 3 |  | 0:1 1:2 3:'v' #9
+value | longer | next |  | 0:1 1:2 2:3 3:'v' #9
+key | longer | 0:1 1:2 2:'v' #9 | value, key
+value | freeze | 2 | TypeError | 0:1!cw 1:2!cw 2:3!cw #3 fixed closed
+value | freeze | 3 | TypeError | 0:1!cw 1:2!cw #3 fixed closed
+value | freeze | next | TypeError | 0:1!cw 1:2!cw 2:3!cw #3 fixed closed
+key | freeze | 0:1!cw 1:2!cw 2:3!cw #3 fixed closed | value, key
+value | fix | 2 |  | 0:1 1:2 2:'v' #3 fixed
+value | fix | 3 | TypeError | 0:1 1:2 #3 fixed
+value | fix | next | TypeError | 0:1 1:2 2:3 #3 fixed
+key | fix | 0:1 1:2 2:'v' #3 fixed | value, key
+value | getter | 2 |  | 0:1 1:2 2:!accessor #3 | set own='v'
+value | getter | 3 |  | 0:1 1:2 2:!accessor 3:'v' #4
+value | getter | next |  | 0:1 1:2 2:!accessor 3:'v' #4
+key | getter | 0:1 1:2 2:!accessor #3 | value, key, set own='v'
+value | setter | 2 |  | 0:1 1:2 2:'v' #3
+value | setter | 3 |  | 0:1 1:2 3:'v' #4
+value | setter | next |  | 0:1 1:2 2:3 3:'v' #4
+key | setter | 0:1 1:2 2:'v' #3 | value, key
+value | proto | 2 |  | 0:1 1:2 2:'v' #3
+value | proto | 3 |  | 0:1 1:2 3:'v' #4
+value | proto | next |  | 0:1 1:2 2:3 3:'v' #4
+key | proto | 0:1 1:2 2:'v' #3 | value, key
+value | gone | 2 |  | 0:1 1:2 2:'v' #3
+value | gone | 3 |  | 0:1 1:2 3:'v' #4
+value | gone | next |  | 0:1 1:2 3:'v' #4
+key | gone | 0:1 1:2 2:'v' #3 | value, key
+0:'new' #1 | 0:1 1:['new'] #2
+0:'v' #1
+0:2 #1
+TypeError | key, value
+TypeError | key, value
+# ok
+==== sg-case ab86f3a153639139
+before | [undefined, false, 4, undefined, undefined, 4, undefined, -1] |  #3 | 0:1 3:4 #4 |  |  #0
+P[1] | ['p', true, 4, 'p', 'p', 4, undefined, 1] | 1:'p' #3 | 0:1 3:4 #4 |  |  #0
+each its own | ['h', true, 4, 'o', 'd', 4, undefined, -1] | 1:'p' #3 | 0:1 1:'h' 3:4 #4 | 1:'o' | 1:'d' #2
+without h[1] | ['p', true, 4, 'o', 'd', 4, undefined, 1] | 1:'p' #3 | 0:1 3:4 #4 | 1:'o' | 1:'d' #2
+P appended | ['p', true, 4, 'o', 'd', 4, undefined, 1] | 1:'p' 3:'q' #4 | 0:1 3:4 #4 | 1:'o' | 1:'d' #2
+appended | ['p', true, 5, 'o', 'd', 4, undefined, 1] | 1:'p' 3:'q' #4 | 0:1 3:4 4:'next' #5 | 1:'o' | 1:'d' 2:'next' #3
+pushed | ['p', true, 7, 'o', 'd', 'v', 't', 1] | 1:'p' 3:'q' 4:'r' 5:'s' #6 | 0:1 3:4 4:'next' 5:'t' 6:'u' #7 | 1:'o' | 1:'d' 2:'next' 3:'v' #4
+a setter below | ['p', true, 8, 'o', 'd', 'v', 't', 1] | 1:'p' 3:'q' 4:'r' 5:'s' 6:!accessor #7 | 0:1 3:4 4:'next' 5:'t' 6:'u' 7:'x' #8 | 1:'o' | 1:'d' 2:'next' 3:'v' #4
+pushed over the setter | ['p', true, 10, 'o', 'd', 'v', 't', 1] | 1:'p' 3:'q' 4:'r' 5:'s' 6:!accessor #7 | 0:1 3:4 4:'next' 5:'t' 6:'u' 7:'x' 8:'y' 9:'z' #10 | 1:'o' | 1:'d' 2:'next' 3:'v' #4
+read-only below | ['p', true, 10, 'o', 'd', 'v', 't', 1] | 1:'p' 2:'fixed'!ecw 3:'q' 4:'r' 5:'s' 6:!accessor #7 | 0:1 3:4 4:'next' 5:'t' 6:'u' 7:'x' 8:'y' 9:'z' #10 | 1:'o' | 1:'d' 2:'next' 3:'v' #4
+TypeError
+0:'p0' 1:'p1' 2:'p2' #3 | 0:'p00' 1:'p11' 2:'p22' #3
+0:0 1:1 2:2 #3 | set late=3
+# ok
+==== sg-case 472cd5d8d1d78726
+A0 | true | 1:2 #2 | 1
+0:'mine' 1:2 #2 | A0
+A1 | 2
+A3 | 4
+2:'A2!' 3:'own' #4 | A0,A1,A2!,own
+ | 0 | false
+O0 | O1 |  #2
+1:'c' #2 | again
+{0: 'O0', 1: 'again', length: 5} | 0
+ | 
+late | 1:1!cw #2 fixed closed
+TypeError | TypeError | TypeError
+# ok
+==== sg-case 7dccf13256bfd054
+setter | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+setter | 2 | 5 | 0:0 1:1 2:2 3:'a' #5 | set Array='b'
+setter | 3 | 6 | 0:0 1:1 2:2 3:'a' 5:'c' #6 | set Array='b'
+setter | 4 | 7 | 0:0 1:1 2:2 3:'a' 5:'c' 6:'d' #7 | set Array='b'
+read-only | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+read-only | 2 | TypeError: Cannot assign to read only property '4' of object '[object Array]' | 0:0 1:1 2:2 3:'a' #4
+read-only | 3 | TypeError: Cannot assign to read only property '4' of object '[object Array]' | 0:0 1:1 2:2 3:'a' #4
+read-only | 4 | TypeError: Cannot assign to read only property '4' of object '[object Array]' | 0:0 1:1 2:2 3:'a' #4
+freezes | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+freezes | 2 | TypeError: Cannot assign to read only property 'length' of object '[object Array]' | 0:0!cw 1:1!cw 2:2!cw 3:'a'!cw #4 fixed closed
+freezes | 3 | TypeError: Cannot add property 5, object is not extensible | 0:0!cw 1:1!cw 2:2!cw 3:'a'!cw #4 fixed closed
+freezes | 4 | TypeError: Cannot add property 5, object is not extensible | 0:0!cw 1:1!cw 2:2!cw 3:'a'!cw #4 fixed closed
+closes | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+closes | 2 | 5 | 0:0 1:1 2:2 3:'a' #5 closed
+closes | 3 | TypeError: Cannot add property 5, object is not extensible | 0:0 1:1 2:2 3:'a' #4 closed
+closes | 4 | TypeError: Cannot add property 5, object is not extensible | 0:0 1:1 2:2 3:'a' #4 closed
+cuts | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+cuts | 2 | 5 | 0:0 #5
+cuts | 3 | 6 | 0:0 5:'c' #6
+cuts | 4 | 7 | 0:0 5:'c' 6:'d' #7
+lengthens | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+lengthens | 2 | 5 | 0:0 1:1 2:2 3:'a' #5
+lengthens | 3 | 6 | 0:0 1:1 2:2 3:'a' 5:'c' #6
+lengthens | 4 | 7 | 0:0 1:1 2:2 3:'a' 5:'c' 6:'d' #7
+pushes too | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+pushes too | 2 | 5 | 0:0 1:1 2:2 3:'a' 4:'inner' #5
+pushes too | 3 | 6 | 0:0 1:1 2:2 3:'a' 4:'inner' 5:'c' #6
+pushes too | 4 | 7 | 0:0 1:1 2:2 3:'a' 4:'inner' 5:'c' 6:'d' #7
+fixes length | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+fixes length | 2 | TypeError: Cannot assign to read only property 'length' of object '[object Array]' | 0:0 1:1 2:2 3:'a' #4 fixed
+fixes length | 3 | TypeError: Cannot assign to read only property 'length' of object '[object Array]' | 0:0 1:1 2:2 3:'a' #4 fixed
+fixes length | 4 | TypeError: Cannot assign to read only property 'length' of object '[object Array]' | 0:0 1:1 2:2 3:'a' #4 fixed
+then no prototype | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+then no prototype | 2 | 5 | 0:0 1:1 2:2 3:'a' #5
+then no prototype | 3 | 6 | 0:0 1:1 2:2 3:'a' 5:'c' #6
+then no prototype | 4 | 7 | 0:0 1:1 2:2 3:'a' 5:'c' 6:'d' #7
+last one | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
+last one | 2 | 5 | 0:0 1:1 2:2 3:'a' 4:'b' #5
+last one | 3 | 6 | 0:0 1:1 #6
+last one | 4 | 7 | 0:0 1:1 6:'d' #7
+TypeError: Cannot assign to read only property 'length' of object '[object Array]' | 0:1!cw 2:3!cw #3 fixed closed
+TypeError: Cannot add property 3, object is not extensible | 0:1!cw 2:3!cw #3 fixed closed
+3 | 0:1!c 2:3!c #3 closed
+TypeError: Cannot add property 3, object is not extensible | 0:1!c 2:3!c #3 closed
+3 | 0:1 2:3 #3 closed
+TypeError: Cannot add property 3, object is not extensible | 0:1 2:3 #3 closed
+TypeError: Cannot assign to read only property 'length' of object '[object Array]' | 0:1 2:3 #3 fixed
+TypeError: Cannot assign to read only property 'length' of object '[object Array]' | 0:1 2:3 #3 fixed
+3 | 0:1 2:3 #3
+4 | 0:1 2:3 3:'x' #4
+5 | 2:'x' 3:'y' 4:'z' length:5
+# ok

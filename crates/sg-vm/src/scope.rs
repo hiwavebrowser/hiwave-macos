@@ -424,6 +424,13 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
     }
 
+    /// `object[index] = value` where that is no more than the store of one plain element: `true` when it is done, and
+    /// otherwise nothing has changed and [`Scope::set_as`] says what the assignment does. That one asks this first, so
+    /// only a caller that wants to know which of the two it was has a use for it.
+    pub fn put_element(&self, object: Local, index: u32, value: Local) -> R<bool> {
+        self.vm.put_element(self.cell(object)?, index, self.cell(value)?)
+    }
+
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
     /// builds: nothing is checked.
     pub fn define(&self, object: Local, key: Key, value: Local, attrs: Attrs) -> R<()> {

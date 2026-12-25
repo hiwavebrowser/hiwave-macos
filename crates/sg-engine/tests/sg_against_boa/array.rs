@@ -17,7 +17,7 @@ Object.defineProperty(to, k, {get: function () { log.push('get ' + k); return v;
 var A = Array.prototype;
 "#;
 
-fn showing(programs: &[&str]) -> Vec<String> {
+pub(super) fn showing(programs: &[&str]) -> Vec<String> {
     programs.iter().map(|p| format!("{SHOW}{p}")).collect()
 }
 
