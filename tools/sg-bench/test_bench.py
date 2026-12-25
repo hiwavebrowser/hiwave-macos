@@ -115,11 +115,18 @@ class Bench(unittest.TestCase):
         os.utime(old, (past, past))
         os.utime(other, (past, past))
         os.utime(unrelated, (past, past))
-        # Calling bench.main writing to sg-*.jsonl must actually prune stale sg-*.jsonl files.
         sg_out = self.dir / "sg-run.jsonl"
-        rc = bench.main(["--out", str(sg_out), "--min-free-gb", "0", "--engine", f"fast={engine_command('ok')}", str(self.dir / "a.js")])
-        self.assertEqual(rc, 0)
+        sg_out.write_text("{}\n")
+        os.utime(sg_out, (past, past))
+        run = ["--out", str(sg_out), "--min-free-gb", "0", "--engine", f"fast={engine_command('ok')}", str(self.dir / "a.js")]
+        # Elsewhere than in gate-state/sg-bench nothing goes unless it is asked for.
+        self.assertEqual(bench.main(run), 0)
+        self.assertTrue(old.exists())
+        os.utime(sg_out, (past, past))
+        self.assertEqual(bench.main(["--prune-days", "7", *run]), 0)
         self.assertFalse(old.exists())
+        # The file being written to stays, however old: its first line and one of each run.
+        self.assertEqual(len(sg_out.read_text().splitlines()), 3)
         self.assertTrue(fresh.exists())
         self.assertTrue(other.exists())
         self.assertTrue(unrelated.exists())

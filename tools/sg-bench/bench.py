@@ -38,8 +38,8 @@ def default_min_free_gb(host=None):
     return AFTERMATH_MIN_FREE_GB if "aftermath" in name else DEFAULT_MIN_FREE_GB
 
 
-def prune_old_results(directory, retention_days=RETENTION_DAYS, now=None):
-    """Delete `sg-*.jsonl` files in `directory` older than `retention_days`. Returns removed paths."""
+def prune_old_results(directory, retention_days=RETENTION_DAYS, now=None, keep=None):
+    """Delete `sg-*.jsonl` files in `directory` older than `retention_days`, but not `keep`. Returns removed paths."""
     if retention_days < 0 or not os.path.isdir(directory):
         return []
     cutoff = (time.time() if now is None else now) - retention_days * 86400
@@ -49,6 +49,7 @@ def prune_old_results(directory, retention_days=RETENTION_DAYS, now=None):
             not entry.is_file(follow_symlinks=False)
             or not entry.name.startswith("sg-")
             or not entry.name.endswith(".jsonl")
+            or (keep and os.path.abspath(entry.path) == os.path.abspath(keep))
         ):
             continue
         try:
@@ -138,7 +139,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="JSONL file to append to")
     ap.add_argument("--engine", action="append", default=[], metavar="NAME=COMMAND", help="repeatable; {file} is the workload path")
     ap.add_argument("--min-free-gb", type=float, default=default_min_free_gb())
-    ap.add_argument("--prune-days", type=int, default=RETENTION_DAYS, help="retention days for gate-state/sg-bench JSONL")
+    ap.add_argument("--prune-days", type=int, default=None, help=f"delete sg-*.jsonl beside --out that are older; without it only in gate-state/sg-bench, after {RETENTION_DAYS} days")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per run")
     ap.add_argument("workloads", nargs="+")
     a = ap.parse_args(argv)
@@ -155,10 +156,10 @@ def main(argv=None):
         print(refusal, file=sys.stderr)
         return 3
     out_dir = os.path.dirname(os.path.abspath(a.out)) or "."
-    if os.path.abspath(out_dir) == os.path.abspath(GATE_STATE_SG_BENCH) or a.prune_days != RETENTION_DAYS:
-        prune_old_results(out_dir, retention_days=a.prune_days)
-    elif os.path.basename(os.path.abspath(a.out)).startswith("sg-"):
-        prune_old_results(out_dir, retention_days=a.prune_days)
+    if a.prune_days is not None or os.path.abspath(out_dir) == os.path.abspath(GATE_STATE_SG_BENCH):
+        days = RETENTION_DAYS if a.prune_days is None else a.prune_days
+        for path in prune_old_results(out_dir, retention_days=days, keep=a.out):
+            print(f"removed {path}: older than {days} days", file=sys.stderr)
     sha = git_sha(os.path.dirname(os.path.abspath(__file__)))
     failed = 0
     with open(a.out, "a") as out:
