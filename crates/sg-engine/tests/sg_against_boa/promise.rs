@@ -213,7 +213,11 @@ fn the_interrupt_drops_the_jobs_that_wait() {
     on_script_thread(|| {
         let mut vm = realm(0);
         // Two rows: the job that is stopped has left the queue, and that of the other row waits in it.
-        run(&vm, "var n = 0, on = true; function more() { n++; if (on) Promise.resolve().then(more); } more(); more();").unwrap();
+        run(
+            &vm,
+            "var n = 0, on = true; function more() { n++; if (on) Promise.resolve().then(more); } more(); more();",
+        )
+        .unwrap();
         let word = Arc::new(AtomicU64::new(7));
         vm.set_interrupt(word.clone(), 7);
         assert_eq!(vm.run_jobs(), Err(Halt::Interrupted));
