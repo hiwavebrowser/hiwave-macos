@@ -45,8 +45,12 @@ pub mod intrinsic {
     /// The getter and the setter of the `stack` every error has: one pair for the realm.
     pub const STACK_GETTER: usize = 18;
     pub const STACK_SETTER: usize = 19;
+    /// The getter of every property that stands for a built-in that is not there yet: reading one stops the program
+    /// as unsupported. The library puts them there; a program's declaration has to know one from a getter of the
+    /// program's own.
+    pub const NOT_BUILT: usize = 20;
     /// For the built-in library: its own objects that are not reachable from a global.
-    pub const LIBRARY: usize = 20;
+    pub const LIBRARY: usize = 21;
     /// Where the first frame starts.
     pub const FLOOR: usize = 64;
 }
@@ -236,6 +240,8 @@ impl<S: Store> Vm<S> {
         registers[STACK_GETTER].set(cx.peek(getter));
         let setter = cx.function_with("", 1, set_stack_of::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[STACK_SETTER].set(cx.peek(setter));
+        let absent = cx.function_with("", 0, not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
+        registers[NOT_BUILT].set(cx.peek(absent));
         for (at, class) in [(GLOBAL, Class::Global), (ARRAY_PROTO, Class::Array), (SYMBOL_PROTO, Class::Ordinary), (BIGINT_PROTO, Class::Ordinary)] {
             registers[at].set(self.store.new_object(&registers[OBJECT_PROTO], class, 0).map_err(oom)?);
         }
@@ -1264,6 +1270,8 @@ impl<S: Store> Vm<S> {
     fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>) -> Result<(), Halt> {
         let attrs = match self.store.own(global.get(), key) {
             Some(p) if !p.attrs.configurable() => p.attrs,
+            // A built-in that is not there yet is a data property in V8, and the function takes its place.
+            Some(p) if p.attrs.accessor() && self.same_value(p.value, self.store.registers()[intrinsic::NOT_BUILT].get()) => Attrs::DATA,
             Some(p) if p.attrs.accessor() => {
                 // V8 takes a getter or setter away before it puts the function there, so the name moves behind
                 // the others, where a program that lists them finds it.
@@ -1280,6 +1288,10 @@ impl<S: Store> Vm<S> {
 
 fn nothing<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     Ok(cx.undefined())
+}
+
+fn not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Err(Halt::Unsupported("a built-in that is not there yet"))
 }
 
 /// `%ThrowTypeError%`, which a strict function's `arguments.callee` has for getter and setter. Reading throws. So

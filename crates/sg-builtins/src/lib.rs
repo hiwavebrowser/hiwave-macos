@@ -28,10 +28,8 @@ mod kept {
     pub const ERROR: usize = LIBRARY + 3;
     /// `Object.prototype.toString` as the realm made it, whatever the property holds later.
     pub const OBJECT_TO_STRING: usize = LIBRARY + 10;
-    /// The getter of every property that stands for a built-in that is not there yet.
-    pub const ABSENT: usize = LIBRARY + 11;
     /// The arrays `join` is at work on, outermost first.
-    pub const JOINING: usize = LIBRARY + 12;
+    pub const JOINING: usize = LIBRARY + 11;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -66,8 +64,6 @@ const ABSENT_ON_BIGINTS: &[&str] = &["constructor", "toLocaleString", "toString"
 /// Adds the library to `vm`'s realm. Call it once, before any program runs.
 pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     let cx = vm.scope();
-    let getter = cx.function("", 0, absent_read::<S>)?;
-    cx.keep(kept::ABSENT, getter);
     cx.keep(kept::JOINING, cx.array()?);
     let global = cx.at(intrinsic::GLOBAL);
     for name in GLOBALS {
@@ -97,7 +93,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
 /// assigning to the real one would, where that can be known.
 fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<(), Halt> {
     let scope = cx.child();
-    let getter = scope.at(kept::ABSENT);
+    let getter = scope.at(intrinsic::NOT_BUILT);
     for name in names {
         let each = scope.child();
         let setter = each.closure("", 1, absent_write::<S>, false, 2)?;
@@ -108,14 +104,10 @@ fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<
     Ok(())
 }
 
-fn absent_read<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Err(Halt::Unsupported("a built-in that is not there yet"))
-}
-
 /// Whether `object`'s own property `key` stands for a built-in that is not there yet.
 fn is_absent<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
     let scope = cx.child();
-    Ok(matches!(scope.own(object, key)?, Some((attrs, getter, _)) if attrs.accessor() && scope.same(getter, scope.at(kept::ABSENT))))
+    Ok(matches!(scope.own(object, key)?, Some((attrs, getter, _)) if attrs.accessor() && scope.same(getter, scope.at(intrinsic::NOT_BUILT))))
 }
 
 /// The real property is a writable, configurable data property that is not enumerable. Assigning to it on the object

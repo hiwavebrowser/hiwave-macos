@@ -119,7 +119,7 @@ fn to_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local<'s>) -> Resul
 /// `FromPropertyDescriptor`, of a property that exists.
 fn from_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, (attrs, value, setter): (Attrs, Local, Local)) -> Out<'s> {
     let d = cx.object()?;
-    if attrs.accessor() && cx.same(value, cx.at(kept::ABSENT)) {
+    if attrs.accessor() && cx.same(value, cx.at(sg_vm::intrinsic::NOT_BUILT)) {
         return Err(Halt::Unsupported("the descriptor of a built-in that is not there yet"));
     }
     if attrs.accessor() {
