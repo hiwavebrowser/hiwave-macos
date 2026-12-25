@@ -7,7 +7,9 @@
 // debugging protocol, so a program that replaces `Map`, `String` or `Promise` cannot break it.
 //
 //   node chrome_contract.mjs <dir with node_modules/playwright> <programs.json> <out.json>
-//   PARITY_CHROME_PATH=<chrome>   programs.json: an array of sources   out.json: { chrome, results: [text | null] }
+//   PARITY_CHROME_PATH=<chrome>   programs.json: an array of sources
+//   TZ=<zone>                     the time zone Chrome is to be in
+//   out.json: { chrome, zone, inZone, results: [text | null] }   zone: what Chrome calls its zone; inZone: whether that is TZ's
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync } from 'node:fs';
 const require = createRequire(process.argv[2] + '/');
@@ -37,6 +39,13 @@ const wrap = (source) => `(function () {
 })()`;
 
 const browser = await chromium.launch({ executablePath: process.env.PARITY_CHROME_PATH, headless: true });
+// A zone can have several names (Asia/Kolkata, Asia/Calcutta): Chrome's own name for each is what is compared.
+const page = await browser.newPage();
+const [zone, wanted] = await page.evaluate((asked) => {
+  const name = (options) => new Intl.DateTimeFormat('en', options).resolvedOptions().timeZone;
+  try { return [name(), name({ timeZone: asked })]; } catch { return [name(), null]; }
+}, process.env.TZ || 'UTC');
+await page.close();
 const results = [];
 for (const source of programs) {
   const page = await browser.newPage();
@@ -49,5 +58,5 @@ for (const source of programs) {
   results.push(answer);
   await page.close().catch(() => {});
 }
-writeFileSync(process.argv[4], JSON.stringify({ chrome: browser.version(), results }));
+writeFileSync(process.argv[4], JSON.stringify({ chrome: browser.version(), zone, inZone: zone === wanted, results }));
 await browser.close();

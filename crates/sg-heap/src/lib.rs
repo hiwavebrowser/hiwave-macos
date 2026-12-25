@@ -145,6 +145,8 @@ pub struct Heap<W: Word> {
     outside: RefCell<Option<Rc<dyn RootSource<W>>>>,
     /// Set while the collector runs: headers are not all headers then.
     collecting: Cell<bool>,
+    /// How many [`Heap::lend_units`] are under way. While it is not 0, nothing moves and no data word changes.
+    lent: Cell<usize>,
     /// Open scopes; only the innermost may add roots.
     depth: Cell<usize>,
     /// Old objects that may point into the nursery, each once (its `REMEMBERED` bit is set).
@@ -168,6 +170,7 @@ impl<W: Word> Heap<W> {
             roots: RefCell::new(Vec::new()),
             outside: RefCell::new(None),
             collecting: Cell::new(false),
+            lent: Cell::new(0),
             depth: Cell::new(0),
             remembered: RefCell::new(Vec::new()),
             counters: Cell::new(Counters::default()),
@@ -194,6 +197,7 @@ impl<W: Word> Heap<W> {
     /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero in a data object. May collect.
     fn alloc_raw(&self, kind: u16, slots: u32, data: bool) -> Result<u64, OutOfMemory> {
         assert!(!self.collecting.get(), "allocation during a collection");
+        assert_eq!(self.lent.get(), 0, "allocation while words are lent (Heap::lend_units)");
         let words = HEADER_WORDS + slots as usize;
         if slots > MAX_SLOTS {
             return Err(OutOfMemory);
@@ -370,6 +374,7 @@ impl<W: Word> Heap<W> {
     /// Aborts the process if there is no memory to promote into: half the objects have moved by then.
     pub fn scavenge(&self) {
         assert!(!self.collecting.get(), "a collection during a collection");
+        assert_eq!(self.lent.get(), 0, "a collection while words are lent (Heap::lend_units)");
         let guard = AbortOnUnwind;
         self.collecting.set(true);
         let from = self.active.borrow();
