@@ -6,12 +6,12 @@
 
 use super::*;
 
-/// A `content` with no string (`attr()`, `url()`, a quote keyword) replaces a string from a lower-precedence rule. The engine
+/// A `content` with no string (`attr()`, `url()`) replaces a string from a lower-precedence rule. The engine
 /// generates nothing for these yet, so the stale string must not paint.
 #[test]
 fn content_with_no_string_resets_an_earlier_string() {
     let engine = Engine::new(EngineConfig::default()).expect("engine");
-    for value in ["attr(data-x)", "url(x.gif)", "open-quote"] {
+    for value in ["attr(data-x)", "url(x.gif)"] {
         let mut style = ComputedStyle::default();
         engine.lctx.apply_style_property(&mut style, "content", "'lower'");
         engine.lctx.apply_style_property(&mut style, "content", value);
@@ -22,6 +22,8 @@ fn content_with_no_string_resets_an_earlier_string() {
     engine.lctx.apply_style_property(&mut style, "content", "'lower'");
     engine.lctx.apply_style_property(&mut style, "content", "counter(c)");
     assert_eq!(style.content.as_deref(), Some("0"));
+    engine.lctx.apply_style_property(&mut style, "content", "open-quote");
+    assert_eq!(style.content.as_deref(), Some("\u{201c}"));
     // An invalid value is dropped; the earlier declaration stands.
     let mut style = ComputedStyle::default();
     engine.lctx.apply_style_property(&mut style, "content", "'lower'");

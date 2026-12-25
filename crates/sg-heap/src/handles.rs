@@ -1,7 +1,8 @@
 //! Scopes and handles: the only way code outside this crate refers to a heap object.
 //!
-//! A raw word can be read out of a handle but never turned back into one unless it is an immediate, so a stale
-//! pointer cannot re-enter the heap from safe code.
+//! A raw word read out of a handle comes back only through [`Scope::checked`] and the other checked methods, which
+//! refuse it unless an object of its sort starts at its address. [`Scope::immediate`] and
+//! [`Scope::store_immediate`] take no pointer at all.
 
 use crate::{header_kind, header_slots, Heap, OutOfMemory, Word};
 use std::marker::PhantomData;
@@ -79,7 +80,40 @@ impl<'h, W: Word> Scope<'h, W> {
     /// the heap's limit, or when the system has no memory.
     pub fn alloc(&self, kind: u16, slots: u32) -> Result<Local<'_>, OutOfMemory> {
         self.assert_innermost();
-        Ok(self.root(W::pointer(kind, self.heap.alloc_raw(kind, slots)?)))
+        Ok(self.root(W::pointer(kind, self.heap.alloc_raw(kind, slots, false)?)))
+    }
+
+    /// Allocates a data object: `words` words, zero to start with, that the collector moves and never reads. Its
+    /// slots are reached with [`Scope::data`] only. Otherwise as [`Scope::alloc`].
+    pub fn alloc_data(&self, kind: u16, words: u32) -> Result<Local<'_>, OutOfMemory> {
+        self.assert_innermost();
+        Ok(self.root(W::pointer(kind, self.heap.alloc_raw(kind, words, true)?)))
+    }
+
+    /// A handle on a value however it was come by: `None` if it is a pointer and no object is there.
+    pub fn checked(&self, value: W) -> Option<Local<'_>> {
+        if value.addr().is_some() {
+            self.heap.object_at(value)?;
+        }
+        Some(self.root(value))
+    }
+
+    /// Word `index` of a data object; panics past the end or on another object.
+    pub fn data(&self, object: Local, index: u32) -> u64 {
+        self.heap.read_data(self.get(object), index).expect("a word of a data object")
+    }
+
+    pub fn set_data(&self, object: Local, index: u32, word: u64) {
+        assert!(self.heap.write_data(self.get(object), index, word), "a word of a data object");
+    }
+
+    /// The object's shape word, 0 until it is set. Its meaning is the caller's.
+    pub fn shape(&self, object: Local) -> u64 {
+        self.heap.shape_of(self.get(object)).expect("the handle does not hold an object")
+    }
+
+    pub fn set_shape(&self, object: Local, shape: u64) {
+        assert!(self.heap.set_shape_of(self.get(object), shape), "the handle does not hold an object");
     }
 
     /// A handle on a value that is not a pointer; panics if it is one.

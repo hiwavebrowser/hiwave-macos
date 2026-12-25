@@ -12,7 +12,7 @@ use rustkit_css::{
     self as css, BackgroundImage, Gradient, GradientDirection, Length, TimingFunction, TransformOp,
 };
 
-use crate::{css_color, css_keyword, css_px, LayoutBox};
+use crate::{css_color, css_keyword, css_px, css_string, LayoutBox};
 
 /// A number the way Blink prints one in a computed value: six significant digits.
 fn num(v: f64) -> String {
@@ -869,6 +869,14 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
     if s.line_break != css::LineBreak::Auto {
         row("line-break", &keyword(s.line_break));
+    }
+    match &s.quotes {
+        css::content::Quotes::Auto => {}
+        css::content::Quotes::None => row("quotes", "none"),
+        css::content::Quotes::Pairs(pairs) => {
+            let marks: Vec<String> = pairs.iter().flat_map(|(open, close)| [css_string(open), css_string(close)]).collect();
+            row("quotes", &marks.join(" "));
+        }
     }
     let list_image = s.list_style_image.as_ref().map(|u| format!("url(\"{u}\")"));
     let list_type = s.list_style_type.css_text();

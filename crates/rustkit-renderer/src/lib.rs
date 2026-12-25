@@ -642,7 +642,7 @@ pub struct Renderer {
     path_indices: Vec<u32>,
     path_masks: path_mask::PathMasks,
     /// The mask atlas, made for the first outline.
-    path_atlas: Option<(wgpu::Texture, wgpu::BindGroup)>,
+    path_atlas: Option<path_draw::PathAtlas>,
     /// Blurred box shadow meshes by shape (`shadow_mesh`).
     shadow_meshes: shadow_blur::MeshCache,
     /// The glyph-key size each text draw takes (`glyph::SizeHistory`).
@@ -1275,7 +1275,8 @@ impl Renderer {
 
     /// The draws a flush of the batches issues, in paint order: solid
     /// colours, outlines, images (each run its own texture), glyphs, colour glyphs.
-    fn batch_draws(&self) -> Vec<Draw> {
+    fn batch_draws(&mut self) -> Vec<Draw> {
+        self.write_path_masks();
         let mut draws = Vec::new();
         if !self.color_vertices.is_empty() {
             self.split_draws(
@@ -1287,9 +1288,9 @@ impl Renderer {
                 0..self.color_indices.len(),
             );
         }
-        if let (false, Some((_, atlas))) = (self.path_vertices.is_empty(), &self.path_atlas) {
+        if let (false, Some(atlas)) = (self.path_vertices.is_empty(), &self.path_atlas) {
             let range = 0..self.path_indices.len();
-            self.split_draws(&mut draws, DrawKind::Glyph, Some(atlas), &self.path_vertices, &self.path_indices, range);
+            self.split_draws(&mut draws, DrawKind::Glyph, Some(&atlas.group), &self.path_vertices, &self.path_indices, range);
         }
         self.image_draws(&mut draws);
         if !self.texture_vertices.is_empty() {

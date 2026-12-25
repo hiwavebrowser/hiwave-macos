@@ -272,17 +272,45 @@ async fn the_shield_judges_a_socket_as_a_websocket() {
     assert!(s.nobody().await);
 }
 
+/// Refused before any lookup or connection, not failed on the way.
+fn refused_for_the_replay(told: &Told) -> bool {
+    matches!(&*told.lock().unwrap(), Some(Err(Denial::Network(why))) if why.contains("no WebSocket in a replay"))
+}
+
 #[tokio::test]
 async fn a_replayed_page_and_a_csp_refusal_reach_no_server() {
     let s = server().await;
     let own = format!("http://127.0.0.1:{}/", s.port);
     let replay = loader_with(LoaderConfig { replay_proxy: Some(u("http://127.0.0.1:9/")), ..LoaderConfig::default() }, None);
-    let (mut handle, _) = start(&Arc::new(FetchPolicy::for_page(u(&own), None)), &replay, s.url());
-    assert_eq!(first(&mut handle).await, Incoming::failure());
+    let page = Arc::new(FetchPolicy::for_page(u(&own), None));
+    // Its own port and another one of this computer, which only a test host's loader lets it reach.
+    for url in [s.url(), u("ws://127.0.0.1:8/"), u("ws://203.0.113.1/")] {
+        let (mut handle, told) = start(&page, &replay, url.clone());
+        assert_eq!(first(&mut handle).await, Incoming::failure());
+        assert!(refused_for_the_replay(&told), "{url}: {told:?}");
+    }
     let blocked = FetchPolicy::for_page(u(&own), None).with_connect_src(ConnectSrc::new(["connect-src 'none'"]));
     let (mut handle, _) = start(&Arc::new(blocked), &loader_with(LoaderConfig::default(), None), s.url());
     assert_eq!(first(&mut handle).await, Incoming::Blocked);
     assert!(s.nobody().await);
+}
+
+/// parity-capture's `--wpt`: the page's own server is the replay proxy, and the socket server has another port.
+#[tokio::test]
+async fn a_test_hosts_page_reaches_its_socket_server_beside_a_replay_proxy() {
+    let s = server().await;
+    let config = LoaderConfig { replay_proxy: Some(u("http://127.0.0.1:1/")), any_loopback_web_socket: true, ..LoaderConfig::default() };
+    let l = Arc::new(ResourceLoader::new(config).unwrap().with_resolver(Arc::new(Names)));
+    let page = Arc::new(FetchPolicy::for_page(u("http://127.0.0.1:1/"), None));
+    // This computer's own addresses only, and by their own names: no other one, and no name that leads here.
+    for host in ["203.0.113.1", "10.0.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "a.test", "private.test", "mixed.test"] {
+        let (mut handle, told) = start(&page, &l, u(&format!("ws://{host}:{}/s", s.port)));
+        assert_eq!(first(&mut handle).await, Incoming::failure(), "{host}");
+        assert!(refused_for_the_replay(&told), "{host}: {told:?}");
+    }
+    assert!(s.nobody().await);
+    let (_handle, _) = start(&page, &l, s.url());
+    s.asked().await;
 }
 
 #[tokio::test]

@@ -3628,10 +3628,12 @@ pub struct ComputedStyle {
     pub counter_increment: Option<lists::CounterList>,
     pub counter_set: Option<lists::CounterList>,
     pub list_hints: lists::ListHints,
+    /// `quotes`; inherited.
+    pub quotes: content::Quotes,
     /// `content: none`, which on a `::marker` is no marker.
     pub content_none: bool,
-    /// A `content` that names a counter: its text as written, and its
-    /// pieces. The engine numbers it once the boxes are built.
+    /// A `content` that names a counter or a quote: its text as written, and its
+    /// pieces. The engine writes its text once the boxes are built.
     pub content_counters: Option<std::sync::Arc<(String, Vec<content::Piece>)>>,
     pub text_decoration_line: TextDecorationLine,
     pub text_decoration_color: Option<Color>,
@@ -4187,6 +4189,7 @@ impl ComputedStyle {
             list_style_inside: parent.list_style_inside,
             list_style_image: parent.list_style_image.clone(),
             list_depth: parent.list_depth,
+            quotes: parent.quotes.clone(),
             text_transform: parent.text_transform,
             white_space: parent.white_space,
             word_break: parent.word_break,

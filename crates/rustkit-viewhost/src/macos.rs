@@ -634,11 +634,14 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
                     cmd: flags & (1 << 20) != 0,    // NSEventModifierFlagCommand
                     shift: flags & (1 << 17) != 0,  // NSEventModifierFlagShift
                     alt: flags & (1 << 19) != 0,    // NSEventModifierFlagOption
+                    dead: None,
                 }
         }
         extern "C" fn record_key(this: &Object, event: id, up: bool, text: Option<String>) {
             unsafe {
-                push_input_at(view_id_of(this), InputKind::Key(pending_key(event, up, text)), native_event_instant(event));
+                let mut key = pending_key(event, up, text);
+                key.dead = crate::dead_key::dead_key(key.mac_keycode, up, &key.text, msg_send![event, modifierFlags]);
+                push_input_at(view_id_of(this), InputKind::Key(key), native_event_instant(event));
             }
         }
         extern "C" fn key_down(this: &Object, _sel: Sel, event: id) {

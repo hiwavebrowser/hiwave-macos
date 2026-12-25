@@ -26,6 +26,10 @@ percent: --noise, else NOISE_PCT below, which come from the committed controls a
          than the median of the older half by at least SLOPE_X (2) x N, and the Theil-Sen slope over the window
          points the same way. Range: the window.
 
+A MotionMark record says the size of the frame it drew in (`frame_sizes`). One with another size than expected is not
+added (`not_comparable`), and a suite's rules read only the rows since its frame last changed size: a row without a size
+is from before the runner read it (HiWave's frame was 300x150 instead of 900x600 until 83788c161).
+
 A single dip cannot fire either rule: RUN needs four declines in a row and SLOPE compares medians of five, which one
 landing barely moves. A dip that recovers breaks the run.
 """
@@ -78,8 +82,26 @@ def value_of(record: dict):
         return "census2x", (float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None)
     suite = record.get("suite")
     v = record.get("score")
-    ok = record.get("status") == "ok" and isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    ok = record.get("status") == "ok" and not record.get("not_comparable") and isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
     return suite, (float(v) if ok else None)
+
+
+def frame_of(record: dict) -> str | None:
+    """The one viewport every test of a MotionMark record drew in, as "900x600"; None when it was not read or differs, and
+    for the other suites, whose work does not depend on it (their series would start again where the reading began)."""
+    if record.get("suite") != "motionmark":
+        return None
+    seen = {tuple((size or {}).get("viewport") or ()) for size in (record.get("frame_sizes") or {}).values()}
+    one = seen.pop() if len(seen) == 1 else ()
+    return "%sx%s" % one if len(one) == 2 else None
+
+
+def since_frame_change(rows: list[dict]) -> list[dict]:
+    """The last rows (landing order) that share one frame size."""
+    i = len(rows)
+    while i and rows[i - 1].get("frame") == rows[-1].get("frame"):
+        i -= 1
+    return rows[i:]
 
 
 def theil_sen(ys: list[float]) -> float:
@@ -142,14 +164,17 @@ def check(series: Path, noise_over: dict, state: Path | None) -> list[str]:
         if isinstance(r.get("value"), (int, float)) and not isinstance(r.get("value"), bool) and r.get("suite"):
             grouped.setdefault(r["suite"], {}).setdefault(r["landing"], []).append(r)
     by = {suite: [{"landing": lid, "suite": suite, "value": statistics.median(float(x["value"]) for x in rs),
-                   "lower_is_better": bool(rs[-1].get("lower_is_better")), "runs": len(rs)}
+                   "lower_is_better": bool(rs[-1].get("lower_is_better")), "runs": len(rs), "frame": rs[-1].get("frame")}
                   for lid, rs in per.items()]
           for suite, per in grouped.items()}
     seen = json.loads(state.read_text()) if state and state.exists() else {}
     lines, new_seen = [], dict(seen)
     for suite in sorted(by):
         noise = noise_over.get(suite, NOISE_PCT.get(suite, DEFAULT_NOISE))
-        rs = by[suite]
+        rs = since_frame_change(by[suite])
+        if len(rs) < len(by[suite]):
+            lines.append("%s: frame %s since %s (%s before): earlier rows are not compared" % (
+                suite, rs[0]["frame"], rs[0]["landing"], by[suite][-len(rs) - 1]["frame"] or "not read"))
         fired = check_suite(rs, noise)
         last = rs[-1]
         prev = rs[-2] if len(rs) > 1 else None
@@ -201,10 +226,11 @@ def main(argv=None) -> int:
             return 2
         suite, v = value_of(rec)
         if not suite or v is None:
-            print("trend: %s has no usable score (status %s); not added" % (a.record, rec.get("status")))
+            print("trend: %s has no usable score (status %s%s); not added" % (
+                a.record, rec.get("status"), "; not comparable: " + rec["not_comparable"] if rec.get("not_comparable") else ""))
             return 0
         append(Path(a.series), {"landing": a.landing, "suite": suite, "value": v, "lower_is_better": False,
-                                "when": a.when})
+                                "when": a.when, **({"frame": frame_of(rec)} if frame_of(rec) else {})})
         return 0
     noise = {}
     for n in a.noise:

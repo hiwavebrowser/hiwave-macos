@@ -1,0 +1,228 @@
+==== sg-case adebf2360fb2debc
+0:undefined:undefined:undefined 1:1:undefined:undefined 2:1:2:undefined 3:1:2:3 2
+# ok
+==== sg-case b03f6b3a8e90c770
+object [object Arguments] [object Arguments] true false true
+# ok
+==== sg-case 1ef3dad539f62a51
+0,1,length,callee 0,1
+0 7 true true true false
+1 8 true true true false
+length 2 true false true false
+callee f true false true false
+# ok
+==== sg-case f0310f9a521fe6d5
+true:false:true:false:true:false false:false:true:false:false:false
+# ok
+==== sg-case 3d2060411d920b5e
+10:9:3:0
+# ok
+==== sg-case 198f195baa10f7a3
+1:3
+# ok
+==== sg-case 9c92619e7538bdcc
+2 0
+1 5
+3
+# ok
+==== sg-case b2d571b95018cce4
+120
+# ok
+==== sg-case bc9462067c81911d
+2,3|1-2-3|2,4,6
+# ok
+==== sg-case 3a3679bcf0faa8fc
+1:undefined:5:0,1,callee
+# ok
+==== sg-case fff97632cb66829d
+1:0,5,x:0,5,length,callee,x
+# ok
+==== sg-case 71700ec432931182
+1:2:3
+# ok
+==== sg-case d93fdf6726c2244a
+2:9:1:5 2:9:2:2
+# ok
+==== sg-case 4e959ca49bcdc0c3
+1
+2
+# ok
+==== sg-case 14f7e234a9b0ec36
+10 undefined 1
+10 undefined
+30 1
+10 20 1
+10 2 3
+10 20
+30 3
+# ok
+==== sg-case fc4b0b5bee3f95e0
+3:true:true:true
+# ok
+==== sg-case 3e3d80b733d70cfc
+x,2|x|x|x,2
+# ok
+==== sg-case 6ffa02344bf2034f
+1:5:9 1:undefined:5
+# ok
+==== sg-case bd112505bd11e195
+2
+3
+7 3
+# ok
+==== sg-case 955e9d580593e3d8
+8:8
+# ok
+==== sg-case 2318853ca2983d58
+1:1:5:true
+# ok
+==== sg-case 046486ed2a9ef12e
+p:undefined p:q
+# ok
+==== sg-case 4a4933247afdf58a
+1:1
+2
+function
+# ok
+==== sg-case 0234782319066ec1
+2:undefined:5:true
+# ok
+==== sg-case a3ce149cd7734acf
+7:8
+# ok
+==== sg-case e60e35dc8e361326
+5:false:6:5
+# ok
+==== sg-case 54b06ae7b5110efb
+9:9
+# ok
+==== sg-case 25a22140ded5e6b9
+g:3
+# ok
+==== sg-case c61242523d9f932f
+5:5:0
+# ok
+==== sg-case 1f68cda261618eb0
+false 4
+6
+# ok
+==== sg-case e8ca9a2bbe7c2e3e
+1:2:true
+# ok
+==== sg-case f637f2de219fae8f
+2:3:true:false
+# ok
+==== sg-case 57417f8cca181129
+2:undefined:false
+# ok
+==== sg-case 0057b04227c62e48
+false:false:false:0
+# ok
+==== sg-case 6eba4159c22e34ec
+false:true
+# ok
+==== sg-case 13b40f2adfd90dac
+3
+3
+# ok
+==== sg-case 37934da248cd8298
+object2
+5
+3
+# ok
+==== sg-case b6632bab64baf260
+function
+ReferenceError
+1
+# ok
+==== sg-case 2dd35eadddc9d1c5
+1:function 0:function
+2:object
+# ok
+==== sg-case 80eaafb478e0660b
+ReferenceError
+undefined
+undefined
+# ok
+==== sg-case 82d86ad620f220b3
+2
+2
+# ok
+==== sg-case 44e1a4a346ec1a46
+1
+5
+# ok
+==== sg-case 3bb6f39d0de505fb
+0,length,callee:1
+# ok
+==== sg-case 28a41f68e46c5fbb
+object1
+# ok
+==== sg-case c6485e9c256e9e5d
+2function
+# ok
+==== sg-case 4368c3667ce55c80
+3:NaN
+# ok
+==== sg-case ed87d90748e17fd3
+6 0
+# ok
+==== sg-case 29243f6de178f1a6
+5:6
+# ok
+==== sg-case a2bdb502e8e5c586
+1:1
+# ok
+==== sg-case 2924c0e70aacd23a
+2:2:1
+# ok
+==== sg-case ba916c3b64bbf7cb
+3:9:2 2:undefined:undefined
+# ok
+==== sg-case 58963eba84fe1e3f
+x:5
+# ok
+==== sg-case b416b5da4a0eb615
+7:8:1
+# ok
+==== sg-case d9efe44e41e8d3d1
+0function
+# ok
+==== sg-case 58a0e23f3a7c6e6b
+true
+# ok
+==== sg-case 97e39d7265c608f4
+5 2
+# ok
+==== sg-case fce83e8ecd331676
+1,1 2,2 3,3
+# ok
+==== sg-case f463ef88f0fd6450
+number2
+# ok
+==== sg-case b2a344a4cc817896
+1
+# ok
+==== sg-case a9f8f8023ea3d878
+13
+# ok
+==== sg-case fba26cc029ed00d4
+undefined
+5
+undefined
+# ok
+==== sg-case 1d53194385aba06a
+TypeError
+1:1
+# ok
+==== sg-case 007223fd8b86765a
+TypeError
+true 7:7
+# ok
+==== sg-case 69a9bfb1d95966be
+9:2:9:1
+# ok
+==== sg-case a9b08009ae62659a
+TypeError
+1:1:undefined
+# ok

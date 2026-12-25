@@ -5,6 +5,7 @@
 
 use crate::space::{self, Space};
 use crate::{header_slots, OutOfMemory, HEADER_WORDS, LARGE_BYTES, MARKED, PAGE_BYTES, POISON};
+use std::collections::BTreeMap;
 
 /// Header bit of a free chunk.
 const FREE: u64 = 1 << 4;
@@ -23,8 +24,9 @@ const fn class(words: usize) -> usize {
 
 #[derive(Default)]
 pub(crate) struct OldSpace {
-    pages: Vec<Space>,
-    large: Vec<Space>,
+    /// Both by first address, so the block an address is in can be found.
+    pages: BTreeMap<u64, Space>,
+    large: BTreeMap<u64, Space>,
     /// Free chunks as (address, words), by size class.
     free: [Vec<(u64, usize)>; class(PAGE_WORDS) + 1],
     /// Bytes of objects, dead ones included until they are swept.
@@ -44,10 +46,11 @@ impl OldSpace {
     /// Room for an object of `words` words. The caller writes its header before anything walks the page.
     pub(crate) fn alloc(&mut self, words: usize) -> Result<u64, OutOfMemory> {
         let addr = if words * 8 > LARGE_BYTES {
-            let space = Space::new(words)?;
+            let mut space = Space::new(words)?;
             let addr = space.start();
+            space.set_start(addr);
             self.mapped += words * 8;
-            self.large.push(space);
+            self.large.insert(addr, space);
             addr
         } else {
             let (addr, found) = match self.take(words) {
@@ -55,10 +58,19 @@ impl OldSpace {
                 None => self.map_page()?,
             };
             self.give(addr + words as u64 * 8, found - words);
+            let page = self.pages.range_mut(..=addr).next_back().expect("a free chunk is in a page").1;
+            page.set_start(addr);
             addr
         };
         self.used += words * 8;
         Ok(addr)
+    }
+
+    /// Whether an object starts at `addr`, which may be any number. One that is dead and not yet swept counts.
+    pub(crate) fn is_start(&self, addr: u64) -> bool {
+        [&self.pages, &self.large]
+            .iter()
+            .any(|blocks| blocks.range(..=addr).next_back().is_some_and(|(_, block)| block.is_start(addr)))
     }
 
     /// Removes a free chunk of at least `words` words from its list.
@@ -86,7 +98,7 @@ impl OldSpace {
     fn map_page(&mut self) -> Result<(u64, usize), OutOfMemory> {
         let page = Space::new(PAGE_WORDS)?;
         let addr = page.start();
-        self.pages.push(page);
+        self.pages.insert(addr, page);
         self.mapped += PAGE_BYTES;
         Ok((addr, PAGE_WORDS))
     }
@@ -97,7 +109,7 @@ impl OldSpace {
         let before = self.used;
         self.free.iter_mut().for_each(Vec::clear);
         let mut large = std::mem::take(&mut self.large);
-        large.retain(|space| {
+        large.retain(|_, space| {
             let live = clear_mark(space.start());
             if !live {
                 let bytes = space.words() * 8;
@@ -108,13 +120,13 @@ impl OldSpace {
         });
         self.large = large;
         let mut pages = std::mem::take(&mut self.pages);
-        pages.retain(|page| self.sweep_page(page, poison));
+        pages.retain(|_, page| self.sweep_page(page, poison));
         self.pages = pages;
         before - self.used
     }
 
     /// Returns false when the page is empty.
-    fn sweep_page(&mut self, page: &Space, poison: bool) -> bool {
+    fn sweep_page(&mut self, page: &mut Space, poison: bool) -> bool {
         let end = page.start() + PAGE_BYTES as u64;
         let mut at = page.start();
         // The start of the free run that ends at `at`.
@@ -132,6 +144,7 @@ impl OldSpace {
                 run = at + bytes as u64;
             } else {
                 self.used -= bytes;
+                page.clear_start(at);
             }
             at += bytes as u64;
         }
