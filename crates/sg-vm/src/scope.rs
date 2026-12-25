@@ -803,6 +803,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.now()
     }
 
+    /// The host's locale, if it has one.
+    pub fn locale(&self) -> Option<&str> {
+        self.vm.around.host.as_ref()?.locale()
+    }
+
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
     pub fn zone<T>(&self, at: i64, side: Side, read: impl FnOnce(&Zone) -> T) -> R<T> {
         self.vm.around.zone(at, side, read)
