@@ -69,7 +69,9 @@ store needs a trigger of its own.
 - Strings, numbers, booleans, symbols and bigints each have one fixed shape whose prototype is their wrapper prototype.
 - A global is a slot in a table of persistent roots, with a state (missing, mutable, constant). The slot never moves.
 - Elements kinds: packed and holey, each for int32, double and any value, then dictionary. A hole reads as the `hole`
-  value of SG1 section 3 and the caller goes up the prototype chain.
+  value of SG1 section 3 and the caller goes up the prototype chain. Built so far (`sg_object::object`): packed and
+  holey of any value. An index more than 1,024 past the last element, or with attributes that are not an
+  assignment's, is kept in the object's dictionary instead.
 
 ## 7. Order of work
 

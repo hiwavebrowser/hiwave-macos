@@ -437,12 +437,7 @@ impl ShapeTable {
     pub fn add(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         if let Some(shape) = self.dictionary_mut(id) {
             assert!(shape.extensible || key.is_private(), "the shape is not extensible");
-            let root = shape.root;
-            let dictionary = shape.dictionary.as_mut().expect("just seen");
-            let before = root.overflow_capacity(dictionary.places);
-            let place = dictionary.add(key, attributes)?;
-            let grows = before != root.overflow_capacity(dictionary.places);
-            return Some(Added { to: id, slot: root.slot(place), grows });
+            return shape.add_own(id, key, attributes);
         }
         assert!(key.as_index().is_none(), "an array index is an element");
         let shape = self.get(id);
@@ -466,13 +461,7 @@ impl ShapeTable {
     /// not yet in it.
     pub fn move_element(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         assert!(key.as_index().is_some(), "only an array index is held as an element");
-        let shape = self.dictionary_mut(id).expect("a dictionary");
-        let root = shape.root;
-        let dictionary = shape.dictionary.as_mut().expect("just seen");
-        let before = root.overflow_capacity(dictionary.places);
-        let place = dictionary.add(key, attributes)?;
-        let grows = before != root.overflow_capacity(dictionary.places);
-        Some(Added { to: id, slot: root.slot(place), grows })
+        self.dictionary_mut(id).expect("a dictionary").add_own(id, key, attributes)
     }
 
     /// The shape after changing the attributes of `key`, which keeps its slot. Panics if the shape lacks it.
@@ -591,6 +580,16 @@ impl Root {
 }
 
 impl Shape {
+    /// Adds a key to the dictionary this shape, `id`, is.
+    fn add_own(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
+        let root = self.root;
+        let dictionary = self.dictionary.as_mut().expect("a dictionary");
+        let before = root.overflow_capacity(dictionary.places);
+        let place = dictionary.add(key, attributes)?;
+        let grows = before != root.overflow_capacity(dictionary.places);
+        Some(Added { to: id, slot: root.slot(place), grows })
+    }
+
     /// The same object description, with no place in the tree yet.
     fn copy(&self) -> Shape {
         Shape {
