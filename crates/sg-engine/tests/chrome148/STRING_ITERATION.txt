@@ -30,3 +30,8 @@ TypeError TypeError TypeError TypeError 1 threw now
 [3 4]
 2,3
 # ok
+==== sg-case 9295d159e53eafab
+TypeError: Iterator value a is not an entry object
+TypeError: Iterator value 😀 is not an entry object
+0
+# ok

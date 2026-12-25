@@ -7,7 +7,7 @@ mod case;
 pub(crate) mod search;
 pub(crate) mod text;
 
-use crate::iterator::result;
+use crate::iterator::{result, wrong_receiver};
 use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
 use text::{each, fill, length, lend, too_long, unit, work, Filler, Lent, Unit, MAX_LENGTH};
@@ -432,8 +432,7 @@ fn iterator<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn next<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let this = args.this();
     if !cx.is_object(this) || cx.class(this) != Class::StringIterator {
-        let receiver = described(cx, this)?;
-        return Err(cx.type_error(&format!("Method String Iterator.prototype.next called on incompatible receiver {receiver}")));
+        return Err(wrong_receiver(cx, this, "String Iterator.prototype.next"));
     }
     let text = cx.slot(this, 0)?;
     if cx.is_undefined(text) {

@@ -186,6 +186,7 @@ const STRING_ITERATION: &[&str] = &[
     r#"var it = 'a\ud83d\ude00\ud83d'[Symbol.iterator](), r; for (var i = 0; i < 6; i++) { r = it.next(); S(r.value, r.done, Object.getOwnPropertyNames(r).join()); } var P = Object.getPrototypeOf(it); print(T(function () { return P.next.call({}); }), T(function () { return P.next.call('a'); }), T(function () { return String.prototype[Symbol.iterator].call(null); }), T(function () { return String.prototype[Symbol.iterator].call(Symbol()); }), String.prototype[Symbol.iterator].call(12).next().value, T(function () { return String.prototype[Symbol.iterator].call({toString: function () { throw 'now'; }}); }));"#,
     r#"for (var c of 'a\ud83d\ude00\ude00é日') S(c); S([...'h\ud83d\ude00i'], [...''], [...new String('xy')], Math.max(...'1392')); for (var k of new String('pq')) S(k); var s = 'abc'; for (var ch of s) { s = 'changed'; S(ch); }"#,
     r#"String.prototype[Symbol.iterator] = function () { var n = 0, t = this; return {next: function () { return {value: t.length + n, done: n++ > 1}; }}; }; S([...'abc']); var out = []; for (var x of 'zz') out.push(x); print(out.join());"#,
+    r#"E(function () { return Object.fromEntries('ab'); }); E(function () { return Object.fromEntries('\ud83d\ude00'); }); print(Object.getOwnPropertyNames(Object.fromEntries('')).length);"#,
 ];
 
 /// What depends on a locale or on Unicode's data, where neither can change the answer.
