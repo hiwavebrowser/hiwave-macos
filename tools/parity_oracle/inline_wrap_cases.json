@@ -344,6 +344,27 @@
    "height": 40,
    "x": 0,
    "y": 25
+  },
+  {
+   "name": "no float: a span that starts with a kept line break at the end of a line",
+   "body": "<p id=p style=\"\">xxxx xxxx xxxx xxxxx<span style=\"white-space:pre-wrap\">\nxxx xx\n</span>xx <b class=t id=t></b></p>",
+   "height": 60,
+   "x": 30,
+   "y": 43
+  },
+  {
+   "name": "no float: the same after other text in a span",
+   "body": "<p id=p style=\"\"><span>xxxx xxxx xxxx xxxxx<i style=\"white-space:pre-line\">\nxxx xx</i></span> <b class=t id=t></b></p>",
+   "height": 40,
+   "x": 70,
+   "y": 23
+  },
+  {
+   "name": "a float beside two lines: a span that starts with a kept line break",
+   "body": "<div style=\"float:right;width:60px;height:40px\"></div><p id=p style=\"\">xxxx xxxx xxxx<span style=\"white-space:pre-wrap\">\nxxx xx\n</span>xx <b class=t id=t></b></p>",
+   "height": 60,
+   "x": 30,
+   "y": 43
   }
  ]
 }

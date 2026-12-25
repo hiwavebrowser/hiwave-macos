@@ -69,6 +69,9 @@ const FLOATS = [
   ['a left float beside two lines: the same', fl(40, 'left') + p(`xxxx<span> xxx xxxxx xx </span><i>xxxxxx xxx xxxx </i>xxxxx <span>xx xxx </span>`)],
   ['a float beside the first line: a link that starts the next line with its space', `${fl(20)}<p id=p>xxxx xxxx xxx<a id=t> xxxx xx</a> xx</p>`],
   ['a float beside two lines: the same in a span', `${fl(40)}<p id=p><span>xxxx xxxx xxx<a id=t> xxxx xx </a>xx</span></p>`],
+  ['no float: a span that starts with a kept line break at the end of a line', p(`xxxx xxxx xxxx xxxxx<span style="white-space:pre-wrap">\nxxx xx\n</span>xx `)],
+  ['no float: the same after other text in a span', p(`<span>xxxx xxxx xxxx xxxxx<i style="white-space:pre-line">\nxxx xx</i></span> `)],
+  ['a float beside two lines: a span that starts with a kept line break', fl(40) + p(`xxxx xxxx xxxx<span style="white-space:pre-wrap">\nxxx xx\n</span>xx `)],
 ];
 
 const browser = await chromium.launch({ ...getDeterministicLaunchOptions(), executablePath: getPinnedExecutablePath() });

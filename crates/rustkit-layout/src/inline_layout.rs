@@ -829,13 +829,20 @@ impl LayoutBox {
 
     /// Whether the wrapped `inline` has none of its content on the line it was laid out on, because
     /// its first word was too long for the rest of that line: its box starts on the next one. A space
-    /// that collapses at the end of the line is no content.
+    /// that collapses at the end of the line is no content; a kept line break is, it ends that line.
     pub(crate) fn first_line_took_nothing(inline: &LayoutBox) -> bool {
         let on_line = |c: &&LayoutBox| !matches!(c.position, Position::Absolute | Position::Fixed) && !c.is_off_the_line();
-        inline.children.iter().find(on_line).is_some_and(|c| match &c.text_lines {
-            Some(lines) if lines.len() > 1 && c.edge_space(false) > 0.0 => lines[0].text.trim_matches(' ').is_empty(),
-            Some(lines) => lines.len() > 1 && lines[0].text.is_empty(),
-            None => matches!(c.box_type, BoxType::Inline) && Self::first_line_took_nothing(c),
+        inline.children.iter().find(on_line).is_some_and(|c| match (&c.text_lines, &c.box_type) {
+            (Some(lines), BoxType::Text(text)) => {
+                let blank = |t: &str| if c.edge_space(false) > 0.0 { t.trim_matches(' ').is_empty() } else { t.is_empty() };
+                lines.len() > 1
+                    && blank(&lines[0].text)
+                    && !rustkit_text::line_break::break_into_lines(text)
+                        .first()
+                        .is_some_and(|first| first.ends_with_break && blank(first.text_without_break()))
+            }
+            (None, BoxType::Inline) => Self::first_line_took_nothing(c),
+            _ => false,
         })
     }
 
