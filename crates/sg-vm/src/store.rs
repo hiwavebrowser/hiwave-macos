@@ -232,6 +232,34 @@ pub enum Class {
     Arguments,
     /// The global object: its named properties are the globals.
     Global,
+    // From here on a variant is a brand only: to a store an ordinary object whose `class` answers with it. New
+    // variants go at the end and into `ALL`.
+    /// Slot 0 is the object iterated, `undefined` once it is finished; 1 the next index; 2 what it gives (keys 0,
+    /// values 1, entries 2).
+    ArrayIterator,
+}
+
+impl Class {
+    /// Every class, each at its own number: a store keeps the number and answers with the class.
+    pub const ALL: [Class; 12] = [
+        Class::Ordinary,
+        Class::Array,
+        Class::Function,
+        Class::Error,
+        Class::Boolean,
+        Class::Number,
+        Class::String,
+        Class::Symbol,
+        Class::BigInt,
+        Class::Arguments,
+        Class::Global,
+        Class::ArrayIterator,
+    ];
+
+    /// The class with this number, if there is one.
+    pub fn from_u8(number: u8) -> Option<Class> {
+        Class::ALL.get(usize::from(number)).copied()
+    }
 }
 
 /// What calling an object runs.
