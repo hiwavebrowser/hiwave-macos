@@ -110,6 +110,8 @@ const STRING_SPLIT_AND_REPLACE: &[&str] = &[
     // A primitive is not asked.
     r#"var ks = ['replace', 'split'], ps = [String.prototype, Object.getPrototypeOf(5), Boolean.prototype], vs = ['b', 1, true]; for (var i = 0; i < 3; i++) for (var k = 0; k < 2; k++) ps[i][Symbol[ks[k]]] = function () { return 'asked'; }; var r = []; for (i = 0; i < 3; i++) r.push('ab1true'.replace(vs[i], '-'), 'ab1true'.replaceAll(vs[i], '-'), 'ab1true'.split(vs[i]).toString()); print(r.join(' ')); r = []; for (i = 0; i < 3; i++) r.push('ab1true'.replace(Object(vs[i]), '-'), 'ab1true'.split(Object(vs[i])).toString()); print(r.join(' '));"#,
     r#"function A(m, f) { var o = {toString: function () { log.push('string'); return 'b'; }}; Object.defineProperty(o, Symbol.match, {get: function () { log.push('match'); return m; }}); Object.defineProperty(o, 'flags', {get: function () { log.push('flags'); return f; }}); Object.defineProperty(o, Symbol.replace, {get: function () { log.push('replace'); return undefined; }}); return o; } var ms = [true, false, undefined, null, 1], fs = ['g', 'i', '', undefined, null, 'ig', {toString: function () { log.push('flags.s'); return 'g'; }}]; for (var i = 0; i < ms.length; i++) for (var j = 0; j < fs.length; j++) { log = []; print(i, j, T(function () { return 'abcb'.replaceAll(A(ms[i], fs[j]), 'X'); }), log.join(' ')); } log = []; print(T(function () { return 'abcb'.replace(A(true, ''), 'X'); }), log.join(' ')); print(T(function () { return 'a'.matchAll({[Symbol.match]: true, flags: 'i', [Symbol.matchAll]: function () { return 'all'; }}); }), T(function () { return 'a'.matchAll({[Symbol.match]: true, flags: 'xgx', [Symbol.matchAll]: function () { return 'all'; }}); }), T(function () { return 'a'.matchAll({[Symbol.match]: false, [Symbol.matchAll]: function () { return 'all'; }}); }), T(function () { return 'a'.matchAll({[Symbol.match]: true, [Symbol.matchAll]: function () { return 'all'; }}); }));"#,
+    // Only an object is asked for a method of its own, whatever the prototypes of the others have.
+    r#"var cs = [String, Number, Boolean], vs = [',', 1, true], ks = [Symbol.split, Symbol.replace, Symbol.match]; for (var i = 0; i < 3; i++) for (var k = 0; k < 3; k++) Object.defineProperty(cs[i].prototype, ks[k], {get: function () { log.push('asked'); return function () { return 'its own'; }; }}); for (i = 0; i < 3; i++) S('a,1true'.split(vs[i]), 'a,1true'.replace(vs[i], 'z'), 'a,1true'.replaceAll(vs[i], 'z')); S('a,b'.split(new String(',')), 'a,b'.replace(new String(','), 'z')); print(log.join(' '));"#,
 ];
 
 /// What is converted, and when.
@@ -129,6 +131,8 @@ const STRING_ERRORS: &[&str] = &[
     r#"var bad = [-1, 1.5, 0x110000, NaN, Infinity, undefined, 'x', '-1', {}, [1, 2], -0.5, 1e21]; for (var i = 0; i < bad.length; i++) E(function () { return String.fromCodePoint(bad[i]); }); E(function () { return String.raw(); }); E(function () { return String.raw(null); }); E(function () { return String.raw({}); }); E(function () { return String.raw({raw: null}); }); E(function () { return 'a'.concat(Symbol()); }); E(function () { return 'a'.at(Symbol()); }); E(function () { return new String(Symbol()); }); E(function () { return 'a'.slice({valueOf: function () { return {}; }, toString: function () { return {}; }}); }); E(function () { return String(Object.create(null)); });"#,
     // Where the text names a value.
     r#"E(function () { return 'a'.repeat([-1]); }); E(function () { return 'a'.repeat({valueOf: function () { return -1; }}); }); E(function () { return 'a'.repeat(' -1 '); }); E(function () { return 'a'.repeat(-1e21); }); var vs = [5, -0, 1.5, 'f', '', true, {}, [], Symbol('d')], ks = ['replace', 'split', 'matchAll'], qs = [5, 1.5, 'f', '', false, {}, [1]], ls = ['match', 'search']; for (var i = 0; i < 9; i++) for (var j = 0; j < 3; j++) { var o = {flags: 'g'}; o[Symbol[ks[j]]] = vs[i]; E(function () { return 'a'[ks[j]](o, 1); }); } for (i = 0; i < 7; i++) for (j = 0; j < 2; j++) { o = {}; o[Symbol[ls[j]]] = qs[i]; E(function () { return 'a'[ls[j]](o); }); } E(function () { return 'a'.replaceAll({[Symbol.replace]: 5}, 1); });"#,
+    // One of the two texts has at most 100 units of a string.
+    r#"var ns = [100, 101, 3000]; for (var i = 0; i < 3; i++) { var v = 'y'.repeat(ns[i]), s = {[Symbol.split]: v}, r = {[Symbol.replace]: v}; E(function () { return 'x'.split(s); }); E(function () { return 'x'.replace(r, ''); }); E(function () { return 'x'.replaceAll(r, ''); }); } E(function () { return 'x'.split({[Symbol.split]: 'é日'.repeat(60)}); });"#,
 ];
 
 /// Long texts: what is too long, and work that must not grow with the square of the length. Nothing here is itself
@@ -178,6 +182,7 @@ const MUST_STOP: &[&str] = &[
     r#"print('a'.toWellFormed());"#,
     r#"print(typeof 'a'[Symbol.iterator]);"#,
     r#"print(Object.isFrozen(Object.seal(String.prototype)));"#,
+    r#"'x'.split({[Symbol.split]: 'q'.repeat(99) + '\ud83d\ude00'});"#,
 ];
 
 /// A list's programs with `HELP` before each.
