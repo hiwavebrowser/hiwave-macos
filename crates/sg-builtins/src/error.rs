@@ -1,6 +1,21 @@
-//! `Error`, the other error constructors, and `Error.prototype`.
-use crate::{built, constructor, kept, lacking, link, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, NativeFn, Scope, Store};
+//! `Error`, the other error constructors and `Error.prototype`, and an error's `stack`.
+use crate::iterator::Iteration;
+use crate::message::{complain, joined_string, nearest, register};
+use crate::{built, constructor, kept, link, members, Out};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, NativeFn, Property, Scope, Store};
+
+/// An error's own values: its `stack`, what is known of it, and the text of its message when it was made. An error
+/// the interpreter threw has `undefined` in all three. An object that is no error and was given a `stack` has them in
+/// an object of their own, under [`Key::CAPTURED_STACK`].
+const STACK: u8 = 0;
+const KNOWN: u8 = 1;
+const MESSAGE: u8 = 2;
+
+/// In [`KNOWN`]: the stack is its first line, which is written when it is first read. `undefined` there says that
+/// calls belong to it, which nothing here records.
+const FIRST_LINE: i32 = 1;
+/// In [`KNOWN`]: the stack is what [`STACK`] holds.
+const SETTLED: i32 = 2;
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
@@ -16,8 +31,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     for (i, kind) in ErrorKind::ALL.into_iter().enumerate() {
         let each = cx.child();
         let proto = each.at(intrinsic::ERROR_PROTO + i);
-        // `captureStackTrace` and `stackTraceLimit` are V8's own, and go with the `stack` it gives every error.
-        let statics = if i == 0 { vec![lacking("captureStackTrace"), built("isError", 1, is_error::<S>), lacking("stackTraceLimit")] } else { Vec::new() };
+        let statics = if i == 0 { vec![built("captureStackTrace", 2, capture_stack_trace::<S>), built("isError", 1, is_error::<S>)] } else { Vec::new() };
         let f = constructor(&each, kind.name(), 1, constructors[i], proto, &statics)?;
         each.keep(kept::ERROR + i, f);
         // The realm gave the prototype its `name` and `message` before there was a constructor to come first.
@@ -25,12 +39,23 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         each.move_last(proto, names::NAME)?;
         each.move_last(proto, names::MESSAGE)?;
         if i == 0 {
+            each.define(f, each.key("stackTraceLimit")?, each.int(10), Attrs::DATA)?;
             members(&each, proto, &[built("toString", 0, to_string::<S>)])?;
+            each.keep(kept::ERROR_TO_STRING, each.get(proto, names::TO_STRING)?);
         } else {
             // The other constructors inherit from `Error` itself.
             each.set_proto(f, each.at(kept::ERROR));
         }
     }
+    let proto = cx.object_with(cx.at(intrinsic::ERROR_PROTO), Class::Ordinary, 0)?;
+    cx.keep(kept::AGGREGATE_ERROR_PROTO, proto);
+    let f = constructor(&cx, "AggregateError", 2, aggregate::<S>, proto, &[])?;
+    cx.set_proto(f, cx.at(kept::ERROR));
+    link(&cx, proto, f)?;
+    cx.define(proto, names::NAME, cx.string("AggregateError")?, Attrs::HIDDEN)?;
+    cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
+    cx.keep(intrinsic::STACK_GETTER, cx.function("", 0, stack::<S>)?);
+    cx.keep(intrinsic::STACK_SETTER, cx.function("", 1, set_stack::<S>)?);
     Ok(())
 }
 
@@ -42,9 +67,14 @@ fn is_error<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// The constructor of kind `KIND` in `ErrorKind::ALL`, called with or without `new`.
 fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    make(cx, &args, intrinsic::ERROR_PROTO + KIND, args.get(0), args.get(1))
+}
+
+/// What every error constructor does with its message and options.
+fn make<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, default: usize, message: Local<'s>, options: Local<'s>) -> Out<'s> {
     // The prototype is the `prototype` of what `new` was applied to when that is an object, and this kind's own
     // otherwise (`OrdinaryCreateFromConstructor`).
-    let mut proto = cx.at(intrinsic::ERROR_PROTO + KIND);
+    let mut proto = cx.at(default);
     if let Some(target) = args.new_target() {
         let own = cx.get(target, names::PROTOTYPE)?;
         if cx.is_object(own) {
@@ -52,37 +82,201 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
         }
     }
     let error = cx.error_object(proto)?;
-    let message = args.get(0);
+    let mut text = cx.key_value(names::EMPTY)?;
     if !cx.is_undefined(message) {
-        let message = cx.to_string(message)?;
-        cx.define(error, names::MESSAGE, message, Attrs::HIDDEN)?;
+        text = cx.to_string(message)?;
+        cx.define(error, names::MESSAGE, text, Attrs::HIDDEN)?;
     }
-    let options = args.get(1);
     if cx.is_object(options) && cx.has(options, names::CAUSE)? {
         let cause = cx.get(options, names::CAUSE)?;
         cx.define(error, names::CAUSE, cause, Attrs::HIDDEN)?;
     }
+    cx.set_slot(error, MESSAGE, text);
+    capture(cx, error)?;
     Ok(error)
+}
+
+/// `AggregateError(errors, message, options)`: the errors come last, after the limit of the stack is read.
+fn aggregate<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let error = make(cx, &args, kept::AGGREGATE_ERROR_PROTO, args.get(1), args.get(2))?;
+    let list = cx.array()?;
+    let errors = Iteration::open(cx, args.get(0))?;
+    loop {
+        let each = cx.child();
+        let Some(one) = errors.step(&each)? else { break };
+        each.define(list, Key::Index(each.array_length(list)), one, Attrs::DATA)?;
+    }
+    cx.define(error, cx.key("errors")?, list, Attrs::HIDDEN)?;
+    Ok(error)
+}
+
+/// The property as text, or `missing` when it is `undefined`.
+fn text_of<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, missing: &str) -> Result<Vec<u16>, Halt> {
+    let scope = cx.child();
+    let value = scope.get(object, key)?;
+    if scope.is_undefined(value) {
+        Ok(missing.encode_utf16().collect())
+    } else {
+        scope.to_units(value)
+    }
 }
 
 fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let error = args.this();
     if !cx.is_object(error) {
-        return Err(cx.type_error("Error.prototype.toString called on a value that is not an object"));
+        return Err(complain(cx, "Method Error.prototype.toString called on incompatible receiver ", error, ""));
     }
-    let name = cx.get(error, names::NAME)?;
-    let name = if cx.is_undefined(name) { "Error".encode_utf16().collect() } else { cx.to_units(name)? };
-    let message = cx.get(error, names::MESSAGE)?;
-    let message = if cx.is_undefined(message) { Vec::new() } else { cx.to_units(message)? };
-    let text = if name.is_empty() {
-        message
-    } else if message.is_empty() {
-        name
-    } else {
-        let mut text = name;
-        text.extend(": ".encode_utf16());
-        text.extend(message);
-        text
+    let name = text_of(cx, error, names::NAME, "Error")?;
+    let message = text_of(cx, error, names::MESSAGE, "")?;
+    cx.string_units(&joined_string(cx, name, message)?)
+}
+
+// ---- stack ----
+
+/// Notes what can be said of the calls under way for the `stack` whose values are in `slots`. V8 looks for a plain
+/// number in `Error.stackTraceLimit`, on `Error` or what it inherits from, without running a getter: with none the
+/// stack is `undefined`, and with one that leaves no room for a call it is its first line.
+fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local) -> Result<(), Halt> {
+    let scope = cx.child();
+    let limit = match nearest(&scope, scope.at(kept::ERROR), scope.key("stackTraceLimit")?)? {
+        Some((attrs, value, _)) if !attrs.accessor() && matches!(scope.kind(value), Kind::Int32 | Kind::Double) => Some(scope.to_number(value)?),
+        _ => None,
     };
-    cx.string_units(&text)
+    let known = match limit {
+        None => scope.int(SETTLED),
+        Some(limit) if limit >= 1.0 => scope.undefined(),
+        Some(_) => scope.int(FIRST_LINE),
+    };
+    scope.set_slot(slots, STACK, scope.undefined());
+    scope.set_slot(slots, KNOWN, known);
+    Ok(())
+}
+
+/// `Error.captureStackTrace(object)`: gives any object the `stack` an error has. The function that may come second
+/// says which calls to leave out, so it matters only to a stack that this engine cannot tell.
+fn capture_stack_trace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let object = args.get(0);
+    if !cx.is_object(object) {
+        return Err(cx.type_error("invalid_argument"));
+    }
+    if !cx.is_extensible(object) {
+        return Err(cx.type_error("Cannot define property stack, object is not extensible"));
+    }
+    let (getter, setter) = (cx.at(intrinsic::STACK_GETTER), cx.at(intrinsic::STACK_SETTER));
+    let property = Property { getter: Some(getter), setter: Some(setter), enumerable: Some(false), configurable: Some(true), ..Property::default() };
+    if !cx.define_own(object, names::STACK, &property)? {
+        return Err(cx.type_error("Cannot redefine property: stack"));
+    }
+    let slots = if cx.class(object) == Class::Error {
+        object
+    } else {
+        let slots = cx.object_with(cx.null(), Class::Ordinary, Class::ERROR_SLOTS)?;
+        cx.define(object, Key::CAPTURED_STACK, slots, Attrs::WRITABLE)?;
+        slots
+    };
+    capture(cx, slots)?;
+    Ok(cx.undefined())
+}
+
+/// What a read or an assignment of `stack` through `value` is about: the nearest object that has one, `value` itself
+/// or what it inherits from, and what holds its values.
+fn owner_of<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local) -> Result<Option<(Local<'s>, Local<'s>)>, Halt> {
+    if !cx.is_object(value) {
+        return Ok(None);
+    }
+    let (at, slots) = (register(cx, value)?, register(cx, value)?);
+    loop {
+        if cx.class(at) == Class::Error {
+            cx.assign(slots, at);
+            return Ok(Some((at, slots)));
+        }
+        let each = cx.child();
+        each.charge(1)?;
+        if let Some((_, captured, _)) = each.own(at, Key::CAPTURED_STACK)? {
+            cx.assign(slots, captured);
+            return Ok(Some((at, slots)));
+        }
+        let proto = each.proto(at)?;
+        if !each.is_object(proto) {
+            return Ok(None);
+        }
+        cx.assign(at, proto);
+    }
+}
+
+fn is_known<S: Store>(cx: &Scope<'_, S>, slots: Local, known: i32) -> Result<bool, Halt> {
+    let scope = cx.child();
+    Ok(scope.same(scope.slot(slots, KNOWN)?, scope.int(known)))
+}
+
+/// The getter of every error's own `stack`, and of the one `captureStackTrace` gives. V8 answers with the text of
+/// the calls that were under way, which nothing here records: the program stops, unless it has assigned a `stack`
+/// of its own or the limit left no call to tell. Asked of an object that has none, the answer is `undefined`.
+fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let Some((owner, slots)) = owner_of(cx, args.this())? else { return Ok(cx.undefined()) };
+    if is_known(cx, slots, SETTLED)? {
+        return cx.slot(slots, STACK);
+    }
+    if !is_known(cx, slots, FIRST_LINE)? {
+        return Err(Halt::Unsupported("an error's stack"));
+    }
+    let prepare = cx.get_named(cx.at(kept::ERROR), "prepareStackTrace")?;
+    if cx.is_callable(prepare) {
+        return Err(Halt::Unsupported("Error.prepareStackTrace"));
+    }
+    let text = match first_line(cx, owner, slots) {
+        Ok(units) => units,
+        // V8 writes what went wrong in the line's place.
+        Err(Halt::Throw) => {
+            let thrown = cx.caught()?;
+            let mut units: Vec<u16> = "<error".encode_utf16().collect();
+            if cx.is_object(thrown) {
+                if cx.class(thrown) != Class::Error {
+                    return Err(Halt::Unsupported("the stack of an error whose name throws an object"));
+                }
+                let text = || joined_string(cx, text_of(cx, thrown, names::NAME, "Error")?, text_of(cx, thrown, names::MESSAGE, "")?);
+                let text = text().map_err(|halt| match halt {
+                    Halt::Throw => Halt::Unsupported("the stack of an error whose name throws, twice"),
+                    other => other,
+                })?;
+                units.extend(": ".encode_utf16());
+                units.extend(text);
+            }
+            units.push(u16::from(b'>'));
+            units
+        }
+        Err(halt) => return Err(halt),
+    };
+    // Writing the line ran the program's code, which may have given the object another stack meanwhile.
+    if !is_known(cx, slots, FIRST_LINE)? {
+        return Err(Halt::Unsupported("a stack that changes while it is read"));
+    }
+    let text = cx.string_units(&text)?;
+    cx.set_slot(slots, STACK, text);
+    cx.set_slot(slots, KNOWN, cx.int(SETTLED));
+    Ok(text)
+}
+
+/// The first line of a stack: the name as it is now, and an error's message as it was when the error was made.
+fn first_line<S: Store>(cx: &Scope<'_, S>, owner: Local, slots: Local) -> Result<Vec<u16>, Halt> {
+    let name = text_of(cx, owner, names::NAME, "Error")?;
+    let scope = cx.child();
+    let kept = scope.slot(slots, MESSAGE)?;
+    let message = if scope.is_string(kept) {
+        scope.units(kept)
+    } else if scope.class(owner) == Class::Error {
+        return Err(Halt::Unsupported("the message an error was made with"));
+    } else {
+        text_of(&scope, owner, names::MESSAGE, "")?
+    };
+    joined_string(cx, name, message)
+}
+
+/// The setter that goes with [`stack`]: the object keeps the value, whatever has become of its property.
+fn set_stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if let Some((_, slots)) = owner_of(cx, args.this())? {
+        cx.set_slot(slots, STACK, args.get(0));
+        cx.set_slot(slots, KNOWN, cx.int(SETTLED));
+    }
+    Ok(cx.undefined())
 }

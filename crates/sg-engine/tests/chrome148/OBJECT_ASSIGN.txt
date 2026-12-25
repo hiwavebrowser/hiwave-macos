@@ -1,0 +1,54 @@
+==== sg-case 5a214c7372afcbef
+{0: 8, 1: 'y', z: 0, b: 1, a: 3, Symbol(s): 2}
+['0', '1', 'z', 'b', 'a']
+{}
+[4, 5, 3]
+{0: 'c', 1: 'b'}
+{a: 1}
+# ok
+==== sg-case 9a5dfc72d24bd1a3
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+'object'
+1
+1
+true
+# ok
+==== sg-case ffadccc3050142c2
+get 1; set 1 1; get 'b'; set 'b' 'b'; get 'a'; set 'a' 'a'; get Symbol(s); set Symbol(s) Symbol(s)
+# ok
+==== sg-case 803394eece6c02ae
+{a: 1, c: 'late'}
+{a: 1, c: 3}
+'changed'
+['TypeError', ['a', 'b', 'c']]
+# ok
+==== sg-case 905e63962ad1aa75
+thrown 'b'
+{a: 1}
+thrown 'set b'
+undefined
+'TypeError'
+['TypeError', 1, undefined]
+# ok
+==== sg-case 0616839cf5951659
+1
+[]
+inherited 1
+{}
+1
+'TypeError'
+3
+[1]
+'RangeError'
+6
+# ok
+==== sg-case 3dd00a92f0956cf0
+true 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39
+3
+{p1: 'new', n: 1, p2: 2}
+null{a: undefined, b: null}
+{x: 1}
+{0: 1, 1: 2}
+# ok

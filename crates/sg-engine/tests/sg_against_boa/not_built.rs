@@ -11,7 +11,6 @@ const NOT_BUILT: &[&str] = &[
     "print(Math.sumPrecise([1, 2]));",
     "print([1, [2]].flat().length);",
     "print(typeof [].flatMap);",
-    "print(Object.fromEntries([['a', 1]]).a);",
     "print(Array.from('ab').length);",
     "print('sumPrecise' in Math && typeof Math.sumPrecise);",
     "print(typeof Object.getOwnPropertyDescriptors(Array.prototype).flat.value);",
@@ -28,8 +27,6 @@ const NOT_BUILT: &[&str] = &[
     "try { print((function () { return arguments.length; }).apply(null, new Array(70000))); } catch (e) { print(e.name); }",
     "function sloppy() {} try { print(sloppy.caller); } catch (e) { print('threw'); }",
     "function strict() { 'use strict'; } try { strict.arguments = 1; print('assigned'); } catch (e) { print('threw'); }",
-    "print(typeof Error.captureStackTrace);",
-    "print(Error.stackTraceLimit);",
     "function f() { 'use strict'; return arguments; } var a = f(1); try { a.callee = 1; print('assigned'); } catch (e) { print('threw'); }",
     "var a = [1]; a.constructor = {}; a.constructor[Symbol.species] = function () { return {length: 0}; }; print(a.map(function (x) { return x; }).length);",
     // Sealing and freezing change every property, the ones that are not there yet too.

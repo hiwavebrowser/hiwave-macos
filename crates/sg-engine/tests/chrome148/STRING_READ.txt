@@ -1,0 +1,129 @@
+==== sg-case c2fcebd676196e3a
+'e' '' '' 'h' 104 NaN 104 104 undefined 104 'h' 'o' undefined undefined 'h' undefined 'h'
+'bc' 'ef' '' 'abcdef' 'bc' 'ab' 'abcdef' 'de' '' '' 'abcdef'
+# ok
+==== sg-case bcd497dac37b5a42
+a|a|a|a|a|b|c||b|a|||||||||||||||||||||a|b|c|a|a|c|b|a|b|a|a
+97|97|97|97|97|98|99|NaN|98|97|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|97|98|99|97|97|99|98|97|98|97|97
+97|97|97|97|97|98|99||98|97|||||||||||||||||||||97|98|99|97|97|99|98|97|98|97|97
+a|a|a|a|a|b|c||b|a|c|b|a||c||||||||||||||||a|b|c|a|a|c|b|a|b|a|a
+abc|abc|abc|abc|abc|bc|c||bc|abc|c|bc|abc|abc|c||abc|||abc|abc||||abc|||abc|||abc|bc|c|abc|abc|c|bc|abc|bc|abc|abc
+abc|abc|abc|abc|abc|bc|c||bc|abc|abc|abc|abc|abc|abc||abc|||abc|abc||||abc|||abc|||abc|bc|c|abc|abc|c|bc|abc|bc|abc|abc
+abc|abc|abc|abc|abc|bc|c||bc|abc|c|bc|abc|abc|c||abc|||abc|abc||||abc|||abc|||abc|bc|c|abc|abc|c|bc|abc|bc|abc|abc
+||||||||||||||||||||||||||||||||||||||||
+NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN
+||||||||||||||||||||||||||||||||||||||||
+||||||||||||||||||||||||||||||||||||||||
+||||||||||||||||||||||||||||||||||||||||
+||||||||||||||||||||||||||||||||||||||||
+||||||||||||||||||||||||||||||||||||||||
+a|a|a|a|a|é|一||é|a|||||||||||||||||||||a|é|一|a|a|一|é|a|é|a|a
+97|97|97|97|97|233|19968|NaN|233|97|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|97|233|19968|97|97|19968|233|97|233|97|97
+97|97|97|97|97|233|19968||233|97|||||||||||||||||||||97|233|19968|97|97|19968|233|97|233|97|97
+a|a|a|a|a|é|一||é|a|一|é|a||一||||||||||||||||a|é|一|a|a|一|é|a|é|a|a
+aé一|aé一|aé一|aé一|aé一|é一|一||é一|aé一|一|é一|aé一|aé一|一||aé一|||aé一|aé一||||aé一|||aé一|||aé一|é一|一|aé一|aé一|一|é一|aé一|é一|aé一|aé一
+aé一|aé一|aé一|aé一|aé一|é一|一||é一|aé一|aé一|aé一|aé一|aé一|aé一||aé一|||aé一|aé一||||aé一|||aé一|||aé一|é一|一|aé一|aé一|一|é一|aé一|é一|aé一|aé一
+aé一|aé一|aé一|aé一|aé一|é一|一||é一|aé一|一|é一|aé一|aé一|一||aé一|||aé一|aé一||||aé一|||aé一|||aé一|é一|一|aé一|aé一|一|é一|aé一|é一|aé一|aé一
+# ok
+==== sg-case 4c75e575ccdc0642
+abcde||||a|ab|abcde|abcd|abc||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde|abcd|abc||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde|abcd|abc||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde|abcd|abc||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+bcde|||||b|bcde|bcd|bc|||bcde||bcde||bcde|bc
+bcde|a|a|a||b|bcde|a|a|a||bcde|a|bcde|a|bcde|bc
+bcde||||b|bc|bcde||||b|bcde||bcde||bcde|bcd
+cde||||||cde|cd|c|||cde||cde||cde|c
+cde|ab|ab|ab|b||cde|ab|ab|ab|b|cde|ab|cde|ab|cde|c
+cde||||c|cd|cde||||c|cde||cde||cde|cde
+||||||||||||||||
+|abcde|abcde|abcde|bcde|cde||abcde|abcde|abcde|bcde||abcde||abcde||de
+||||||||||||||||
+e||||||e|||||e||e||e|
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+e||||e|e|e||||e|e||e||e|e
+de||||||de|d||||de||de||de|
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+de||||d|de|de||||d|de||de||de|de
+abcde||||a|ab|abcde|abcd|abc||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+bcde|||||b|bcde|bcd|bc|||bcde||bcde||bcde|bc
+bcde|a|a|a||b|bcde|a|a|a||bcde|a|bcde|a|bcde|bc
+bcde||||b|bc|bcde||||b|bcde||bcde||bcde|bcd
+||||||||||||||||
+|abcde|abcde|abcde|bcde|cde||abcde|abcde|abcde|bcde||abcde||abcde||de
+||||||||||||||||
+abcde||||a|ab|abcde|abcd|abc||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+||||||||||||||||
+|abcde|abcde|abcde|bcde|cde||abcde|abcde|abcde|bcde||abcde||abcde||de
+||||||||||||||||
+abcde||||a|ab|abcde|abcd|abc||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+abcde||||a|ab|abcde||||a|abcde||abcde||abcde|abc
+||||||||||||||||
+|abcde|abcde|abcde|bcde|cde||abcde|abcde|abcde|bcde||abcde||abcde||de
+||||||||||||||||
+de||||||de|d||||de||de||de|
+de|abc|abc|abc|bc|c|de|abc|abc|abc|bc|de|abc|de|abc|de|
+de||||d|de|de||||d|de||de||de|de
+# ok
+==== sg-case d1f88a1a80e5080e
+0 'a' 'a' 97 97 'a<55357>' 'a<55357><56832><55357><56832><56832>z' 'a'
+1 '<55357>' '<55357>' 55357 128512 '<55357><56832>' '<55357><56832><55357><56832><56832>z' '<55357>'
+2 '<56832>' '<56832>' 56832 56832 '<56832><55357>' '<56832><55357><56832><56832>z' '<56832>'
+3 '<55357>' '<55357>' 55357 128512 '<55357><56832>' '<55357><56832><56832>z' '<55357>'
+4 '<56832>' '<56832>' 56832 56832 '<56832><56832>' '<56832><56832>z' '<56832>'
+5 '<56832>' '<56832>' 56832 56832 '<56832>z' '<56832>z' '<56832>'
+6 'z' 'z' 122 122 'z' 'z' 'z'
+7 '' undefined NaN undefined '' '' ''
+55357 55357 56832 1114111 65536 55357 '<55357><56832>'
+# ok
+==== sg-case be6f05d03d1f2df7
+1 2 3 4 true 13 true true true true true 2
+found
+# ok
+==== sg-case 5113a9cabc1ae361
+'abcd1nullundefined2,3[object Object]true' 'a' '' 'a<233>' '<233><26085>' '<55357><56832>' 128512 'ab' 'x01e+21NaN' 'TypeError'
+threw stop a.s
+# ok
+==== sg-case ea6fd379ea23356e
+'ababab' '' '' 'abab' 'abab' '' '' '' 'ab' '' '<233><233>' '<55357><56832><55357><56832>' '<56832><55357><56832><55357>' 'aaaaaaaaaaaaaaaaa' 'abcabcabcabcabcabcabc' 'xx'
+0 0 0
+RangeError RangeError RangeError RangeError RangeError RangeError RangeError RangeError RangeError TypeError RangeError RangeError RangeError RangeError RangeError RangeError
+# ok
+==== sg-case b52415c40ed1891c
+'  a' 'a  ' 'xyxya' 'axyxy' 'abc' 'abc' 'a' 'a' '005' 'a  ' 'anulln' '<233><233>a' '<233><26085><26085>' 'a<55357>' 'a<55357><56832><55357>' '<55357>a' 'aba' '' 'a' 'a' 'a' 'a' 'xxa' 'xa' 'a[obj' 'a1,2' 'aabcabcabcabcabcabca' 'abcabcabcabcabcabcaa'
+'a' 'a' TypeError 'abc' TypeError
+# ok
+==== sg-case 15a9b7fd638e6bce
+9 10 11 12 13 32 160 5760 8192 8193 8194 8195 8196 8197 8198 8199 8200 8201 8202 8232 8233 8239 8287 12288 65279
+25 x 26 26 0 0 0
+# ok
+==== sg-case 4efd54df58718cc4
+'a b' 'a b ' '  a b' 'ab' '' '' '' '' 'a' '<233>' '<26085>' '<8203>a<8203>' '<6158>a' '<133>a' '<0> a' '<55357>' '<12288><26085>' 'x' 'w' 'a ' ' a' '12' 'a,b ' 'true'
+# ok
+==== sg-case 2373622a7a484aad
+'23' 'true' '1,23' 'b' '007' 'falsefalse' '-' NaN undefined 'obj' 'f' 'q' 'xy' 'vo' 'string'
+at:TypeError,TypeError,TypeError,TypeError,'-' charAt:TypeError,TypeError,TypeError,TypeError,'-' charCodeAt:TypeError,TypeError,TypeError,TypeError,45 codePointAt:TypeError,TypeError,TypeError,TypeError,45 concat:TypeError,TypeError,TypeError,TypeError,'-12.5' endsWith:TypeError,TypeError,TypeError,TypeError,false includes:TypeError,TypeError,TypeError,TypeError,false indexOf:TypeError,TypeError,TypeError,TypeError,-1 lastIndexOf:TypeError,TypeError,TypeError,TypeError,-1 padEnd:TypeError,TypeError,TypeError,TypeError,'-12.5' padStart:TypeError,TypeError,TypeError,TypeError,'-12.5' repeat:TypeError,TypeError,TypeError,TypeError,'' replace:TypeError,TypeError,TypeError,TypeError,'-12.5' replaceAll:TypeError,TypeError,TypeError,TypeError,'-12.5' slice:TypeError,TypeError,TypeError,TypeError,'-12.5' split:TypeError,TypeError,TypeError,TypeError,['-12.5'] substr:TypeError,TypeError,TypeError,TypeError,'-12.5' substring:TypeError,TypeError,TypeError,TypeError,'-12.5' startsWith:TypeError,TypeError,TypeError,TypeError,false trim:TypeError,TypeError,TypeError,TypeError,'-12.5' trimStart:TypeError,TypeError,TypeError,TypeError,'-12.5' trimLeft:TypeError,TypeError,TypeError,TypeError,'-12.5' trimEnd:TypeError,TypeError,TypeError,TypeError,'-12.5' trimRight:TypeError,TypeError,TypeError,TypeError,'-12.5'
+# ok
+==== sg-case ca111925e20887f6
+true 4 true 1 3 2 true false true 0 true true true true true true 0 true
+# ok
+==== sg-case 67fcc861016a6364
+false true true true true false false false false true false
+'a<65533>b' 'ab' '' '<233><26085>' '<55357><56832>' '<65533><65533>' '<65533>' '<65533><55357><56832>' '<55357><56832><65533>x' '<65533>' '12'
+# ok
+==== sg-case 1b9b01db6f8f3699
+anchor:TypeError,TypeError,TypeError,TypeError,'<a name="undefined">-12.5</a>' big:TypeError,TypeError,TypeError,TypeError,'<big>-12.5</big>' blink:TypeError,TypeError,TypeError,TypeError,'<blink>-12.5</blink>' bold:TypeError,TypeError,TypeError,TypeError,'<b>-12.5</b>' fontcolor:TypeError,TypeError,TypeError,TypeError,'<font color="undefined">-12.5</font>' fontsize:TypeError,TypeError,TypeError,TypeError,'<font size="undefined">-12.5</font>' fixed:TypeError,TypeError,TypeError,TypeError,'<tt>-12.5</tt>' isWellFormed:TypeError,TypeError,TypeError,TypeError,true italics:TypeError,TypeError,TypeError,TypeError,'<i>-12.5</i>' link:TypeError,TypeError,TypeError,TypeError,'<a href="undefined">-12.5</a>' small:TypeError,TypeError,TypeError,TypeError,'<small>-12.5</small>' strike:TypeError,TypeError,TypeError,TypeError,'<strike>-12.5</strike>' sub:TypeError,TypeError,TypeError,TypeError,'<sub>-12.5</sub>' sup:TypeError,TypeError,TypeError,TypeError,'<sup>-12.5</sup>' toWellFormed:TypeError,TypeError,TypeError,TypeError,'-12.5' toLowerCase:TypeError,TypeError,TypeError,TypeError,'-12.5' toUpperCase:TypeError,TypeError,TypeError,TypeError,'-12.5'
+# ok
