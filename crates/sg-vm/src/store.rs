@@ -407,6 +407,15 @@ pub trait Store {
     fn length(&self, array: Self::V) -> u32;
     /// Sets it, and forgets every index at or above it.
     fn set_length(&self, array: Self::V, length: u32);
+    /// The highest index at or above `from` that is an own property and not configurable.
+    fn last_fixed_index(&self, array: Self::V, from: u32) -> Option<u32> {
+        let mut keys = Vec::new();
+        self.own_keys(array, &mut keys);
+        keys.into_iter().rev().find_map(|key| match key {
+            Key::Index(i) if i >= from && self.own(array, key).is_some_and(|p| !p.attrs.configurable()) => Some(i),
+            _ => None,
+        })
+    }
     fn length_writable(&self, array: Self::V) -> bool;
     fn freeze_length(&self, array: Self::V);
 

@@ -152,7 +152,10 @@ fn grow_array(scope: &Scope<Value>, object: Local, at: u32, slots: u32) -> Resul
     Ok(())
 }
 
-// The elements array: how many indices it covers, then one slot each, a hole for a missing one.
+// The elements array: how many indices it covers, how many of them are there, then one slot each, a hole for a
+// missing one.
+
+const FIRST_ELEMENT: u32 = 2;
 
 fn length(scope: &Scope<Value>, shapes: &ShapeTable, object: Local) -> u32 {
     let at = overflow_at(scope, shapes, object) + 1;
@@ -171,14 +174,31 @@ fn element(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, index: u32)
     }
     let inner = scope.child();
     let array = inner.load(object, overflow_at(&inner, shapes, object) + 1);
-    let value = inner.peek(array, index + 1);
+    let value = inner.peek(array, FIRST_ELEMENT + index);
     (value != Value::hole()).then_some(value)
 }
 
 fn set_element(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, index: u32, value: Local) {
     let inner = scope.child();
     let array = inner.load(object, overflow_at(&inner, shapes, object) + 1);
-    inner.store(array, index + 1, value);
+    inner.store(array, FIRST_ELEMENT + index, value);
+}
+
+/// How many elements there are; 0 also when there is no array.
+fn present(scope: &Scope<Value>, shapes: &ShapeTable, object: Local) -> u32 {
+    let at = overflow_at(scope, shapes, object) + 1;
+    if !scope.peek(object, at).is_heap_pointer() {
+        return 0;
+    }
+    let inner = scope.child();
+    let array = inner.load(object, at);
+    inner.peek(array, 1).as_int32().map_or(0, |n| n as u32)
+}
+
+fn set_present(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, count: u32) {
+    let inner = scope.child();
+    let array = inner.load(object, overflow_at(&inner, shapes, object) + 1);
+    inner.store_immediate(array, 1, Value::int32(count as i32));
 }
 
 fn set_length(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, length: u32) {
@@ -187,11 +207,9 @@ fn set_length(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, length: 
     inner.store_immediate(array, 0, Value::int32(length as i32));
 }
 
-/// Whether an elements array that covered `index` would still be full enough. Asked only when it must grow, which
-/// doubles it, so the count is paid for by the elements already there.
+/// Whether an elements array that covered `index` would still be full enough.
 fn dense_enough(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, index: u32) -> bool {
-    let present = (0..length(scope, shapes, object)).filter(|&i| element(scope, shapes, object, i).is_some()).count();
-    (present as u64 + 1) * MIN_DENSITY > u64::from(index)
+    (u64::from(present(scope, shapes, object)) + 1) * MIN_DENSITY > u64::from(index)
 }
 
 /// Makes `index` an element if it is one or near enough to the others to become one.
@@ -209,11 +227,11 @@ fn add_element(
         }
         let at = overflow_at(scope, shapes, object) + 1;
         let slots = array_slots(scope, object, at);
-        if index + 2 > slots {
+        if index + FIRST_ELEMENT + 1 > slots {
             if index >= SPARSE_FROM && !dense_enough(scope, shapes, object, index) {
                 return Ok(false);
             }
-            grow_array(scope, object, at, (index + 2).next_power_of_two().max(8))?;
+            grow_array(scope, object, at, (index + FIRST_ELEMENT + 1).next_power_of_two().max(8))?;
         }
         let inner = scope.child();
         let hole = inner.immediate(Value::hole());
@@ -222,6 +240,9 @@ fn add_element(
         if index > length {
             set_holey(&inner, object);
         }
+        set_present(&inner, shapes, object, present(&inner, shapes, object) + 1);
+    } else if element(scope, shapes, object, index).is_none() {
+        set_present(scope, shapes, object, present(scope, shapes, object) + 1);
     }
     set_element(scope, shapes, object, index, value);
     Ok(true)
@@ -235,6 +256,7 @@ fn remove_element(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, inde
     let inner = scope.child();
     let hole = inner.immediate(Value::hole());
     set_element(&inner, shapes, object, index, hole);
+    set_present(&inner, shapes, object, present(&inner, shapes, object) - 1);
     if index + 1 == length(&inner, shapes, object) {
         set_length(&inner, shapes, object, index);
     } else {
@@ -386,6 +408,39 @@ pub fn remove(scope: &Scope<Value>, shapes: &mut ShapeTable, object: Local, key:
     if !key.as_index().is_some_and(|index| remove_element(scope, shapes, object, index)) {
         remove_from_shape(scope, shapes, object, key);
     }
+}
+
+/// Takes away every index at or above `from`, whatever its attributes: the caller has checked that they may go.
+/// Answers how many element slots and properties it looked at. Never collects.
+pub fn truncate(scope: &Scope<Value>, shapes: &mut ShapeTable, object: Local, from: u32) -> u64 {
+    let end = length(scope, shapes, object);
+    if from < end {
+        let mut gone = 0;
+        for index in from..end {
+            let inner = scope.child();
+            if element(&inner, shapes, object, index).is_some() {
+                gone += 1;
+                let hole = inner.immediate(Value::hole());
+                set_element(&inner, shapes, object, index, hole);
+            }
+        }
+        set_present(scope, shapes, object, present(scope, shapes, object) - gone);
+        set_length(scope, shapes, object, from);
+    }
+    let id = shape(scope, object);
+    let past: Vec<PropertyKey> =
+        shapes.properties(id).map(|(key, _)| key).filter(|key| key.as_index().is_some_and(|i| i >= from)).collect();
+    for key in past {
+        remove_from_shape(scope, shapes, object, key);
+    }
+    u64::from(end.saturating_sub(from)) + u64::from(shapes.property_count(shape(scope, object)))
+}
+
+/// The highest index at or above `from` that is not configurable. Elements are all configurable.
+pub fn last_fixed_index(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, from: u32) -> Option<u32> {
+    let properties = shapes.properties(shape(scope, object));
+    let fixed = properties.filter(|(_, property)| !property.attributes.contains(Attributes::CONFIGURABLE));
+    fixed.filter_map(|(key, _)| key.as_index()).filter(|&index| index >= from).max()
 }
 
 /// Appends the object's keys: indices in order, then strings and then symbols, each as they were added. Private

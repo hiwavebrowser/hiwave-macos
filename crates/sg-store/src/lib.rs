@@ -609,15 +609,18 @@ impl Store for HeapStore {
     }
 
     fn set_length(&self, array: Value, length: u32) {
-        let mut keys = Vec::new();
-        self.own_keys(array, &mut keys);
-        // From the end, so that the elements that stay are not marked as having holes.
-        for &key in keys.iter().rev() {
-            if matches!(key, Key::Index(i) if i >= length) {
-                self.remove(array, key);
-            }
+        // A longer array has nothing to lose: every index is below the old length.
+        if length < self.length(array) {
+            let mut shapes = self.shapes.borrow_mut();
+            let walked = self.with(array, |scope, array| object::truncate(scope, &mut shapes, array, length));
+            self.count_walked(walked);
         }
         self.set_fixed(array, A, Raw::number(length.into()));
+    }
+
+    fn last_fixed_index(&self, array: Value, from: u32) -> Option<u32> {
+        let shapes = self.shapes.borrow();
+        self.with(array, |scope, array| object::last_fixed_index(scope, &shapes, array, from))
     }
 
     fn length_writable(&self, array: Value) -> bool {
