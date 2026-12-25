@@ -1,0 +1,75 @@
+==== sg-case 550fbfc8f20bcb4c
+[0,undefined] | v
+Uint8Array[0,0,0,0,0,0,0,0]@0/8 | v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+[0,Uint8Array[0,0,0,0]@0/4] | v
+0 | v
+true | v
+[true,5,undefined] | v
+true | v
+0 | v
+true | v
+# ok
+==== sg-case d383211fa63fca0d
+0 | v
+true | v
+false | get
+[true,5] | get
+# ok
+==== sg-case 90e97a133a48d984
+TypeError: Cannot perform Construct on a detached ArrayBuffer | len
+RangeError: Invalid typed array length: #<Object> | len
+Uint8Array[0,0,0,0]@0/4 | len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | off
+Uint8Array[]@2/0 | off
+RangeError: start offset of Uint32Array should be a multiple of 4 | off
+# ok
+==== sg-case 122e42e2747bc8a4
+TypeError: Cannot perform Construct on a detached ArrayBuffer | proto
+RangeError: Invalid typed array length: 4 | proto
+Uint8Array[0,0]@0/2 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+8 | proto
+Uint8Array[1,0,0]@0/3 | proto
+Uint8Array[1,2]@0/2 | proto
+# ok
+==== sg-case 2fa61810e9f92af7
+[0,undefined] | 
+Uint8Array[0,0,0,0,0,0,0,0]@0/8 | k v
+[0,1,2,3,4] | 
+[0,0,0] | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+[0,] | 
+[1,2] | 
+{"0":0,"1":0} | 
+4 | 
+0 | 
+# ok
+==== sg-case b36cec62138eceab
+Uint8Array[1,9,3]@0/3 | proto
+Uint8Array[1,2,3]@0/3 | proto
+Uint8Array[1,0,3]@0/3 | proto
+Uint8Array[1,5,3]@0/3 | proto
+Uint8Array[1,7,3]@0/3 | g1 proto
+Uint8Array[1,7,3]@0/3 | proto g1
+Uint8Array[1,2,3]@0/3 | proto a b
+Uint8Array[1,0,3]@0/3 | proto a
+Uint8Array[4,2]@0/2 | proto
+Uint8Array[1,8,3]@0/3 | proto
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[5,2]@0/2 | proto
+Float64Array[4.5,2.5]@0/16 | proto
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[1,2,3]@0/3 | proto
+Uint8Array[1,2,3]@0/3 | proto
+Uint8Array[1,8,3]@0/3 | proto
+Uint8Array[1,8,3]@0/3 | proto
+TypeError: Cannot convert a Symbol value to a number | proto
+Uint8Array[1,2]@0/2 | 
+Uint8Array[1,2,3]@0/3 | 
+Uint8Array[1,2,3]@0/3 | 
+Uint8Array[1,2,3]@0/3 | 
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[0,0,0]@0/3 | proto
+Uint8Array[1,2]@0/2 | nx nx nx proto
+# ok

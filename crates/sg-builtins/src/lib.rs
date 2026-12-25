@@ -34,6 +34,7 @@ mod sort;
 mod string;
 mod symbol;
 mod weak;
+mod typed;
 
 pub use promise::{announce, end_of_turn, late_handlers};
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
@@ -87,6 +88,10 @@ mod kept {
     pub const REJECTED: usize = LIBRARY + 45;
     /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.
     pub const WEAK: usize = LIBRARY + 46;
+    /// The prototypes of the ten typed arrays, in the order of `typed::KINDS`.
+    pub const TYPED: usize = LIBRARY + 52;
+    /// `%ArrayIteratorPrototype%.next` as the realm made it.
+    pub const ARRAY_ITERATOR_NEXT: usize = LIBRARY + 51;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -127,6 +132,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     // The rest have no order among themselves.
     bigint::install(&cx)?;
     buffer::install(&cx)?;
+    typed::install(&cx)?;
     date::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;

@@ -84,6 +84,14 @@ impl<S: Store> Vm<S> {
 
     /// `[[GetOwnProperty]]` without what must be made: a string wrapper's characters are the caller's to add.
     fn own_stored(&self, object: S::V, key: Key) -> Option<Own<S::V>> {
+        if self.is_element_key(self.store.class(object), key) {
+            return self.element_at(object, key).map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() });
+        }
+        self.own_named(object, key)
+    }
+
+    /// As [`Vm::own_stored`], for a caller that has dealt with a typed array's elements.
+    fn own_named(&self, object: S::V, key: Key) -> Option<Own<S::V>> {
         if self.store.class(object) == Class::String && key == names::LENGTH {
             let length = self.store.with_string(self.store.slot(object, 0), <[u16]>::len);
             return Some(Own { attrs: Attrs::NONE, value: S::V::number(length as f64), setter: S::V::undefined() });
@@ -147,6 +155,17 @@ impl<S: Store> Vm<S> {
             keys.extend(&stored[..indices]);
             keys.push(names::LENGTH);
             keys.extend(&stored[indices..]);
+        } else if let Some(size) = self.store.class(o).element_size() {
+            let length = self.typed_view(o, size).map_or(0, |view| view.length);
+            // A list of this many takes gigabytes: far more than the bytes themselves.
+            if length > 1 << 26 {
+                return Err(Halt::Unsupported("listing the elements of so long a typed array"));
+            }
+            Scope::open(self).charge(length as u32)?;
+            keys.extend((0..length as u32).map(Key::Index));
+            let mut stored = Vec::new();
+            self.store.own_keys(o, &mut stored);
+            keys.extend(stored);
         } else {
             self.store.own_keys(o, &mut keys);
         }
@@ -159,12 +178,16 @@ impl<S: Store> Vm<S> {
     pub(crate) fn get_from(&self, object: S::V, key: Key, receiver: &Cell<S::V>) -> R<S::V> {
         let mut o = object;
         loop {
-            if self.store.class(o) == Class::String {
+            let class = self.store.class(o);
+            if class == Class::String {
                 if let Some(unit) = self.string_unit(o, key) {
                     return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
                 }
             }
-            match self.own_stored(o, key) {
+            if self.is_element_key(class, key) {
+                return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
+            }
+            match self.own_named(o, key) {
                 Some(p) if !p.attrs.accessor() => return Ok(p.value),
                 Some(p) if p.value.is_undefined() => return Ok(S::V::undefined()),
                 Some(p) => return self.call(p.value, receiver, &[]),
@@ -310,7 +333,10 @@ impl<S: Store> Vm<S> {
     pub(crate) fn has(&self, object: S::V, key: Key) -> R<bool> {
         let mut o = object;
         loop {
-            if self.is_string_index(o, key) || self.own_stored(o, key).is_some() {
+            if self.is_element_key(self.store.class(o), key) {
+                return Ok(self.element_at(o, key).is_some());
+            }
+            if self.is_string_index(o, key) || self.own_named(o, key).is_some() {
                 return Ok(true);
             }
             o = self.store.proto(o);
@@ -331,7 +357,17 @@ impl<S: Store> Vm<S> {
             if self.is_string_index(o, key) {
                 return Ok(false);
             }
-            match self.own_stored(o, key) {
+            if self.is_element_key(self.store.class(o), key) {
+                if o.bits() == receiver.get().bits() {
+                    self.put_element_at(receiver, key, value)?;
+                    return Ok(true);
+                }
+                if self.element_at(o, key).is_none() {
+                    return Ok(true);
+                }
+                break;
+            }
+            match self.own_named(o, key) {
                 Some(p) if p.attrs.accessor() => {
                     if p.setter.is_undefined() {
                         return Ok(false);
@@ -359,6 +395,9 @@ impl<S: Store> Vm<S> {
         if self.is_string_index(r, key) {
             return Ok(false);
         }
+        if self.is_element_key(self.store.class(r), key) {
+            return self.create_data(receiver, key, value);
+        }
         match self.own_stored(r, key) {
             Some(p) if p.attrs.accessor() || !p.attrs.writable() => Ok(false),
             Some(_) => self.put_own(receiver, key, value),
@@ -384,6 +423,13 @@ impl<S: Store> Vm<S> {
         let o = object.get();
         if self.is_string_index(o, key) {
             return Ok(false);
+        }
+        if self.is_element_key(self.store.class(o), key) {
+            if self.element_at(o, key).is_none() {
+                return Ok(false);
+            }
+            self.put_element_at(object, key, value)?;
+            return Ok(true);
         }
         match self.own_stored(o, key) {
             Some(p) if !p.attrs.configurable() => return Ok(false),
@@ -473,6 +519,9 @@ impl<S: Store> Vm<S> {
         let o = object.get();
         if self.is_string_index(o, key) {
             return Ok(false);
+        }
+        if self.is_element_key(self.store.class(o), key) {
+            return Ok(self.element_at(o, key).is_none());
         }
         match self.own_stored(o, key) {
             None => Ok(true),
@@ -697,6 +746,16 @@ impl<S: Store> Vm<S> {
             };
             let index = key != names::LENGTH;
             return Ok(!desc.is_accessor() && desc.configurable != Some(true) && desc.enumerable.is_none_or(|e| e == index) && desc.writable != Some(true) && same_value);
+        }
+        if self.is_element_key(self.store.class(o), key) {
+            let refused = [desc.configurable, desc.enumerable, desc.writable].contains(&Some(false));
+            if self.element_at(o, key).is_none() || refused || desc.is_accessor() {
+                return Ok(false);
+            }
+            if let Some(value) = desc.value {
+                self.put_element_at(object, key, value)?;
+            }
+            return Ok(true);
         }
         let cx = Scope::open(self);
         let undefined = cx.cell(cx.undefined())?;

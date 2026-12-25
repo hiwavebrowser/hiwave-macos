@@ -1,0 +1,47 @@
+==== sg-case d388d36bbe882755
+[{"0":7,"1":8},{"a":{"0":7,"1":8}},[]] | 
+[7,1] | 
+[7,1,null] | 
+{"a":[null,1]} | 
+{} | 
+{"0":0,"x":1} | 
+{"0":0} | 
+{
+ "b": {
+  "0": 0,
+  "1": 0
+ }
+} | 
+{"0":1,"1":2,"a":3} | 
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Uint8Array'
+    --- property '1' closes the circle | 
+[Uint8Array[7,8]@0/2,2] | 
+TypeError: Cannot set property length of [object Object] which has only a getter | 
+[1,0] | 
+[[0,2],7,5] | 
+[0,[]] | 
+TypeError: a.push is not a function | 
+[7,8] | 
+1 | 
+[14,16] | 
+1 | 
+TypeError: Cannot set property length of [object Object] which has only a getter | 
+TypeError: Cannot delete property '1' of [object Uint8Array] | 
+TypeError: Cannot delete property '1' of [object Uint8Array] | 
+Uint8Array[1,2,3]@0/3 | 
+[8,8] | 
+1 | 
+[5,8] | 
+Uint8Array[2,3,3]@0/3 | 
+TypeError: Cannot delete property '0' of [object Uint8Array] | 
+8 | 
+undefined | 
+{"0":8,"1":8} | 
+[8,[8]] | 
+8 | 
+1 | 
+{"0":{"value":1,"writable":true,"enumerable":true,"configurable":true}} | 
+undefined | 
+true | 
+# ok

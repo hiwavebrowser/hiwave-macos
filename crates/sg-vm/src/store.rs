@@ -282,6 +282,17 @@ classes! {
     WeakSet,
     WeakRef,
     FinalizationRegistry,
+    /// The typed arrays: a class for each kind of element. Their slots are in [`crate::typed`].
+    Uint8Array,
+    Int8Array,
+    Uint16Array,
+    Int16Array,
+    Uint32Array,
+    Int32Array,
+    Uint8ClampedArray,
+    Float32Array,
+    Float64Array,
+    Float16Array,
 }
 
 impl Class {
@@ -439,8 +450,8 @@ pub trait Store {
     /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
     /// [`Class::Set`] stops the program, so its `table_` methods are never called.
     const TABLES: bool;
-    /// Whether it keeps the bytes of buffers. In one that does not, making a [`Class::ArrayBuffer`] stops the program,
-    /// so its `_bytes` methods are never called.
+    /// Whether it keeps the bytes of buffers. In one that does not, making a [`Class::ArrayBuffer`] or a typed
+    /// array stops the program, so its `_bytes` methods are never called.
     const BYTES: bool;
 
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.

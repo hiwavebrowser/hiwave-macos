@@ -125,7 +125,7 @@ fn a_bigint_reads_back_as_it_was_made() {
 /// This store keeps no bytes of a buffer yet. The program stops: it is not told of an error it could catch.
 #[test]
 fn a_buffer_stops_the_program() {
-    for source in ["new ArrayBuffer();", "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');", "class B extends ArrayBuffer {} new B(1);"] {
+    for source in ["new ArrayBuffer();", "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');", "class B extends ArrayBuffer {} new B(1);", "new Uint8Array(1);"] {
         let mut vm = Vm::new(HeapStore::new(1 << 14, 0)).expect("an empty heap has room");
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
         vm.set_native_stack(1 << 20);

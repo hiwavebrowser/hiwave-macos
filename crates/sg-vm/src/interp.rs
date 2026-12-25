@@ -708,10 +708,13 @@ impl<S: Store> Vm<S> {
                 let (object, key) = (&r[usize::from(o)], &r[usize::from(k)]);
                 // An array's own element.
                 let fast = match (object.get().is_object(), key.get().as_int32()) {
-                    // An arguments object's element may be a parameter, which the stored value does not follow.
-                    (true, Some(i)) if i >= 0 && store.class(object.get()) != Class::Arguments => {
-                        store.own(object.get(), Key::Index(i as u32)).filter(|p| !p.attrs.accessor()).map(|p| p.value)
-                    }
+                    (true, Some(i)) if i >= 0 => match store.class(object.get()) {
+                        // Its element may be a parameter, which the stored value does not follow.
+                        Class::Arguments => None,
+                        // What is not there is `undefined`, whatever the prototype has.
+                        class if class.element_size().is_some() => Some(self.load_element(object.get(), class, i as u32).unwrap_or(S::V::undefined())),
+                        _ => store.own(object.get(), Key::Index(i as u32)).filter(|p| !p.attrs.accessor()).map(|p| p.value),
+                    },
                     _ => None,
                 };
                 set!(d, match fast {
@@ -720,7 +723,18 @@ impl<S: Store> Vm<S> {
                 });
             }
             Op::SetElem { o, k, a, fb: _ } => {
-                ok!(self.set_element(&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)], at.f.flags.strict));
+                let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
+                // A primitive into a typed array: converting it runs no code, and a place that is not there is no error.
+                if let (true, Some(i @ 0..)) = (object.get().is_object(), key.get().as_int32()) {
+                    let class = store.class(object.get());
+                    if class.element_size().is_some() {
+                        if let Some(d) = primitive_number(store, value.get()) {
+                            self.save_element(object.get(), class, i as u32, d);
+                            return Ok(());
+                        }
+                    }
+                }
+                ok!(self.set_element(object, key, value, at.f.flags.strict));
             }
             Op::DefineProp { o, name, a, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;

@@ -1,0 +1,69 @@
+==== sg-case f1fc3730ce58a802
+Uint8Array[1,2,44]@0/3 | 
+Uint8Array[]@0/0 | 
+TypeError: undefined is not a constructor | 
+TypeError: Method %TypedArray%.of called on incompatible receiver [object Array] | 
+TypeError: Abstract class TypedArray not directly constructable | 
+TypeError: #<Object> is not a constructor | 
+Uint8Array[4,5,0]@0/3 | n2
+TypeError: Derived TypedArray constructor created an array which was too small | 
+TypeError: Cannot perform %TypedArray%.of on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[1,2]@0/2 | a b
+Uint8Array[]@0/0 | a b
+Uint8Array[1,2,3]@0/3 | 
+Uint8Array[2,4,6]@0/3 | 1 0 2 true 2 1 2 true 3 2 2 true
+Uint8Array[7]@0/1 | me
+Uint8Array[1,2,3]@0/3 | 
+Uint8Array[5,6]@0/2 | 
+TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator)) | 
+TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator)) | 
+Uint8Array[]@0/0 | 
+TypeError: number 5 is not a function | 
+TypeError: object null is not a function | 
+TypeError: object is not a function | 
+Uint8Array[1]@0/1 | 
+TypeError: undefined is not a constructor | 
+TypeError: Method %TypedArray%.from called on incompatible receiver [object Array] | 
+TypeError: Abstract class TypedArray not directly constructable | 
+TypeError: #<Object> is not a constructor | 
+TypeError: %TypedArray%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function | 
+Uint8Array[0,1]@0/2 | it n n n m v0 m v1
+Uint8Array[5,6]@0/2 | iter len 0 m v0 1 m v1
+TypeError: Derived TypedArray constructor created an array which was too small | n2
+Uint8Array[2,3]@0/2 | 
+Uint8Array[0]@0/1 | 
+Uint8Array[]@0/0 | 
+RangeError: Invalid typed array length: 9007199254740991 | 
+Uint8Array[]@0/0 | 
+# ok
+==== sg-case 1f682982740beac5
+TypeError: 1 is not a constructor | 
+TypeError: number 5 is not a function | 
+TypeError: #<Object> is not a constructor | 
+TypeError: symbol is not a function | 
+TypeError: string "x" is not a function | 
+Uint8Array[0,0,0]@0/3 | 
+TypeError: Result of the Symbol.iterator method is not an object | 
+TypeError: undefined is not a function | 
+TypeError: Iterator result 1 is not an object | 
+Error: m | 
+Uint8Array[1,2]@0/2 | len new2
+Uint8Array[1,2,0,0]@0/4 | new2
+TypeError: Method %TypedArray%.from called on incompatible receiver #<Object> | 
+TypeError: Method %TypedArray%.from called on incompatible receiver #<ArrayBuffer> | 
+TypeError: Method %TypedArray%.of called on incompatible receiver #<Object> | 
+TypeError: 1 is not a constructor | 
+TypeError: null is not a constructor | 
+TypeError: s is not a constructor | 
+TypeError: Symbol() is not a constructor | 
+Uint8Array[0,0,0]@0/3 | 
+RangeError: Array buffer allocation failed | 
+Uint8Array[0,1]@0/2 | 
+Uint8Array[1,2]@0/2 | 
+Float32Array[0.10000000149011612]@0/4 | 
+TypeError: Cannot perform %TypedArray%.prototype.values on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[]@0/0 | 
+Uint8Array[4,5]@0/2 | 
+TypeError: Cannot perform %TypedArray%.from on a detached or out-of-bounds ArrayBuffer | 
+1 | 
+# ok
