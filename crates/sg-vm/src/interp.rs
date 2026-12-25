@@ -1054,10 +1054,7 @@ impl<S: Store> Vm<S> {
                             Some(x) => x,
                             None => {
                                 see!(fb, seen(a, a));
-                                to_int32(match as_number(a) {
-                                    Some(x) => x,
-                                    None => ok!(self.number_of(a)),
-                                })
+                                to_int32(if let Some(x) = a.as_f64() { x } else { ok!(self.number_of(a)) })
                             }
                         };
                         set!(d, S::V::int32(!x));
