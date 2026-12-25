@@ -2485,7 +2485,7 @@ mod tests {
         assert!(matches!(out[1], PageCmd::Input(PageInput::MouseDown { .. })));
     }
 
-    /// INPUT-COALESCE (Pete's release session 12-17, reddit then github: 222 moves at ~160 ms and
+    /// INPUT-COALESCE (a release session 12-17, reddit then github: 222 moves at ~160 ms and
     /// 154 scrolls at ~140 ms, input-to-present p50 12.5 s). Real input is a move, a wheel step and
     /// a live turn in turn, not a run of one kind, and a move or a step only joined an adjacent one,
     /// so a queue like that merged nothing and every move was its own ~160 ms hover. A move replaces
