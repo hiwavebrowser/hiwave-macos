@@ -289,17 +289,67 @@ fn a_script_click_on_a_link_follows_it() {
     );
 
     // A cancelled click, a link with no href, one that does not parse, one
-    // that opens elsewhere, a download, and a button inside a link (the
+    // that opens elsewhere, and a button inside a link (the
     // button has the activation) follow nothing.
     ev(
         &b,
         "a.addEventListener('click', function (e) { e.preventDefault(); }); a.click(); \
          document.getElementById('none').click(); document.getElementById('bad').click(); \
          var abs = document.getElementById('abs'); abs.setAttribute('target', '_blank'); abs.click(); \
-         abs.removeAttribute('target'); abs.setAttribute('download', ''); abs.click(); \
-         abs.removeAttribute('download'); var bt = document.createElement('button'); abs.appendChild(bt); bt.click(); 0",
+         abs.removeAttribute('target'); var bt = document.createElement('button'); abs.appendChild(bt); bt.click(); 0",
     );
     assert_eq!(b.take_navigation_requests(), Vec::<String>::new());
+}
+
+#[test]
+fn a_script_click_on_a_download_link_saves_its_own_origins_file_and_follows_anothers() {
+    let b = bound();
+    let click = |id: &str, name: &str| {
+        // Each a click of its own: with the user there, a page may save several.
+        b.notify_user_activation();
+        ev(&b, &format!("var a = document.getElementById('{id}'); a.setAttribute('download', '{name}'); a.click(); 0"));
+        (b.take_download_requests(), b.take_navigation_requests())
+    };
+    let file = |url: &str, name: &str| DownloadRequest { url: url.into(), name: name.into(), blob: None };
+    assert_eq!(click("rel", "a.txt"), (vec![file("https://site.test/page?x=1#frag", "a.txt")], vec![]));
+    assert_eq!(click("abs", "b.txt"), (vec![], vec!["http://other.test:8080/p/q?s#h".to_string()]));
+    assert_eq!(click("none", ""), (vec![], vec![]));
+    assert_eq!(click("bad", ""), (vec![], vec![]));
+
+    // An export: the bytes are taken at the click, before the page revokes the URL.
+    ev(&b, "var u = URL.createObjectURL(new Blob(['a,b'], { type: 'text/csv' })); var x = document.createElement('a'); \
+        x.href = u; x.download = 'export.csv'; x.click(); URL.revokeObjectURL(u); x.click(); window.u = u; 0");
+    let asked = b.take_download_requests();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0], DownloadRequest { url: ev(&b, "u"), name: "export.csv".into(), blob: Some((b"a,b".to_vec(), "text/csv".into())) });
+    assert_eq!(asked[1].blob, None, "revoked: there is nothing to save");
+    assert_eq!(b.take_navigation_requests(), Vec::<String>::new());
+
+    // A listener that cancels the click saves nothing.
+    ev(&b, "x.addEventListener('click', function (e) { e.preventDefault(); }); x.click(); 0");
+    assert_eq!(b.take_download_requests(), vec![]);
+}
+
+/// The page's own idea of its address does not decide which files are its own.
+#[test]
+fn the_engines_url_says_whose_file_it_is() {
+    let b = bound();
+    ev(&b, "try { Object.defineProperty(location, 'origin', { value: 'http://other.test:8080' }); } catch (e) {} \
+        var U = URL; window.URL = function (u, base) { var r = new U(u, base); return { href: r.href, protocol: 'https:', host: 'site.test', \
+            hostname: 'site.test', port: '', username: '', password: '', origin: 'https://site.test', pathname: r.pathname, search: r.search, hash: r.hash }; }; \
+        try { history.pushState(null, '', 'http://other.test:8080/x'); } catch (e) {} window.URL = U; 0");
+    b.notify_user_activation();
+    ev(&b, "var a = document.getElementById('abs'); a.setAttribute('download', 'mine.txt'); a.click(); 0");
+    assert_eq!(b.take_download_requests(), vec![]);
+    assert_eq!(ev(&b, "typeof __rustkit_download_request"), "undefined");
+}
+
+/// However many files a page asks for, few wait.
+#[test]
+fn the_files_waiting_are_bounded() {
+    let b = bound();
+    ev(&b, "var a = document.getElementById('rel'); a.setAttribute('download', ''); for (var i = 0; i < 500; i++) a.click(); 0");
+    assert_eq!(b.take_download_requests().len(), 10);
 }
 
 #[test]

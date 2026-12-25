@@ -26,6 +26,8 @@ pub(super) struct TabHistory {
     /// The load on its way, by its navigation id, and the address asked for.
     /// It stays when the load ends without its page, until the next load.
     coming: Option<(u64, Entry, Url)>,
+    /// The entries and the current one before [`Self::apply_unseen`].
+    before: Option<(Vec<Url>, usize)>,
 }
 
 impl TabHistory {
@@ -61,6 +63,7 @@ impl TabHistory {
     /// Reload asked for `url`, as `nav_id`: the load on its way again, or
     /// the page on screen, which stays the entry it is.
     pub(super) fn asked_again(&mut self, nav_id: u64, url: &str) {
+        self.before = None;
         match &mut self.coming {
             Some((nav, _, asked)) if asked.as_str() == url => *nav = nav_id,
             _ => self.coming = None,
@@ -73,6 +76,24 @@ impl TabHistory {
         let Some((_, entry, _)) = self.coming.take_if(|(nav, ..)| *nav == nav_id) else { return false };
         self.apply(entry, url.clone());
         true
+    }
+
+    /// The page on screen.
+    pub(super) fn current(&self) -> Option<&Url> {
+        self.entries.get(self.index)
+    }
+
+    /// [`Self::apply`] for a load whose end is not reported: it may be answered with no page.
+    pub(super) fn apply_unseen(&mut self, entry: Entry, url: Url) {
+        self.before = Some((self.entries.clone(), self.index));
+        self.apply(entry, url);
+    }
+
+    /// The last [`Self::apply_unseen`] was answered with no page.
+    pub(super) fn undo_unseen(&mut self) {
+        if let Some((entries, index)) = self.before.take() {
+            (self.entries, self.index) = (entries, index);
+        }
     }
 
     /// The load of `url` broke before its page was there, and the page that
@@ -152,6 +173,18 @@ mod tests {
             history.apply(Entry::Add, url(path));
         }
         history
+    }
+
+    #[test]
+    fn a_load_answered_with_no_page_leaves_the_entries_as_they_were() {
+        let mut history = visited(&["a", "b", "c"]);
+        history.apply(Entry::At(1), url("b"));
+        history.apply_unseen(Entry::Add, url("file"));
+        assert_eq!(history.paths(), (vec!["/a", "/b", "/file"], 2));
+        history.undo_unseen();
+        history.undo_unseen();
+        assert_eq!(history.paths(), (vec!["/a", "/b", "/c"], 1));
+        assert_eq!(history.current(), Some(&url("b")));
     }
 
     fn at(history: &TabHistory, delta: isize, loading: bool) -> Option<String> {

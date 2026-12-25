@@ -6,11 +6,10 @@
 //!
 //! 1. **Async HTTP**: Non-blocking network requests
 //! 2. **Request interception**: Filter/modify/block requests
-//! 3. **Download management**: Progress, pause, resume, cancel
+//! 3. **Downloads**: safe names, progress, cancel
 //! 4. **fetch() API**: JavaScript-compatible fetch interface
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,6 +26,7 @@ use url::Url;
 pub mod cache;
 pub mod document_type;
 pub mod download;
+pub mod download_name;
 pub mod encoding;
 pub mod fetch_metadata;
 pub mod frame_policy;
@@ -44,7 +44,8 @@ pub use rustkit_common::integrity;
 pub use mixed_content::{mixed_content, Container, MixedContent};
 pub use rustkit_http::CookieJar;
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
-pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
+pub use rustkit_http::BodySink;
+pub use download::{DownloadEvent, DownloadId, DownloadJob, DownloadSource, OnDownloadEvent};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
 pub use security::{
     ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
@@ -797,51 +798,10 @@ impl Response {
         String::from_utf8(bytes.to_vec()).map_err(|e| NetError::RequestFailed(e.to_string()))
     }
 
-    /// The body of an HTML document as text, decoded by the HTML encoding
-    /// sniffing algorithm ([`encoding::decode_html`]): BOM, the Content-Type
-    /// charset, a `<meta>` in the first 1024 bytes, then a default. Never
-    /// fails on bytes that are not UTF-8; malformed sequences become U+FFFD,
-    /// as in every browser. Returns the text and the encoding's name.
-    pub async fn html_text(self) -> Result<(String, &'static str), NetError> {
-        let content_type = self
-            .headers
-            .get(http::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let bytes = self.bytes().await?;
-        let (text, enc) = encoding::decode_html(&bytes, content_type.as_deref());
-        Ok((text, enc.name()))
-    }
-
     /// Get the body as JSON.
     pub async fn json<T: serde::de::DeserializeOwned>(self) -> Result<T, NetError> {
         let bytes = self.bytes().await?;
         serde_json::from_slice(&bytes).map_err(|e| NetError::RequestFailed(e.to_string()))
-    }
-
-    /// Get a suggested filename from Content-Disposition or URL.
-    pub fn suggested_filename(&self) -> Option<String> {
-        // Try Content-Disposition header
-        if let Some(cd) = self.headers.get("content-disposition") {
-            if let Ok(cd_str) = cd.to_str() {
-                if let Some(start) = cd_str.find("filename=") {
-                    let start = start + 9;
-                    let filename = &cd_str[start..];
-                    let filename = filename.trim_matches('"').trim_matches('\'');
-                    if let Some(end) = filename.find(';') {
-                        return Some(filename[..end].to_string());
-                    }
-                    return Some(filename.to_string());
-                }
-            }
-        }
-
-        // Fall back to URL path
-        self.url
-            .path_segments()
-            .and_then(|mut segments| segments.next_back())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
     }
 }
 
@@ -885,7 +845,6 @@ pub struct ResourceLoader {
     client: HttpClient,
     config: LoaderConfig,
     interceptor: Option<Interceptor>,
-    download_manager: Arc<DownloadManager>,
     cache: Arc<MemoryCache>,
 }
 
@@ -921,7 +880,6 @@ impl ResourceLoader {
             client,
             config,
             interceptor: interceptor.map(|i| Arc::new(RwLock::new(i))),
-            download_manager: Arc::new(DownloadManager::new()),
             cache: Arc::new(MemoryCache::new()),
         })
     }
@@ -957,11 +915,6 @@ impl ResourceLoader {
         self
     }
 
-    /// Get the download manager.
-    pub fn download_manager(&self) -> Arc<DownloadManager> {
-        Arc::clone(&self.download_manager)
-    }
-
     /// Get a reference to the HTTP client.
     pub fn client(&self) -> &HttpClient {
         &self.client
@@ -979,7 +932,7 @@ impl ResourceLoader {
 
     /// Fetch a URL.
     pub async fn fetch(&self, request: Request) -> Result<Response, NetError> {
-        self.fetch_limited(request, None).await
+        self.fetch_limited(request, None, None).await
     }
 
     /// Whether the request filter lets `request` through now: for a caller that would answer it from a store of
@@ -995,10 +948,22 @@ impl ResourceLoader {
     /// (after decoding) with [`rustkit_http::HttpError::BodyTooLarge`]: for a caller
     /// that must not hold an unbounded body (media, whose server may ignore `Range`).
     pub async fn fetch_capped(&self, request: Request, max_body: usize) -> Result<Response, NetError> {
-        self.fetch_limited(request, Some(max_body)).await
+        self.fetch_limited(request, Some(max_body), None).await
     }
 
-    async fn fetch_limited(&self, request: Request, max_body: Option<usize>) -> Result<Response, NetError> {
+    /// [`fetch`](Self::fetch), offering the body to `sink` as it arrives: a download, or a navigation
+    /// that may turn out to be one. A body the sink took is not in the response, and one answered from
+    /// the cache is not offered.
+    pub async fn fetch_to_sink(&self, request: Request, sink: Arc<dyn rustkit_http::BodySink>) -> Result<Response, NetError> {
+        self.fetch_limited(request, None, Some(sink)).await
+    }
+
+    async fn fetch_limited(
+        &self,
+        request: Request,
+        max_body: Option<usize>,
+        sink: Option<Arc<dyn rustkit_http::BodySink>>,
+    ) -> Result<Response, NetError> {
         // A subresource (anything with a document referrer that is not itself
         // the navigation) may not reach private addresses on behalf of a
         // public page, on any redirect hop. Navigations and referrer-less
@@ -1014,7 +979,10 @@ impl ResourceLoader {
         };
         let cookies = sends_cookies(&request);
         if matches!(policy, rustkit_http::AddressPolicy::Any) && cookies && max_body.is_none() {
-            return self.fetch_with(request, &self.client, true).await;
+            return match sink {
+                None => self.fetch_with(request, &self.client, true).await,
+                Some(sink) => self.fetch_with(request, &self.client.clone().with_body_sink(sink), true).await,
+            };
         }
         // The shared cache is keyed by URL alone and would answer a private
         // URL without connecting.
@@ -1025,6 +993,9 @@ impl ResourceLoader {
         }
         if let Some(max) = max_body {
             client = client.with_max_body(max);
+        }
+        if let Some(sink) = sink {
+            client = client.with_body_sink(sink);
         }
         self.fetch_with(request, &client, use_cache).await
     }
@@ -1416,7 +1387,9 @@ impl ResourceLoader {
         // URL would answer a request for the whole resource (`Ineligible::Ranged`
         // keeps every ranged request out; this also covers a server that sends 206
         // unasked).
-        if let Some(key) = cache_key {
+        // Nor a body a sink took: it is not here to keep.
+        let taken = http_response.body.is_empty() && http_response.encoded_body_size > 0;
+        if let Some(key) = cache_key.filter(|_| !taken) {
             // One whose redirects left the first URL's site is not kept: what the last site answered can depend on
             // who asked, which the key does not say.
             let one_site = http_response

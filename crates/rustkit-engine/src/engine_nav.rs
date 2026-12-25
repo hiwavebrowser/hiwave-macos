@@ -7,6 +7,18 @@ impl Engine {
     /// this document, and a `javascript:` URL runs its script.
     pub(crate) fn follow_link_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<String> {
         if let Some(url) = self.link_at_point(id, viewport_x, viewport_y) {
+            // A link with `download` saves its URL, if it is one the attribute counts for.
+            if let Some(name) = self.download_name_at_point(id, viewport_x, viewport_y) {
+                let view = self.views.get(&id);
+                let from = view.and_then(|v| v.url.clone()).or_else(|| Url::parse("about:blank").ok());
+                let saves = from.zip(Url::parse(&url).ok()).is_some_and(|(from, to)| rustkit_bindings::downloads_by_attribute(&from, &to));
+                if saves {
+                    if let Some(bindings) = view.and_then(|v| v.live_bindings()) {
+                        bindings.request_download(&url, &name);
+                    }
+                    return None;
+                }
+            }
             // A link aimed at another target opens a tab (WINDOW-OPEN): it spends the
             // click's user activation and is queued for `take_open_requests`. A `_blank`
             // link gives no opener unless `rel=opener`; a named target does, unless
@@ -657,6 +669,16 @@ impl Engine {
                     i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
                 })
             });
+        // A page can lose the initiator held for it (by starting a second navigation), so none held does
+        // not mean the person asked: the embedder says so.
+        let asked_by = self.views.get(&id).and_then(|view| view.asked_by.borrow_mut().take());
+        let asked_by = asked_by.filter(|(asked, _)| *asked == url && initiator.is_none()).map(|(_, by)| by);
+        let by_user = match (&initiator, asked_by) {
+            (Some(i), _) => i.user,
+            (None, Some(AskedBy::User)) => true,
+            (None, Some(AskedBy::Link { by_user })) => by_user,
+            (None, None) => false,
+        };
         let mut request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
@@ -691,9 +713,26 @@ impl Engine {
             .begin_request(&url, method, ResourceType::Document, Some("navigation"))
             .map(|g| g.dropped_as(FailureStage::Cancelled, "navigation superseded"));
         let doc_fetch = wgate::bucket(wgate::HoldBucket::DocFetch);
-        let Some(fetched) = watch.unless_cancelled(self.loader.fetch(request)).await else {
+        let asked = url.clone();
+        let has_player = self.media_backend.is_some();
+        let plays = move |content_type: &str| has_player && !media::can_play_type(content_type).is_empty();
+        let fetch = download::fetch_document(Arc::clone(&self.loader), request, Arc::new(plays));
+        let Some(fetched) = watch.unless_cancelled(fetch).await else {
             debug!(?id, %url, "Navigation cancelled during the document fetch");
             return Ok(());
+        };
+        let fetched = match fetched {
+            download::Fetched::Response(response) => *response,
+            // A file is saved and the page stays, as for a 204.
+            download::Fetched::File(job) => {
+                if let Some(guard) = guard {
+                    guard.dropped_as(FailureStage::Cancelled, "saved as a file");
+                }
+                if !self.nav_superseded(id, generation) {
+                    self.save_navigation(id, asked, job, asked_by);
+                }
+                return Ok(());
+            }
         };
         let response = match fetched {
             Ok(response) => response,
@@ -798,14 +837,28 @@ impl Engine {
             }
         }
         let shown = shown.unwrap_or(DocumentType::File);
-        // A file is no document: the page on screen stays, as for a 204.
+        // A file not told from its headers alone, or not streamed: from the cache, or decoded
+        // (`Content-Encoding`). It is saved and the page on screen stays, as for a 204.
         if shown == DocumentType::File && status.is_success() {
-            info!(?id, url = %url_for_log(&url), "Navigation answered with a file; the page stays");
-            if let Some(received) = received {
-                received.read(0);
-            }
-            if let Some(view) = self.views.get_mut(&id) {
-                let _ = view.navigation.fail_navigation("a file, not a page".into());
+            let body = match (body, response) {
+                (Some(body), _) => body,
+                (None, Some(response)) => {
+                    let Some(body) = watch.unless_cancelled(response.bytes()).await else {
+                        debug!(?id, %url, "Navigation cancelled while its file was read");
+                        return Ok(());
+                    };
+                    let body = body?;
+                    if let Some(received) = received {
+                        received.read(body.len());
+                    }
+                    body
+                }
+                (None, None) => Default::default(),
+            };
+            if !self.nav_superseded(id, generation) {
+                let source = rustkit_net::DownloadSource::Bytes(body);
+                let job = rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source };
+                self.save_navigation(id, asked, job, asked_by);
             }
             return Ok(());
         }
@@ -1034,6 +1087,10 @@ impl Engine {
             bindings
                 .set_document(document.clone())
                 .map_err(|e| EngineError::JsError(e.to_string()))?;
+            // A film or a song they asked for plays, with its sound.
+            if by_user && shown == DocumentType::Media {
+                bindings.notify_user_activation();
+            }
 
             bindings
                 .set_location(&url)

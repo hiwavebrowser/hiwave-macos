@@ -46,6 +46,8 @@ mod webview;
 mod window_stall;
 
 #[cfg(target_os = "macos")]
+mod downloads;
+#[cfg(target_os = "macos")]
 mod page_dialog;
 #[cfg(target_os = "macos")]
 mod webview_rustkit;
@@ -247,6 +249,11 @@ enum UserEvent {
     SelectTab(tab_shortcuts::TabShortcut),
     SyncWorkspaces,
     SyncDownloads,
+    /// A page's file to save (`downloads.rs`), and what became of one.
+    #[cfg(target_os = "macos")]
+    SaveFile(rustkit_engine::PageDownload, Option<u64>),
+    #[cfg(target_os = "macos")]
+    Download { event: rustkit_engine::download::DownloadEvent, tab: Option<hiwave_core::types::TabId>, by_user: bool },
     SyncShieldStats,
     FindInPage {
         query: String,
@@ -1208,6 +1215,10 @@ fn pump_rustkit_panel(
         info!("RustKit panel IPC {}", panel_ipc_log_line(name, &body));
         handle(&body);
     }
+    // Settings saves its analytics export with `<a download>`.
+    for file in view.take_downloads() {
+        let _ = click_proxy.send_event(UserEvent::SaveFile(file, None));
+    }
     // A link or `location` in a panel would replace its own document.
     if let Some((url, _)) = view.take_script_navigation() {
         warn!(panel = name, url = %url_for_log(&url), "RustKit panel navigation not followed");
@@ -1729,6 +1740,10 @@ fn handle_chrome_ipc(
             IpcMessage::ShowDownloadInFolder { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Show download response: {}", ipc_log_shape(body, &response));
+            }
+            IpcMessage::CancelDownload { .. } => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Cancel download response: {}", ipc_log_shape(body, &response));
             }
             IpcMessage::GetSidebarWidth => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -2309,6 +2324,9 @@ fn on_navigate_tab(
         info!(url = %crate::page_url_for_log(&url), "New tab not shown: it loads when selected");
         return None;
     }
+    // The person's: a page opens a tab only on a click ([`rustkit_engine::Engine::take_open_requests`]),
+    // and a link from another app is theirs too.
+    content.load_asked_by(&url, rustkit_engine::AskedBy::User);
     Some(on_navigate(views, url, initiator, state, content, chrome))
 }
 
@@ -2835,6 +2853,9 @@ mod page_visibility_tests {
 mod idle_page_tests;
 
 #[cfg(all(test, target_os = "macos"))]
+mod downloads_tests;
+
+#[cfg(all(test, target_os = "macos"))]
 mod clear_cookies_tests;
 
 #[cfg(all(test, target_os = "macos"))]
@@ -3073,13 +3094,18 @@ fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core:
     if !allowed {
         return None;
     }
-    match ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }) {
+    let before = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
+    let tab = match ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }) {
         ipc::IpcResponse::Success { data } => data["tab_id"]
             .as_str()
             .and_then(|id| id.parse().ok())
             .map(hiwave_core::types::TabId),
         _ => None,
+    }?;
+    if let (Some(before), Ok(mut s)) = (before, state.lock()) {
+        s.opened_from.insert(tab, before);
     }
+    Some(tab)
 }
 
 /// OPEN-URL: a link from another app as a new, active tab, the way `open_page_tab` opens a page's
@@ -3192,6 +3218,10 @@ fn navigate_content(
         // the browser's UI the bar alone shows where to, meanwhile.
         if claimed {
             set_active_tab_url(state, &full_url);
+        }
+        #[cfg(target_os = "macos")]
+        if initiator == NavInitiator::Browser {
+            content.load_asked_by(&full_url, rustkit_engine::AskedBy::User);
         }
         let loaded = content.load_url(&full_url);
         match &loaded {
@@ -4780,6 +4810,9 @@ fn main() {
                         // input above started; then sleep until the next timer.
                         let sleep = view.process_events();
                         live_wake.set(sleep.map(|d| std::time::Instant::now() + d));
+                        for file in view.take_downloads() {
+                            let _ = click_proxy.send_event(UserEvent::SaveFile(file, view.page_tab()));
+                        }
                         // A navigation the page started itself: `location.href
                         // = url`, a script's `link.click()` or `form.submit()`,
                         // a submit from a timer. Until 2026-10-06 these were
@@ -5159,6 +5192,16 @@ fn main() {
                         sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::SyncDownloads => {
+                        sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
+                    }
+                    #[cfg(target_os = "macos")]
+                    UserEvent::SaveFile(file, tab) => downloads::save(file, tab, &state_for_events, &click_proxy),
+                    #[cfg(target_os = "macos")]
+                    UserEvent::Download { event, tab, by_user } => {
+                        if let Some(url) = downloads::note(&state_for_events, event, tab) {
+                            content_for_events.load_asked_by(&url, rustkit_engine::AskedBy::Link { by_user });
+                            on_navigate(&tab_views, url, NavInitiator::Page, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        }
                         sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::SyncShelf(scope) => {
@@ -7026,6 +7069,9 @@ fn main() {
             // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::LoopDestroyed => {
                 rustkit_engine::flush_frame_log_on_exit();
+                // A file half arrived is not left behind.
+                #[cfg(target_os = "macos")]
+                rustkit_engine::download::stop_all();
                 #[cfg(target_os = "macos")]
                 webview_rustkit::close_profile_on_exit();
             }

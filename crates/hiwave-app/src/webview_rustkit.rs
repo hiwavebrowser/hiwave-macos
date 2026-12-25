@@ -161,6 +161,8 @@ pub struct RustKitView {
     /// The tabs the page asked to open, harvested on the content-thread path with the
     /// navigation id they came from, until taken (WINDOW-OPEN).
     open_requests: RefCell<Vec<(rustkit_engine::OpenRequest, u64)>>,
+    /// The files the page asked to save, until taken.
+    downloads: RefCell<Vec<rustkit_engine::PageDownload>>,
     /// The initiator of the navigation `script_nav` holds, until it is taken.
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
@@ -1026,6 +1028,7 @@ impl RustKitView {
             script_nav: RefCell::new(None),
             script_nav_initiator: RefCell::new(String::new()),
             open_requests: RefCell::new(Vec::new()),
+            downloads: RefCell::default(),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
             clear_at: Cell::new(None),
@@ -1150,6 +1153,7 @@ impl RustKitView {
                 PageEvent::InternalRead { payload, nav_id } => {
                     self.internal_reads.borrow_mut().push((*nav_id, payload.clone()));
                 }
+                PageEvent::Download(file) => self.downloads.borrow_mut().push(file.clone()),
                 _ => self.pointer_event(event),
             }
         }
@@ -1269,7 +1273,7 @@ impl RustKitView {
             history.shown.expect(self.accepted_nav.get(), entry, url.clone());
         } else {
             // Flag off nothing reads the page's reports.
-            history.shown.apply(entry, url.clone());
+            history.shown.apply_unseen(entry, url.clone());
         }
         self.chrome_updates.borrow_mut().history = true;
     }
@@ -1277,6 +1281,20 @@ impl RustKitView {
     /// Whether this view was sent to any URL yet.
     pub fn has_navigated(&self) -> bool {
         self.navigated.get()
+    }
+
+    /// A load answered with a file to save is no page: Reload, Back and Forward would ask for the file again.
+    /// With a page on screen the content thread has already said so (`PageEvent::Url`).
+    fn undo_load(&self, file: &rustkit_engine::PageDownload) {
+        let Some(asked) = file.navigation() else { return };
+        let is_last = self.current_url.borrow().as_deref().is_some_and(|url| Url::parse(url).is_ok_and(|url| url == *asked));
+        if !is_last {
+            return;
+        }
+        let mut history = self.history.borrow_mut();
+        history.shown.undo_unseen();
+        self.current_url.replace(history.shown.current().filter(|_| !file.leaves_no_page()).map(Url::to_string));
+        self.chrome_updates.borrow_mut().history = true;
     }
 
     /// Reload the current page.
@@ -1307,6 +1325,13 @@ impl RustKitView {
             self.wheel_mark.set(Some(rustkit_engine::InputMark { at: event.at, seq: event.seq, kind }));
         } else {
             self.submit(PageCmd::NoteInput { at: event.at, seq: event.seq, kind });
+        }
+    }
+
+    /// Who asked for `url`, queued ahead of its load as [`Self::set_storage_tab`] is.
+    pub fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        if let Ok(url) = Url::parse(url) {
+            self.submit_queued(PageCmd::LoadAskedBy { url, by });
         }
     }
 
@@ -1628,6 +1653,18 @@ impl RustKitView {
     /// WINDOW-OPEN: forget a POST this view armed for `url`: its new tab loads in another view.
     pub fn disarm_open_post(&self, url: &str) {
         self.submit(PageCmd::DisarmOpenPost { url: url.to_string() });
+    }
+
+    /// The files the page asked to save since the last call, oldest first.
+    pub fn take_downloads(&self) -> Vec<rustkit_engine::PageDownload> {
+        if self.content.is_some() {
+            self.harvest();
+        }
+        let files = self.downloads.take();
+        for file in &files {
+            self.undo_load(file);
+        }
+        files
     }
 
     pub fn take_open_requests(&self) -> Vec<rustkit_engine::OpenRequest> {
@@ -2544,6 +2581,7 @@ impl RustKitView {
                         .borrow_mut()
                         .push((rustkit_engine::OpenRequest { url, opener, initiator, post }, nav_id));
                 }
+                PageEvent::Download(file) => self.downloads.borrow_mut().push(file),
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
                 PageEvent::Ipc { payload, .. } => self.ipc_inbox.borrow_mut().push(payload),
@@ -2911,7 +2949,9 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::Ipc { nav_id, .. }
         | PageEvent::InternalRead { nav_id, .. } => *nav_id,
         PageEvent::Commit(commit) => commit.nav_generation,
-        PageEvent::Focused(_)
+        // Asked for before the page was left: the person still wants the file.
+        PageEvent::Download(_)
+        | PageEvent::Focused(_)
         | PageEvent::TextFocused(_)
         | PageEvent::KeyEquivalentDone { .. }
         | PageEvent::TextInput(_)
