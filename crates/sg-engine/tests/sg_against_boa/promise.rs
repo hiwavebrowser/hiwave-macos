@@ -1,5 +1,9 @@
 //! `Promise`: its lists, and what must stop while it is not built.
 use super::*;
+use sg_builtins::{announce, end_of_turn, late_handlers};
+use sg_vm::{intrinsic, model::Model, Attrs, Halt, Local, Scope, Vm};
+use std::cell::RefCell;
+use std::sync::{atomic::AtomicU64, Arc};
 
 /// `say` prints a value when a handler gets it. `ticks` starts a chain beside it, so that every line has its turn.
 const TICKS: &str = "function ticks(n) { var p = Promise.resolve(); for (let i = 1; i <= n; i++) p = p.then(() => { print('-- turn ' + i); }); } \
@@ -181,4 +185,237 @@ fn random_trees_run_as_in_chrome() {
 #[test]
 fn random_trees_run_as_in_chrome_with_a_heap_that_moves() {
     as_chrome("PROMISE_TREES_MOVED", trees(1000, 1010, 5));
+}
+
+// ---- what the host and the interpreter use ----
+
+fn realm(stress: u32) -> Vm<Model> {
+    let mut vm = Vm::new(Model::new(1 << 17, stress)).expect("room");
+    assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+    vm.set_native_stack(1 << 20);
+    vm
+}
+
+fn run(vm: &Vm<Model>, source: &str) -> Result<(), Halt> {
+    let main = sg_bytecode::compile(source, 1 << 20).unwrap_or_else(|e| panic!("{e:?}: {source}"));
+    vm.run(vm.load(&main).expect("verifies")).map(|_| ())
+}
+
+fn text(cx: &Scope<'_, Model>, value: Local) -> String {
+    String::from_utf16_lossy(&cx.to_units(value).expect("a text"))
+}
+
+/// An endless row of jobs is stopped, and does not go on at the next turn. What is queued then runs.
+#[test]
+fn the_interrupt_drops_the_jobs_that_wait() {
+    on_script_thread(|| {
+        let mut vm = realm(0);
+        run(&vm, "var n = 0, on = true; (function more() { n++; if (on) Promise.resolve().then(more); })(); Promise.resolve().then(() => Promise.resolve()).then(more => 0);").unwrap();
+        let word = Arc::new(AtomicU64::new(7));
+        vm.set_interrupt(word.clone(), 7);
+        assert_eq!(vm.run_jobs(), Err(Halt::Interrupted));
+        vm.set_interrupt(word, 8);
+        assert_eq!(vm.run_jobs(), Ok(()), "a queue without jobs");
+        run(&vm, "print(n > 100); n = 0; on = false; Promise.resolve('next').then(print);").unwrap();
+        assert_eq!(vm.run_jobs(), Ok(()));
+        run(&vm, "print(n);").unwrap();
+        assert_eq!(vm.output(), ["true", "next", "0"]);
+        // Jobs that call nothing come to the interrupt word as well.
+        run(&vm, "for (var i = 0; i < 10000; i++) Promise.resolve(1).then();").unwrap();
+        vm.set_interrupt(Arc::new(AtomicU64::new(9)), 9);
+        assert_eq!(vm.run_jobs(), Err(Halt::Interrupted));
+    });
+}
+
+/// The functions of an odd constructor may throw in a job. No promise takes that: the host does, and the rest goes on.
+#[test]
+fn what_a_job_throws_is_the_hosts() {
+    on_script_thread(|| {
+        let vm = realm(1);
+        let source = "function C(e) { e(() => { throw 'thrown'; }, () => {}); } var p = Promise.resolve(1); p.constructor = { [Symbol.species]: C }; \
+                      p.then(); Promise.resolve('after').then(print); p.then();";
+        run(&vm, source).unwrap();
+        for _ in 0..2 {
+            assert_eq!(vm.run_jobs(), Err(Halt::Throw));
+            let cx = vm.scope();
+            assert_eq!(text(&cx, cx.caught().unwrap()), "thrown");
+        }
+        assert_eq!(vm.run_jobs(), Ok(()));
+        assert_eq!(vm.output(), ["after"]);
+    });
+}
+
+/// Runs `source` and its jobs, then `before` where another task would run, then the task that announces, in which
+/// `during` runs for each, then `after`: what was announced, and what got a handler late.
+fn reported(source: &str, before: &str, during: &str, after: &str) -> (Vec<String>, Vec<String>) {
+    let (mut told, mut late) = (Vec::new(), Vec::new());
+    let vm = realm(1);
+    run(&vm, source).unwrap();
+    vm.run_jobs().unwrap();
+    let announces = end_of_turn(&vm).unwrap();
+    run(&vm, before).unwrap();
+    vm.run_jobs().unwrap();
+    if announces {
+        let during = vm.load(&sg_bytecode::compile(during, 1 << 20).expect("compiles")).expect("verifies");
+        announce(&vm, |cx, _, reason| {
+            told.push(text(cx, reason));
+            cx.vm().run(during).map(|_| ())
+        })
+        .unwrap();
+    }
+    run(&vm, after).unwrap();
+    late_handlers(&vm, |cx, _, reason| Ok(late.push(text(cx, reason)))).unwrap();
+    assert_eq!(late_handlers(&vm, |_, _, _| panic!("each once")), Ok(()));
+    (told, late)
+}
+
+/// The cases as Chrome's `unhandledrejection` and `rejectionhandled` had them.
+#[test]
+fn a_rejection_nobody_handles_is_announced_once() {
+    on_script_thread(|| {
+        let catch = "p.catch(() => 0);";
+        for (source, before, during, after, told, late) in [
+            ("Promise.reject('a'); var b = Promise.reject('b'); Promise.reject('c'); b.catch(() => 0); Promise.reject('d');", "", "", "", "a c d", ""),
+            ("var p = Promise.reject(1); Promise.resolve().then(() => 0).then(() => 0).then(() => { p.catch(() => 0); });", "", "", "", "", ""),
+            ("var p = Promise.reject(1);", catch, "", "", "", ""),
+            ("var p = Promise.reject(1);", "", catch, "", "1", ""),
+            ("var p = Promise.reject(1);", "", "", catch, "1", "1"),
+            ("var p = Promise.reject(1);", "", "", "p.catch(() => 0); p.catch(() => 0); p.then();", "1", "1"),
+            ("var p = Promise.reject(1); p.then(() => 0); p.then(() => 0).then(() => 0);", "", "", "", "1 1", ""),
+            ("new Promise((f, r) => { f(1); r(2); throw 3; }); new Promise((f, r) => { r(1); r(2); throw 3; });", "", "", "", "1", ""),
+            ("new Promise((f) => f(Promise.reject(1))); Promise.reject(2).finally(() => 0);", "", "", "", "2 1", ""),
+            ("new Promise((f) => f({ then() { throw 1; } })); Promise.resolve().then(() => { throw 2; });", "", "", "", "1 2", ""),
+            ("class P extends Promise {} P.reject(1); P.reject(2).catch(() => 0);", "", "", "", "1", ""),
+            // One rejected by a listener belongs to the turn that is running then.
+            ("Promise.reject(1); Promise.reject(2);", "", "Promise.reject('later');", "", "1 2", ""),
+            ("for (var i = 0; i < 500; i++) { Promise.reject(i).catch(() => 0); if (i % 100 === 7) Promise.reject(i); }", "", "", "", "7 107 207 307 407", ""),
+        ] {
+            let got = reported(source, before, during, after);
+            assert_eq!((got.0.join(" ").as_str(), got.1.join(" ").as_str()), (told, late), "{source}{before}{during}{after}");
+        }
+    });
+}
+
+#[test]
+fn turns_are_announced_one_by_one() {
+    on_script_thread(|| {
+        let vm = realm(1);
+        for source in
+            ["Promise.reject(1); Promise.reject(2);", "Promise.reject(3);", "Promise.reject(4).catch(() => 0);"]
+        {
+            run(&vm, source).unwrap();
+            vm.run_jobs().unwrap();
+            assert_eq!(end_of_turn(&vm), Ok(!source.contains("catch")));
+        }
+        let told = RefCell::new(Vec::new());
+        let tell = |fails: bool| {
+            announce(&vm, |cx, _, reason| {
+                told.borrow_mut().push(text(cx, reason));
+                if fails {
+                    Err(Halt::Interrupted)
+                } else {
+                    Ok(())
+                }
+            })
+        };
+        // A report that is stopped leaves the others of its turn.
+        assert_eq!(tell(true), Err(Halt::Interrupted));
+        assert_eq!((tell(false), told.borrow().join(" ")), (Ok(()), "1 2".to_owned()));
+        assert_eq!((tell(false), told.borrow().join(" ")), (Ok(()), "1 2 3".to_owned()));
+        assert_eq!((tell(false), told.borrow().join(" ")), (Ok(()), "1 2 3".to_owned()));
+    });
+}
+
+/// `wait(value, f)` is `await value` in a function that goes on as `f(value, whether it was thrown)`.
+fn realm_that_waits(stress: u32) -> Vm<Model> {
+    let vm = realm(stress);
+    vm.set_resume(|cx, suspended, value, throws| {
+        cx.call(suspended, cx.undefined(), &[value, cx.boolean(throws)]).map(|_| ())
+    });
+    {
+        let cx = vm.scope();
+        let promises = [
+            cx.function("wait", 2, |cx, args| {
+                (cx.vm().promises().wait)(cx, args.get(0), args.get(1)).map(|()| cx.undefined())
+            }),
+            cx.function("make", 0, |cx, _| (cx.vm().promises().make)(cx)),
+            cx.function("resolve", 2, |cx, args| {
+                (cx.vm().promises().resolve)(cx, args.get(0), args.get(1)).map(|()| cx.undefined())
+            }),
+            cx.function("reject", 2, |cx, args| {
+                (cx.vm().promises().reject)(cx, args.get(0), args.get(1)).map(|()| cx.undefined())
+            }),
+        ];
+        for (name, function) in ["wait", "make", "resolve", "reject"].into_iter().zip(promises) {
+            cx.define(cx.at(intrinsic::GLOBAL), cx.key(name).unwrap(), function.unwrap(), Attrs::HIDDEN).unwrap();
+        }
+    }
+    vm
+}
+
+/// The turns are those of the same programs with `await` in Chrome.
+#[test]
+fn a_suspended_function_goes_on_when_await_does_in_chrome() {
+    on_script_thread(|| {
+        for (source, turn, end) in [
+            ("wait(1, on);", 0, "1 false"),
+            ("wait(Promise.resolve(1), on);", 0, "1 false"),
+            ("wait(Promise.reject(1), on);", 0, "1 true"),
+            ("wait({ then(f) { f(1); } }, on);", 1, "1 false"),
+            ("class P extends Promise {} wait(P.resolve(1), on);", 2, "1 false"),
+            ("var p = Promise.resolve(1); p.constructor = Promise; wait(p, on);", 0, "1 false"),
+            ("var p = Promise.resolve(1); p.constructor = Object; wait(p, on);", 2, "1 false"),
+            ("var p = Promise.resolve(1); p.then = () => print('called'); wait(p, on);", 0, "1 false"),
+            ("Promise.prototype.then = () => print('called'); wait(Promise.resolve(1), on);", 0, "1 false"),
+            ("Promise.resolve = () => print('called'); wait(1, on);", 0, "1 false"),
+            ("var p = make(); p.then(on); resolve(p, 1);", 0, "1 undefined"),
+            ("var p = make(); p.then(on); resolve(p, Promise.resolve(1));", 2, "1 undefined"),
+            ("var p = make(); p.catch(on); reject(p, 1);", 0, "1 undefined"),
+        ] {
+            let vm = realm_that_waits(1);
+            let start = "var turn = 0, none = Promise.resolve(), then = none.then, on = (v, thrown) => print(turn + ': ' + v + ' ' + thrown); ";
+            let ticks = " (function tick() { then.call(none, () => { if (++turn < 6) tick(); }); })();";
+            run(&vm, &format!("{start}{source}{ticks}")).unwrap();
+            vm.run_jobs().unwrap();
+            assert_eq!(vm.output(), [format!("{turn}: {end}")], "{source}");
+        }
+        // A `constructor` that throws: so does the `await`, at once.
+        let vm = realm_that_waits(1);
+        run(&vm, "var p = Promise.resolve(1); Object.defineProperty(p, 'constructor', { get() { throw 'read'; } }); try { wait(p, print); } catch (e) { print(e); }").unwrap();
+        assert_eq!((vm.run_jobs(), vm.output()), (Ok(()), vec!["read".to_owned()]));
+    });
+}
+
+/// Without the library, or without a way to go on, the program stops: it is not told of an error it could catch.
+#[test]
+fn a_realm_without_promises_stops_the_program() {
+    on_script_thread(|| {
+        let bare = Vm::new(Model::new(1 << 14, 0)).expect("room");
+        assert_eq!(bare.run_jobs(), Ok(()));
+        let cx = bare.scope();
+        assert!(matches!((bare.promises().make)(&cx), Err(Halt::Unsupported(_))));
+        assert!(matches!((bare.promises().wait)(&cx, cx.int(1), cx.int(2)), Err(Halt::Unsupported(_))));
+        drop(cx);
+        let vm = realm(0);
+        let cx = vm.scope();
+        (vm.promises().wait)(&cx, cx.int(1), cx.int(2)).unwrap();
+        drop(cx);
+        assert!(matches!(vm.run_jobs(), Err(Halt::Unsupported("await"))));
+    });
+}
+
+/// A job may ask for the jobs to be run: the outer run goes on with them, in their order.
+#[test]
+fn jobs_do_not_run_inside_a_job() {
+    on_script_thread(|| {
+        let vm = realm(1);
+        {
+            let cx = vm.scope();
+            let drain = cx.function("drain", 0, |cx, _| cx.vm().run_jobs().map(|()| cx.undefined())).unwrap();
+            cx.define(cx.at(intrinsic::GLOBAL), cx.key("drain").unwrap(), drain, Attrs::HIDDEN).unwrap();
+        }
+        run(&vm, "Promise.resolve(1).then(() => { Promise.resolve(3).then(print); drain(); print(1); }); Promise.resolve(2).then(print);").unwrap();
+        vm.run_jobs().unwrap();
+        assert_eq!(vm.output(), ["1", "2", "3"]);
+    });
 }

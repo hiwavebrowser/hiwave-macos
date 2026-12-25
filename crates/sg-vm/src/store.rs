@@ -272,6 +272,8 @@ classes! {
     IteratorHelper,
     /// What `Iterator.from` puts around an iterator from elsewhere: slot 0 is that, and 1 its `next`.
     WrappedIterator,
+    /// Three slots, which `promise/state.rs` in sg-builtins describes.
+    Promise,
 }
 
 impl Class {
@@ -339,6 +341,7 @@ names! {
     INDEX = "index",
     INPUT = "input",
     JOIN = "join",
+    THEN = "then",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
