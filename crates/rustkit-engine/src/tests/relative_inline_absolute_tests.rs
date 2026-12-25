@@ -8,9 +8,9 @@
 use super::*;
 use rustkit_layout::layout_memo::{set_memo_min_subtree, set_memo_mode, MemoMode};
 
-/// Not as in Chrome: the space in a dropped or empty inline is lost, and on a line with only a
-/// `<br>` the inline's rect stands at the top of the line, not half a leading below it.
-const GAPS: &[&str] = &["space-inside", "height-with-a-break"];
+/// Not as in Chrome: on a line with only a `<br>` the inline's rect stands at the top of the line,
+/// not half a leading below it.
+const GAPS: &[&str] = &["height-with-a-break"];
 
 fn check(which: impl Fn(&str) -> bool) {
     let data: serde_json::Value =
