@@ -592,7 +592,12 @@ fn method_of<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, symbol
         format!("'{value}' returned for property 'Symbol(Symbol.{symbol})' of object '{holder}' is not a function")
     } else {
         match cx.kind(method) {
-            Kind::String => format!("string \"{}\" is not a function", described(cx, method)?),
+            Kind::String => {
+                // V8 writes a long one's start only.
+                let len = length(cx, method);
+                let (start, rest) = (cut(cx, method, 0, len.min(100))?, if len > 100 { "<...>" } else { "" });
+                format!("string \"{}{rest}\" is not a function", described(cx, start)?)
+            }
             Kind::Int32 | Kind::Double | Kind::Bool => format!("{} {} is not a function", cx.type_of(method), described(cx, method)?),
             _ => format!("{} is not a function", cx.type_of(method)),
         }

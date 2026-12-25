@@ -102,8 +102,8 @@ pub(super) fn lend<S: Store, R>(cx: &Scope<'_, S>, string: Local, f: impl FnOnce
     cx.store().with_string(cx.peek(string), |units| f(Lent::Two(units)))
 }
 
-/// A new string of `len` units, `wide` if one may be above 255. `write` puts exactly that many, and allocates nothing
-/// in the store. Too long is V8's `RangeError`, before any memory is asked for.
+/// A new string of `len` units, `wide` if one may be above 255. `write` puts exactly that many; what it puts is not in
+/// the store yet, so it may use the store between two texts that are lent. Too long is V8's `RangeError`, before any memory is asked for.
 pub(super) fn fill<'s, S: Store>(cx: &'s Scope<'_, S>, len: usize, _wide: bool, write: impl FnOnce(&mut Filler) -> Result<(), Halt>) -> Out<'s> {
     if len > MAX_LENGTH {
         return Err(too_long(cx));
