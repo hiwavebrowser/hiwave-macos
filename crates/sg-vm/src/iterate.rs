@@ -157,11 +157,12 @@ impl<S: Store> Vm<S> {
         if !keys.get().is_object() {
             return Err(Halt::Unsupported("an object rest without its list of keys"));
         }
-        let mut excluded = Vec::new();
+        // A set: every key of the source is asked for in it.
+        let mut excluded = std::collections::HashSet::new();
         for i in 0..self.store.length(keys.get()) {
             let each = cx.child();
             let key = self.store.own(keys.get(), Key::Index(i)).map_or(S::V::undefined(), |p| p.value);
-            excluded.push(self.to_key(each.cell(each.root(key)?)?)?);
+            excluded.insert(self.to_key(each.cell(each.root(key)?)?)?);
         }
         let object = cx.object()?;
         self.copy_properties_but(cx.cell(object)?, source, &excluded)?;
@@ -171,10 +172,10 @@ impl<S: Store> Vm<S> {
     /// `...source` in an object literal (`CopyDataProperties`).
     #[inline(never)]
     pub(crate) fn copy_properties(&self, object: &Cell<S::V>, source: &Cell<S::V>) -> R<()> {
-        self.copy_properties_but(object, source, &[])
+        self.copy_properties_but(object, source, &std::collections::HashSet::new())
     }
 
-    fn copy_properties_but(&self, object: &Cell<S::V>, source: &Cell<S::V>, excluded: &[Key]) -> R<()> {
+    fn copy_properties_but(&self, object: &Cell<S::V>, source: &Cell<S::V>, excluded: &std::collections::HashSet<Key>) -> R<()> {
         if source.get().is_nullish() {
             return Ok(());
         }

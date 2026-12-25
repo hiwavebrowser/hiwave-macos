@@ -311,7 +311,12 @@ impl<'a> Body<'a, '_> {
         // apart. Any other finds out at its first read, after that element's target is worked out.
         let first_computed = match o.bindings().first() {
             None => true,
-            Some(E::SingleName { name, .. } | E::AssignmentPropertyAccess { name, .. } | E::Pattern { name, .. }) => matches!(name, PropertyName::Computed(_)),
+            // A number as key may have been written `0` or `[0]`, which the parser gives as one, and only the second
+            // asks first. With a property as its target the two can be told apart: the target is worked out between.
+            Some(E::AssignmentPropertyAccess { name, .. }) if is_number(name) => {
+                return unsupported("a number as the first key of a pattern, with a property as its target");
+            }
+            Some(E::SingleName { name, .. } | E::AssignmentPropertyAccess { name, .. } | E::Pattern { name, .. }) => matches!(name, PropertyName::Computed(_)) && !is_number(name),
             Some(E::RestProperty { .. } | E::AssignmentRestPropertyAccess { .. }) => false,
         };
         if first_computed {
