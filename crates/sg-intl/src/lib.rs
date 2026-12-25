@@ -41,7 +41,7 @@ fn root() -> Option<Root> {
 const MARKS: usize = 256;
 
 /// Whether `text` is made of whole characters and has no longer run of combining marks than [`MARKS`].
-fn fits(text: &[u16], classes: CanonicalCombiningClassMapBorrowed) -> bool {
+fn fits(text: &[u16], classes: &CanonicalCombiningClassMapBorrowed) -> bool {
     let mut run = 0;
     char::decode_utf16(text.iter().copied()).all(|c| {
         let Ok(c) = c else { return false };
@@ -62,6 +62,6 @@ pub fn compare(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering> {
     ROOT.with(|root| {
         let root = root.as_ref()?;
         let classes = root.classes.as_borrowed();
-        (fits(a, classes) && fits(b, classes)).then(|| root.collator.as_borrowed().compare_utf16(a, b))
+        (fits(a, &classes) && fits(b, &classes)).then(|| root.collator.as_borrowed().compare_utf16(a, b))
     })
 }
