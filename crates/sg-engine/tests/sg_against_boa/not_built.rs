@@ -11,7 +11,6 @@ const NOT_BUILT: &[&str] = &[
     "print(Math.sumPrecise([1, 2]));",
     "print([1, [2]].flat().length);",
     "print(typeof [].flatMap);",
-    "print('keys' in [] && typeof [].keys);",
     "print(Object.fromEntries([['a', 1]]).a);",
     "print(Array.from('ab').length);",
     "print('sumPrecise' in Math && typeof Math.sumPrecise);",
@@ -33,11 +32,13 @@ const NOT_BUILT: &[&str] = &[
     "print(Error.stackTraceLimit);",
     "function f() { 'use strict'; return arguments; } var a = f(1); try { a.callee = 1; print('assigned'); } catch (e) { print('threw'); }",
     "var a = [1]; a.constructor = {}; a.constructor[Symbol.species] = function () { return {length: 0}; }; print(a.map(function (x) { return x; }).length);",
-    // An arguments object's `Symbol.iterator` is a function with the right name that cannot be called yet.
-    "(function () { arguments[Symbol.iterator](); print('called'); })();",
-    "(function () { print(arguments[Symbol.iterator] === Array.prototype.values); })();",
     // Sealing and freezing change every property, the ones that are not there yet too.
     "Object.freeze(Array.prototype); var a = []; a.flat = 1; print(a.flat);",
+    // `%IteratorPrototype%` has its helpers, a `constructor` and a tag in Chrome; none is built.
+    "print(typeof [].values().map);",
+    "var IP = Object.getPrototypeOf(Object.getPrototypeOf([].values())); print(typeof IP.constructor);",
+    "var IP = Object.getPrototypeOf(Object.getPrototypeOf([].values())); print(Object.prototype.toString.call(Object.create(IP)));",
+    "var IP = Object.getPrototypeOf(Object.getPrototypeOf([].values())); try { IP.constructor = 1; print('assigned'); } catch (e) { print(e.name); }",
 ];
 
 #[test]

@@ -23,6 +23,7 @@ pub(crate) fn write(f: &Function, out: &mut fmt::Formatter<'_>) -> fmt::Result {
     out.write_str(if f.flags.class { " class" } else { "" })?;
     out.write_str(if f.flags.derived { " derived" } else { "" })?;
     out.write_str(if f.flags.new_target { " newtarget" } else { "" })?;
+    out.write_str(if f.flags.rest { " rest" } else { "" })?;
     out.write_str(if f.flags.arguments { " arguments" } else { "" })?;
     out.write_str(if f.flags.mapped { " mapped\n" } else { "\n" })?;
     for (pc, op) in f.code.iter().enumerate() {
@@ -105,6 +106,7 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
                 "class" => f.flags.class = true,
                 "derived" => f.flags.derived = true,
                 "newtarget" => f.flags.new_target = true,
+                "rest" => f.flags.rest = true,
                 "arguments" => f.flags.arguments = true,
                 "mapped" => f.flags.mapped = true,
                 _ => return None,

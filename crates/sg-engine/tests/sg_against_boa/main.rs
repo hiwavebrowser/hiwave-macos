@@ -17,6 +17,7 @@ mod for_in;
 mod functions;
 mod generated;
 mod global;
+mod iteration;
 mod json;
 mod limits;
 mod map;
@@ -89,11 +90,6 @@ fn as_chrome(list: &str, programs: Vec<String>) {
     against_chrome(list, programs, |want, got| want == got);
 }
 
-/// As [`as_chrome`], with the heap never moving: for programs that allocate too much to collect at every allocation.
-fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
-    against_recorded_at(&[0], list, list, programs, |want, got| want == got);
-}
-
 /// Whether `got` is `want` but for the last digits of its numbers: the same words, and where two differ both are
 /// finite numbers of one sign (a zero and a negative zero are not) within a few units in the last place of each
 /// other. An infinity or a NaN agrees only with its own text.
@@ -138,11 +134,17 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
-    against_recorded_at(&[0, 1], list, file, programs, agree);
+    against_recorded_at(list, file, programs, agree, &[0, 1]);
 }
 
-/// As [`against_recorded`], at each of `stresses`.
-fn against_recorded_at(stresses: &'static [u32], list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
+/// As [`as_chrome`], with the heap moving never only: for a list whose programs are too long to run with a
+/// collection at every allocation (long strings). Such a list says less; keep it for what cannot be said shorter.
+fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
+    against_recorded_at(list, list, programs, |want, got| want == got, &[0]);
+}
+
+/// As [`against_recorded`], at each of `stresses`: 0 never moves the heap, 1 moves it at every allocation.
+fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32]) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         let json = serde_json::to_string(&programs).expect("json");
         std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
