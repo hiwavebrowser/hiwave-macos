@@ -1,4 +1,4 @@
-//! `Promise`: its lists, and what must stop while it is not built.
+//! `Promise`: its lists.
 use super::*;
 use sg_builtins::{announce, end_of_turn, late_handlers};
 use sg_vm::{intrinsic, model::Model, Attrs, Halt, Local, Scope, Vm};
@@ -145,19 +145,49 @@ fn trees(from: usize, to: usize, each: usize) -> Vec<String> {
     (from..to).step_by(each).map(|n| format!("{TREES}trees({n}, {}, false);\n", n + each)).collect()
 }
 
-/// What this part lacks must stop the program instead of answering. A program leaves the list when the part answers
-/// it, and goes into a recorded list.
-const MUST_STOP: &[&str] = &[
-    "Promise.all([1]).then((v) => print(v));",
-    "print(typeof Promise.allSettled);",
-    "if ('any' in Promise) print(Promise.any.length);",
-    "Promise.resolve().then(() => Promise.race([1])).catch(() => print('caught'));",
+/// When the handlers of the four that take many promises run.
+const PROMISE_MANY_ORDER: &[&str] = &[
+    "Promise.all([1, Promise.resolve(2), 3]).then(say('all')); Promise.all([]).then(say('all of nothing'));",
+    "Promise.allSettled([1, Promise.reject(2)]).then(say('allSettled')); Promise.allSettled([]).then(say('allSettled of nothing'));",
+    "Promise.any([Promise.reject(1), 2]).then(say('any')); Promise.any([]).catch((e) => print('any of nothing', q(e), q(e.errors))); Promise.any([Promise.reject(1), Promise.reject(2)]).catch((e) => print('any failed', q(e), q(e.errors)));",
+    "Promise.race([new Promise(() => {}), 2, 3]).then(say('race')); Promise.race([]).then(say('never'));",
+    "Promise.all([Promise.resolve(1).then(say('first')), Promise.reject(7)]).catch(say('all rejected'));",
 ];
 
-#[test]
-fn what_promise_lacks_stops_the_program() {
-    must_stop(MUST_STOP);
-}
+/// What the four read and call, in which order, and what they do with an iterator.
+const PROMISE_MANY: &[&str] = &[
+    "var C = function (e) { print('constructed'); e((v) => print('resolved', q(v)), (v) => print('rejected', q(v))); }; C.resolve = function (v) { print('resolve', q(v), this === C); return { then(a, b) { print('then', a.length, b.length, q(a.name)); a(v); a('again'); } }; }; Promise.all.call(C, [1, 2]); Promise.allSettled.call(C, [1, 2]); Promise.any.call(C, [1, 2]); Promise.race.call(C, [1, 2]);",
+    "var C = function (e) { e((v) => print('resolved', q(v)), (v) => print('rejected', q(v))); }; C.resolve = (v) => ({ then(a, b) { b(v); b('again'); } }); Promise.any.call(C, [1, 2]); Promise.all.call(C, [1, 2]); Promise.allSettled.call(C, [1, 2]);",
+    "var C = function (e) { e(() => {}, (v) => print('rejected', q(v))); }; Object.defineProperty(C, 'resolve', { get() { print('resolve read'); return (v) => Promise.resolve(v); } }); ['all', 'allSettled', 'any', 'race'].forEach((n) => { print(n); Promise[n].call(C, [1, 2, 3]); });",
+    "var it = (what) => ({ [Symbol.iterator]() { print('opened'); if (what === 'open') throw 'open'; return { get next() { print('next read'); var n = 0; return () => { print('next'); if (what === 'next') throw 'next'; if (what === 'primitive') return 5; return { get done() { print('done'); if (what === 'done') throw 'done'; return n++ > 0; }, get value() { print('value'); if (what === 'value') throw 'value'; return n; } }; }; }, return() { print('return'); return {}; } }; } }); ['none', 'open', 'next', 'primitive', 'done', 'value'].forEach((w) => { ['all', 'allSettled', 'any', 'race'].forEach((n) => { print('# ' + n + ' ' + w); Promise[n](it(w)).then((v) => print(n, w, 'ok', q(v)), (e) => print(n, w, 'no', q(e))); }); });",
+    "function it(ret) { return { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, get return() { print('return read'); return ret; } }; } }; } var was = Promise.resolve; Promise.resolve = () => { throw 'resolve'; }; [undefined, null, 5, () => { print('return called'); }, () => { throw 'return'; }].forEach((r) => { ['all', 'allSettled', 'any', 'race'].forEach((n) => { Promise[n](it(r)).catch((e) => print(n, q(r), q(e))); }); });",
+    "function it() { return { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { print('return called'); return {}; } }; } }; } [() => 5, () => ({}), () => ({ then: 5 }), () => ({ get then() { throw 'then'; } }), () => ({ then() { throw 'called'; } }), 7, undefined].forEach((r, i) => { Promise.resolve = r; ['all', 'allSettled', 'any', 'race'].forEach((n) => { Promise.prototype.then.call(Promise[n](it()), undefined, (e) => print(i, n, q(e))); }); });",
+    "[undefined, null, 5, {}, 'ab', { [Symbol.iterator]: 5 }, { [Symbol.iterator]: () => 5 }].forEach((v) => { ['all', 'allSettled', 'any', 'race'].forEach((n) => { Promise[n](v).then((r) => print(n, q(v), 'ok', q(r)), (e) => print(n, q(v), q(e))); }); });",
+    "var a = [Promise.resolve(1), Promise.reject(2)]; Promise.allSettled(a).then((v) => { print(q(v)); print(a[0] === v[0], Object.getOwnPropertyNames(v[1]).join()); }); Promise.any([Promise.reject(1)]).catch((e) => { print(Object.getOwnPropertyNames(e).filter((n) => n !== 'stack').join(), a_(e)); function a_(e) { return a2(e, 'errors') + ' ' + a2(e, 'message'); } function a2(o, k) { var p = Object.getOwnPropertyDescriptor(o, k); return p ? q(p.value) + p.writable + p.enumerable + p.configurable : 'none'; } });",
+    "class P extends Promise { constructor(e) { print('P made'); super(e); } then(a, b) { print('P then'); return super.then(a, b); } } print('all'); var x = P.all([1, P.resolve(2)]); print(x instanceof P); print('resolve'); var y = P.resolve(x); print(y === x); print('finally'); x.finally(() => {}); print('Promise.resolve of a P'); print(Promise.resolve(x) === x); print('end');",
+    "Object.prototype.then = undefined; Object.defineProperty(Object.prototype, 'then', { configurable: true, get() { print('then of', Array.isArray(this) ? 'an array' : Object.keys(this).join()); return undefined; } }); Promise.all([1]).then(() => print('all')); Promise.allSettled([1]).then(() => print('allSettled')); Promise.any([]).catch(() => print('any')); Promise.resolve({ x: 1 }).then(() => print('object')); Promise.resolve(1).then(() => print('number')); Number.prototype.then = () => print('never'); Promise.resolve(2).then(() => print('number'));",
+    "var r = [], F; var C = function (e) { e((v) => print('resolved', q(v)), (v) => print('rejected', q(v))); }; C.resolve = () => ({ then(a, b) { r.push([a, b]); } }); Promise.allSettled.call(C, [1, 2]); print(r[0][0](1), r[0][1](2), r[0][0] === r[1][0]); r[1][1]('second'); r[1][0]('late'); r = []; Promise.all.call(C, [1, 2]); print(r[0][1] === r[1][1], r[0][0](5), r[0][0](6), r[1][0](7)); r = []; Promise.any.call(C, [1, 2]); print(r[0][0] === r[1][0], r[0][1](5), r[0][1](6), r[1][1](7)); r = []; Promise.race.call(C, [1, 2]); print(r[0][0] === r[1][0], r[0][1] === r[1][1]);",
+    "var r = [], C = function (e) { e((v) => { print('resolved', q(v)); return 'from resolve'; }, (v) => { print('rejected', q(v)); return 'from reject'; }); }; C.resolve = () => ({ then(a, b) { r.push([a, b]); return 'ignored'; } }); ['all', 'allSettled', 'any', 'race'].forEach((n) => { r = []; print(n, Promise[n].call(C, [1, 2]) instanceof C); r.forEach((f, i) => f.forEach((g, j) => print(n, i, j, q(g(i * 10 + j)), q(g('again'))))); });",
+    "var C = function (e) { e((v) => { print('resolved', q(v)); throw 'in resolve'; }, (v) => { print('rejected', q(v)); throw 'in reject'; }); }; C.resolve = (v) => ({ then(a, b) { (v ? a : b)(v); } }); ['all', 'allSettled', 'any', 'race'].forEach((n) => [[], [1], [0], [1, 0]].forEach((x) => { print(n, q(x)); t(() => Promise[n].call(C, x) instanceof C); })); t(() => Promise.all.call(C, 5)); C.resolve = 5; t(() => Promise.any.call(C, []));",
+    "[undefined, null, 5].forEach((v) => { Promise.resolve = () => v; ['all', 'allSettled', 'any', 'race'].forEach((n) => { Promise.prototype.then.call(Promise[n]([1]), undefined, (e) => print(n, q(e))); }); });",
+    "Object.defineProperty(Array.prototype, 'then', { configurable: true, get() { print('then of', q([...this])); return undefined; } }); Promise.all([1, 2]).then((v) => { print(q([...v])); delete Array.prototype.then; }); var now = { then(f) { f('now'); } }, C = function (e) { e((v) => print('resolved', v.length, v[0], v[1]), print); }; C.resolve = (v) => v; Promise.all.call(C, [now, now]);",
+    "var late; var a = Promise.all([new Promise((f) => { late = f; }), Promise.reject('first'), Promise.reject('second')]); a.catch((e) => { print(e); late(1); }); Promise.race([Promise.reject('r'), Promise.resolve('s')]).catch((e) => print('race', e)); Promise.any([new Promise(() => {}), Promise.reject(1), Promise.resolve('won'), Promise.resolve('late')]).then((v) => print('any', v)); Promise.allSettled([a, Promise.reject(0)]).then((v) => print(q(v)));",
+];
+
+/// Their names, attributes and errors.
+const PROMISE_MANY_SHAPE: &[&str] = &[
+    "for (var n of ['all', 'allSettled', 'any', 'race']) { print(n, w(Promise, n), Promise[n].length, q(Promise[n].name), 'prototype' in Promise[n]); try { new Promise[n](); } catch (e) { print(e.name); } } print(Object.getOwnPropertyNames(Promise).join());",
+    "[undefined, null, 1, 'a', {}, []].forEach((v) => { ['all', 'allSettled', 'any', 'race'].forEach((n) => t(() => { Promise[n].call(v, [])}));});",
+    "Promise.any([]).catch((e) => { print(Object.getPrototypeOf(e) === AggregateError.prototype, Error.isError(e), e instanceof AggregateError, String(e), Object.getOwnPropertyNames(e).filter((n) => n !== 'stack').map((n) => n + ' ' + w(e, n)).join()); var was = e.errors; Promise.any([]).catch((o) => print(o.errors === was, o === e)); }); Promise.allSettled([1, Promise.reject(2)]).then((v) => v.forEach((o) => print(Object.getPrototypeOf(o) === Object.prototype, Object.keys(o).map((n) => n + ' ' + w(o, n)).join())));",
+];
+
+/// How many elements they take.
+const PROMISE_MOST: &[&str] = &[
+    "var th = { then() {} }, C = function (e) { e(() => print('resolved'), (v) => print('rejected', q(v))); }; C.resolve = () => th; function it(n) { var i = 0, r = { value: 1, done: false }; return { [Symbol.iterator]() { return { next() { if (++i > n) r.done = true; return r; }, return() { print('closed at', i); return {}; } }; } }; } Promise.all.call(C, it(1048574)); print('done'); Promise.all.call(C, it(1048575));",
+    "var th = { then() {} }, C = function (e) { e(() => print('resolved'), (v) => print('rejected', q(v))); }; C.resolve = () => th; function it(n) { var i = 0, r = { value: 1, done: false }; return { [Symbol.iterator]() { return { next() { if (++i > n) r.done = true; return r; }, return() { print('closed at', i); return {}; } }; } }; } Promise.any.call(C, it(1048574)); print('done'); Promise.any.call(C, it(1048575));",
+    "var th = { then() {} }, C = function (e) { e(() => print('resolved'), (v) => print('rejected', q(v))); }; C.resolve = () => th; function it(n) { var i = 0, r = { value: 1, done: false }; return { [Symbol.iterator]() { return { next() { if (++i > n) r.done = true; return r; }, return() { print('closed at', i); return {}; } }; } }; } Promise.allSettled.call(C, it(1048575)); Promise.race.call(C, it(1048575)); print('done');",
+    "Promise.all(Array.from({ length: 200000 }, (_, i) => i)).then((v) => print(v.length, v[199999]));",
+];
 
 #[test]
 fn handlers_run_when_they_do_in_chrome() {
@@ -172,6 +202,29 @@ fn promises_read_and_call_what_they_do_in_chrome() {
 #[test]
 fn promise_looks_as_in_chrome() {
     as_chrome("PROMISE_SHAPE", showing(PROMISE_SHAPE));
+}
+
+#[test]
+fn the_four_that_take_many_answer_when_they_do_in_chrome() {
+    as_chrome(
+        "PROMISE_MANY_ORDER",
+        PROMISE_MANY_ORDER.iter().map(|p| format!("{SHOW}{TICKS}{p}\nticks(8);\n")).collect(),
+    );
+}
+
+#[test]
+fn the_four_that_take_many_read_what_they_do_in_chrome() {
+    as_chrome("PROMISE_MANY", showing(PROMISE_MANY));
+}
+
+#[test]
+fn the_four_that_take_many_look_as_in_chrome() {
+    as_chrome("PROMISE_MANY_SHAPE", showing(PROMISE_MANY_SHAPE));
+}
+
+#[test]
+fn the_four_take_as_many_elements_as_in_chrome() {
+    as_chrome_unmoved("PROMISE_MOST", showing(PROMISE_MOST));
 }
 
 #[test]

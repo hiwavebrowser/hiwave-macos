@@ -1,0 +1,501 @@
+==== sg-case 69f44ff8f245d8fd
+constructed
+resolve 1 true
+then 1 1 ''
+resolve 2 true
+then 1 1 ''
+resolved [1, 2]
+constructed
+resolve 1 true
+then 1 1 ''
+resolve 2 true
+then 1 1 ''
+resolved [{status: 'fulfilled', value: 1}, {status: 'fulfilled', value: 2}]
+constructed
+resolve 1 true
+then 1 1 ''
+resolved 1
+resolved 'again'
+resolve 2 true
+then 1 1 ''
+resolved 2
+resolved 'again'
+constructed
+resolve 1 true
+then 1 1 ''
+resolved 1
+resolved 'again'
+resolve 2 true
+then 1 1 ''
+resolved 2
+resolved 'again'
+# ok
+==== sg-case 5af98a6bdfadc09f
+rejected AggregateError(All promises were rejected)
+rejected 1
+rejected 'again'
+rejected 2
+rejected 'again'
+resolved [{status: 'rejected', reason: 1}, {status: 'rejected', reason: 2}]
+# ok
+==== sg-case f06395d284dbb5d8
+all
+resolve read
+allSettled
+resolve read
+any
+resolve read
+race
+resolve read
+# ok
+==== sg-case fed1fec2b2ffcd2b
+# all none
+opened
+next read
+next
+done
+value
+next
+done
+# allSettled none
+opened
+next read
+next
+done
+value
+next
+done
+# any none
+opened
+next read
+next
+done
+value
+next
+done
+# race none
+opened
+next read
+next
+done
+value
+next
+done
+# all open
+opened
+# allSettled open
+opened
+# any open
+opened
+# race open
+opened
+# all next
+opened
+next read
+next
+# allSettled next
+opened
+next read
+next
+# any next
+opened
+next read
+next
+# race next
+opened
+next read
+next
+# all primitive
+opened
+next read
+next
+# allSettled primitive
+opened
+next read
+next
+# any primitive
+opened
+next read
+next
+# race primitive
+opened
+next read
+next
+# all done
+opened
+next read
+next
+done
+# allSettled done
+opened
+next read
+next
+done
+# any done
+opened
+next read
+next
+done
+# race done
+opened
+next read
+next
+done
+# all value
+opened
+next read
+next
+done
+value
+# allSettled value
+opened
+next read
+next
+done
+value
+# any value
+opened
+next read
+next
+done
+value
+# race value
+opened
+next read
+next
+done
+value
+all open no 'open'
+allSettled open no 'open'
+any open no 'open'
+race open no 'open'
+all next no 'next'
+allSettled next no 'next'
+any next no 'next'
+race next no 'next'
+all primitive no TypeError(Iterator result 5 is not an object)
+allSettled primitive no TypeError(Iterator result 5 is not an object)
+any primitive no TypeError(Iterator result 5 is not an object)
+race primitive no TypeError(Iterator result 5 is not an object)
+all done no 'done'
+allSettled done no 'done'
+any done no 'done'
+race done no 'done'
+all value no 'value'
+allSettled value no 'value'
+any value no 'value'
+race value no 'value'
+all none ok [1]
+allSettled none ok [{status: 'fulfilled', value: 1}]
+any none ok 1
+race none ok 1
+# ok
+==== sg-case 7b74c3f68566d69a
+return read
+return read
+return read
+return read
+return read
+return read
+return read
+return read
+return read
+return read
+return read
+return read
+return read
+return called
+return read
+return called
+return read
+return called
+return read
+return called
+return read
+return read
+return read
+return read
+all undefined 'resolve'
+allSettled undefined 'resolve'
+any undefined 'resolve'
+race undefined 'resolve'
+all null 'resolve'
+allSettled null 'resolve'
+any null 'resolve'
+race null 'resolve'
+all 5 'resolve'
+allSettled 5 'resolve'
+any 5 'resolve'
+race 5 'resolve'
+all fn  'resolve'
+allSettled fn  'resolve'
+any fn  'resolve'
+race fn  'resolve'
+all fn  'resolve'
+allSettled fn  'resolve'
+any fn  'resolve'
+race fn  'resolve'
+# ok
+==== sg-case b6531362ce22a851
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+return called
+0 all TypeError(undefined is not a function)
+0 allSettled TypeError(undefined is not a function)
+0 any TypeError(undefined is not a function)
+0 race TypeError(undefined is not a function)
+1 all TypeError(undefined is not a function)
+1 allSettled TypeError(undefined is not a function)
+1 any TypeError(undefined is not a function)
+1 race TypeError(undefined is not a function)
+2 all TypeError(number 5 is not a function)
+2 allSettled TypeError(number 5 is not a function)
+2 any TypeError(number 5 is not a function)
+2 race TypeError(number 5 is not a function)
+3 all 'then'
+3 allSettled 'then'
+3 any 'then'
+3 race 'then'
+4 all 'called'
+4 allSettled 'called'
+4 any 'called'
+4 race 'called'
+5 all TypeError(resolve is not a function)
+5 allSettled TypeError(resolve is not a function)
+5 any TypeError(resolve is not a function)
+5 race TypeError(resolve is not a function)
+6 all TypeError(resolve is not a function)
+6 allSettled TypeError(resolve is not a function)
+6 any TypeError(resolve is not a function)
+6 race TypeError(resolve is not a function)
+# ok
+==== sg-case 64dbb9262c7fc2dd
+all undefined TypeError(undefined is not iterable (cannot read property Symbol(Symbol.iterator)))
+allSettled undefined TypeError(undefined is not iterable (cannot read property Symbol(Symbol.iterator)))
+any undefined TypeError(undefined is not iterable (cannot read property Symbol(Symbol.iterator)))
+race undefined TypeError(undefined is not iterable (cannot read property Symbol(Symbol.iterator)))
+all null TypeError(object null is not iterable (cannot read property Symbol(Symbol.iterator)))
+allSettled null TypeError(object null is not iterable (cannot read property Symbol(Symbol.iterator)))
+any null TypeError(object null is not iterable (cannot read property Symbol(Symbol.iterator)))
+race null TypeError(object null is not iterable (cannot read property Symbol(Symbol.iterator)))
+all 5 TypeError(number 5 is not iterable (cannot read property Symbol(Symbol.iterator)))
+allSettled 5 TypeError(number 5 is not iterable (cannot read property Symbol(Symbol.iterator)))
+any 5 TypeError(number 5 is not iterable (cannot read property Symbol(Symbol.iterator)))
+race 5 TypeError(number 5 is not iterable (cannot read property Symbol(Symbol.iterator)))
+all {} TypeError(object is not iterable (cannot read property Symbol(Symbol.iterator)))
+allSettled {} TypeError(object is not iterable (cannot read property Symbol(Symbol.iterator)))
+any {} TypeError(object is not iterable (cannot read property Symbol(Symbol.iterator)))
+race {} TypeError(object is not iterable (cannot read property Symbol(Symbol.iterator)))
+all {Symbol(Symbol.iterator): 5} TypeError(object is not iterable (cannot read property Symbol(Symbol.iterator)))
+allSettled {Symbol(Symbol.iterator): 5} TypeError(object is not iterable (cannot read property Symbol(Symbol.iterator)))
+any {Symbol(Symbol.iterator): 5} TypeError(object is not iterable (cannot read property Symbol(Symbol.iterator)))
+race {Symbol(Symbol.iterator): 5} TypeError(object is not iterable (cannot read property Symbol(Symbol.iterator)))
+all {Symbol(Symbol.iterator): fn [Symbol.iterator]} TypeError(Result of the Symbol.iterator method is not an object)
+allSettled {Symbol(Symbol.iterator): fn [Symbol.iterator]} TypeError(Result of the Symbol.iterator method is not an object)
+any {Symbol(Symbol.iterator): fn [Symbol.iterator]} TypeError(Result of the Symbol.iterator method is not an object)
+race {Symbol(Symbol.iterator): fn [Symbol.iterator]} TypeError(Result of the Symbol.iterator method is not an object)
+all 'ab' ok ['a', 'b']
+allSettled 'ab' ok [{status: 'fulfilled', value: 'a'}, {status: 'fulfilled', value: 'b'}]
+any 'ab' ok 'a'
+race 'ab' ok 'a'
+# ok
+==== sg-case a1633df78ad76a87
+[{status: 'fulfilled', value: 1}, {status: 'rejected', reason: 2}]
+false status,reason
+message,errors [1]truefalsetrue 'All promises were rejected'truefalsetrue
+# ok
+==== sg-case 1b7a2e3a5f9c52cd
+all
+P made
+P made
+P made
+P then
+P made
+P then
+P made
+true
+resolve
+true
+finally
+P then
+P made
+Promise.resolve of a P
+false
+end
+P then
+P made
+P made
+P then
+P made
+P then
+P made
+# ok
+==== sg-case 891c863eb489328e
+then of x
+then of an array
+then of an array
+any
+object
+number
+number
+all
+allSettled
+# ok
+==== sg-case 40af0ed15c55fb67
+undefined undefined false
+resolved [{status: 'fulfilled', value: 1}, {status: 'rejected', reason: 'second'}]
+resolved [5, 7]
+true undefined undefined undefined
+rejected AggregateError(All promises were rejected)
+true undefined undefined undefined
+true true
+# ok
+==== sg-case 93944e0fae93445c
+all true
+all 0 0 undefined undefined
+rejected 1
+rejected 'again'
+all 0 1 'from reject' 'from reject'
+resolved [0, 10]
+all 1 0 undefined undefined
+rejected 11
+rejected 'again'
+all 1 1 'from reject' 'from reject'
+allSettled true
+allSettled 0 0 undefined undefined
+allSettled 0 1 undefined undefined
+resolved [{status: 'fulfilled', value: 0}, {status: 'fulfilled', value: 10}]
+allSettled 1 0 undefined undefined
+allSettled 1 1 undefined undefined
+any true
+resolved 0
+resolved 'again'
+any 0 0 'from resolve' 'from resolve'
+any 0 1 undefined undefined
+resolved 10
+resolved 'again'
+any 1 0 'from resolve' 'from resolve'
+rejected AggregateError(All promises were rejected)
+any 1 1 undefined undefined
+race true
+resolved 0
+resolved 'again'
+race 0 0 'from resolve' 'from resolve'
+rejected 1
+rejected 'again'
+race 0 1 'from reject' 'from reject'
+resolved 10
+resolved 'again'
+race 1 0 'from resolve' 'from resolve'
+rejected 11
+rejected 'again'
+race 1 1 'from reject' 'from reject'
+# ok
+==== sg-case 6230c3ced1b72cad
+all []
+resolved []
+rejected 'in resolve'
+thrown 'in reject'
+all [1]
+resolved [1]
+rejected 'in resolve'
+thrown 'in reject'
+all [0]
+rejected 0
+rejected 'in reject'
+thrown 'in reject'
+all [1, 0]
+rejected 0
+rejected 'in reject'
+thrown 'in reject'
+allSettled []
+resolved []
+rejected 'in resolve'
+thrown 'in reject'
+allSettled [1]
+resolved [{status: 'fulfilled', value: 1}]
+rejected 'in resolve'
+thrown 'in reject'
+allSettled [0]
+resolved [{status: 'rejected', reason: 0}]
+rejected 'in resolve'
+thrown 'in reject'
+allSettled [1, 0]
+resolved [{status: 'fulfilled', value: 1}, {status: 'rejected', reason: 0}]
+rejected 'in resolve'
+thrown 'in reject'
+any []
+rejected AggregateError(All promises were rejected)
+thrown 'in reject'
+any [1]
+resolved 1
+rejected 'in resolve'
+thrown 'in reject'
+any [0]
+rejected AggregateError(All promises were rejected)
+thrown 'in reject'
+any [1, 0]
+resolved 1
+rejected 'in resolve'
+thrown 'in reject'
+race []
+true
+race [1]
+resolved 1
+rejected 'in resolve'
+thrown 'in reject'
+race [0]
+rejected 0
+rejected 'in reject'
+thrown 'in reject'
+race [1, 0]
+resolved 1
+rejected 'in resolve'
+thrown 'in reject'
+rejected TypeError(number 5 is not iterable (cannot read property Symbol(Symbol.iterator)))
+thrown 'in reject'
+rejected TypeError(resolve is not a function)
+thrown 'in reject'
+# ok
+==== sg-case 3ded7ba252520f1d
+all TypeError(Cannot read properties of undefined (reading 'then'))
+allSettled TypeError(Cannot read properties of undefined (reading 'then'))
+any TypeError(Cannot read properties of undefined (reading 'then'))
+race TypeError(Cannot read properties of undefined (reading 'then'))
+all TypeError(Cannot read properties of null (reading 'then'))
+allSettled TypeError(Cannot read properties of null (reading 'then'))
+any TypeError(Cannot read properties of null (reading 'then'))
+race TypeError(Cannot read properties of null (reading 'then'))
+all TypeError(undefined is not a function)
+allSettled TypeError(undefined is not a function)
+any TypeError(undefined is not a function)
+race TypeError(undefined is not a function)
+# ok
+==== sg-case d0088c00cd3367f4
+resolved 2 now now
+then of [1, 2]
+[1, 2]
+# ok
+==== sg-case dadd6ef9abcd0885
+first
+race r
+any won
+[{status: 'rejected', reason: 'first'}, {status: 'rejected', reason: 0}]
+# ok
