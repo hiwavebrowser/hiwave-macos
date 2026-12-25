@@ -137,6 +137,10 @@ of a run (about a minute for all checks).
 |---|---|---|---|
 | `h1` | H1 late content | `h1_late.html`: a tick a second for 8 s, a fetch and an image started after the load | no |
 | `h1_slow` | H1 | `h1_slow.html`: a 200 ms tick, then one request held for 3 s | no |
+| `dl1_links` | downloads | `dl1_links.html`: a `download` link and a link answered with an attachment, saved into the throwaway profile's Downloads folder | yes |
+| `dl2_files` | downloads | `dl2_link.html`: a revoked `blob:` URL, a hostile name, a 200 MB file, a file in a new tab | yes |
+| `dl2_ends` | downloads | `dl2_link.html`: Cancel, a lost connection, quitting while one runs | yes |
+| `dl3_direct` | direct media link | `dl2_link.html`, then `fixtures/media/color-steps.mp4` opened as a page | yes |
 | `dt1_types` | direct links | `dt1_link.html`: a text file, an image, and a zip in this tab and a new one | yes |
 | `h2` | H2 resize | `h2_resize.html`: a 200x100 px box and a 50% box | resize |
 | `h3` | H3 hover and press | `h3_hover.html`: one viewport-sized target with `:hover` and `:active` | yes |
@@ -160,6 +164,7 @@ of a run (about a minute for all checks).
 | `e4_cursor_hand` | CH2.E4 CSS cursor | `e4_mouse.html`: `hwdrive cursor` reads the system cursor: hand over the link, left-right over `ew-resize`, arrow in the title bar | yes |
 | `e4_tooltip` | CH2.E4 `title` | the link's `title` is the view's tooltip (debug log) and a tooltip window shows after a rest | yes |
 | `e9_redirect` | CH2.E9 redirect | `e9_start` redirects to `e9_final.html`: the saved tab holds the committed URL and the title | no |
+| `w1_websocket` | WEBSOCKET | `w1_websocket.html` opens a socket to its own server: the subprotocol, an echo of text and bytes, a message that wakes the idle page, and a close with 1001 when the page navigates | no |
 | `a7_no_bridge_in_content` | CH3.A7 | `a7_bridge.html`: the page sees no `window.ipc` / `window.hiwaveChrome`, while the RustKit chrome keeps its bridge | no |
 | `e4_chrome_tab` | CH2.E4, RustKit chrome (the default) | hand over a chrome tab; a right press on it reaches chrome.html's handler (Tab Actions panel in the saved frame), no native menu | yes |
 | `e19_icon_hover` | CH2.E19 | `e19_icon_hover.html`: an inline svg icon filled red, green by `#b:hover svg path`; the frame at rest, under the pointer, and off the button | yes |

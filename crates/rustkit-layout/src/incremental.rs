@@ -256,7 +256,7 @@ pub fn relayout(
     Ok(out)
 }
 
-/// The fresh build's element numbers and identities, onto the laid-out
+/// The fresh build's element numbers, identities and taken edge spaces, onto the laid-out
 /// tree (same shape by now): the diff ignores them, the painted tree must
 /// carry the current ones.
 fn refresh_labels(laid: &mut LayoutBox, fresh: &LayoutBox) {
@@ -266,6 +266,7 @@ fn refresh_labels(laid: &mut LayoutBox, fresh: &LayoutBox) {
     if laid.identity != fresh.identity {
         laid.identity = fresh.identity.clone();
     }
+    laid.edge_spaces_taken = fresh.edge_spaces_taken;
     for (l, f) in laid.children.iter_mut().zip(&fresh.children) {
         refresh_labels(l, f);
     }
@@ -730,6 +731,10 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         // before a box renumbers it): layout reads only the tag. The
         // incremental result takes the fresh build's (`refresh_labels`).
         element_id: _,
+        // What the build took from the text, which is compared: also refreshed.
+        edge_spaces_taken: _,
+        // Set by the inline loop just before the run is laid out.
+        starts_wrapped_line: _,
         identity,
         link_href,
         focused_caret,
@@ -771,6 +776,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         table_widths: _,
         scrollbar_overflows,
         pseudo_animation_key,
+        list_marker,
+        inside_marker,
         formatting_root,
         text_line_pitch,
     } = a;
@@ -793,6 +800,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         && *table_span == b.table_span
         && *table_caption_shift == b.table_caption_shift
         && *pseudo_animation_key == b.pseudo_animation_key
+        && *list_marker == b.list_marker
+        && *inside_marker == b.inside_marker
         && *formatting_root == b.formatting_root
         && *text_line_pitch == b.text_line_pitch
         && scrollbar_overflows.get() == b.scrollbar_overflows.get()
@@ -921,6 +930,7 @@ fn column_item_holds(c: &LayoutBox, n: &LayoutBox) -> bool {
     use rustkit_css::{AlignItems, AlignSelf, FlexBasis, FlexDirection, FlexWrap};
     let cs = &c.style;
     if cs.display != Display::Flex
+        || cs.webkit_box.is_some()
         || !matches!(cs.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse)
         || cs.flex_wrap != FlexWrap::NoWrap
         || c.float != Float::None

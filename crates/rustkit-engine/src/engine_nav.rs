@@ -7,6 +7,18 @@ impl Engine {
     /// this document, and a `javascript:` URL runs its script.
     pub(crate) fn follow_link_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<String> {
         if let Some(url) = self.link_at_point(id, viewport_x, viewport_y) {
+            // A link with `download` saves its URL, if it is one the attribute counts for.
+            if let Some(name) = self.download_name_at_point(id, viewport_x, viewport_y) {
+                let view = self.views.get(&id);
+                let from = view.and_then(|v| v.url.clone()).or_else(|| Url::parse("about:blank").ok());
+                let saves = from.zip(Url::parse(&url).ok()).is_some_and(|(from, to)| rustkit_bindings::downloads_by_attribute(&from, &to));
+                if saves {
+                    if let Some(bindings) = view.and_then(|v| v.live_bindings()) {
+                        bindings.request_download(&url, &name);
+                    }
+                    return None;
+                }
+            }
             // A link aimed at another target opens a tab (WINDOW-OPEN): it spends the
             // click's user activation and is queued for `take_open_requests`. A `_blank`
             // link gives no opener unless `rel=opener`; a named target does, unless
@@ -210,9 +222,26 @@ impl Engine {
             from,
             policy: own.unwrap_or(referrer.policy),
             user,
+            refers: true,
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
         });
+        if let Some(i) = view.nav_initiator.borrow().as_ref() {
+            load_source::note(view.app_storage_tab, &i.url, &CookieSite::Navigation { from: Some(i.from.clone()) });
+        }
+    }
+
+    /// [`Self::hold_nav_initiator`] for a submission or an activation that held none itself.
+    pub(crate) fn hold_nav_initiator_if_none(&mut self, id: EngineViewId, url: &str) {
+        let held = self.views.get(&id).is_some_and(|view| {
+            view.nav_initiator
+                .borrow()
+                .as_ref()
+                .is_some_and(|i| i.url.as_str() == url && i.after_nav == view.navs_begun)
+        });
+        if !held {
+            self.hold_nav_initiator(id, url, None);
+        }
     }
 
     /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN):
@@ -223,6 +252,16 @@ impl Engine {
             return Vec::new();
         };
         let (requests, blocked) = bindings.take_open_requests();
+        let from = self.views.get(&id).and_then(|v| v.url.clone());
+        // Armed here for an embedder that loads the tab in this view (its one content view).
+        // And noted for each: a tab may load much later, or in another view.
+        for url in requests.iter().filter_map(|r| Url::parse(&r.url).ok()) {
+            let tab = self.views.get(&id).and_then(|v| v.app_storage_tab);
+            load_source::note(tab, &url, &CookieSite::Navigation { from: from.clone() });
+        }
+        if let Some(last) = requests.last() {
+            self.arm_opener(id, &last.url, from.clone());
+        }
         let mut posts = self.views.get(&id).map(|v| std::mem::take(&mut *v.open_posts.borrow_mut())).unwrap_or_default();
         for url in blocked {
             info!(?id, url = %console_log::brief_place(&url), "Blocked popup: no user activation");
@@ -253,7 +292,7 @@ impl Engine {
                     .then(|| posts.iter().position(|(url, _)| *url == r.url))
                     .flatten()
                     .map(|at| posts.remove(at).1);
-                OpenRequest { url: r.url, opener: r.opener, initiator, post }
+                OpenRequest { url: r.url, opener: r.opener, initiator, post, from: from.clone() }
             })
             .collect()
     }
@@ -317,6 +356,55 @@ impl Engine {
             after_nav: view.navs_begun,
         });
         true
+    }
+
+    /// The next load of `url` in view `id` is a tab the page at `from` opened ([`OpenRequest::from`]).
+    pub fn arm_opener(&self, id: EngineViewId, url: &str, from: Option<Url>) {
+        let (Some(view), Ok(url), Some(from)) = (self.views.get(&id), Url::parse(url), from) else {
+            return;
+        };
+        *view.nav_initiator.borrow_mut() = Some(NavInitiator {
+            url,
+            from,
+            policy: ReferrerPolicy::default(),
+            user: false,
+            refers: false,
+            armed_at: std::time::Instant::now(),
+            after_nav: view.navs_begun,
+        });
+    }
+
+    /// Who asks for view `id`'s next load. One that is not told is a page's.
+    pub fn next_load_by(&self, id: EngineViewId, by: LoadBy) {
+        if let Some(view) = self.views.get(&id) {
+            view.load_by.set(Some(by));
+        }
+    }
+
+    /// The next load is this call's own, unless [`Self::next_load_by`] said more.
+    fn direct_load(&self, id: EngineViewId) {
+        if let Some(view) = self.views.get(&id) {
+            view.load_by.set(view.load_by.get().or(Some(LoadBy::Direct)));
+        }
+    }
+
+    /// Who asks for the load of `url` starting in view `id`: `poster` is the page whose form POST it is.
+    fn load_site(&self, id: EngineViewId, url: &Url, poster: Option<&Url>, opener: Option<&NavInitiator>) -> CookieSite {
+        let by = self.views.get(&id).and_then(|view| view.load_by.take());
+        let page = |from: Option<&Url>| CookieSite::Navigation { from: from.cloned() };
+        match (poster, by) {
+            (Some(from), _) => page(Some(from)),
+            (None, Some(LoadBy::Page)) => page(opener.map(|i| &i.from)),
+            (None, Some(LoadBy::User)) => CookieSite::User,
+            (None, Some(LoadBy::Again)) => match opener {
+                Some(i) => page(Some(&i.from)),
+                None => load_source::of(self.views.get(&id).and_then(|v| v.app_storage_tab), url),
+            },
+            (None, Some(LoadBy::Repeat(nav_id))) => load_source::of_load(&self.nav_seq, nav_id),
+            (None, Some(LoadBy::Direct)) => opener.map_or(CookieSite::User, |i| page(Some(&i.from))),
+            // Not said: a page's, whichever it is.
+            (None, None) => page(opener.map(|i| &i.from)),
+        }
     }
 
     /// Forget the POST armed for the next load of `url` in view `id` ([`Self::arm_open_post`],
@@ -420,7 +508,9 @@ impl Engine {
         tokio::task::yield_now().await;
     }
 
+    /// Load `url`: the page's that armed it, else the user's ([`LoadBy::Direct`]).
     pub async fn load_url(&mut self, id: EngineViewId, url: Url) -> Result<(), EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, false, None, None)
@@ -446,6 +536,7 @@ impl Engine {
         id: EngineViewId,
         url: Url,
     ) -> Result<LoadYield, EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, true, None, None)
@@ -461,6 +552,7 @@ impl Engine {
         url: Url,
         nav_id: u64,
     ) -> Result<LoadYield, EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, true, Some(nav_id), None)
@@ -536,6 +628,13 @@ impl Engine {
                 .is_some_and(|view| view.control.nav_cancelled(nav_id));
             if nav_id == 0 || newest > nav_id || nav_id < current || cancelled {
                 debug!(?id, nav_id, "Navigation rejected before it started");
+                // It is in the embedder's history all the same: a page's stays a page's when it is loaded again.
+                if let Some(view) = self.views.get(&id) {
+                    if view.load_by.take() == Some(LoadBy::Page) {
+                        let from = view.nav_initiator.borrow().as_ref().filter(|i| i.url == url).map(|i| i.from.clone());
+                        load_source::note(view.app_storage_tab, &url, &CookieSite::Navigation { from });
+                    }
+                }
                 return Ok(LoadYield::Complete);
             }
         }
@@ -657,6 +756,21 @@ impl Engine {
                     i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
                 })
             });
+        // Before the initiator that is no referrer goes: it still says whose load this is.
+        let cookie_site = self.load_site(id, &url, armed.as_ref().map(|a| &a.from), initiator.as_ref());
+        load_source::note(self.views.get(&id).and_then(|v| v.app_storage_tab), &url, &cookie_site);
+        load_source::note_load(&self.nav_seq, generation, &cookie_site);
+        let initiator = initiator.filter(|i| i.refers);
+        // A page can lose the initiator held for it (by starting a second navigation), so none held does
+        // not mean the person asked: the embedder says so.
+        let asked_by = self.views.get(&id).and_then(|view| view.asked_by.borrow_mut().take());
+        let asked_by = asked_by.filter(|(asked, _)| *asked == url && initiator.is_none()).map(|(_, by)| by);
+        let by_user = match (&initiator, asked_by) {
+            (Some(i), _) => i.user,
+            (None, Some(AskedBy::User)) => true,
+            (None, Some(AskedBy::Link { by_user })) => by_user,
+            (None, None) => false,
+        };
         let mut request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
@@ -683,7 +797,8 @@ impl Engine {
                 None => Request::get(url.clone()),
             },
         }
-        .destination(RequestDestination::Document);
+        .destination(RequestDestination::Document)
+        .cookie_site(cookie_site.clone());
         request.cache_site = rustkit_http::fetch_site::site(&url);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let guard = view
@@ -691,9 +806,26 @@ impl Engine {
             .begin_request(&url, method, ResourceType::Document, Some("navigation"))
             .map(|g| g.dropped_as(FailureStage::Cancelled, "navigation superseded"));
         let doc_fetch = wgate::bucket(wgate::HoldBucket::DocFetch);
-        let Some(fetched) = watch.unless_cancelled(self.loader.fetch(request)).await else {
+        let asked = url.clone();
+        let has_player = self.media_backend.is_some();
+        let plays = move |content_type: &str| has_player && !media::can_play_type(content_type).is_empty();
+        let fetch = download::fetch_document(Arc::clone(&self.loader), request, Arc::new(plays));
+        let Some(fetched) = watch.unless_cancelled(fetch).await else {
             debug!(?id, %url, "Navigation cancelled during the document fetch");
             return Ok(());
+        };
+        let fetched = match fetched {
+            download::Fetched::Response(response) => *response,
+            // A file is saved and the page stays, as for a 204.
+            download::Fetched::File(job) => {
+                if let Some(guard) = guard {
+                    guard.dropped_as(FailureStage::Cancelled, "saved as a file");
+                }
+                if !self.nav_superseded(id, generation) {
+                    self.save_navigation(id, asked, job, asked_by);
+                }
+                return Ok(());
+            }
         };
         let response = match fetched {
             Ok(response) => response,
@@ -737,6 +869,7 @@ impl Engine {
                 debug!(?id, from = %url, to = %last, "Navigation redirected");
                 if let Some(view) = self.views.get_mut(&id) {
                     view.navigation.redirected_to(last.clone());
+                    load_source::note(view.app_storage_tab, &last, &cookie_site);
                 }
             }
             last
@@ -748,6 +881,13 @@ impl Engine {
             .get("referrer-policy")
             .and_then(|v| v.to_str().ok())
             .and_then(ReferrerPolicy::parse_header);
+
+        let csp_headers: Vec<String> = response
+            .headers
+            .get_all("content-security-policy")
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(str::to_string))
+            .collect();
 
         // A 204 or 205 aborts the navigation (HTML, "process a navigate
         // response"): the document on screen stays and keeps running. It
@@ -798,14 +938,28 @@ impl Engine {
             }
         }
         let shown = shown.unwrap_or(DocumentType::File);
-        // A file is no document: the page on screen stays, as for a 204.
+        // A file not told from its headers alone, or not streamed: from the cache, or decoded
+        // (`Content-Encoding`). It is saved and the page on screen stays, as for a 204.
         if shown == DocumentType::File && status.is_success() {
-            info!(?id, url = %url_for_log(&url), "Navigation answered with a file; the page stays");
-            if let Some(received) = received {
-                received.read(0);
-            }
-            if let Some(view) = self.views.get_mut(&id) {
-                let _ = view.navigation.fail_navigation("a file, not a page".into());
+            let body = match (body, response) {
+                (Some(body), _) => body,
+                (None, Some(response)) => {
+                    let Some(body) = watch.unless_cancelled(response.bytes()).await else {
+                        debug!(?id, %url, "Navigation cancelled while its file was read");
+                        return Ok(());
+                    };
+                    let body = body?;
+                    if let Some(received) = received {
+                        received.read(body.len());
+                    }
+                    body
+                }
+                (None, None) => Default::default(),
+            };
+            if !self.nav_superseded(id, generation) {
+                let source = rustkit_net::DownloadSource::Bytes(body);
+                let job = rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source };
+                self.save_navigation(id, asked, job, asked_by);
             }
             return Ok(());
         }
@@ -851,10 +1005,12 @@ impl Engine {
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();
+        let nav_id = view.nav_id;
 
         let _ = self.event_tx.send(EngineEvent::NavigationCommitted {
             view_id: id,
             url: url.clone(),
+            nav_id,
         });
 
         let body = match (body, response) {
@@ -908,12 +1064,14 @@ impl Engine {
         let title = document.title();
 
         // Store in view
+        let site_zoom = self.site_zoom(Some(&url), self.views.get(&id).is_some_and(|view| view.app_owned));
         let view = self
             .views
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
         view.clear_picture_for(&url, generation);
+        view.zoom = site_zoom.unwrap_or(view.zoom);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         // The page is this URL's from here on (after redirects): the shield's per-site exceptions
@@ -1034,6 +1192,10 @@ impl Engine {
             bindings
                 .set_document(document.clone())
                 .map_err(|e| EngineError::JsError(e.to_string()))?;
+            // A film or a song they asked for plays, with its sound.
+            if by_user && shown == DocumentType::Media {
+                bindings.notify_user_activation();
+            }
 
             bindings
                 .set_location(&url)
@@ -1045,10 +1207,12 @@ impl Engine {
             // `document.cookie` is the jar the document's own requests use.
             if let Some(jar) = self.loader.cookie_jar() {
                 let (read, read_url, write_url) = (jar.clone(), url.clone(), url.clone());
+                // A top-level document reads and writes as its own site, however it was reached.
+                let access = CookieSite::of_documents([Some(&url)]).script_access(&url);
                 bindings
                     .set_cookie_access(
-                        Box::new(move || read.header_for(&read_url, true).unwrap_or_default()),
-                        Box::new(move |value| jar.set(&write_url, value, rustkit_http::CookieSource::Script)),
+                        Box::new(move || read.header_for(&read_url, true, access).unwrap_or_default()),
+                        Box::new(move |value| jar.set(&write_url, value, rustkit_http::CookieSource::Script, access)),
                     )
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
             }
@@ -1072,12 +1236,13 @@ impl Engine {
 
             // `window.innerWidth/innerHeight` are this view's size, not the
             // bindings' 800x600 placeholder: pages pick layouts from them.
-            if let Some((width, height)) = self.view_viewport(id) {
+            if let Some(bounds) = self.stored_viewport_bounds(id) {
+                let (width, height) = self.enter_zoom(id, bounds);
                 bindings
-                    .set_dimensions(width as f64, height as f64)
+                    .set_dimensions(page_zoom::whole_px(width), page_zoom::whole_px(height))
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
                 if let Some(view) = self.views.get_mut(&id) {
-                    view.announced_viewport = Some((width as u32, height as u32));
+                    view.announced_viewport = Some((bounds.width, bounds.height));
                 }
             }
 
@@ -1087,7 +1252,9 @@ impl Engine {
             // (load_html) has none.
             let page_policy = FetchPolicy::for_page(url.clone(), None)
                 .with_cache_site(self.cache_site(id))
-                .held_to(self.subresource_referrer(id).document);
+                .held_to(self.subresource_referrer(id).document)
+                .with_cookie_site(CookieSite::of_documents([Some(&url)]))
+                .with_connect_src(web_sockets::connect_src(&csp_headers, Some(&document)));
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
             // comes with each request (`NetRequest::document_referrer_policy`).
@@ -1098,7 +1265,7 @@ impl Engine {
             // answer it, and only if enabled.
             if self.config.script_network_enabled {
                 bindings
-                    .enable_net_bridge()
+                    .enable_net_bridge_with(self.config.web_socket)
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
                 // SYNC-XHR: synchronous requests (this page's and its frames', which share its
                 // runtime) go through the same policy, loader and Inspector, answered while the
@@ -1350,6 +1517,7 @@ impl Engine {
         }
         self.scroll_to_loaded_fragment(id);
 
+        self.flush_autofocus(id);
         // A resize observation held for a frame gets that frame now: no turn may follow.
         if let Err(e) = self.run_held_observation_frame(id) {
             debug!(?id, ?e, "Held resize observation frame failed");
@@ -1493,10 +1661,12 @@ impl Engine {
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();
+        let nav_id = view.nav_id;
 
         let _ = self.event_tx.send(EngineEvent::NavigationCommitted {
             view_id: id,
             url: url.clone(),
+            nav_id,
         });
 
         // Parse HTML
@@ -1505,12 +1675,14 @@ impl Engine {
         let document = Rc::new(document);
 
         // Store in view
+        let site_zoom = self.site_zoom(Some(&url), self.views.get(&id).is_some_and(|view| view.app_owned));
         let view = self
             .views
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.summarize_relayouts_for_navigation();
         view.clear_picture_for(&url, watch.nav_id);
+        view.zoom = site_zoom.unwrap_or(view.zoom);
         view.url = Some(url.clone());
         view.document = Some(document.clone());
         console_log::doc("document-replace", "url=about:blank");
@@ -1613,12 +1785,13 @@ impl Engine {
 
             // `window.innerWidth/innerHeight` are this view's size, not the
             // bindings' 800x600 placeholder: pages pick layouts from them.
-            if let Some((width, height)) = self.view_viewport(id) {
+            if let Some(bounds) = self.stored_viewport_bounds(id) {
+                let (width, height) = self.enter_zoom(id, bounds);
                 bindings
-                    .set_dimensions(width as f64, height as f64)
+                    .set_dimensions(page_zoom::whole_px(width), page_zoom::whole_px(height))
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
                 if let Some(view) = self.views.get_mut(&id) {
-                    view.announced_viewport = Some((width as u32, height as u32));
+                    view.announced_viewport = Some((bounds.width, bounds.height));
                 }
             }
 
@@ -1652,6 +1825,7 @@ impl Engine {
         }
         self.flush_script_dom_writes(id, None)?;
 
+        self.flush_autofocus(id);
         // A resize observation held for a frame gets that frame now: no turn may follow.
         if let Err(e) = self.run_held_observation_frame(id) {
             debug!(?id, ?e, "Held resize observation frame failed");
@@ -1964,6 +2138,7 @@ impl Engine {
         };
         match target {
             Some(url) => {
+                self.next_load_by(id, LoadBy::Again);
                 self.load_url_with_disposition(id, url, true, false, None, None)
                     .await?;
                 Ok(true)
@@ -1980,6 +2155,7 @@ impl Engine {
         };
         match target {
             Some(url) => {
+                self.next_load_by(id, LoadBy::Again);
                 self.load_url_with_disposition(id, url, true, false, None, None)
                     .await?;
                 Ok(true)
@@ -1998,6 +2174,7 @@ impl Engine {
         };
         match target {
             Some(url) => {
+                self.next_load_by(id, LoadBy::Again);
                 self.load_url_with_disposition(id, url, true, false, None, None)
                     .await?;
                 Ok(true)

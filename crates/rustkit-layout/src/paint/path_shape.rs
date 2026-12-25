@@ -68,6 +68,23 @@ impl PathShape {
         self.origin
     }
 
+    /// The shape in px `zoom` times as small (`scale_command`).
+    pub(super) fn scaled(&self, zoom: f32) -> Self {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (self.key, zoom.to_bits()).hash(&mut hasher);
+        let low = hasher.finish();
+        1u8.hash(&mut hasher);
+        let rounded = |v: f32| (v * zoom * 256.0).round() / 256.0;
+        let contour = |c: &Vec<Segment>| c.iter().map(|s| s.map(|(x, y)| (rounded(x), rounded(y)))).collect::<Vec<_>>();
+        Self {
+            key: (u128::from(hasher.finish()) << 64) | u128::from(low),
+            origin: (self.origin.0 * zoom, self.origin.1 * zoom),
+            size: (self.size.0 * zoom, self.size.1 * zoom),
+            contours: self.contours.iter().map(contour).collect(),
+            ..*self
+        }
+    }
+
     /// The box of every point, a curve's control points included.
     pub fn bounds(&self) -> Rect {
         Rect::new(self.origin.0, self.origin.1, self.size.0, self.size.1)
@@ -139,6 +156,18 @@ mod tests {
         assert_eq!(there.bounds(), Rect::new(1003.25, 20004.5, 10.0, 10.0));
         assert_ne!(here.key(), shape(square(3.25, 4.5, 11.0)).key());
         assert_ne!(here.key(), PathShape::new(vec![square(3.25, 4.5, 10.0)], true, false).unwrap().key());
+    }
+
+    #[test]
+    fn a_scaled_shape_is_scaled_all_over_and_has_its_own_key() {
+        let here = PathShape::new(vec![square(3.25, 4.5, 10.0)], false, true).expect("a shape");
+        let twice = here.scaled(2.0);
+        assert_eq!(twice.bounds(), Rect::new(6.5, 9.0, 20.0, 20.0));
+        assert_eq!(twice.contours(), &[square(0.0, 0.0, 20.0)]);
+        assert_eq!((twice.even_odd(), twice.exact()), (false, true));
+        assert_ne!(twice.key(), here.key());
+        let there = PathShape::new(vec![square(103.25, 4.5, 10.0)], false, true).expect("a shape");
+        assert_eq!(twice.key(), there.scaled(2.0).key(), "one mask for the same icon in two places");
     }
 
     #[test]

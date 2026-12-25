@@ -18,6 +18,9 @@ pub struct FrameStats {
     pub culled: u64,
     /// Of the culled commands, those skipped in runs by the window scroll index.
     pub indexed_skipped: u64,
+    /// Commands copied to device px for this frame (0 at a scale of 1, and for what the last frames of
+    /// the same list drew already).
+    pub scaled: u64,
     /// The window scroll index was built for this list during this draw.
     pub index_rebuilt: bool,
     /// Solid fills that reached the glyph-overlap check with glyphs batched.
@@ -40,6 +43,11 @@ pub struct FrameStats {
     /// a pass per layer with each pass submitted as it was recorded (the
     /// path before LAT13), from an empty atlas.
     pub per_pass: bool,
+    /// Bytes written to the glyph atlases, by every walk of the frame: bitmaps, and atlases cleared to
+    /// start over.
+    pub glyph_bytes: u64,
+    /// Whether that reached the frame's glyph budget and very large glyphs are missing.
+    pub glyphs_left_out: bool,
     /// Quads handed to the GPU (colors, glyphs, images).
     pub quads: u64,
     /// Outline clip masks (`PushClipPath`) rasterised on the CPU and

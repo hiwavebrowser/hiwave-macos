@@ -202,6 +202,11 @@
         try { fragment = decodeURIComponent(fragment); } catch (_) {}
         return fragment ? find(fragment) : null;
     }
+    // The element the document's own fragment names, if any.
+    __rk.fragmentTarget = function () {
+        var href = g.location.href, at = href.indexOf('#');
+        return at < 0 ? null : indicated(href.slice(at + 1));
+    };
     __rk.scrollToFragment = function (fragment) {
         var el = indicated(fragment);
         if (el) { intoView(el, 'start', 'nearest'); return; }

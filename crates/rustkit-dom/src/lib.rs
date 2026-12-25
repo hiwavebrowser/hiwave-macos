@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
+mod autofocus;
 pub mod slot_changes;
 pub mod xml;
 
@@ -51,6 +52,9 @@ thread_local! {
     /// nodes are all made on its engine thread; an attribute write makes a new node too). Until
     /// one is, an insertion skips the walk for one.
     static META_REFERRER_SEEN: Cell<bool> = const { Cell::new(false) };
+    /// Whether an element with `autofocus` was made on this thread, as `META_REFERRER_SEEN`. From then on each subtree
+    /// that goes into a document is looked through, once per insertion.
+    static AUTOFOCUS_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Counts the changes that can move a form control (`form_generation`).
@@ -416,6 +420,9 @@ impl Node {
         {
             META_REFERRER_SEEN.with(|seen| seen.set(true));
         }
+        if !AUTOFOCUS_SEEN.with(Cell::get) && has_autofocus(&node_type) {
+            AUTOFOCUS_SEEN.with(|seen| seen.set(true));
+        }
         Rc::new(Self {
             id,
             node_type,
@@ -659,6 +666,38 @@ impl Node {
         self.children.borrow_mut().push(child.clone());
         self.note_meta_referrer(&child);
         slot_changes::note_inserted(self, &child);
+        self.note_autofocus(&child);
+    }
+
+    /// `inserted` (now under this node) and what it holds, shadow trees too: each element with `autofocus` becomes its
+    /// document's newest candidate, if it is in one. An attribute set later does not count (Chrome 148).
+    fn note_autofocus(self: &Rc<Self>, inserted: &Rc<Node>) {
+        if !AUTOFOCUS_SEEN.with(Cell::get) {
+            return;
+        }
+        let bare = inserted.children.borrow().is_empty() && inserted.shadow_root().is_none();
+        if bare && !has_autofocus(&inserted.node_type) {
+            return;
+        }
+        let mut root = self.clone();
+        while let Some(up) = root.parent().or_else(|| root.shadow_host()) {
+            root = up;
+        }
+        if !matches!(root.node_type, NodeType::Document) {
+            return;
+        }
+        let mut found = Vec::new();
+        let mut pending = vec![inserted.clone()];
+        while let Some(node) = pending.pop() {
+            if has_autofocus(&node.node_type) {
+                found.push(node.id);
+            }
+            pending.extend(node.children.borrow().iter().rev().cloned());
+            pending.extend(node.shadow_root());
+        }
+        if !found.is_empty() {
+            autofocus::note(&root, found);
+        }
     }
 
     /// META-REFERRER-STICKY: `inserted` (now under this node) sets its document's referrer policy
@@ -791,12 +830,17 @@ impl Node {
             drop(children);
             self.note_meta_referrer(&new_child);
             slot_changes::note_inserted(self, &new_child);
+            self.note_autofocus(&new_child);
         } else {
             // Reference not found, append at end
             drop(children);
             self.append_child(new_child);
         }
     }
+}
+
+fn has_autofocus(node: &NodeType) -> bool {
+    matches!(node, NodeType::Element { attributes, .. } if attributes.contains_key("autofocus"))
 }
 
 struct PublishedLinkSheet {
@@ -1594,6 +1638,11 @@ impl Document {
     /// never reverted when the meta goes. A referrer policy token, or `None` when none was set.
     pub fn meta_referrer_policy(&self) -> Option<&'static str> {
         self.root.meta_referrer_policy()
+    }
+
+    /// The elements with `autofocus` inserted into this document since the last call, in the order they were.
+    pub fn take_autofocus_candidates(&self) -> Vec<NodeId> {
+        autofocus::take(&self.root)
     }
 
     /// Get node by ID: `None` for an id whose node was freed (DOM-NODE-TABLE).

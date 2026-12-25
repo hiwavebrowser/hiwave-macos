@@ -4,7 +4,7 @@ HiWave is a web browser for macOS. It renders pages with its own engine,
 RustKit, written in Rust. JavaScript runs on a fork of the Boa engine,
 vendored in `third_party/boa_engine`.
 
-Status: alpha. Latest release: V1.7.0 (2026-12-12). Work lands on `develop`
+Status: alpha. Latest release: V1.7.1 (2026-12-24). Work lands on `develop`
 first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 
 ## What it does
@@ -114,7 +114,7 @@ Build features of `hiwave-app`:
 | `test-hooks` | off | Probes for the real-window checks; never in a shipped build |
 
 Runtime switches (environment variables): `HIWAVE_CONTENT_THREAD=0`,
-`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`.
+`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`, `HIWAVE_WEBSOCKET=0`.
 
 ## Tests
 

@@ -31,14 +31,7 @@ impl Engine {
         };
         let layout_json = layout_box_to_json_under(layout, None, &svg_shapes);
 
-        // Get viewport size from compositor
-        let (width, height) = if let Some(presenter) = self.presenter.as_ref() {
-            presenter.surface_size(view.viewhost_id).unwrap_or((0, 0))
-        } else if let Some(bounds) = view.headless_bounds {
-            (bounds.width, bounds.height)
-        } else {
-            (0, 0)
-        };
+        let (width, height) = self.report_viewport(view);
 
         let wrapper = layout_export_wrapper(layout_json, width, height);
 
@@ -424,11 +417,7 @@ impl Engine {
             })
             .collect();
 
-        let (width, height) = self
-            .presenter
-            .as_ref()
-            .and_then(|presenter| presenter.surface_size(view.viewhost_id).ok())
-            .unwrap_or((0, 0));
+        let (width, height) = self.report_viewport(view);
 
         let wrapper = serde_json::json!({
             "version": 1,

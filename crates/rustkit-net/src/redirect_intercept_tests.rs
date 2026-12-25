@@ -163,7 +163,7 @@ const SITE: &str = "https://page.test";
 
 /// Files `response` under `url` for [`SITE`], with cookies and without.
 fn keep(site: &Site, url: &Url, response: crate::CachedResponse) {
-    for cookies in [false, true] {
+    for cookies in [None, Some(rustkit_http::SiteAccess::CrossSite)] {
         site.loader.cache().put(crate::CacheKey::new(url, SITE, cookies), response.clone());
     }
 }

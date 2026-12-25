@@ -37,7 +37,7 @@ impl Publication {
         ctx: &LayoutCtx,
         build: &BuildView,
         doc: &Rc<Document>,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
         previous: Option<Snapshot>,
     ) -> Option<Self> {
         let lay = build.lay.as_ref()?;
@@ -343,6 +343,7 @@ pub(crate) fn repaint(laid: &mut LayoutBox, fresh: &LayoutBox) -> bool {
         || laid.link_href != fresh.link_href
         || laid.formatting_root != fresh.formatting_root
         || laid.pseudo_animation_key != fresh.pseudo_animation_key
+        || laid.list_marker != fresh.list_marker
     {
         tracing::debug!(node = ?fresh.node_id, "Root paint box mismatch");
         return false;

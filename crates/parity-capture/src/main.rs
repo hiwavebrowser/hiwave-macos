@@ -71,6 +71,14 @@ struct Args {
     #[arg(long, default_value = "800")]
     height: u32,
 
+    /// Page zoom (1.5 is 150%): --width x --height stay the window's px.
+    #[arg(long, default_value_t = 1.0)]
+    zoom: f32,
+
+    /// Device px per point, 2 for a Retina display: the frame is that much larger.
+    #[arg(long, default_value_t = 1.0)]
+    device_scale: f32,
+
     /// After loading at --width x --height, resize the view to `WxH` (through
     /// `Engine::resize_view`, as a window resize does) and capture at the new
     /// size. Compare against a fresh load at `WxH` to find layout that stays
@@ -1507,6 +1515,10 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             return result.failed("error", format!("Failed to create headless view: {:?}", e));
         }
     };
+    let scaled = engine.set_view_backing(view_id, args.device_scale).and_then(|_| engine.set_view_zoom(view_id, args.zoom));
+    if let Err(e) = scaled {
+        return result.failed("error", format!("Failed to scale: {:?}", e));
+    }
     // Before the load: the whole load goes to the sink, none of it is
     // dropped by the view's ring buffer.
     if let Some(sink) = sink {
@@ -3088,6 +3100,7 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     } else {
         replay_proxy
     };
+    config.any_loopback_web_socket = args.wpt;
     config.inspector.keep_url_query = args.event_log_keep_query;
     config.inspector.keep_console_text = args.event_log_console_text;
     config.inspector.keep_error_text = args.event_log_error_text;

@@ -182,6 +182,8 @@ struct BoxOutputs {
     /// The height `layout_replaced_overlay` gave the root of a media element's controls, in its style: later
     /// passes read it there.
     controls_height: Option<f32>,
+    /// The inline loop of the block around a run sets it, in the layout that is recorded.
+    starts_wrapped_line: bool,
 }
 
 struct MemoEntry {
@@ -356,6 +358,9 @@ fn classify_every_field(b: &LayoutBox) {
         stacking_context: _,
         containing_block_index: _,
         pseudo_animation_key: _,
+        edge_spaces_taken: _,
+        list_marker: _,
+        inside_marker: _,
         // Written by layout and held in `BoxOutputs`.
         dimensions: _,
         text_lines: _,
@@ -369,6 +374,7 @@ fn classify_every_field(b: &LayoutBox) {
         static_share_x: _,
         text_line_pitch: _,
         inline_flow_end: _,
+        starts_wrapped_line: _,
         // INLINE-MID-LINE: set by the block's inline loop on an inline just before laying it out and
         // taken by that layout, so it is `None` between layouts. Its pen and line are relative to the
         // block, which is what the key's width and margin context already describe.
@@ -437,6 +443,7 @@ fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
                     (BoxType::Image { .. }, Length::Px(h)) => Some(*h),
                     _ => None,
                 },
+                starts_wrapped_line: c.starts_wrapped_line,
             });
             if !c.awaits_containing_block && !walk(c, ox, oy, out) {
                 return false;
@@ -482,6 +489,7 @@ fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
             if let Some(h) = o.controls_height {
                 c.style.height = Length::Px(h);
             }
+            c.starts_wrapped_line = o.starts_wrapped_line;
             walk(c, ox, oy, it);
         }
     }
@@ -598,6 +606,7 @@ impl BoxOutputs {
             }
             && self.percent_height_is_auto == other.percent_height_is_auto
             && self.awaits_containing_block == other.awaits_containing_block
+            && self.starts_wrapped_line == other.starts_wrapped_line
             && close_floats(&self.context_floats, &other.context_floats)
             && match (self.children_laid_at, other.children_laid_at) {
                 (None, None) => true,

@@ -650,6 +650,29 @@ pub struct DownloadItem {
     pub error: Option<String>,
 }
 
+/// A tab whose address was answered with a file ([`AppState::empty_tab`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EmptiedTab {
+    /// It never showed a page: it closes, as in Chrome.
+    Close { back_to: Option<TabId> },
+    /// It stays, on the new tab page.
+    Blank { shown: bool },
+}
+
+/// How a download ended.
+pub enum DownloadEnd {
+    Completed(PathBuf),
+    Cancelled,
+    Failed(String),
+}
+
+/// The most of a download's URL the list keeps.
+const MAX_LISTED_URL: usize = 2048;
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 #[allow(dead_code)] // Method used in tests and future IPC updates
 impl DownloadItem {
     /// Get the path as a string for display or IPC
@@ -708,6 +731,13 @@ pub struct AppState {
 
     /// Monotonic download identifier generator
     pub next_download_id: u64,
+
+    /// This run's unfinished downloads: their number in this process, and their `id` in the list.
+    running_downloads: HashMap<u64, u64>,
+
+    /// For each tab a page or another app opened: the tab shown before it, to go back to if its URL turns
+    /// out to be a file.
+    pub(crate) opened_from: HashMap<TabId, TabId>,
 
     /// Monotonic visit identifier generator
     pub next_visit_id: u64,
@@ -777,7 +807,6 @@ impl AppState {
             std::fs::create_dir_all(parent).ok();
         }
         std::fs::create_dir_all(&config.data_dir).ok();
-        std::fs::create_dir_all(&config.download_dir).ok();
 
         // Initialize components
         let shell = BrowserShell::new();
@@ -834,6 +863,8 @@ impl AppState {
             downloads: Vec::new(),
             visit_history: Vec::new(),
             next_download_id: 1,
+            running_downloads: HashMap::new(),
+            opened_from: HashMap::new(),
             next_visit_id: 1,
             user_blocklist,
             recent_popups: Vec::new(),
@@ -1372,7 +1403,6 @@ impl AppState {
                 // Read fine: now a crashed run's leftover temp files are no longer anyone's
                 // best copy.
                 sweep_stale_temps(&path);
-                self.ensure_download_dir();
                 Ok(true)
             }
             Err(err) => {
@@ -1412,6 +1442,7 @@ impl AppState {
                 .max()
                 .map(|max| max + 1)
                 .unwrap_or(1);
+            self.end_interrupted_downloads();
             self.sync_shelf_keys();
         } else {
             let snapshot: ShellSnapshot = serde_json::from_str(contents).map_err(|err| {
@@ -1432,6 +1463,7 @@ impl AppState {
     pub fn close_tab(&mut self, id: TabId) -> HiWaveResult<()> {
         self.shell.close_tab(id)?;
         self.pending_urls.remove(&id);
+        self.opened_from.remove(&id);
         crate::tab_storage_closed(id.0);
         Ok(())
     }
@@ -1475,84 +1507,117 @@ impl AppState {
         self.config.data_dir.join("workspace_state.json")
     }
 
-    fn ensure_download_dir(&self) {
-        if let Err(err) = fs::create_dir_all(&self.config.download_dir) {
-            tracing::warn!("Failed to create download directory: {}", err);
+    /// Download `run` (its number in this process) has its name and is arriving.
+    pub fn download_started(&mut self, run: u64, url: &str, path: &Path) {
+        let id = self.list_download(url, &file_name_of(path), DownloadStatus::InProgress);
+        self.running_downloads.insert(run, id);
+        if let Some(item) = self.downloads.last_mut() {
+            item.path = Some(PortablePath::from(path));
         }
     }
 
-    #[allow(dead_code)]
-    pub fn prepare_download_path(&self, url: &str) -> PathBuf {
-        self.ensure_download_dir();
-        let file_name = Self::suggested_download_name(url, self.next_download_id);
-        Self::unique_file_path(&self.config.download_dir, &file_name)
+    pub fn download_progress(&mut self, run: u64, received: u64, total: Option<u64>) {
+        let part = total.filter(|total| *total > 0).map(|total| (received as f64 / total as f64).min(1.0) as f32);
+        if let Some(item) = self.running_download_item(run) {
+            item.progress = part;
+        }
     }
 
-    #[allow(dead_code)]
-    pub fn register_download(&mut self, url: &str, target_path: &Path) {
+    pub fn download_ended(&mut self, run: u64, end: DownloadEnd) {
+        let Some(item) = self.running_download_item(run) else { return };
+        item.finished_at = Some(Self::current_timestamp_secs());
+        item.progress = None;
+        // A file that did not arrive is not on disk: nothing to open or show.
+        item.path = None;
+        match end {
+            DownloadEnd::Completed(path) => {
+                item.status = DownloadStatus::Completed;
+                item.path = Some(PortablePath::from(path));
+            }
+            DownloadEnd::Cancelled => item.status = DownloadStatus::Cancelled,
+            DownloadEnd::Failed(error) => {
+                item.status = DownloadStatus::Failed;
+                item.error = Some(error);
+            }
+        }
+        self.running_downloads.remove(&run);
+    }
+
+    /// A download that failed, listed now if it never got as far as a name on disk.
+    pub fn download_failed(&mut self, run: u64, url: &str, name: &str, error: String) {
+        if !self.running_downloads.contains_key(&run) {
+            let id = self.list_download(url, name, DownloadStatus::InProgress);
+            self.running_downloads.insert(run, id);
+        }
+        self.download_ended(run, DownloadEnd::Failed(error));
+    }
+
+    /// The running download listed as `id`: its number in this process.
+    pub fn running_download(&self, id: u64) -> Option<u64> {
+        self.running_downloads.iter().find(|(_, listed)| **listed == id).map(|(run, _)| *run)
+    }
+
+    /// Where listed download `id` was saved, once it is whole.
+    pub fn saved_download(&self, id: u64) -> Option<PathBuf> {
+        let item = self.downloads.iter().find(|item| item.id == id && item.status == DownloadStatus::Completed)?;
+        item.path.as_ref().map(|path| path.as_ref().to_path_buf())
+    }
+
+    /// `tab` has no page, because `asked` was answered with a file. A tab at that address gives it up at once
+    /// (each time it is selected, and at the next start, it would save the file again), and what is to become of it.
+    pub(crate) fn empty_tab(&mut self, tab: TabId, asked: &Url) -> Option<EmptiedTab> {
+        let shown = self.shell.get_active_tab().is_some_and(|active| active.id == tab);
+        let info = self.shell.get_tab(tab).filter(|info| info.url == *asked)?;
+        let alone = self.shell.list_tabs(Some(info.workspace_id)).len() == 1;
+        // A tab that showed a page before is the person's to close.
+        let had_page = info.title.is_some() || info.locked;
+        let from = self.opened_from.remove(&tab).filter(|from| self.shell.get_tab(*from).is_some());
+        let _ = self.shell.update_tab_url(tab, Url::parse(crate::NEW_TAB_URL).ok()?);
+        self.pending_urls.remove(&tab);
+        Some(if had_page || alone { EmptiedTab::Blank { shown } } else { EmptiedTab::Close { back_to: from.filter(|_| shown) } })
+    }
+
+    fn running_download_item(&mut self, run: u64) -> Option<&mut DownloadItem> {
+        let id = *self.running_downloads.get(&run)?;
+        self.downloads.iter_mut().find(|item| item.id == id)
+    }
+
+    fn list_download(&mut self, url: &str, name: &str, status: DownloadStatus) -> u64 {
         let id = self.next_download_id;
         self.next_download_id = self.next_download_id.saturating_add(1);
-        let file_name = target_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("download-{}", id));
         self.downloads.push(DownloadItem {
             id,
-            url: url.to_string(),
-            file_name,
-            status: DownloadStatus::InProgress,
-            path: Some(PortablePath::from(target_path)),
+            url: url.chars().take(MAX_LISTED_URL).collect(),
+            file_name: name.to_string(),
+            status,
+            path: None,
             progress: None,
             started_at: Self::current_timestamp_secs(),
             finished_at: None,
             error: None,
         });
+        id
     }
 
-    #[allow(dead_code)]
-    pub fn finalize_download(&mut self, url: &str, saved_path: Option<PathBuf>, success: bool) {
-        // Convert saved_path to string for comparison
-        let saved_path_str = saved_path
-            .as_ref()
-            .and_then(|p| p.to_str().map(|s| s.to_string()));
-
-        if let Some(item) = self
-            .downloads
-            .iter_mut()
-            .rev()
-            .filter(|item| item.status == DownloadStatus::InProgress)
-            .find(|item| {
-                // Match by path if available, otherwise by URL
-                if let Some(path_value) = &saved_path_str {
-                    if let Some(item_path) = &item.path {
-                        return item_path.to_string_lossy() == *path_value;
-                    }
-                }
-                item.url == url
-            })
-        {
-            item.status = if success {
-                DownloadStatus::Completed
-            } else {
-                DownloadStatus::Failed
-            };
-            item.finished_at = Some(Self::current_timestamp_secs());
-            if let Some(buffered_path) = saved_path {
-                item.path = Some(PortablePath::from(buffered_path.clone()));
-                if let Some(name) = buffered_path.file_name() {
-                    item.file_name = name.to_string_lossy().into_owned();
-                }
+    /// The downloads the last run did not finish: they failed when it ended, and what they had
+    /// written is removed. One whose end came too late to be noted is whole.
+    fn end_interrupted_downloads(&mut self) {
+        for item in self.downloads.iter_mut().filter(|item| item.status == DownloadStatus::InProgress) {
+            item.progress = None;
+            #[cfg(target_os = "macos")]
+            if item.path.as_ref().is_some_and(|path| rustkit_engine::download::remove_partial(path.as_ref())) {
+                item.status = DownloadStatus::Completed;
+                continue;
             }
-            item.error = if success {
-                None
-            } else {
-                Some("Download failed".to_string())
-            };
+            item.path = None;
+            item.status = DownloadStatus::Failed;
+            item.error = Some("HiWave closed before it finished".to_string());
         }
     }
 
+    /// The Downloads list, newest first.
     pub fn downloads_snapshot(&self) -> Vec<DownloadItem> {
-        self.downloads.clone()
+        self.downloads.iter().rev().cloned().collect()
     }
 
     pub fn active_download_count(&self) -> usize {
@@ -1562,9 +1627,9 @@ impl AppState {
             .count()
     }
 
+    /// Clear the list, but for what is still arriving.
     pub fn clear_download_history(&mut self) {
-        self.downloads.clear();
-        self.next_download_id = 1;
+        self.downloads.retain(|item| item.status == DownloadStatus::InProgress);
     }
 
     fn visit_history_path(&self) -> PathBuf {
@@ -1691,47 +1756,6 @@ impl AppState {
         self.visit_history.clear();
         self.next_visit_id = 1;
         self.save_visit_history()
-    }
-
-    #[allow(dead_code)]
-    fn suggested_download_name(url: &str, idx: u64) -> String {
-        if let Ok(parsed) = Url::parse(url) {
-            if let Some(name) = parsed
-                .path_segments()
-                .and_then(|segments| segments.filter(|seg| !seg.is_empty()).last())
-            {
-                return name.to_string();
-            }
-            if let Some(host) = parsed.host_str() {
-                return host.to_string();
-            }
-        }
-        format!("download-{}", idx)
-    }
-
-    #[allow(dead_code)]
-    fn unique_file_path(dir: &Path, file_name: &str) -> PathBuf {
-        let mut candidate = dir.join(file_name);
-        if !candidate.exists() {
-            return candidate;
-        }
-        let (base, extension) = match file_name.rfind('.') {
-            Some(idx) if idx > 0 => (file_name[..idx].to_string(), file_name[idx..].to_string()),
-            _ => (file_name.to_string(), String::new()),
-        };
-        let mut counter = 1;
-        loop {
-            let next_name = if extension.is_empty() {
-                format!("{}-{}", base, counter)
-            } else {
-                format!("{}-{}{}", base, counter, extension)
-            };
-            candidate = dir.join(&next_name);
-            if !candidate.exists() {
-                return candidate;
-            }
-            counter += 1;
-        }
     }
 
     pub fn shelf_items_for_active_workspace(&self) -> Vec<ShelfItem> {
@@ -2012,7 +2036,8 @@ impl Default for AppConfig {
     fn default() -> Self {
         // Get data directory
         let data_dir = dirs_or_default();
-        let download_dir = data_dir.join("downloads");
+        // The person's own Downloads folder, where they look for a file.
+        let download_dir = dirs::download_dir().unwrap_or_else(|| data_dir.join("downloads"));
 
         Self {
             data_dir,

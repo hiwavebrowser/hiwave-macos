@@ -119,6 +119,8 @@ pub(crate) struct BuildView {
     pub(crate) viewport: Option<(f32, f32)>,
     /// The device pixel ratio an `<img>`'s `srcset` is selected for (E54b).
     pub(crate) dpr: f32,
+    /// Device px per CSS px (`rustkit_css::device_scale` while it builds).
+    pub(crate) scale: f32,
     /// Focus is per-VIEW but the recursive layout builder is view-agnostic,
     /// so the alternative was checking "is this node focused in ANY view",
     /// which would mark a node focused in one view while building another.
@@ -198,6 +200,7 @@ impl LayoutCtx {
         // after them: read before `build`, while it is certainly set.
         let partial_build = crate::restyle_build_active();
         crate::relayout_cause::set_last_build_partial(false);
+        rustkit_css::device_scale::set(view.scale);
         let prev = self.building.replace(Some(Rc::new(view)));
         let _restore = Restore { ctx: self, prev };
         let built = build();
@@ -1063,6 +1066,7 @@ mod tests {
             font_site: rustkit_layout::TopLevelSite::opaque(),
             base_url: None,
             dpr: 1.0,
+            scale: 1.0,
             viewport: None,
             focus: None,
             external_sheets: Rc::default(),

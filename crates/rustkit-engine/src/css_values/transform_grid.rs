@@ -853,16 +853,13 @@ pub(crate) fn find_matching_paren(s: &str) -> Option<usize> {
 pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
     let value = value.trim();
 
-    if value == "auto" {
-        return Some(rustkit_css::TrackSize::Auto);
-    }
-
-    if value == "min-content" {
-        return Some(rustkit_css::TrackSize::MinContent);
-    }
-
-    if value == "max-content" {
-        return Some(rustkit_css::TrackSize::MaxContent);
+    match value {
+        "auto" => return Some(rustkit_css::TrackSize::Auto),
+        "min-content" => return Some(rustkit_css::TrackSize::MinContent),
+        "max-content" => return Some(rustkit_css::TrackSize::MaxContent),
+        // A negative length is not a track size, and drops the template (Chrome 148).
+        _ if value.starts_with('-') => return None,
+        _ => {}
     }
 
     // Check for fr unit
@@ -890,9 +887,9 @@ pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
     if value.starts_with("minmax(") {
         if let Some(close) = find_matching_paren(&value[7..]) {
             let content = &value[7..7 + close];
-            if let Some(comma) = content.find(',') {
-                let min_str = content[..comma].trim();
-                let max_str = content[comma + 1..].trim();
+            // The comma between the two, not one inside a `min()` or `clamp()`.
+            if let [min_str, max_str] = split_by_comma(content)[..] {
+                let (min_str, max_str) = (min_str.trim(), max_str.trim());
                 // `minmax()` takes breadths (CSS Grid 1 §7.2.1): another `minmax()` or a
                 // `fit-content()` inside it does not parse (Chrome 148 alike).
                 let track_fn = |s: &str| s.starts_with("minmax(") || s.starts_with("fit-content(");
@@ -928,7 +925,11 @@ pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
         rustkit_css::Length::Px(px) => Some(rustkit_css::TrackSize::Px(px)),
         rustkit_css::Length::Zero => Some(rustkit_css::TrackSize::Px(0.0)),
         rustkit_css::Length::Rem(rem) => Some(rustkit_css::TrackSize::Px(rem * rustkit_css::root_font_px())),
-        _ => None,
+        rustkit_css::Length::Percent(p) => Some(rustkit_css::TrackSize::Percent(p)),
+        rustkit_css::Length::Auto | rustkit_css::Length::FitContent => None,
+        // `minmax(min(100%, 300px), 1fr)`, `calc(100% - 20rem)`, `20vw`: these were dropped, and
+        // the whole template with them. They need the container: layout resolves them.
+        length => Some(rustkit_css::TrackSize::Length(Box::new(length))),
     }
 }
 
