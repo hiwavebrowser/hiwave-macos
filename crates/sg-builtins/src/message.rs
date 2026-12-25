@@ -5,6 +5,12 @@ use sg_vm::{intrinsic, names, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, S
 /// The longest string there is, in units.
 const LONGEST: usize = 536_870_888;
 
+/// Whether a string can hold `name: message` of these lengths, or the one of them that is not empty.
+fn fits(name: usize, message: usize) -> bool {
+    let between = if name == 0 || message == 0 { 0 } else { 2 };
+    name + message + between <= LONGEST
+}
+
 /// What copying so many units of a string costs, as a charge.
 fn work(units: usize) -> u32 {
     u32::try_from(units / 64).unwrap_or(u32::MAX - 1) + 1
@@ -24,7 +30,7 @@ pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Opti
         let proto = ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
         let error = scope.error_object(scope.at(intrinsic::ERROR_PROTO + proto))?;
         match message {
-            Some(units) if units.len() > LONGEST => scope.define(error, names::MESSAGE, scope.string("<error>")?, Attrs::HIDDEN)?,
+            Some(units) if !fits(0, units.len()) => scope.define(error, names::MESSAGE, scope.string("<error>")?, Attrs::HIDDEN)?,
             Some(units) => {
                 scope.charge(work(units.len()))?;
                 scope.define(error, names::MESSAGE, scope.string_units(units)?, Attrs::HIDDEN)?;
@@ -216,9 +222,8 @@ pub(crate) fn wrong_value<S: Store>(cx: &Scope<'_, S>, value: Local, what: &str)
 
 /// [`joined`] as a string of the program, which has to be able to hold it.
 pub(crate) fn joined_string<S: Store>(cx: &Scope<'_, S>, name: Vec<u16>, message: Vec<u16>) -> Result<Vec<u16>, Halt> {
-    let units = name.len() + message.len();
-    cx.charge(work(units))?;
-    if !name.is_empty() && !message.is_empty() && units + 2 > LONGEST {
+    cx.charge(work(name.len() + message.len()))?;
+    if !fits(name.len(), message.len()) {
         return Err(cx.range_error("Invalid string length"));
     }
     Ok(joined(name, message))
@@ -268,5 +273,20 @@ pub(crate) fn nearest<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Ke
     match nearest_in(cx, at, key)? {
         Some(_) => cx.own(at, key),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fits, LONGEST};
+
+    /// The lengths at which Chrome 148 changes from the text to `Invalid string length` or `<error>`.
+    #[test]
+    fn a_text_fits_up_to_the_longest_string() {
+        assert!(fits(LONGEST, 0) && fits(0, LONGEST));
+        assert!(!fits(LONGEST + 1, 0) && !fits(0, LONGEST + 1));
+        assert!(fits(LONGEST - 3, 1) && fits(1, LONGEST - 3));
+        assert!(!fits(LONGEST - 2, 1) && !fits(1, LONGEST - 2));
+        assert!(!fits(LONGEST - 1, 1));
     }
 }
