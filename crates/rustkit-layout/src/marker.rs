@@ -80,14 +80,16 @@ impl ListMarker {
                 style
             }
         };
-        style.content = None;
-        style.content_counters = None;
         match self.kind {
             MarkerKind::Text(ref text) => {
                 let text = text.clone();
                 style.display = Display::Inline;
                 style.white_space = rustkit_css::WhiteSpace::Pre;
-                let run = LayoutBox::new(BoxType::Text(text), style.clone());
+                // The marker's box keeps its `content`: numbering reads whether it has its own.
+                let mut run = style.clone();
+                run.content = None;
+                run.content_counters = None;
+                let run = LayoutBox::new(BoxType::Text(text), run);
                 let mut marker = LayoutBox::new(BoxType::Inline, style);
                 marker.children.push(run);
                 marker

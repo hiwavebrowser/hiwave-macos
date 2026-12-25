@@ -1749,9 +1749,9 @@ impl layout_ctx::LayoutCtx {
                 style.content_none = v == "none";
                 style.content_counters = None;
                 if let Some(pieces) = counters {
-                    // Numbered once the boxes are built (`lists::number_tree`); not empty, so
-                    // the box has its text run.
-                    style.content = Some(" ".to_string());
+                    // Numbered once the boxes are built (`lists::number_tree`). Every counter is
+                    // 0 until then: the box has its text run, with the spaces it will have.
+                    style.content = Some(crate::lists::unnumbered(&pieces));
                     style.content_counters = Some(Arc::new((v.to_string(), pieces)));
                     return;
                 }
