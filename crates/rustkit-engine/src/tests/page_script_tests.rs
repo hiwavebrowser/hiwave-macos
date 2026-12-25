@@ -509,13 +509,13 @@ fn a_page_with_linked_sheets_is_laid_out_with_them() {
 }
 
 #[test]
-fn a_script_over_16_mib_is_not_started() {
+fn a_script_over_24_mib_is_not_started() {
     let page = r#"<html><head>
 <script src="/huge.js"></script>
 <script>var after = true;</script>
 </head><body>hi</body></html>"#;
-    let huge = format!("var huge = true;\n{}", "// padding\n".repeat(16 * 1024 * 1024 / 11 + 1));
-    assert!(huge.len() > 16 * 1024 * 1024);
+    let huge = format!("var huge = true;\n{}", "// padding\n".repeat(24 * 1024 * 1024 / 11 + 1));
+    assert!(huge.len() > 24 * 1024 * 1024 && huge.len() < 24 * 1024 * 1024 + 100);
     let port = serve(vec![
         ("/", "text/html", page.to_string()),
         ("/huge.js", "text/javascript", huge),

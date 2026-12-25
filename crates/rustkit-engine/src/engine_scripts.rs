@@ -404,7 +404,7 @@ impl Engine {
         if nav_cancel::cancelled(watch) {
             return true;
         }
-        let Some(inserted) = self.views.get(&id).map(|view| view.live_inserted.clone()) else {
+        let Some((inserted, sizes)) = self.views.get(&id).map(|view| (view.live_inserted.clone(), view.script_sizes.clone())) else {
             return true;
         };
         let rounds = if wait { 4 } else { 1 };
@@ -422,6 +422,7 @@ impl Engine {
                     referrer,
                     inspector,
                     &inserted,
+                    &sizes,
                     deadline,
                     execute,
                 ),
@@ -736,6 +737,7 @@ impl Engine {
         let document_url = view.url.clone();
         let inspector = view.inspector.clone();
         let view_document = view.document.clone();
+        let sizes = view.script_sizes.clone();
         bindings.set_scroll_state(view.scroll_offset, view.max_scroll_offset);
         if view.view_blurred {
             let _ = bindings.set_view_focused(false);
@@ -1025,18 +1027,23 @@ impl Engine {
                 log.push(record);
                 continue;
             }
-            // A script over MAX_PAGE_SCRIPT_BYTES is not started: Boa's
-            // parse of it alone would take more memory than a page should
-            // (about 85 bytes per source byte at its peak).
-            if text.len() > MAX_PAGE_SCRIPT_BYTES {
-                let record = ScriptRecord {
-                    source: label,
-                    bytes: text.len(),
-                    elapsed_ms: 0,
-                    outcome: ScriptOutcome::Skipped("too large to run inside the script budget"),
-                };
-                facts.ended(&inspector, &record, None, None);
+            // One that is too large is not started, and its element hears so, as one that was not fetched. An inline
+            // script has no `error` of its own.
+            if let Err(outcome) = sizes.admit(text.len(), &label, bindings, &inspector) {
+                let source = label.clone();
+                let fetched = !source.starts_with("inline#");
+                let record = ScriptRecord { source: label, bytes: text.len(), elapsed_ms: 0, outcome };
+                facts.ended(&inspector, &record, None, fetched.then_some("error"));
                 log.push(record);
+                if fetched {
+                    log.extend(hear(bindings, node_id, "error", &source));
+                    inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+                    let blocking = feed.entries[position].2 == 0;
+                    if self.stop_parser_after(id, bindings, view_document.as_deref(), node_id, blocking) {
+                        cancel_rest(feed, &mut rest);
+                        break;
+                    }
+                }
                 continue;
             }
             if is_module {
@@ -1720,13 +1727,14 @@ impl Engine {
     /// as skipped, and the page's timers are left to the live loop. Does
     /// nothing when JavaScript is off.
     pub(crate) fn run_html_load_scripts(&mut self, id: EngineViewId, watch: &NavWatch) -> bool {
-        let (bindings, mut log, document, inspector) = match self.views.get_mut(&id) {
+        let (bindings, mut log, document, inspector, sizes) = match self.views.get_mut(&id) {
             Some(view) => match (view.bindings.take(), view.document.clone()) {
                 (Some(bindings), Some(document)) => (
                     bindings,
                     std::mem::take(&mut view.script_log),
                     document,
                     view.inspector.clone(),
+                    view.script_sizes.clone(),
                 ),
                 (bindings, _) => {
                     view.bindings = bindings;
@@ -1821,14 +1829,14 @@ impl Engine {
                     continue;
                 }
             };
-            if poisoned.get() || script_js_exhausted() || text.len() > MAX_PAGE_SCRIPT_BYTES {
-                let outcome = if poisoned.get() {
-                    ScriptOutcome::Skipped("JS engine panicked earlier on this page")
-                } else if text.len() > MAX_PAGE_SCRIPT_BYTES {
-                    ScriptOutcome::Skipped("too large to run inside the script budget")
-                } else {
-                    ScriptOutcome::OverBudget
-                };
+            let may_run = if poisoned.get() {
+                Err(ScriptOutcome::Skipped("JS engine panicked earlier on this page"))
+            } else if script_js_exhausted() {
+                Err(ScriptOutcome::OverBudget)
+            } else {
+                sizes.admit(text.len(), &label, &bindings, &inspector)
+            };
+            if let Err(outcome) = may_run {
                 log.push(ScriptRecord { source: label, bytes: text.len(), elapsed_ms: 0, outcome });
                 continue;
             }

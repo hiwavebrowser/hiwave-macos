@@ -132,7 +132,10 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm
     }
 
-    fn store(&self) -> &'v S {
+    /// The store itself, for native code that only reads: a pass over values that allocates nothing need not root
+    /// each one. The store's contract holds for the caller: a method that returns `Result<_, OutOfMemory>` may
+    /// collect, and a value that is not in a register or a `Local` across such a call is lost.
+    pub fn store(&self) -> &'v S {
         &self.vm.store
     }
 
