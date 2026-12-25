@@ -24,3 +24,6 @@
 RangeError: Invalid string length
 y.s
 # ok
+==== sg-case 71445707431447eb
+true false 65533 true B true
+# ok

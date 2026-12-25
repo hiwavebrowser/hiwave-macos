@@ -11,7 +11,6 @@ const NOT_BUILT: &[&str] = &[
     "print(Math.sumPrecise([1, 2]));",
     "print([1, [2]].flat().length);",
     "print(typeof [].flatMap);",
-    "try { print(Object.fromEntries('ab')); } catch (e) { print(e.name); }",
     "print(typeof Object.groupBy);",
     "print(Array.from('ab').length);",
     "print('sumPrecise' in Math && typeof Math.sumPrecise);",
