@@ -6,7 +6,7 @@
 use crate::host::{Side, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
 use crate::runtime::Descriptor;
-use crate::store::{Attrs, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
+use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -548,6 +548,32 @@ impl<'v, S: Store> Scope<'v, S> {
         let Some((key, value, after)) = self.store().table_next(self.peek(table), from) else { return Ok(None) };
         // Both are read before either is rooted, and rooting does not allocate.
         Ok(Some((self.root(key)?, self.root(value)?, after)))
+    }
+
+    // ---- bytes: see `Store` ----
+
+    /// `None` when there is no memory for them.
+    pub fn new_bytes(&self, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.store().new_bytes(length, maximum).ok().map(|bytes| self.root(bytes)).transpose()
+    }
+
+    pub fn bytes_info(&self, bytes: Local) -> BytesInfo {
+        self.store().bytes_info(self.peek(bytes))
+    }
+
+    /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
+    pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
+        Ok(self.store().set_bytes_length(self.cell(bytes)?, length).unwrap_or(false))
+    }
+
+    /// Moves them to new ones. `None`, and nothing changed, when there is no memory, or they are detached.
+    pub fn transfer_bytes(&self, bytes: Local, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        let new = self.store().transfer_bytes(self.cell(bytes)?, length, maximum);
+        new.ok().flatten().map(|bytes| self.root(bytes)).transpose()
+    }
+
+    pub fn copy_bytes(&self, from: (Local, u64), to: (Local, u64), count: u64) -> bool {
+        self.store().copy_bytes((self.peek(from.0), from.1), (self.peek(to.0), to.1), count)
     }
 
     // ---- functions ----

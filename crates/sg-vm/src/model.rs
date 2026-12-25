@@ -5,7 +5,7 @@
 //!
 //! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
 //! heap's, and it is here to be right, not fast.
-use crate::store::{names, Attrs, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
+use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -128,12 +128,32 @@ struct Obj {
     length_writable: bool,
 }
 
+#[derive(Default)]
+struct Bytes {
+    data: Vec<u8>,
+    maximum: Option<u64>,
+    detached: bool,
+}
+
+impl Bytes {
+    /// Where `count` bytes from `at` are.
+    fn span(&self, at: u64, count: u64) -> Option<std::ops::Range<usize>> {
+        let end = at.checked_add(count).filter(|&end| end <= self.data.len() as u64)?;
+        Some(at as usize..end as usize)
+    }
+}
+
+/// The most bytes in one piece, and in all.
+const MOST_BYTES: u64 = 1 << 30;
+const ALL_BYTES: u64 = 4 << 30;
+
 enum Object {
     String(Rc<[u16]>),
     /// Its place in `Heap::symbols`, and the string it was made with or `undefined`.
     Symbol { number: u32, description: Value },
     Env { outer: Value, slots: Box<[Value]> },
     Obj(Box<Obj>),
+    Bytes(Bytes),
     /// Taken by the collector.
     Moved,
 }
@@ -165,6 +185,10 @@ struct Heap {
     collections: u64,
     /// Collect when there are this many objects.
     limit: usize,
+    /// The bytes of all [`Bytes`] at the last collection and what was added since, and how many there may be before
+    /// the next.
+    bytes: u64,
+    bytes_limit: u64,
 }
 
 pub struct Model {
@@ -187,7 +211,7 @@ impl Model {
             registers: (0..registers).map(|_| Cell::new(Value::undefined())).collect(),
             top: Cell::new(0),
             pending: Cell::new(Value::undefined()),
-            heap: RefCell::new(Heap { limit: 1 << 16, ..Heap::default() }),
+            heap: RefCell::new(Heap { limit: 1 << 16, bytes_limit: 1 << 26, ..Heap::default() }),
             stress,
             made: Cell::new(0),
             table_most: Room::MOST,
@@ -274,12 +298,13 @@ impl Model {
                     }
                 }
                 Object::Symbol { description, .. } => *description = forward(*description, &mut new),
-                Object::String(_) | Object::Moved => {}
+                Object::String(_) | Object::Bytes(_) | Object::Moved => {}
             }
             new[scanned] = object;
             scanned += 1;
         }
         heap.limit = (new.len() * 2).max(1 << 16);
+        heap.bytes = new.iter().map(|object| if let Object::Bytes(bytes) = object { bytes.data.len() as u64 } else { 0 }).sum();
         heap.objects = new;
     }
 
@@ -302,6 +327,27 @@ impl Model {
         let address = heap.base + heap.objects.len() as u64;
         heap.objects.push(object);
         Ok(tagged(tag, address))
+    }
+
+    /// Counts `more` bytes, which are now to be made. Collects if it is time to.
+    fn count_bytes(&self, more: u64) -> Result<(), OutOfMemory> {
+        let due = {
+            let heap = self.heap.borrow();
+            heap.bytes.saturating_add(more) > heap.bytes_limit
+        };
+        if due {
+            self.collect();
+        }
+        let mut heap = self.heap.borrow_mut();
+        let all = heap.bytes.saturating_add(more);
+        if all > ALL_BYTES {
+            return Err(OutOfMemory);
+        }
+        if due {
+            heap.bytes_limit = (all * 2).clamp(1 << 26, ALL_BYTES);
+        }
+        heap.bytes = all;
+        Ok(())
     }
 
     /// For a method that may allocate in another store: whoever keeps a value across it without a root is found here.
@@ -356,6 +402,21 @@ impl Heap {
         match &mut self.objects[i] {
             Object::Obj(o) => o,
             _ => panic!("not an object"),
+        }
+    }
+
+    fn bytes(&self, v: Value) -> &Bytes {
+        match self.object(v) {
+            Object::Bytes(bytes) => bytes,
+            _ => panic!("not bytes"),
+        }
+    }
+
+    fn bytes_mut(&mut self, v: Value) -> &mut Bytes {
+        let i = index(v, self.base, self.objects.len());
+        match &mut self.objects[i] {
+            Object::Bytes(bytes) => bytes,
+            _ => panic!("not bytes"),
         }
     }
 
@@ -802,6 +863,75 @@ impl Store for Model {
         let heap = self.heap.borrow();
         let (&number, &(key, value)) = heap.table(table).entries.range(from.number..).next()?;
         Some((key, value, Cursor { number: number + 1, place: 0 }))
+    }
+
+    fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Value, OutOfMemory> {
+        if length > MOST_BYTES {
+            return Err(OutOfMemory);
+        }
+        self.count_bytes(length)?;
+        self.alloc(OBJECT, |_| Object::Bytes(Bytes { data: vec![0; length as usize], maximum, detached: false }))
+    }
+
+    fn bytes_info(&self, bytes: Value) -> BytesInfo {
+        let heap = self.heap.borrow();
+        let bytes = heap.bytes(bytes);
+        BytesInfo { length: bytes.data.len() as u64, maximum: bytes.maximum, detached: bytes.detached }
+    }
+
+    fn set_bytes_length(&self, bytes: &Cell<Value>, length: u64) -> Result<bool, OutOfMemory> {
+        self.collect_if_stressed();
+        let now = self.bytes_info(bytes.get());
+        if now.detached || now.maximum.is_none_or(|maximum| length > maximum) {
+            return Ok(false);
+        }
+        if length > MOST_BYTES {
+            return Err(OutOfMemory);
+        }
+        self.count_bytes(length.saturating_sub(now.length))?;
+        self.heap.borrow_mut().bytes_mut(bytes.get()).data.resize(length as usize, 0);
+        Ok(true)
+    }
+
+    fn transfer_bytes(&self, bytes: &Cell<Value>, length: u64, maximum: Option<u64>) -> Result<Option<Value>, OutOfMemory> {
+        let now = self.bytes_info(bytes.get());
+        if now.detached {
+            return Ok(None);
+        }
+        if length > MOST_BYTES {
+            return Err(OutOfMemory);
+        }
+        self.count_bytes(length.saturating_sub(now.length))?;
+        let new = self.alloc(OBJECT, |_| Object::Bytes(Bytes::default()))?;
+        let mut heap = self.heap.borrow_mut();
+        let emptied = Bytes { data: Vec::new(), maximum: now.maximum.map(|_| 0), detached: true };
+        let mut data = std::mem::replace(heap.bytes_mut(bytes.get()), emptied).data;
+        data.resize(length as usize, 0);
+        *heap.bytes_mut(new) = Bytes { data, maximum, detached: false };
+        Ok(Some(new))
+    }
+
+    fn copy_bytes(&self, from: (Value, u64), to: (Value, u64), count: u64) -> bool {
+        let mut heap = self.heap.borrow_mut();
+        let places = heap.bytes(from.0).span(from.1, count).zip(heap.bytes(to.0).span(to.1, count));
+        let Some((source, target)) = places else { return false };
+        let copy = heap.bytes(from.0).data[source].to_vec();
+        heap.bytes_mut(to.0).data[target].copy_from_slice(&copy);
+        true
+    }
+
+    fn read_bytes<const N: usize>(&self, bytes: Value, at: u64) -> Option<[u8; N]> {
+        let heap = self.heap.borrow();
+        let bytes = heap.bytes(bytes);
+        bytes.data[bytes.span(at, N as u64)?].try_into().ok()
+    }
+
+    fn write_bytes<const N: usize>(&self, bytes: Value, at: u64, value: [u8; N]) -> bool {
+        let mut heap = self.heap.borrow_mut();
+        let bytes = heap.bytes_mut(bytes);
+        let Some(span) = bytes.span(at, N as u64) else { return false };
+        bytes.data[span].copy_from_slice(&value);
+        true
     }
 
     fn global(&self, atom: u32) -> u32 {
