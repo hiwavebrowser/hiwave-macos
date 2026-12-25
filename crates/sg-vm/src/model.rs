@@ -143,9 +143,11 @@ impl Bytes {
     }
 }
 
-/// The most bytes in one piece, and in all.
+/// The most bytes in one piece, and in all. And how much all maximums may come to: they take no memory here, but where
+/// each has its addresses set aside these run out, and a program can see it.
 const MOST_BYTES: u64 = 1 << 30;
 const ALL_BYTES: u64 = 4 << 30;
+const ALL_MAXIMUMS: u64 = 1 << 40;
 
 enum Object {
     String(Rc<[u16]>),
@@ -189,6 +191,8 @@ struct Heap {
     /// the next.
     bytes: u64,
     bytes_limit: u64,
+    /// The maximums of all [`Bytes`], counted in the same way.
+    maximums: u64,
 }
 
 pub struct Model {
@@ -304,7 +308,9 @@ impl Model {
             scanned += 1;
         }
         heap.limit = (new.len() * 2).max(1 << 16);
-        heap.bytes = new.iter().map(|object| if let Object::Bytes(bytes) = object { bytes.data.len() as u64 } else { 0 }).sum();
+        let pieces = || new.iter().filter_map(|object| if let Object::Bytes(bytes) = object { Some(bytes) } else { None });
+        heap.bytes = pieces().map(|bytes| bytes.data.len() as u64).sum();
+        heap.maximums = pieces().filter_map(|bytes| bytes.maximum).fold(0, u64::saturating_add);
         heap.objects = new;
     }
 
@@ -329,24 +335,26 @@ impl Model {
         Ok(tagged(tag, address))
     }
 
-    /// Counts `more` bytes, which are now to be made. Collects if it is time to.
-    fn count_bytes(&self, more: u64) -> Result<(), OutOfMemory> {
+    /// Counts `more` bytes, which are now to be made, and what is added to the maximums. Collects if it is time to.
+    fn count_bytes(&self, more: u64, maximum: u64) -> Result<(), OutOfMemory> {
         let due = {
             let heap = self.heap.borrow();
-            heap.bytes.saturating_add(more) > heap.bytes_limit
+            heap.bytes.saturating_add(more) > heap.bytes_limit || heap.maximums.saturating_add(maximum) > ALL_MAXIMUMS
         };
         if due {
             self.collect();
         }
         let mut heap = self.heap.borrow_mut();
         let all = heap.bytes.saturating_add(more);
-        if all > ALL_BYTES {
+        let maximums = heap.maximums.saturating_add(maximum);
+        if all > ALL_BYTES || maximums > ALL_MAXIMUMS {
             return Err(OutOfMemory);
         }
         if due {
             heap.bytes_limit = (all * 2).clamp(1 << 26, ALL_BYTES);
         }
         heap.bytes = all;
+        heap.maximums = maximums;
         Ok(())
     }
 
@@ -869,7 +877,7 @@ impl Store for Model {
         if length > MOST_BYTES {
             return Err(OutOfMemory);
         }
-        self.count_bytes(length)?;
+        self.count_bytes(length, maximum.unwrap_or(0))?;
         self.alloc(OBJECT, |_| Object::Bytes(Bytes { data: vec![0; length as usize], maximum, detached: false }))
     }
 
@@ -888,7 +896,7 @@ impl Store for Model {
         if length > MOST_BYTES {
             return Err(OutOfMemory);
         }
-        self.count_bytes(length.saturating_sub(now.length))?;
+        self.count_bytes(length.saturating_sub(now.length), 0)?;
         self.heap.borrow_mut().bytes_mut(bytes.get()).data.resize(length as usize, 0);
         Ok(true)
     }
@@ -901,7 +909,7 @@ impl Store for Model {
         if length > MOST_BYTES {
             return Err(OutOfMemory);
         }
-        self.count_bytes(length.saturating_sub(now.length))?;
+        self.count_bytes(length.saturating_sub(now.length), maximum.unwrap_or(0).saturating_sub(now.maximum.unwrap_or(0)))?;
         let new = self.alloc(OBJECT, |_| Object::Bytes(Bytes::default()))?;
         let mut heap = self.heap.borrow_mut();
         let emptied = Bytes { data: Vec::new(), maximum: now.maximum.map(|_| 0), detached: true };

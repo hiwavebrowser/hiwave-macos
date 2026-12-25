@@ -513,8 +513,9 @@ pub trait Store {
 
     // Bytes: what is behind an `ArrayBuffer`. They are a value of their own, which points into the heap and lives in
     // a slot or register like any other, but is no object of the program and takes no other method than these.
-    /// `length` zero bytes, whose length can be changed later if there is a `maximum`. That is only a number and takes
-    /// no memory. `OutOfMemory` is an answer here, not the end of the program: the store refuses what is too long for it.
+    /// `length` zero bytes, whose length can be changed later if there is a `maximum`. That takes no
+    /// memory, but there is a limit to what all of them come to. `OutOfMemory` is an answer here, not the end of the
+    /// program: the store refuses what is too long for it.
     fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Self::V, OutOfMemory>;
     fn bytes_info(&self, bytes: Self::V) -> BytesInfo;
     /// Changes the length; new bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
