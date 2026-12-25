@@ -371,6 +371,8 @@ pub use inspector::{
 };
 pub use rustkit_bindings::MutationKind;
 mod script_net;
+mod script_sizes;
+pub use script_sizes::ScriptSizeLimits;
 mod web_sockets;
 mod module_prefetch;
 mod layout_ctx;
@@ -475,6 +477,9 @@ mod parser_script_event_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_lifecycle_tests.rs"]
 mod script_lifecycle_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_sizes_tests.rs"]
+mod script_sizes_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/relayout_cause_engine_tests.rs"]
 mod relayout_cause_engine_tests;
@@ -3048,6 +3053,9 @@ pub struct EngineConfig {
     /// budget stops a runaway and this is only a backstop. 10M ended a
     /// legitimate heavy loop in 50 to 70 ms in an optimized build (JS1).
     pub script_loop_iteration_limit: u64,
+    /// How large a page's scripts may be, one and together. One over the limit is not run: its element hears
+    /// `error` and the page's console says so.
+    pub script_size_limits: ScriptSizeLimits,
     /// Device pixel ratio an image's `srcset` is selected for (E54b): 1.0 for the headless and
     /// parity captures, the display's scale in the app. Not a layout scale: boxes stay in CSS px.
     pub device_pixel_ratio: f32,
@@ -3180,6 +3188,7 @@ impl Default for EngineConfig {
             script_budget_wall_backstop_ms: 10_000,
             timer_horizon_ms: 5_000,
             script_loop_iteration_limit: 1_000_000_000,
+            script_size_limits: ScriptSizeLimits::default(),
             device_pixel_ratio: 1.0,
             subresource_budget_ms: 8_000,
             script_network_enabled: true,
