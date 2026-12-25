@@ -1,0 +1,315 @@
+==== sg-case 793f2c3ec2c49e26
+forEach grow [1, 2, 3, 4] undefined 6
+forEach cut [1, 2] undefined 2
+forEach empty [1] undefined 0
+forEach hole [1, 2, 4] undefined 4
+forEach write [1, 2, 'changed', 4] undefined 4
+forEach getter [1, 2, 'got', 4] undefined 4
+forEach freeze [1, 2, 3, 4] undefined 4
+forEach proto [1, 2, 'inherited', 4] undefined 4
+forEach far [1, 2, 3, 4] undefined 101
+forEach shift [1, 3, 4] undefined 3
+forEach sort [1, 3, 2, 1] undefined 4
+forEach other [1, 2, 3, 4] undefined 4
+map grow [1, 2, 3, 4] [1, 2, 3, 4] 6
+map cut [1, 2] [1, 2, -, -] 2
+map empty [1] [1, -, -, -] 0
+map hole [1, 2, 4] [1, 2, -, 3] 4
+map write [1, 2, 'changed', 4] [1, 2, 3, 4] 4
+map getter [1, 2, 'got', 4] [1, 2, 3, 4] 4
+map freeze [1, 2, 3, 4] [1, 2, 3, 4] 4
+map proto [1, 2, 'inherited', 4] [1, 2, 3, 4] 4
+map far [1, 2, 3, 4] [1, 2, 3, 4] 101
+map shift [1, 3, 4] [1, 2, 3, -] 3
+map sort [1, 3, 2, 1] [1, 2, 3, 4] 4
+map other [1, 2, 3, 4] [1, 2, 3, 4] 4
+filter grow [1, 2, 3, 4] [1, 2, 3, 4] 6
+filter cut [1, 2] [1, 2] 2
+filter empty [1] [1] 0
+filter hole [1, 2, 4] [1, 2, 4] 4
+filter write [1, 2, 'changed', 4] [1, 2, 'changed', 4] 4
+filter getter [1, 2, 'got', 4] [1, 2, 'got', 4] 4
+filter freeze [1, 2, 3, 4] [1, 2, 3, 4] 4
+filter proto [1, 2, 'inherited', 4] [1, 2, 'inherited', 4] 4
+filter far [1, 2, 3, 4] [1, 2, 3, 4] 101
+filter shift [1, 3, 4] [1, 3, 4] 3
+filter sort [1, 3, 2, 1] [1, 3, 2, 1] 4
+filter other [1, 2, 3, 4] [1, 2, 3, 4] 4
+some grow [1, 2, 3, 4] false 6
+some cut [1, 2] false 2
+some empty [1] false 0
+some hole [1, 2, 4] false 4
+some write [1, 2, 'changed', 4] false 4
+some getter [1, 2, 'got', 4] false 4
+some freeze [1, 2, 3, 4] false 4
+some proto [1, 2, 'inherited', 4] false 4
+some far [1, 2, 3, 4] false 101
+some shift [1, 3, 4] false 3
+some sort [1, 3, 2, 1] false 4
+some other [1, 2, 3, 4] false 4
+every grow [1, 2, 3, 4] true 6
+every cut [1, 2] true 2
+every empty [1] true 0
+every hole [1, 2, 4] true 4
+every write [1, 2, 'changed', 4] true 4
+every getter [1, 2, 'got', 4] true 4
+every freeze [1, 2, 3, 4] true 4
+every proto [1, 2, 'inherited', 4] true 4
+every far [1, 2, 3, 4] true 101
+every shift [1, 3, 4] true 3
+every sort [1, 3, 2, 1] true 4
+every other [1, 2, 3, 4] true 4
+find grow [1, 2, 3, 4] undefined 6
+find cut [1, 2, undefined, undefined] undefined 2
+find empty [1, undefined, undefined, undefined] undefined 0
+find hole [1, 2, undefined, 4] undefined 4
+find write [1, 2, 'changed', 4] undefined 4
+find getter [1, 2, 'got', 4] undefined 4
+find freeze [1, 2, 3, 4] undefined 4
+find proto [1, 2, 'inherited', 4] undefined 4
+find far [1, 2, 3, 4] undefined 101
+find shift [1, 3, 4, undefined] undefined 3
+find sort [1, 3, 2, 1] undefined 4
+find other [1, 2, 3, 4] undefined 4
+findIndex grow [1, 2, 3, 4] -1 6
+findIndex cut [1, 2, undefined, undefined] -1 2
+findIndex empty [1, undefined, undefined, undefined] -1 0
+findIndex hole [1, 2, undefined, 4] -1 4
+findIndex write [1, 2, 'changed', 4] -1 4
+findIndex getter [1, 2, 'got', 4] -1 4
+findIndex freeze [1, 2, 3, 4] -1 4
+findIndex proto [1, 2, 'inherited', 4] -1 4
+findIndex far [1, 2, 3, 4] -1 101
+findIndex shift [1, 3, 4, undefined] -1 3
+findIndex sort [1, 3, 2, 1] -1 4
+findIndex other [1, 2, 3, 4] -1 4
+findLast grow [4, 3, 2, 1] undefined 6
+findLast cut [4, undefined, 2, 1] undefined 2
+findLast empty [4, undefined, undefined, undefined] undefined 0
+findLast hole [4, undefined, 2, 1] undefined 4
+findLast write [4, 'changed', 2, 1] undefined 4
+findLast getter [4, 'got', 2, 1] undefined 4
+findLast freeze [4, 3, 2, 1] undefined 4
+findLast proto [4, 'inherited', 2, 1] undefined 4
+findLast far [4, 3, 2, 1] undefined 101
+findLast shift [4, 4, 3, 2] undefined 3
+findLast sort [4, 2, 3, 4] undefined 4
+findLast other [4, 3, 2, 1] undefined 4
+findLastIndex grow [4, 3, 2, 1] -1 6
+findLastIndex cut [4, undefined, 2, 1] -1 2
+findLastIndex empty [4, undefined, undefined, undefined] -1 0
+findLastIndex hole [4, undefined, 2, 1] -1 4
+findLastIndex write [4, 'changed', 2, 1] -1 4
+findLastIndex getter [4, 'got', 2, 1] -1 4
+findLastIndex freeze [4, 3, 2, 1] -1 4
+findLastIndex proto [4, 'inherited', 2, 1] -1 4
+findLastIndex far [4, 3, 2, 1] -1 101
+findLastIndex shift [4, 4, 3, 2] -1 3
+findLastIndex sort [4, 2, 3, 4] -1 4
+findLastIndex other [4, 3, 2, 1] -1 4
+reduce grow [1, 2, 3, 4] false 6
+reduce cut [1, 2] false 2
+reduce empty [1] false 0
+reduce hole [1, 2, 4] false 4
+reduce write [1, 2, 'changed', 4] false 4
+reduce getter [1, 2, 'got', 4] false 4
+reduce freeze [1, 2, 3, 4] false 4
+reduce proto [1, 2, 'inherited', 4] false 4
+reduce far [1, 2, 3, 4] false 101
+reduce shift [1, 3, 4] false 3
+reduce sort [1, 3, 2, 1] false 4
+reduce other [1, 2, 3, 4] false 4
+reduceRight grow [4, 3, 2, 1] false 6
+reduceRight cut [4, 2, 1] false 2
+reduceRight empty [4] false 0
+reduceRight hole [4, 2, 1] false 4
+reduceRight write [4, 'changed', 2, 1] false 4
+reduceRight getter [4, 'got', 2, 1] false 4
+reduceRight freeze [4, 3, 2, 1] false 4
+reduceRight proto [4, 'inherited', 2, 1] false 4
+reduceRight far [4, 3, 2, 1] false 101
+reduceRight shift [4, 4, 3, 2] false 3
+reduceRight sort [4, 2, 3, 4] false 4
+reduceRight other [4, 3, 2, 1] false 4
+flatMap grow [1, 2, 3, 4] [false, false, false, false] 6
+flatMap cut [1, 2] [false, false] 2
+flatMap empty [1] [false] 0
+flatMap hole [1, 2, 4] [false, false, false] 4
+flatMap write [1, 2, 'changed', 4] [false, false, false, false] 4
+flatMap getter [1, 2, 'got', 4] [false, false, false, false] 4
+flatMap freeze [1, 2, 3, 4] [false, false, false, false] 4
+flatMap proto [1, 2, 'inherited', 4] [false, false, false, false] 4
+flatMap far [1, 2, 3, 4] [false, false, false, false] 101
+flatMap shift [1, 3, 4] [false, false, false] 3
+flatMap sort [1, 3, 2, 1] [false, false, false, false] 4
+flatMap other [1, 2, 3, 4] [false, false, false, false] 4
+# ok
+==== sg-case 381d0692fe6bc232
+indexOf grow -1
+[1, 2, 3, 4, 'n1', 'n2']
+indexOf cut -1
+[1]
+indexOf empty -1
+[]
+indexOf write -1
+[1, 'changed', 3, 4]
+indexOf hole -1
+[1, -, 3, 4]
+includes grow false
+[1, 2, 3, 4, 'n1', 'n2']
+includes cut true
+[1]
+includes empty true
+[]
+includes write false
+[1, 'changed', 3, 4]
+includes hole true
+[1, -, 3, 4]
+lastIndexOf grow -1
+[1, 2, 3, 4, 'n1', 'n2']
+lastIndexOf cut -1
+[1]
+lastIndexOf empty -1
+[]
+lastIndexOf write -1
+[1, 'changed', 3, 4]
+lastIndexOf hole -1
+[1, -, 3, 4]
+slice grow [1, 2, 3, 4]
+[1, 2, 3, 4, 'n1', 'n2']
+slice cut [1, -, -, -]
+[1]
+slice empty [-, -, -, -]
+[]
+slice write [1, 'changed', 3, 4]
+[1, 'changed', 3, 4]
+slice hole [1, -, 3, 4]
+[1, -, 3, 4]
+splice grow [1, 2]
+[3, 4]
+splice cut [1, -]
+[-, -]
+splice empty [-, -]
+[-, -]
+splice write [1, 'changed']
+[3, 4]
+splice hole [1, -]
+[3, 4]
+fill grow 'itself'
+['f', 'f', 'f', 'f', 'n1', 'n2']
+fill cut 'itself'
+['f', 'f', 'f', 'f']
+fill empty 'itself'
+['f', 'f', 'f', 'f']
+fill write 'itself'
+['f', 'f', 'f', 'f']
+fill hole 'itself'
+['f', 'f', 'f', 'f']
+at grow 1
+[1, 2, 3, 4, 'n1', 'n2']
+at cut 1
+[1]
+at empty undefined
+[]
+at write 1
+[1, 'changed', 3, 4]
+at hole 1
+[1, -, 3, 4]
+copyWithin grow 'itself'
+[3, 4, 3, 4, 'n1', 'n2']
+copyWithin cut 'itself'
+[-]
+copyWithin empty 'itself'
+[]
+copyWithin write 'itself'
+[3, 4, 3, 4]
+copyWithin hole 'itself'
+[3, 4, 3, 4]
+with grow [2, 2, 3, 4]
+[1, 2, 3, 4, 'n1', 'n2']
+with cut [2, undefined, undefined, undefined]
+[1]
+with empty [2, undefined, undefined, undefined]
+[]
+with write [2, 'changed', 3, 4]
+[1, 'changed', 3, 4]
+with hole [2, undefined, 3, 4]
+[1, -, 3, 4]
+toSpliced grow [3, 4]
+[1, 2, 3, 4, 'n1', 'n2']
+toSpliced cut [undefined, undefined]
+[1]
+toSpliced empty [undefined, undefined]
+[]
+toSpliced write [3, 4]
+[1, 'changed', 3, 4]
+toSpliced hole [3, 4]
+[1, -, 3, 4]
+flat grow [1, 2, 3, 4]
+[1, 2, 3, 4, 'n1', 'n2']
+flat cut [1]
+[1]
+flat empty []
+[]
+flat write [1, 'changed', 3, 4]
+[1, 'changed', 3, 4]
+flat hole [1, 3, 4]
+[1, -, 3, 4]
+# ok
+==== sg-case 4873603709cfc59a
+join grow 'z,b,a'
+sort grow 5
+5 0,1,2,3,4 b z
+compare grow [1, 2, 3, 'n1']
+[1, 2, 3, 'n1']
+toSorted grow [1, 2, 3]
+join cut 'z,,'
+sort cut 3
+3 0,1,2 b z
+compare cut [1, 2, 3]
+[1, 2, 3]
+toSorted cut [1, 2, 3]
+join write 'z,b,changed'
+sort write 3
+3 0,1,2 b z
+compare write [1, 2, 3]
+[1, 2, 3]
+toSorted write [1, 2, 3]
+join hole 'z,b,'
+sort hole 3
+3 0,1,2 b z
+compare hole [1, 2, 3]
+[1, 2, 3]
+toSorted hole [1, 2, 3]
+join freeze 'z,b,a'
+sort freeze TypeError: Cannot assign to read only property '0' of object '[object Array]'
+3 0,1,2 b a
+compare freeze TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[3, 2, 1]
+toSorted freeze [1, 2, 3]
+# ok
+==== sg-case aa67b13033cabb02
+[1]
+[1]
+[2, 3]
+[1, 2, 3, 4]
+[-, -]
+['n', -]
+[2, 3]
+[1, 2, 3, 'n']
+[2, 4, 3, 4]
+[2, 4, 3, 4]
+[2, 'x', -]
+[2, 'x', -]
+# ok
+==== sg-case 31921482322c670c
+'1,2,'
+'1,2,;1,2,'
+'1,2,3,,4|3,1,2,,4'
+',1'
+thrown 'stop'
+thrown 'stop'
+'fine'
+fn fn toLocaleString
+'x,'
+# ok

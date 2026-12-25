@@ -63,6 +63,8 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   the value without running the program's code. Where that cannot be told yet (a function's source) the error is
   thrown without its message, and a program that reads the message stops.
   `message::tell` is the same for an error of any kind, and for more than one value.
+- **A change that was refused** (read-only, only a getter, not extensible, a fixed `length`): `object::refused_assignment`
+  finds what to throw after `Scope::set_as` answered `false`.
 - **`number 5 is not a function`**, the other way Chrome names a value: `message::wrong_value`. Which of the two a
   function uses is measured, not guessed.
 - **A property without running a getter**: `message::nearest` finds it on the object or what it inherits from.

@@ -311,10 +311,10 @@ const OBJECT_STOPS: &[&str] = &[
     "try { Object.create({constructor: {5: function () {}}[5]}, {a: 1}); } catch (e) { print(typeof e.message); } try { Object.defineProperty({}, 'a', {get: {constructor: {5: function () {}}[5]}}); } catch (e) { print(e.message); }",
     "try { Object.defineProperty({}, 'a', {get: globalThis}); } catch (e) { print(e.message); }",
     // A built-in that is not there yet is no accessor in Chrome.
-    "print([].__lookupGetter__('flat'));",
-    "print(Array.prototype.__lookupSetter__('flat'));",
-    "Array.prototype.__defineGetter__('flat', function () { return 1; }); print([].flat);",
-    "print(Object.assign({}, Object.defineProperty(Array.prototype, 'flat', {enumerable: true})).flat);",
+    "print(Math.__lookupGetter__('sumPrecise'));",
+    "print(Object.create(Math).__lookupSetter__('sumPrecise'));",
+    "Math.__defineGetter__('sumPrecise', function () { return 1; }); print(Math.sumPrecise);",
+    "print(Object.assign({}, Object.defineProperty(Math, 'sumPrecise', {enumerable: true})).sumPrecise);",
 ];
 
 #[test]
