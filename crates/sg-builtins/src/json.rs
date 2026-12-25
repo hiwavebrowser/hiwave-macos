@@ -1067,25 +1067,25 @@ impl<S: Store> Writer<'_, '_, S> {
 
     /// Writes the name of the constructor of container `i`. `false` when it is not known: an object does not keep
     /// yet what made it. For an array and for `arguments` it is certain as long as nothing on the way to the built-in
-    /// prototype says otherwise.
+    /// prototype says otherwise and the built-in constructor has the name it was made with.
     fn constructor(&self, out: &mut Vec<u16>, i: usize) -> Result<bool, Halt> {
         let cx = self.cx.child();
         let store = cx.store();
         let object = self.container(i);
-        let (proto, function, name) = match store.class(object) {
-            Class::Array => (intrinsic::ARRAY_PROTO, kept::ARRAY, "'Array'"),
-            Class::Arguments => (intrinsic::OBJECT_PROTO, kept::OBJECT, "'Arguments'"),
+        let (proto, function, called, name) = match store.class(object) {
+            Class::Array => (intrinsic::ARRAY_PROTO, kept::ARRAY, "Array", "'Array'"),
+            Class::Arguments => (intrinsic::OBJECT_PROTO, kept::OBJECT, "Object", "'Arguments'"),
             _ => return Ok(false),
         };
-        let (proto, function) = (cx.peek(cx.at(proto)), cx.peek(cx.at(function)));
-        let over = store.proto(object);
-        let mut known = store.own(object, Key::TO_STRING_TAG).is_none() && store.own(object, names::CONSTRUCTOR).is_none();
-        if over.kind() != Kind::Null {
-            let same = store.own(proto, names::CONSTRUCTOR).is_some_and(|own| !own.attrs.accessor() && own.value.bits() == function.bits());
-            known &= over.bits() == proto.bits() && same && store.own(proto, Key::TO_STRING_TAG).is_none();
-        }
         push(out, name);
-        Ok(known)
+        let (proto, function) = (cx.peek(cx.at(proto)), cx.peek(cx.at(function)));
+        let is_own = |of: S::V, key: Key, right: &dyn Fn(S::V) -> bool| store.own(of, key).is_some_and(|own| !own.attrs.accessor() && right(own.value));
+        let lacks = |of: S::V, key: Key| store.own(of, key).is_none();
+        let over = store.proto(object);
+        let usual = over.kind() == Kind::Null
+            || over.bits() == proto.bits() && lacks(proto, Key::TO_STRING_TAG) && is_own(proto, names::CONSTRUCTOR, &|v| v.bits() == function.bits());
+        let same_name = |v: S::V| v.kind() == Kind::String && store.with_string(v, |units| called.encode_utf16().eq(units.iter().copied()));
+        Ok(usual && lacks(object, Key::TO_STRING_TAG) && lacks(object, names::CONSTRUCTOR) && is_own(function, names::NAME, &same_name))
     }
 }
 
