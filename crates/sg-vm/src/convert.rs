@@ -16,14 +16,57 @@ pub fn to_int32(d: f64) -> i32 {
 
 /// `Number::toString` in base 10.
 pub fn number_to_string(d: f64) -> String {
+    with_number_text(d, |text| text.iter().map(|c| char::from(*c)).collect())
+}
+
+/// Lends `f` the text `number_to_string` gives, in ASCII, without making a string.
+pub fn with_number_text<R>(d: f64, f: impl FnOnce(&[u8]) -> R) -> R {
+    // Below 2^53 the doubles are at most one apart, so the fewest digits that read back as a whole number are its own.
+    let whole = d.abs() as u64;
+    if whole < 1 << 53 && whole as f64 == d.abs() {
+        return with_digits(d < 0.0, whole, f);
+    }
+    f(fraction_or_large(d).as_bytes())
+}
+
+/// The numbers 0 to 99 in two digits each.
+const PAIRS: &[u8; 200] = b"\
+    0001020304050607080910111213141516171819\
+    2021222324252627282930313233343536373839\
+    4041424344454647484950515253545556575859\
+    6061626364656667686970717273747576777879\
+    8081828384858687888990919293949596979899";
+
+/// Lends `f` the decimal digits of `n`, after a minus sign when it is `negative`.
+fn with_digits<R>(negative: bool, mut n: u64, f: impl FnOnce(&[u8]) -> R) -> R {
+    // The most digits a `u64` has, and the sign.
+    let mut text = [0; 21];
+    let mut at = text.len();
+    loop {
+        let pair = (n % 100) as usize * 2;
+        n /= 100;
+        at -= 2;
+        text[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+        if n == 0 {
+            // The first pair can be one digit with a zero before it.
+            at += usize::from(pair < 20);
+            break;
+        }
+    }
+    if negative {
+        at -= 1;
+        text[at] = b'-';
+    }
+    f(&text[at..])
+}
+
+/// The text of a number that is no whole number below 2^53.
+fn fraction_or_large(d: f64) -> String {
     if d.is_nan() {
         return "NaN".to_owned();
     }
     if d.is_infinite() {
         return if d > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
-    }
-    if d == 0.0 {
-        return "0".to_owned();
     }
     // The shortest digits that read back as `d`: "d.ddde±x".
     let text = format!("{:e}", d.abs());

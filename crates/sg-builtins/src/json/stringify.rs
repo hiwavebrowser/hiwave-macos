@@ -2,7 +2,7 @@
 use super::plain::{plain, Left, Reading};
 use super::{enumerable, push, register, throw, too_deep, Keys, Level, CHUNK, MAX_LENGTH, RAW_JSON, STRINGIFY_DEPTH, UNITS_PER_CHARGE};
 use crate::{element, kept, length_of, Out};
-use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
+use sg_vm::{intrinsic, names, with_number_text, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -127,24 +127,11 @@ pub(super) fn quote(out: &mut Vec<u16>, units: &[u16], limit: usize, charge: imp
 
 /// Writes a number: what is not finite is `null`.
 pub(super) fn write_number(out: &mut Vec<u16>, d: f64) {
-    push(out, &if d.is_finite() { number_to_string(d) } else { "null".to_owned() });
-}
-
-/// Writes an integer, which most numbers are.
-pub(super) fn write_int(out: &mut Vec<u16>, i: i32) {
-    if i < 0 {
-        out.push(u16::from(b'-'));
+    if d.is_finite() {
+        with_number_text(d, |text| out.extend(text.iter().map(|c| u16::from(*c))));
+    } else {
+        push(out, "null");
     }
-    let start = out.len();
-    let mut n = i.unsigned_abs();
-    loop {
-        out.push(48 + (n % 10) as u16);
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    out[start..].reverse();
 }
 
 /// Writes a property's name.
