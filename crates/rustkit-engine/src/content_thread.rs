@@ -3138,6 +3138,40 @@ mod tests {
         }
     }
 
+    /// The new document is there, and the window has no frame of it yet: a click made then is still the page before's.
+    #[test]
+    fn a_click_before_the_new_page_is_shown_stays_with_the_page_before() {
+        let (port, release, seen) = serve(|path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/late.js" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match path {
+                "/late.js" => (200, "text/javascript", b"window.late = true".to_vec()),
+                "/next" => (200, "text/html", format!("{INPUT_PAGE}<script src=/late.js></script>").into_bytes()),
+                _ => (200, "text/html", INPUT_PAGE.into()),
+            }
+        });
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        wait_complete(&page, first);
+        page.enqueue(PageCmd::SetVisible { visible: false });
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/next")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while page.committed_nav() != nav_id {
+            assert!(Instant::now() < end, "the next document never committed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/late.js"), "the next page is still loading");
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next||false|\")");
+        release.store(true, Ordering::Release);
+        wait_complete(&page, nav_id);
+        page.enqueue(PageCmd::SetVisible { visible: true });
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next|mousedown mouseup click|true|\")");
+    }
+
     /// A navigation that shows no new document leaves the page its input.
     #[test]
     fn input_made_during_a_navigation_without_a_document_stays_with_the_page() {
