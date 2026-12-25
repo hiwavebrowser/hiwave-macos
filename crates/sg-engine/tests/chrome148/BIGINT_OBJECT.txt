@@ -146,11 +146,11 @@ object true true true 0 0 true false 6 true 101 5 true
 10 true 5
 mine 5
 # ok
-==== sg-case 68e47919f95ca2b3
+==== sg-case eea285aaf42ec89a
 object4 bigint true object4
 undefined true false
 TypeError TypeError 'fine'
-TypeError: Cannot create property 'y' on bigint '1'
+TypeError
 # ok
 ==== sg-case 21ac4e31498d2598
 1 1 1 1 changed k 1

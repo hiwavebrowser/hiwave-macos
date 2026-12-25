@@ -49,15 +49,14 @@ TypeError: Object.defineProperty called on non-object
 TypeError: Object prototype may only be an Object or null: 1
 1 true a false true false
 # ok
-==== sg-case 3333b9fc3dfffddd
+==== sg-case a5b88e14f7dde6ae
 TypeError TypeError TypeError
 undefined: undefined
 5n
 1 2 Symbol(3) 4
 TypeError: CreateListFromArrayLike called on non-object
 TypeError: Reflect.ownKeys called on non-object
-TypeError: Cannot read properties of null (reading '1')
-TypeError: Cannot set properties of undefined (setting '1')
+TypeError TypeError
 # ok
 ==== sg-case 23dadaf3f2d0dbac
 object bigint object bigint

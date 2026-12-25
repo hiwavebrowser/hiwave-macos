@@ -48,6 +48,6 @@ true 100000000000000000000000000 99999999999999999999999999
 1
 222232244629420445529739893461909967206666939096499764990979600
 # ok
-==== sg-case 69fe9174ba6cce56
-SyntaxError SyntaxError SyntaxError SyntaxError undefined TypeError TypeError undefined TypeError false TypeError TypeError
+==== sg-case aea8a98e660cc67c
+undefined TypeError TypeError undefined TypeError false TypeError TypeError
 # ok

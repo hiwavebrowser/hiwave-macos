@@ -152,7 +152,7 @@ RangeError: Exponent must be positive
 4n
 '4a'
 # ok
-==== sg-case 60ff2cab9ed645cd
+==== sg-case 69b0631d24dba8c0
 TypeError: Cannot mix BigInt and other types, use explicit conversions
 TypeError: Cannot mix BigInt and other types, use explicit conversions
 TypeError TypeError TypeError TypeError TypeError '1[object Object]' '1' '11' TypeError
@@ -209,7 +209,7 @@ RangeError: Division by zero
 RangeError: Division by zero
 RangeError: Division by zero
 # ok
-==== sg-case 2e60809f5bd78100
+==== sg-case 949b72b6a7e6c596
 + 8n a.v b.v
 + TypeError a.v b.v
 + RangeError a.v stop
@@ -279,7 +279,7 @@ RangeError: Division by zero
 == false 
 == false b.v
 # ok
-==== sg-case f816358141597d41
+==== sg-case 9e36181f2f1f50d1
 - -6n a.v
 - -6 a.v
 ~ -7n a.v

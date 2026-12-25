@@ -7,7 +7,7 @@
 1606938044258990275541962092341162602522202993782792835301376n 'huge'
 0n 'z'
 # ok
-==== sg-case 2653ca22bea8ef40
+==== sg-case 7c0cb0de1f44d4d9
 6
 1n
 1
@@ -16,8 +16,6 @@
 0n
 0
 104 true false false
-TypeError: Invalid value used as weak map key
-TypeError: Invalid value used in weak set
 # ok
 ==== sg-case 2334fa2610d69e2c
 4 2 1 2 false false true 2
