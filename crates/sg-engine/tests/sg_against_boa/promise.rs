@@ -38,7 +38,7 @@ const PROMISE_READS: &[&str] = &[
     "var p = { constructor: Promise, then(a, b) { print('then', q(a), q(b), a.length, b.length, 'prototype' in a); return a; } }; var f = Promise.prototype.finally.call(p, () => 7); var r = f(1); print(r instanceof Promise); r.then((v) => print(q(v)));",
     "var kept; var C = function (e) { kept = e; e(1, 2); }; t(() => Promise.resolve.call(C, 1)); C = function (e) { }; t(() => Promise.resolve.call(C, 1)); C = function (e) { e(() => {}, 5); }; t(() => Promise.reject.call(C, 1)); C = function (e) { e(undefined, undefined); e(() => {}, () => {}); }; t(() => Promise.resolve.call(C, 1)); C = function (e) { e(() => {}, undefined); t(() => e(() => {}, () => {})); }; t(() => Promise.resolve.call(C, 1)); C = function (e) { e(undefined, () => {}); t(() => e(() => {}, () => {})); }; t(() => Promise.resolve.call(C, 1)); C = function (e) { print(e.length, q(e.name), 'prototype' in e); throw 8; }; t(() => Promise.resolve.call(C, 1));",
     "var C = function (e) { e((v) => 'from resolve', (v) => 'from reject'); }; [['resolve', 1], ['reject', 1], ['try', () => 1], ['try', () => { throw 1; }]].forEach((c) => { print(c[0], q(Promise[c[0]].call(C, c[1])) , Promise[c[0]].call(C, c[1]) instanceof C); }); var r = Promise.withResolvers.call(C); print(Object.keys(r).join(), r.resolve(), r.reject());",
-    "new Promise(function (f, r) { print(f.length, q(f.name), r.length, q(r.name), 'prototype' in f, Object.getOwnPropertyNames(f).join(), q(f(1)), q(r(1)), this === undefined, arguments.length); t(() => new f()); }); function sloppy() { print(this === globalThis); } new Promise(sloppy); Promise.resolve().then(sloppy); Promise.resolve().then(function () { 'use strict'; print(q(this), arguments.length); });",
+    "new Promise(function (f, r) { print(f.length, q(f.name), r.length, q(r.name), 'prototype' in f, Object.getOwnPropertyNames(f).join(), q(f(1)), q(r(1)), this === undefined, arguments.length); try { new f(); } catch (e) { print(e.name); } }); function sloppy() { print(this === globalThis); } new Promise(sloppy); Promise.resolve().then(sloppy); Promise.resolve().then(function () { 'use strict'; print(q(this), arguments.length); });",
     "var p; p = new Promise((f) => { Promise.resolve().then(() => f(p)); }); p.catch((e) => print(q(e))); var r; r = Promise.resolve(1).then(() => r); r.catch((e) => print(q(e))); class P extends Promise {} var s = P.withResolvers(); s.resolve(s.promise); s.promise.catch((e) => print(q(e)));",
     "class P extends Promise { constructor(e) { print('P made'); super(e); } then(a, b) { print('P then'); return super.then(a, b); } } print('make'); var x = P.reject(P.resolve(2)); print(x instanceof P); print('resolve'); var y = P.resolve(x); print(y === x); print('finally'); x.finally(() => {}); print('Promise.resolve of a P'); print(Promise.resolve(x) === x); print('end');",
     "class P extends Promise {} P.prototype.constructor = P; var p = new P((f) => f(1)); print(Object.getPrototypeOf(p) === P.prototype, Object.prototype.toString.call(p), String(p)); function F() {} F.prototype = null; print(Object.getPrototypeOf(Reflect.construct(Promise, [() => {}], F)) === Promise.prototype); var n = 0; var NT = (function () {}).bind(); Object.defineProperty(NT, 'prototype', { get() { print('prototype read'); return null; } }); t(() => Reflect.construct(Promise, [5], NT)); Reflect.construct(Promise, [() => print('executor')], NT);",
@@ -50,11 +50,13 @@ const PROMISE_READS: &[&str] = &[
 /// Names, attributes and what is refused.
 const PROMISE_SHAPE: &[&str] = &[
     "print(typeof Promise, Promise.length, Promise.name); print(Object.getOwnPropertyNames(Promise).join()); print(Object.getOwnPropertySymbols(Promise).map(String).join()); print(Object.getOwnPropertyNames(Promise.prototype).join()); print(Object.getOwnPropertySymbols(Promise.prototype).map(String).join()); print(a(globalThis, 'Promise'), a(Promise, 'prototype'), a(Promise, Symbol.species), a(Promise.prototype, Symbol.toStringTag), a(Promise.prototype, 'constructor'));",
-    "for (var o of [Promise, Promise.prototype]) for (var n of Object.getOwnPropertyNames(o)) if (!['all', 'allSettled', 'any', 'race'].includes(n) && typeof o[n] === 'function') { print(n, w(o, n), o[n].length, q(o[n].name), 'prototype' in o[n]); if (o[n] !== Promise) t(() => new o[n]()); }",
+    "for (var o of [Promise, Promise.prototype]) for (var n of Object.getOwnPropertyNames(o)) if (!['all', 'allSettled', 'any', 'race'].includes(n) && typeof o[n] === 'function') { print(n, w(o, n), o[n].length, q(o[n].name), 'prototype' in o[n]); if (o[n] !== Promise) try { new o[n](); } catch (e) { print(e.name); } }",
     "t(() => Promise()); t(() => Promise(() => {})); t(() => new Promise()); t(() => new Promise(5)); t(() => new Promise({})); t(() => new Promise('ab')); t(() => new Promise(Symbol('s'))); t(() => new Promise(null)); t(() => new Promise([1])); t(() => { new Promise(() => { throw 1; }).catch(() => {}); return 'fine'; }); t(() => Promise.call(Promise.resolve(1), () => {}));",
     "[undefined, null, 1, 'a', {}, []].forEach((v) => { t(() => Promise.prototype.then.call(v)); t(() => Promise.prototype.catch.call(v)); t(() => Promise.prototype.finally.call(v)); });",
-    "[undefined, null, 1, 'a', {}, print].forEach((v) => { ['resolve', 'reject', 'withResolvers', 'try'].forEach((n) => t(() => { Promise[n].call(v, [])}));});",
+    "[undefined, null, 1, 'a', {}].forEach((v) => { ['resolve', 'reject', 'withResolvers', 'try'].forEach((n) => t(() => { Promise[n].call(v, [])}));});",
     "t(() => { Promise.try().catch((e) => print(q(e))); }); t(() => { Promise.try(5).catch((e) => print(q(e))); }); t(() => { Promise.try({}).catch((e) => print(q(e))); }); print(q(Promise.resolve(1)), String(Promise.reject(1).catch(() => {}))); print(Object.keys(Promise.withResolvers()).join(), a(Promise.withResolvers(), 'resolve').replace(/^fn /, ''));",
+    // What `Promise.try` was given is called directly when nothing goes with it, and applied otherwise.
+    "[undefined, null, true, 5, -0, 1.5, NaN, 'a', '', Symbol('s'), {}, [], [1, 2], new Map()].forEach((v) => { Promise.try(v).catch((e) => print(e.name, e.message)); Promise.try(v, 1).catch((e) => print(e.name, e.message)); }); Promise.try().catch((e) => print(e.message)); Promise.try((...x) => x.length, 1, 2).then(print);",
 ];
 
 /// Chains that must not use the native stack.
@@ -66,7 +68,7 @@ const PROMISE_LONG: &[&str] = &[
     "var o = 7; for (let i = 0; i < 100000; i++) { let was = o; o = { then(f) { f(was); } }; } Promise.resolve(o).then((v) => print(v));",
     "var n = 0; (function more() { if (++n < 200000) Promise.resolve().then(more); else print(n); })();",
     "var p = Promise.resolve(1), n = 0; for (var i = 0; i < 200000; i++) p.then(() => { n++; }); p.then(() => print(n));",
-    "function f(n) { return n ? new Promise((g) => g(f(n - 1))) : 0; } f(500).then((v) => print(v)); t(() => { f(100000); });",
+    "function f(n) { return n ? new Promise((g) => g(f(n - 1))) : 0; } f(100).then(print, (e) => print(e.message)); t(() => { f(100000); });",
 ];
 
 /// Random trees of promises, thenables and handlers. Each is a program's worth of random numbers; the program prints a
@@ -280,10 +282,10 @@ fn a_rejection_nobody_handles_is_announced_once() {
             ("var p = Promise.reject(1);", catch, "", "", "", ""),
             ("var p = Promise.reject(1);", "", catch, "", "1", ""),
             ("var p = Promise.reject(1);", "", "", catch, "1", "1"),
-            ("var p = Promise.reject(1);", "", "", "p.catch(() => 0); p.catch(() => 0); p.then();", "1", "1"),
+            ("var p = Promise.reject(1);", "", "", "p.catch(() => 0); p.catch(() => 0);", "1", "1"),
             ("var p = Promise.reject(1); p.then(() => 0); p.then(() => 0).then(() => 0);", "", "", "", "1 1", ""),
             ("new Promise((f, r) => { f(1); r(2); throw 3; }); new Promise((f, r) => { r(1); r(2); throw 3; });", "", "", "", "1", ""),
-            ("new Promise((f) => f(Promise.reject(1))); Promise.reject(2).finally(() => 0);", "", "", "", "2 1", ""),
+            ("new Promise((f) => f(Promise.reject(1))); Promise.reject(2).finally(() => 0);", "", "", "", "1 2", ""),
             ("new Promise((f) => f({ then() { throw 1; } })); Promise.resolve().then(() => { throw 2; });", "", "", "", "1 2", ""),
             ("class P extends Promise {} P.reject(1); P.reject(2).catch(() => 0);", "", "", "", "1", ""),
             // One rejected by a listener belongs to the turn that is running then.

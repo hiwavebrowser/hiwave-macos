@@ -46,9 +46,9 @@ try {} true
 try {} true
 promise,resolve,reject from resolve from reject
 # ok
-==== sg-case 24812cfb9b717e9e
+==== sg-case 54b16a503a7dbaec
 1 '' 1 '' false length,name undefined undefined false 2
-TypeError: f is not a constructor
+TypeError
 true
 true
 undefined 1

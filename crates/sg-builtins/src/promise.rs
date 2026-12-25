@@ -8,6 +8,7 @@ pub use rejected::{announce, end_of_turn, late_handlers};
 use crate::iterator::wrong_receiver;
 use crate::map::species;
 use crate::message::{complain, wrong_value};
+use crate::reflect::not_applicable;
 use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Promises, Scope, Store};
 use state::{caught, is_promise, new_promise, reject, resolve, resolving_pair, then, unused, Reaction};
@@ -167,8 +168,10 @@ fn try_static<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let rest: Vec<Local> = args.iter().skip(1).collect();
     let end = if cx.is_callable(f) {
         cx.call(f, cx.undefined(), &rest)
-    } else {
+    } else if rest.is_empty() {
         Err(wrong_value(cx, f, " is not a function"))
+    } else {
+        Err(not_applicable(cx, f))
     };
     made.settle(cx, caught(cx, end)?)?;
     Ok(made.promise)
@@ -210,6 +213,10 @@ fn then_method<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// `Invoke(value, "then", handlers)`.
 fn invoke_then<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, handlers: &[Local]) -> Out<'s> {
+    if cx.is_nullish(value) {
+        let what = if cx.is_undefined(value) { "undefined" } else { "null" };
+        return Err(cx.type_error(&format!("Cannot read properties of {what} (reading 'then')")));
+    }
     let then = cx.get(value, names::THEN)?;
     if !cx.is_callable(then) {
         return Err(wrong_value(cx, then, " is not a function"));

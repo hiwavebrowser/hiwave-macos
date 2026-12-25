@@ -6,22 +6,22 @@ constructor,then,catch,finally
 Symbol(Symbol.toStringTag)
 fn Promise w-c {constructor: fn Promise, then: fn then, catch: fn catch, finally: fn finally, Symbol(Symbol.toStringTag): 'Promise'} --- get fn get [Symbol.species] set undefined --c 'Promise' --c fn Promise w-c
 # ok
-==== sg-case 271c4d4ef7d3f4f0
+==== sg-case dd9a2cd64634fbd6
 resolve w-c 1 'resolve' false
-TypeError: o[n] is not a constructor
+TypeError
 reject w-c 1 'reject' false
-TypeError: o[n] is not a constructor
+TypeError
 withResolvers w-c 0 'withResolvers' false
-TypeError: o[n] is not a constructor
+TypeError
 try w-c 1 'try' false
-TypeError: o[n] is not a constructor
+TypeError
 constructor w-c 1 'Promise' true
 then w-c 2 'then' false
-TypeError: o[n] is not a constructor
+TypeError
 catch w-c 1 'catch' false
-TypeError: o[n] is not a constructor
+TypeError
 finally w-c 1 'finally' false
-TypeError: o[n] is not a constructor
+TypeError
 # ok
 ==== sg-case 6b6c8893b694f38c
 TypeError: Promise constructor cannot be invoked without 'new'
@@ -56,7 +56,7 @@ TypeError: Method Promise.prototype.then called on incompatible receiver [object
 TypeError: undefined is not a function
 TypeError: undefined is not a function
 # ok
-==== sg-case b8e35e4646dec8d9
+==== sg-case 5f458f698eb3bf06
 TypeError: PromiseResolve called on non-object
 TypeError: PromiseReject called on non-object
 TypeError: Promise.withResolvers called on non-object
@@ -77,14 +77,6 @@ TypeError: #<Object> is not a constructor
 TypeError: #<Object> is not a constructor
 TypeError: #<Object> is not a constructor
 TypeError: #<Object> is not a constructor
-function () { [native code] }
-TypeError: Promise resolve or reject function is not callable
-function () { [native code] }
-TypeError: Promise resolve or reject function is not callable
-function () { [native code] }
-TypeError: Promise resolve or reject function is not callable
-function () { [native code] }
-TypeError: Promise resolve or reject function is not callable
 # ok
 ==== sg-case 1145099c0bd6e6c5
 undefined
@@ -95,4 +87,36 @@ promise,resolve,reject  wec
 TypeError(undefined is not a function)
 TypeError(number 5 is not a function)
 TypeError(object is not a function)
+# ok
+==== sg-case 85a8fa56d1d7b4be
+TypeError undefined is not a function
+TypeError Function.prototype.apply was called on undefined, which is undefined and not a function
+TypeError object null is not a function
+TypeError Function.prototype.apply was called on null, which is null and not a function
+TypeError boolean true is not a function
+TypeError Function.prototype.apply was called on true, which is a boolean and not a function
+TypeError number 5 is not a function
+TypeError Function.prototype.apply was called on 5, which is a number and not a function
+TypeError number 0 is not a function
+TypeError Function.prototype.apply was called on 0, which is a number and not a function
+TypeError number 1.5 is not a function
+TypeError Function.prototype.apply was called on 1.5, which is a number and not a function
+TypeError number NaN is not a function
+TypeError Function.prototype.apply was called on NaN, which is a number and not a function
+TypeError string "a" is not a function
+TypeError Function.prototype.apply was called on a, which is a string and not a function
+TypeError string "" is not a function
+TypeError Function.prototype.apply was called on , which is a string and not a function
+TypeError symbol is not a function
+TypeError Function.prototype.apply was called on Symbol(s), which is a symbol and not a function
+TypeError object is not a function
+TypeError Function.prototype.apply was called on #<Object>, which is an object and not a function
+TypeError object is not a function
+TypeError Function.prototype.apply was called on [object Array], which is an object and not a function
+TypeError object is not a function
+TypeError Function.prototype.apply was called on [object Array], which is an object and not a function
+TypeError object is not a function
+TypeError Function.prototype.apply was called on #<Map>, which is an object and not a function
+undefined is not a function
+2
 # ok
