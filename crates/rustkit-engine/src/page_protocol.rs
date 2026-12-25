@@ -709,9 +709,6 @@ pub(crate) struct EndpointSide {
     deferred: VecDeque<PageCmd>,
     /// Whose the pointer and key input is.
     input: page_input::InputState,
-    /// Tests: 1 asks the next safe point, after a new document and before its frame, to wait; 2 means it is waiting.
-    #[cfg(test)]
-    mid_hold: Option<Arc<AtomicU64>>,
     /// A command served at a safe point asked to leave the page (a
     /// followed link, a submit, a script navigation).
     asked_to_leave: std::cell::Cell<bool>,
@@ -759,8 +756,6 @@ pub(crate) fn adopt(
             devtools_counters: Arc::default(),
             deferred: VecDeque::new(),
             input,
-            #[cfg(test)]
-            mid_hold: None,
             asked_to_leave: std::cell::Cell::new(false),
             accessibility: false,
             last_accessibility: None,
@@ -1378,26 +1373,6 @@ impl EndpointSide {
         self.end_uncommitted_nav(engine, nav_id, failed);
     }
 
-    /// Tests: wait here so a click can arrive after the waiting input was left behind and before this safe point reads more.
-    #[cfg(test)]
-    fn wait_if_mid_held(&self, engine: &Engine) {
-        let Some(hold) = &self.mid_hold else { return };
-        if hold.load(Ordering::SeqCst) != 1 {
-            return;
-        }
-        let Some(document) = engine.view_control(self.view).map(|control| control.committed_nav()) else {
-            return;
-        };
-        if document == self.input.document() {
-            return;
-        }
-        hold.store(2, Ordering::SeqCst);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while hold.load(Ordering::SeqCst) == 2 && std::time::Instant::now() < end {
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-    }
-
     /// A load's safe point (LAT15): apply what the window sent that may run
     /// while the load holds the engine. Input, resizes, renders, evals and
     /// devtools reads run, in order. The first command of any other kind
@@ -1409,17 +1384,12 @@ impl EndpointSide {
     fn serve_mid_load(&mut self, engine: &mut Engine) -> crate::Served {
         let mut served = crate::Served::default();
         self.leave_input_behind(engine, false);
-        #[cfg(test)]
-        self.wait_if_mid_held(engine);
         for _ in 0..64 {
             match self.rx.try_recv() {
                 Ok(cmd) => self.deferred.push_back(cmd),
                 Err(_) => break,
             }
         }
-        // What arrived with this safe point was made while the window still
-        // had no frame of the new document.
-        self.leave_input_behind(engine, false);
         // A command that may not run here heads the queue (the window's own
         // navigation, Stop, Close...): nothing runs and nothing is reported
         // until the load returns. A script navigation reported now would
@@ -1780,11 +1750,6 @@ impl EndpointSide {
 
     pub(crate) fn set_settle_keys(&mut self, settle: bool) {
         self.settle_keys = settle;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_mid_hold(&mut self, hold: Arc<AtomicU64>) {
-        self.mid_hold = Some(hold);
     }
 
     pub(crate) fn set_wake_window(&mut self, wake: bool) {
@@ -2375,11 +2340,6 @@ impl PageEndpoint {
 
     pub(crate) fn set_settle_keys(&mut self, settle: bool) {
         self.side.set_settle_keys(settle);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_mid_hold(&mut self, hold: Arc<AtomicU64>) {
-        self.side.set_mid_hold(hold);
     }
 
     pub(crate) fn set_wake_window(&mut self, wake: bool) {
