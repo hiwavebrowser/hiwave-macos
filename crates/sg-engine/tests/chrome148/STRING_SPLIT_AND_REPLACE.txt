@@ -120,7 +120,7 @@ asked asked asked asked asked asked
 'aXcb' replace string
 TypeError 'all' 'all' TypeError
 # ok
-==== sg-case 69bb44b2d5b8e442
+==== sg-case a17aa278d2c0fe3f
 ['a' '1true'] 'az1true' 'az1true'
 ['a,' 'true'] 'a,ztrue' 'a,ztrue'
 ['a,1' ''] 'a,1z' 'a,1z'
