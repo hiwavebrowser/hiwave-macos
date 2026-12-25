@@ -24,6 +24,11 @@ fn counters_count() {
 }
 
 #[test]
+fn quotes_open_and_close() {
+    check(CASES, "quotes ");
+}
+
+#[test]
 fn markers_are_numbered_by_their_list() {
     check(CASES, "marker ");
 }
