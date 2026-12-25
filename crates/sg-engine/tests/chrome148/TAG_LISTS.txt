@@ -1,0 +1,67 @@
+==== sg-case 0ed364eb74e6f28c
+w-c 1
+'[]'
+TypeError: Cannot convert undefined or null to object
+'['en']'
+'['en-US']'
+'['en', 'en-US']'
+'[]'
+'['de', 'zh-Hant-TW', 'zh-TW', 'he', 'no', 'nb', 'fil', 'id', 'yi', 'jv', 'ro', 'sr-Latn', 'sr-Latn-RS', 'pt-BR', 'es-419', 'en-001', 'zh', 'und', 'en-DE', 'en-GB', 'de-MM', 'sr-RS', 'en-Latn', 'zh-CN', 'xh', 'fr-FR']'
+RangeError: Invalid language tag: x-foo
+RangeError: Invalid language tag: a
+RangeError: Invalid language tag: 
+RangeError: Invalid language tag: abcd
+RangeError: Invalid language tag: eı
+TypeError: Language ID should be string or object.
+TypeError: Language ID should be string or object.
+RangeError: Invalid language tag: x
+RangeError: Invalid language tag: x
+'[]'
+'[]'
+'[]'
+'[]'
+'['en']'
+'['en']'
+'['en']'
+RangeError: Invalid language tag: e
+'['en-US']'
+'['de']'
+{value: 'en', writable: true, enumerable: true, configurable: true}
+# ok
+==== sg-case 7a492195e253e365
+fn supportedLocalesOf w-c 1
+'['en']'
+'['en-US']'
+'['en-US', 'en']'
+'[]'
+'[]'
+TypeError: Cannot convert undefined or null to object
+RangeError: Invalid language tag: x
+RangeError: Invalid language tag: x
+'['en-US']'
+TypeError: Intl.NumberFormat.supportedLocalesOf called on null or undefined
+'['en']'
+RangeError: Value x out of range for Intl.NumberFormat.supportedLocalesOf options property localeMatcher
+'['en']'
+'['en']'
+read
+'[]'
+fn supportedLocalesOf w-c 1
+'['en']'
+'['en-US']'
+'['en-US', 'en']'
+'[]'
+'[]'
+TypeError: Cannot convert undefined or null to object
+RangeError: Invalid language tag: x
+RangeError: Invalid language tag: x
+'['en-US']'
+TypeError: Intl.PluralRules.supportedLocalesOf called on null or undefined
+'['en']'
+RangeError: Value x out of range for Intl.PluralRules.supportedLocalesOf options property localeMatcher
+'['en']'
+'['en']'
+read
+'[]'
+false
+# ok

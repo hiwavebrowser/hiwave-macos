@@ -1,0 +1,209 @@
+==== sg-case a13bc1e67cc5646c
+'en en en       false   en-Latn-US en en en-Latn-US'
+'en-US en-US en  US     false   en-Latn-US en en en-Latn-US'
+'en-Latn-US en-Latn-US en Latn US     false   en-Latn-US en en en-Latn-US'
+'en-GB en-GB en  GB     false   en-Latn-GB en-GB en-GB en-Latn-GB'
+'und und und       false   en-Latn-US en en en-Latn-US'
+'zh-TW zh-TW zh  TW     false   zh-Hant-TW zh-TW zh-TW zh-Hant-TW'
+'zh-Hant zh-Hant zh Hant      false   zh-Hant-TW zh-TW zh-TW zh-Hant-TW'
+'he he he       false   he-Hebr-IL he he he-Hebr-IL'
+'no no no       false   no-Latn-NO no no no-Latn-NO'
+'nb nb nb       false   nb-Latn-NO nb nb nb-Latn-NO'
+'sr-RS sr-RS sr  RS     false   sr-Cyrl-RS sr sr sr-Cyrl-RS'
+'sr-Latn sr-Latn sr Latn      false   sr-Latn-RS sr-Latn sr-Latn sr-Latn-RS'
+'pt-BR pt-BR pt  BR     false   pt-Latn-BR pt pt pt-Latn-BR'
+'es-419 es-419 es  419     false   es-Latn-419 es-419 es-419 es-Latn-419'
+'en-001 en-001 en  001     false   en-Latn-001 en-001 en-001 en-Latn-001'
+'en-DE en-DE en  DE     false   en-Latn-DE en-DE en-DE en-Latn-DE'
+'en-GB en-GB en  GB     false   en-Latn-GB en-GB en-GB en-Latn-GB'
+'de-MM de-MM de  MM     false   de-Latn-MM de-MM de-MM de-Latn-MM'
+'ro ro ro       false   ro-Latn-RO ro ro ro-Latn-RO'
+'fil fil fil       false   fil-Latn-PH fil fil fil-Latn-PH'
+'und-US und-US und  US     false   en-Latn-US en en en-Latn-US'
+'und-Cyrl und-Cyrl und Cyrl      false   ru-Cyrl-RU ru ru ru-Cyrl-RU'
+'xx xx xx       false   xx xx xx xx'
+'qqq qqq qqq       false   qqq qqq qqq qqq'
+'abcde abcde abcde       false   abcde abcde abcde abcde'
+'en-ZZ en-ZZ en  ZZ     false   en-Latn-US en en en-Latn-US'
+'en-Zzzz en-Zzzz en Zzzz      false   en-Latn-US en en en-Latn-US'
+'sr-ME sr-ME sr  ME     false   sr-Latn-ME sr-ME sr-ME sr-Latn-ME'
+'uz-AF uz-AF uz  AF     false   uz-Arab-AF uz-AF uz-AF uz-Arab-AF'
+'hi-Latn hi-Latn hi Latn      false   hi-Latn-IN hi-Latn hi-Latn hi-Latn-IN'
+'yue yue yue       false   yue-Hant-HK yue yue yue-Hant-HK'
+RangeError: Incorrect locale information provided
+RangeError: First argument to Intl.Locale constructor can't be empty or missing
+RangeError: Incorrect locale information provided
+RangeError: Incorrect locale information provided
+RangeError: Incorrect locale information provided
+RangeError: Incorrect locale information provided
+RangeError: Incorrect locale information provided
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+RangeError: Incorrect locale information provided
+'de de de       false   de-Latn-DE de de de-Latn-DE'
+RangeError: First argument to Intl.Locale constructor can't be empty or missing
+'fr fr fr       false   fr-Latn-FR fr fr fr-Latn-FR'
+'it-IT it-IT it  IT     false   it-Latn-IT it it it-Latn-IT'
+'ja ja ja       false   ja-Jpan-JP ja ja ja-Jpan-JP'
+# ok
+==== sg-case e94b21d2c0bac800
+w-c 1 length name prototype --- 'Intl.Locale' --c constructor toString maximize minimize language script region baseName calendar caseFirst collation firstDayOfWeek hourCycle numeric numberingSystem getCalendars getCollations getHourCycles getNumberingSystems getTimeZones getTextInfo getWeekInfo
+constructor w-c 1 Locale
+toString w-c 0 toString
+maximize w-c 0 maximize
+minimize w-c 0 minimize
+language get language 0 undefined false true
+TypeError: Method Intl.Locale.prototype.language called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.language called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.language called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.language called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.language called on incompatible receiver [object Intl.Locale]
+script get script 0 undefined false true
+TypeError: Method Intl.Locale.prototype.script called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.script called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.script called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.script called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.script called on incompatible receiver [object Intl.Locale]
+region get region 0 undefined false true
+TypeError: Method Intl.Locale.prototype.region called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.region called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.region called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.region called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.region called on incompatible receiver [object Intl.Locale]
+baseName get baseName 0 undefined false true
+TypeError: Method Intl.Locale.prototype.baseName called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.baseName called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.baseName called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.baseName called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.baseName called on incompatible receiver [object Intl.Locale]
+calendar get calendar 0 undefined false true
+TypeError: Method Intl.Locale.prototype.calendar called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.calendar called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.calendar called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.calendar called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.calendar called on incompatible receiver [object Intl.Locale]
+caseFirst get caseFirst 0 undefined false true
+TypeError: Method Intl.Locale.prototype.caseFirst called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.caseFirst called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.caseFirst called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.caseFirst called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.caseFirst called on incompatible receiver [object Intl.Locale]
+collation get collation 0 undefined false true
+TypeError: Method Intl.Locale.prototype.collation called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.collation called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.collation called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.collation called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.collation called on incompatible receiver [object Intl.Locale]
+firstDayOfWeek get firstDayOfWeek 0 undefined false true
+TypeError: Method Intl.Locale.prototype.firstDayOfWeek called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.firstDayOfWeek called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.firstDayOfWeek called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.firstDayOfWeek called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.firstDayOfWeek called on incompatible receiver [object Intl.Locale]
+hourCycle get hourCycle 0 undefined false true
+TypeError: Method Intl.Locale.prototype.hourCycle called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.hourCycle called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.hourCycle called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.hourCycle called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.hourCycle called on incompatible receiver [object Intl.Locale]
+numeric get numeric 0 undefined false true
+TypeError: Method Intl.Locale.prototype.numeric called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.numeric called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.numeric called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.numeric called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.numeric called on incompatible receiver [object Intl.Locale]
+numberingSystem get numberingSystem 0 undefined false true
+TypeError: Method Intl.Locale.prototype.numberingSystem called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.numberingSystem called on incompatible receiver 5
+TypeError: Method Intl.Locale.prototype.numberingSystem called on incompatible receiver undefined
+TypeError: Method Intl.Locale.prototype.numberingSystem called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.numberingSystem called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.toString called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.toString called on incompatible receiver x
+TypeError: Method Intl.Locale.prototype.toString called on incompatible receiver null
+TypeError: Method Intl.Locale.prototype.maximize called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.maximize called on incompatible receiver x
+TypeError: Method Intl.Locale.prototype.maximize called on incompatible receiver null
+TypeError: Method Intl.Locale.prototype.minimize called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.minimize called on incompatible receiver x
+TypeError: Method Intl.Locale.prototype.minimize called on incompatible receiver null
+TypeError: Constructor Intl.Locale requires 'new'
+TypeError: Constructor Intl.Locale requires 'new'
+# ok
+==== sg-case 003f01a1428d5225
+prototype tag language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> en
+prototype tag RangeError: Incorrect locale information provided
+prototype tag RangeError: First argument to Intl.Locale constructor can't be empty or missing
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language script = script RangeError: Incorrect locale information provided
+prototype tag language = language script = script RangeError: Incorrect locale information provided
+prototype tag language = language script = script RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language script region = region RangeError: Incorrect locale information provided
+prototype tag language = language script = script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Cyrl-RS
+prototype tag language = language script = script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Cyrl-RS
+prototype tag language = language script = script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Cyrl-RS
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> abcde
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> abcde-Latn-ME
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> abcde
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> he
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> he-Latn-ME
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> he
+prototype tag language script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> en-DE
+prototype tag language script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Latn-DE
+prototype tag language script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> und-DE
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> und
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> und-Latn-ME
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> und
+prototype tag language script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> en-001
+prototype tag language script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Latn-001
+prototype tag language script region = region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> und-001
+prototype tag language script = script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> en-Zinh
+prototype tag language script = script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Zinh-ME
+prototype tag language script = script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> und-Zinh
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language RangeError: Incorrect locale information provided
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Latn
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Latn-ME
+prototype tag language = language script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Latn
+prototype tag language = language script = script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Cyrl
+prototype tag language = language script = script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Cyrl-ME
+prototype tag language = language script = script region calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem -> sr-Cyrl
+# ok
+==== sg-case a063b01b8c72ea6f
+true false true mine US
+0 {} [object Intl.Locale] en-US
+TypeError: Intl.Locale called on null or undefined
+TypeError: Intl.Locale called on null or undefined
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+{}
+{}
+RangeError: Incorrect locale information provided
+TypeError: Cannot convert a Symbol value to a string
+{}
+RangeError: mine
+en de en-US en-US en-US en-US 1,234
+# ok

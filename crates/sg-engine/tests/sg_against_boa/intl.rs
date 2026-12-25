@@ -71,12 +71,29 @@ for (var i = 0; i < 100; i++) { var o = {}, a = rnd(4), b = rnd(3), c = 1 + rnd(
 pick(o, 'type', 'ordinal'); pick(o, 'notation', 'compact');
 var p = new Intl.PluralRules('en', o), r = []; for (var j = 0; j < 12; j++) { var x = +((rnd(5) ? '' : '-') + (rnd(2) ? '' : rnd(2000)) + rnd(4) + (rnd(3) ? '' : '.' + ['0', '9', '5', '4'][rnd(4)].repeat(rnd(5)) + rnd(10)) + (rnd(5) ? '' : 'e' + rnd(15))); r.push(x + ' ' + p.select(x)); } print(JSON.stringify(o), r.join(' | ')); }";
 
+/// `Intl.Locale`: its forms and parts, its options, and how it behaves.
+const LOCALES: &[&str] = &[
+    "['en', 'en-us', 'EN-Latn-us', 'en-GB', 'und', 'zh-tw', 'zh-HANT', 'iw', 'no', 'nb', 'sr-rs', 'sh', 'pt-BR', 'es-419', 'en-001', 'en-DD', 'en-uk', 'de-BU', 'mo', 'tl', 'und-US', 'und-Cyrl', 'xx', 'qqq', 'abcde', 'en-ZZ', 'en-Zzzz', 'sr-ME', 'uz-AF', 'hi-Latn', 'yue', 'x', '', 'a1', 'abcd', 'en_US', 'i-klingon', 'x-foo', 5, null, undefined, true, Symbol(), 5n, {}, ['de'], [], new String('fr'), {toString() { return 'it-IT'; }}, new Intl.Locale('ja')].forEach((x) => t(() => { var l = new Intl.Locale(x); return [l, l.baseName, l.language, l.script, l.region, l.calendar, l.collation, l.hourCycle, l.caseFirst, l.numeric, l.numberingSystem, l.firstDayOfWeek, l.maximize(), l.minimize(), l.maximize().minimize(), l.minimize().maximize()].join(' '); }));",
+    "var p = Intl.Locale.prototype; print(w(Intl, 'Locale'), Intl.Locale.length, Object.getOwnPropertyNames(Intl.Locale).join(' '), w(Intl.Locale, 'prototype'), a(p, Symbol.toStringTag), Object.getOwnPropertyNames(p).join(' ')); ['constructor', 'toString', 'maximize', 'minimize'].forEach((k) => print(k, w(p, k), p[k].length, p[k].name)); ['language', 'script', 'region', 'baseName', 'calendar', 'caseFirst', 'collation', 'firstDayOfWeek', 'hourCycle', 'numeric', 'numberingSystem'].forEach((k) => { var d = Object.getOwnPropertyDescriptor(p, k); print(k, d.get.name, d.get.length, d.set, d.enumerable, d.configurable); [{}, 5, undefined, p, Object.create(new Intl.Locale('en'))].forEach((v) => t(() => d.get.call(v))); }); ['toString', 'maximize', 'minimize'].forEach((k) => [{}, 'x', null].forEach((v) => t(() => p[k].call(v)))); t(() => Intl.Locale('en')); t(() => Intl.Locale.call(new Intl.Locale('en'), 'en'));",
+    "function run(tag, v) { var log = [], o = {}, F = function () {}.bind(); ['numberingSystem', 'numeric', 'caseFirst', 'hourCycle', 'firstDayOfWeek', 'collation', 'calendar', 'region', 'script', 'language'].forEach((k) => Object.defineProperty(o, k, {get() { log.push(k); return k in v ? {toString() { log.push('= ' + k); return v[k]; }} : undefined; }})); Object.defineProperty(F, 'prototype', {get() { log.push('prototype'); return null; }}); try { log.push('-> ' + Reflect.construct(Intl.Locale, [{toString() { log.push('tag'); return tag; }}, o], F)); } catch (e) { log.push(String(e)); } print(log.join(' ')); } run('en', {}); run('x', {}); run('', {}); [{language: 'x'}, {language: 'de', script: 'x', region: 'fr'}, {region: 'x'}, {region: '1'}, {region: '1234'}, {script: 'Cyrl', region: 'rs', language: 'sr'}, {language: 'abcd'}, {language: 'abcde'}, {language: 'iw'}, {region: 'DD'}, {language: 'de-DE'}, {language: 'und'}, {region: '001'}, {script: 'QAAI'}, {language: ''}, {language: 'e\\u0131'}, {language: 'sh'}, {language: 'sh', script: 'cyrl'}].forEach((v) => { run('en', v); run('sr-Latn-ME', v); run('und', v); });",
+    "class X extends Intl.Locale { get region() { return 'mine'; } } var x = new X('en-US'); print(x instanceof X, x.maximize() instanceof X, x.maximize() instanceof Intl.Locale, x.region, x.maximize().region); print(Object.getOwnPropertyNames(x).length, JSON.stringify(x), Object.prototype.toString.call(x), x + ''); t(() => new Intl.Locale('en', null)); t(() => new Intl.Locale('x', null)); t(() => new Intl.Locale(5, null)); t(() => new Intl.Locale('en', 5)); t(() => new Intl.Locale('en', 'x')); t(() => new Intl.Locale('en', {language: null})); t(() => new Intl.Locale('en', {language: Symbol()})); t(() => new Intl.Locale(new Intl.Locale('en-US'), {region: 'GB'})); t(() => new Intl.Locale({toString() { throw new RangeError('mine'); }})); var l = new Intl.Locale('en-us'); l.toString = () => 'de'; print(new Intl.Locale(l).language, String(l), Intl.getCanonicalLocales([l, l]).join(), Intl.getCanonicalLocales(l).join(), new Intl.NumberFormat(l).resolvedOptions().locale, new Intl.NumberFormat([l]).resolvedOptions().locale, (1234).toLocaleString(l));",
+];
+
+/// Lists of tags: `getCanonicalLocales` and `supportedLocalesOf`.
+const TAG_LISTS: &[&str] = &[
+    "print(w(Intl, 'getCanonicalLocales'), Intl.getCanonicalLocales.length); [undefined, null, 'en', 'EN-us', ['en', 'EN', 'en-US', 'en-us'], [], ['de', 'zh-hant-tw', 'ZH-TW', 'iw', 'no', 'nb', 'tl', 'fil', 'in', 'ji', 'jw', 'mo', 'sh', 'sr-Latn-RS', 'pt-BR', 'es-419', 'en-001', 'cmn', 'und', 'en-DD', 'en-uk', 'de-BU', 'sr-YU', 'en-Latn', 'zh-cn', 'xh', 'fr-FR'], 'x-foo', 'a', '', 'abcd', 'e\\u0131', [1], ['en', null], ['en', 'x'], ['x', 5], 5, true, Symbol(), {}, {length: 1, 0: 'en'}, {length: 3, 1: 'en'}, [new String('en')], new String('en'), [new Intl.Locale('en-us'), 'en-US'], new Intl.Locale('de')].forEach((x) => t(() => q(Intl.getCanonicalLocales(x)))); print(q(Object.getOwnPropertyDescriptor(Intl.getCanonicalLocales('en'), 0)));",
+    "[Intl.NumberFormat, Intl.PluralRules].forEach((c) => { print(a(c, 'supportedLocalesOf'), c.supportedLocalesOf.length); var s = (x, o) => t(() => q(c.supportedLocalesOf.call(null, x, o))); s('en'); s('en-us'); s(['en-US', 'EN', 'en']); s(); s([]); s(null); s('x'); s('x', null); s(new Intl.Locale('en-US')); s('en', null); s('en', 5); s('en', {localeMatcher: 'x'}); s('en', {localeMatcher: 'lookup'}); s('en', {localeMatcher: 'best fit'}); s([], {get localeMatcher() { print('read'); }}); }); print(Intl.NumberFormat.supportedLocalesOf === Intl.PluralRules.supportedLocalesOf);",
+];
+
 /// What is not built.
 const MUST_STOP: &[&str] = &[
     "print(typeof Intl.DateTimeFormat);",
-    "print(typeof Intl.NumberFormat.supportedLocalesOf);",
+    "print(Intl.NumberFormat.supportedLocalesOf('de'));",
+    "print(Intl.getCanonicalLocales('en-u-nu-latn'));",
+    "print(new Intl.Locale('en-u-ca-buddhist').calendar);",
+    "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
+    "print(typeof Intl.Locale.prototype.getWeekInfo);",
     "print(typeof Intl.NumberFormat.prototype.formatRange);",
-    "print(typeof Intl.PluralRules.supportedLocalesOf);",
     "print(typeof Intl.PluralRules.prototype.selectRange);",
     "new Intl.PluralRules('de');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
@@ -125,6 +142,16 @@ fn plural_forms_are_as_in_chrome() {
         "PLURAL_RULES_MANY",
         (1..=4).map(|seed| PLURAL_RULES_MANY.replace("SEED", &seed.to_string())).collect(),
     );
+}
+
+#[test]
+fn locales_are_taken_apart_as_in_chrome() {
+    as_chrome("LOCALES", showing(LOCALES));
+}
+
+#[test]
+fn lists_of_locales_are_as_in_chrome() {
+    as_chrome("TAG_LISTS", showing(TAG_LISTS));
 }
 
 #[test]
