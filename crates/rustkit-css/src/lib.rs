@@ -2223,10 +2223,24 @@ impl LineHeight {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlign {
     #[default]
+    Start,
+    End,
     Left,
     Right,
     Center,
     Justify,
+}
+
+impl TextAlign {
+    /// The side layout aligns to: `start` is left and `end` right. Lines are
+    /// laid out left to right whatever `direction` says.
+    pub fn used(self) -> TextAlign {
+        match self {
+            TextAlign::Start => TextAlign::Left,
+            TextAlign::End => TextAlign::Right,
+            side => side,
+        }
+    }
 }
 
 /// `visibility` (CSS 2.1 §11.2). Inherited. A hidden box still takes up

@@ -1103,8 +1103,8 @@ impl LayoutBox {
         text_align: TextAlign,
     ) {
         let offset = match text_align {
-            TextAlign::Left => 0.0,
-            TextAlign::Right => (container_width - line_width).max(0.0),
+            TextAlign::Start | TextAlign::Left => 0.0,
+            TextAlign::End | TextAlign::Right => (container_width - line_width).max(0.0),
             TextAlign::Center => ((container_width - line_width) / 2.0).max(0.0),
             TextAlign::Justify => 0.0, // no line shift: gaps are distributed below
         };

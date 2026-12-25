@@ -962,9 +962,9 @@ impl LayoutBox {
                 continue;
             }
             let dx = match text_align {
-                TextAlign::Right => band_width.max(0.0),
+                TextAlign::Right | TextAlign::End => band_width.max(0.0),
                 TextAlign::Center => (band_width / 2.0).max(0.0),
-                TextAlign::Left | TextAlign::Justify => 0.0,
+                TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0.0,
             };
             if dx > 0.0 {
                 crate::flex::translate_subtree(&mut children[i], dx, 0.0);
@@ -1157,7 +1157,7 @@ impl LayoutBox {
         // members; the strut floors both when the line closes (line_advance).
         let mut line_extents = (0.0_f32, 0.0_f32);
         let container_width = self.dimensions.content.width;
-        let text_align = self.style.text_align;
+        let text_align = self.style.text_align.used();
         // INLINE-MID-LINE: a non-atomic inline starts mid-line and wraps on
         // left-aligned, left-to-right lines with no floats beside them. Centred
         // and right-aligned lines, and lines beside floats, keep moving an

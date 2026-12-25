@@ -5543,6 +5543,10 @@ mod css_wide_tests;
 #[path = "tests/css_value_pages_tests.rs"]
 mod css_value_pages_tests;
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_align_computed_tests.rs"]
+mod text_align_computed_tests;
+
 #[cfg(test)]
 #[path = "tests/color_space_tests.rs"]
 mod color_space_tests;
