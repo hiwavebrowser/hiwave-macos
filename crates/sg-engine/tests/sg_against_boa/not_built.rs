@@ -9,7 +9,6 @@ const NOT_BUILT: &[&str] = &[
     "print(Object.getOwnPropertyNames(globalThis).length);",
     "print(typeof Object.getOwnPropertyDescriptors(globalThis));",
     "print(Math.sumPrecise([1, 2]));",
-    "print(typeof Object.groupBy);",
     "print('sumPrecise' in Math && typeof Math.sumPrecise);",
     "print(typeof Object.getOwnPropertyDescriptors(Math).sumPrecise.value);",
     "Object.defineProperty(Math, 'sumPrecise', {value: 1}); print(Math.sumPrecise);",
@@ -26,8 +25,6 @@ const NOT_BUILT: &[&str] = &[
     "try { print((function () { return arguments.length; }).apply(null, new Array(70000))); } catch (e) { print(e.name); }",
     "function sloppy() {} try { print(sloppy.caller); } catch (e) { print('threw'); }",
     "function strict() { 'use strict'; } try { strict.arguments = 1; print('assigned'); } catch (e) { print('threw'); }",
-    "print(typeof Error.captureStackTrace);",
-    "print(Error.stackTraceLimit);",
     "function f() { 'use strict'; return arguments; } var a = f(1); try { a.callee = 1; print('assigned'); } catch (e) { print('threw'); }",
     // `%IteratorPrototype%` has its helpers, a `constructor` and a tag in Chrome; none is built.
     "print(typeof [].values().map);",

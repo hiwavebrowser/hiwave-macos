@@ -297,3 +297,13 @@ TypeError: Cannot redefine property: 0
 TypeError: Cannot define property 1, object is not extensible
 TypeError: Cannot define property 1, object is not extensible
 # ok
+==== sg-case 8d4099715fa64ba1
+TypeError: Cannot delete property '0' of #<K>
+TypeError: Cannot assign to read only property '0' of object '#<K>'
+TypeError: Cannot add property 1, object is not extensible
+TypeError: Cannot set property length of #<C> which has only a getter
+TypeError: The comparison function must be either a function or undefined: #<K>
+TypeError: The comparison function must be either a function or undefined: #<C>
+RangeError: Invalid index : #<K>
+TypeError: Cannot delete property '0' of [object Array]
+# ok

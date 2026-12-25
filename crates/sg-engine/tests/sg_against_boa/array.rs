@@ -159,6 +159,8 @@ t(function () { return A.push.call(Object.freeze([]), 1); }); t(function () { re
 t(function () { return A.pop.call(new String('')); }); t(function () { return A.push.call(new String('ab'), 1); }); t(function () { return A.reverse.call('abc'); }); t(function () { return A.reverse.call('a').length; });"#,
     r#"function sp(make) { var a = [1, 2]; a.constructor = {[Symbol.species]: make}; return a; } function kept() { return Object.defineProperty([9, 9, 9, 9, 9, 9], 4, {value: 'kept', configurable: false}); }
 t(function () { return sp(kept).slice(); }); t(function () { return sp(function () { return Object.preventExtensions(kept()); }).concat([3]); }); t(function () { return sp(function () { return Object.freeze([9, 9, 9]); }).slice(); }); t(function () { return sp(function () { return new String('abc'); }).map(function (v) { return v; }); }); t(function () { return sp(function () { return Object.preventExtensions([9]); }).slice(); }); t(function () { return sp(function () { return Object.preventExtensions(Object.defineProperty([9], 'length', {writable: false})); }).slice(); });"#,
+    // Objects made by a class of the program are named after it.
+    r#"function K() { this.length = 1; this[0] = 1; } class C { get length() { return 0; } } t(function () { return A.pop.call(Object.freeze(new K())); }); t(function () { return A.fill.call(Object.freeze(new K()), 2); }); t(function () { return A.push.call(Object.freeze(new K()), 2); }); t(function () { return A.push.call(new C()); }); t(function () { return [1].sort(new K()); }); t(function () { return [1].toSorted(new C()); }); t(function () { return [].with({valueOf: function () { return 3; }, constructor: K}, 1); }); class L extends Array {} t(function () { return A.pop.call(Object.freeze(L.of(1))); });"#,
 ];
 
 /// Callbacks and conversions that change the array while a method is at work on it.
@@ -214,9 +216,8 @@ fn random_programs(seeds: std::ops::RangeInclusive<u32>) -> Vec<String> {
 const MUST_STOP: &[&str] = &[
     "print(typeof Array.fromAsync);",
     "print([1.5].toLocaleString());",
-    // The text of a program's own function, and the name one was made with, are not kept.
-    "function K() {} try { [1].sort(new K()); } catch (e) { print(e.message); }",
-    "function K() { this.length = 1; this[0] = 1; } try { Array.prototype.pop.call(Object.freeze(new K())); } catch (e) { print(e.message); }",
+    // The text of a program's own function is not kept.
+    "try { [1].with(function () {}, 1); [].with(function () {}, 1); } catch (e) { print(e.message); }",
 ];
 
 #[test]

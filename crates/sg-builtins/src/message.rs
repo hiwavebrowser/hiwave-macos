@@ -1,18 +1,17 @@
 //! What the library's errors say: V8's messages, which name a value of the program in a way of their own.
+use crate::string::text::{length, work, MAX_LENGTH};
 use crate::{absent, kept, Out};
 use sg_vm::{intrinsic, names, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 
-/// The longest string there is, in units.
-const LONGEST: usize = 536_870_888;
-
-/// What copying so many units of a string costs, as a charge.
-fn work(units: usize) -> u32 {
-    u32::try_from(units / 64).unwrap_or(u32::MAX - 1) + 1
+/// Whether a string can hold `name: message` of these lengths, or the one of them that is not empty.
+fn fits(name: usize, message: usize) -> bool {
+    let between = if name == 0 || message == 0 { 0 } else { 2 };
+    name + message + between <= MAX_LENGTH
 }
 
 /// The text of a string of the program, which may be long.
 fn text_of<S: Store>(cx: &Scope<'_, S>, string: Local) -> Result<Vec<u16>, Halt> {
-    cx.charge(work(cx.store().with_string(cx.peek(string), <[u16]>::len)))?;
+    cx.charge(work(length(cx, string)))?;
     Ok(cx.units(string))
 }
 
@@ -24,7 +23,7 @@ pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Opti
         let proto = ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
         let error = scope.error_object(scope.at(intrinsic::ERROR_PROTO + proto))?;
         match message {
-            Some(units) if units.len() > LONGEST => scope.define(error, names::MESSAGE, scope.string("<error>")?, Attrs::HIDDEN)?,
+            Some(units) if !fits(0, units.len()) => scope.define(error, names::MESSAGE, scope.string("<error>")?, Attrs::HIDDEN)?,
             Some(units) => {
                 scope.charge(work(units.len()))?;
                 scope.define(error, names::MESSAGE, scope.string_units(units)?, Attrs::HIDDEN)?;
@@ -104,8 +103,7 @@ fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, H
 }
 
 /// How V8 names a value in a message, found without running any of the program's code. `None` where it cannot be told
-/// here: a function of the program is its source text, which the engine does not keep, and an object is named after
-/// its constructor by the name that function was made with, which only a built-in one gives.
+/// here: a function of the program is its source text, which the engine does not keep.
 pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<Vec<u16>>, Halt> {
     let scope = cx.child();
     if scope.kind(value) == Kind::Symbol {
@@ -136,11 +134,18 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
     if scope.same(to_string, scope.at(kept::OBJECT_TO_STRING)) {
         let maker = plain(&scope, value, names::CONSTRUCTOR)?;
         if scope.is_callable(maker) {
-            match scope.native_name(maker) {
-                Some(name) if !name.is_empty() => return Ok(Some(units(format!("#<{name}>")))),
-                // The one function of the realm that has no name. Another without one is a bound function.
-                Some(_) if scope.same(maker, scope.at(intrinsic::FUNCTION_PROTO)) => {}
-                _ => return Ok(None),
+            match scope.made_name(maker) {
+                Ok(Some(name)) => {
+                    let mut text = units("#<".to_owned());
+                    text.extend(text_of(&scope, name)?);
+                    text.push(u16::from(b'>'));
+                    return Ok(Some(text));
+                }
+                // Named as an object without a constructor.
+                Ok(None) => {}
+                // Only the message is unknown.
+                Err(Halt::Unsupported(_)) => return Ok(None),
+                Err(halt) => return Err(halt),
             }
         }
     }
@@ -214,8 +219,17 @@ pub(crate) fn wrong_value<S: Store>(cx: &Scope<'_, S>, value: Local, what: &str)
     refuse(cx, ErrorKind::Type, Some(&text))
 }
 
+/// [`joined`] as a string of the program, which has to be able to hold it.
+pub(crate) fn joined_string<S: Store>(cx: &Scope<'_, S>, name: Vec<u16>, message: Vec<u16>) -> Result<Vec<u16>, Halt> {
+    cx.charge(work(name.len() + message.len()))?;
+    if !fits(name.len(), message.len()) {
+        return Err(cx.range_error("Invalid string length"));
+    }
+    Ok(joined(name, message))
+}
+
 /// `name: message`, or the one of them that is not empty.
-pub(crate) fn joined(name: Vec<u16>, message: Vec<u16>) -> Vec<u16> {
+fn joined(name: Vec<u16>, message: Vec<u16>) -> Vec<u16> {
     if name.is_empty() {
         message
     } else if message.is_empty() {
@@ -258,5 +272,20 @@ pub(crate) fn nearest<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Ke
     match nearest_in(cx, at, key)? {
         Some(_) => cx.own(at, key),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fits, MAX_LENGTH};
+
+    /// The lengths at which Chrome 148 changes from the text to `Invalid string length` or `<error>`.
+    #[test]
+    fn a_text_fits_up_to_the_longest_string() {
+        assert!(fits(MAX_LENGTH, 0) && fits(0, MAX_LENGTH));
+        assert!(!fits(MAX_LENGTH + 1, 0) && !fits(0, MAX_LENGTH + 1));
+        assert!(fits(MAX_LENGTH - 3, 1) && fits(1, MAX_LENGTH - 3));
+        assert!(!fits(MAX_LENGTH - 2, 1) && !fits(1, MAX_LENGTH - 2));
+        assert!(!fits(MAX_LENGTH - 1, 1));
     }
 }

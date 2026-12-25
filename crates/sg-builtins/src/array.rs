@@ -4,7 +4,8 @@
 //! `[[Get]]`, `[[Set]]`, `[[HasProperty]]` and `[[Delete]]`, so it is right for any object and fast for none. What
 //! they throw is worded as Chrome words it.
 use crate::iterator::{not_iterable, Iteration};
-use crate::message::{complain, complain_after, key_text, nearest_in, refuse, register, shown, wrong_value};
+use crate::message::{complain, key_text, register, tell, wrong_value, Part};
+use crate::object::{about_key, is_length, is_writable, refused_assignment};
 use crate::string::text::MAX_LENGTH as LONGEST_STRING;
 use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
@@ -119,10 +120,10 @@ fn set_length<S: Store>(cx: &Scope<'_, S>, object: Local, length: u64) -> Result
 
 fn set_key<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, value: Local) -> Result<(), Halt> {
     if cx.set_as(object, key, value, object)? {
-        Ok(())
-    } else {
-        Err(set_refused(cx, object, key).unwrap_or_else(|halt| halt))
+        return Ok(());
     }
+    let length = is_length(cx, object, key) && is_writable(cx, object, key)?;
+    Err(refused_assignment(cx, object, key, length))
 }
 
 /// `DeletePropertyOrThrow`.
@@ -130,10 +131,11 @@ fn delete_at<S: Store>(cx: &Scope<'_, S>, object: Local, index: u64) -> Result<(
     let scope = cx.child();
     let key = element(&scope, index)?;
     if scope.delete(object, key)? {
-        Ok(())
-    } else {
-        Err(complain_after(&scope, &around("Cannot delete property '", &key_text(&scope, key)?, "' of "), object, ""))
+        return Ok(());
     }
+    let text = key_text(&scope, key)?;
+    let parts = [Part::Text("Cannot delete property '"), Part::Units(&text), Part::Text("' of "), Part::Value(object)];
+    Err(tell(&scope, ErrorKind::Type, &parts))
 }
 
 /// `CreateDataPropertyOrThrow`.
@@ -142,66 +144,14 @@ fn create_at<S: Store>(cx: &Scope<'_, S>, object: Local, index: u64, value: Loca
     let key = element(&scope, index)?;
     if scope.create(object, key, value)? {
         Ok(())
+    } else if scope.has_own(object, key)? {
+        Err(about_key(&scope, "Cannot redefine property: ", key, ""))
+    } else if !scope.is_extensible(object) {
+        Err(about_key(&scope, "Cannot define property ", key, ", object is not extensible"))
     } else {
-        Err(create_refused(&scope, object, key).unwrap_or_else(|halt| halt))
-    }
-}
-
-// ---- what V8 says of a change that was refused: found afterwards, from what the object is ----
-
-fn around(before: &str, middle: &[u16], after: &str) -> Vec<u16> {
-    before.encode_utf16().chain(middle.iter().copied()).chain(after.encode_utf16()).collect()
-}
-
-fn read_only<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<Halt, Halt> {
-    let before =
-        around("Cannot assign to read only property '", &key_text(cx, key)?, &format!("' of {} '", cx.type_of(object)));
-    Ok(complain_after(cx, &before, object, "'"))
-}
-
-/// The error for a `[[Set]]` that answered `false`. V8 names the object that has the getter, and otherwise the one
-/// that was assigned to.
-fn set_refused<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<Halt, Halt> {
-    let holder = register(cx, object)?;
-    let found = nearest_in(cx, holder, key)?;
-    match found {
-        Some(attrs) if attrs.accessor() => Ok(complain_after(
-            cx,
-            &around("Cannot set property ", &key_text(cx, key)?, " of "),
-            holder,
-            " which has only a getter",
-        )),
-        Some(attrs) if !attrs.writable() => read_only(cx, object, key),
-        // A `length` that may change was refused by an element that may not go, which is now the last.
-        Some(_) if cx.is_array(object) && key == names::LENGTH => {
-            let last = cx.array_length(object).saturating_sub(1);
-            Ok(complain(
-                cx,
-                &format!("Failed to set the 'length' property on 'Array': Cannot delete property '{last}' of "),
-                object,
-                "",
-            ))
-        }
-        _ if !cx.is_extensible(object) => Ok(refuse(
-            cx,
-            ErrorKind::Type,
-            Some(&around("Cannot add property ", &key_text(cx, key)?, ", object is not extensible")),
-        )),
         // An element past the end of an array whose length is fixed.
-        _ => read_only(cx, object, names::LENGTH),
+        Err(refused_assignment(&scope, object, names::LENGTH, false))
     }
-}
-
-/// The error for a `CreateDataProperty` that answered `false`.
-fn create_refused<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<Halt, Halt> {
-    let text = if cx.has_own(object, key)? {
-        around("Cannot redefine property: ", &key_text(cx, key)?, "")
-    } else if !cx.is_extensible(object) {
-        around("Cannot define property ", &key_text(cx, key)?, ", object is not extensible")
-    } else {
-        return read_only(cx, object, names::LENGTH);
-    };
-    Ok(refuse(cx, ErrorKind::Type, Some(&text)))
 }
 
 /// An index argument counted from the end when negative, kept within `0..=length`.
@@ -1154,8 +1104,7 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let n = cx.to_integer(args.get(0))?;
     let index = if n >= 0.0 { n } else { length as f64 + n };
     if index < 0.0 || index >= length as f64 {
-        let text = shown(cx, args.get(0))?.map(|units| around("Invalid index : ", &units, ""));
-        return Err(refuse(cx, ErrorKind::Range, text.as_deref()));
+        return Err(tell(cx, ErrorKind::Range, &[Part::Text("Invalid index : "), Part::Value(args.get(0))]));
     }
     let index = index as u64;
     let out = array_of_length(cx, length)?;

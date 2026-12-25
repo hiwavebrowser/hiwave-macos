@@ -160,10 +160,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`), for the life of
-    /// the realm: where the library holds an object it must find again without a property lookup.
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`, and the two
+    /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
+    /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
-        assert!((intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic), "not one of the library's registers");
+        let the_library_s = (intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+        assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
 
@@ -321,9 +323,9 @@ impl<'v, S: Store> Scope<'v, S> {
     }
 
     /// A new error whose prototype is `proto`: an object of the class of errors, with the `stack` every error has
-    /// in V8 as its first own name.
+    /// in V8 as its first own name. It has [`Class::ERROR_SLOTS`] slots of `undefined`, whose meaning is the library's.
     pub fn error_object(&self, proto: Local) -> R<Local<'_>> {
-        let error = self.object_with(proto, Class::Error, 2)?;
+        let error = self.object_with(proto, Class::Error, Class::ERROR_SLOTS)?;
         self.define_accessor(error, crate::names::STACK, self.at(intrinsic::STACK_GETTER), self.at(intrinsic::STACK_SETTER), Attrs::CONFIGURABLE)?;
         Ok(error)
     }
@@ -398,6 +400,12 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `[[Get]]`, on any value: a primitive's properties come from its prototype.
     pub fn get(&self, object: Local, key: Key) -> R<Local<'_>> {
         let v = self.vm.get(self.cell(object)?, key)?;
+        self.root(v)
+    }
+
+    /// `[[Get]]` of an object, with `receiver` as the `this` of a getter.
+    pub fn get_as(&self, object: Local, key: Key, receiver: Local) -> R<Local<'_>> {
+        let v = self.vm.get_from(self.peek(object), key, self.cell(receiver)?)?;
         self.root(v)
     }
 
