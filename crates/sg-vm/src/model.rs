@@ -681,8 +681,7 @@ impl Store for Model {
         }
         let heap = self.heap.borrow();
         let o = heap.obj(object);
-        let answers_itself = matches!(o.class, Class::String | Class::Arguments);
-        if answers_itself || o.props.iter().any(|p| matches!(p.key, Key::Index(_))) {
+        if matches!(o.class, Class::String | Class::Arguments) {
             return None;
         }
         self.lent.set(self.lent.get() + 1);

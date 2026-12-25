@@ -412,20 +412,22 @@ pub trait Store {
     fn length_writable(&self, array: Self::V) -> bool;
     fn freeze_length(&self, array: Self::V);
 
-    /// Lends the row an object keeps its elements in, so that many can be read with no property lookup for each:
-    /// `row[i]` is the value of its own property `i`, a data property that is writable, enumerable and configurable,
-    /// or the hole where it has none. It has none past the end of the row either, whatever `length` says.
+    /// Lends the row an object keeps its elements in, so that many can be read with no property lookup for each. A value
+    /// in `row[i]` is that of the object's own property `i`, a data property that is writable, enumerable and
+    /// configurable.
     ///
-    /// `None` when the row would not say all there is to know about the object's own index properties: one of them is
-    /// an accessor, is not writable, enumerable and configurable (a frozen or sealed array), or is kept elsewhere; or
-    /// the object answers for them itself (a string wrapper, an arguments object that shares its parameters, a typed
-    /// array, a proxy). A store may always answer `None`, as this body does.
+    /// A hole in the row means: look it up the general way. It says nothing about whether the property exists. The
+    /// object may keep it elsewhere (an accessor, an element that is not writable, enumerable and configurable, one far
+    /// past the others), or a prototype may have it. The same goes for an index past the end of the row, whatever
+    /// `length` says.
+    ///
+    /// `None` when the object answers for its index properties itself: a string wrapper, an arguments object that shares
+    /// its parameters, a typed array, a proxy. A store may always answer `None`, as this body does.
     ///
     /// What a caller keeps to:
     ///
     /// - `f` neither allocates in the store, nor changes anything in it, nor runs the program's code. The row is gone
     ///   when `f` returns.
-    /// - A hole and an index past the end are looked up the general way: a prototype may have the property.
     /// - After any code of the program has run (a callback, a getter), the row is asked for again.
     fn with_elements<R>(&self, _object: Self::V, _f: impl FnOnce(&[Self::V]) -> R) -> Option<R> {
         None
