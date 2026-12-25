@@ -151,3 +151,26 @@ fn random_adds_removes_and_changes_match_a_list() {
     // Slots are used again, so there are never more than the most keys held at once.
     assert!(capacity <= 256, "{capacity}");
 }
+
+/// Chrome 148 lets a class add `#x` to an object after `Object.preventExtensions` and after `Object.freeze`.
+#[test]
+fn a_private_key_is_added_to_a_shared_shape_that_takes_no_new_keys() {
+    let mut table = ShapeTable::new();
+    let shared = built(&mut table, 2);
+    let closed = table.prevent_extensions(shared);
+    let private = PropertyKey::private(1);
+    let added = table.add(closed, private, DATA).unwrap();
+    assert!(!table.is_extensible(added.to), "it still takes no other key");
+    assert_eq!(table.lookup(added.to, private).map(|p| p.slot), Some(added.slot));
+}
+
+#[test]
+fn a_private_key_is_added_to_a_dictionary_that_takes_no_new_keys() {
+    let mut table = ShapeTable::new();
+    let shared = built(&mut table, 2);
+    let own = table.to_dictionary(shared);
+    table.prevent_extensions(own);
+    let private = PropertyKey::private(1);
+    assert_eq!(table.add(own, private, DATA).map(|added| added.to), Some(own));
+    assert!(table.lookup(own, private).is_some() && !table.is_extensible(own));
+}
