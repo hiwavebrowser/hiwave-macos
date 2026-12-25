@@ -9,3 +9,10 @@ from = 68.8542
 to = 98.4375
 merge = 2239
 why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2239#issuecomment-8048861779"
+
+[[value]]
+case = "css-lists/list-style-type-string-007"
+from = 2.525
+to = 2.75
+merge = 2398
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2398#issuecomment-8069378398"
