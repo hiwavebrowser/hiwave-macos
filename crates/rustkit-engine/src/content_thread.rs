@@ -3167,19 +3167,9 @@ mod tests {
         let page = page();
         let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
         wait_complete(&page, first);
-        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/next")).unwrap());
-        let end = Instant::now() + Duration::from_secs(5);
-        while page.committed_nav() != nav_id {
-            assert!(Instant::now() < end, "the next document never committed");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        // The document commits before its script is asked for. The load stays open until that script arrives.
-        let script_by = Instant::now() + Duration::from_secs(5);
-        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/late.js") {
-            assert!(Instant::now() < script_by, "the next page never asked for its script");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        // Armed before the navigation: the safe point after the new document commits, and before its frame, is the one that waits.
         page.mid_hold.store(1, Ordering::SeqCst);
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/next")).unwrap());
         let held_by = Instant::now() + Duration::from_secs(5);
         while page.mid_hold.load(Ordering::SeqCst) != 2 {
             assert!(Instant::now() < held_by, "the load never reached a safe point before the frame");
