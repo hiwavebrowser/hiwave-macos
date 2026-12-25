@@ -540,7 +540,7 @@ fn revive<'s, S: Store>(cx: &'s Scope<'_, S>, reviver: Local, text: &[u16], log:
         let each = cx.child();
         cx.assign(value, each.get(holder, key)?);
         if let Some(number) = record {
-            if !each.same_value(value, each.get(log.originals, Key::Index(number))?) {
+            if !each.same_value(value, each.get(log.originals, Key::Index(number))?)? {
                 record = None;
             }
         }

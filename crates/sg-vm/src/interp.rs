@@ -492,12 +492,6 @@ impl<S: Store> Vm<S> {
         Ok(())
     }
 
-    /// Takes `units` from the same budget where the answer cannot be a halt. The next [`Vm::charge`] looks at the
-    /// interrupt word if this was the last of it.
-    pub(crate) fn spend(&self, units: u32) {
-        self.fuel.set(self.fuel.get().saturating_sub(units));
-    }
-
     /// Whether the interrupt word names this turn.
     pub(crate) fn stopped(&self) -> bool {
         stopped(self.interrupt.as_ref())
@@ -1357,7 +1351,7 @@ impl<S: Store> Vm<S> {
         let attrs = match self.store.own(global.get(), key) {
             Some(p) if !p.attrs.configurable() => p.attrs,
             // A built-in that is not there yet is a data property in V8, and the function takes its place.
-            Some(p) if p.attrs.accessor() && self.same_value(p.value, self.store.registers()[intrinsic::NOT_BUILT].get()) => Attrs::DATA,
+            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => Attrs::DATA,
             Some(p) if p.attrs.accessor() => {
                 // V8 takes a getter or setter away before it puts the function there, so the name moves behind
                 // the others, where a program that lists them finds it.

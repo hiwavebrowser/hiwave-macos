@@ -179,9 +179,10 @@ fn one_operation_on_a_long_bigint_stops_at_the_interrupt_word() {
         ("x == y", true),
         ("x === y", true),
         ("x < y", true),
-        // These two say what it took to the next call.
-        ("Object.is(x, y); Object.is(x, y)", true),
-        ("[x].includes(y); [x].includes(y)", true),
+        ("Object.is(x, y)", true),
+        ("[x].includes(y)", true),
+        ("[x].indexOf(y)", true),
+        ("Object.defineProperty(Object.freeze({x: x}), 'x', {value: y})", true),
         ("String(x)", true),
         ("BigInt.asIntN(90000000, x)", true),
         ("new Set([x])", true),

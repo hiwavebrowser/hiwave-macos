@@ -487,14 +487,14 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.define_own(self.cell(object)?, key, &desc)
     }
 
-    /// `SameValue`.
-    pub fn same_value(&self, a: Local, b: Local) -> bool {
+    /// `SameValue`. It can stop, because two BigInts may be long.
+    pub fn same_value(&self, a: Local, b: Local) -> R<bool> {
         self.vm.same_value(self.peek(a), self.peek(b))
     }
 
-    /// `IsStrictlyEqual`.
-    pub fn strict_equal(&self, a: Local, b: Local) -> bool {
-        self.vm.is_strictly_equal(self.peek(a), self.peek(b))
+    /// `IsStrictlyEqual`. It can stop, as [`Scope::same_value`] can.
+    pub fn strict_equal(&self, a: Local, b: Local) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), self.peek(b))
     }
 
     /// `CreateDataProperty`: `false` when the object refuses.

@@ -705,7 +705,7 @@ impl<S: Store> Vm<S> {
         if class == Class::String && (key == names::LENGTH || self.string_unit(o, key).is_some()) {
             // Fixed: only a description of what is there is accepted.
             let same_value = match (desc.value, self.own_property(object, key)?) {
-                (Some(v), Some(p)) => self.same_value(v.get(), p.value),
+                (Some(v), Some(p)) => self.same_value(v.get(), p.value)?,
                 _ => true,
             };
             let index = key != names::LENGTH;
@@ -755,8 +755,13 @@ impl<S: Store> Vm<S> {
                     return Ok(false);
                 }
             } else if !was.writable() {
-                if desc.writable == Some(true) || desc.value.is_some_and(|v| !self.same_value(v.get(), current.value)) {
+                if desc.writable == Some(true) {
                     return Ok(false);
+                }
+                if let Some(v) = desc.value {
+                    if !self.same_value(v.get(), current.value)? {
+                        return Ok(false);
+                    }
                 }
             }
         }
@@ -840,19 +845,19 @@ impl<S: Store> Vm<S> {
     // ---- conversions ----
 
     /// `SameValue`.
-    pub(crate) fn same_value(&self, a: S::V, b: S::V) -> bool {
+    pub(crate) fn same_value(&self, a: S::V, b: S::V) -> R<bool> {
         let number = |v: S::V| matches!(v.kind(), Kind::Int32 | Kind::Double);
         if number(a) && number(b) {
             let (x, y) = (primitive_number(&self.store, a).unwrap_or(f64::NAN), primitive_number(&self.store, b).unwrap_or(f64::NAN));
-            return x.to_bits() == y.to_bits() || x.is_nan() && y.is_nan();
+            return Ok(x.to_bits() == y.to_bits() || x.is_nan() && y.is_nan());
         }
         if a.kind() == Kind::String && b.kind() == Kind::String {
-            return self.store.with_string(a, |a| self.store.with_string(b, |b| a == b));
+            return Ok(self.store.with_string(a, |a| self.store.with_string(b, |b| a == b)));
         }
         if a.kind() == Kind::BigInt && b.kind() == Kind::BigInt {
             return self.same_bigint(a, b);
         }
-        a.bits() == b.bits()
+        Ok(a.bits() == b.bits())
     }
 
     /// `ToPrimitive` of an object.
@@ -1065,27 +1070,17 @@ impl<S: Store> Vm<S> {
     /// `===`.
     #[inline(never)]
     pub(crate) fn strict_equal(&self, a: S::V, b: S::V) -> R<bool> {
-        let equal = self.is_strictly_equal(a, b);
-        if a.kind() == Kind::BigInt {
-            // What the comparison took.
-            self.charge(0)?;
-        }
-        Ok(equal)
-    }
-
-    /// `IsStrictlyEqual`.
-    pub(crate) fn is_strictly_equal(&self, a: S::V, b: S::V) -> bool {
         let number = |v: S::V| matches!(v.kind(), Kind::Int32 | Kind::Double);
         if number(a) && number(b) {
-            return primitive_number(&self.store, a) == primitive_number(&self.store, b);
+            return Ok(primitive_number(&self.store, a) == primitive_number(&self.store, b));
         }
         if a.kind() == Kind::String && b.kind() == Kind::String {
-            return a.bits() == b.bits() || self.store.with_string(a, |a| self.store.with_string(b, |b| a == b));
+            return Ok(a.bits() == b.bits() || self.store.with_string(a, |a| self.store.with_string(b, |b| a == b)));
         }
         if a.kind() == Kind::BigInt && b.kind() == Kind::BigInt {
             return self.same_bigint(a, b);
         }
-        a.bits() == b.bits()
+        Ok(a.bits() == b.bits())
     }
 
     /// `==`.

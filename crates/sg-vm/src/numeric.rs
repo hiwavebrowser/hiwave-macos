@@ -159,12 +159,17 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    /// Whether two BigInts are equal. What reading long ones takes is spent and not looked at: see [`Vm::spend`].
-    pub(crate) fn same_bigint(&self, a: S::V, b: S::V) -> bool {
+    /// Whether two BigInts are equal.
+    pub(crate) fn same_bigint(&self, a: S::V, b: S::V) -> R<bool> {
+        self.read_both(a, b, |x, y| x == y)
+    }
+
+    /// Runs `f`, which reads two BigInts as far as they are alike, and charges for that first.
+    fn read_both<T>(&self, a: S::V, b: S::V, f: impl FnOnce(Ref, Ref) -> T) -> R<T> {
         lend(&self.store, a, |x| {
             lend(&self.store, b, |y| {
-                self.spend(x.units().min(y.units()));
-                x == y
+                self.charge(x.units().min(y.units()))?;
+                Ok(f(x, y))
             })
         })
     }
@@ -173,16 +178,7 @@ impl<S: Store> Vm<S> {
     /// there is no order between them, as with NaN and a text that is no BigInt.
     fn bigint_order(&self, bigint: S::V, other: S::V) -> R<Option<Ordering>> {
         match other.kind() {
-            Kind::BigInt => {
-                let order = lend(&self.store, bigint, |x| {
-                    lend(&self.store, other, |y| {
-                        self.spend(x.units().min(y.units()));
-                        x.cmp(&y)
-                    })
-                });
-                self.charge(0)?;
-                Ok(Some(order))
-            }
+            Kind::BigInt => self.read_both(bigint, other, |x, y| Some(x.cmp(&y))),
             Kind::String => {
                 let Some(other) = self.parse_bigint(other)? else { return Ok(None) };
                 Ok(Some(lend(&self.store, bigint, |x| x.cmp(&other.as_ref()))))
