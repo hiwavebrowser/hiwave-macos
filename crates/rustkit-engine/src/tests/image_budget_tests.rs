@@ -130,8 +130,8 @@ fn images_load_while_turns_hold_the_page_longer_than_the_budget() {
     assert!(missing.is_empty(), "images lost to turns longer than the budget: {missing:?}");
 }
 
-/// Eight slow images hold every slot of the host; the twelve queued behind
-/// them load after them, and none of the twenty is dropped.
+/// Six of eight slow images hold every place of the host; what is queued
+/// behind them loads after them, and none of the twenty is dropped.
 #[test]
 fn images_queued_behind_slow_ones_load_after_them() {
     let mut body = String::new();

@@ -14,8 +14,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
+
 /// `/` and `/next` are the pages; `/ok*` is an image; `/slow*` one after 150 ms; `/hang*` one after [`Hosts::release`];
-/// `/silent*` never answers; `/drip*` sends its bytes over about 1.6 s.
+/// `/silent*` never answers; `/drip*` sends its bytes over about 1.6 s; `/bytes<n>.png` and `.svg` are an image and
+/// what follows it, `n` bytes together.
 struct Hosts {
     port: u16,
     asked: Arc<Mutex<Vec<Url>>>,
@@ -70,9 +73,18 @@ fn answer(
     let Some(url) = original.and_then(|(_, url)| Url::parse(url.trim()).ok()) else { return };
     let path = url.path().to_string();
     asked.lock().unwrap().push(url);
+    let filled: Vec<u8>;
     let (kind, body) = match path.as_str() {
         "/" => ("text/html", page.as_bytes()),
         "/next" => ("text/html", next.as_bytes()),
+        path if path.starts_with("/bytes") => {
+            let (size, name) = path["/bytes".len()..].split_once('.').expect("bytes<n>.<type>");
+            let (kind, image) = if name == "svg" { ("image/svg+xml", SVG) } else { ("image/png", PNG) };
+            let mut bytes = image.to_vec();
+            bytes.resize(size.parse().expect("a size"), b' ');
+            filled = bytes;
+            (kind, &filled[..])
+        }
         _ => ("image/png", PNG),
     };
     if path.starts_with("/slow") {
@@ -236,4 +248,16 @@ fn a_new_page_is_not_held_up_by_the_images_of_the_last() {
     page.go("http://page.test/next");
     assert!(page.turns_until(|p| p.heard("load /ok") == 10), "{}", page.log());
     assert!(page.turns_until(|p| p.hosts.left.load(Ordering::SeqCst) == p.hosts.asked("page.test", "/hang")), "requests of the last page are still out");
+}
+
+#[test]
+fn an_image_larger_than_the_limit_hears_error() {
+    let max = 64 * 1024 * 1024;
+    let body = images([format!("http://a.test/bytes{max}.png"), format!("http://a.test/bytes{}.png", max + 1)])
+        + &images([format!("http://b.test/bytes{}.svg", max + 1), "http://b.test/bytes100.svg".into()]);
+    let mut page = Page::load(&body, "", 200, LONG_MS);
+    assert!(page.turns_until(|p| p.heard(" /bytes") == 4), "{}", page.log());
+    let over = [format!("error /bytes{}.png", max + 1), format!("error /bytes{}.svg", max + 1)];
+    assert!(over.iter().all(|event| page.log().contains(event)), "{}", page.log());
+    assert_eq!(page.heard("load /bytes"), 2, "{}", page.log());
 }
