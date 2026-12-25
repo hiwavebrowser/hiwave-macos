@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 /// The longest string Chrome 148 makes.
 const MAX_STRING: u64 = (1 << 29) - 24;
 
-/// A radix, with the largest power of it that a limb holds or, for a power of two, that fills whole bits of one.
+/// A radix, with the largest power of it below 2^64.
 #[derive(Clone, Copy)]
 struct Radix {
     radix: u64,
