@@ -37,7 +37,11 @@ T(()=>Reflect.construct(ArrayBuffer,[2**53-1],nt));T(()=>Reflect.construct(Array
 class B extends ArrayBuffer{};var b=new B(3);print(b instanceof B,b.byteLength,b.slice(1)instanceof B,b.slice(1).byteLength);print(ArrayBuffer[Symbol.species]===ArrayBuffer,B[Symbol.species]===B)"#,
     r#"[2**33+1,2**34,2**36,2**37,2**40,2**45,2**48,2**50,2**52,2**53-8,2**53-2].forEach(v=>{L.push(Math.log2(v));T(()=>new ArrayBuffer(v))});
 ['transfer','resize'].forEach(k=>[2**33+1,2**34,2**37,2**40,2**48,2**52,2**53-8,Infinity,-Infinity,-1.5,-0.5].forEach(v=>{var b=new ArrayBuffer(4,k=='resize'?{maxByteLength:8}:undefined);L.push(k,v);T(()=>b[k](v));T(()=>b)}));
-[2**35+1,2**36,2**37,2**48,2**53-1,Infinity,-Infinity].forEach(v=>{L.push('max',v);T(()=>new ArrayBuffer(4,{maxByteLength:v}))})"#,
+[2**35+1,2**36,2**37,2**48,2**53-1,Infinity,-Infinity].forEach(v=>{L.push('max',v);T(()=>new ArrayBuffer(4,{maxByteLength:v}))});
+var nt=function(){}.bind();Object.defineProperty(nt,'prototype',{get(){L.push('proto');return Array.prototype}});[2**35,2**53-1,2**53,2**60,Infinity,-1,-Infinity].forEach(v=>{
+L.push('long',v);T(()=>Reflect.construct(ArrayBuffer,[N('len',v)],nt));T(()=>Reflect.construct(ArrayBuffer,[N('len',v),{get maxByteLength(){L.push('get max');return N('max',8)}}],nt));
+T(()=>Reflect.construct(ArrayBuffer,[N('len',4),{maxByteLength:N('max',v)}],nt));T(()=>Reflect.construct(ArrayBuffer,[N('len',v),{maxByteLength:N('max',v)}],nt));T(()=>Reflect.construct(ArrayBuffer,[N('len',v),{maxByteLength:N('max',2**61)}],nt))});
+var e=2**35;[1,e-16384,e-16383,e-1,e].forEach(l=>[e-16383,e-1,e].forEach(m=>{L.push(e-l,e-m);T(()=>new ArrayBuffer(l,{maxByteLength:m}))}));T(()=>Map.prototype.get.call(Object.setPrototypeOf(new ArrayBuffer(3),null),1))"#,
     r#"[2**35,2**35+1].forEach(v=>{L.push(v);T(()=>new ArrayBuffer(v));T(()=>new ArrayBuffer(1).transfer(v));T(()=>new ArrayBuffer(1,{maxByteLength:2}).transfer(v));T(()=>new ArrayBuffer(1).transferToFixedLength(v))});
 T(()=>new ArrayBuffer(2**36,{maxByteLength:2**37}));T(()=>new ArrayBuffer(2**35-1,{maxByteLength:2**37}));T(()=>new ArrayBuffer(2**35-1));T(()=>new ArrayBuffer(1,{maxByteLength:2**35-4096}));T(()=>new ArrayBuffer(1).transfer(2**35-1));
 T(()=>new ArrayBuffer(2,{maxByteLength:2**34}));T(()=>new ArrayBuffer(2,{maxByteLength:2**34}).slice(0));T(()=>new ArrayBuffer(2,{maxByteLength:2**34}).transfer(5))"#,

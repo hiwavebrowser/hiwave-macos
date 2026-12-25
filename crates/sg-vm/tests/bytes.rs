@@ -144,7 +144,13 @@ fn dropped_bytes_are_collected() {
 /// Maximums take no memory, but all of them together have a limit. Dropped and detached ones no longer count.
 #[test]
 fn maximums_have_a_limit_together() {
-    let store = Model::new(4096, 0);
+    // Also with a collection at every allocation: it counts anew, and must not miss what is just being made.
+    for stress in [0, 1] {
+        maximums_of(&Model::new(4096, stress));
+    }
+}
+
+fn maximums_of(store: &Model) {
     let registers = store.registers();
     let most: u64 = 1 << 34;
     let fill = || {
@@ -157,7 +163,7 @@ fn maximums_have_a_limit_together() {
         made
     };
     let made = fill();
-    assert!(made > 1, "{made}");
+    assert_eq!(made as u64 * most, 1 << 40);
     // One given away with its maximum makes no room, one given away without it does.
     let moved = store.transfer_bytes(&registers[0], 0, Some(most)).expect("the same maximum").expect("not detached");
     registers[0].set(moved);

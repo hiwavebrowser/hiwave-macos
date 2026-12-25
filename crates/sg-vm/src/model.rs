@@ -141,6 +141,14 @@ impl Bytes {
         let end = at.checked_add(count).filter(|&end| end <= self.data.len() as u64)?;
         Some(at as usize..end as usize)
     }
+
+    /// Makes them this long, with no more memory than that takes.
+    fn set_length(&mut self, length: u64) {
+        let length = length as usize;
+        self.data.reserve_exact(length.saturating_sub(self.data.len()));
+        self.data.resize(length, 0);
+        self.data.shrink_to_fit();
+    }
 }
 
 /// The most bytes in one piece, and in all. And how much all maximums may come to: they take no memory here, but where
@@ -187,7 +195,7 @@ struct Heap {
     collections: u64,
     /// Collect when there are this many objects.
     limit: usize,
-    /// The bytes of all [`Bytes`] at the last collection and what was added since, and how many there may be before
+    /// The bytes of all [`Bytes`], with the garbage there is since the last collection, and how many there may be before
     /// the next.
     bytes: u64,
     bytes_limit: u64,
@@ -335,8 +343,9 @@ impl Model {
         Ok(tagged(tag, address))
     }
 
-    /// Counts `more` bytes, which are now to be made, and what is added to the maximums. Collects if it is time to.
-    fn count_bytes(&self, more: u64, maximum: u64) -> Result<(), OutOfMemory> {
+    /// Whether there is room for `more` bytes, and for `maximum` more in all maximums. Collects if it is time to. The
+    /// caller counts what it made, once it is there: a collection on the way counts again what there is.
+    fn room_for_bytes(&self, more: u64, maximum: u64) -> Result<(), OutOfMemory> {
         let due = {
             let heap = self.heap.borrow();
             heap.bytes.saturating_add(more) > heap.bytes_limit || heap.maximums.saturating_add(maximum) > ALL_MAXIMUMS
@@ -353,8 +362,6 @@ impl Model {
         if due {
             heap.bytes_limit = (all * 2).clamp(1 << 26, ALL_BYTES);
         }
-        heap.bytes = all;
-        heap.maximums = maximums;
         Ok(())
     }
 
@@ -418,6 +425,12 @@ impl Heap {
             Object::Bytes(bytes) => bytes,
             _ => panic!("not bytes"),
         }
+    }
+
+    /// Some bytes had this length and maximum, and now have those.
+    fn count_bytes(&mut self, had: (u64, Option<u64>), have: (u64, Option<u64>)) {
+        self.bytes = self.bytes.saturating_sub(had.0).saturating_add(have.0);
+        self.maximums = self.maximums.saturating_sub(had.1.unwrap_or(0)).saturating_add(have.1.unwrap_or(0));
     }
 
     fn bytes_mut(&mut self, v: Value) -> &mut Bytes {
@@ -879,8 +892,10 @@ impl Store for Model {
         if length > MOST_BYTES {
             return Err(OutOfMemory);
         }
-        self.count_bytes(length, maximum.unwrap_or(0))?;
-        self.alloc(OBJECT, |_| Object::Bytes(Bytes { data: vec![0; length as usize], maximum, detached: false }))
+        self.room_for_bytes(length, maximum.unwrap_or(0))?;
+        let new = self.alloc(OBJECT, |_| Object::Bytes(Bytes { data: vec![0; length as usize], maximum, detached: false }))?;
+        self.heap.borrow_mut().count_bytes((0, None), (length, maximum));
+        Ok(new)
     }
 
     fn bytes_info(&self, bytes: Value) -> BytesInfo {
@@ -898,8 +913,10 @@ impl Store for Model {
         if length > MOST_BYTES {
             return Err(OutOfMemory);
         }
-        self.count_bytes(length.saturating_sub(now.length), 0)?;
-        self.heap.borrow_mut().bytes_mut(bytes.get()).data.resize(length as usize, 0);
+        self.room_for_bytes(length.saturating_sub(now.length), 0)?;
+        let mut heap = self.heap.borrow_mut();
+        heap.bytes_mut(bytes.get()).set_length(length);
+        heap.count_bytes((now.length, None), (length, None));
         Ok(true)
     }
 
@@ -911,13 +928,15 @@ impl Store for Model {
         if length > MOST_BYTES {
             return Err(OutOfMemory);
         }
-        self.count_bytes(length.saturating_sub(now.length), maximum.unwrap_or(0).saturating_sub(now.maximum.unwrap_or(0)))?;
+        self.room_for_bytes(length.saturating_sub(now.length), maximum.unwrap_or(0).saturating_sub(now.maximum.unwrap_or(0)))?;
         let new = self.alloc(OBJECT, |_| Object::Bytes(Bytes::default()))?;
         let mut heap = self.heap.borrow_mut();
         let emptied = Bytes { data: Vec::new(), maximum: now.maximum.map(|_| 0), detached: true };
-        let mut data = std::mem::replace(heap.bytes_mut(bytes.get()), emptied).data;
-        data.resize(length as usize, 0);
-        *heap.bytes_mut(new) = Bytes { data, maximum, detached: false };
+        let data = std::mem::replace(heap.bytes_mut(bytes.get()), emptied).data;
+        let mut moved = Bytes { data, maximum, detached: false };
+        moved.set_length(length);
+        *heap.bytes_mut(new) = moved;
+        heap.count_bytes((now.length, now.maximum), (length, maximum));
         Ok(Some(new))
     }
 

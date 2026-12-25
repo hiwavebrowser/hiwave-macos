@@ -12,7 +12,7 @@ use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Scope, Store}
 /// The longest buffer there can be, were there memory for it, and the longest maximum. A maximum is held in whole pages.
 const MOST: f64 = 34_359_738_367.0;
 const MOST_MAXIMUM: f64 = 34_359_721_984.0;
-/// What `ToIndex` takes.
+/// The lengths `resize` takes, before it looks at the maximum.
 const INDEX: std::ops::RangeInclusive<f64> = 0.0..=9_007_199_254_740_991.0;
 
 const WRONG_LENGTH: &str = "Invalid array buffer length";
@@ -47,17 +47,19 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Err(cx.type_error("Constructor ArrayBuffer requires 'new'"));
     }
     let length = cx.to_integer(args.get(0))?;
-    if !INDEX.contains(&length) {
+    if length < 0.0 {
         return Err(cx.range_error(WRONG_LENGTH));
     }
     let maximum = wanted_maximum(cx, args.get(1), length)?;
-    // Before the lengths that are too long for any buffer are refused.
+    // What is too long for any buffer is refused only after this, also where `ToIndex` alone would refuse it.
     let buffer = create_from(cx, &args, kept::BUFFER, Class::ArrayBuffer, 1)?;
     if length > MOST {
         return Err(cx.range_error(WRONG_LENGTH));
     }
-    if maximum.is_some_and(|maximum| maximum > MOST_MAXIMUM) {
-        return Err(cx.range_error(WRONG_MAXIMUM));
+    if let Some(maximum) = maximum.filter(|&maximum| maximum > MOST_MAXIMUM) {
+        // Below `MOST` the length, too, is looked at in pages, and first.
+        let wrong = if maximum <= MOST && length > MOST_MAXIMUM { WRONG_LENGTH } else { WRONG_MAXIMUM };
+        return Err(cx.range_error(wrong));
     }
     fill(cx, buffer, length as u64, maximum.map(|maximum| maximum as u64))?;
     Ok(buffer)
@@ -73,7 +75,7 @@ fn wanted_maximum<S: Store>(cx: &Scope<'_, S>, options: Local, length: f64) -> R
         return Ok(None);
     }
     let maximum = cx.to_integer(maximum)?;
-    if !INDEX.contains(&maximum) || maximum < length {
+    if maximum < length {
         return Err(cx.range_error(WRONG_MAXIMUM));
     }
     Ok(Some(maximum))
