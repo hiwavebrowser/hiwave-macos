@@ -347,11 +347,12 @@ fn both_ways_end_at_the_longest_text() {
         (cx.array_of(&[one; 60]).unwrap(), 121),
         (one, 1),
     ];
+    let error = format!("throws {:?}", "Invalid string length".encode_utf16().collect::<Vec<_>>());
     for (value, length) in values {
         for (limit, throws) in [(length + 1, false), (length, false), (length - 1, true), (length / 2, true)] {
             let each = cx.child();
             let fast = outcome(&each, write::<true, _>(&each, value, each.undefined(), each.undefined(), limit));
-            assert_eq!(fast.starts_with("throws \"Invalid string length\""), throws, "{length} units, {limit} allowed: {fast}");
+            assert_eq!(fast == error, throws, "{length} units, {limit} allowed: {fast}");
             assert_eq!(fast, outcome(&each, write::<false, _>(&each, value, each.undefined(), each.undefined(), limit)));
         }
     }
