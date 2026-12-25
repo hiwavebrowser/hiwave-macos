@@ -6429,6 +6429,7 @@ version = "0.1.0"
 name = "sg-vm"
 version = "0.1.0"
 dependencies = [
+ "ryu-js",
  "sg-bytecode",
 ]
 
