@@ -8,6 +8,7 @@ use boa_ast::{
     Script,
     declaration::Binding,
     function::{FormalParameterList, FunctionBody},
+    name_set::NameSet,
     operations::{
         LexicallyScopedDeclaration, VarScopedDeclaration, all_private_identifiers_valid,
         bound_names, lexically_declared_names, lexically_scoped_declarations, var_declared_names,
@@ -71,7 +72,7 @@ pub(crate) fn global_declaration_instantiation_context(
     // SKIP: 6. Let functionsToInitialize be a new empty List.
 
     // 7. Let declaredFunctionNames be a new empty List.
-    let mut declared_function_names = Vec::new();
+    let mut declared_function_names = NameSet::default();
 
     // 8. For each element d of varDeclarations, in reverse List order, do
     for declaration in var_declarations.iter().rev() {
@@ -88,20 +89,15 @@ pub(crate) fn global_declaration_instantiation_context(
         };
 
         // a.iv. If declaredFunctionNames does not contain fn, then
-        if !declared_function_names.contains(&name.sym()) {
-            // SKIP: 1. Let fnDefinable be ? env.CanDeclareGlobalFunction(fn).
-            // SKIP: 2. If fnDefinable is false, throw a TypeError exception.
-            // 3. Append fn to declaredFunctionNames.
-            declared_function_names.push(name.sym());
-
-            // SKIP: 4. Insert d as the first element of functionsToInitialize.
-        }
+        // SKIP: 1. Let fnDefinable be ? env.CanDeclareGlobalFunction(fn).
+        // SKIP: 2. If fnDefinable is false, throw a TypeError exception.
+        // 3. Append fn to declaredFunctionNames.
+        declared_function_names.insert(name.sym());
+        // SKIP: 4. Insert d as the first element of functionsToInitialize.
     }
 
     // // 9. Let declaredVarNames be a new empty List.
-    let mut declared_var_names = Vec::new();
-    // HIWAVE PATCH (scope-name-index): a set beside the list, so the membership test is not a scan.
-    let mut declared_var_seen = rustc_hash::FxHashSet::default();
+    let mut declared_var_names = rustc_hash::FxHashSet::default();
 
     // 10. For each element d of varDeclarations, do
     //     a. If d is either a VariableDeclaration, a ForBinding, or a BindingIdentifier, then
@@ -111,16 +107,14 @@ pub(crate) fn global_declaration_instantiation_context(
         };
 
         // i. For each String vn of the BoundNames of d, do
-        for name in bound_names(&declaration) {
+        for name in bound_names(declaration) {
             // 1. If declaredFunctionNames does not contain vn, then
             if !declared_function_names.contains(&name) {
                 // SKIP: a. Let vnDefinable be ? env.CanDeclareGlobalVar(vn).
                 // SKIP: b. If vnDefinable is false, throw a TypeError exception.
                 // c. If declaredVarNames does not contain vn, then
-                if declared_var_seen.insert(name) {
-                    // i. Append vn to declaredVarNames.
-                    declared_var_names.push(name);
-                }
+                // i. Append vn to declaredVarNames.
+                declared_var_names.insert(name);
             }
         }
     }
@@ -134,12 +128,13 @@ pub(crate) fn global_declaration_instantiation_context(
     // a. Let strict be IsStrict of script.
     // b. If strict is false, then
     if !script.strict() {
-        let lex_names = lexically_declared_names(script);
+        let hoisted = annex_b_function_declarations_names(script);
+        let lex_names = NameSet::beside(&hoisted, lexically_declared_names(script));
 
         // i. Let declaredFunctionOrVarNames be the list-concatenation of declaredFunctionNames and declaredVarNames.
         // ii. For each FunctionDeclaration f that is directly contained in the StatementList of a Block, CaseClause,
         //     or DefaultClause Contained within script, do
-        for f in annex_b_function_declarations_names(script) {
+        for f in hoisted {
             // 1. Let F be StringValue of the BindingIdentifier of f.
             // 2. If replacing the FunctionDeclaration f with a VariableStatement that has F as a BindingIdentifier
             //    would not produce any Early Errors for script, then
@@ -162,7 +157,7 @@ pub(crate) fn global_declaration_instantiation_context(
                             context.create_global_var_binding(f_string, false)?;
 
                             // ii. Append F to declaredFunctionOrVarNames.
-                            declared_function_names.push(f);
+                            declared_function_names.insert(f);
                         }
                         // iii. When the FunctionDeclaration f is evaluated, perform the following
                         //      steps in place of the FunctionDeclaration Evaluation algorithm provided in 15.2.6:
@@ -242,7 +237,7 @@ pub(crate) fn prepare_eval_declaration_instantiation(
 
     // 9. Let declaredFunctionNames be a new empty List.
     #[cfg(feature = "annex-b")]
-    let mut declared_function_names = Vec::new();
+    let mut declared_function_names = NameSet::default();
 
     // 10. For each element d of varDeclarations, in reverse List order, do
     #[cfg(feature = "annex-b")]
@@ -260,26 +255,24 @@ pub(crate) fn prepare_eval_declaration_instantiation(
         };
 
         // a.iv. If declaredFunctionNames does not contain fn, then
-        if !declared_function_names.contains(&name.sym()) {
-            // SKIP: 1. If varEnv is a Global Environment Record, then
-
-            // 2. Append fn to declaredFunctionNames.
-            declared_function_names.push(name.sym());
-
-            // SKIP: 3. Insert d as the first element of functionsToInitialize.
-        }
+        // SKIP: 1. If varEnv is a Global Environment Record, then
+        // 2. Append fn to declaredFunctionNames.
+        declared_function_names.insert(name.sym());
+        // SKIP: 3. Insert d as the first element of functionsToInitialize.
     }
 
     // 11. NOTE: Annex B.3.2.3 adds additional steps at this point.
     // 11. If strict is false, then
     #[cfg(feature = "annex-b")]
     if !strict {
-        let lexically_declared_names = lexically_declared_names(body);
+        let hoisted = annex_b_function_declarations_names(body);
+        let lexically_declared_names =
+            NameSet::beside(&hoisted, lexically_declared_names(body));
 
         // a. Let declaredFunctionOrVarNames be the list-concatenation of declaredFunctionNames and declaredVarNames.
         // b. For each FunctionDeclaration f that is directly contained in the StatementList
         //    of a Block, CaseClause, or DefaultClause Contained within body, do
-        for f in annex_b_function_declarations_names(body) {
+        for f in hoisted {
             // i. Let F be StringValue of the BindingIdentifier of f.
             // ii. If replacing the FunctionDeclaration f with a VariableStatement that has F
             //     as a BindingIdentifier would not produce any Early Errors for body, then
@@ -407,7 +400,7 @@ impl ByteCompiler<'_> {
         let mut functions_to_initialize = Vec::new();
 
         // 7. Let declaredFunctionNames be a new empty List.
-        let mut declared_function_names = Vec::new();
+        let mut declared_function_names = NameSet::default();
 
         // 8. For each element d of varDeclarations, in reverse List order, do
         for declaration in var_declarations.iter().rev() {
@@ -424,7 +417,7 @@ impl ByteCompiler<'_> {
             };
 
             // a.iv. If declaredFunctionNames does not contain fn, then
-            if !declared_function_names.contains(&name.sym()) {
+            if declared_function_names.insert(name.sym()) {
                 // 1. Let fnDefinable be ? env.CanDeclareGlobalFunction(fn).
                 // 2. If fnDefinable is false, throw a TypeError exception.
                 // Done in `Context::global_declaration_instantiation`.
@@ -433,10 +426,9 @@ impl ByteCompiler<'_> {
                 // reuse `global_fns` for this check.
 
                 // 3. Append fn to declaredFunctionNames.
-                declared_function_names.push(name.sym());
 
                 // 4. Insert d as the first element of functionsToInitialize.
-                functions_to_initialize.push(declaration.clone());
+                functions_to_initialize.push(*declaration);
             }
         }
 
@@ -455,7 +447,7 @@ impl ByteCompiler<'_> {
             };
 
             // i. For each String vn of the BoundNames of d, do
-            for name in bound_names(&declaration) {
+            for name in bound_names(declaration) {
                 // 1. If declaredFunctionNames does not contain vn, then
                 if !declared_function_names.contains(&name) {
                     // a. Let vnDefinable be ? env.CanDeclareGlobalVar(vn).
@@ -664,7 +656,7 @@ impl ByteCompiler<'_> {
         let mut functions_to_initialize = Vec::new();
 
         // 9. Let declaredFunctionNames be a new empty List.
-        let mut declared_function_names = Vec::new();
+        let mut declared_function_names = NameSet::default();
 
         // 10. For each element d of varDeclarations, in reverse List order, do
         for declaration in var_declarations.iter().rev() {
@@ -680,7 +672,7 @@ impl ByteCompiler<'_> {
                 VarScopedDeclaration::VariableDeclaration(_) => continue,
             };
             // a.iv. If declaredFunctionNames does not contain fn, then
-            if !declared_function_names.contains(&name.sym()) {
+            if declared_function_names.insert(name.sym()) {
                 // 1. If varEnv is a Global Environment Record, then
                 //    a. Let fnDefinable be ? varEnv.CanDeclareGlobalFunction(fn).
                 //    b. If fnDefinable is false, throw a TypeError exception.
@@ -690,10 +682,9 @@ impl ByteCompiler<'_> {
                 //    reuse `global_fns` for this check.
 
                 // 2. Append fn to declaredFunctionNames.
-                declared_function_names.push(name.sym());
 
                 // 3. Insert d as the first element of functionsToInitialize.
-                functions_to_initialize.push(declaration.clone());
+                functions_to_initialize.push(*declaration);
             }
         }
 
@@ -736,7 +727,7 @@ impl ByteCompiler<'_> {
             };
 
             // a.i. For each String vn of the BoundNames of d, do
-            for name in bound_names(&declaration) {
+            for name in bound_names(declaration) {
                 // 1. If declaredFunctionNames does not contain vn, then
                 if !declared_function_names.contains(&name) {
                     // a. If varEnv is a Global Environment Record, then
@@ -935,7 +926,7 @@ impl ByteCompiler<'_> {
         let lexical_names = lexically_declared_names(body);
 
         // 12. Let functionNames be a new empty List.
-        let mut function_names = Vec::new();
+        let mut function_names = NameSet::default();
 
         // 13. Let functionsToInitialize be a new empty List.
         let mut functions_to_initialize = Vec::new();
@@ -945,7 +936,7 @@ impl ByteCompiler<'_> {
             // a. If d is neither a VariableDeclaration nor a ForBinding nor a BindingIdentifier, then
             // a.i. Assert: d is either a FunctionDeclaration, a GeneratorDeclaration, an AsyncFunctionDeclaration, or an AsyncGeneratorDeclaration.
             // a.ii. Let fn be the sole element of the BoundNames of d.
-            let (name, function) = match declaration {
+            let (name, function) = match *declaration {
                 VarScopedDeclaration::FunctionDeclaration(f) => (f.name(), FunctionSpec::from(f)),
                 VarScopedDeclaration::GeneratorDeclaration(f) => (f.name(), FunctionSpec::from(f)),
                 VarScopedDeclaration::AsyncFunctionDeclaration(f) => {
@@ -958,9 +949,8 @@ impl ByteCompiler<'_> {
             };
 
             // a.iii. If functionNames does not contain fn, then
-            if !function_names.contains(&name.sym()) {
+            if function_names.insert(name.sym()) {
                 // 1. Insert fn as the first element of functionNames.
-                function_names.push(name.sym());
 
                 // 2. NOTE: If there are multiple function declarations for the same name, the last declaration is used.
                 // 3. Insert d as the first element of functionsToInitialize.
@@ -968,7 +958,6 @@ impl ByteCompiler<'_> {
             }
         }
 
-        function_names.reverse();
         functions_to_initialize.reverse();
 
         // 15. Let argumentsObjectNeeded be true.
@@ -1112,17 +1101,13 @@ impl ByteCompiler<'_> {
                 let mut variable_scope = self.lexical_scope.clone();
 
                 // d. Let instantiatedVarNames be a new empty List.
-                let mut instantiated_var_names = Vec::new();
-                // HIWAVE PATCH (scope-name-index): a set beside the list, so the membership test is not a scan.
-                let mut instantiated_var_seen = rustc_hash::FxHashSet::default();
+                let mut instantiated_var_names = rustc_hash::FxHashSet::default();
 
                 // e. For each element n of varNames, do
                 for n in var_names {
                     // i. If instantiatedVarNames does not contain n, then
-                    if instantiated_var_seen.insert(n) {
-                        // 1. Append n to instantiatedVarNames.
-                        instantiated_var_names.push(n);
-
+                    // 1. Append n to instantiatedVarNames.
+                    if instantiated_var_names.insert(n) {
                         let n_string = n.to_js_string(self.interner());
 
                         // 2. Perform ! varEnv.CreateMutableBinding(n, false).
@@ -1162,18 +1147,14 @@ impl ByteCompiler<'_> {
             } else {
                 // a. NOTE: Only a single Environment Record is needed for the parameters and top-level vars.
                 // b. Let instantiatedVarNames be a copy of the List parameterBindings.
-                let mut instantiated_var_names = parameter_bindings;
-                // HIWAVE PATCH (scope-name-index): a set beside the list, so the membership test is not a scan.
-                let mut instantiated_var_seen: rustc_hash::FxHashSet<_> =
-                    instantiated_var_names.iter().copied().collect();
+                let mut instantiated_var_names: rustc_hash::FxHashSet<_> =
+                    parameter_bindings.into_iter().collect();
 
                 // c. For each element n of varNames, do
                 for n in var_names {
                     // i. If instantiatedVarNames does not contain n, then
-                    if instantiated_var_seen.insert(n) {
-                        // 1. Append n to instantiatedVarNames.
-                        instantiated_var_names.push(n);
-
+                    // 1. Append n to instantiatedVarNames.
+                    if instantiated_var_names.insert(n) {
                         let n = n.to_js_string(self.interner());
 
                         // 2. Perform ! env.CreateMutableBinding(n, false).
@@ -1198,7 +1179,9 @@ impl ByteCompiler<'_> {
         if !strict {
             // a. For each FunctionDeclaration f that is directly contained in the StatementList
             //    of a Block, CaseClause, or DefaultClause, do
-            for f in annex_b_function_declarations_names(body) {
+            let hoisted = annex_b_function_declarations_names(body);
+            let lexical_names = NameSet::beside(&hoisted, lexical_names);
+            for f in hoisted {
                 // i. Let F be StringValue of the BindingIdentifier of f.
                 // ii. If replacing the FunctionDeclaration f with a VariableStatement that has F
                 //     as a BindingIdentifier would not produce any Early Errors
@@ -1224,7 +1207,7 @@ impl ByteCompiler<'_> {
                         );
 
                         // c. Append F to instantiatedVarNames.
-                        instantiated_var_names.push(f);
+                        instantiated_var_names.insert(f);
                     }
 
                     // 3. When the FunctionDeclaration f is evaluated, perform the following steps
