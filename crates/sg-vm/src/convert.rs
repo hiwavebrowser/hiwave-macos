@@ -18,6 +18,11 @@ pub fn to_int32(d: f64) -> i32 {
 /// `RangeError`, "Invalid string length".
 pub const MAX_STRING_LENGTH: usize = (1 << 29) - 24;
 
+/// Whether a string of `length` units can be made: `None` is a length too long to count.
+pub fn string_fits(length: Option<usize>) -> bool {
+    length.is_some_and(|n| n <= MAX_STRING_LENGTH)
+}
+
 /// `Number::toString` in base 10.
 pub fn number_to_string(d: f64) -> String {
     if d.is_nan() {

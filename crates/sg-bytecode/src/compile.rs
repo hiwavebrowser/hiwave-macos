@@ -438,6 +438,43 @@ fn nameless_function(e: &Expression) -> bool {
     }
 }
 
+/// Whether every default and computed key in `pattern` is [`closed`].
+fn pattern_is_closed(pattern: &Pattern) -> bool {
+    let key = |name: &PropertyName| !matches!(name, PropertyName::Computed(e) if !closed(e));
+    let default = |init: &Option<Expression>| init.as_ref().is_none_or(closed);
+    match pattern {
+        Pattern::Object(o) => o.bindings().iter().all(|e| match e {
+            ObjectPatternElement::SingleName { name, default_init, .. } => key(name) && default(default_init),
+            ObjectPatternElement::Pattern { name, pattern, default_init } => key(name) && default(default_init) && pattern_is_closed(pattern),
+            ObjectPatternElement::RestProperty { .. } => true,
+            // In an assignment only, never a parameter.
+            ObjectPatternElement::AssignmentPropertyAccess { .. } | ObjectPatternElement::AssignmentRestPropertyAccess { .. } => false,
+        }),
+        Pattern::Array(a) => a.bindings().iter().all(|e| match e {
+            ArrayPatternElement::Elision | ArrayPatternElement::SingleNameRest { .. } => true,
+            ArrayPatternElement::SingleName { default_init, .. } => default(default_init),
+            ArrayPatternElement::Pattern { pattern, default_init } => default(default_init) && pattern_is_closed(pattern),
+            ArrayPatternElement::PatternRest { pattern } => pattern_is_closed(pattern),
+            ArrayPatternElement::PropertyAccess { .. } | ArrayPatternElement::PropertyAccessRest { .. } => false,
+        }),
+    }
+}
+
+/// Whether `e` reads no name and makes no function: literals, and arrays, objects and signs made of them.
+fn closed(e: &Expression) -> bool {
+    match e {
+        Expression::Literal(_) => true,
+        Expression::Parenthesized(p) => closed(p.expression()),
+        Expression::Unary(u) => matches!(u.op(), UnaryOp::Minus | UnaryOp::Plus | UnaryOp::Not | UnaryOp::Void) && closed(u.target()),
+        Expression::ArrayLiteral(a) => a.as_ref().iter().all(|e| e.as_ref().is_none_or(closed)),
+        Expression::ObjectLiteral(o) => o.properties().iter().all(|p| match p {
+            PropertyDefinition::Property(name, value) => !matches!(name, PropertyName::Computed(k) if !closed(k)) && closed(value),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
 /// Whether `e` runs the same in strict code as outside it: nothing in it assigns or deletes. A function in it is
 /// compiled by its own mode.
 fn same_when_strict(e: &Expression) -> bool {
@@ -1417,6 +1454,13 @@ impl<'a> Body<'a, '_> {
         name_scope: Option<&Scope>,
     ) -> R {
         let split = params.has_expressions();
+        // The parser's flag is set by a parameter's own default only. A default or a computed key inside a
+        // parameter's pattern is a parameter expression as well: the parameters after it are not ready while it runs,
+        // and the body's names are not in its scope. The scopes this compiles from were made by that flag, so such an
+        // expression is taken only where it reads no name at all, which is where the two cannot differ.
+        if !split && params.as_ref().iter().any(|p| matches!(p.variable().binding(), Binding::Pattern(pattern) if !pattern_is_closed(pattern))) {
+            return unsupported("an expression that reads a name, inside a parameter's pattern");
+        }
         let vars = var_declared_names(body);
         let functions = last_functions(var_scoped_declarations(body))?;
         // `arguments` is the object unless the name is a parameter's, or (with no default expressions) a function's
@@ -2427,8 +2471,6 @@ impl<'a> Body<'a, '_> {
         }
         u8::try_from(args.len()).map_err(|_| CompileError::TooLarge)
     }
-
-    // ---- patterns ----
 
     // ---- properties ----
 

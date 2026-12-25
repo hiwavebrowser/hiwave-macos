@@ -1012,9 +1012,16 @@ impl<S: Store> Vm<S> {
             let x = self.to_number(a)?;
             return Ok(S::V::number(x + self.to_number(b)?));
         }
+        // Two strings are measured before either is copied.
+        if a.get().kind() == Kind::String && b.get().kind() == Kind::String {
+            let lengths = self.store.with_string(a.get(), <[u16]>::len).checked_add(self.store.with_string(b.get(), <[u16]>::len));
+            if !crate::convert::string_fits(lengths) {
+                return Err(self.error(ErrorKind::Range, "Invalid string length"));
+            }
+        }
         let mut units = self.to_units(a)?;
         let more = self.to_units(b)?;
-        if units.len() + more.len() > crate::MAX_STRING_LENGTH {
+        if !crate::convert::string_fits(units.len().checked_add(more.len())) {
             return Err(self.error(ErrorKind::Range, "Invalid string length"));
         }
         // The copy is work a long loop of small additions never shows otherwise.

@@ -478,7 +478,7 @@ fn join_all<'s, S: Store>(cx: &'s Scope<'_, S>, o: Local, length: u64, separator
             text.extend(scope.to_units(value)?);
         }
         // The longest string there can be: past it the result could not be made.
-        if text.len() > sg_vm::MAX_STRING_LENGTH {
+        if !sg_vm::string_fits(Some(text.len())) {
             return Err(cx.range_error("Invalid string length"));
         }
     }

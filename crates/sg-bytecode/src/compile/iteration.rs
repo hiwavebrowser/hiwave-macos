@@ -307,7 +307,16 @@ impl<'a> Body<'a, '_> {
     /// An element's order is: its key, the property it assigns to, the value, the default.
     pub(super) fn object_pattern(&mut self, o: &ObjectPattern, value: u8, how: Bind) -> R {
         use ObjectPatternElement as E;
-        self.asm.emit(Op::CheckObject { a: value });
+        // Only an empty pattern, or one whose first key is computed, asks at once whether there is an object to take
+        // apart. Any other finds out at its first read, after that element's target is worked out.
+        let first_computed = match o.bindings().first() {
+            None => true,
+            Some(E::SingleName { name, .. } | E::AssignmentPropertyAccess { name, .. } | E::Pattern { name, .. }) => matches!(name, PropertyName::Computed(_)),
+            Some(E::RestProperty { .. } | E::AssignmentRestPropertyAccess { .. }) => false,
+        };
+        if first_computed {
+            self.asm.emit(Op::CheckObject { a: value });
+        }
         // The rest may be a name or, in an assignment, a property.
         let has_rest = o.bindings().iter().any(|e| matches!(e, E::RestProperty { .. } | E::AssignmentRestPropertyAccess { .. }));
         let keys = if has_rest {
@@ -345,12 +354,14 @@ impl<'a> Body<'a, '_> {
                 }
                 E::RestProperty { ident } => {
                     let v = self.temp()?;
+                    self.asm.emit(Op::CheckObject { a: value });
                     self.asm.emit(Op::CopyRest { d: v, a: value, keys });
                     self.bind(ident.sym(), v, how)?;
                 }
                 E::AssignmentRestPropertyAccess { access } => {
                     let to = self.reference_of(access, true, false)?;
                     let v = self.temp()?;
+                    self.asm.emit(Op::CheckObject { a: value });
                     self.asm.emit(Op::CopyRest { d: v, a: value, keys });
                     self.store(to, v)?;
                 }
