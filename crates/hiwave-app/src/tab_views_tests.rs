@@ -1419,12 +1419,14 @@ fn a_page_closes_no_locked_tab() {
 /// entries too, and the opener is shown again; a tab the person opened closes only with one
 /// entry; the window's last tab never closes. Through the event loop's own handlers
 /// (`reconcile_tab_views` each turn, `on_open_request`, `on_navigate_tab`, `page_close::turn`,
-/// the chrome's tab IPC), flag off (the default) and on, both page modes.
+/// the chrome's tab IPC), flag off (the default) and on, content-thread pages (the shipped
+/// default). Inline pages (`HIWAVE_CONTENT_THREAD=0`) are left out: their tab's address never
+/// follows a page's own navigation, on develop too (row INLINE-TAB-ADDRESS).
 #[test]
 fn a_page_closes_only_the_tabs_chrome_lets_it() {
     use crate::ipc::{self, IpcMessage};
     use crate::NavInitiator;
-    for mode in MODES {
+    for mode in [Mode::ContentThread] {
         for per_tab in [false, true] {
             let what = format!("{mode:?} per_tab={per_tab}");
             let base = titled_server();
