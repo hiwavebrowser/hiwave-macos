@@ -1,0 +1,63 @@
+==== sg-case 8c3562a49a17949d
+AB(10) | 
+AB(8) | 2
+AB(3) | 2,5
+AB(3) | -3
+AB(2) | -3,-1
+AB(0) | 5,2
+AB(0) | 20
+AB(10) | 0,20
+AB(3) | NaN,3
+AB(3) | 1,4
+AB(2) | 1.9,3.9
+AB(10) | -Infinity,Infinity
+AB(10) | ,
+AB(0) | 0,
+AB(4) | a b
+TypeError: Cannot convert a Symbol value to a number | 
+# ok
+==== sg-case 8fdf0e2f1d04fd6e
+AB(4) | 0
+TypeError: The .constructor property is not an object | 1
+TypeError: The .constructor property is not an object | 2
+TypeError: The .constructor property is not an object | 3
+AB(4) | 4
+AB(4) | 5
+AB(4) | 6
+TypeError: object.constructor[Symbol.species] is not a constructor | 7
+TypeError: object.constructor[Symbol.species] is not a constructor | 8
+TypeError: object.constructor[Symbol.species] is not a constructor | 9
+AB(4) | 0 species new 1 4
+AB(9) | 1 species new 1 4
+TypeError: Derived ArrayBuffer constructor created a buffer which was too small | 2 species new 1 4
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver #<Object> | 3 species new 1 4
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver [object Array] | 4 species new 1 4
+AB(4/20) | 5 species new 1 4
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 6 species new 1 4
+TypeError: ArrayBuffer subclass returned this from species constructor | species new 1 4
+TypeError: ArrayBuffer subclass returned this from species constructor | species new 1 8
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | species new 1 4
+AB(4) | species new 1 4
+AB(3/8) | 
+AB(4) | species new 1 4
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | a b
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 
+AB(3) | a b
+# ok
+==== sg-case 3af1bc4cfb776ae2
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 
+TypeError: Derived ArrayBuffer constructor created a buffer which was too small | 
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver #<Object> | 
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 
+TypeError: ArrayBuffer subclass returned this from species constructor | 
+TypeError: Derived ArrayBuffer constructor created a buffer which was too small | 
+AB(4) | 
+AB(2) | a b ctor
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | sp
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 
+AB(5) | B4 B4
+true | B4 B4
+false | 
+AB(6) | 
+TypeError: The .constructor property is not an object | 
+# ok

@@ -19,4 +19,4 @@ pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_
 pub use host::{Host, Side, Zone};
 pub use interp::{intrinsic, Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};
 pub use scope::{Args, Local, Property, Scope};
-pub use store::{index_of, names, Attrs, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
+pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
