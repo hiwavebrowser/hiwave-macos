@@ -34,6 +34,8 @@
 #     name per line (whitespace around it is ignored), into $GATE_QUEUE_DIR/lanes/gate-waits/<its job name> (e.g. lanes/gate-waits/a-gate258 holding sg258).
 #     Only those jobs start, and only while that gate is the one running; every other lane job still waits;
 #   - none but a running smoke's shards starts while a fixed run of the tip gate (a-gate-tip-*, not -idle) waits in the serial queue;
+#     ... except one worker build, once a run, when that run has begun and waited LANES_FULL_WAITS_MIN for a job that still runs
+#     here (beside_full, owner 2026-12-25). The run does not wait for it as well;
 #   - a running smoke's shards go before every other job (next_job);
 #   - none starts while less than DISK_BUILD_MIN_GB is free (limits.env; a smoke's shard: DISK_SHARD_MIN_GB): it keeps its
 #     place in the queue instead of starting and giving up;
@@ -46,6 +48,7 @@
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
+# A job that runs the whole engine suite runs it in two halves side by side: shared_build.sh `halves`, two_halves.py.
 #
 # When a job ends the runner trims the target it used (*.o files, old test binaries). The hourly sweep (cleanup.py sweep)
 # deletes a target idle for DISK_TARGET_IDLE_MIN that no queued, running or parked job names. To keep one longer:
@@ -163,7 +166,7 @@ ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit 
 
 finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
   local s=$1 rc=$2 n=${NAME_OF[$1]}
-  rm -f "$R/$n.rc" "$R/$n.cut" "$R/$n.requeued" "$R/$n.quiet"
+  rm -f "$R/$n.rc" "$R/$n.cut" "$R/$n.requeued" "$R/$n.quiet" "$R/$n.beside"
   local began; began=$(date -r "$R/$n.pid" +%s 2>/dev/null || date +%s)
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
   mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
@@ -294,6 +297,22 @@ tip_due() {   # a fixed run of the tip gate waits in the serial queue: its name 
   done
   return 1
 }
+beside_full() {   # the oldest worker build that may start beside a tip run that has waited so long (GATE_JOB: call gate_job_running first)
+  local f n t k last="$D/$GATE_JOB.log"
+  [[ $GATE_JOB == a-gate-tip-* ]] && [ "${LANES_BUILDS_MAX:-1}" -gt 1 ] || return 1
+  [ "$(cat "$Q/gate-beside" 2>/dev/null)" != "$GATE_JOB" ] || return 1   # it had its one
+  [[ $(tail -1 "$last" 2>/dev/null) == *"] waits for "* ]] || return 1
+  t=$(sed -n 's/^\[\([^]]*\)\] START .*/\1/p' "$last" | head -1)
+  t=$(date -j -f '%F %T' "$t" +%s 2>/dev/null) || return 1
+  [ $(($(date +%s) - t)) -ge $((${LANES_FULL_WAITS_MIN:-30} * 60)) ] || return 1
+  k=$(builds_running)
+  for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do is_full "$n" && k=$((k + 1)); done
+  [ "$k" -le 1 ] || return 1
+  while IFS= read -r f; do
+    [ -n "$f" ] && builds "$f" && ! shared_held "$f" && { echo "$f"; return 0; }
+  done < <(ls -tr "$Q"/*.cmd 2>/dev/null)
+  return 1
+}
 just_started() {   # the last job (shards apart) started a moment ago; a file, so a restarted runner knows it too
   local t; t=$(date -r "$Q/last-start" +%s 2>/dev/null) || return 1
   [ $(($(date +%s) - t)) -lt "${LANES_START_GAP_S:-90}" ]
@@ -338,7 +357,8 @@ while :; do
   guard
   mark_full
   builds_max
-  next=$(next_job)
+  next=$(next_job) beside=""
+  [ -z "$next" ] && gate_job_running && { next=$(gate_wanted) || next=$(beside_full); }   # only builds wait, more than may run
   [ -z "$next" ] && ls "$Q"/*.cmd >/dev/null 2>&1 && why=$(all_wait) && [ -n "$why" ] && [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
@@ -348,7 +368,8 @@ while :; do
         next=$wanted; log "gate job $GATE_JOB waits on lane job $(basename "$next" .cmd): starting it"
       else
         # a tip run begins with waiting for the full check that runs, and that one for its shards
-        [[ $GATE_JOB == a-gate-tip-* ]] && is_shard "$(basename "$next" .cmd)" || why="gate job $GATE_JOB is running"
+        [[ $GATE_JOB == a-gate-tip-* ]] && is_shard "$(basename "$next" .cmd)" || {
+          if beside=$(beside_full); then next=$beside; else why="gate job $GATE_JOB is running"; fi; }
       fi
     fi
     [ -z "$why" ] && [ -z "$GATE_JOB" ] && ! is_shard "$(basename "$next" .cmd)" && due=$(tip_due) && why="$due is due"
@@ -368,6 +389,8 @@ while :; do
       echo "$slot $!" > "$R/$name.pid"
       is_shard "$name" || : > "$Q/last-start"
       log "run $name slot $slot pid $!"
+      [ -z "$beside" ] || { echo "$GATE_JOB" > "$Q/gate-beside"; echo "$GATE_JOB" > "$R/$name.beside"
+        log "$name starts beside $GATE_JOB, which has waited ${LANES_FULL_WAITS_MIN:-30} min"; }
       continue
     fi
   fi

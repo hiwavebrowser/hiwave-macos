@@ -1,0 +1,386 @@
+==== sg-case acac65b09dce69de
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    --- property 'b' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    --- property 'c' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    |     property 'c' -> object with constructor 'Object'
+    --- property 'd' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    |     ...
+    |     property 'd' -> object with constructor 'Object'
+    --- property 'e' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    |     ...
+    |     property 'e' -> object with constructor 'Object'
+    --- property 'f' closes the circle
+# ok
+==== sg-case 9b737491692d07a0
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 2 -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Object'
+    |     property 'x' -> object with constructor 'Array'
+    --- index 1 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    --- index 2 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    --- index 2 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    --- index 2 closes the circle
+# ok
+==== sg-case 6062b4076f3735bc
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'q' -> object with constructor 'Object'
+    --- property 'r' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'q' -> object with constructor 'Object'
+    --- property 'r' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'q' -> object with constructor 'Object'
+    --- property 'r' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'self' closes the circle
+# ok
+==== sg-case 272ea27fc4af9e8e
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'A'
+    --- property 'me' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'B'
+    --- property 'me' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'F'
+    --- property 'f' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'g'
+    |     property 'f' -> object with constructor 'Object'
+    --- property 'g' closes the circle
+# ok
+==== sg-case 38c288949e1d0781
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'A'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'A'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'A'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'z' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'z' closes the circle
+# ok
+==== sg-case a44f7e086364247c
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'A'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'F'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'H'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'I'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'T'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Tag'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'U'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'L'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'TypeError'
+    --- property 'e' closes the circle
+# ok
+==== sg-case bbe545a71bded448
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Renamed'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Lname'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Z'
+    --- property 'a' closes the circle
+# ok
+==== sg-case 5f834c65a8bf4c09
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Tag'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'T'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Up'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'N'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor ''
+    --- property 'a' closes the circle
+# ok
+==== sg-case a278119dbf9bc3be
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+# ok
+==== sg-case 020ae030cd6be314
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a b' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- <anonymous> closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'it's' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a
+b' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'é日😀' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property '�' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property '5' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property '4294967295' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property '-1' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 10 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property '%' -> object with constructor 'Object'
+    --- property '%s' closes the circle
+# ok
+==== sg-case 7a49eb14006caa7a
+{}
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Error'
+    --- property 'e' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'TypeError'
+    --- property 'e' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- property '0' closes the circle
+none true
+none [true]
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'zz' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Math'
+    --- property 'x' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'JSON'
+    --- property 'x' closes the circle
+# ok
+==== sg-case 5eb21bc329ea3a44
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'b' closes the circle
+RangeError
+none {"a":{}}
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    --- property 'b' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    --- property 'b' closes the circle
+# ok
+==== sg-case 6fb984b0f153127b
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Q'
+    |     property 'list' -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'N'
+    |     property 'child' -> object with constructor 'N'
+    --- property 'child' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Q'
+    |     property 'list' -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'N'
+    |     property 'child' -> object with constructor 'N'
+    --- property 'child' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Q'
+    |     property 'n0' -> object with constructor 'N'
+    |     property 'n1' -> object with constructor 'N'
+    |     ...
+    |     property 'n11' -> object with constructor 'N'
+    --- property 'back' closes the circle
+# ok
+==== sg-case 23e2144e3f39d907
+TypeError true stack,message
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    --- property 'b' closes the circle
+[{},{},[{}]]
+{"fine":1}
+# ok
+==== sg-case c3b1847edae628c6
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'items' -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Object'
+    --- property 'parent' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Object'
+    --- property 'next' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    --- index 0 closes the circle
+# ok
+==== sg-case 618c75cff62d41f1
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arr'
+    --- index 0 closes the circle
+# ok
+==== sg-case bf34d089b6cbf013
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+# ok
+==== sg-case 253288845abbcadb
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- property '0' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+# ok
+==== sg-case c52f66cfbc5c911e
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+# ok
+==== sg-case 839fcf86611199c1
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- property '0' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+# ok

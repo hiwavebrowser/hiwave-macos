@@ -117,6 +117,9 @@ impl Key {
     pub const UNSCOPABLES: Key = Key::Symbol(12);
     pub const DISPOSE: Key = Key::Symbol(13);
     pub const ASYNC_DISPOSE: Key = Key::Symbol(14);
+    /// A private name of the library's own: what an object that is no error has for a `stack` since it was given one.
+    /// A class's private names have numbers below 2^31, so no program can name it.
+    pub const CAPTURED_STACK: Key = Key::Private(u32::MAX);
 
     /// The names of the well-known symbols as `Symbol` has them, in the order of their numbers.
     pub const WELL_KNOWN: [&'static str; 15] = [
@@ -253,6 +256,8 @@ classes! {
     ArrayIterator,
     /// Slot 0 is the string, `undefined` once it is finished; 1 where its next character starts.
     StringIterator,
+    /// What `JSON.rawJSON` makes. No slots: the text is its own frozen property.
+    RawJson,
     /// Slot 0 is the time, a number.
     Date,
 }
@@ -262,6 +267,11 @@ impl Class {
     pub fn from_u8(number: u8) -> Option<Class> {
         Class::ALL.get(usize::from(number)).copied()
     }
+}
+
+impl Class {
+    /// The slots an error is made with.
+    pub const ERROR_SLOTS: u8 = 3;
 }
 
 /// What calling an object runs.

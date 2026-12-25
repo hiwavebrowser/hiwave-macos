@@ -1,0 +1,45 @@
+==== sg-case 3709159eeb1980e6
+AggregateError 2 true length,name,prototype
+constructor,name,message true 'AggregateError' w-c '' w-c fn AggregateError w-c --- false [object Object]
+true false true
+# ok
+==== sg-case 021af61f774b1f08
+stack,message,cause,errors [1, 'two', Error(3)] w-c 'msg' w-c 'why' w-c
+AggregateError: msg AggregateError true true true [object Error] 0
+['stack', 'errors']
+['stack', 'cause', 'errors']
+['stack', 'message', 'errors']
+['a', 'b']
+true AggregateError true
+false 1
+[undefined, 1]
+# ok
+==== sg-case e286afc5eab4a70e
+prototype,message,cause,iterator,next,step,step,step,step,step
+thrown 'message first'
+thrown 'cause first'
+thrown 'step'
+thrown 'value'
+# ok
+==== sg-case 1ac764676d97931f
+TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: boolean true is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: function is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Result of the Symbol.iterator method is not an object
+TypeError: undefined is not a function
+TypeError: Iterator result 1 is not an object
+TypeError: Cannot convert a Symbol value to a string
+# ok
+==== sg-case 86164b7271d5a293
+AggregateError: sub 2 true true stack,message,cause,errors,n
+true
+[7]
+AggregateError: ag
+# ok

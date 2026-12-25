@@ -1,0 +1,101 @@
+==== sg-case 8338fabb02618b67
+[2, 1, 2]
+7
+undefined
+null
+['global', 2, 'a', undefined]
+['global', 2, undefined, 'b']
+['global', 0]
+['global', 2, undefined, 1]
+['global', 2, undefined, undefined]
+9
+# ok
+==== sg-case e54c598efc258eb2
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: Function.prototype.apply was called on 5, which is a number and not a function
+TypeError: Function.prototype.apply was called on #<Object>, which is an object and not a function
+TypeError: Function.prototype.apply was called on s, which is a string and not a function
+TypeError: Function.prototype.apply was called on undefined, which is undefined and not a function
+TypeError: Function.prototype.apply was called on [object Array], which is an object and not a function
+thrown 'in'
+TypeError
+# ok
+==== sg-case 4e8ee1cf8139702d
+'ab'
+length,valueOf,0,1
+{v: 'ab'}
+length,valueOf,0,1
+TypeError: Function.prototype.apply was called on 5, which is a number and not a function
+TypeError: 5 is not a constructor
+TypeError: 5 is not a constructor
+0
+thrown 'len'
+thrown 'el'
+# ok
+==== sg-case d74b12024b04e0ba
+{x: 1, t: 'A'}
+{x: 2, t: 'B', b: true}
+{x: 1, t: 'B'}
+{x: 2, t: 'F', b: false}
+{x: 1, n: 'Array'}
+true true true
+false true
+{own: 1}
+{}
+# ok
+==== sg-case 43e21bdc573172f3
+true 3 true false true
+true false
+1
+1
+true false m stack,message
+true [object Boolean]
+TypeError: Symbol is not a constructor
+TypeError: Symbol is not a constructor
+# ok
+==== sg-case 3d7bd0a9b5510098
+true true true true
+prototype,message,cause true
+thrown 'proto'
+# ok
+==== sg-case 9b62edd3d799e78c
+TypeError: 5 is not a constructor
+TypeError: #<Object> is not a constructor
+TypeError: s is not a constructor
+TypeError: undefined is not a constructor
+TypeError: 5 is not a constructor
+TypeError: null is not a constructor
+TypeError: undefined is not a constructor
+TypeError: #<Object> is not a constructor
+TypeError: undefined is not a constructor
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: 5 is not a constructor
+TypeError: 5 is not a constructor
+TypeError: function max() { [native code] } is not a constructor
+TypeError: function max() { [native code] } is not a constructor
+TypeError: function keys() { [native code] } is not a constructor
+TypeError: function () { [native code] } is not a constructor
+# ok
+==== sg-case 33ab70e45dbcb97f
+TypeError TypeError TypeError TypeError
+true false true true false true false true false false false
+{s: 'pq'}
+true false
+# ok
+==== sg-case bae943f8c3f034e9
+TypeError: undefined is not a constructor
+TypeError: undefined is not a constructor
+{}
+TypeError: 5 is not a constructor
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: undefined is not a constructor
+TypeError: undefined is not a constructor
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: Function.prototype.apply was called on undefined, which is undefined and not a function
+# ok

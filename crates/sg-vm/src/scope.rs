@@ -161,10 +161,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`), for the life of
-    /// the realm: where the library holds an object it must find again without a property lookup.
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`, and the two
+    /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
+    /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
-        assert!((intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic), "not one of the library's registers");
+        let the_library_s = (intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+        assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
 
@@ -322,9 +324,9 @@ impl<'v, S: Store> Scope<'v, S> {
     }
 
     /// A new error whose prototype is `proto`: an object of the class of errors, with the `stack` every error has
-    /// in V8 as its first own name.
+    /// in V8 as its first own name. It has [`Class::ERROR_SLOTS`] slots of `undefined`, whose meaning is the library's.
     pub fn error_object(&self, proto: Local) -> R<Local<'_>> {
-        let error = self.object_with(proto, Class::Error, 2)?;
+        let error = self.object_with(proto, Class::Error, Class::ERROR_SLOTS)?;
         self.define_accessor(error, crate::names::STACK, self.at(intrinsic::STACK_GETTER), self.at(intrinsic::STACK_SETTER), Attrs::CONFIGURABLE)?;
         Ok(error)
     }
@@ -402,6 +404,12 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// `[[Get]]` of an object, with `receiver` as the `this` of a getter.
+    pub fn get_as(&self, object: Local, key: Key, receiver: Local) -> R<Local<'_>> {
+        let v = self.vm.get_from(self.peek(object), key, self.cell(receiver)?)?;
+        self.root(v)
+    }
+
     pub fn get_named(&self, object: Local, name: &str) -> R<Local<'_>> {
         self.get(object, self.key(name)?)
     }
@@ -409,6 +417,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `Set(object, key, value, true)`: an assignment that throws when it cannot be made.
     pub fn set(&self, object: Local, key: Key, value: Local) -> R<()> {
         self.vm.assign(self.cell(object)?, key, self.cell(value)?, true)
+    }
+
+    /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
+    pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
+        self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
     }
 
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library

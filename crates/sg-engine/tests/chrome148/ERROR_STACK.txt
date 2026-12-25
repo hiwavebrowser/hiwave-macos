@@ -1,0 +1,138 @@
+==== sg-case 680737441fe6cccd
+10 wec fn captureStackTrace w-c 2 false false false 10
+TypeError
+50 stackTraceLimit
+true false true false
+# ok
+==== sg-case 033d9bf3834daee5
+[Error: m]
+[Error: a
+b]
+[Error]
+[Error]
+[TypeError: t]
+[Error: c]
+[Error: m]
+[Error]
+[After: m]
+[After: m]
+[Error: m]
+[Error: m]
+[Error: m]
+[RangeError: s]
+[Mine: s]
+[Mine]
+[Error: r]
+[Error: neg]
+[Error: nan]
+[Error: inf]
+# ok
+==== sg-case 3235113ff00d93c7
+made
+name read
+G: m
+G: m
+made
+name read
+T
+text
+obj: m
+Error: m
+m
+null: m
+5: m
+Error: m
+5 5
+# ok
+==== sg-case b00c7b8257bbe9b6
+'2' --c undefined
+1
+undefined --c undefined
+1
+null --c undefined
+1
+{} --c undefined
+1
+true --c undefined
+1
+undefined stack,message
+undefined
+undefined
+Error: up TypeError: t
+TypeError: own
+# ok
+==== sg-case c9db4caa2a2fbdaa
+Error: zero
+mine
+undefined
+Error: p
+undefined
+undefined
+# ok
+==== sg-case 6805d36d6c7ebcf1
+undefined
+z,stack --c z
+true true
+5 --c
+TypeError: invalid_argument
+TypeError: invalid_argument
+TypeError: invalid_argument
+TypeError: invalid_argument
+TypeError: Cannot define property stack, object is not extensible
+TypeError: Cannot redefine property: stack
+TypeError: Cannot define property stack, object is not extensible
+undefined
+undefined
+undefined
+TypeError: Cannot define property stack, object is not extensible
+TypeError: Cannot define property stack, object is not extensible
+TypeError: Cannot define property stack, object is not extensible
+TypeError: Cannot define property stack, object is not extensible
+# ok
+==== sg-case 5a019c152966ee53
+stack,b --c
+stack,message --c
+message,stack
+stack,c
+V: cap stack,message,name true name
+Old: o name,message,stack true false
+mine
+# ok
+==== sg-case 164fd54dc0e0dad2
+[A] [Error: B] [Error] [Error] [fn] [Error] [Error] [TypeError: tm] [Error] [N: M] [Error]
+N2: M2
+N2: M2
+[Error: m]
+[Error: m]
+7 [Error: m]
+captured
+name read
+message read
+N: M
+N: M
+1 0
+undefined true
+Error: q
+undefined
+# ok
+==== sg-case 132823c18014cea4
+'<error: TypeError: Cannot convert a Symbol value to a string>'
+'<error>'
+'<error>'
+'<error: RangeError: in name>'
+'<error>'
+'<error: TypeError: Cannot convert object to primitive value>'
+# ok
+==== sg-case 3786834ae6e2082b
+Error: m | Error: m
+O
+undefined undefined undefined
+Error: m
+undefined Error: m
+true undefined Error
+Error
+Error: up
+Error: sup
+Error
+6: 5
+# ok
