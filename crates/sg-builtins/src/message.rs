@@ -39,23 +39,38 @@ pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Opti
     }
 }
 
+/// A part of a message: text, what the program wrote, or a value to be named as [`shown`] does.
+pub(crate) enum Part<'a, 's> {
+    Text(&'a str),
+    Units(&'a [u16]),
+    Value(Local<'s>),
+}
+
+/// Throws an error of `kind` whose message is these parts in a row.
+pub(crate) fn tell<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, parts: &[Part]) -> Halt {
+    let mut text = Vec::new();
+    for part in parts {
+        match part {
+            Part::Text(s) => text.extend(s.encode_utf16()),
+            Part::Units(units) => text.extend_from_slice(units),
+            Part::Value(value) => match shown(cx, *value) {
+                Ok(Some(units)) => text.extend(units),
+                Ok(None) => return refuse(cx, kind, None),
+                Err(halt) => return halt,
+            },
+        }
+    }
+    refuse(cx, kind, Some(&text))
+}
+
 /// Throws a `TypeError` that names `value` between `before` and `after`.
 pub(crate) fn complain<S: Store>(cx: &Scope<'_, S>, before: &str, value: Local, after: &str) -> Halt {
-    complain_after(cx, before.encode_utf16().collect(), value, after)
+    tell(cx, ErrorKind::Type, &[Part::Text(before), Part::Value(value), Part::Text(after)])
 }
 
 /// As [`complain`], after text that may hold what the program wrote.
-pub(crate) fn complain_after<S: Store>(cx: &Scope<'_, S>, before: Vec<u16>, value: Local, after: &str) -> Halt {
-    match shown(cx, value) {
-        Ok(Some(units)) => {
-            let mut text = before;
-            text.extend(units);
-            text.extend(after.encode_utf16());
-            refuse(cx, ErrorKind::Type, Some(&text))
-        }
-        Ok(None) => refuse(cx, ErrorKind::Type, None),
-        Err(halt) => halt,
-    }
+pub(crate) fn complain_after<S: Store>(cx: &Scope<'_, S>, before: &[u16], value: Local, after: &str) -> Halt {
+    tell(cx, ErrorKind::Type, &[Part::Units(before), Part::Value(value), Part::Text(after)])
 }
 
 /// `Symbol(description)`, or the text of any other key.

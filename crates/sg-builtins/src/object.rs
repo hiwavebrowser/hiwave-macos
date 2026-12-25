@@ -217,7 +217,7 @@ fn refused_assignment<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, leng
             let mut before: Vec<u16> = of_length.encode_utf16().chain("Cannot assign to read only property '".encode_utf16()).collect();
             before.extend(key_text(cx, key)?);
             before.extend("' of object '".encode_utf16());
-            Ok(complain_after(cx, before, object, "'"))
+            Ok(complain_after(cx, &before, object, "'"))
         };
         let holder = register(cx, object)?;
         let found = nearest_in(cx, holder, key)?;
@@ -226,7 +226,7 @@ fn refused_assignment<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, leng
                 let mut before: Vec<u16> = "Cannot set property ".encode_utf16().collect();
                 before.extend(key_text(cx, key)?);
                 before.extend(" of ".encode_utf16());
-                Ok(complain_after(cx, before, holder, " which has only a getter"))
+                Ok(complain_after(cx, &before, holder, " which has only a getter"))
             }
             Some(attrs) if !attrs.writable() => read_only(key),
             Some(_) if length => Ok(element_stays(cx, of_length, object)),
