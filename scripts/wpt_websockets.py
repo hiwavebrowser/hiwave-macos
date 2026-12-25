@@ -142,7 +142,12 @@ def run(args):
 
 
 def read(path):
-    return {r["test"]: r for r in map(json.loads, Path(path).read_text(encoding="utf-8").splitlines())}
+    """The records by page. A server's port in a subtest's name is another one in every run."""
+    rows = {r["test"]: r for r in map(json.loads, Path(path).read_text(encoding="utf-8").splitlines())}
+    for row in rows.values():
+        for t in row["subtests"]:
+            t["name"] = re.sub(r"(?<=//127\.0\.0\.1:)\d+", "PORT", t["name"])
+    return rows
 
 
 def summary(reference, result, known=None):

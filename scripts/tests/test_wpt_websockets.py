@@ -46,6 +46,11 @@ class Summary(unittest.TestCase):
         self.assertIn("1 of 3 lost without a reason", said)
         self.assertNotEqual(self.summary(self.CHROME, lost, {"a.html": {"reason": ""}})[0], 0)
 
+    def test_the_servers_port_in_a_name_is_no_loss(self):
+        at = lambda port, status: [row("a.html", **{f'new WebSocket("ftp://127.0.0.1:{port}/")': status})]
+        self.assertEqual(self.summary(at(1, "PASS"), at(2, "PASS"))[0], 0)
+        self.assertEqual(self.summary(at(1, "PASS"), at(2, "FAIL"))[0], 1)
+
     def test_an_empty_reference_proves_nothing(self):
         self.assertEqual(self.summary([], self.CHROME)[0], 1)
 
