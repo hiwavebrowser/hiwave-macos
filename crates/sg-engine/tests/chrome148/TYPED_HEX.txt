@@ -1,0 +1,269 @@
+==== sg-case a799b131052cf75a
+""
+Uint8Array[]@0/0 | 
+[0/0,Uint8Array[170,170,170]@0/3] | 
+Uint8Array[170,170,170]@0/3 | 
+"0"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+"00"
+Uint8Array[0]@0/1 | 
+[2/1,Uint8Array[0,170,170]@0/3] | 
+Uint8Array[0,170,170]@0/3 | 
+"0a0B"
+Uint8Array[10,11]@0/2 | 
+[4/2,Uint8Array[10,11,170]@0/3] | 
+Uint8Array[10,11,170]@0/3 | 
+"fF"
+Uint8Array[255]@0/1 | 
+[2/1,Uint8Array[255,170,170]@0/3] | 
+Uint8Array[255,170,170]@0/3 | 
+"abc"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+"zz"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+"0g"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+"00zz"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[0,170,170]@0/3 | SyntaxError
+"0011zz"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[0,17,170]@0/3 | SyntaxError
+"001122zz"
+SyntaxError: Input string must contain hex characters in even length | 
+[6/3,Uint8Array[0,17,34]@0/3] | 
+Uint8Array[0,17,34]@0/3 | 
+"00112233"
+Uint8Array[0,17,34,51]@0/4 | 
+[6/3,Uint8Array[0,17,34]@0/3] | 
+Uint8Array[0,17,34]@0/3 | 
+"0011223"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+"0011223z"
+SyntaxError: Input string must contain hex characters in even length | 
+[6/3,Uint8Array[0,17,34]@0/3] | 
+Uint8Array[0,17,34]@0/3 | 
+" 00"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+"00 "
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+"İİ"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+"0x"
+SyntaxError: Input string must contain hex characters in even length | 
+SyntaxError: Input string must contain hex characters in even length | 
+Uint8Array[170,170,170]@0/3 | SyntaxError
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+TypeError: input argument must be a string | 
+ | 
+ | 
+ | 
+ | 
+/w== | 
+_w== | 
+/w | 
+fe | 
+//4= | 
+__4= | 
+//4 | 
+fefd | 
+//79 | 
+__79 | 
+//79 | 
+fefd00 | 
+//79AA== | 
+__79AA== | 
+//79AA | 
+fefd003e | 
+//79AD4= | 
+__79AD4= | 
+//79AD4 | 
+fefd003e3f | 
+//79AD4/ | 
+__79AD4_ | 
+//79AD4/ | 
+fefd003e3ffb | 
+//79AD4/+w== | 
+__79AD4_-w== | 
+//79AD4/+w | 
+fefd003e3ffbf0 | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+//79AD4/+/AH | 
+Uint8Array[102]@0/1 | 
+[object Object] | 
+//79AD4/+/AH | 
+Uint8Array[102]@0/1 | 
+[object Object] | 
+//79AD4/+/AH | 
+Uint8Array[102]@0/1 | 
+[object Object] | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid_argument | 
+TypeError: invalid option x | 
+TypeError: invalid option x | 
+TypeError: invalid option x | 
+TypeError: input argument must be a string | 
+TypeError: invalid option null | 
+TypeError: invalid option null | 
+TypeError: invalid option null | 
+TypeError: input argument must be a string | 
+TypeError: invalid option [object String] | 
+TypeError: invalid option [object String] | 
+TypeError: invalid option [object String] | 
+TypeError: input argument must be a string | 
+TypeError: invalid option 5 | 
+TypeError: invalid option 5 | 
+TypeError: invalid option 5 | 
+TypeError: input argument must be a string | 
+//79AD4/+/AH | 
+TypeError: invalid option x | 
+TypeError: invalid option x | 
+TypeError: input argument must be a string | 
+//79AD4/+/AH | 
+TypeError: invalid option null | 
+TypeError: invalid option null | 
+TypeError: input argument must be a string | 
+//79AD4/+/AH | 
+TypeError: invalid option [object String] | 
+TypeError: invalid option [object String] | 
+TypeError: input argument must be a string | 
+//79AD4/+/AH | al op
+Uint8Array[102]@0/1 | al lc
+[object Object] | al lc
+TypeError: input argument must be a string | 
+TypeError: invalid option x | 
+TypeError: invalid option x | 
+TypeError: invalid option x | 
+TypeError: input argument must be a string | 
+TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromBase64 called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver 5 | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver 5 | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver 5 | 
+TypeError: Method Uint8Array.prototype.setFromBase64 called on incompatible receiver 5 | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver 5 | 
+TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver [object Array] | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver [object Array] | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver [object Array] | 
+TypeError: Method Uint8Array.prototype.setFromBase64 called on incompatible receiver [object Array] | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver [object Array] | 
+TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver #<Object> | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver #<Object> | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver #<Object> | 
+TypeError: Method Uint8Array.prototype.setFromBase64 called on incompatible receiver #<Object> | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver #<Object> | 
+TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromBase64 called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromBase64 called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver undefined | 
+TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver #<ArrayBuffer> | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver #<ArrayBuffer> | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver #<ArrayBuffer> | 
+TypeError: Method Uint8Array.prototype.setFromBase64 called on incompatible receiver #<ArrayBuffer> | 
+TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver #<ArrayBuffer> | 
+Uint8Array[0]@0/1 | 
+Uint8Array[102]@0/1 | 
+false | 
+TypeError: Cannot perform Uint8Array.prototype.toHex on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.toBase64 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.toBase64 on a detached or out-of-bounds ArrayBuffer | al
+TypeError: Cannot perform Uint8Array.prototype.setFromHex on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.setFromHex on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.setFromHex on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.setFromBase64 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.setFromBase64 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.setFromBase64 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.toBase64 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Uint8Array.prototype.setFromBase64 on a detached or out-of-bounds ArrayBuffer | 
+[{"read":2,"written":1},true] | 
+0 | 
+0 | 
+0 | 
+SyntaxError: Input string must contain hex characters in even length | 
+# ok
+==== sg-case 490e28b5e3bcdf7a
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int8Array] | 
+TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver #<Map> | 
+TypeError: v is not a function | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8ClampedArray] | 
+TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver #<Map> | 
+TypeError: v is not a function | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Float64Array] | 
+TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver #<Map> | 
+TypeError: v is not a function | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint16Array] | 
+TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver #<Map> | 
+TypeError: v is not a function | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver undefined | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int8Array] | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver #<Map> | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver [object Date] | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver ab | 
+TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver [object Object] | 
+# ok

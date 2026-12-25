@@ -1,0 +1,332 @@
+==== sg-case ecff4bee2fb8f41f
+copyWithin 2 copyWithin false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.copyWithin on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+every 1 every false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.every on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+fill 1 fill false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.fill on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+filter 1 filter false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.filter on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+find 1 find false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.find on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+findIndex 1 findIndex false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.findIndex on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+findLast 1 findLast false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.findLast on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+findLastIndex 1 findLastIndex false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.findIndexLast on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+forEach 1 forEach false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.forEach on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+includes 1 includes false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.includes on a detached or out-of-bounds ArrayBuffer | 
+false | 
+TypeError: f is not a constructor | 
+indexOf 1 indexOf false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.indexOf on a detached or out-of-bounds ArrayBuffer | 
+-1 | 
+TypeError: f is not a constructor | 
+join 1 join false
+TypeError: Method %TypedArray%.prototype.join called on incompatible receiver [object Array] | 
+TypeError: Method %TypedArray%.prototype.join called on incompatible receiver undefined | 
+TypeError: Method %TypedArray%.prototype.join called on incompatible receiver 5 | 
+TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer | 
+0,0 | 
+TypeError: f is not a constructor | 
+lastIndexOf 1 lastIndexOf false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.lastIndexOf on a detached or out-of-bounds ArrayBuffer | 
+-1 | 
+TypeError: f is not a constructor | 
+map 1 map false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.map on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+reverse 0 reverse false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.reverse on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+reduce 1 reduce false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.reduce on a detached ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+reduceRight 1 reduceRight false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.reduceRight on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+set 1 set false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot convert undefined or null to object | 
+TypeError: f is not a constructor | 
+slice 2 slice false
+TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver [object Array] | 
+TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver undefined | 
+TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver 5 | 
+TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+some 1 some false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.some on a detached or out-of-bounds ArrayBuffer | 
+TypeError: undefined is not a function | 
+TypeError: f is not a constructor | 
+sort 1 sort false
+TypeError: Method %TypedArray%.prototype.sort called on incompatible receiver [object Array] | 
+TypeError: Method %TypedArray%.prototype.sort called on incompatible receiver undefined | 
+TypeError: The comparison function must be either a function or undefined: 1 | 
+TypeError: Cannot perform %TypedArray%.prototype.sort on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+subarray 2 subarray false
+TypeError: Method %TypedArray%.prototype.subarray called on incompatible receiver [object Array] | 
+TypeError: Method %TypedArray%.prototype.subarray called on incompatible receiver undefined | 
+TypeError: Method %TypedArray%.prototype.subarray called on incompatible receiver 5 | 
+TypeError: Cannot perform Construct on a detached ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+toReversed 0 toReversed false
+TypeError: Method %TypedArray%.prototype.toReversed called on incompatible receiver [object Array] | 
+TypeError: Method %TypedArray%.prototype.toReversed called on incompatible receiver undefined | 
+TypeError: Method %TypedArray%.prototype.toReversed called on incompatible receiver 5 | 
+TypeError: Cannot perform %TypedArray%.prototype.toReversed on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+toSorted 1 toSorted false
+TypeError: Method %TypedArray%.prototype.toSorted called on incompatible receiver [object Array] | 
+TypeError: Method %TypedArray%.prototype.toSorted called on incompatible receiver undefined | 
+TypeError: The comparison function must be either a function or undefined: 1 | 
+TypeError: Cannot perform %TypedArray%.prototype.toSorted on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+with 2 with false
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: this is not a typed array. | 
+TypeError: Cannot perform %TypedArray%.prototype.with on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[0,0]@0/2 | 
+TypeError: f is not a constructor | 
+toLocaleString 0 toLocaleString false
+TypeError: Method %TypedArray%.prototype.toLocaleString called on incompatible receiver [object Array] | 
+TypeError: Method %TypedArray%.prototype.toLocaleString called on incompatible receiver undefined | 
+TypeError: Method %TypedArray%.prototype.toLocaleString called on incompatible receiver 5 | 
+TypeError: Cannot perform %TypedArray%.prototype.toLocaleString on a detached or out-of-bounds ArrayBuffer | 
+n,n | 
+TypeError: f is not a constructor | 
+# ok
+==== sg-case 16392e75769e9482
+Int16Array[5,1,-3,0,-3,0]@0/12 | 
+Int16Array[5,-3,8,1,5,-3]@0/12 | 
+Int16Array[8,1,-3,1,-3,0]@0/12 | 
+Int16Array[7,7,7,7,7,7]@0/12 | 
+Int16Array[5,3,3,3,3,0]@0/12 | 
+Int16Array[5,-3,8,1,1,1]@0/12 | 
+Int16Array[5,8,1]@0/6 | 
+-3 | 
+1 | 
+-3 | 
+4 | 
+undefined | 
+true | 
+true | 
+false | 
+true | 
+true | 
+false | 
+-1 | 
+5 | 
+1 | 
+4 | 
+4 | 
+1 | 
+-1 | 
+0 | 
+5,-3,8,1,-3,0 | 
+5-381-30 | 
+5---3--8--1---3--0 | 
+Int16Array[10,-6,16,2,-6,0]@0/12 | 
+Int16Array[0,-3,1,8,-3,5]@0/12 | 
+8 | 
+0|-3|1|8|-3|5 | 
+s012345 | 
+Int16Array[5,-3,8,1,-3,0]@0/12 | 
+Int16Array[-3,8,1,-3]@0/8 | 
+Int16Array[]@0/0 | 
+Int16Array[-3,-3,0,1,5,8]@0/12 | 
+Int16Array[8,5,1,0,-3,-3]@0/12 | 
+Int16Array[-3,8,1,-3,0]@2/10 | 
+Int16Array[1,-3]@6/4 | 
+Int16Array[]@8/0 | 
+Int16Array[0,-3,1,8,-3,5]@0/12 | 
+Int16Array[-3,-3,0,1,5,8]@0/12 | 
+Int16Array[8,5,1,0,-3,-3]@0/12 | 
+Int16Array[5,9,8,1,-3,0]@0/12 | 
+Int16Array[5,-3,8,1,-3,4]@0/12 | 
+RangeError: Invalid typed array index | 
+RangeError: Invalid typed array index | 
+Int16Array[1,-3,8,1,-3,0]@0/12 | 
+5,-3,8,1,-3,0 | 
+Float64Array[1.5,0,Infinity,-Infinity,2,-Infinity,2]@0/56 | 
+Float64Array[1.5,NaN,0,0,Infinity,1.5,NaN]@0/56 | 
+Float64Array[0,0,Infinity,-Infinity,Infinity,-Infinity,2]@0/56 | 
+Float64Array[7,7,7,7,7,7,7]@0/56 | 
+Float64Array[1.5,3,3,3,3,3,2]@0/56 | 
+Float64Array[1.5,NaN,0,0,Infinity,1.5,1.5]@0/56 | 
+Float64Array[1.5,Infinity,2]@0/24 | 
+-Infinity | 
+5 | 
+-Infinity | 
+5 | 
+undefined | 
+false | 
+false | 
+true | 
+true | 
+false | 
+false | 
+-1 | 
+2 | 
+-1 | 
+-1 | 
+-1 | 
+-1 | 
+-1 | 
+-1 | 
+1.5,NaN,0,0,Infinity,-Infinity,2 | 
+1.5NaN00Infinity-Infinity2 | 
+1.5--NaN--0--0--Infinity---Infinity--2 | 
+Float64Array[3,NaN,0,0,Infinity,-Infinity,4]@0/56 | 
+Float64Array[2,-Infinity,Infinity,0,0,NaN,1.5]@0/56 | 
+NaN | 
+2|-Infinity|Infinity|0|0|NaN|1.5 | 
+s0123456 | 
+Float64Array[1.5,NaN,0,0,Infinity,-Infinity,2]@0/56 | 
+Float64Array[NaN,0,0,Infinity,-Infinity]@0/40 | 
+Float64Array[]@0/0 | 
+Float64Array[-Infinity,0,0,1.5,2,Infinity,NaN]@0/56 | 
+Float64Array[Infinity,2,1.5,NaN,0,0,-Infinity]@0/56 | 
+Float64Array[NaN,0,0,Infinity,-Infinity,2]@8/48 | 
+Float64Array[Infinity,-Infinity]@32/16 | 
+Float64Array[]@32/0 | 
+Float64Array[2,-Infinity,Infinity,0,0,NaN,1.5]@0/56 | 
+Float64Array[-Infinity,0,0,1.5,2,Infinity,NaN]@0/56 | 
+Float64Array[Infinity,2,1.5,NaN,0,0,-Infinity]@0/56 | 
+Float64Array[1.5,9,0,0,Infinity,-Infinity,2]@0/56 | 
+Float64Array[1.5,NaN,0,0,Infinity,-Infinity,4]@0/56 | 
+RangeError: Invalid typed array index | 
+RangeError: Invalid typed array index | 
+Float64Array[1,NaN,0,0,Infinity,-Infinity,2]@0/56 | 
+1.5,NaN,0,0,Infinity,-Infinity,2 | 
+TypeError: Reduce of empty array with no initial value | 
+TypeError: Reduce of empty array with no initial value | 
+ | 
+TypeError: The comparison function must be either a function or undefined: null | 
+Uint8Array[1,2]@0/2 | 
+TypeError: The comparison function must be either a function or undefined: #<Object> | 
+TypeError: The comparison function must be either a function or undefined: 5 | 
+RangeError: Invalid typed array index | v
+1,2,3 | 
+1null2null3 | 
+TypeError: Cannot convert a Symbol value to a string | 
+# ok
+==== sg-case 35e8c24bdce9a1a6
+ReferenceError: Q is not defined | 
+ReferenceError: Q is not defined | 
+[false,false,false,false,false,false] | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a BigInt value to a number | 
+Uint8Array[0,0,0]@0/3 | 
+Float32Array[NaN,NaN]@0/8 | 
+Uint8Array[0,0,0]@0/3 | 
+false | 
+-1 | 
+-1 | 
+-1 | 
+-1 | 
+Uint8Array[]@0/0 | 
+TypeError: number 5 is not a function | 
+TypeError: number 5 is not a function | 
+undefined | 
+TypeError: object is not a function | 
+Uint8Array[0,1]@0/2 | 7 3 7 3
+# ok
+==== sg-case 8c77e11cf4fc5fdd
+<>,<> | 
+<>,<> | 
+undefined,undefined | 
+null,null | 
+TypeError: number 5 is not a function | 
+n,n | object 1 2 en 7 object 2 2 en 7
+n,n | object 1 2   object 2 2  
+ | 
+# ok
