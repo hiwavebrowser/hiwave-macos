@@ -75,7 +75,6 @@ mod kept {
     pub const REGEXP: usize = LIBRARY + 30;
     #[allow(dead_code)]
     pub const SET: usize = LIBRARY + 32;
-    #[allow(dead_code)]
     pub const STRING: usize = LIBRARY + 34;
     /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
     pub const ITERATOR_PROTO: usize = LIBRARY + 36;
