@@ -1,0 +1,85 @@
+==== sg-case 1f93fb616713ea10
+[5,6,7] | 
+[0,1,2] | 
+[[0,5],[1,6],[2,7]] | 
+[object Array Iterator]true | 
+5 | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+0 | 
+5 | 
+true | 
+true | 
+true | 
+false | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+false | 
+8 | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+[0,1,2] | 
+[1,2] | 
+[0,string,1,string,2,string] | 
+# ok
+==== sg-case 0978641d7b881c6a
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver [object Uint8Array] | 
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver [object Uint8Array] | 
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver [object Float16Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8Array] | 
+[object Object] | 
+1 | 
+0 | 
+0 | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+true | 
+2 | 
+2 | 
+undefined | 
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object Object] | 
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver [object Object] | 
+true | 
+1 | 
+[0,true,true,4] | 
+true | 
+false | 
+0 | 
+[0,1,2,3] | 
+true | 
+[0,1] | 
+[7,8,undefined] | 
+[7,2,{"1":8}] | 
+2 | 
+8 | 
+[0,7,8] | 
+# ok
+==== sg-case 50044b2ba98a3526
+Uint8Array[0,0]@0/2 | B1
+2 | B1
+true | B1
+true | B1
+1 | 
+0 | B1
+[0,x] | B1
+Uint8Array | B1
+TypeError: Abstract class TypedArray not directly constructable | 
+TypeError: Abstract class TypedArray not directly constructable | 
+TypeError: Abstract class TypedArray not directly constructable | 
+true | 
+AB(3) | 
+false | 
+true | 
+Uint32Array[67306239]@0/4 | 
+Uint8Array[2,3]@0/2 | 
+Uint8Array[1,2,3,4,0,0]@0/6 | 
+Uint8Array[0,0,0,0,0,0,248,63,0,0,0,0,0,0,0,128]@0/16 | 
+Uint8Array[0,62,0,126]@0/4 | 
+Uint8Array[0,0,192,127,0,0,128,255]@0/8 | 
+Uint8Array[0,0,0,0,0,0,248,127]@0/8 | 
+[NaN,Uint8Array[1,2,3,4,5,6,255,255]@0/8] | 
+[0,1,2,foo] | 
+Uint8Array[4,127]@0/2 | 
+Int32Array[-2147483648]@0/4 | 
+[300,44] | 
+[0,2,NaN] | 
+# ok

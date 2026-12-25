@@ -1,0 +1,221 @@
+==== sg-case cdae65552fd8286a
+TA length c 0
+TA name c TypedArray
+TA prototype  obj
+TA of wc of/0
+TA from wc from/1
+TA Symbol(Symbol.species) c get get [Symbol.species]/0 set undefined
+TAP constructor wc TypedArray/0 new
+TAP buffer c get get buffer/0 set undefined
+TAP byteLength c get get byteLength/0 set undefined
+TAP byteOffset c get get byteOffset/0 set undefined
+TAP length c get get length/0 set undefined
+TAP entries wc entries/0
+TAP keys wc keys/0
+TAP values wc values/0
+TAP at wc at/1
+TAP copyWithin
+TAP every
+TAP fill
+TAP filter
+TAP find
+TAP findIndex
+TAP findLast
+TAP findLastIndex
+TAP forEach
+TAP includes
+TAP indexOf
+TAP join
+TAP lastIndexOf
+TAP map
+TAP reverse
+TAP reduce
+TAP reduceRight
+TAP set
+TAP slice
+TAP some
+TAP sort
+TAP subarray
+TAP toReversed
+TAP toSorted
+TAP with
+TAP toLocaleString
+TAP toString wc toString/0
+TAP Symbol(Symbol.toStringTag) c get get [Symbol.toStringTag]/0 set undefined
+TAP Symbol(Symbol.iterator) wc values/0
+U8 length c 3
+U8 name c Uint8Array
+U8 prototype  obj
+U8 BYTES_PER_ELEMENT  1
+U8 fromBase64
+U8 fromHex
+U8P constructor wc Uint8Array/3 new
+U8P BYTES_PER_ELEMENT  1
+U8P toBase64
+U8P setFromBase64
+U8P toHex
+U8P setFromHex
+F16 length c 3
+F16 name c Float16Array
+F16 prototype  obj
+F16 BYTES_PER_ELEMENT  2
+F16P constructor wc Float16Array/3 new
+F16P BYTES_PER_ELEMENT  2
+i 0 wec 0
+i 1 wec 0
+true true true true Uint8Array31undefined,Int8Array31undefined,Uint16Array32undefined,Int16Array32undefined,Uint32Array34undefined,Int32Array34undefined,Uint8ClampedArray31undefined,Float32Array34undefined,Float64Array38undefined,Float16Array32undefined
+function TypedArray() { [native code] } TypedArray
+# ok
+==== sg-case c6c35a4ef4734050
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver [object Object] | buffer
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver #<Object> | buffer
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver 1 | buffer
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver undefined | buffer
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver null | buffer
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver s | buffer
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver [object Array] | buffer
+TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver #<ArrayBuffer> | buffer
+TypeError: Method get TypedArray.prototype.byteLength called on incompatible receiver [object Object] | byteLength
+TypeError: Method get TypedArray.prototype.byteLength called on incompatible receiver #<Object> | byteLength
+TypeError: Method get TypedArray.prototype.byteLength called on incompatible receiver 1 | byteLength
+TypeError: Method get TypedArray.prototype.byteLength called on incompatible receiver undefined | byteLength
+TypeError: Method get TypedArray.prototype.byteLength called on incompatible receiver null | byteLength
+TypeError: Method get TypedArray.prototype.byteLength called on incompatible receiver s | byteLength
+TypeError: Method get TypedArray.prototype.byteLength called on incompatible receiver [object Array] | byteLength
+TypeError: Method get TypedArray.prototype.byteLength called on incompatible receiver #<ArrayBuffer> | byteLength
+TypeError: Method get TypedArray.prototype.byteOffset called on incompatible receiver [object Object] | byteOffset
+TypeError: Method get TypedArray.prototype.byteOffset called on incompatible receiver #<Object> | byteOffset
+TypeError: Method get TypedArray.prototype.byteOffset called on incompatible receiver 1 | byteOffset
+TypeError: Method get TypedArray.prototype.byteOffset called on incompatible receiver undefined | byteOffset
+TypeError: Method get TypedArray.prototype.byteOffset called on incompatible receiver null | byteOffset
+TypeError: Method get TypedArray.prototype.byteOffset called on incompatible receiver s | byteOffset
+TypeError: Method get TypedArray.prototype.byteOffset called on incompatible receiver [object Array] | byteOffset
+TypeError: Method get TypedArray.prototype.byteOffset called on incompatible receiver #<ArrayBuffer> | byteOffset
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object Object] | length
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Object> | length
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver 1 | length
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver undefined | length
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver null | length
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver s | length
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object Array] | length
+TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<ArrayBuffer> | length
+undefined | Symbol(Symbol.toStringTag)
+undefined | Symbol(Symbol.toStringTag)
+undefined | Symbol(Symbol.toStringTag)
+undefined | Symbol(Symbol.toStringTag)
+undefined | Symbol(Symbol.toStringTag)
+undefined | Symbol(Symbol.toStringTag)
+undefined | Symbol(Symbol.toStringTag)
+undefined | Symbol(Symbol.toStringTag)
+TypeError: this is not a typed array. | entries
+TypeError: this is not a typed array. | entries
+TypeError: this is not a typed array. | entries
+TypeError: this is not a typed array. | entries
+TypeError: this is not a typed array. | entries
+TypeError: this is not a typed array. | keys
+TypeError: this is not a typed array. | keys
+TypeError: this is not a typed array. | keys
+TypeError: this is not a typed array. | keys
+TypeError: this is not a typed array. | keys
+TypeError: this is not a typed array. | values
+TypeError: this is not a typed array. | values
+TypeError: this is not a typed array. | values
+TypeError: this is not a typed array. | values
+TypeError: this is not a typed array. | values
+TypeError: Method %TypedArray%.prototype.at called on incompatible receiver [object Object] | at
+TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Object> | at
+TypeError: Method %TypedArray%.prototype.at called on incompatible receiver 1 | at
+TypeError: Method %TypedArray%.prototype.at called on incompatible receiver undefined | at
+TypeError: Method %TypedArray%.prototype.at called on incompatible receiver s | at
+TypeError: Cannot perform %TypedArray%.prototype.entries on a detached or out-of-bounds ArrayBuffer | entries
+TypeError: Cannot perform %TypedArray%.prototype.keys on a detached ArrayBuffer | keys
+TypeError: Cannot perform %TypedArray%.prototype.values on a detached or out-of-bounds ArrayBuffer | values
+TypeError: Cannot perform %TypedArray%.prototype.at on a detached or out-of-bounds ArrayBuffer | at
+[0,0,0,undefined,true] | 
+undefined | 
+0 | 
+false | 
+TypeError: Cannot perform %TypedArray%.prototype.entries on a detached or out-of-bounds ArrayBuffer | entries
+TypeError: Cannot perform %TypedArray%.prototype.keys on a detached ArrayBuffer | keys
+TypeError: Cannot perform %TypedArray%.prototype.values on a detached or out-of-bounds ArrayBuffer | values
+TypeError: Cannot perform %TypedArray%.prototype.at on a detached or out-of-bounds ArrayBuffer | at
+[0,0,0,undefined,false] | 
+undefined | 
+Uint16Array[0,0]@4/4 | 
+# ok
+==== sg-case 962ac8ed58ed5ba7
+5 | 0
+6 | 1
+7 | -1
+5 | -3
+undefined | -4
+undefined | 3
+6 | 1.9
+5 | -0.5
+5 | NaN
+5 | 
+6 | 1
+undefined | Infinity
+undefined | -Infinity
+5 | 
+TypeError: Cannot convert a Symbol value to a number | 
+1.5 | 
+undefined | n
+0 | n
+1 | n
+undefined | n
+TypeError: Cannot perform %TypedArray%.prototype.at on a detached or out-of-bounds ArrayBuffer | 
+true | 
+false | 
+true | 
+Uint8Array[0,0]@0/2 | 
+[object Uint8Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8Array] | 
+true | 
+Int8Array[0,0]@0/2 | 
+[object Int8Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int8Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int8Array] | 
+true | 
+Uint16Array[0,0]@0/4 | 
+[object Uint16Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint16Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint16Array] | 
+true | 
+Int16Array[0,0]@0/4 | 
+[object Int16Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int16Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int16Array] | 
+true | 
+Uint32Array[0,0]@0/8 | 
+[object Uint32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint32Array] | 
+true | 
+Int32Array[0,0]@0/8 | 
+[object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+true | 
+Uint8ClampedArray[0,0]@0/2 | 
+[object Uint8ClampedArray] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8ClampedArray] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8ClampedArray] | 
+true | 
+Float32Array[0,0]@0/8 | 
+[object Float32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Float32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Float32Array] | 
+true | 
+Float64Array[0,0]@0/16 | 
+[object Float64Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Float64Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Float64Array] | 
+true | 
+Float16Array[0,0]@0/4 | 
+[object Float16Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Float16Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Float16Array] | 
+true | 
+# ok

@@ -1,0 +1,352 @@
+==== sg-case 02ecb071ec3d8476
+TypeError: Abstract class TypedArray not directly constructable | 
+TypeError: Abstract class TypedArray not directly constructable | 
+TypeError: Constructor Uint8Array requires 'new' | 
+TypeError: Constructor Uint8Array requires 'new' | 
+Uint8Array[]@0/0 | 
+Int8Array[]@0/0 | 
+Uint16Array[]@0/0 | 
+Int16Array[]@0/0 | 
+Uint32Array[]@0/0 | 
+Int32Array[]@0/0 | 
+Uint8ClampedArray[]@0/0 | 
+Float32Array[]@0/0 | 
+Float64Array[]@0/0 | 
+Float16Array[]@0/0 | 
+Uint8Array[]@0/0 | undefined undefined
+Uint8Array[]@0/0 | object null
+Uint8Array[0]@0/1 | boolean true
+Uint8Array[0,0,0]@0/3 | string 3
+Uint8Array[]@0/0 | string x
+Uint8Array[0]@0/1 | number 1.9
+Uint8Array[]@0/0 | number -0.5
+RangeError: Invalid typed array length: -1 | number -1
+Uint8Array[]@0/0 | number NaN
+RangeError: Invalid typed array length: Infinity | number Infinity
+RangeError: Invalid typed array length: 9007199254740992 | number 9007199254740992
+RangeError: Array buffer allocation failed | number 8589934592
+RangeError: Invalid typed array length: 34359738368 | number 34359738368
+RangeError: Invalid typed array length: 68719476736 | number 68719476736
+TypeError: Cannot convert a Symbol value to a number | symbol Symbol(s)
+Uint8Array[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]@0/16 | string 0x10
+RangeError: Invalid typed array length: 4294967296 | 
+RangeError: Invalid typed array length: 8589934591 | 
+RangeError: Invalid typed array length: 17179869184 | 
+RangeError: Invalid typed array length: 1125899906842624 | 
+# ok
+==== sg-case 6eb7cb126c500ab6
+Uint32Array[0,0,0,0]@0/16 | 
+Uint32Array[0,0,0,0]@0/16 | 0
+Uint32Array[0,0,0]@4/12 | 4
+RangeError: start offset of Uint32Array should be a multiple of 4 | 3
+Uint32Array[0]@8/4 | 8,1
+Uint32Array[0,0]@8/8 | 8,2
+RangeError: Invalid typed array length: 3 | 8,3
+Uint32Array[]@16/0 | 16
+RangeError: start offset of Uint32Array should be a multiple of 4 | 17
+RangeError: Start offset 20 is outside the bounds of the buffer | 20
+RangeError: Start offset -4 is outside the bounds of the buffer | -4
+Uint32Array[0]@4/4 | 4,1
+Uint32Array[0,0]@0/8 | undefined,2
+Uint32Array[0,0,0]@4/12 | 4,undefined
+Uint32Array[]@0/0 | null,null
+RangeError: start offset of Uint32Array should be a multiple of 4 | 1.9,1
+RangeError: Invalid typed array length: -1 | 4,-1
+RangeError: Invalid typed array length: 9007199254740992 | 4,9007199254740992
+RangeError: Start offset 9007199254740992 is outside the bounds of the buffer | 9007199254740992
+RangeError: Invalid typed array length: 1099511627776 | 4,1099511627776
+Uint32Array[0]@12/4 | 12,1.9
+Uint32Array[]@0/0 | 0,NaN
+TypeError: Cannot convert a Symbol value to a number | Symbol()
+RangeError: byte length of Uint32Array should be a multiple of 4 | 
+RangeError: byte length of Uint32Array should be a multiple of 4 | 
+Uint8Array[0,0]@1/2 | off len
+TypeError: Cannot perform Construct on a detached ArrayBuffer | 
+TypeError: Cannot perform Construct on a detached ArrayBuffer | off len
+RangeError: Start offset -1 is outside the bounds of the buffer | 
+RangeError: start offset of Uint32Array should be a multiple of 4 | 
+TypeError: Cannot perform Construct on a detached ArrayBuffer | off
+[Uint8Array[0,0,0,0,0,0,0,0]@0/8,Uint8Array[0,0,0,0]@4/4,Uint8Array[0,0,0,0]@2/4,Uint32Array[0,0]@0/8] | 
+[Uint8Array[0,0,0,0,0,0,0,0,0,0,0,0,0]@0/13,Uint8Array[0,0,0,0,0,0,0,0,0]@4/9,Uint8Array[0,0,0,0]@2/4,Uint32Array[0,0,0]@0/12] | 
+[5,1,0,1,0,0,4] | 
+[3,0,0,0,0,0,0,0] | 
+[Uint8Array[0,0,0,0,0,0,0,0,0,0,0,0]@0/12,Uint8Array[0,0,0,0,0,0,0,0]@4/8,Uint8Array[0,0,0,0]@2/4,Uint32Array[0,0,0]@0/12] | 
+# ok
+==== sg-case 3a775a84a772a65a
+Uint8Array[1,2,255,0,5,0,0,0,0,1,0,9]@0/12 | 
+Uint8Array[1,0,7]@0/3 | 
+Uint8Array[]@0/0 | 
+RangeError: Array buffer allocation failed | 
+RangeError: Invalid typed array length: 9007199254740991 | 
+RangeError: Invalid typed array length: 9007199254740991 | 
+Uint8Array[]@0/0 | 
+Uint8Array[0,0]@0/2 | 
+Uint8Array[3,4]@0/2 | 
+Uint8Array[1,0,3]@0/3 | 
+TypeError: Cannot convert a Symbol value to a number | 
+Uint8Array[0,0,0,0,0,0,0,0,0,0,0,0]@0/12 | 
+Uint8Array[1,2]@0/2 | 
+Uint8Array[5,6]@0/2 | len 0 v0 1 v1
+Uint8Array[4]@0/1 | iter len
+TypeError: TypedArray's constructor requires that the property of the first argument, items[Symbol.iterator], when exists, be a function | 
+TypeError: Result of the Symbol.iterator method is not an object | 
+Uint8Array[0,1]@0/2 | it n n n v0 v1
+Uint8Array[1]@0/1 | 
+Int8Array[1,-56,-1]@0/3 | 
+Uint8ClampedArray[0,255,2,2,0,0,254,255]@0/8 | 
+Float32Array[0.10000000149011612,Infinity,0,NaN]@0/16 | 
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | 
+true | proto
+RangeError: Invalid typed array length: -1 | 
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto
+true | proto v
+true | proto
+true | proto
+# ok
+==== sg-case 0195aef58969367f
+true | 0 proto
+true | 1 proto
+RangeError: Invalid typed array length: -1 | 2
+true | 3 proto
+RangeError: Invalid typed array length: 1099511627776 | 4 proto
+RangeError: Invalid typed array length: 8589934592 | 5 proto
+RangeError: start offset of Uint32Array should be a multiple of 4 | 6 proto
+true | 7 proto o l
+RangeError: Invalid typed array length: -1 | 8 proto
+RangeError: Invalid typed array length: 9 | 9 proto
+TypeError: Cannot perform Construct on a detached ArrayBuffer | 10 proto
+true | 11 proto v
+true | 12 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | 13 proto
+true | 14 proto
+TypeError: TypedArray's constructor requires that the property of the first argument, items[Symbol.iterator], when exists, be a function | 15
+true | 16 proto
+RangeError: Invalid typed array length: 1099511627776 | 17 len proto
+TypeError: Cannot convert a Symbol value to a number | 18
+true | 
+RangeError: Invalid typed array length: -1 | 
+RangeError: Start offset -1 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: -1 | 
+RangeError: Invalid typed array length: -5.5 | 
+RangeError: Start offset -5.5 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: -5.5 | 
+RangeError: Invalid typed array length: -5.5 | 
+RangeError: Start offset -5.5 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: -5.5 | 
+RangeError: Invalid typed array length: -1.5 | 
+RangeError: Start offset -1.5 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: -1.5 | 
+RangeError: Invalid typed array length: -Infinity | 
+RangeError: Start offset -Infinity is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: -Infinity | 
+RangeError: Invalid typed array length: 1e20 | 
+RangeError: Start offset 1e20 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: 1e20 | 
+RangeError: Invalid typed array length: 1e+21 | 
+RangeError: Start offset 1e+21 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: 1e+21 | 
+Uint8Array[]@0/0 | 
+Uint8Array[0,0,0,0,0,0,0,0]@0/8 | 
+Uint8Array[]@0/0 | 
+RangeError: Invalid typed array length: 9007199254740994 | 
+RangeError: Start offset 9007199254740994 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: 9007199254740994 | 
+Uint8Array[]@0/0 | 
+RangeError: Start offset #<Object> is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: #<Object> | 
+RangeError: Invalid typed array length:   -2  | 
+RangeError: Start offset   -2  is outside the bounds of the buffer | 
+RangeError: Invalid typed array length:   -2  | 
+RangeError: Array buffer allocation failed | 
+RangeError: Invalid typed array length: 17179869184 | 
+RangeError: Invalid typed array length: 17179869184 | 
+RangeError: Array buffer allocation failed | 
+RangeError: Invalid typed array length: 2 | 
+Uint32Array[0]@4/4 | 
+RangeError: Invalid typed array length: 0 | 
+Uint8Array[]@8/0 | 
+RangeError: Start offset 9 is outside the bounds of the buffer | 
+RangeError: byte length of Uint32Array should be a multiple of 4 | 
+Uint32Array[0]@4/4 | 
+Uint32Array[]@4/0 | 
+RangeError: Start offset 8 is outside the bounds of the buffer | 
+RangeError: start offset of Uint32Array should be a multiple of 4 | 
+# ok
+==== sg-case 18a7b2d3b2295c6a
+undefined | = -1 proto
+undefined | proto
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+undefined | get length length proto
+undefined | = -0.5 proto
+undefined | proto
+undefined | proto off len
+undefined | proto off
+undefined | proto off len
+undefined | proto off len
+undefined | get length length proto
+undefined | = 4294967296 proto
+undefined | proto
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Array buffer allocation failed | get length length proto
+undefined | = 34359738367 proto
+undefined | proto
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto off
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto off
+RangeError: Invalid typed array length: 34359738367 | get length length proto
+undefined | = 34359738368 proto
+undefined | proto
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Invalid typed array length: 34359738368 | get length length proto
+undefined | = 1099511627776 proto
+undefined | proto
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Invalid typed array length: 1099511627776 | get length length proto
+undefined | = 9007199254740991 proto
+undefined | proto
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto off
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto off
+RangeError: Invalid typed array length: 9007199254740991 | get length length proto
+undefined | = 9007199254740992 proto
+undefined | proto
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: 9007199254740991 | get length length proto
+undefined | = 1152921504606847000 proto
+undefined | proto
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: 9007199254740991 | get length length proto
+undefined | = Infinity proto
+undefined | proto
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: 9007199254740991 | get length length proto
+undefined | = -Infinity proto
+undefined | proto
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+RangeError: Invalid typed array length: #<Object> | proto off len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | proto off
+undefined | get length length proto
+RangeError: Invalid typed array length: 1e12 | 
+RangeError: Invalid typed array length: 1e12 | 
+RangeError: Start offset 1e12 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: 1000000000000.5 | 
+RangeError: Invalid typed array length: 9.5 | 
+RangeError: Start offset 9.5 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: 1000000000000 | 
+RangeError: Invalid typed array length: #<Object> | 
+Uint8Array[0]@0/1 | 
+Uint8Array[0]@0/1 | 
+RangeError: byte length of Uint32Array should be a multiple of 4 | 
+RangeError: Invalid typed array length: 1 | 
+RangeError: Invalid typed array length: 0 | 
+RangeError: Invalid typed array length: 0 | 
+RangeError: Start offset 12 is outside the bounds of the buffer | 
+RangeError: Invalid typed array length: 2 | 
+RangeError: Invalid typed array length: -1 | = -1
+RangeError: Invalid typed array length: -1 | 
+RangeError: Start offset -1 is outside the bounds of the buffer | proto
+RangeError: Invalid typed array length: -1 | proto
+undefined | = -0.5 proto
+undefined | proto
+undefined | proto
+undefined | proto
+RangeError: Array buffer allocation failed | = 4294967296 proto
+RangeError: Invalid typed array length: 4294967296 | proto
+RangeError: Invalid typed array length: 4294967296 | proto
+RangeError: Invalid typed array length: 4294967296 | proto
+RangeError: Array buffer allocation failed | = 34359738367 proto
+RangeError: Invalid typed array length: 34359738367 | proto
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto
+RangeError: Invalid typed array length: 34359738367 | proto
+RangeError: Invalid typed array length: 34359738368 | = 34359738368 proto
+RangeError: Invalid typed array length: 34359738368 | proto
+RangeError: Invalid typed array length: 34359738368 | proto
+RangeError: Invalid typed array length: 34359738368 | proto
+RangeError: Invalid typed array length: 1099511627776 | = 1099511627776 proto
+RangeError: Invalid typed array length: 1099511627776 | proto
+RangeError: Invalid typed array length: 1099511627776 | proto
+RangeError: Invalid typed array length: 1099511627776 | proto
+RangeError: Invalid typed array length: 9007199254740991 | = 9007199254740991 proto
+RangeError: Invalid typed array length: 9007199254740991 | proto
+RangeError: start offset of Uint32Array should be a multiple of 4 | proto
+RangeError: Invalid typed array length: 9007199254740991 | proto
+RangeError: Invalid typed array length: 9007199254740992 | = 9007199254740992
+RangeError: Invalid typed array length: 9007199254740992 | 
+RangeError: Start offset 9007199254740992 is outside the bounds of the buffer | proto
+RangeError: Invalid typed array length: 9007199254740992 | proto
+RangeError: Invalid typed array length: 1152921504606847000 | = 1152921504606847000
+RangeError: Invalid typed array length: 1152921504606847000 | 
+RangeError: Start offset 1152921504606847000 is outside the bounds of the buffer | proto
+RangeError: Invalid typed array length: 1152921504606847000 | proto
+RangeError: Invalid typed array length: Infinity | = Infinity
+RangeError: Invalid typed array length: Infinity | 
+RangeError: Start offset Infinity is outside the bounds of the buffer | proto
+RangeError: Invalid typed array length: Infinity | proto
+RangeError: Invalid typed array length: -Infinity | = -Infinity
+RangeError: Invalid typed array length: -Infinity | 
+RangeError: Start offset -Infinity is outside the bounds of the buffer | proto
+RangeError: Invalid typed array length: -Infinity | proto
+RangeError: Invalid typed array length: 1e12 | = 1e12 proto
+RangeError: Invalid typed array length: 1e12 | proto
+RangeError: Invalid typed array length: 1e12 | proto
+RangeError: Invalid typed array length: 1e12 | proto
+RangeError: Invalid typed array length: -3 | = -3
+RangeError: Invalid typed array length: -3 | 
+RangeError: Start offset -3 is outside the bounds of the buffer | proto
+RangeError: Invalid typed array length: -3 | proto
+# ok
+==== sg-case 600109104d2c28c9
+undefined | get it it get next n d v n d v n d v n d proto c0 c1 c2
+undefined | get it len proto 0 c
+undefined | proto a b
+undefined | proto a b
+Uint8Array[7,8]@0/2 | gen
+Uint8Array[9]@0/1 | own
+Uint8Array[9]@0/1 | own
+Uint8Array[7,8]@0/2 | gen
+Uint8Array[1,2,3]@0/3 | a b
+Uint8Array[1,2,3]@0/3 | a b
+Uint8Array[1,9,3]@0/3 | a
+Uint8Array[1,2,3]@0/3 | 
+Int16Array[1,2,3]@0/6 | 
+Uint8Array[9]@0/1 | own
+Uint8Array[1,255,44,0]@0/4 | 
+Int8Array[1,-1,44,0]@0/4 | 
+Uint16Array[1,65535,300,0]@0/8 | 
+Int16Array[1,-1,300,0]@0/8 | 
+Uint32Array[1,4294967295,300,0]@0/16 | 
+Int32Array[1,-1,300,0]@0/16 | 
+Uint8ClampedArray[2,0,255,0]@0/4 | 
+Float32Array[1.5,-1,300,NaN]@0/16 | 
+Float64Array[1.5,-1,300,NaN]@0/32 | 
+Float16Array[1.5,-1,300,NaN]@0/8 | 
+Uint8Array[255,4]@0/2 | 
+Uint8Array[0,0,0]@0/3 | 
+false | 
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | 
+# ok
