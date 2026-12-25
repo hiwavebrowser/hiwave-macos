@@ -3,6 +3,7 @@
 use crate::path_bands::{channels, mean, Bands};
 use crate::{clip_polygon_to_rect, path_mask, ColorVertex, Renderer, TextureVertex};
 use rustkit_layout::{PathPaint, PathShape, Rect};
+use std::collections::BTreeMap;
 
 /// Texture coordinates of a full texel of the path mask atlas.
 const WHITE_TEXEL: [f32; 2] =
@@ -56,7 +57,7 @@ impl Renderer {
         let Some(((left, top), pieces)) = self.path_masks.mask(shape, m, self.viewport_size) else {
             return;
         };
-        self.upload_path_masks();
+        self.place_path_masks();
         let (vw, vh) = (self.viewport_size.0 as f32, self.viewport_size.1 as f32);
         let mut seen = [0.0, 0.0, vw, vh];
         if let Some(clip) = self.clip_stack.last().map(|e| e.rect) {
@@ -125,50 +126,96 @@ impl Renderer {
         self.stats.path_band_tests = work.bands;
     }
 
-    /// Write the masks made since the last call to the atlas. A slot drawn from in this frame is never written
-    /// again in it, so the order of these and the frame's passes does not matter.
-    fn upload_path_masks(&mut self) {
+    /// Copy the masks made since the last call to `PathAtlas::texels`; the next flush writes them (`write_path_masks`).
+    fn place_path_masks(&mut self) {
         if self.path_masks.uploads.is_empty() {
             return;
         }
-        if self.path_atlas.is_none() {
-            let side = path_mask::ATLAS;
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("Path Mask Atlas"),
-                size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            // Nearest: a texel is a pixel, or a square of them.
-            let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor::default());
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Path Mask Bind Group"),
-                layout: &self.texture_bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                ],
-            });
-            self.path_atlas = Some((texture, group));
-        }
-        let Some((texture, _)) = &self.path_atlas else { return };
+        let atlas = self.path_atlas.get_or_insert_with(|| PathAtlas::new(&self.device, &self.texture_bind_group_layout));
         for up in self.path_masks.uploads.drain(..) {
-            self.queue.write_texture(
+            atlas.place(&up);
+        }
+    }
+
+    /// Bring the atlas's texture up to date, before a pass that draws from it is recorded. A place drawn from in this
+    /// frame is not given to another mask in it (`PathMasks::make_room`), so what is written again between new masks
+    /// is what is there, and it does not matter which of the frame's passes are submitted already.
+    pub(super) fn write_path_masks(&mut self) {
+        let Some(atlas) = &mut self.path_atlas else { return };
+        let (writes, bytes) = atlas.write(&self.queue);
+        self.path_masks.work.writes += writes;
+        self.path_masks.work.written += bytes;
+        self.stats.path_mask_writes = self.path_masks.work.writes;
+        self.stats.path_mask_bytes = self.path_masks.work.written;
+    }
+}
+
+/// The masks' texture and a copy of it here, so that new masks in one row of places go up in one write: each
+/// `write_texture` allocates a buffer of its own, and a page of turning shapes makes thousands of pieces a frame.
+pub(crate) struct PathAtlas {
+    texture: wgpu::Texture,
+    pub(crate) group: wgpu::BindGroup,
+    texels: Vec<u8>,
+    /// What the texture does not have yet, by the top of its row of places: from, to and height.
+    rows: BTreeMap<u32, (u32, u32, u32)>,
+}
+
+impl PathAtlas {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
+        let side = path_mask::ATLAS;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Path Mask Atlas"),
+            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // Nearest: a texel is a pixel, or a square of them.
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Path Mask Bind Group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+            ],
+        });
+        Self { texture, group, texels: vec![0; (side * side) as usize], rows: BTreeMap::new() }
+    }
+
+    fn place(&mut self, up: &path_mask::Upload) {
+        for (y, row) in up.bytes.chunks_exact(up.w as usize).enumerate() {
+            let at = (up.y as usize + y) * path_mask::ATLAS as usize + up.x as usize;
+            self.texels[at..at + row.len()].copy_from_slice(row);
+        }
+        let (from, to, high) = self.rows.entry(up.y).or_insert((up.x, up.x + up.w, up.h));
+        (*from, *to, *high) = ((*from).min(up.x), (*to).max(up.x + up.w), (*high).max(up.h));
+    }
+
+    /// The writes made and their bytes.
+    fn write(&mut self, queue: &wgpu::Queue) -> (u64, u64) {
+        let (mut writes, mut bytes) = (0, 0);
+        for (y, (from, to, high)) in std::mem::take(&mut self.rows) {
+            let (side, w) = (path_mask::ATLAS, to - from);
+            let first = (y * side + from) as usize;
+            queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture,
+                    texture: &self.texture,
                     mip_level: 0,
-                    origin: wgpu::Origin3d { x: up.x, y: up.y, z: 0 },
+                    origin: wgpu::Origin3d { x: from, y, z: 0 },
                     aspect: wgpu::TextureAspect::All,
                 },
-                &up.bytes,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(up.w), rows_per_image: Some(up.h) },
-                wgpu::Extent3d { width: up.w, height: up.h, depth_or_array_layers: 1 },
+                &self.texels[first..first + ((high - 1) * side + w) as usize],
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side), rows_per_image: Some(high) },
+                wgpu::Extent3d { width: w, height: high, depth_or_array_layers: 1 },
             );
+            writes += 1;
+            bytes += u64::from(w * high);
         }
+        (writes, bytes)
     }
 }
