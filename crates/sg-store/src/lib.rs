@@ -5,8 +5,8 @@
 //! prototype and what a function or an array carries), then its internal slots. Strings are data objects and
 //! environments are plain slot objects, as are symbols (a description and a number). Each method opens the outermost scope and closes it before it returns.
 //!
-//! Not built yet: the tables of maps and sets, so a program that makes one stops; the prototype is a slot and not part of the shape, the shape table is never swept, and atoms and
-//! symbols are kept for good.
+//! Not built yet: the tables of maps and sets, so a program that makes one stops; the prototype is a slot and not
+//! part of the shape, the shape table is never swept, and atoms and symbols are kept for good.
 #![forbid(unsafe_code)]
 
 mod value;
