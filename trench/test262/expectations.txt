@@ -507,6 +507,12 @@ FAIL	test/built-ins/Error/prototype/stack/setter-receiver-is-proxy.js	sloppy
 FAIL	test/built-ins/Error/prototype/stack/setter-receiver-is-proxy.js	strict
 FAIL	test/built-ins/Error/prototype/stack/setter-via-assignment.js	sloppy
 FAIL	test/built-ins/Error/prototype/stack/setter-via-assignment.js	strict
+FAIL	test/built-ins/Function/prototype/arguments/prop-desc.js	sloppy
+FAIL	test/built-ins/Function/prototype/arguments/prop-desc.js	strict
+FAIL	test/built-ins/Function/prototype/caller-arguments/accessor-properties.js	sloppy
+FAIL	test/built-ins/Function/prototype/caller-arguments/accessor-properties.js	strict
+FAIL	test/built-ins/Function/prototype/caller/prop-desc.js	sloppy
+FAIL	test/built-ins/Function/prototype/caller/prop-desc.js	strict
 FAIL	test/built-ins/Function/prototype/toString/built-in-function-object.js	sloppy
 FAIL	test/built-ins/Function/prototype/toString/built-in-function-object.js	strict
 FAIL	test/built-ins/Function/prototype/toString/line-terminator-normalisation-CR.js	sloppy
@@ -1265,6 +1271,8 @@ FAIL	test/built-ins/Temporal/PlainYearMonth/prototype/add/order-of-operations.js
 FAIL	test/built-ins/Temporal/PlainYearMonth/prototype/add/order-of-operations.js	strict
 FAIL	test/built-ins/Temporal/PlainYearMonth/prototype/subtract/order-of-operations.js	sloppy
 FAIL	test/built-ins/Temporal/PlainYearMonth/prototype/subtract/order-of-operations.js	strict
+FAIL	test/built-ins/ThrowTypeError/unique-per-realm-function-proto.js	sloppy
+FAIL	test/built-ins/ThrowTypeError/unique-per-realm-function-proto.js	strict
 FAIL	test/built-ins/TypedArray/prototype/copyWithin/immutable-buffer.js	sloppy
 FAIL	test/built-ins/TypedArray/prototype/copyWithin/immutable-buffer.js	strict
 FAIL	test/built-ins/TypedArray/prototype/fill/immutable-buffer.js	sloppy
@@ -3281,9 +3289,7 @@ FAIL	test/staging/sm/expressions/nullish-coalescing.js	strict
 FAIL	test/staging/sm/expressions/optional-chain.js	sloppy
 FAIL	test/staging/sm/expressions/short-circuit-compound-assignment-anon-fns.js	sloppy
 FAIL	test/staging/sm/expressions/short-circuit-compound-assignment-anon-fns.js	strict
-FAIL	test/staging/sm/extensions/arguments-property-access-in-function.js	sloppy
 FAIL	test/staging/sm/extensions/function-caller-skips-eval-frames.js	sloppy
-FAIL	test/staging/sm/extensions/function-properties.js	sloppy
 FAIL	test/staging/sm/extensions/quote-string-for-nul-character.js	sloppy
 FAIL	test/staging/sm/extensions/quote-string-for-nul-character.js	strict
 FAIL	test/staging/sm/extensions/recursion.js	sloppy
