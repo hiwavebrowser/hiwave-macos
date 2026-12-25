@@ -2769,7 +2769,7 @@ fn dispatch_view_input(
                 return;
             }
             if vk == 0x0D && target == InputTarget::Page {
-                if let Some(url) = view.form_submit_url() {
+                if let Some(url) = view.form_submit_url((key.ctrl, key.shift, key.alt, key.cmd)) {
                     info!(url = %crate::page_url_for_log(&url), "Form submitted");
                     let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                     return;
@@ -4406,6 +4406,7 @@ fn main() {
                         // wiring); mapping here keeps that model untouched.
                         if view.has_focused_element() {
                             let mods = modifiers.get();
+                            let held = (mods.control_key(), mods.shift_key(), mods.alt_key(), mods.super_key());
                             let (vk, text) = match &key_event.logical_key {
                                 Key::ArrowLeft => (0x25u32, String::new()),
                                 Key::ArrowRight => (0x27, String::new()),
@@ -4428,7 +4429,7 @@ fn main() {
                                     // navigate, and swallowing Enter into a
                                     // single-line field would do nothing
                                     // visible at all.
-                                    if let Some(url) = view.form_submit_url() {
+                                    if let Some(url) = view.form_submit_url(held) {
                                         info!(url = %crate::page_url_for_log(&url), "Form submitted");
                                         let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                                         return;
@@ -4439,13 +4440,7 @@ fn main() {
                                 _ => (0, String::new()),
                             };
                             if vk != 0 || !text.is_empty() {
-                                if view.handle_text_key(
-                                    vk,
-                                    &text,
-                                    mods.control_key() || mods.super_key(),
-                                    mods.shift_key(),
-                                    mods.alt_key(),
-                                ) {
+                                if view.handle_text_key_with(vk, &text, held) {
                                     // The edit lives in engine state, so
                                     // nothing else would repaint it.
                                     view.relayout();

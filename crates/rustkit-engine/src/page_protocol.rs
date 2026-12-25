@@ -289,12 +289,14 @@ pub enum PageInput {
     /// CH3.A8: what an assistive client asked a node to do (press it,
     /// focus it, scroll it into view).
     Accessibility(rustkit_a11y::AxAction),
+    /// `meta`: Cmd, which Enter tells the page as `metaKey`; the edit model reads it as `ctrl`.
     TextKey {
         key_code: u32,
         key: String,
         ctrl: bool,
         shift: bool,
         alt: bool,
+        meta: bool,
         reply: oneshot::Sender<bool>,
     },
     KeyUp {
@@ -347,7 +349,12 @@ pub enum PageInput {
         /// Window-side routing, if this came from a content surface.
         window: Option<crate::WheelStep>,
     },
+    /// Enter in the focused field, with the modifiers held (#990).
     FormSubmit {
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        meta: bool,
         reply: oneshot::Sender<Option<String>>,
     },
     /// The page's own navigation: where to, whether it replaces the entry, and
@@ -975,10 +982,11 @@ impl EndpointSide {
                 ctrl,
                 shift,
                 alt,
+                meta,
                 reply,
             } => {
                 let submitted = if key_code == 0x0D {
-                    engine.submit_focused_form(view)
+                    engine.submit_focused_form_with(view, (ctrl, shift, alt, meta))
                 } else {
                     None
                 };
@@ -995,7 +1003,7 @@ impl EndpointSide {
                 } else {
                     let focused_before = engine.focused_node(view);
                     let consumed = engine
-                        .handle_text_key(view, key_code, &key, ctrl, shift, alt);
+                        .handle_text_key(view, key_code, &key, ctrl || meta, shift, alt);
                     if self.settle_keys && !consumed && focused_before.is_none() {
                         if let Some(dy) = scroll_dy_for_unhandled_key(key_code, &key) {
                             let _ = engine.scroll_view_with_commit(view, 0.0, dy, None, |e| self.translate_engine_events(e));
@@ -1103,8 +1111,8 @@ impl EndpointSide {
                 }
                 self.publish_commit(engine);
             }
-            PageInput::FormSubmit { reply } => {
-                let url = engine.submit_focused_form(view);
+            PageInput::FormSubmit { ctrl, shift, alt, meta, reply } => {
+                let url = engine.submit_focused_form_with(view, (ctrl, shift, alt, meta));
                 if let Some(url) = url.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
@@ -2664,6 +2672,50 @@ mod tests {
         assert_eq!(handle.last_sent_nav_id(), 1);
         endpoint.drain(None);
         assert_eq!(handle.last_sent_nav_id(), 1);
+        let _ = handle.drain_events();
+    }
+
+    /// #990: Enter's keydown, which `submit_focused_form` fires, carries
+    /// the modifiers held with it, so a page sees Shift+Enter (the find bar
+    /// steps back on it). Chrome for Testing 148.0.7778.216 on this page,
+    /// Playwright `keyboard.press('Shift+Enter')` then `('Enter')`:
+    /// `shift,plain`. Then the same two through `FormSubmit`, the way in
+    /// without a content thread. Cmd+Enter is `metaKey` alone, as Chrome 148
+    /// tells a page (Playwright's `Meta+Enter`).
+    /// Suite: `cargo test -p rustkit-engine --lib`.
+    #[test]
+    fn enter_keydown_carries_the_held_modifiers() {
+        let (handle, mut endpoint) = pair();
+        let (tx, _rx) = oneshot::channel();
+        handle.send(PageCmd::LoadHtml {
+            html: "<input id=i><script>window.seen = []; i.addEventListener('keydown', function (e) { \
+                   if (e.key === 'Enter') seen.push(['ctrl', 'shift', 'alt', 'meta'].filter(function (m) { return e[m + 'Key']; }).join('+') || 'plain'); }); i.focus();</script>"
+                .into(),
+            nav_id: 0,
+            internal_page: false,
+            reply: tx,
+        });
+        endpoint.drain(None);
+        let held = [(false, true, false, false), (false, false, false, false), (false, false, false, true), (true, false, true, false)];
+        for (ctrl, shift, alt, meta) in held {
+            let (reply, _rx) = oneshot::channel();
+            handle.send(PageCmd::Input(PageInput::TextKey {
+                key_code: 0x0D,
+                key: String::new(),
+                ctrl,
+                shift,
+                alt,
+                meta,
+                reply,
+            }));
+            endpoint.drain(None);
+        }
+        for (ctrl, shift, alt, meta) in held {
+            let (reply, _rx) = oneshot::channel();
+            handle.send(PageCmd::Input(PageInput::FormSubmit { ctrl, shift, alt, meta, reply }));
+            endpoint.drain(None);
+        }
+        assert_eq!(eval(&handle, &mut endpoint, "String(seen.join(','))"), r#"String("shift,plain,meta,ctrl+alt,shift,plain,meta,ctrl+alt")"#);
         let _ = handle.drain_events();
     }
 
