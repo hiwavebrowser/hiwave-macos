@@ -8,7 +8,7 @@
 Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure. 2: no result for something.
 3: started and not waited for (--no-wait). Hosted runners are shared with the PR checks: a new run cancels your
 branch's older queued run of the same suites, a branch has at most two runs queued, nothing starts while
-a PR check waits for an ubuntu runner or more than 10 suite runs are queued, and a suite on macOS needs --mac-reason. Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
+a PR check waits for an ubuntu runner or more than 10 suite runs are queued with a suite to run, and a suite on macOS needs --mac-reason. Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
 A job GitHub never found a machine for ("not acquired") is NO MACHINE, not a failure; it is started again once.
 """
 import argparse
@@ -59,6 +59,8 @@ PART = re.compile(r"\.(\d)of(\d)$")  # the end of a part's id
 DRAWS = {"rustkit-engine", "parity-capture", "rustkit-renderer", "rustkit-compositor"}  # need a (software) GPU on ubuntu
 MAX_QUEUED, MAX_BRANCH_QUEUED, AUDIT_WAIT_MIN = 10, 2, 3
 POLL_S = 120  # every worker shares one API quota (5,000 calls an hour)
+ASK_AGAIN_S = 600  # so a queued run is asked for its jobs only this often
+NO_SUITE = ("seed", "judge", "VERDICT")  # jobs that fill the cache, and two that runs from before 2026-12-26 have
 
 
 def gh(*args, tries=5, fatal=True):
@@ -195,8 +197,21 @@ def queued_suites():
     return sorted(out)
 
 
+def suites_ended(run, asked):
+    """Whether every suite of this queued run has ended, so that only another job of it (a build cache) still waits.
+    `asked`: {run: (the answer, when)}. A yes stays one."""
+    ended, when = asked.get(run, (False, None))
+    if when is None or not ended and time.time() - when > ASK_AGAIN_S:
+        jobs = [j for line in gh("api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run), "--jq",
+                                 ".jobs[]|[.name,.status,.conclusion]|@json").splitlines()
+                for j in [json.loads(line)] if not j[0].startswith(NO_SUITE) and j[2] != "skipped"]
+        ended = bool(jobs) and all(j[1] == "completed" for j in jobs)
+        asked[run] = ended, time.time()
+    return ended
+
+
 def wait_for_room(label, key):
-    said = None
+    said, asked = None, {}
     while True:
         # Baseline Audit runs on every ready PR's push and only on ubuntu: one queued for minutes means PR checks wait
         # for the runners a suite would take. (One is always queued for a moment.)
@@ -206,9 +221,12 @@ def wait_for_room(label, key):
             ".workflow_runs[].created_at").split())
         runs = queued_suites()
         # A run stays queued for hours when only its macOS job waits: that takes no ubuntu runner.
-        ubuntu = sum(not mac for _, _, _, mac, _ in runs)
+        ubuntu = [run for run, _, _, mac, _ in runs if not mac]
         # develop is everybody's, and the run this one replaces does not count.
-        mine = sum(at == label != "develop" and not red and k != key for _, at, k, _, red in runs)
+        mine = [run for run, at, k, _, red in runs if at == label != "develop" and not red and k != key]
+        # A run whose suites have all ended needs no room. Asked only where it can change the answer.
+        ubuntu = len(ubuntu) if len(ubuntu) <= MAX_QUEUED else sum(not suites_ended(run, asked) for run in ubuntu)
+        mine = len(mine) if len(mine) < MAX_BRANCH_QUEUED else sum(not suites_ended(run, asked) for run in mine)
         why = ("PR checks are waiting for an ubuntu runner (%d queued for over %d min)" % (audits, AUDIT_WAIT_MIN)
                if audits else
                "%d suite runs wait for ubuntu (limit %d)" % (ubuntu, MAX_QUEUED) if ubuntu > MAX_QUEUED else
@@ -441,7 +459,7 @@ def in_words(name, text, run, want):
 
 
 def judge(folder, linux, mac, run, want):
-    """The line for the name of the run's last job, from the logs of this run: what GitHub shows of it.
+    """One line for all suites of a run, from its logs: what the check `pr-suites` (pr_suites.py) says of them.
     RED when a suite failed; NO RESULT when none did but one was not judged (GitHub had no machine, or its log is lost)."""
     logs = read_logs(folder)
     bad, good, red = [], [], False
@@ -502,14 +520,6 @@ def post(sha, name, text, run, want):
 
 
 def main():
-    if sys.argv[1:2] == ["--judge"]:  # in the workflow: the logs' folder; the rest is the run's own environment
-        e = os.environ
-        line = judge(sys.argv[2], json.loads(e["LINUX"]), json.loads(e["MAC"]), e["GITHUB_RUN_ID"],
-                     [c for c in (e["RED"], e["SHA"]) if c])
-        with open(e["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write("line=%s\n" % line)
-        print(line)
-        return 0
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("target", nargs="?")
     p.add_argument("suites", nargs="*")
@@ -580,7 +590,7 @@ def main():
     while True:
         jobs = [j for line in gh("api", "--paginate", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
                                  "--jq", ".jobs[]|[.name,.status,.conclusion,.id]|@json").splitlines()
-                for j in [json.loads(line)] if not j[0].startswith(("seed", "judge", "VERDICT")) and j[2] != "skipped"]
+                for j in [json.loads(line)] if not j[0].startswith(NO_SUITE) and j[2] != "skipped"]
         if jobs and all(j[1] == "completed" and j[3] not in again for j in jobs):
             new = set() if again else start_again(run, jobs)
             if new == set():
@@ -614,7 +624,7 @@ def main():
         worst = 2
     # With --attach the suites asked for are not known here.
     lost = [j[0] for j in jobs if j[2] != "success" and j[0] not in unserved]
-    folders = {d.name for d in out.glob("log-*")} - {"log-judge", "log-verdict"}  # those two hold no suite's log
+    folders = {d.name for d in out.glob("log-*")} - {"log-judge", "log-verdict"}  # no suite's log; runs from before 2026-12-26 have them
     if lost or len(folders) < len(jobs) - len(unserved):
         print("NO RESULT from every job: %s" % (", ".join(lost) or "a log is missing"))
         worst = 2
