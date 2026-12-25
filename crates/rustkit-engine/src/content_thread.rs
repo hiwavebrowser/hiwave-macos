@@ -103,6 +103,9 @@ pub struct ContentThread {
     stack_bytes: usize,
     /// CH3.A8: the page's accessibility generation (the endpoint moves it).
     accessibility_generation: Arc<AtomicU64>,
+    /// Tests: a load's safe point waits here between leaving old input and reading more.
+    #[cfg(test)]
+    mid_hold: Arc<AtomicU64>,
 }
 
 /// What the window reads about the thread without asking it.
@@ -201,7 +204,9 @@ impl ContentThread {
         }
         let nav_seq = Arc::new(AtomicU64::new(0));
         let accessibility_generation = Arc::new(AtomicU64::new(1));
-        let started = Self::start(&builder, bounds, stack_bytes, &nav_seq, &accessibility_generation)?;
+        #[cfg(test)]
+        let mid_hold = Arc::new(AtomicU64::new(0));
+        let started = Self::start(&builder, bounds, stack_bytes, &nav_seq, &accessibility_generation, #[cfg(test)] &mid_hold)?;
         Ok(Self {
             cmd: CmdSender { to: Arc::new(Mutex::new((started.tx, started.wake))) },
             events: RefCell::new(started.events),
@@ -213,6 +218,8 @@ impl ContentThread {
             builder,
             stack_bytes,
             accessibility_generation,
+            #[cfg(test)]
+            mid_hold,
         })
     }
 
@@ -222,6 +229,7 @@ impl ContentThread {
         stack_bytes: usize,
         nav_seq: &Arc<AtomicU64>,
         accessibility_generation: &Arc<AtomicU64>,
+        #[cfg(test)] mid_hold: &Arc<AtomicU64>,
     ) -> Result<Started, ContentThreadError> {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let cmd_wake = Arc::new(tokio::sync::Notify::new());
@@ -230,6 +238,8 @@ impl ContentThread {
         let (boot_tx, boot_rx) = mpsc::channel();
         let nav_for_thread = Arc::clone(nav_seq);
         let generation_for_thread = Arc::clone(accessibility_generation);
+        #[cfg(test)]
+        let mid_hold = Arc::clone(mid_hold);
         let state = Arc::new(ThreadState::default());
         let state_for_thread = Arc::clone(&state);
         let builder = builder.clone();
@@ -260,6 +270,8 @@ impl ContentThread {
                         .inspector(view)
                         .ok_or_else(|| "view has no inspector".to_string())?;
                     let mut endpoint = adopt(engine, view, cmd_rx, ev_tx);
+                    #[cfg(test)]
+                    endpoint.set_mid_hold(Arc::clone(&mid_hold));
                     endpoint.set_settle_keys(true);
                     endpoint.set_wake_window(true);
                     endpoint.set_progress(Arc::clone(&progress));
@@ -323,7 +335,7 @@ impl ContentThread {
     /// what the old page had queued is stale.
     pub fn restart(&self, bounds: Bounds) -> Result<(), ContentThreadError> {
         self.shutdown();
-        let started = Self::start(&self.builder, bounds, self.stack_bytes, &self.nav_seq, &self.accessibility_generation)?;
+        let started = Self::start(&self.builder, bounds, self.stack_bytes, &self.nav_seq, &self.accessibility_generation, #[cfg(test)] &self.mid_hold)?;
         *self.cmd.to.lock().unwrap_or_else(|e| e.into_inner()) = (started.tx, started.wake);
         *self.events.borrow_mut() = started.events;
         *self.boot.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -3155,7 +3167,6 @@ mod tests {
         let page = page();
         let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
         wait_complete(&page, first);
-        page.enqueue(PageCmd::SetVisible { visible: false });
         let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/next")).unwrap());
         let end = Instant::now() + Duration::from_secs(5);
         while page.committed_nav() != nav_id {
@@ -3168,11 +3179,17 @@ mod tests {
             assert!(Instant::now() < script_by, "the next page never asked for its script");
             std::thread::sleep(Duration::from_millis(5));
         }
+        page.mid_hold.store(1, Ordering::SeqCst);
+        let held_by = Instant::now() + Duration::from_secs(5);
+        while page.mid_hold.load(Ordering::SeqCst) != 2 {
+            assert!(Instant::now() < held_by, "the load never reached a safe point before the frame");
+            std::thread::sleep(Duration::from_millis(2));
+        }
         click(&page, 10.0, 10.0);
+        page.mid_hold.store(0, Ordering::SeqCst);
         assert_eq!(heard(&page), "String(\"/next||false|\")");
         release.store(true, Ordering::Release);
         wait_complete(&page, nav_id);
-        page.enqueue(PageCmd::SetVisible { visible: true });
         click(&page, 10.0, 10.0);
         assert_eq!(heard(&page), "String(\"/next|mousedown mouseup click|true|\")");
     }
