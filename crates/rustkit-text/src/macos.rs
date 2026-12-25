@@ -14,6 +14,8 @@ use thiserror::Error;
 
 use crate::{GlyphFace, Variation};
 use crate::macos_axes::with_font_options;
+use crate::macos_listed::listed_font;
+use crate::macos_marks::compose;
 use rustkit_css::font_options::FontOptions;
 
 /// Errors that can occur in text shaping
@@ -1897,6 +1899,22 @@ impl GlyphRasterizer {
                     self.rasterize_char(ch, self.subpixel_x).map(GlyphRaster::Mask)
                 }
             }
+            GlyphFace::Listed(number) => {
+                let Some((_, font)) = listed_font(number) else {
+                    return self.rasterize_char(ch, self.subpixel_x).map(GlyphRaster::Mask);
+                };
+                let font = if (font.pt_size() as f32 - self.font_size).abs() > f32::EPSILON {
+                    font.clone_with_font_size(self.font_size as f64)
+                } else {
+                    font
+                };
+                let glyph = color_glyph_id(&font, ch)?;
+                if is_color_face(&font) {
+                    self.rasterize_char_color_with_font(&font, ch).map(GlyphRaster::Color)
+                } else {
+                    self.rasterize_glyph_with_font(&font, glyph).map(GlyphRaster::Mask)
+                }
+            }
             GlyphFace::Fallback { emoji } => {
                 let (font, glyph) = fallback_face_for_presentation(&self.font, ch, emoji)?;
                 if is_color_face(&font) {
@@ -1944,12 +1962,21 @@ impl GlyphRasterizer {
     /// its head character in. `None` when the face does not form it; the
     /// caller then draws the head alone, as layout measured it.
     pub fn rasterize_emoji_cluster(&self, cluster: &str, face: GlyphFace) -> Option<GlyphRaster> {
-        let head = cluster.chars().next()?;
+        let mut chars = cluster.chars();
+        let head = chars.next()?;
+        // A letter and marks layout folded into it: the one letter they compose to.
+        if let Some(letter) = chars.try_fold(head, compose) {
+            return self.rasterize_with_face(letter, face);
+        }
         let font = match face {
             GlyphFace::Fallback { emoji: true } => fallback_face_for_presentation(&self.font, head, true)?.0,
             // The run's own face draws its sequences only when it is an
             // Apple emoji face; any other primary draws the head alone.
             GlyphFace::Primary if apple_emoji_advance(&self.font).is_some() => self.font.clone(),
+            GlyphFace::Listed(number) => {
+                let (_, font) = listed_font(number).filter(|(_, font)| is_color_face(font))?;
+                font.clone_with_font_size(self.font_size as f64)
+            }
             _ => return None,
         };
         let (glyph, _) = emoji_cluster_glyph(&font, cluster)?;
@@ -2116,7 +2143,7 @@ fn width_factor(ch: char) -> f32 {
 /// maps a surrogate pair to the real glyph in the high-surrogate slot and 0 in
 /// the low slot, so we read `glyphs[0]`. Returns `None` if the font has no
 /// glyph for the char.
-fn color_glyph_id(font: &CTFont, ch: char) -> Option<u16> {
+pub(crate) fn color_glyph_id(font: &CTFont, ch: char) -> Option<u16> {
     let mut buf = [0u16; 2];
     let units = ch.encode_utf16(&mut buf).len();
     let mut glyphs = [0u16; 2];
@@ -2911,7 +2938,7 @@ mod tests {
                         GlyphFace::Fallback { emoji } => {
                             fallback_face_for_presentation(primary, *ch, emoji).expect("a face")
                         }
-                        GlyphFace::Ignorable => unreachable!("{ch:?} is not a selector"),
+                        GlyphFace::Ignorable | GlyphFace::Listed(_) => unreachable!("{ch:?}"),
                     };
                     let layout_advance = glyph_advance(&face, glyph);
                     // Paint's side: the recorded decision, nothing re-decided.
