@@ -461,6 +461,20 @@ impl ShapeTable {
         Some(Added { to, slot: root.slot(count), grows })
     }
 
+    /// Gives a dictionary an entry for an index the object already holds as an element. Nothing is added to the
+    /// object, so one that takes no new keys takes this. Panics unless `id` is a dictionary, the key an index and
+    /// not yet in it.
+    pub fn move_element(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
+        assert!(key.as_index().is_some(), "only an array index is held as an element");
+        let shape = self.dictionary_mut(id).expect("a dictionary");
+        let root = shape.root;
+        let dictionary = shape.dictionary.as_mut().expect("just seen");
+        let before = root.overflow_capacity(dictionary.places);
+        let place = dictionary.add(key, attributes)?;
+        let grows = before != root.overflow_capacity(dictionary.places);
+        Some(Added { to: id, slot: root.slot(place), grows })
+    }
+
     /// The shape after changing the attributes of `key`, which keeps its slot. Panics if the shape lacks it.
     pub fn reconfigure(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> ShapeId {
         if let Some(shape) = self.dictionary_mut(id) {

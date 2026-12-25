@@ -241,7 +241,8 @@ pub fn get(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, key: Proper
     Some(Own { attributes: property.attributes, value: inner.peek(pair, 0), setter: inner.peek(pair, 1) })
 }
 
-/// Puts `held` in the shape under `key`, adding the key or changing its attributes.
+/// Puts `held` in the shape under `key`, adding the key or changing its attributes. `is_element` says the object
+/// has the key already, as an element.
 fn define_in_shape(
     scope: &Scope<Value>,
     shapes: &mut ShapeTable,
@@ -249,6 +250,7 @@ fn define_in_shape(
     key: PropertyKey,
     attributes: Attributes,
     held: Local,
+    is_element: bool,
 ) -> Result<(), OutOfMemory> {
     let mut id = shape(scope, object);
     if let Some(property) = shapes.lookup(id, key) {
@@ -262,7 +264,8 @@ fn define_in_shape(
         id = shapes.to_dictionary(id);
         set_shape(scope, object, id);
     }
-    let added = match shapes.add(id, key, attributes) {
+    let added = if is_element { shapes.move_element(id, key, attributes) } else { shapes.add(id, key, attributes) };
+    let added = match added {
         Some(added) => added,
         None => {
             id = shapes.to_dictionary(id);
@@ -314,13 +317,14 @@ pub fn define_data(
         if attributes == Attributes::DATA && !in_shape && add_element(scope, shapes, object, index, value)? {
             return Ok(());
         }
-        define_in_shape(scope, shapes, object, key, attributes, value)?;
+        let is_element = element(scope, shapes, object, index).is_some();
+        define_in_shape(scope, shapes, object, key, attributes, value, is_element)?;
         // An index is an element or in the shape, never both. The element goes once the other is there, so that
         // running out of memory loses nothing.
         remove_element(scope, shapes, object, index);
         return Ok(());
     }
-    define_in_shape(scope, shapes, object, key, attributes, value)
+    define_in_shape(scope, shapes, object, key, attributes, value, false)
 }
 
 /// As `define_data`, for a getter and setter; `attributes` has `ACCESSOR`.
@@ -338,7 +342,8 @@ pub fn define_accessor(
     let pair = inner.alloc(PAIR_KIND, 2)?;
     inner.store(pair, 0, getter);
     inner.store(pair, 1, setter);
-    define_in_shape(&inner, shapes, object, key, attributes, pair)?;
+    let is_element = key.as_index().is_some_and(|index| element(&inner, shapes, object, index).is_some());
+    define_in_shape(&inner, shapes, object, key, attributes, pair, is_element)?;
     if let Some(index) = key.as_index() {
         remove_element(&inner, shapes, object, index);
     }

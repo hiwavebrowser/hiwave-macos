@@ -268,3 +268,33 @@ fn random_changes_to_three_objects_match_a_reference() {
         assert!(shared > floor && dictionaries > floor && holey > floor, "{shared} {dictionaries} {holey}");
     }
 }
+
+/// What `Object.freeze` does: no new keys, then every element redefined.
+#[test]
+fn an_element_of_an_object_that_takes_no_new_keys_can_be_redefined() {
+    let heap = stressed();
+    let scope = heap.scope();
+    let mut shapes = ShapeTable::new();
+    let root = shapes.root(ROOT);
+    let object = object::new(&scope, root, &shapes, 0).unwrap();
+    for i in 0..4 {
+        let value = marker(&scope, i);
+        object::define_data(&scope, &mut shapes, object, index(i as u32), DATA, value).unwrap();
+    }
+    let closed = shapes.prevent_extensions(object::shape(&scope, object));
+    object::set_shape(&scope, object, closed);
+    let frozen = Attributes::ENUMERABLE;
+    for i in 0..3 {
+        object::define_data(&scope, &mut shapes, object, index(i as u32), frozen, marker(&scope, i + 10)).unwrap();
+        let own = object::get(&scope, &shapes, object, index(i as u32)).unwrap();
+        assert_eq!((own.attributes, number(&scope, own.value)), (frozen, Some(i + 10)));
+    }
+    let accessor = Attributes::ENUMERABLE.with(Attributes::ACCESSOR);
+    let (getter, setter) = (marker(&scope, 1), marker(&scope, 2));
+    object::define_accessor(&scope, &mut shapes, object, index(3), accessor, getter, setter).unwrap();
+    assert_eq!(object::get(&scope, &shapes, object, index(3)).unwrap().attributes, accessor);
+    assert!(!shapes.is_extensible(object::shape(&scope, object)), "it still takes no new key");
+    let mut keys = Vec::new();
+    object::own_keys(&scope, &shapes, object, &mut keys);
+    assert_eq!(keys, [0, 1, 2, 3].map(index));
+}
