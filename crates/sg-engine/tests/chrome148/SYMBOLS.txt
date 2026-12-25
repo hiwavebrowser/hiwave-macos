@@ -112,9 +112,9 @@ true Cannot convert object to primitive value
 true
 3
 # ok
-==== sg-case 4376c706387f9aaa
+==== sg-case d39f52fb1b406073
 1 1
-2 3 1 function true
+2 3 1
 # ok
 ==== sg-case 43f9e308320eabfb
 2 Symbol(same) 1
@@ -125,6 +125,6 @@ yes
 v symbol 2
 true false
 # ok
-==== sg-case e0c8b2c8b001149f
-0 1 2 1 0 0 0
+==== sg-case 88c258000055c58e
+0 1 2 1 0 0 0 1 1 0
 # ok

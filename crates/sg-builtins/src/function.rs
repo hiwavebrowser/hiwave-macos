@@ -19,6 +19,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     // calls under way.
     link(&cx, proto, function)?;
     members(&cx, proto, &on_prototype)?;
+    let has_instance = cx.function("[Symbol.hasInstance]", 1, has_instance::<S>)?;
+    cx.define(proto, Key::HAS_INSTANCE, has_instance, Attrs::NONE)?;
     for name in ["arguments", "caller"] {
         let each = cx.child();
         let getter = each.function(&format!("get {name}"), 0, caller_or_arguments::<S>)?;
@@ -26,6 +28,11 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         each.define_accessor(proto, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
     }
     Ok(())
+}
+
+/// `Function.prototype[Symbol.hasInstance]`: what `instanceof` asks when the function has no other answer.
+fn has_instance<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    Ok(cx.boolean(cx.ordinary_has_instance(args.this(), args.get(0))?))
 }
 
 /// `f.caller` and `f.arguments`, read or assigned: in V8 `null` for a sloppy function that is not running, the

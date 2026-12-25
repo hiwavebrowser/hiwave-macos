@@ -12,6 +12,7 @@ mod function;
 mod math;
 mod object;
 mod sort;
+mod symbol;
 
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
@@ -30,6 +31,9 @@ mod kept {
     pub const OBJECT_TO_STRING: usize = LIBRARY + 10;
     /// The arrays `join` is at work on, outermost first.
     pub const JOINING: usize = LIBRARY + 11;
+    /// `Symbol.for`'s registry: an object with a symbol by each key, and one with the key by each symbol.
+    pub const SYMBOL_BY_KEY: usize = LIBRARY + 12;
+    pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -58,7 +62,6 @@ const ABSENT_ON_STRINGS: &[&str] = &[
     "trimLeft", "trimEnd", "trimRight", "toLocaleLowerCase", "toLocaleUpperCase", "toLowerCase", "toUpperCase", "valueOf",
 ];
 const ABSENT_ON_NUMBERS: &[&str] = &["constructor", "toExponential", "toFixed", "toPrecision", "toString", "valueOf", "toLocaleString"];
-const ABSENT_ON_SYMBOLS: &[&str] = &["constructor", "toString", "valueOf", "description"];
 const ABSENT_ON_BIGINTS: &[&str] = &["constructor", "toLocaleString", "toString", "valueOf"];
 
 /// Adds the library to `vm`'s realm. Call it once, before any program runs.
@@ -79,10 +82,11 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     error::install(&cx)?;
     array::install(&cx)?;
     boolean::install(&cx)?;
+    symbol::install(&cx)?;
     math::install(&cx)?;
     absent(&cx, cx.at(intrinsic::STRING_PROTO), ABSENT_ON_STRINGS)?;
+    absent_symbols(&cx, cx.at(intrinsic::STRING_PROTO), &[Key::ITERATOR])?;
     absent(&cx, cx.at(intrinsic::NUMBER_PROTO), ABSENT_ON_NUMBERS)?;
-    absent(&cx, cx.at(intrinsic::SYMBOL_PROTO), ABSENT_ON_SYMBOLS)?;
     absent(&cx, cx.at(intrinsic::BIGINT_PROTO), ABSENT_ON_BIGINTS)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
@@ -100,6 +104,15 @@ fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<
         each.set_slot(setter, 0, object);
         each.set_slot(setter, 1, each.string(name)?);
         each.define_accessor(object, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
+    }
+    Ok(())
+}
+
+/// As [`absent`], for the standard properties a well-known symbol names. Assigning to one stops the program too.
+fn absent_symbols<S: Store>(cx: &Scope<'_, S>, object: Local, keys: &[Key]) -> Result<(), Halt> {
+    let getter = cx.at(intrinsic::NOT_BUILT);
+    for key in keys {
+        cx.define_accessor(object, *key, getter, getter, Attrs::CONFIGURABLE)?;
     }
     Ok(())
 }

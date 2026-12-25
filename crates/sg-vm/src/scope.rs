@@ -277,6 +277,17 @@ impl<'v, S: Store> Scope<'v, S> {
         Key::of_units(&units, |u| self.store().intern(u)).map_err(OutOfMemory::halt)
     }
 
+    /// A symbol that is the same as no other. `description` is a string or `undefined`.
+    pub fn symbol(&self, description: Local) -> R<Local<'_>> {
+        let v = self.store().new_symbol(self.cell(description)?).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
+    /// The string a symbol was made with, or `undefined`.
+    pub fn symbol_description(&self, symbol: Local) -> R<Local<'_>> {
+        self.root(self.store().symbol_description(self.peek(symbol)))
+    }
+
     /// `ToPropertyKey`.
     pub fn to_key(&self, value: Local) -> R<Key> {
         self.vm.to_key(self.cell(value)?)
@@ -287,7 +298,7 @@ impl<'v, S: Store> Scope<'v, S> {
         match key {
             Key::Name(atom) => self.root(self.store().atom(atom)),
             Key::Index(i) => self.string(&i.to_string()),
-            Key::Symbol(_) => Err(Halt::Unsupported("symbol")),
+            Key::Symbol(_) => self.root(self.store().key_symbol(key)),
             // No list of keys has one.
             Key::Private(_) => Err(Halt::Unsupported("private name")),
         }
@@ -536,6 +547,11 @@ impl<'v, S: Store> Scope<'v, S> {
         let scope = self.child();
         let f = scope.function(name, length, function)?;
         scope.define(object, scope.key(name)?, f, Attrs::HIDDEN)
+    }
+
+    /// `OrdinaryHasInstance(constructor, value)`.
+    pub fn ordinary_has_instance(&self, constructor: Local, value: Local) -> R<bool> {
+        self.vm.ordinary_has_instance(self.cell(constructor)?, self.cell(value)?)
     }
 
     /// `Call(function, this, args)`.

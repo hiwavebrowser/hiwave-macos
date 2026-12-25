@@ -527,7 +527,17 @@ impl<S: Store> Vm<S> {
         }
         .encode_utf16()
         .collect();
-        units.extend(cx.units(name));
+        if matches!(key, Key::Symbol(_)) {
+            // A symbol names a function by its description in brackets, and one without a description not at all.
+            let description = cx.symbol_description(name)?;
+            if !cx.is_undefined(description) {
+                units.push(91);
+                units.extend(cx.units(description));
+                units.push(93);
+            }
+        } else {
+            units.extend(cx.units(name));
+        }
         cx.define(f, names::NAME, cx.string_units(&units)?, Attrs::CONFIGURABLE)
     }
 
@@ -844,6 +854,24 @@ impl<S: Store> Vm<S> {
         if !value.get().is_object() {
             return Ok(value.get());
         }
+        let exotic = self.get(value, Key::TO_PRIMITIVE)?;
+        if !exotic.is_nullish() {
+            if self.store.callable(exotic).is_none() {
+                return Err(self.error(ErrorKind::Type, "Symbol.toPrimitive is not a function"));
+            }
+            let cx = Scope::open(self);
+            let method = cx.root(exotic)?;
+            let hint = cx.string(match hint {
+                Hint::Default => "default",
+                Hint::Number => "number",
+                Hint::String => "string",
+            })?;
+            let result = self.call(cx.peek(method), value, &[cx.cell(hint)?])?;
+            if result.is_object() {
+                return Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value"));
+            }
+            return Ok(result);
+        }
         let order = if hint == Hint::String { [names::TO_STRING, names::VALUE_OF] } else { [names::VALUE_OF, names::TO_STRING] };
         for name in order {
             let method = self.get(value, name)?;
@@ -920,7 +948,13 @@ impl<S: Store> Vm<S> {
         }
         let units = match v.kind() {
             Kind::String => self.store.with_string(v, <[u16]>::to_vec),
-            Kind::Symbol => return Err(Halt::Unsupported("symbol")),
+            Kind::Symbol => return Ok(self.store.symbol_key(v)),
+            Kind::Object => {
+                // `ToPrimitive` may answer with a symbol.
+                let cx = Scope::open(self);
+                let primitive = cx.root(self.to_primitive(value, Hint::String)?)?;
+                return self.to_key(cx.cell(primitive)?);
+            }
             _ => self.to_units(value)?,
         };
         match index_of(&units) {
@@ -1058,6 +1092,11 @@ impl<S: Store> Vm<S> {
     pub(crate) fn instance_of(&self, a: &Cell<S::V>, b: &Cell<S::V>) -> R<bool> {
         if !b.get().is_object() {
             return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not an object"));
+        }
+        let method = self.get(b, Key::HAS_INSTANCE)?;
+        if !method.is_nullish() {
+            let result = self.call(method, b, &[a])?;
+            return Ok(crate::interp::truthy(&self.store, result));
         }
         if self.store.callable(b.get()).is_none() {
             return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not callable"));

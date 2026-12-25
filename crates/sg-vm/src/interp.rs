@@ -228,6 +228,12 @@ impl<S: Store> Vm<S> {
         registers[OBJECT_PROTO].set(S::V::null());
         registers[OBJECT_PROTO].set(self.store.new_object(&registers[OBJECT_PROTO], Class::Ordinary, 0).map_err(oom)?);
         let cx = Scope::open(self);
+        // The well-known symbols before any other, so that each has the number its key is written with.
+        for (i, name) in Key::WELL_KNOWN.iter().enumerate() {
+            let each = cx.child();
+            let symbol = each.symbol(each.string(&format!("Symbol.{name}"))?)?;
+            assert_eq!(each.to_key(symbol)?, Key::Symbol(i as u32), "a store numbers its symbols from 0");
+        }
         let nothing = cx.function_with("", 0, nothing::<S>, false, cx.at(OBJECT_PROTO))?;
         registers[FUNCTION_PROTO].set(cx.peek(nothing));
         // Nothing can change it: one per realm, and a program may hold it.
@@ -1351,6 +1357,13 @@ fn print<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>
     for i in 0..args.len() {
         if i > 0 {
             line.push(' ');
+        }
+        // `String(value)`, which describes a symbol where `ToString` throws.
+        if cx.kind(args.get(i)) == Kind::Symbol {
+            let description = cx.symbol_description(args.get(i))?;
+            let inner = if cx.is_undefined(description) { String::new() } else { String::from_utf16_lossy(&cx.units(description)) };
+            line.push_str(&format!("Symbol({inner})"));
+            continue;
         }
         match cx.to_units(args.get(i)) {
             Ok(units) => line.push_str(&String::from_utf16_lossy(&units)),

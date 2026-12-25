@@ -3,7 +3,7 @@
 //! Every method here is the specification's generic algorithm: it reads and writes through the object's own
 //! `[[Get]]`, `[[Set]]`, `[[HasProperty]]` and `[[Delete]]`, so it is right for any object and fast for none. The
 //! fast paths come with the heap's element kinds.
-use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
+use crate::{absent_symbols, built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
 
 /// `2^53 - 1`: the longest an array-like may be.
@@ -15,6 +15,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let statics = [built("isArray", 1, is_array::<S>), lacking("from"), lacking("fromAsync"), built("of", 0, of::<S>)];
     let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
+    absent_symbols(&cx, array, &[Key::SPECIES])?;
     link(&cx, proto, array)?;
     let on_prototype = [
         built("at", 1, at::<S>),
@@ -56,7 +57,9 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         lacking("toLocaleString"),
         built("toString", 0, to_string::<S>),
     ];
-    members(&cx, proto, &on_prototype)
+    members(&cx, proto, &on_prototype)?;
+    // `values` under its other name, and the names a `with` statement leaves alone: neither is built yet.
+    absent_symbols(&cx, proto, &[Key::ITERATOR, Key::UNSCOPABLES])
 }
 
 // ---- the pieces every method is made of ----
