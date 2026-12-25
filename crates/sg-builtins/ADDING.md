@@ -50,6 +50,20 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   behaviour and the specification. Adapting a piece of another project is asked for first, and comes with its
   licence notice and its entry in the project's list of such pieces, in the same pull request.
 
+## What is there to use
+
+- **Going through an iterable**: `iterator::Iteration`. `open` it, call `step` with a scope of its own for each turn
+  until that gives `None`, and give an error that came from anything but the iterator itself (a callback, an entry of
+  the wrong kind) to `close`, which returns what to throw. `Object.fromEntries` is the example. The messages are the
+  ones Chrome's library gives; the language's own (`for`-`of`, spread) are worded differently and are the
+  interpreter's.
+- **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for
+  the value without running the program's code. Where that cannot be told yet (a function's source, an object named
+  after a class of the program) the error is thrown without its message, and a program that reads the message stops.
+- **`number 5 is not a function`**, the other way Chrome names a value: `message::wrong_value`. Which of the two a
+  function uses is measured, not guessed.
+- **A property without running a getter**: `message::nearest` finds it on the object or what it inherits from.
+
 ## What runs the tests
 
 `cargo test -p sg-engine --test sg_against_boa` runs every list; `cargo test -p sg-builtins` the crate's own tests.
